@@ -165,7 +165,7 @@ func (s *Server) handleAttestBridgedBrowserRecordingImport(w http.ResponseWriter
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := validateJavaVMParameterSafety(script, true); err != nil {
+		if err := validateJavaVMParameterSafety(script); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

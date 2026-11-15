@@ -53,6 +53,14 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 		writeError(w, status, msg)
 		return
 	}
+	if msg := executionPlanEntryUnknownRuntimeKeys(&plan, nil); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := executionPlanEntryListedEnvWithoutValue(&plan, nil); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	plan.ID = "exec-plan-" + uuid.New().String()
 	plan.ProjectID = normalizeProjectID(plan.ProjectID)
 	if plan.RunMode == "" {
@@ -169,6 +177,14 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	req.CreatedAt = existing.CreatedAt
 	if status, msg := service.Validate(&req); status != 0 {
 		writeError(w, status, msg)
+		return
+	}
+	if msg := executionPlanEntryUnknownRuntimeKeys(&req, existing); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := executionPlanEntryListedEnvWithoutValue(&req, existing); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if req.RunMode == "" {

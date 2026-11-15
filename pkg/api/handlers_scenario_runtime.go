@@ -11,12 +11,14 @@ package api
 // copied across groups.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/contentmutation"
@@ -45,14 +47,19 @@ type ApplyRuntimeToGroupsResponse struct {
 	Scenario *StoredScenario            `json:"scenario"`
 	Applied  int                        `json:"applied"`
 	Skipped  []ApplyRuntimeToGroupsSkip `json:"skipped,omitempty"`
+	// WithheldCredentials names, per applied target, the credential fields
+	// the copy left out: credentials are never copied between groups, so
+	// that target keeps its own value or keeps inheriting it.
+	WithheldCredentials []ApplyRuntimeToGroupsSkip `json:"withheld_credentials,omitempty"`
 	// contentRevision is the revision a guarded write committed (its ETag).
 	contentRevision string
+	// fields is the normalized field list the request named (for the audit).
+	fields []string
 }
 
-// runtimeOverrideFieldKeys is the set of Phase 1 override fields apply-to-groups can
+// runtimeOverrideFieldKeys is the set of override fields apply-to-groups can
 // copy. Env/RedactionRules are intentionally excluded — secrets and PII rules stay
-// per-group and are never copied across groups. The set widens with the contract in
-// Phase 2.
+// per-group and are never copied across groups.
 var runtimeOverrideFieldKeys = map[string]bool{
 	"results":           true,
 	"iterations":        true,
@@ -84,6 +91,19 @@ var runtimeOverrideFieldKeys = map[string]bool{
 	"java_http": true,
 }
 
+// scenarioRuntimeApplyStoreError is a store failure while apply-to-groups
+// persisted its result. It keeps the store error for errors.Is, so the
+// writer's typed refusals (a stale precondition, an unknown outcome) are
+// still reported as such; anything else is a server failure (500), not a
+// bad request.
+type scenarioRuntimeApplyStoreError struct{ err error }
+
+func (e *scenarioRuntimeApplyStoreError) Error() string {
+	return "persist applied runtime settings: " + e.err.Error()
+}
+
+func (e *scenarioRuntimeApplyStoreError) Unwrap() error { return e.err }
+
 func (s *Server) handleApplyScenarioRuntimeToGroups(w http.ResponseWriter, r *http.Request) {
 	// The mutation lookup keeps the cached updated_at so a raced HA write is
 	// reported by the writer's CAS (409), not hidden as a 404.
@@ -105,28 +125,122 @@ func (s *Server) handleApplyScenarioRuntimeToGroups(w http.ResponseWriter, r *ht
 		guard = &admission.guard
 	}
 	resp, ok, err := s.runner.ApplyScenarioRuntimeToGroups(scenario.ID, req, guard)
+	// Failed attempts are audited too, with a reason code rather than the
+	// error text, so no requested value reaches the audit row.
+	auditFailure := func(reason string) {
+		details := applyRuntimeToGroupsAuditDetails(req, nil, nil)
+		details["reason"] = reason
+		s.recordAuditEvent(r, "scenario.runtime.apply_to_groups", "failed", "scenario", scenario.ID, scenario.ProjectID, details)
+	}
 	if err != nil && writeScenarioWriterError(w, err) {
 		if errors.Is(err, storage.ErrScenarioAuthoringOutcomeUnknown) {
 			s.runner.refreshScenariosAfterDurableMismatch()
 		}
+		auditFailure("write_rejected")
 		return
 	}
 	if err != nil {
 		status := http.StatusBadRequest
+		reason := "invalid_request"
+		var storeErr *scenarioRuntimeApplyStoreError
 		if errors.Is(err, errScenarioConcurrentChange) {
 			status = http.StatusConflict
+			reason = "concurrent_change"
+		} else if errors.As(err, &storeErr) {
+			status = http.StatusInternalServerError
+			reason = "store_failure"
 		}
+		auditFailure(reason)
 		writeError(w, status, err.Error())
 		return
 	}
 	if !ok {
+		auditFailure("not_found")
 		writeError(w, http.StatusNotFound, "scenario not found")
 		return
 	}
+	if resp.Applied == 0 && admission.guarded() {
+		// Nothing was written, so no writer transaction enforced the
+		// precondition: check it here and return the unchanged revision.
+		revision, err := s.unchangedScenarioWriterRevision(scenario.ID, admission.guard)
+		if err != nil {
+			if !writeScenarioWriterError(w, err) {
+				writeError(w, http.StatusServiceUnavailable, "durable scenario content revisions unavailable")
+			}
+			auditFailure("write_rejected")
+			return
+		}
+		resp.contentRevision = revision
+	}
 	setScenarioWriterETag(w, resp.contentRevision)
 	resp.Scenario = maskStoredScenarioForEditor(resp.Scenario)
-	s.recordAuditEvent(r, "scenario.runtime.apply_to_groups", "success", "scenario", resp.Scenario.ID, resp.Scenario.ProjectID, map[string]any{"applied": resp.Applied, "source_group": req.SourceGroup})
+	details := applyRuntimeToGroupsAuditDetails(req, resp.fields, resp.Skipped)
+	details["applied"] = resp.Applied
+	if resp.Applied == 0 {
+		details["outcome"] = "no_changes"
+	}
+	s.recordAuditEvent(r, "scenario.runtime.apply_to_groups", "success", "scenario", resp.Scenario.ID, resp.Scenario.ProjectID, details)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// unchangedScenarioWriterRevision applies a guarded writer's precondition to
+// a request that wrote nothing: a presented tag must still be current, and
+// an unconditioned request is refused under the project's strict save
+// policy, as the writer's own transaction would have. It returns the current
+// content revision for the response tag.
+func (s *Server) unchangedScenarioWriterRevision(scenarioID string, guard storage.ScenarioWriterGuard) (string, error) {
+	reader, ok := s.store.(storage.ScenarioAuthoringStore)
+	if !ok {
+		return "", storage.ErrScenarioAuthoringUnavailable
+	}
+	snapshot, err := reader.GetScenarioAuthoringSnapshot(scenarioID)
+	if errors.Is(err, storage.ErrScenarioAuthoringNotFound) {
+		return "", err
+	}
+	if err != nil || snapshot == nil || snapshot.Scenario == nil {
+		return "", storage.ErrScenarioAuthoringUnavailable
+	}
+	if guard.Expected != nil {
+		if guard.Expected.ContentRevision != snapshot.ContentRevision {
+			return "", storage.ErrScenarioAuthoringConflict
+		}
+		return snapshot.ContentRevision, nil
+	}
+	project, err := s.store.GetProject(normalizeProjectID(snapshot.ProjectID))
+	if err != nil || project == nil {
+		return "", storage.ErrScenarioAuthoringUnavailable
+	}
+	if project.Settings.Authoring != nil && project.Settings.Authoring.RequireScenarioSaveIfMatch {
+		return "", storage.ErrScenarioAuthoringPreconditionRequired
+	}
+	return snapshot.ContentRevision, nil
+}
+
+// maxApplyRuntimeAuditTargets bounds the target list one audit row records.
+const maxApplyRuntimeAuditTargets = 256
+
+// applyRuntimeToGroupsAuditDetails names what an apply-to-groups request
+// touched: groups, field names and skips. It never carries a setting value.
+func applyRuntimeToGroupsAuditDetails(req ApplyRuntimeToGroupsRequest, fields []string, skipped []ApplyRuntimeToGroupsSkip) map[string]any {
+	targets := req.TargetGroups
+	if len(targets) > maxApplyRuntimeAuditTargets {
+		targets = targets[:maxApplyRuntimeAuditTargets]
+	}
+	details := map[string]any{
+		"source_group":  req.SourceGroup,
+		"target_groups": append([]int{}, targets...),
+	}
+	if fields != nil {
+		details["fields"] = append([]string{}, fields...)
+	}
+	if len(skipped) > 0 {
+		skips := make([]map[string]any, 0, len(skipped))
+		for _, skip := range skipped {
+			skips = append(skips, map[string]any{"group": skip.Group, "protocol": skip.Protocol, "fields": append([]string{}, skip.Fields...)})
+		}
+		details["skipped"] = skips
+	}
+	return details
 }
 
 // ApplyScenarioRuntimeToGroups copies the source group's effective runtime profile
@@ -146,6 +260,9 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		return nil, false, nil
 	}
 	stored = cloneStoredScenarioForReadLocked(stored)
+	if err := storedScenarioRuntimeSettingsUsable(stored); err != nil {
+		return nil, true, err
+	}
 	n := len(stored.Scripts)
 	if n == 0 {
 		return nil, true, fmt.Errorf("scenario has no groups")
@@ -162,7 +279,10 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			return nil, true, fmt.Errorf("target_groups[%d] %d out of range [0,%d)", requestIndex, target, n)
 		}
 	}
-	fields := normalizeRuntimeFieldKeys(req.Fields)
+	fields, err := normalizeRuntimeFieldKeys(req.Fields)
+	if err != nil {
+		return nil, true, err
+	}
 	if len(fields) == 0 {
 		return nil, true, fmt.Errorf("at least one applicable runtime field is required")
 	}
@@ -185,6 +305,7 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 	refs := cloneScenarioScriptRefs(stored.Scripts)
 
 	skipped := []ApplyRuntimeToGroupsSkip{}
+	var withheldCredentials []ApplyRuntimeToGroupsSkip
 	applied := 0
 	seenTargets := map[int]bool{}
 	for _, target := range req.TargetGroups {
@@ -214,6 +335,41 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		// retained stale target values because nil/empty source fields were skipped.
 		priorTargetRuntime := refs[target].RuntimeSettings
 		refs[target].RuntimeSettings = replaceRuntimeFields(priorTargetRuntime, effective, applicable)
+		if slices.Contains(applicable, "results") && !fieldApplicableForProtocol("results.message_detail", proto) {
+			// Results carry HTTP-only exchange capture beside the universal
+			// property analytics: copy the analytics and keep the target's
+			// own capture setting.
+			if effective != nil && effective.Results != nil && effective.Results.MessageDetail != nil {
+				if len(skipped) > 0 && skipped[len(skipped)-1].Group == target {
+					skipped[len(skipped)-1].Fields = append(skipped[len(skipped)-1].Fields, "results.message_detail")
+				} else {
+					skipped = append(skipped, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: []string{"results.message_detail"}})
+				}
+			}
+			refs[target].RuntimeSettings = keepTargetMessageDetail(refs[target].RuntimeSettings, priorTargetRuntime)
+		}
+		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
+			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
+		}
+		if slices.Contains(applicable, "http") && protocolFamilyIsBrowser(proto) {
+			refs[target].RuntimeSettings = browserReadHTTP(refs[target].RuntimeSettings)
+		}
+		// The target's inherited layers name the map keys the copy must
+		// clear when it lists a map key by key.
+		var inheritedTargets []*RuntimeSettingsOverride
+		if targetStored, ok := tr.scripts[refs[target].ScriptID]; ok && targetStored != nil && targetStored.Script != nil {
+			inheritedTargets = append(inheritedTargets, runtimeSettingsFromScriptConfig(targetStored.Script.Config))
+		}
+		inheritedTargets = append(inheritedTargets, stored.RuntimeSettings)
+		var withheld []string
+		for _, field := range []string{"base_url", "http", "browser_config", "java_vuser"} {
+			if !slices.Contains(applicable, field) {
+				continue
+			}
+			var paths []string
+			refs[target].RuntimeSettings, paths = keepTargetCopiedCredentials(refs[target].RuntimeSettings, priorTargetRuntime, field, inheritedTargets...)
+			withheld = append(withheld, paths...)
+		}
 		for _, section := range runtimeProtocolOverrideSections {
 			if !slices.Contains(applicable, section) {
 				continue
@@ -221,18 +377,15 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			if blocked := runtimeProtocolUncopyableCredentialPaths(refs[target].RuntimeSettings, section); len(blocked) > 0 {
 				return nil, true, fmt.Errorf("source group %d %s carry credentials, which are never copied between groups; remove them from the source (use the section's secret fields) or leave %s out of the copy", req.SourceGroup, strings.Join(blocked, ", "), section)
 			}
-			// The target's inherited layers name the map keys the copy
-			// must clear when it lists a map key by key.
-			var inheritedTargets []*RuntimeSettingsOverride
-			if targetStored, ok := tr.scripts[refs[target].ScriptID]; ok && targetStored != nil && targetStored.Script != nil {
-				inheritedTargets = append(inheritedTargets, runtimeSettingsFromScriptConfig(targetStored.Script.Config))
+			if runtimeProtocolSectionPresent(refs[target].RuntimeSettings, section) {
+				withheld = append(withheld, runtimeProtocolCredentialFieldPaths(refs[target].RuntimeSettings, section)...)
 			}
-			inheritedTargets = append(inheritedTargets, stored.RuntimeSettings)
 			refs[target].RuntimeSettings = keepTargetProtocolCredentials(refs[target].RuntimeSettings, priorTargetRuntime, section, inheritedTargets...)
 		}
 		if slices.Contains(applicable, "soap") {
+			withheld = append(withheld, runtimeCopyCredentialFieldPaths(refs[target].RuntimeSettings, "soap")...)
 			sourceToken := soapUsernameTokenOf(refs[target].RuntimeSettings)
-			refs[target].RuntimeSettings = keepTargetSOAPCredentials(refs[target].RuntimeSettings, priorTargetRuntime)
+			refs[target].RuntimeSettings = keepTargetSOAPCredentials(refs[target].RuntimeSettings, priorTargetRuntime, inheritedTargets...)
 			if sourceToken != nil && (sourceToken.Username != "" || sourceToken.Password != "") {
 				targetToken := soapUsernameTokenOf(tr.effectiveGroupRuntimeLocked(stored, refs[target].ScriptID, refs[target].RuntimeSettings))
 				if targetToken == nil || (targetToken.Username == "" && targetToken.Password == "") {
@@ -240,17 +393,38 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 				}
 			}
 		}
+		if len(withheld) > 0 {
+			withheldCredentials = append(withheldCredentials, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: withheld})
+		}
+		// The copied row is stored as a scenario save stores one: without the
+		// controller-managed HAR directory a browser source's script carries.
+		refs[target].RuntimeSettings = withoutManagedHARArtifactDirOverride(refs[target].RuntimeSettings)
 		applied++
+	}
+
+	// Nothing was copied (every target is the source, or every field was
+	// skipped as not applicable): leave the scenario, its updated_at and the
+	// content revision untouched so another editor's next save does not
+	// conflict with a write that changed nothing.
+	if applied == 0 {
+		return &ApplyRuntimeToGroupsResponse{
+			Scenario: tr.enrichScenarioSummaryLocked(stored),
+			Applied:  0,
+			Skipped:  skipped,
+			fields:   fields,
+		}, true, nil
 	}
 
 	updated := *stored
 	updated.Scripts = refs
 	scriptObservation := tr.scriptMutationMu.Observe()
 	snapshot, _, buildFence := tr.managedTestBuildSnapshotLocked(createTestRequestFromScenario(CreateTestRequest{}, &updated))
+	projectStore := tr.projectStore
 	if err := contentmutation.WriteOutsideLock(&tr.mu, func() error {
+		projectQuotas := compileProjectQuotas(projectStore, updated.ProjectID, generatorAssignmentPoolID(updated.Assignment))
 		snapshot.mu.Lock()
 		defer snapshot.mu.Unlock()
-		return snapshot.validateScenarioRuntimeMutationLocked(&updated)
+		return snapshot.validateScenarioRuntimeMutationLocked(&updated, projectQuotas...)
 	}); err != nil {
 		return nil, true, fmt.Errorf("applied runtime settings are invalid: %w", err)
 	}
@@ -304,7 +478,10 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		}
 		return nil
 	}); err != nil {
-		return nil, true, err
+		if errors.Is(err, errScenarioConcurrentChange) {
+			return nil, true, err
+		}
+		return nil, true, &scenarioRuntimeApplyStoreError{err: err}
 	}
 	// Schedule transitions can complete while content persistence is in flight.
 	// They own their own durable revisions and must survive this content publish.
@@ -319,10 +496,12 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 	tr.contentRevision++
 
 	return &ApplyRuntimeToGroupsResponse{
-		contentRevision: revision,
-		Scenario:        tr.enrichScenarioSummaryLocked(&updated),
-		Applied:         applied,
-		Skipped:         skipped,
+		contentRevision:     revision,
+		Scenario:            tr.enrichScenarioSummaryLocked(&updated),
+		Applied:             applied,
+		Skipped:             skipped,
+		WithheldCredentials: withheldCredentials,
+		fields:              fields,
 	}, true, nil
 }
 
@@ -367,8 +546,12 @@ func soapUsernameTokenOf(o *RuntimeSettingsOverride) *dsl.SOAPUsernameTokenConfi
 // into the row, because this path does not run StoreScenario's seal pass and
 // writing it would also pin it. The row instead records override_fields that
 // cover the copied SOAP settings but leave those credential leaves out, so the
-// target keeps inheriting them from its script or the scenario root.
-func keepTargetSOAPCredentials(next, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+// target keeps inheriting them from its script or the scenario root. A listed
+// leaf is one the copied section sets or one a target layer (its prior row,
+// inheritedTargets: its script and the scenario root, or the engine default)
+// sets, which the copy clears; a leaf no layer sets is left out, since
+// listing it changes nothing.
+func keepTargetSOAPCredentials(next, prior *RuntimeSettingsOverride, inheritedTargets ...*RuntimeSettingsOverride) *RuntimeSettingsOverride {
 	sourceToken := soapUsernameTokenOf(next)
 	if sourceToken == nil {
 		// The copied section has no UsernameToken, so it carries no credential.
@@ -415,8 +598,57 @@ func keepTargetSOAPCredentials(next, prior *RuntimeSettingsOverride) *RuntimeSet
 			fields = append(fields, path)
 		}
 	}
-	next.OverrideFields = append(fields, overrideFieldPathsExcluding(reflect.TypeOf(dsl.SOAPConfig{}), "soap", inherited)...)
+	soapFields := overrideFieldPathsExcluding(reflect.TypeOf(dsl.SOAPConfig{}), "soap", inherited)
+	layers := []*dsl.SOAPConfig{next.SOAP}
+	for _, layer := range append([]*RuntimeSettingsOverride{prior, runtimeSettingsFromScriptConfig(dsl.DefaultScriptConfig())}, inheritedTargets...) {
+		if layer != nil && layer.SOAP != nil {
+			layers = append(layers, layer.SOAP)
+		}
+	}
+	set := make([]string, 0, len(soapFields))
+	for _, path := range soapFields {
+		for _, layer := range layers {
+			if jsonPathValueSet(reflect.ValueOf(layer), strings.TrimPrefix(path, "soap.")) {
+				set = append(set, path)
+				break
+			}
+		}
+	}
+	if len(set) == 0 && len(fields) == 0 {
+		// An empty list would read as a v1 row and replace the target's SOAP
+		// section, credentials included.
+		set = soapFields
+	}
+	next.OverrideFields = append(fields, set...)
 	return next
+}
+
+// jsonPathValueSet reports whether the value at a dotted JSON-tag path below
+// value is set (non-zero). A nil pointer on the way means unset.
+func jsonPathValueSet(value reflect.Value, path string) bool {
+	for _, segment := range strings.Split(path, ".") {
+		for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface {
+			if value.IsNil() {
+				return false
+			}
+			value = value.Elem()
+		}
+		if value.Kind() != reflect.Struct {
+			return false
+		}
+		found := false
+		for i := 0; i < value.NumField(); i++ {
+			if name, _, _ := strings.Cut(value.Type().Field(i).Tag.Get("json"), ","); name == segment {
+				value = value.Field(i)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return value.IsValid() && !value.IsZero()
 }
 
 // dropV1ShadowedRuntimeAliases removes the compact aliases a v1 row carries
@@ -445,7 +677,7 @@ func dropV1ShadowedRuntimeAliases(o *RuntimeSettingsOverride) {
 // either exactly or through an ancestor section.
 func overrideFieldsCoverPath(fields []string, path string) bool {
 	for _, field := range fields {
-		if field == path || strings.HasPrefix(path, field+".") {
+		if runtimeOverridePathCovers(field, path) {
 			return true
 		}
 	}
@@ -571,7 +803,7 @@ func runtimeJavaVuserOverrideFromConfig(java dsl.JavaVuserConfig) *RuntimeJavaVu
 // validateScenarioRuntimeMutationLocked compiles the complete post-copy scenario
 // before persistence. Applicability filtering alone cannot catch coupled settings
 // such as open workload requiring TPS pacing or browser recorded-resource policy.
-func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScenario) error {
+func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScenario, projectQuotas ...projectQuotaSnapshot) error {
 	if scenario == nil {
 		return fmt.Errorf("scenario is required")
 	}
@@ -602,12 +834,14 @@ func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScen
 	}
 	for index := range groups {
 		groups[index].runtimeSecretScope = scenario.ID
+		groups[index].iterationCompletion = scenario.TerminationMode == dsl.TerminationIterations
 	}
 	testGroups, engineGroups, _, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(
 		groups,
 		scenario.RuntimeSettings,
 		nil,
 		normalizeScenarioMode(scenario.ScenarioMode),
+		projectQuotas...,
 	)
 	if err != nil {
 		return err
@@ -631,132 +865,28 @@ func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScen
 	return nil
 }
 
-// normalizeRuntimeFieldKeys lower-cases, de-dupes, and filters the requested field
-// list down to recognized override field keys.
-func normalizeRuntimeFieldKeys(fields []string) []string {
+// normalizeRuntimeFieldKeys lower-cases and de-dupes the requested field list,
+// and refuses a name that is not a copyable override field: env and
+// redaction rules are never copied between groups, and an unknown name is an
+// error rather than a silent no-op (the Command Center PATCH rule).
+func normalizeRuntimeFieldKeys(fields []string) ([]string, error) {
 	out := make([]string, 0, len(fields))
 	seen := map[string]bool{}
 	for _, f := range fields {
 		key := strings.TrimSpace(strings.ToLower(f))
-		if runtimeOverrideFieldKeys[key] && !seen[key] {
-			out = append(out, key)
-			seen[key] = true
+		if key == "" || seen[key] {
+			continue
 		}
-	}
-	return out
-}
-
-// projectRuntimeFields returns a clone of src carrying only the requested fields.
-// Env and redaction rules are always dropped (never copied across groups). Returns
-// nil if no requested field is present in src.
-func projectRuntimeFields(src *RuntimeSettingsOverride, fields []string) *RuntimeSettingsOverride {
-	if src == nil || len(fields) == 0 {
-		return nil
-	}
-	requested := map[string]bool{}
-	for _, f := range fields {
-		requested[f] = true
-	}
-	clone := cloneRuntimeSettings(src)
-	if clone == nil {
-		return nil
-	}
-	if !requested["iterations"] {
-		clone.Iterations = nil
-	}
-	if !requested["pacing"] {
-		clone.Pacing = nil
-	}
-	if !requested["think_time"] {
-		clone.ThinkTime = nil
-	}
-	if !requested["error_handling"] {
-		clone.ErrorHandling = nil
-	}
-	if !requested["browser"] {
-		clone.Browser = nil
-	}
-	if !requested["log_level"] {
-		clone.LogLevel = ""
-	}
-	if !requested["auto_transactions"] {
-		clone.AutoTransactions = ""
-	}
-	if !requested["base_url"] {
-		clone.BaseURL = ""
-	}
-	if !requested["results"] {
-		clone.Results = nil
-	}
-	if !requested["log"] {
-		clone.Log = nil
-	}
-	if !requested["run_logic"] {
-		clone.RunLogic = nil
-	}
-	if !requested["http"] {
-		clone.HTTP = nil
-	}
-	if !requested["websocket"] {
-		clone.WebSocket = nil
-	}
-	if !requested["web_runtime"] {
-		clone.WebRuntime = nil
-	}
-	if !requested["soap"] {
-		clone.SOAP = nil
-	}
-	if !requested["browser_config"] {
-		clone.BrowserConfig = nil
-	}
-	if !requested["browser_emulation"] {
-		clone.BrowserEmulation = nil
-	}
-	if !requested["java_vuser"] {
-		clone.JavaVuser = nil
-	}
-	clearUnrequestedRuntimeProtocolSections(clone, requested)
-	clone.Env = nil
-	clone.RedactionRules = nil
-	clone.OverrideFields = filterOverrideFieldsForSections(clone.OverrideFields, requested)
-	if clone.Iterations == nil && clone.Pacing == nil && clone.ThinkTime == nil &&
-		clone.ErrorHandling == nil && clone.Browser == nil && clone.LogLevel == "" &&
-		clone.AutoTransactions == "" && clone.BaseURL == "" &&
-		clone.Results == nil && clone.Log == nil && clone.RunLogic == nil &&
-		clone.WebSocket == nil && clone.HTTP == nil && clone.WebRuntime == nil && clone.SOAP == nil && clone.BrowserConfig == nil &&
-		clone.BrowserEmulation == nil && clone.JavaVuser == nil && len(presentRuntimeProtocolSections(clone)) == 0 &&
-		len(clone.OverrideFields) == 0 {
-		return nil
-	}
-	return clone
-}
-
-func filterOverrideFieldsForSections(overrideFields []string, requested map[string]bool) []string {
-	if len(overrideFields) == 0 {
-		return nil
-	}
-	normalized, err := normalizeRuntimeOverrideFields(overrideFields)
-	if err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(normalized))
-	for _, path := range normalized {
-		section := overrideFieldTopSection(path)
-		matchSection := requested[section]
-		if section == "browser" {
-			matchSection = requested["browser_config"] || (requested["browser"] && isCompactBrowserOverridePath(path))
+		if key == "env" || key == "redaction_rules" {
+			return nil, fmt.Errorf("field %q is never copied between groups", key)
 		}
-		if matchSection ||
-			(path == "run_logic.iterations" && requested["iterations"]) ||
-			(path == "log.level" && requested["log_level"]) ||
-			(path == "run_logic.auto_transactions" && requested["auto_transactions"]) {
-			out = append(out, path)
+		if !runtimeOverrideFieldKeys[key] {
+			return nil, fmt.Errorf("unknown runtime settings field %q", key)
 		}
+		out = append(out, key)
+		seen[key] = true
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return out, nil
 }
 
 // replaceRuntimeFields returns a deep copy of target with each selected field
@@ -778,16 +908,32 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 		src = &RuntimeSettingsOverride{}
 	}
 
+	// A partial source (non-empty override_fields) applies only the paths it
+	// lists, so a section value it carries without listing any of that
+	// section's paths is inert. Copying it would turn the residual value into
+	// a live override, or into a v1 whole-section row once the reconciled
+	// paths come out empty; the copy clears that section instead. A v1 source
+	// keeps whole-section copy semantics.
+	var srcPaths []string
+	if len(src.OverrideFields) > 0 {
+		srcPaths = resolveEffectiveOverrideFields(src)
+	}
+	cleared := &RuntimeSettingsOverride{}
 	for _, field := range fields {
+		from := src
+		if len(src.OverrideFields) > 0 && runtimeFieldIsWholeSection(field) &&
+			!slices.ContainsFunc(srcPaths, func(path string) bool { return overridePathBelongsToRuntimeField(path, field) }) {
+			from = cleared
+		}
 		switch field {
 		case "iterations":
 			replaceRuntimeIterations(next, src)
 		case "pacing":
-			next.Pacing = src.Pacing
+			next.Pacing = from.Pacing
 		case "think_time":
-			next.ThinkTime = src.ThinkTime
+			next.ThinkTime = from.ThinkTime
 		case "error_handling":
-			next.ErrorHandling = src.ErrorHandling
+			next.ErrorHandling = from.ErrorHandling
 		case "browser":
 			replaceRuntimeBrowser(next, src)
 		case "log_level":
@@ -795,30 +941,30 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 		case "auto_transactions":
 			replaceRuntimeAutoTransactions(next, src)
 		case "base_url":
-			next.BaseURL = src.BaseURL
+			next.BaseURL = from.BaseURL
 		case "results":
-			next.Results = src.Results
+			next.Results = from.Results
 		case "log":
-			next.Log = src.Log
+			next.Log = from.Log
 		case "run_logic":
-			next.RunLogic = src.RunLogic
+			next.RunLogic = from.RunLogic
 		case "http":
-			next.HTTP = src.HTTP
+			next.HTTP = from.HTTP
 		case "websocket":
-			next.WebSocket = src.WebSocket
+			next.WebSocket = from.WebSocket
 		case "web_runtime":
-			next.WebRuntime = src.WebRuntime
+			next.WebRuntime = from.WebRuntime
 		case "soap":
-			next.SOAP = src.SOAP
+			next.SOAP = from.SOAP
 		case "browser_config":
-			next.BrowserConfig = src.BrowserConfig
+			next.BrowserConfig = from.BrowserConfig
 		case "browser_emulation":
-			next.BrowserEmulation = src.BrowserEmulation
+			next.BrowserEmulation = from.BrowserEmulation
 		case "java_vuser":
-			next.JavaVuser = src.JavaVuser
+			next.JavaVuser = from.JavaVuser
 		default:
 			if isRuntimeProtocolOverrideSection(field) {
-				replaceRuntimeProtocolSection(next, src, field)
+				replaceRuntimeProtocolSection(next, from, field)
 			}
 		}
 	}
@@ -842,6 +988,19 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 		return nil
 	}
 	return next
+}
+
+// runtimeFieldIsWholeSection reports whether an editable runtime field is a
+// whole override section (its override_fields paths share its name as the top
+// segment). The compact aliases (iterations, log_level, auto_transactions and
+// the compact browser override) live inside another section and are reconciled
+// from their copied value instead.
+func runtimeFieldIsWholeSection(field string) bool {
+	switch field {
+	case "iterations", "log_level", "auto_transactions", "browser":
+		return false
+	}
+	return true
 }
 
 // The compact fields below have legacy top-level aliases plus canonical section
@@ -953,16 +1112,12 @@ func runtimeSettingsOverrideEmpty(settings *RuntimeSettingsOverride) bool {
 			len(settings.Env) == 0 && len(settings.RedactionRules) == 0 && len(settings.OverrideFields) == 0)
 }
 
-func hasRuntimeSettingsOverrides(settings *RuntimeSettingsOverride) bool {
-	return !runtimeSettingsOverrideEmpty(settings)
-}
-
 // fieldApplicableForProtocol reports whether a runtime override field is meaningful
-// for a group running the given script protocol. Phase 1: browser device/runtime
-// settings apply only to the browser protocol; every other field is universal.
-// Phase 2 extends this into the full field-to-protocol applicability matrix; both the
-// apply path here and the editor's "Not applicable" rows must consume the same
-// predicate to avoid drift.
+// for a group running the given script protocol. Native protocol sections apply
+// only to their protocol family and browser device/runtime settings only to the
+// browser protocol; every other field is universal. Both the apply path here and
+// the editor's "Not applicable" rows must consume the same predicate to avoid
+// drift.
 func fieldApplicableForProtocol(field, protocol string) bool {
 	if applies, ok := runtimeProtocolFieldApplies(field, protocol); ok {
 		return applies
@@ -971,28 +1126,209 @@ func fieldApplicableForProtocol(field, protocol string) bool {
 	case "browser", "browser_config":
 		return protocolFamilyIsBrowser(protocol)
 	case "http":
-		// HTTP transport applies to HTTP-family protocols AND the browser
-		// protocol (which shares transport-adjacent fields in the editor).
+		// HTTP transport applies to HTTP-family protocols. The browser adapter
+		// reads only the section's browser-catalogued rows (HTTP errors as
+		// warnings, browserReadHTTP); its proxy, credentials, certificates and
+		// timeouts come from browser_config.
 		return isHTTPProtocol(protocol) || protocolFamilyIsBrowser(protocol)
 	case "soap":
 		return strings.EqualFold(strings.TrimSpace(protocol), "soap")
 	case "browser_emulation":
-		// Browser emulation drives the HTTP replay engine only. The browser
-		// protocol's emulation home stays browser_config.
-		return isHTTPProtocol(protocol)
-	case "results":
-		return isHTTPProtocol(protocol)
+		// Browser emulation drives the HTTP replay engine; the browser adapter
+		// reads only its new-user cache rows (browserReadBrowserEmulation), and
+		// the browser protocol's emulation home stays browser_config.
+		return isHTTPProtocol(protocol) || protocolFamilyIsBrowser(protocol)
+	case "base_url":
+		// The protocols whose adapter targets config.base_url (the catalog's
+		// protocol tags); messaging, database, network, Appium and Java VUser
+		// scripts have none.
+		return catalogPathAppliesToProtocol("config.base_url", protocol)
+	case "results", "results.property_analytics":
+		// Property analytics and CSV exports run for every protocol.
+		return true
+	case "results.message_detail":
+		// Exchange capture records HTTP-family exchanges; the engine refuses
+		// sampled and adaptive capture for any other protocol, the legacy
+		// https, web and web_http spellings included (no engine protocol is
+		// registered under them).
+		return dsl.MessageDetailCaptureSupported(protocol)
 	case "websocket":
-		return strings.EqualFold(strings.TrimSpace(protocol), "websocket")
+		// WebSocket scripts, and HTTP scripts whose ws_* steps run on the
+		// same settings (the ws_* actions accept both protocols).
+		family := dsl.ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol)))
+		return family == "websocket" || family == "http" || family == "https" || family == "web" || family == "web_http"
 	case "web_runtime":
 		return protocolFamilyIsBrowser(protocol) || isHTTPProtocol(protocol)
 	case "java_vuser":
 		return strings.EqualFold(strings.TrimSpace(protocol), "java_vuser")
 	default:
-		// iterations, pacing, think_time, error_handling, log, run_logic, log_level,
-		// auto_transactions, base_url are universal.
+		// iterations, pacing, think_time, error_handling, log, run_logic, log_level
+		// and auto_transactions are universal.
 		return true
 	}
+}
+
+// catalogPathAppliesToProtocol reports whether the config catalog lists path
+// for the protocol (an empty protocol lists every row).
+func catalogPathAppliesToProtocol(path, protocol string) bool {
+	for _, entry := range dsl.ConfigCatalogForFilter(protocol, "") {
+		if entry.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// browserReadBrowserEmulation trims a copied browser emulation section to the
+// rows the browser adapter reads (the new-user cache rows), for a copy onto a
+// browser group; the HTTP replay identity and cache simulation stay off it.
+func browserReadBrowserEmulation(next *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if next == nil {
+		return nil
+	}
+	if next.BrowserEmulation != nil {
+		var trimmed *dsl.BrowserEmulationConfig
+		if cache := next.BrowserEmulation.Cache; cache != nil && (cache.NewUserEachIteration != nil || cache.ClearCacheForNewUser != nil) {
+			trimmed = &dsl.BrowserEmulationConfig{Cache: &dsl.BrowserCacheSimulationConfig{
+				NewUserEachIteration: cache.NewUserEachIteration,
+				ClearCacheForNewUser: cache.ClearCacheForNewUser,
+			}}
+		}
+		next.BrowserEmulation = trimmed
+	}
+	if len(next.OverrideFields) > 0 {
+		next.OverrideFields = slices.DeleteFunc(slices.Clone(next.OverrideFields), func(path string) bool {
+			if !strings.HasPrefix(path, "browser_emulation.") {
+				return false
+			}
+			switch path {
+			case "browser_emulation.cache", "browser_emulation.cache.new_user_each_iteration", "browser_emulation.cache.clear_cache_for_new_user":
+				return false
+			}
+			return true
+		})
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
+}
+
+// browserHonoredHTTPLeaves are the config.http leaves the browser adapter
+// reads: the rows the config catalog lists for the browser protocol (HTTP
+// errors as warnings). Every other HTTP row is inert on a browser script.
+var browserHonoredHTTPLeaves = sync.OnceValue(func() map[string]bool {
+	leaves := map[string]bool{}
+	for _, entry := range dsl.ConfigCatalogForFilter("browser", "") {
+		if leaf, ok := strings.CutPrefix(entry.Path, "config.http."); ok && slices.Contains(entry.Protocols, "browser") {
+			leaves[leaf] = true
+		}
+	}
+	return leaves
+})
+
+// browserHTTPPathHonored reports whether an http override path (http.LEAF)
+// is one the browser adapter reads, or the whole section that holds it.
+func browserHTTPPathHonored(path string) bool {
+	if path == "http" {
+		return true
+	}
+	leaf, ok := strings.CutPrefix(path, "http.")
+	if !ok {
+		return true
+	}
+	for honored := range browserHonoredHTTPLeaves() {
+		if leaf == honored || strings.HasPrefix(leaf, honored+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// browserReadHTTP trims a copied HTTP section to the leaves the browser
+// adapter reads, for a copy onto a browser group (mirrors the dashboard
+// browserReadHTTP); the HTTP replay's proxy, TLS, auth and timeouts stay off it.
+func browserReadHTTP(next *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if next == nil {
+		return nil
+	}
+	if next.HTTP != nil {
+		var full map[string]any
+		trimmed := map[string]any{}
+		if raw, err := json.Marshal(next.HTTP); err == nil && json.Unmarshal(raw, &full) == nil {
+			for key, value := range full {
+				if browserHonoredHTTPLeaves()[key] {
+					trimmed[key] = value
+				}
+			}
+		}
+		next.HTTP = nil
+		if len(trimmed) > 0 {
+			var kept dsl.HTTPConfig
+			if raw, err := json.Marshal(trimmed); err == nil && json.Unmarshal(raw, &kept) == nil {
+				next.HTTP = &kept
+			}
+		}
+	}
+	if len(next.OverrideFields) > 0 {
+		next.OverrideFields = slices.DeleteFunc(slices.Clone(next.OverrideFields), func(path string) bool {
+			return !browserHTTPPathHonored(path)
+		})
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
+}
+
+// keepTargetMessageDetail restores the target's own exchange capture setting
+// (value and override path) after a results copy onto a group whose protocol
+// does not capture exchanges.
+func keepTargetMessageDetail(next, prior *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	var priorDetail *dsl.MessageDetailConfig
+	if prior != nil && prior.Results != nil && prior.Results.MessageDetail != nil {
+		priorDetail = cloneViaJSON(prior.Results.MessageDetail)
+	}
+	if next == nil {
+		if priorDetail == nil {
+			return nil
+		}
+		next = &RuntimeSettingsOverride{}
+	}
+	if next.Results != nil {
+		results := *next.Results
+		results.MessageDetail = priorDetail
+		next.Results = &results
+	} else if priorDetail != nil {
+		next.Results = &dsl.ResultsConfig{MessageDetail: priorDetail}
+	}
+	if next.Results != nil && reflect.ValueOf(*next.Results).IsZero() {
+		next.Results = nil
+	}
+	if len(next.OverrideFields) > 0 {
+		isDetailPath := func(path string) bool {
+			return path == "results.message_detail" || strings.HasPrefix(path, "results.message_detail.")
+		}
+		fields := slices.DeleteFunc(slices.Clone(next.OverrideFields), isDetailPath)
+		if priorDetail != nil {
+			priorFields := resolveEffectiveOverrideFields(prior)
+			added := false
+			for _, path := range priorFields {
+				if isDetailPath(path) {
+					fields = append(fields, path)
+					added = true
+				}
+			}
+			if !added && !slices.Contains(fields, "results") {
+				fields = append(fields, "results.message_detail")
+			}
+		}
+		next.OverrideFields = fields
+	}
+	if runtimeSettingsOverrideEmpty(next) {
+		return nil
+	}
+	return next
 }
 
 func protocolFamilyIsBrowser(protocol string) bool {
@@ -1000,10 +1336,15 @@ func protocolFamilyIsBrowser(protocol string) bool {
 }
 
 // isHTTPProtocol reports whether a script protocol uses HTTP transport, so the HTTP
-// and web-runtime override sections are applicable.
+// and web-runtime override sections are applicable. It accepts the engine's
+// HTTP family (http and its versioned aliases http/1.1, http/2, http/3, soap,
+// java_http) plus the legacy https, web_http and web spellings.
 func isHTTPProtocol(protocol string) bool {
+	if dsl.IsHTTPFamilyProtocol(protocol) {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(protocol)) {
-	case "http", "https", "soap", "java_http", "web_http", "web":
+	case "https", "web_http", "web":
 		return true
 	}
 	return false

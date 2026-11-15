@@ -10,6 +10,8 @@ describe('effectiveRuntimeEntryText', () => {
     )
     expect(entry?.provenance).toBe('scenario_default')
     expect(entry && formatEffectiveRuntimeEntryInline(entry)).toBe('5 (scenario default)')
+    // A run surface names the row as the run's own.
+    expect(entry && formatEffectiveRuntimeEntryInline(entry, 'Run default')).toBe('5 (run default)')
   })
 
   it('labels the group compact override as a group override', () => {

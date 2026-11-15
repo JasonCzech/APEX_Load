@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,7 +31,7 @@ func frozenWorkloadKey(p *RunArchiveProvenance, test *ManagedTest, scripts map[s
 	}
 	key := &rca.WorkloadKey{Version: rca.WorkloadKeyVersion, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{}, RuntimeDigest: workloadRuntimeDigest(p, nil)}
 	for _, g := range p.Groups {
-		group := workloadGroup(g, compiled[g.Name])
+		group := workloadGroup(g, compiled[g.Name], p.RuntimeSettings)
 		group.ScriptDigest = scripts[g.Name]
 		key.Groups[g.Name] = group
 	}
@@ -57,7 +58,7 @@ func comparisonWorkloadKey(r *baselineComparisonRun, mappings map[string]string,
 	} else {
 		key = rca.WorkloadKey{Version: rca.WorkloadKeyVersion, Source: rca.WorkloadKeyDerived, Groups: map[string]rca.WorkloadGroup{}}
 		for _, g := range provenance.Groups {
-			key.Groups[g.Name] = workloadGroup(g, nil)
+			key.Groups[g.Name] = workloadGroup(g, nil, provenance.RuntimeSettings)
 		}
 	}
 	named := make(map[string]rca.WorkloadGroup, len(key.Groups))
@@ -74,8 +75,11 @@ func comparisonWorkloadKey(r *baselineComparisonRun, mappings map[string]string,
 }
 
 // workloadGroup describes one group's planned load. Without the compiled
-// script the arrival model is known only when runtime overrides decide it.
-func workloadGroup(g TestGroup, script *dsl.Script) rca.WorkloadGroup {
+// script the arrival model is known only when runtime overrides decide it:
+// the scenario row (root) with the group's row laid over it, each read by
+// what it applies (a partial row only its listed paths, a v1 row its
+// sections whole).
+func workloadGroup(g TestGroup, script *dsl.Script, root *RuntimeSettingsOverride) rca.WorkloadGroup {
 	var pacing dsl.PacingConfig
 	var think dsl.ThinkTimeConfig
 	model := rca.ArrivalUnknown
@@ -85,17 +89,16 @@ func workloadGroup(g TestGroup, script *dsl.Script) rca.WorkloadGroup {
 		if engine.IsOpenWorkload(script) {
 			model = rca.ArrivalOpen
 		}
-	} else if g.RuntimeSettings != nil {
-		if g.RuntimeSettings.Pacing != nil {
-			pacing = *g.RuntimeSettings.Pacing
-		}
-		if g.RuntimeSettings.ThinkTime != nil {
-			think = *g.RuntimeSettings.ThinkTime
-		}
-		if g.RuntimeSettings.RunLogic != nil && g.RuntimeSettings.RunLogic.WorkloadModel != "" && g.RuntimeSettings.Pacing != nil {
-			model = rca.ArrivalClosed
-			if dsl.CanonicalWorkloadModel(g.RuntimeSettings.RunLogic.WorkloadModel) == "open" && dsl.CanonicalPacingType(pacing.Type) == "tps" && pacing.TPS > 0 {
-				model = rca.ArrivalOpen
+	} else if effective := mergeRuntimeSettings(root, g.RuntimeSettings); effective != nil {
+		probe := &dsl.Script{}
+		if err := applyRuntimeOverridesLayer(probe, effective); err == nil {
+			pacing, think = probe.Config.Pacing, probe.Config.ThinkTime
+			workloadModel := probe.Config.RunLogic.WorkloadModel
+			if workloadModel != "" && runtimeOverrideTouchesSection(effective, "pacing") && runtimeOverrideCoversPath(effective, "run_logic.workload_model") {
+				model = rca.ArrivalClosed
+				if dsl.CanonicalWorkloadModel(workloadModel) == "open" && dsl.CanonicalPacingType(pacing.Type) == "tps" && pacing.TPS > 0 {
+					model = rca.ArrivalOpen
+				}
 			}
 		}
 	}
@@ -179,28 +182,102 @@ func workloadPacingPolicy(pacing dsl.PacingConfig, think dsl.ThinkTimeConfig) st
 
 // workloadRuntimeDigest covers the scenario and group runtime overrides other
 // than pacing and think time, which each group key compares on its own. name
-// maps each group to the name it is compared under; nil keeps its own.
+// maps each group to the name it is compared under; nil keeps its own. Each
+// row is digested by what it applies (workloadRuntimeProjection), so rows
+// that differ only in how they are written digest alike.
 func workloadRuntimeDigest(p *RunArchiveProvenance, name func(string) string) string {
-	strip := func(settings *RuntimeSettingsOverride) *RuntimeSettingsOverride {
-		if settings == nil {
-			return nil
-		}
-		copied := *settings
-		copied.Pacing, copied.ThinkTime = nil, nil
-		return &copied
-	}
-	groups := map[string]*RuntimeSettingsOverride{}
+	groups := map[string]any{}
 	for _, g := range p.Groups {
 		key := g.Name
 		if name != nil {
 			key = name(g.Name)
 		}
-		groups[key] = strip(g.RuntimeSettings)
+		groups[key] = workloadRuntimeProjection(g.RuntimeSettings)
 	}
 	return comparisonDigest(struct {
-		Scenario *RuntimeSettingsOverride
-		Groups   map[string]*RuntimeSettingsOverride
-	}{strip(p.RuntimeSettings), groups})
+		Scenario any
+		Groups   map[string]any
+	}{workloadRuntimeProjection(p.RuntimeSettings), groups})
+}
+
+// workloadRuntimeOverride is the comparable form of one override row: the
+// sorted paths it applies other than pacing and think time, and the
+// configuration those paths produce. A v1 whole-section path stays distinct
+// from a leaf path, since the two apply differently.
+type workloadRuntimeOverride struct {
+	Fields         []string               `json:"fields"`
+	Config         dsl.ScriptConfig       `json:"config"`
+	Env            map[string]string      `json:"env,omitempty"`
+	RedactionRules []engine.RedactionRule `json:"redaction_rules,omitempty"`
+}
+
+// workloadRuntimeProjection returns the comparable form of row, or nil when
+// row applies nothing beyond pacing and think time. Path order, a v1 row
+// against the partial row listing the same paths, and pacing or think-time
+// paths do not change it. A row that no longer applies is compared as
+// stored, minus pacing and think time.
+func workloadRuntimeProjection(row *RuntimeSettingsOverride) any {
+	if row == nil {
+		return nil
+	}
+	fields := make([]string, 0, len(row.OverrideFields))
+	for _, path := range resolveEffectiveOverrideFields(row) {
+		if top := overrideFieldTopSection(path); top == "pacing" || top == "think_time" {
+			continue
+		}
+		fields = append(fields, path)
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	slices.Sort(fields)
+	fields = slices.Compact(fields)
+	probe := &dsl.Script{}
+	if err := applyRuntimeOverridesLayer(probe, row); err != nil {
+		stored := *row
+		stored.Pacing, stored.ThinkTime = nil, nil
+		return &stored
+	}
+	probe.Config.Pacing, probe.Config.ThinkTime = dsl.PacingConfig{}, dsl.ThinkTimeConfig{}
+	out := workloadRuntimeOverride{Fields: fields, Config: probe.Config}
+	for _, path := range fields {
+		switch {
+		case path == "env":
+			out.Env = row.Env
+		case strings.HasPrefix(path, "env."):
+			if out.Env == nil {
+				out.Env = map[string]string{}
+			}
+			key := strings.TrimPrefix(path, "env.")
+			out.Env[key] = row.Env[key]
+		case path == "redaction_rules":
+			out.RedactionRules = row.RedactionRules
+		}
+	}
+	return out
+}
+
+// runtimeOverrideTouchesSection reports whether o applies any path in
+// section: a v1 row when it carries the section, a partial row when it lists
+// the section or a path in it.
+func runtimeOverrideTouchesSection(o *RuntimeSettingsOverride, section string) bool {
+	for _, path := range resolveEffectiveOverrideFields(o) {
+		if overrideFieldTopSection(path) == section {
+			return true
+		}
+	}
+	return false
+}
+
+// runtimeOverrideCoversPath reports whether o applies canonicalPath, by
+// itself or through a section or ancestor it applies.
+func runtimeOverrideCoversPath(o *RuntimeSettingsOverride, canonicalPath string) bool {
+	for _, path := range resolveEffectiveOverrideFields(o) {
+		if runtimeOverridePathCovers(path, canonicalPath) {
+			return true
+		}
+	}
+	return false
 }
 
 // achievedComparisonTPS is the run's time-weighted successful transaction rate

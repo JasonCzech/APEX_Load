@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type {
   HTTPConfig,
@@ -12,6 +12,10 @@ import {
 } from './httpRequestDefaultsModel'
 import { httpSequenceRequests } from './scriptActionHelpers'
 import { isRecordedStateHeader } from './credentialPreviewPolicy'
+import { ClearableTextOverrideInput } from './runtime-settings/ScenarioOverrideFields'
+import { inheritedPlaceholder } from './runtimeFieldParsers'
+import type { RuntimeOverrideFieldRenderer } from './runtimeTabs/runtimeOverrideTabContext'
+import { TriStateField } from './RuntimeConfigFieldControls'
 
 export type HTTPRuntimeActionType = 'cookie_clear' | 'cache_clear' | 'http_connections_close'
 
@@ -23,14 +27,44 @@ interface HttpRequestDefaultsEditorProps {
   onNewUserEachIterationChange?: (enabled: boolean) => void
   originLabel?: string
   /**
-   * Hide the two-state cookie jar, clear-cookies, HTTP cache and trace context
-   * controls. The scenario/group override editor sets it and renders its own
-   * three-state (Inherit / Enabled / Disabled) controls for those paths.
+   * Hide the two-state cookie jar, clear-cookies, HTTP cache, new-user and
+   * trace context controls. The scenario/group override editor sets it and
+   * renders its own three-state (Inherit / Enabled / Disabled) controls for
+   * those paths.
    */
   hideBooleanPolicyControls?: boolean
   section: 'request' | 'session'
   value: HTTPConfig
+  /**
+   * Where the default header rows come from, for the effective request
+   * preview (defaults to originLabel).
+   */
+  headerOriginLabel?: string
+  /**
+   * An override layer (the scenario editor): each control carries its
+   * provenance badge and reset action, and the typed request inputs show this
+   * layer's own value with the inherited one as the placeholder, so emptying
+   * one inherits again.
+   */
+  overrideLayer?: HttpRequestDefaultsOverrideLayer
 }
+
+export interface HttpRequestDefaultsOverrideLayer {
+  renderField: RuntimeOverrideFieldRenderer
+  /** This layer's string override ("" for an override with no value), or undefined while it inherits. */
+  stringOverride: (path: string) => string | undefined
+  /** The HTTP settings the layers below supply. */
+  inherited: HTTPConfig
+  resetPaths: (...paths: string[]) => void
+}
+
+/** The default header rows (cookies included) are one override unit: the ordered list and the compatibility map. */
+const HEADER_UNIT_PATHS = ['http.default_header_list', 'http.default_headers'] as const
+const TYPED_REQUEST_FIELDS: ReadonlyArray<{ key: 'user_agent' | 'accept_encoding' | 'accept_language'; label: string; placeholder: string; wide?: boolean }> = [
+  { key: 'user_agent', label: 'User-Agent', placeholder: 'Mozilla/5.0 …', wide: true },
+  { key: 'accept_encoding', label: 'Accept-Encoding', placeholder: 'gzip, deflate, br' },
+  { key: 'accept_language', label: 'Accept-Language', placeholder: 'en-US,en;q=0.9' },
+]
 
 interface HeaderFinding {
   level: 'error' | 'warning'
@@ -39,6 +73,14 @@ interface HeaderFinding {
 
 interface PinnedCookie {
   enabled: boolean
+  name: string
+  value: string
+  /** The default-header entry this cookie was read from (absent for a new one). */
+  entryIndex?: number
+}
+
+/** A pinned-cookie row's typed name and value, kept while the row is edited. */
+interface CookieDraft {
   name: string
   value: string
 }
@@ -116,20 +158,35 @@ function defaultHeaderEntries(value: HTTPConfig): ScriptHeaderEntry[] {
 }
 
 function cookiePairs(entries: ScriptHeaderEntry[]): PinnedCookie[] {
-  return entries
-    .filter(entry => canonical(entry.name) === 'cookie')
-    .flatMap(entry => {
-      return entry.value.split(';').map(part => part.trim()).filter(Boolean).map(part => {
-        const separator = part.indexOf('=')
-        const name = separator >= 0 ? part.slice(0, separator).trim() : part
-        const value = separator >= 0 ? part.slice(separator + 1).trim() : ''
-        return {
-          enabled: enabled(entry),
-          name,
-          value,
-        }
-      })
+  return entries.flatMap((entry, entryIndex) => {
+    if (canonical(entry.name) !== 'cookie') return []
+    return entry.value.split(';').map(part => part.trim()).filter(Boolean).map(part => {
+      const separator = part.indexOf('=')
+      const name = separator >= 0 ? part.slice(0, separator).trim() : part
+      const value = separator >= 0 ? part.slice(separator + 1).trim() : ''
+      return {
+        enabled: enabled(entry),
+        name,
+        value,
+        entryIndex,
+      }
     })
+  })
+}
+
+function serializeCookie(cookie: PinnedCookie): string {
+  return `${cookie.name.trim()}=${cookie.value}`
+}
+
+/**
+ * Why a typed cookie name or value cannot be stored as written: the Cookie
+ * header separates pairs with ";" and a name from its value with the first
+ * "=", so those characters would split the row or move text into the value.
+ */
+function cookieTypingError(name: string, value: string): string {
+  if (/[;=]/.test(name)) return 'A cookie name cannot contain "=" or ";".'
+  if (value.includes(';')) return 'A cookie value cannot contain ";". Add another cookie instead.'
+  return ''
 }
 
 function headerFindings(entry: ScriptHeaderEntry, all: ScriptHeaderEntry[], httpVersion: string): HeaderFinding[] {
@@ -202,7 +259,7 @@ export function SocketCompatibilityPanel({
     <section className="http-socket-compatibility" aria-labelledby="socket-compatibility-heading">
       <div className="http-settings-card-heading">
         <div>
-          <h5 id="socket-compatibility-heading">Imported Socket Compatibility</h5>
+          <h5 id="socket-compatibility-heading">Imported socket compatibility</h5>
           <p>Source options are preserved for traceability. Supported values are mapped to typed settings; review-only values are never passed through as operating-system socket strings.</p>
         </div>
         {originLabel && <span className="http-setting-origin">{originLabel}</span>}
@@ -240,7 +297,7 @@ function sensitiveHeader(name: string): boolean {
 function previewHeaders(
   http: HTTPConfig,
   action?: ScriptActionDefinition,
-  defaultOrigin = 'Script default',
+  defaultOrigin = 'Script value',
 ): HeaderPreview {
   const typed: PreviewHeader[] = [
     ...(http.user_agent ? [{ name: 'User-Agent', value: http.user_agent, origin: 'Typed setting' }] : []),
@@ -351,7 +408,13 @@ export default function HttpRequestDefaultsEditor({
   hideBooleanPolicyControls = false,
   section,
   value,
+  headerOriginLabel,
+  overrideLayer,
 }: HttpRequestDefaultsEditorProps) {
+  // On an override layer the header rows are one field: the badge and reset cover both paths.
+  const headerUnitField = (label: string, control: ReactNode): ReactNode => (overrideLayer
+    ? overrideLayer.renderField(HEADER_UNIT_PATHS[0], label, control, true, () => overrideLayer.resetPaths(...HEADER_UNIT_PATHS), [HEADER_UNIT_PATHS[1]])
+    : control)
   const suggestionId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const headerNameRefs = useRef<Array<HTMLInputElement | null>>([])
@@ -410,19 +473,67 @@ export default function HttpRequestDefaultsEditor({
     ;[next[sourceIndex], next[targetIndex]] = [next[targetIndex], next[sourceIndex]]
     commitEntries(next)
   }
+  // Each Cookie entry stays where it is among the other default headers. An
+  // entry is rewritten only from its own cookies: an edit keeps a combined
+  // "a=1; b=2" entry as one entry, unless its cookies no longer share one
+  // enabled state; a new cookie is appended as an entry of its own.
   const commitCookies = (nextCookies: PinnedCookie[]) => {
-    const nonCookies = allEntries.filter(entry => canonical(entry.name) !== 'cookie')
-    const cookieEntries = nextCookies
-      .map(cookie => ({
-        name: 'Cookie',
-        value: `${cookie.name.trim()}=${cookie.value}`,
-        enabled: cookie.enabled,
-      }))
-    commitEntries([...nonCookies, ...cookieEntries])
+    const byEntry = new Map<number, PinnedCookie[]>()
+    const added: PinnedCookie[] = []
+    for (const cookie of nextCookies) {
+      if (cookie.entryIndex === undefined) added.push(cookie)
+      else byEntry.set(cookie.entryIndex, [...(byEntry.get(cookie.entryIndex) ?? []), cookie])
+    }
+    const next = allEntries.flatMap((entry, index): ScriptHeaderEntry[] => {
+      if (canonical(entry.name) !== 'cookie') return [entry]
+      const own = byEntry.get(index) ?? []
+      if (own.length === 0) return []
+      const before = cookiePairs([entry])
+      const unchanged = own.length === before.length && own.every((cookie, position) =>
+        cookie.name === before[position].name && cookie.value === before[position].value && cookie.enabled === before[position].enabled)
+      if (unchanged) return [{ ...entry, enabled: enabled(entry) }]
+      if (own.every(cookie => cookie.enabled === own[0].enabled)) {
+        return [{ ...entry, value: own.map(serializeCookie).join('; '), enabled: own[0].enabled }]
+      }
+      return own.map(cookie => ({ ...entry, value: serializeCookie(cookie), enabled: cookie.enabled }))
+    })
+    commitEntries([...next, ...added.map(cookie => ({ name: 'Cookie', value: serializeCookie(cookie), enabled: cookie.enabled }))])
+  }
+  // The row being typed into shows what was typed while it still stands for
+  // the stored cookie (the stored text is trimmed, so a space typed at the end
+  // survives) or while it cannot be stored (an inline error explains why).
+  // Each row keeps its own draft, by row position.
+  const [cookieDrafts, setCookieDrafts] = useState<ReadonlyMap<number, CookieDraft>>(() => new Map())
+  const cookieRow = (cookie: PinnedCookie, index: number) => {
+    const draft = cookieDrafts.get(index) ?? null
+    const typingError = draft ? cookieTypingError(draft.name, draft.value) : ''
+    const shown = draft && (typingError || (draft.name.trim() === cookie.name && draft.value.trim() === cookie.value))
+      ? draft
+      : { name: cookie.name, value: cookie.value }
+    return { shown, typingError }
+  }
+  // Leaving a row drops a draft the stored cookie already shows; one that
+  // cannot be stored stays, with its error, until it is corrected.
+  const leaveCookie = (index: number) => setCookieDrafts(current => {
+    const draft = current.get(index)
+    if (!draft || cookieTypingError(draft.name, draft.value)) return current
+    const next = new Map(current)
+    next.delete(index)
+    return next
+  })
+  const typeCookie = (index: number, typed: CookieDraft) => {
+    setCookieDrafts(current => new Map(current).set(index, typed))
+    if (cookieTypingError(typed.name, typed.value)) return
+    commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, ...typed } : item))
+  }
+  // A removed row takes its draft with it; the rows after it move up one.
+  const removeCookie = (index: number) => {
+    setCookieDrafts(current => new Map([...current].flatMap(([row, draft]) => row === index ? [] : [[row > index ? row - 1 : row, draft] as const])))
+    commitCookies(cookies.filter((_, itemIndex) => itemIndex !== index))
   }
 
   const selectedAction = requestActions[Math.min(previewActionIndex, Math.max(0, requestActions.length - 1))]
-  const headerPreview = previewHeaders(value, selectedAction, originLabel || 'Script default')
+  const headerPreview = previewHeaders(value, selectedAction, headerOriginLabel || originLabel || 'Script value')
   const previewValidationErrors = [
     ...headers.flatMap(header => headerFindings(header, headers, value.version || '')),
     ...(selectedAction?.header_list || []).flatMap(header =>
@@ -466,10 +577,10 @@ export default function HttpRequestDefaultsEditor({
   if (section === 'session') {
     return (
       <div className="http-settings-stack">
-        <section className="http-settings-card" aria-labelledby="pinned-cookie-heading">
+        {headerUnitField('Pinned cookies', <section className="http-settings-card" aria-labelledby="pinned-cookie-heading">
           <div className="http-settings-card-heading">
             <div>
-              <h5 id="pinned-cookie-heading">Pinned Cookies</h5>
+              <h5 id="pinned-cookie-heading">Pinned cookies</h5>
               <p>Use fixed routing or dark-launch cookies that must be sent on every authored request. Cookie-jar cleanup does not remove these values.</p>
             </div>
             <div className="http-settings-heading-actions">
@@ -509,51 +620,54 @@ export default function HttpRequestDefaultsEditor({
               <div className="http-cookie-grid-head" role="row">
                 <span role="columnheader">Enabled</span><span role="columnheader">Name</span><span role="columnheader">Value</span><span role="columnheader">Actions</span>
               </div>
-              {cookies.map((cookie, index) => (
-                <div className={`http-cookie-grid-row ${cookieNameError(cookie, cookies) ? 'invalid' : ''}`} role="row" key={`cookie-${index}`}>
+              {cookies.map((cookie, index) => {
+                const { shown, typingError } = cookieRow(cookie, index)
+                const finding = typingError || cookieNameError(cookie, cookies)
+                return (
+                <div className={`http-cookie-grid-row ${finding ? 'invalid' : ''}`} role="row" key={`cookie-${index}`}>
                   <span role="cell"><input aria-label={`Pinned cookie ${index + 1} enabled`} type="checkbox" checked={cookie.enabled} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, enabled: event.target.checked } : item))} /></span>
-                  <span role="cell"><input aria-invalid={Boolean(cookieNameError(cookie, cookies))} aria-label={`Pinned cookie ${index + 1} name`} value={cookie.name} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} placeholder="dark-route" /></span>
-                  <span role="cell"><input aria-label={`Pinned cookie ${index + 1} value`} type="text" value={cookie.value} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item))} placeholder="{{secret.dark_cookie}}" /></span>
-                  <span role="cell"><button type="button" className="btn-icon danger" aria-label={`Remove pinned cookie ${index + 1}`} onClick={() => commitCookies(cookies.filter((_, itemIndex) => itemIndex !== index))}>×</button></span>
-                  {cookieNameError(cookie, cookies) && <span className="http-cookie-finding" role="cell">{cookieNameError(cookie, cookies)}</span>}
+                  <span role="cell"><input aria-invalid={Boolean(finding)} aria-label={`Pinned cookie ${index + 1} name`} value={shown.name} onChange={event => typeCookie(index, { name: event.target.value, value: shown.value })} onBlur={() => leaveCookie(index)} placeholder="dark-route" /></span>
+                  <span role="cell"><input aria-invalid={typingError ? true : undefined} aria-label={`Pinned cookie ${index + 1} value`} type="text" value={shown.value} onChange={event => typeCookie(index, { name: shown.name, value: event.target.value })} onBlur={() => leaveCookie(index)} placeholder="{{secret.dark_cookie}}" /></span>
+                  <span role="cell"><button type="button" className="btn-icon danger" aria-label={`Remove pinned cookie ${index + 1}`} onClick={() => removeCookie(index)}>×</button></span>
+                  {finding && <span className="http-cookie-finding" role="cell">{finding}</span>}
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
           {cookies.some(cookie => cookie.value && !cookie.value.includes('{{secret.')) && (
             <div className="http-setting-warning" role="note">Pinned cookie values are sensitive. Prefer a {'{{secret.*}}'} reference.</div>
           )}
-        </section>
+        </section>)}
 
         <section className="http-settings-card" aria-labelledby="session-policy-heading">
           <div className="http-settings-card-heading">
-            <div><h5 id="session-policy-heading">Cookie Jar & Cache Lifecycle</h5><p>Control state learned from responses independently from pinned cookies.</p></div>
+            <div><h5 id="session-policy-heading">Cookie jar & cache lifecycle</h5><p>Control state learned from responses independently from pinned cookies.</p></div>
           </div>
+          {/* Tri-state: Default leaves the key unset, so the engine default applies. */}
+          {!hideBooleanPolicyControls && (
+            <div className="form-grid" data-testid="http-cookie-cache-policy">
+              <TriStateField path="config.http.cookies_enabled" value={value.cookies_enabled} onChange={next => onChange({ cookies_enabled: next })}
+                hint={<small className="form-hint">Store and send cookies learned from server responses.</small>} />
+              <TriStateField path="config.http.clear_cookies_per_iteration" value={value.clear_cookies_per_iteration} disabled={newUserEachIteration} onChange={next => onChange({ clear_cookies_per_iteration: next })}
+                hint={<small className="form-hint">Start each iteration without response-created cookie state.</small>} />
+              <TriStateField path="config.http.cache_enabled" value={value.cache_enabled} onChange={next => onChange({ cache_enabled: next })}
+                hint={<small className="form-hint">Maintain a bounded per-VUser response cache.</small>} />
+            </div>
+          )}
           <div className="scenario-option-grid">
             {!hideBooleanPolicyControls && (<>
-            <label className={`scenario-option-card ${value.cookies_enabled !== false ? 'selected' : ''}`}>
-              <input type="checkbox" checked={value.cookies_enabled !== false} onChange={event => onChange({ cookies_enabled: event.target.checked })} />
-              <div><strong>Enable cookie jar</strong><span>Store and send cookies learned from server responses.</span></div>
-            </label>
-            <label className={`scenario-option-card ${value.clear_cookies_per_iteration ? 'selected' : ''}`}>
-              <input type="checkbox" checked={Boolean(value.clear_cookies_per_iteration)} disabled={newUserEachIteration} onChange={event => onChange({ clear_cookies_per_iteration: event.target.checked })} />
-              <div><strong>Clear learned cookies each iteration</strong><span>Start each iteration without response-created cookie state.</span></div>
-            </label>
-            <label className={`scenario-option-card ${value.cache_enabled ? 'selected' : ''}`}>
-              <input type="checkbox" checked={Boolean(value.cache_enabled)} onChange={event => onChange({ cache_enabled: event.target.checked })} />
-              <div><strong>Simulate HTTP cache</strong><span>Maintain a bounded per-VUser response cache.</span></div>
-            </label>
-            </>)}
-            <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`}>
+            <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`} data-catalog-path="config.browser_emulation.cache.new_user_each_iteration">
               <input type="checkbox" checked={newUserEachIteration} onChange={event => onNewUserEachIterationChange?.(event.target.checked)} />
               <div><strong>Simulate a new user each iteration</strong><span>Clear both learned cookies and simulated cache before the next iteration.</span></div>
             </label>
+            </>)}
           </div>
         </section>
 
         <section className="http-settings-card" aria-labelledby="runtime-cleanup-heading">
           <div className="http-settings-card-heading">
-            <div><h5 id="runtime-cleanup-heading">Precise Runtime Cleanup</h5><p>Add a native action at the end of the current action list, then move it to the exact lifecycle point you need.</p></div>
+            <div><h5 id="runtime-cleanup-heading">Precise runtime cleanup</h5><p>Add a native action at the end of the current action list, then move it to the exact lifecycle point you need.</p></div>
           </div>
           {onAddRuntimeAction ? (
             <div className="http-runtime-actions">
@@ -566,7 +680,7 @@ export default function HttpRequestDefaultsEditor({
               ))}
             </div>
           ) : (
-            <div className="http-settings-empty">Cleanup actions are authored in the script sequence. Open the script’s Session &amp; Cache settings to insert one at an exact step.</div>
+            <div className="http-settings-empty">Cleanup actions are authored in the script sequence. Open the script’s Session &amp; cache settings to insert one at an exact step.</div>
           )}
         </section>
       </div>
@@ -585,9 +699,9 @@ export default function HttpRequestDefaultsEditor({
         </div>
       )}
 
-      <section className="http-settings-card" aria-labelledby="default-header-heading">
+      {headerUnitField('Default request headers', <section className="http-settings-card" aria-labelledby="default-header-heading" data-catalog-path="config.http.default_header_list">
         <div className="http-settings-card-heading">
-          <div><h5 id="default-header-heading">Default Request Headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
+          <div><h5 id="default-header-heading">Default request headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
           <div className="http-settings-heading-actions">
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
               setBulkEditor('headers')
@@ -620,9 +734,9 @@ export default function HttpRequestDefaultsEditor({
         )}
         <datalist id={suggestionId}>{COMMON_HEADERS.map(name => <option value={name} key={name}>{name}</option>)}</datalist>
         {headers.length === 0 ? (
-          <div className="http-settings-empty">No custom defaults. Typed browser identity and tracing settings still apply.</div>
+          <div className="http-settings-empty" data-catalog-path="config.http.default_headers">No custom defaults. Typed browser identity and tracing settings still apply.</div>
         ) : (
-          <div className="http-header-grid" role="table" aria-label="Default HTTP headers">
+          <div className="http-header-grid" role="table" aria-label="Default HTTP headers" data-catalog-path="config.http.default_headers">
             <div className="http-header-grid-head" role="row">
               <span role="columnheader">Enabled</span><span role="columnheader">Name</span><span role="columnheader">Value</span><span role="columnheader">Insert</span><span role="columnheader">Actions</span>
             </div>
@@ -657,24 +771,33 @@ export default function HttpRequestDefaultsEditor({
             })}
           </div>
         )}
-      </section>
+      </section>)}
 
       <section className="http-settings-card" aria-labelledby="typed-default-heading">
-        <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed Request Behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
+        <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed request behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
         <div className="form-grid">
-          <label className="full-width"><span>User-Agent</span><input value={value.user_agent || ''} onChange={event => onChange({ user_agent: event.target.value || undefined })} placeholder="Mozilla/5.0 …" /></label>
-          <label><span>Accept-Encoding</span><input value={value.accept_encoding || ''} onChange={event => onChange({ accept_encoding: event.target.value || undefined })} placeholder="gzip, deflate, br" /></label>
-          <label><span>Accept-Language</span><input value={value.accept_language || ''} onChange={event => onChange({ accept_language: event.target.value || undefined })} placeholder="en-US,en;q=0.9" /></label>
+          {TYPED_REQUEST_FIELDS.map(({ key, label, placeholder, wide }) => overrideLayer
+            ? overrideLayer.renderField(`http.${key}`, label, (
+              <ClearableTextOverrideInput
+                label={label}
+                path={`http.${key}`}
+                value={overrideLayer.stringOverride(`http.${key}`)}
+                inheritsValue={Boolean(overrideLayer.inherited[key])}
+                inheritPlaceholder={inheritedPlaceholder(overrideLayer.inherited[key])}
+                onChange={next => onChange({ [key]: next })}
+              />
+            ), wide)
+            : <label key={key} className={wide ? 'full-width' : undefined} data-catalog-path={`config.http.${key}`}><span>{label}</span><input value={value[key] || ''} onChange={event => onChange({ [key]: event.target.value || undefined })} placeholder={placeholder} /></label>)}
           {!hideBooleanPolicyControls && (<>
-          <label><span>Trace context</span><select value={value.traceparent === false ? 'false' : 'true'} onChange={event => onChange({ traceparent: event.target.value === 'true' })}><option value="true">Generate / propagate</option><option value="false">Disabled</option></select></label>
-          <label><span>Generated trace sampling</span><select value={value.traceparent_sampled === false ? 'false' : 'true'} onChange={event => onChange({ traceparent_sampled: event.target.value === 'true' })}><option value="true">Sampled</option><option value="false">Not sampled</option></select></label>
+          <TriStateField label="Trace context" path="config.http.traceparent" value={value.traceparent} enabledLabel="Generate / propagate" onChange={next => onChange({ traceparent: next })} />
+          <TriStateField label="Generated trace sampling" path="config.http.traceparent_sampled" value={value.traceparent_sampled} enabledLabel="Sampled" disabledLabel="Not sampled" onChange={next => onChange({ traceparent_sampled: next })} />
           </>)}
         </div>
       </section>
 
       <section className="http-settings-card" aria-labelledby="effective-preview-heading">
         <div className="http-settings-card-heading">
-          <div><h5 id="effective-preview-heading">Effective Request Preview</h5><p>Review the winning header layer for the selected request.</p></div>
+          <div><h5 id="effective-preview-heading">Effective request preview</h5><p>Review the winning header layer for the selected request.</p></div>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPreviewOpen(open => !open)} aria-expanded={previewOpen}>{previewOpen ? 'Hide preview' : 'Show preview'}</button>
         </div>
         {previewOpen && (

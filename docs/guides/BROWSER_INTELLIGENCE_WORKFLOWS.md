@@ -62,7 +62,7 @@ Selecting a document or opening the resource inspector displays per-request phas
 
 ## Document and navigation evidence
 
-Enable document lifecycle capture explicitly on a browser script—in the dashboard under **Runtime Settings › Browser › Capture page timings and Web Vitals** (or **Page timings and Web Vitals** on a scenario group, where group/scenario browser settings replace the script's browser block), or in DSL JSON:
+Enable document lifecycle capture explicitly on a browser script—in the dashboard under Runtime settings › Errors, logging & diagnostics › Browser diagnostics, **Capture document navigation metrics** (or **Page timings and Web Vitals** in the same group on a scenario group, where group/scenario browser settings replace the script's browser block), or in DSL JSON:
 
 ```json
 {
@@ -179,7 +179,7 @@ Browser HAR capture policies (`off`, `always`, `on_error`, `on_sla_breach`, and 
 When native HAR capture is `off` (or for contexts not covered by a native HAR), APEX Load derives a deterministic **Synthetic HAR 1.2** (`browser_har_synthetic.har`, algorithm `apexload.synthetic_har` v1) on demand from retained archive transaction network entries:
 
 - **Disjoint context coverage**: Contexts already covered by a native HAR carrying `evidence_generation` are omitted from the synthetic HAR (counted as `native_har`) so requests are not duplicated across native and synthetic downloads. If legacy native HARs lack `evidence_generation`, `_apexload.native_har_coverage_unknown` discloses the potential overlap.
-- **Zero fabrication and scrubbing**: Entries pass both safe-transaction sanitization and the native HAR credential/PII scrubber, and request/response bodies are always omitted (`body_policy: "omitted"`). Unmeasured optional HAR phases (`blocked`, `dns`, `connect`, `ssl`) use `-1`; required non-negative HAR 1.2 fields (`send`, `wait`, `receive`, `content.size`) use `0` when unmeasured and list every unmeasured field in `_apexload.unavailable_fields`. The top-level `_apexload` metadata records `fidelity: "synthetic"`, `capture_mode`, `completeness` (`partial` or `truncated` at 100,000 entries / 100 MiB), and omission tallies.
+- **Zero fabrication and scrubbing**: Entries pass both safe-transaction sanitization and the native HAR credential/PII scrubber, and request/response bodies are always omitted (`body_policy: "omitted"`). Unmeasured optional HAR phases (`blocked`, `dns`, `connect`, `ssl`) use `-1`; required non-negative HAR 1.2 fields (`send`, `wait`, `receive`, `content.size`) use `0` when unmeasured and list every unmeasured field in `_apexload.unavailable_fields`. The top-level `_apexload` metadata records `fidelity: "synthetic"`, `capture_mode`, `completeness` (`partial` or `truncated` at 100,000 entries / 100 MiB), and omission tallies. When a script leaves `config.log.redact_run_evidence` off, its entries keep the script-authored request side (secret-store values are still withheld) and `_apexload.authored_request_retained_entries` counts them.
 
 ### Downloads and exports
 

@@ -52,6 +52,15 @@
 .import-category-editbar:empty { display: none; }
 .import-category-editbar .import-category-actions { margin-left: 0; }
 .import-category-editbar > span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+/* Edit buttons for several categories stay in normal flow; only pending
+   Apply/Cancel actions are pinned, so the pinned bar stays one line. */
+.import-category-editbar.is-static { position: static; }
+.import-runtime-table :is(input, select, textarea, button) { scroll-margin-top: 9rem; }
+.import-runtime-modified-badge { display: inline-block; margin-left: .4rem; padding: 0 .35rem; border: 1px solid var(--border-color, var(--border)); border-radius: 3px; font-size: 11px; font-weight: 600; color: var(--text-primary); }
+.import-setting-input .kv-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .25rem 0; }
+.import-setting-input .kv-row input { min-width: 0; flex: 1 1 8rem; }
+.import-setting-input .settings-sub-group h5 { margin: 0 0 .25rem; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.import-setting-input textarea { width: 100%; box-sizing: border-box; font-family: var(--font-mono, monospace); font-size: 12px; }
 .import-runtime-content > .import-settings-section { margin: .5rem 0 1rem; }
 .import-runtime-content h3 { font-size: 14px; color: var(--text-secondary); }
 .import-runtime-table th, .import-runtime-table td, .import-parameters-table th, .import-parameters-table td { padding: .5rem .65rem; }

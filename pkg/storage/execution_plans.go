@@ -152,7 +152,8 @@ type ExecutionPlanEntry struct {
 	// validated under, recorded by the controller on every plan write (0 for
 	// rows written before it existed). A row keeps the semantics of the schema
 	// it was written under: keys a later schema recognizes stay ignored.
-	RuntimeOverridesSchema int    `json:"runtime_overrides_schema,omitempty"`
+	// Server-set: a write stamps the current schema over the client's value.
+	RuntimeOverridesSchema int    `json:"runtime_overrides_schema,omitempty" openapi:"readonly"`
 	FailurePolicy          string `json:"failure_policy,omitempty"` // halt | skip
 	// DataPools, when non-empty, overrides the scenario's shared data-pool
 	// bindings for this entry's run (the materialize step passes them through,
@@ -209,7 +210,7 @@ type ExecutionPlanRunEntry struct {
 	RuntimeOverrides json.RawMessage `json:"runtime_overrides,omitempty"`
 	// RuntimeOverridesSchema is copied from the plan entry (see
 	// ExecutionPlanEntry.RuntimeOverridesSchema).
-	RuntimeOverridesSchema int                       `json:"runtime_overrides_schema,omitempty"`
+	RuntimeOverridesSchema int                       `json:"runtime_overrides_schema,omitempty" openapi:"readonly"`
 	DataPools              []ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// ParameterOverrides holds sparse parameter overrides for this entry's run,
 	// keyed by effective group name, then parameter name.

@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -75,6 +76,11 @@ type ScenarioAuthoringDocument struct {
 	TelemetryBudgetPolicyID     string                             `json:"telemetry_budget_policy_id,omitempty"`
 	Groups                      []ScenarioAuthoringGroup           `json:"groups"`
 	DataPools                   []ScenarioAuthoringDataPoolBinding `json:"data_pools"`
+	// RuntimeSettingsIssues lists the stored runtime settings rows this
+	// controller cannot use, as the ordinary scenario read lists them: such a
+	// row reads as no runtime settings above, and the scenario cannot run
+	// until a save sends a row of its own for it.
+	RuntimeSettingsIssues []string `json:"runtime_settings_issues,omitempty" openapi:"readonly"`
 }
 
 type ScenarioAuthoringPlacement struct {
@@ -163,7 +169,13 @@ func buildScenarioAuthoringProjection(snapshot *storage.ScenarioAuthoringSnapsho
 		Groups:                      make([]ScenarioAuthoringGroup, 0, len(groups)),
 		DataPools:                   make([]ScenarioAuthoringDataPoolBinding, 0, len(snapshot.DataPools)),
 	}
-	for _, group := range groups {
+	if issue := storedRuntimeRowIssue("scenario", scenario.RuntimeSettings); issue != "" {
+		document.RuntimeSettingsIssues = append(document.RuntimeSettingsIssues, issue)
+	}
+	for index, group := range groups {
+		if issue := storedRuntimeRowIssue(fmt.Sprintf("group[%d]", index), group.RuntimeSettings); issue != "" {
+			document.RuntimeSettingsIssues = append(document.RuntimeSettingsIssues, issue)
+		}
 		document.Groups = append(document.Groups, ScenarioAuthoringGroup{
 			Name: group.Name, ScriptID: group.ScriptID, Role: group.Role, VUsers: group.VUsers,
 			RampUp: group.RampUp, RampDown: group.RampDown, StartOffset: group.StartOffset,

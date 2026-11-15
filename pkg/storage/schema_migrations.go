@@ -118,8 +118,18 @@ var schemaReleases = []schemaRelease{
 	{Version: 86, Name: "durable-telemetry-render-population", Fingerprint: "4c953fdf61a2762bfcafc2faa98f613a6079a5444ca579dc74940c78d2b870e4"},
 	{Version: 87, Name: "durable-llm-interval-summaries", Fingerprint: "f4a5491397cee54920613f667c09bd4f88dc763c26106677eade9d8115080f30"},
 	{Version: 88, Name: "durable-network-phase-interval-summaries", Fingerprint: "23887bb451dc17d7b388ba141e2eb5ffd1f8037c16743041c2614fe9ae02ef20"},
-	{Version: 89, Name: "scenario-group-parameter-overrides", Fingerprint: "f1922235d18eb2bf9deb3e56d0d96979886c884074ee2bd7ea2fb41e8f291407"},
+	{Version: 89, Name: partialRuntimeOverrideRowsPhase, Fingerprint: "58723582eb43bb4f05b8c03b25fd74419219ca3c819637f0d27c0c18b2d927ba"},
+	{Version: 90, Name: "scenario-group-parameter-overrides", Fingerprint: "e31e9be013a6ec0afd683321394fe9fae4c282fd048a0b83ee7d543e685ef396"},
 }
+
+// partialRuntimeOverrideRowsPhase names the marker release that first lets
+// runtime override rows carry override_fields (partial rows). It changes no
+// table: it exists so a controller built before it refuses to start against a
+// database this build has opened ("newer than supported"), instead of reading
+// partial rows as v1 whole-section rows and wiping the sections they leave
+// out. docs/ENTERPRISE_PLATFORM_RUNBOOK.md (Rollback expectations) gives the
+// upgrade order this check cannot enforce for replicas already running.
+const partialRuntimeOverrideRowsPhase = "runtime-settings-partial-override-rows"
 
 type SchemaMigrationRecord struct {
 	Version     int       `json:"version"`
@@ -197,6 +207,10 @@ func schemaConvergenceFingerprint() string {
 		"durable-scenario-content-revision-immediate-tracking",
 		"live-table-optional-seed-binding",
 		"durable-telemetry-render-population",
+		// Marker only (no DDL): from this release scenario, group, test and
+		// plan entry runtime override rows may carry override_fields, which
+		// a pre-release controller would apply as whole-section rows.
+		partialRuntimeOverrideRowsPhase,
 	} {
 		write("phase", phase, "")
 	}

@@ -771,6 +771,14 @@ func resolveProtoConfigSecrets(value any, resolver SecretResolver) any {
 			resolved[key] = interpolateSecretReferences(item, resolver)
 		}
 		return resolved
+	case []any:
+		// List-valued settings (Appium capability arrays such as
+		// appium:args) resolve element by element like maps do.
+		resolved := make([]any, len(typed))
+		for i := range typed {
+			resolved[i] = resolveProtoConfigSecrets(typed[i], resolver)
+		}
+		return resolved
 	case []map[string]any:
 		resolved := make([]map[string]any, len(typed))
 		for i := range typed {

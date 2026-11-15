@@ -172,6 +172,12 @@ func ValidationWarnings(script *dsl.Script) []string {
 	if warning := LightningReloadWarning(script); warning != "" {
 		warnings = append(warnings, warning)
 	}
+	if warning := dsl.BrowserHARSLAThresholdWarning(script); warning != "" {
+		warnings = append(warnings, warning)
+	}
+	if warning := dsl.LegacyProtocolSpellingWarning(script); warning != "" {
+		warnings = append(warnings, warning)
+	}
 
 	return warnings
 }

@@ -6,10 +6,14 @@ package api
 // exposes each group's effective runtime settings and script parameters for
 // inspection, and accepts targeted edits that are applied to the run in place:
 // the group is recompiled from its immutable base script through the same
-// revision machinery the queued-run editor uses, so every creation-time gate
-// (secret protection, runtime-settings review, Java Vuser approval, launch
-// conflicts) re-applies. Once a run has started the views stay readable but the
-// mutation endpoints refuse.
+// revision machinery the queued-run editor uses, so the per-group creation
+// gates (secret protection, project feature gates, runtime-settings review,
+// iteration-termination validation, Java Vuser approval, launch conflicts)
+// re-apply. Run-level creation gates (joint evidence categories, the start
+// offset bound against the run deadline) are not re-run: an edit changes only
+// runtime fields, never their inputs, and the recompile carries every other
+// group field unchanged. Once a run has started the views stay readable but
+// the mutation endpoints refuse.
 //
 // Env and redaction rules are deliberately not editable here — secrets and PII
 // policy stay in the scenario editor, mirroring apply-to-groups. Every applied
@@ -25,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -50,9 +55,12 @@ const (
 )
 
 var (
-	errTestGroupSettingsTestNotFound     = errors.New("test not found")
-	errTestGroupSettingsGroupNotFound    = errors.New("group not found")
-	errTestGroupSettingsPersist          = errors.New("failed to persist updated run settings")
+	errTestGroupSettingsTestNotFound  = errors.New("test not found")
+	errTestGroupSettingsGroupNotFound = errors.New("group not found")
+	errTestGroupSettingsPersist       = errors.New("failed to persist updated run settings")
+	// errTestGroupSettingsInternal is a failure no request could fix (an
+	// unexpected projection failure); it answers 500.
+	errTestGroupSettingsInternal         = errors.New("group settings could not be prepared")
 	errTestGroupSettingsRevisionRequired = errors.New("expected_revision is required")
 )
 
@@ -91,11 +99,16 @@ func testGroupSettingsEditableReason(status string) string {
 	if testGroupSettingsEditableStatus(status) {
 		return ""
 	}
+	if status == "SHAKEOUT_REVIEW" {
+		// The shakeout already ran these settings; the operator either
+		// continues the full load with them or cancels and changes them.
+		return "run is SHAKEOUT_REVIEW; settings were locked when the shakeout started; cancel the run and change them in the scenario editor, or continue the full load with these settings"
+	}
 	return fmt.Sprintf("run is %s; settings were locked when the run left the pre-start queue", status)
 }
 
 // commandCenterRuntimeFieldKeys is the field set the Command Center group
-// dialog may replace. It is the apply-to-groups vocabulary plus java_vuser
+// dialog may replace: the apply-to-groups vocabulary, java_vuser included
 // (safe here because the recompile re-runs the Java Env validation and the
 // authoring-approval executable-surface gate). Env and redaction rules remain
 // excluded: credentials and PII policy are never editable from the run view.
@@ -379,8 +392,13 @@ func projectTestGroupImportedRuntimeSource(script *dsl.Script) *TestGroupImporte
 // disclosure-safe state: the group's editable runtime override sections plus
 // the parameter/provenance projection. It deliberately excludes actions and
 // data-source contents, which can be large and cannot be edited here.
+//
+// Secret references (project and controller-reserved) are names, so they
+// stay in the digest: swapping one credential reference for another is an
+// edit a stale reader must conflict with. Literal credentials stay masked, so
+// the digest of an otherwise known row never reveals one.
 func testGroupEditableSettingsRevision(runtimeSettings *RuntimeSettingsOverride, script *dsl.Script) (string, error) {
-	maskedRuntime := maskRuntimeSettings(cloneRuntimeSettings(runtimeSettings))
+	maskedRuntime := maskRuntimeSettingsKeepingReferences(cloneRuntimeSettings(runtimeSettings))
 	editableRuntime := replaceRuntimeFields(nil, maskedRuntime, commandCenterEditableFieldList())
 	parameterSnapshot := testGroupParameterProjectionSnapshot(script)
 	parameters, err := projectTestGroupParameters(parameterSnapshot)
@@ -449,6 +467,25 @@ func (tr *TestRunner) durableTestGroupSettingsSnapshotForHARead(id string) (*Man
 	return managed, true, nil
 }
 
+// durableTerminalGroupScripts returns the compiled and base scripts the durable
+// row keeps for one group of a finished run, or nils when the row is missing,
+// no longer terminal, or does not hold that group at that index. Read-only: no
+// engine spec, secret or runtime material is restored into the runner.
+func (tr *TestRunner) durableTerminalGroupScripts(testID string, index int, groupName string) (*dsl.Script, *dsl.Script) {
+	if tr == nil || tr.testStore == nil {
+		return nil, nil
+	}
+	record, err := tr.testStore.GetTest(testID)
+	if err != nil || record == nil || record.ID != testID || !isTerminalTestStatus(record.Status) {
+		return nil, nil
+	}
+	groups := decodeStoredGroups(record.Groups)
+	if index < 0 || index >= len(groups) || groups[index].Name != groupName {
+		return nil, nil
+	}
+	return groups[index].script, groups[index].baseScript
+}
+
 func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName string) (*TestGroupRuntimeSettingsView, error) {
 	tr.refreshTestsForHARead()
 	test, durable, err := tr.durableTestGroupSettingsSnapshotForHARead(id)
@@ -484,8 +521,16 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 	testRuntimeSettings := cloneRuntimeSettings(test.RuntimeSettings)
 	baseScript := group.baseScript
 	compiledScript := group.script
+	readDurableScripts := locked && test.terminalGroupRuntimeTrimmed && isTerminalTestStatus(status) &&
+		baseScript == nil && compiledScript == nil
 	if locked {
 		tr.mu.RUnlock()
+	}
+	if readDurableScripts {
+		// Terminal compaction discarded this group's compiled and base scripts from
+		// memory; the durable row keeps both, so the finished run's view reads them
+		// from there (as an HA follower does) without putting them back in memory.
+		compiledScript, baseScript = tr.durableTerminalGroupScripts(testID, index, group.Name)
 	}
 
 	revision, err := testGroupEditableSettingsRevision(groupRuntimeSettings, compiledScript)
@@ -546,6 +591,17 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if len(normalizedFields) == 0 {
 		return nil, fmt.Errorf("at least one runtime settings field is required")
 	}
+	if err := validateRuntimeOverrideFieldCount(incoming); err != nil {
+		return nil, err
+	}
+	// An unknown override_fields path is refused up front: path resolution
+	// would otherwise fall back to the raw list, match nothing, and leave a
+	// partial request stored as a v1 whole-section row.
+	if incoming != nil && len(incoming.OverrideFields) > 0 {
+		if _, err := normalizeRuntimeOverrideFields(incoming.OverrideFields); err != nil {
+			return nil, err
+		}
+	}
 	if incoming != nil && (len(incoming.Env) > 0 || len(incoming.RedactionRules) > 0) {
 		return nil, fmt.Errorf("env and redaction rules cannot be edited from the command center; use the scenario editor")
 	}
@@ -570,6 +626,19 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		return nil, errNotExecutionLeader
 	}
 
+	// The recompile enforces project feature gates (sampled message detail,
+	// control_parallel) the way creation does, so it needs the project's real
+	// quota snapshot. Load it before taking the runner lock.
+	tr.mu.RLock()
+	var quotaProjectID, quotaPoolID string
+	if current := tr.tests[id]; current != nil {
+		quotaProjectID = current.ProjectID
+		quotaPoolID = testAssignedPoolID(current)
+	}
+	projectStore := tr.projectStore
+	tr.mu.RUnlock()
+	projectQuotaEvidence := loadProjectQuotaEvidence(projectStore, quotaProjectID, quotaPoolID)
+
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	test, ok := tr.tests[id]
@@ -586,6 +655,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	oldGroup := test.Groups[index]
 	currentRevision, err := requireTestGroupSettingsRevision(expectedRevision, oldGroup.RuntimeSettings, oldGroup.script)
 	if err != nil {
+		return nil, err
+	}
+	if err := rejectInapplicableGroupRuntimeFields(selectedIncoming, normalizedFields, oldGroup.Protocol); err != nil {
 		return nil, err
 	}
 	// A test rehydrated after a restart/failover has no claimed execution
@@ -606,8 +678,18 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	merged := replaceRuntimeFields(storedSettings, incoming, normalizedFields)
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
-	merged = reconcileGroupRuntimeSecrets(merged, storedSettings)
-	changes := runtimeSettingsFieldChanges(storedSettings, merged, normalizedFields)
+	report := &runtimeReconcileReport{}
+	merged = reconcileGroupRuntimeSecretsReporting(merged, storedSettings, report)
+	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
+		return nil, err
+	}
+	if err := rejectBrowserInertHTTPWrites(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields, oldGroup.Protocol); err != nil {
+		return nil, err
+	}
+	// Compare what is stored and applied: a partial row keeps only the values
+	// at its listed paths (the recompile drops the rest), so an unlisted value
+	// the client sent is not a change.
+	changes := runtimeSettingsFieldChanges(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields)
 	if len(changes) == 0 {
 		return &TestGroupRuntimeSettingsUpdateResult{
 			TestID:          test.ID,
@@ -636,6 +718,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		VUsers:                       oldGroup.VUsers,
 		RampUp:                       oldGroup.RampUp,
 		RampDown:                     oldGroup.RampDown,
+		StartOffset:                  oldGroup.StartOffset,
 		Stages:                       cloneLoadStages(oldGroup.Stages),
 		Iterations:                   iterations,
 		RuntimeSettings:              merged,
@@ -644,6 +727,14 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
 		dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
 		runtimeSecretScope:           test.ID,
+		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+		// A plan entry run keeps its root row's plain usernames literal, as
+		// creation and restore compile it.
+		literalRuntimeIdentities: test.ExecutionPlan != nil,
+	}
+	projectQuota, quotaOK := projectQuotaEvidence.quotaFor(test)
+	if !quotaOK && test.Status != "DRAFT" {
+		return nil, fmt.Errorf("project quota evidence changed or is unavailable; retry the runtime settings update")
 	}
 	newGroup, newSpec, err := tr.compileManagedTestGroupForModeWithRevisionLocked(
 		index,
@@ -654,9 +745,20 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		test.ScenarioMode,
 		&test.Groups[index],
 		false,
+		projectQuota,
 	)
 	if err != nil {
 		return nil, err
+	}
+	// Creation fills the group's schedule bookkeeping after the compile; a
+	// runtime-settings edit changes none of it.
+	newGroup.TargetDuration = oldGroup.TargetDuration
+	newGroup.EffectiveEndAt = cloneTimePtr(oldGroup.EffectiveEndAt)
+	newGroup.RuntimeState = oldGroup.RuntimeState
+	newGroup.EndedAt = cloneTimePtr(oldGroup.EndedAt)
+	if oldGroup.ActiveStage != nil {
+		activeStage := *oldGroup.ActiveStage
+		newGroup.ActiveStage = &activeStage
 	}
 	// Newly protected plaintext from this request would exist only in leader
 	// memory: it bypasses the governed secret-provisioning pipeline (durable
@@ -677,7 +779,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		newSpec.SecretResolver = overlayRuntimeSecretResolver(newGroup.runtimeSecretValues, tr.boundSecretResolverForRunGroup(test, index, newSpec.Script.ProjectID))
 	}
 	if len(newGroup.runtimeSecretValues) > 0 {
-		augmented, redactErr := engine.WithSecretValueRedactionChecked(newSpec.RedactionConfig, runtimeSecretValueList(newGroup.runtimeSecretValues))
+		// Short identity-only user names stay out of the bare-substring
+		// matcher, as on the create and restore paths.
+		augmented, redactErr := engine.WithSecretValueRedactionChecked(newSpec.RedactionConfig, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(newSpec.Script, newGroup.runtimeSecretValues)))
 		if redactErr != nil {
 			return nil, fmt.Errorf("prepare runtime credential redaction: %w", redactErr)
 		}
@@ -689,6 +793,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	candidateSpecs := append([]engine.GroupConfig(nil), test.groupSpecs...)
 	candidateSpecs[index] = newSpec
 	applyTransactionResponseTimeSLAThresholds(test.GoalConfig, candidateGroups, candidateSpecs)
+	if err := validateIterationEngineGroups(test.TerminationMode, candidateSpecs); err != nil {
+		return nil, err
+	}
 	review := buildRuntimeSettingsScenarioReview(candidateGroups, candidateSpecs)
 	if review != nil && review.Status == "blocked" {
 		return nil, fmt.Errorf("runtime settings blocked: %s", review.Summary)
@@ -739,9 +846,13 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if review != nil {
 		reviewStatus = review.Status
 	}
+	// The edit has committed, so a revision that cannot be computed is
+	// omitted rather than reported as a failed save; the editor reloads
+	// before its next save.
 	newRevision, err := testGroupEditableSettingsRevision(newGroup.RuntimeSettings, newGroup.script)
 	if err != nil {
-		return nil, err
+		slog.Warn("group runtime settings saved, but the new revision could not be computed", "test", test.ID, "group", newGroup.Name, "error", err)
+		newRevision = ""
 	}
 	return &TestGroupRuntimeSettingsUpdateResult{
 		TestID:          test.ID,
@@ -816,8 +927,18 @@ func (tr *TestRunner) getTestGroupParametersView(id string, groupName string, su
 		dataSources = cloneParameterSummaryDataSources(group.script.DataSources)
 	}
 	runtimeSettings = cloneRuntimeSettings(group.RuntimeSettings)
+	readDurableScript := locked && test.terminalGroupRuntimeTrimmed && isTerminalTestStatus(test.Status) && group.script == nil
 	if locked {
 		tr.mu.RUnlock()
+	}
+	if readDurableScript {
+		// Terminal compaction discarded this group's compiled script from memory; the
+		// durable row keeps it, so the finished run's parameters read from there (as the
+		// runtime-settings view does) without putting it back in memory.
+		if compiled, _ := tr.durableTerminalGroupScripts(view.TestID, index, group.Name); compiled != nil {
+			parameterScript = testGroupParameterProjectionSnapshot(compiled)
+			dataSources = cloneParameterSummaryDataSources(compiled.DataSources)
+		}
 	}
 
 	revision, err := testGroupEditableSettingsRevision(runtimeSettings, parameterScript)
@@ -1005,11 +1126,15 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 		// Projection is expected to be infallible for a script that was just
 		// validated and persisted, but fail closed rather than returning the raw
 		// execution parameters if an unexpected value defeats JSON projection.
-		return nil, fmt.Errorf("project updated group parameters: %w", err)
+		return nil, fmt.Errorf("%w: project updated group parameters: %v", errTestGroupSettingsInternal, err)
 	}
+	// The edit has committed, so a revision that cannot be computed is
+	// omitted rather than reported as a failed save; the editor reloads
+	// before its next save.
 	newRevision, err := testGroupEditableSettingsRevision(group.RuntimeSettings, newScript)
 	if err != nil {
-		return nil, err
+		slog.Warn("group parameters saved, but the new revision could not be computed", "test", test.ID, "group", group.Name, "error", err)
+		newRevision = ""
 	}
 	return &TestGroupParametersUpdateResult{
 		TestID:     test.ID,
@@ -1645,15 +1770,172 @@ func inlineDataRowCount(source dsl.DataSource) int {
 	return rows
 }
 
+// rejectInapplicableGroupRuntimeFields refuses a value for a field that does
+// not apply to the group's script protocol (apply-to-groups skips the same
+// fields). Clearing such a field stays allowed, so a section left over from
+// another protocol can still be removed. A group with no recorded protocol is
+// not checked.
+func rejectInapplicableGroupRuntimeFields(selected *RuntimeSettingsOverride, fields []string, protocol string) error {
+	if strings.TrimSpace(protocol) == "" {
+		return nil
+	}
+	for _, field := range fields {
+		if fieldApplicableForProtocol(field, protocol) || runtimeSettingsFieldValue(selected, field) == nil {
+			continue
+		}
+		return fmt.Errorf("runtime settings field %q does not apply to this group's %s script; it can only be cleared", field, protocol)
+	}
+	return nil
+}
+
+// rejectBrowserInertHTTPWrites refuses a new HTTP value a browser group would
+// ignore: the browser adapter reads only HTTP errors as warnings from the
+// HTTP section (browserHonoredHTTPLeaves) and takes its proxy, credentials,
+// certificates and timeouts from browser_config. A value the row already
+// holds may stay (a stored row keeps loading) and clearing one is allowed.
+func rejectBrowserInertHTTPWrites(before, after *RuntimeSettingsOverride, fields []string, protocol string) error {
+	if !slices.Contains(fields, "http") {
+		return nil
+	}
+	return rejectBrowserInertHTTPValues(after, protocol, before)
+}
+
+// rejectBrowserInertHTTPValues refuses an HTTP leaf of after (as applied) that
+// a browser script ignores, unless one of priors (as applied) already holds
+// that value. Rows of other protocols pass.
+func rejectBrowserInertHTTPValues(after *RuntimeSettingsOverride, protocol string, priors ...*RuntimeSettingsOverride) error {
+	if !protocolFamilyIsBrowser(protocol) || after == nil || after.HTTP == nil {
+		return nil
+	}
+	leaves := func(settings *RuntimeSettingsOverride) map[string]any {
+		out := map[string]any{}
+		if settings == nil || settings.HTTP == nil {
+			return out
+		}
+		var tree map[string]any
+		if raw, err := json.Marshal(settings.HTTP); err == nil && json.Unmarshal(raw, &tree) == nil {
+			flattenRuntimeLeaves("http", tree, out)
+		}
+		return out
+	}
+	prior := make([]map[string]any, 0, len(priors))
+	for _, row := range priors {
+		prior = append(prior, leaves(row))
+	}
+	next := leaves(after)
+	paths := make([]string, 0, len(next))
+	for path := range next {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	for _, path := range paths {
+		if browserHTTPPathHonored(path) || slices.ContainsFunc(prior, func(held map[string]any) bool {
+			value, ok := held[path]
+			return ok && reflect.DeepEqual(value, next[path])
+		}) {
+			continue
+		}
+		return fmt.Errorf("runtime settings field %q does not apply to this group's browser script: the browser reads only HTTP errors as warnings from the HTTP section and takes its proxy, credentials, certificates and timeouts from its browser settings; it can only be cleared", path)
+	}
+	return nil
+}
+
+// rejectBrowserInertGroupHTTPWritesLocked applies rejectBrowserInertHTTPValues
+// to each client-written group row whose script is a browser script. priors
+// returns the stored rows a group's values may come from (the source's scope
+// row and group rows); their values stay accepted.
+func (tr *TestRunner) rejectBrowserInertGroupHTTPWritesLocked(groups []CreateGroupEntry, priors func(int) []*RuntimeSettingsOverride) error {
+	for i := range groups {
+		row := groups[i].RuntimeSettings
+		if row == nil || row.HTTP == nil {
+			continue
+		}
+		stored := tr.scripts[tr.resolveRefKeyLocked(groups[i].ScriptID)]
+		if stored == nil || stored.Script == nil {
+			continue
+		}
+		var held []*RuntimeSettingsOverride
+		if priors != nil {
+			for _, prior := range priors(i) {
+				held = append(held, runtimeSettingsAsApplied(prior))
+			}
+		}
+		if err := rejectBrowserInertHTTPValues(runtimeSettingsAsApplied(row), stored.Script.Protocol, held...); err != nil {
+			return fmt.Errorf("%s: %w", runtimeReconcileGroupOwner(groups[i].Name, i), err)
+		}
+	}
+	return nil
+}
+
+// storedScenarioRuntimeRows returns the scenario-root row and every group row
+// a stored scenario holds (nil rows dropped).
+func storedScenarioRuntimeRows(scenario *StoredScenario) []*RuntimeSettingsOverride {
+	if scenario == nil {
+		return nil
+	}
+	rows := []*RuntimeSettingsOverride{}
+	if scenario.RuntimeSettings != nil {
+		rows = append(rows, scenario.RuntimeSettings)
+	}
+	for _, ref := range scenario.Scripts {
+		if ref.RuntimeSettings != nil {
+			rows = append(rows, ref.RuntimeSettings)
+		}
+	}
+	return rows
+}
+
+// managedTestRuntimeRows returns the run-level row and every group row a
+// stored run holds (nil rows dropped).
+func managedTestRuntimeRows(test *ManagedTest) []*RuntimeSettingsOverride {
+	if test == nil {
+		return nil
+	}
+	rows := []*RuntimeSettingsOverride{}
+	if test.RuntimeSettings != nil {
+		rows = append(rows, test.RuntimeSettings)
+	}
+	for index := range test.Groups {
+		if test.Groups[index].RuntimeSettings != nil {
+			rows = append(rows, test.Groups[index].RuntimeSettings)
+		}
+	}
+	return rows
+}
+
+// flattenRuntimeLeaves writes each non-empty leaf of a decoded JSON tree under
+// prefix as a dot path.
+func flattenRuntimeLeaves(prefix string, node map[string]any, out map[string]any) {
+	for key, value := range node {
+		path := prefix + "." + key
+		if child, ok := value.(map[string]any); ok {
+			flattenRuntimeLeaves(path, child, out)
+			continue
+		}
+		out[path] = value
+	}
+}
+
+// runtimeSettingsAsApplied returns a partial row (non-empty override_fields)
+// projected to its listed paths, the shape the recompile stores and applies.
+// A v1 row is returned unchanged: it applies its sections whole.
+func runtimeSettingsAsApplied(settings *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if settings == nil || len(settings.OverrideFields) == 0 {
+		return settings
+	}
+	return mergeRuntimeSettingsPartial(nil, settings)
+}
+
 // runtimeSettingsFieldChanges returns the masked {from,to} pair for every
 // requested field whose effective value actually changed. Change detection
 // compares the UNMASKED values: masking first would collapse a credential-only
 // edit (stored protected reference vs new plaintext) into the same redaction
 // sentinel on both sides and silently swallow the update as a no-op. Only the
-// emitted from/to payload is masked.
+// emitted from/to payload is masked; a project-secret reference is a name, so
+// the audit says which secret a credential bound before and after.
 func runtimeSettingsFieldChanges(before, after *RuntimeSettingsOverride, fields []string) map[string]any {
-	maskedBefore := maskRuntimeSettings(cloneRuntimeSettings(before))
-	maskedAfter := maskRuntimeSettings(cloneRuntimeSettings(after))
+	maskedBefore := maskRuntimeSettingsPortable(cloneRuntimeSettings(before))
+	maskedAfter := maskRuntimeSettingsPortable(cloneRuntimeSettings(after))
 	changes := map[string]any{}
 	for _, field := range fields {
 		// Under partial semantics the listed paths decide what applies, so
@@ -1905,6 +2187,13 @@ func sortStrings(values []string) {
 	sort.Strings(values)
 }
 
+// Codes of the two group settings 409s, so an editor can tell a run that
+// has started from a stale revision.
+const (
+	testGroupSettingsCodeNotEditable      = "not_editable"
+	testGroupSettingsCodeRevisionConflict = "revision_conflict"
+)
+
 func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 	var notEditable *testGroupSettingsNotEditableError
 	var revisionConflict *testGroupSettingsRevisionConflictError
@@ -1914,16 +2203,50 @@ func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errTestGroupSettingsGroupNotFound):
 		writeError(w, http.StatusNotFound, "group not found")
 	case errors.As(err, &notEditable):
-		writeError(w, http.StatusConflict, err.Error())
+		writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": testGroupSettingsCodeNotEditable})
 	case errors.As(err, &revisionConflict):
-		writeError(w, http.StatusConflict, err.Error())
+		writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": testGroupSettingsCodeRevisionConflict})
 	case errors.Is(err, errNotExecutionLeader):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, errTestGroupSettingsPersist):
+	case errors.Is(err, errTestGroupSettingsPersist), errors.Is(err, errTestGroupSettingsInternal):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
+}
+
+// testGroupSettingsFailureReason is the bounded, value-free reason a failed
+// group settings audit row records: the class writeTestGroupSettingsError
+// answers with, never the error text, which can quote requested values.
+func testGroupSettingsFailureReason(err error) string {
+	var notEditable *testGroupSettingsNotEditableError
+	var revisionConflict *testGroupSettingsRevisionConflictError
+	switch {
+	case errors.Is(err, errTestGroupSettingsTestNotFound), errors.Is(err, errTestGroupSettingsGroupNotFound):
+		return "not_found"
+	case errors.As(err, &notEditable):
+		return testGroupSettingsCodeNotEditable
+	case errors.As(err, &revisionConflict):
+		return testGroupSettingsCodeRevisionConflict
+	case errors.Is(err, errNotExecutionLeader):
+		return "not_execution_leader"
+	case errors.Is(err, errTestGroupSettingsPersist):
+		return "persist_failed"
+	case errors.Is(err, errTestGroupSettingsInternal):
+		return "internal_error"
+	default:
+		return "invalid_request"
+	}
+}
+
+// testGroupSettingsFailureAuditDetails is details plus the failure reason.
+func testGroupSettingsFailureAuditDetails(details map[string]any, err error) map[string]any {
+	out := make(map[string]any, len(details)+1)
+	for key, value := range details {
+		out[key] = value
+	}
+	out["reason"] = testGroupSettingsFailureReason(err)
+	return out
 }
 
 // OpenAPI-Responses: 404, 500
@@ -1946,7 +2269,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 		Fields           []string                 `json:"fields"`
 		ExpectedRevision string                   `json:"expected_revision"`
 	}
-	if !decodeJSONBody(w, r, &req) {
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.ExpectedRevision) == "" {
@@ -1996,7 +2319,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 			"test",
 			auditView.TestID,
 			auditView.ProjectID,
-			auditDetails,
+			testGroupSettingsFailureAuditDetails(auditDetails, err),
 		); auditErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "runtime settings audit outcome could not be persisted")
 			return
@@ -2089,7 +2412,7 @@ func (s *Server) handleUpdateTestGroupParameters(w http.ResponseWriter, r *http.
 			"test",
 			auditView.TestID,
 			auditView.ProjectID,
-			auditDetails,
+			testGroupSettingsFailureAuditDetails(auditDetails, err),
 		); auditErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "parameter audit outcome could not be persisted")
 			return

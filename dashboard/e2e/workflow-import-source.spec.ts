@@ -45,7 +45,7 @@ test('source catalog search and importer guidance stay consistent across formats
       await expect(page.getByRole('heading', { name: 'Import Coverage', exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Close', exact: true }).click()
     }
-    if (query === 'Request / Response') await expect(page.getByRole('textbox', { name: 'Primary Sample', exact: true })).toBeVisible()
+    if (query === 'Request / Response') await expect(page.getByRole('textbox', { name: 'Primary sample', exact: true })).toBeVisible()
     if (query === 'HAR Traffic') await expect(page.getByRole('button', { name: 'Drop an optional comparison HAR file here' })).toBeVisible()
     await page.getByRole('button', { name: 'Back', exact: true }).click()
   }

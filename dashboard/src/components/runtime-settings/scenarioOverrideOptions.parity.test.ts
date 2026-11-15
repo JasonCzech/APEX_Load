@@ -1,30 +1,44 @@
 import { describe, expect, it } from 'vitest'
-import catalogSource from '../../../../pkg/dsl/config_catalog.go?raw'
 import validateSource from '../../../../pkg/dsl/validate.go?raw'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
+import dslTypesSource from '../../../../pkg/dsl/types.go?raw'
+import httpLimitsSource from '../../../../pkg/protocol/httpcontract/limits.go?raw'
+import { MAX_THINK_TIME_MULTIPLIER } from '../thinkTimeConfig'
+import groupEditorSource from '../RuntimeSettingsGroupEditor.tsx?raw'
+import httpSoapSpecControlSource from '../runtimeTabs/HttpSoapSpecOverrideFields.tsx?raw'
+import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
+import * as overrideOptions from './scenarioOverrideOptions'
 import {
   LOG_MAX_RESPONSE_BYTES,
   MAX_ARRIVAL_BURSTINESS,
+  MAX_ERROR_RETRIES,
+  MAX_HTTP_CONNS_PER_HOST,
+  MAX_HTTP_REDIRECTS,
+  MAX_HTTP_TIMEOUT_MS,
+  MAX_PROTOCOL_TIMEOUT_MS,
+  MAX_THINK_TIME_PERCENT,
   RETRY_ON_OPTIONS,
   SCENARIO_OVERRIDE_SELECT_OPTIONS,
 } from './scenarioOverrideOptions'
+
+// The group editor and the tabs split out of it (one file per canonical group).
+const groupEditorTabSources = Object.values(import.meta.glob<string>([
+  '../runtimeTabs/TargetIdentityOverrideTab.tsx',
+  '../runtimeTabs/ThinkTimeOverrideTab.tsx',
+  '../runtimeTabs/RunLogicPacingOverrideTabs.tsx',
+  '../runtimeTabs/ErrorsLoggingOverrideTab.tsx',
+  '../runtimeTabs/HttpTransportOverrideTab.tsx',
+  '../runtimeTabs/BrowserEmulationOverrideTab.tsx',
+], { query: '?raw', import: 'default', eager: true }))
+const groupEditorSources = [groupEditorSource, ...groupEditorTabSources].join('\n')
 
 // The scenario/group override editor's select values must be the ones the
 // backend accepts: the Go catalog's Options (guarded against the validators by
 // TestConfigCatalogOptionsMatchValidators) and, for retry_on (a string list
 // the catalog leaves open), the validator message itself.
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-function catalogOptions(path: string): string[] | undefined {
-  const start = catalogSource.search(new RegExp(`Path:\\s*"${escapeRegExp(path)}"`))
-  if (start < 0) return undefined
-  const end = catalogSource.indexOf('\n\t},', start)
-  const block = catalogSource.slice(start, end)
-  const match = block.match(/Options:\s*\[\]string\{([^}]*)\}/)
-  if (!match) return undefined
-  return match[1].split(',').map(item => item.trim()).filter(Boolean).map(item => JSON.parse(item) as string)
+function catalogOptions(path: string): readonly string[] | undefined {
+  return runtimeConfigField(path)?.options
 }
 
 // Accepted spellings the editor does not offer: the legacy alias for gaussian,
@@ -32,6 +46,13 @@ function catalogOptions(path: string): string[] | undefined {
 const NOT_OFFERED: Record<string, string[]> = {
   'config.think_time.type': ['normal'],
   'config.run_logic.termination_mode': [''],
+  // The empty proxy mode and auth scheme are the editors' Inherit / explicit None.
+  'config.http.proxy_mode': [''],
+  'config.http.auth.type': [''],
+  // An empty device profile or orientation is the editor's Inherit.
+  'config.browser.device_profile': [''],
+  'config.browser.orientation': [''],
+  'config.browser_emulation.mode': [''],
 }
 
 describe('scenario override options parity with pkg/dsl', () => {
@@ -64,5 +85,45 @@ describe('scenario override options parity with pkg/dsl', () => {
   it('bounds numeric overrides as validation does', () => {
     expect(validateSource).toContain(`config.log.max_response_bytes must be between 0 and ${LOG_MAX_RESPONSE_BYTES}`)
     expect(validateSource).toMatch(new RegExp(`pacing\\.Burstiness > ${MAX_ARRIVAL_BURSTINESS}\\b`))
+  })
+
+  it('bounds HTTP, think-time and retry overrides by the Go limits', () => {
+    const goInt = (source: string, name: string) => {
+      const match = source.match(new RegExp(`\\b${name}\\s*=\\s*([0-9_]+)`))
+      return match ? Number(match[1].replace(/_/g, '')) : undefined
+    }
+    expect(httpLimitsSource).toMatch(/\bMaxConfiguredTimeout\s*=\s*time\.Hour\b/)
+    expect(MAX_HTTP_TIMEOUT_MS).toBe(60 * 60 * 1000)
+    expect(goInt(httpLimitsSource, 'MaxConfiguredConnsPerHost')).toBe(MAX_HTTP_CONNS_PER_HOST)
+    expect(goInt(httpLimitsSource, 'MaxConfiguredRedirects')).toBe(MAX_HTTP_REDIRECTS)
+    expect(goInt(dslTypesSource, 'MaxConfiguredProtocolTimeoutMS')).toBe(MAX_PROTOCOL_TIMEOUT_MS)
+    expect(goInt(dslTypesSource, 'MaxErrorRetries')).toBe(MAX_ERROR_RETRIES)
+    expect(goInt(dslTypesSource, 'MaxThinkTimeMultiplier')).toBe(MAX_THINK_TIME_MULTIPLIER)
+    expect(validateSource).toContain('max: 100 * MaxThinkTimeMultiplier')
+    expect(MAX_THINK_TIME_PERCENT).toBe(100 * MAX_THINK_TIME_MULTIPLIER)
+  })
+
+  it('offers the catalog HTTP versions, the empty one as its Auto-negotiate entry', () => {
+    expect(HTTP_VERSION_OPTIONS.map(option => option.value)).toEqual(catalogOptions('config.http.version'))
+  })
+
+  // A select whose options the group editor writes out by hand escapes the
+  // checks above; every option list it maps must be one they cover.
+  it('builds every group editor select from a list the parity checks cover', () => {
+    // Tri-state booleans (Inherit, true, false) are not enum-backed.
+    // The shared HTTP/SOAP control takes its options from the field specs (httpSoapOverrideFieldSpecs.parity.test.ts).
+    expect(groupEditorTabSources).toHaveLength(6)
+    const editorSources = groupEditorSources
+    const literalValues = [...`${editorSources}\n${httpSoapSpecControlSource}`.matchAll(/<option\s+value="([^"]+)"/g)].map(match => match[1])
+      .filter(value => value !== 'true' && value !== 'false')
+    expect(literalValues).toEqual([])
+    const covered = new Set<unknown>([...Object.values(SCENARIO_OVERRIDE_SELECT_OPTIONS), HTTP_VERSION_OPTIONS])
+    const lists = new Set([...editorSources.matchAll(/\b([A-Z][A-Z0-9_]*_OPTIONS)\b/g)].map(match => match[1]))
+    expect(lists.size).toBeGreaterThan(0)
+    const uncovered = [...lists].filter(name => {
+      const list = name === 'HTTP_VERSION_OPTIONS' ? HTTP_VERSION_OPTIONS : (overrideOptions as Record<string, unknown>)[name]
+      return !covered.has(list)
+    })
+    expect(uncovered).toEqual([])
   })
 })

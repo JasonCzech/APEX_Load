@@ -132,6 +132,16 @@ func runtimeSettingsSupportMatrix() []RuntimeSettingsSupportEntry {
 		case "runtime_replay_snapshots", "runtime_snapshot_resources", "http_receive_buffer", "http_meta_refresh", "http_content_check_limit", "http_status_policy", "http_resource_policy", "http_resource_timeout_policy", "http_legacy_checks", "http_dns_cache", "http_auth_delay", "http_new_user_cache", "runtime_fail_error_message", "runtime_response_log_limit", "http_page_timeout", "http_ip_version", "http_cache_eviction", "http_html_parse":
 			protocols = []string{"http", "soap", "java_http", "source_web_http_html"}
 			scope = "native HTTP transport, including SOAP and Java-over-HTTP wrappers"
+		default:
+			// SOAP and Java-over-HTTP run on the HTTP replay adapter, so a
+			// source setting whose DSL fields the config catalog applies to
+			// them executes there too (think time, pacing, logging, TLS,
+			// proxy, authentication, ...).
+			for _, wrapper := range []string{"soap", "java_http"} {
+				if supportFieldsApplyToProtocol(entry.Fields, wrapper) {
+					protocols = append(protocols, wrapper)
+				}
+			}
 		}
 
 		matrix = append(matrix, RuntimeSettingsSupportEntry{
@@ -160,6 +170,25 @@ func runtimeSettingsSupportMatrix() []RuntimeSettingsSupportEntry {
 		return strings.Join(matrix[i].Protocols, ",") < strings.Join(matrix[j].Protocols, ",")
 	})
 	return matrix
+}
+
+// supportFieldsApplyToProtocol reports whether any of a support entry's DSL
+// fields (an exact catalog path or a section prefix such as config.pacing) is
+// a catalog setting for the script protocol.
+func supportFieldsApplyToProtocol(fields []string, protocol string) bool {
+	catalog := dsl.ConfigCatalogForFilter(protocol, "")
+	for _, field := range fields {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		for _, meta := range catalog {
+			if meta.Path == field || strings.HasPrefix(meta.Path, field+".") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func javaVuserRuntimeSupportEntries() []RuntimeSettingsSupportEntry {
@@ -443,6 +472,9 @@ func runtimeSettingsStatusVocabulary() []RuntimeSettingsStatusVocab {
 	}
 }
 
+// Presets whose error_handling sets only continue_on_error/snapshot_on_error
+// are partial rows listing every field they set, so applying one keeps each
+// script's own retry policy (a whole error_handling section would replace it).
 func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 	oneIteration := 1
 	twoIterations := 2
@@ -456,8 +488,9 @@ func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 			Summary:              "Fast deterministic validation for pull requests and import sanity checks.",
 			RecommendedProtocols: []string{"http", "soap", "java_http", "websocket", "grpc", "database", "network", "jms-solace", "browser"},
 			RuntimeSettings: &RuntimeSettingsOverride{
-				Iterations: &oneIteration,
-				LogLevel:   "standard",
+				OverrideFields: []string{"run_logic.iterations", "log.level", "error_handling.snapshot_on_error"},
+				Iterations:     &oneIteration,
+				LogLevel:       "standard",
 				ErrorHandling: &dsl.ErrorHandlingConfig{
 					SnapshotOnError: true,
 				},
@@ -471,6 +504,7 @@ func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 			Summary:              "Balanced runtime profile for release qualification with snapshots and per-iteration transaction grouping.",
 			RecommendedProtocols: []string{"http", "soap", "java_http", "websocket", "grpc", "database", "network", "jms-solace", "browser"},
 			RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields:   []string{"run_logic.iterations", "log.level", "run_logic.auto_transactions", "error_handling.snapshot_on_error"},
 				Iterations:       &twoIterations,
 				LogLevel:         "standard",
 				AutoTransactions: "per_iteration",
@@ -486,6 +520,7 @@ func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 			Summary:              "High-evidence replay profile for enterprise archive/JMeter/HAR/DevWeb migration review.",
 			RecommendedProtocols: []string{"http", "browser", "jmeter", "har", "devweb", "database", "network"},
 			RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields:   []string{"run_logic.iterations", "log.level", "run_logic.auto_transactions", "error_handling.continue_on_error", "error_handling.snapshot_on_error"},
 				Iterations:       &oneIteration,
 				LogLevel:         "extended",
 				AutoTransactions: "per_action",
@@ -503,6 +538,7 @@ func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 			Summary:              "Replay-first profile for Web 2.0 browser-profile imports before approval or HTTP conversion.",
 			RecommendedProtocols: []string{"browser", "web2_browser_profile", "trueclient2_web"},
 			RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields:   []string{"run_logic.iterations", "log.level", "run_logic.auto_transactions", "browser.headless", "error_handling.continue_on_error", "error_handling.snapshot_on_error"},
 				Iterations:       &oneIteration,
 				LogLevel:         "extended",
 				AutoTransactions: "per_action",
@@ -533,7 +569,8 @@ func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 			Summary:              "Low-density browser UX sentinel paired with protocol load.",
 			RecommendedProtocols: []string{"browser"},
 			RuntimeSettings: &RuntimeSettingsOverride{
-				Iterations: &oneIteration,
+				OverrideFields: []string{"run_logic.iterations", "browser.headless", "browser.device_profile", "browser.touch_mode", "browser.orientation", "log.level", "error_handling.snapshot_on_error"},
+				Iterations:     &oneIteration,
 				Browser: &RuntimeBrowserOverride{
 					Headless:      &headless,
 					DeviceProfile: "pixel_8",
@@ -575,8 +612,9 @@ func runtimeSettingsProfilePresets() []RuntimeSettingsProfilePreset {
 			Summary:              "Longer-running profile with conservative pacing and standard logging for resource trend evidence.",
 			RecommendedProtocols: []string{"http", "soap", "java_http", "websocket", "grpc", "database", "network", "jms-solace"},
 			RuntimeSettings: &RuntimeSettingsOverride{
-				Iterations: &fiveIterations,
-				LogLevel:   "standard",
+				OverrideFields: []string{"run_logic.iterations", "log.level", "pacing", "think_time", "error_handling.snapshot_on_error"},
+				Iterations:     &fiveIterations,
+				LogLevel:       "standard",
 				Pacing: &dsl.PacingConfig{
 					Type:       "fixed_interval",
 					IntervalMs: 1000,

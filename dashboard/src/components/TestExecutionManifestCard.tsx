@@ -15,6 +15,7 @@ import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import { formatDateTime } from '../utils/dateTime'
 import { EffectiveRuntimeSettingsView } from './runtime-settings/EffectiveRuntimeSettingsView'
+import { RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiveRuntimeSources'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
@@ -113,10 +114,12 @@ function configurationEntries(config: TestRunManifestConfiguration): DefinitionE
 
 function renderEffectiveRuntime(manifest: TestRunManifest) {
   const sources = effectiveRuntimeSourcesFromManifest(manifest)
+  // With the script layer the run recorded, the view lists effective values, not only overrides.
+  const scriptKnown = sources.groups.length > 0 && sources.groups.every(group => Boolean(group.scriptConfig))
   return (
-    <div className="manifest-section" aria-label="Effective runtime settings">
-      <p className="empty-hint">{sources.immutable ? 'Resolved from the immutable initial configuration the run started with.' : 'Resolved from the current configuration; the initial configuration is not verified as immutable.'}</p>
-      <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} />
+    <div className="manifest-section" aria-label={scriptKnown ? 'Effective runtime settings' : 'Runtime overrides'}>
+      <p className="empty-hint">{sources.immutable ? 'Resolved from the configuration the run started with, which cannot change.' : 'Resolved from the current configuration; the configuration the run started with could not be verified as unchanged.'}</p>
+      <EffectiveRuntimeSettingsView groups={sources.groups} scenarioRow={sources.scenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showAllToggle />
     </div>
   )
 }
@@ -344,7 +347,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           <summary>View technical record</summary>
           <div className="manifest-two-column">
             <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([['Application', manifest.identity.application_id], ['Release', manifest.identity.release_id], ['Scenario', manifest.identity.scenario_id], ['Created', formatDate(manifest.identity.created_at)]])}</div>
-            <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [script.group_name, `${script.script_name || script.script_id || 'Unnamed script'} · ${script.protocol || 'Not recorded'} · ${script.vusers ?? 0} VUsers`]))}</div>
+            <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [script.group_name, `${script.script_name || script.script_id || 'Unnamed script'}${script.script_version ? ` · version ${script.script_version}` : ''} · ${script.protocol || 'Not recorded'} · ${script.vusers ?? 0} VUsers`]))}</div>
           </div>
           {renderEffectiveRuntime(manifest)}
           <pre className="manifest-raw">{jsonText}</pre>
@@ -403,6 +406,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                   <td>
                     <strong>{script.script_name || script.script_id || 'Unnamed script'}</strong>
                     {script.script_id && <span>{script.script_id}</span>}
+                    {script.script_version && <span>{`Version ${script.script_version}${script.script_saved_at ? `, saved ${formatDate(script.script_saved_at)}` : ''}`}</span>}
                   </td>
                   <td>{script.protocol || 'Not set'}</td>
                   <td>{script.vusers ?? 0}</td>

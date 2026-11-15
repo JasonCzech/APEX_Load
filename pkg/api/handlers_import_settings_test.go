@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,20 +61,10 @@ func TestApplyImportSettingsAtomicAndScoped(t *testing.T) {
 	}
 }
 func TestImportSettingsSchemaMatchesDSL(t *testing.T) {
-	for _, field := range importSettingFields {
+	for _, field := range widenedImportSettingFields("") {
 		t.Run(field.Path, func(t *testing.T) {
 			wire := map[string]any{}
-			var value any = "example"
-			switch field.Type {
-			case "number":
-				value = 1
-			case "boolean":
-				value = true
-			case "select":
-				value = field.Options[0]
-			case "lines":
-				value = []string{"example"}
-			}
+			value := importSettingSampleValue(field)
 			setImportSettingValue(wire, strings.Split(field.Path, "."), value)
 			b, _ := json.Marshal(wire)
 			var script dsl.Script
@@ -324,6 +315,73 @@ func TestImportSettingsTLSRestampsFidelityAndPreflight(t *testing.T) {
 	}
 }
 
+// A settings apply re-evaluates the draft it returns: a new {{secret.*}}
+// reference shows in the replay preflight at once, not only after a TLS
+// selection or at save, and the rotated draft can still be claimed.
+func TestImportSettingsRefreshesReplayPreflightForEveryApply(t *testing.T) {
+	server := newGuidedRepairArchiveServer(t, nil)
+	script := storedRepairScript("inline-secret-settings", "http")
+	id, _, err := server.registerImportCandidateSession(httptest.NewRequest("POST", "/", nil), enterpriseArchiveSaveProfile, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script.Metadata.Import.Preserved[importDraftAttestationMetadataKey] = importDraftProtectedTokenPrefix + id
+	if before := preservedReplayPreflight(script); before == nil || slices.Contains(before.RequiredSecrets, "SETTINGS_BEARER") {
+		t.Fatalf("preflight before = %+v", before)
+	}
+	apply := func(draft *dsl.Script, changes ...ImportSettingsChange) ImportSettingsResponse {
+		t.Helper()
+		payload, _ := json.Marshal(ImportSettingsRequest{Script: repairDisclosure(draft), Category: "HTTP", Changes: changes})
+		response := httptest.NewRecorder()
+		server.handleImportSettings(response, httptest.NewRequest("POST", "/api/v1/scripts/import/settings", bytes.NewReader(payload)))
+		if response.Code != 200 {
+			t.Fatalf("apply %d: %s", response.Code, response.Body.String())
+		}
+		var result ImportSettingsResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := apply(script, settingChange("config.http.auth.type", `"bearer"`), settingChange("config.http.auth.token", `"{{secret.SETTINGS_BEARER}}"`))
+	preflight := preservedReplayPreflight(result.Script)
+	if preflight == nil || !slices.Contains(preflight.RequiredSecrets, "SETTINGS_BEARER") || !slices.Contains(preflight.MissingSecrets, "SETTINGS_BEARER") {
+		t.Fatalf("preflight after a non-TLS apply = %+v", preflight)
+	}
+	if result.Readiness.ReplayReady {
+		t.Fatalf("readiness with a missing secret = %+v", result.Readiness)
+	}
+	// The rotated attestation names the returned draft: a second apply claims it.
+	apply(result.Script, settingChange("config.http.request_timeout_ms", "4500"))
+}
+
+// A draft imported without a fidelity report (HAR, say) gets none from a
+// settings apply, though the apply refreshes its replay preflight.
+func TestImportSettingsDoesNotAddAFidelityReport(t *testing.T) {
+	server := newGuidedRepairArchiveServer(t, nil)
+	script := settingsTestScript()
+	attachImportReplayPreflight(script, "har", buildReplayPreflight(script, nil, validateScript(script), nil))
+	payload, _ := json.Marshal(ImportSettingsRequest{Script: script, Category: "HTTP", Changes: []ImportSettingsChange{settingChange("config.http.auth.type", `"bearer"`), settingChange("config.http.auth.token", `"{{secret.HAR_BEARER}}"`)}})
+	response := httptest.NewRecorder()
+	server.handleImportSettings(response, httptest.NewRequest("POST", "/api/v1/scripts/import/settings", bytes.NewReader(payload)))
+	if response.Code != 200 {
+		t.Fatalf("apply %d: %s", response.Code, response.Body.String())
+	}
+	var result ImportSettingsResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.FidelityReport != nil || result.Script.Metadata.Import.Preserved["fidelity_report"] != nil {
+		t.Fatalf("fidelity report added: %v", result.FidelityReport)
+	}
+	if source := result.Script.Metadata.Import.Source; source != "har" {
+		t.Fatalf("import source = %q", source)
+	}
+	if preflight := preservedReplayPreflight(result.Script); preflight == nil || !slices.Contains(preflight.RequiredSecrets, "HAR_BEARER") {
+		t.Fatalf("preflight = %+v", preflight)
+	}
+}
+
 func TestImportSettingsSelectsTLSRequiresAnExplicitTLSValue(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -342,12 +400,6 @@ func TestImportSettingsSelectsTLSRequiresAnExplicitTLSValue(t *testing.T) {
 			}
 		})
 	}
-}
-
-func init() {
-	const viewerGolden = "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID="
-	accessRequirementGolden["GET /api/v1/dsl/config-catalog"] = viewerGolden
-	accessRequirementGolden["GET /api/v1/scripts/import/settings/fields"] = viewerGolden
 }
 
 func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
@@ -370,7 +422,7 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 		if f.Path == "config.soap.fault_handling.fail_on_fault" {
 			foundSOAPFault = true
 		}
-		if f.Path == "config.jmeter" || f.Path == "config.sampler_schedules" {
+		if strings.HasPrefix(f.Path, "config.jmeter.") || f.Path == "config.sampler_schedules" {
 			t.Fatalf("scenario scope must exclude compatibility field %s", f.Path)
 		}
 	}
@@ -403,6 +455,85 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	if len(unknownProtoResp.Fields) != 0 {
 		t.Fatalf("expected 0 fields for unknown protocol=bruno, got %d", len(unknownProtoResp.Fields))
 	}
+
+	// An unknown protocol on the config catalog lists no fields but still the
+	// seven groups; an unknown scope is refused.
+	wBadScope := httptest.NewRecorder()
+	server.mux.ServeHTTP(wBadScope, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog?scope=nonsense", nil))
+	if wBadScope.Code != 400 {
+		t.Fatalf("GET /api/v1/dsl/config-catalog?scope=nonsense status=%d, want 400: %s", wBadScope.Code, wBadScope.Body.String())
+	}
+	for _, query := range []string{"protocol=nonsense_protocol"} {
+		wEmpty := httptest.NewRecorder()
+		server.mux.ServeHTTP(wEmpty, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog?"+query, nil))
+		if wEmpty.Code != 200 {
+			t.Fatalf("GET /api/v1/dsl/config-catalog?%s status=%d: %s", query, wEmpty.Code, wEmpty.Body.String())
+		}
+		var emptyResp dslConfigCatalogResponse
+		if err := json.Unmarshal(wEmpty.Body.Bytes(), &emptyResp); err != nil {
+			t.Fatal(err)
+		}
+		if len(emptyResp.Fields) != 0 || len(emptyResp.Groups) != 7 {
+			t.Fatalf("?%s: fields=%d groups=%d, want 0 fields and 7 groups", query, len(emptyResp.Fields), len(emptyResp.Groups))
+		}
+	}
+}
+
+// The timestamp block's presence is what sends a wsu:Timestamp. In import
+// review, clearing the TTL (null) removes the timestamp, so a TTL typed by
+// mistake on a draft without one, or an imported timestamp the user does not
+// want, can be taken away across requests; a TTL of 0 keeps the block and
+// sends the timestamp with the runtime default TTL (the editor's "on, default
+// TTL" state).
+func TestImportSettingsTimestampTTLClearRemovesAndZeroKeepsTheTimestamp(t *testing.T) {
+	soapDraft := func(ts *dsl.SOAPTimestampConfig) *dsl.Script {
+		draft := settingsTestScript()
+		draft.Protocol = "soap"
+		draft.Config.SOAP.Version = "1.1"
+		if ts != nil {
+			draft.Config.SOAP.WSSecurity = &dsl.SOAPWSSecurityConfig{Timestamp: ts}
+		}
+		return draft
+	}
+	apply := func(t *testing.T, draft *dsl.Script, value string) *dsl.Script {
+		t.Helper()
+		updated, errs := applyImportSettings(draft, "all", []ImportSettingsChange{settingChange("config.soap.ws_security.timestamp.ttl_seconds", value)})
+		if len(errs) > 0 {
+			t.Fatalf("ttl %s: %v", value, errs)
+		}
+		return updated
+	}
+	timestamp := func(s *dsl.Script) *dsl.SOAPTimestampConfig {
+		if s.Config.SOAP.WSSecurity == nil {
+			return nil
+		}
+		return s.Config.SOAP.WSSecurity.Timestamp
+	}
+	t.Run("set then clear on a draft without a timestamp leaves none", func(t *testing.T) {
+		step1 := apply(t, soapDraft(nil), "120")
+		if ts := timestamp(step1); ts == nil || ts.TTLSeconds != 120 {
+			t.Fatalf("after set: %+v", ts)
+		}
+		if ts := timestamp(apply(t, step1, "null")); ts != nil {
+			t.Fatalf("after clear: timestamp %+v survives", ts)
+		}
+	})
+	t.Run("clear removes an imported timestamp", func(t *testing.T) {
+		for _, imported := range []*dsl.SOAPTimestampConfig{{}, {TTLSeconds: 120}} {
+			if ts := timestamp(apply(t, soapDraft(imported), "null")); ts != nil {
+				t.Fatalf("imported %+v: timestamp %+v survives a clear", imported, ts)
+			}
+		}
+	})
+	t.Run("zero keeps the timestamp with the default ttl", func(t *testing.T) {
+		step1 := apply(t, soapDraft(&dsl.SOAPTimestampConfig{}), "120")
+		if ts := timestamp(apply(t, step1, "0")); ts == nil || ts.TTLSeconds != 0 {
+			t.Fatalf("after 0: %+v, want an empty block", ts)
+		}
+		if ts := timestamp(apply(t, soapDraft(nil), "0")); ts == nil {
+			t.Fatal("0 on a draft without a timestamp turns it on")
+		}
+	})
 }
 
 func TestWidenedImportSettingsFamiliesAndCredentialGuards(t *testing.T) {
@@ -677,5 +808,149 @@ func TestApplyImportSettingsParameterApplicability(t *testing.T) {
 	})
 	if len(errs) > 0 || draft == nil {
 		t.Fatalf("counter selection=unique with block_size failed: errs=%v", errs)
+	}
+}
+
+// The editor files Java over HTTP settings under "Java HTTP" and the messaging
+// trace carrier under "Diagnostics", and applies each edit under that
+// category, so the served list and the POST must agree on those names.
+func TestImportSettingsServedCategoriesForJavaHTTPAndObservability(t *testing.T) {
+	served := func(protocol, path string) importSettingField {
+		t.Helper()
+		for _, f := range widenedImportSettingFields(protocol) {
+			if f.Path == path {
+				return f
+			}
+		}
+		t.Fatalf("%s is not served for %s", path, protocol)
+		return importSettingField{}
+	}
+	if got := served("java_http", "config.java_http.content_type").Category; got != "Java HTTP" {
+		t.Fatalf("java_http category = %q, want Java HTTP", got)
+	}
+	for _, protocol := range []string{"kafka", "jms", "eventhubs"} {
+		if got := served(protocol, "config.observability.trace_carrier").Category; got != "Diagnostics" {
+			t.Fatalf("%s trace carrier category = %q, want Diagnostics", protocol, got)
+		}
+	}
+
+	javaHTTP := settingsTestScript()
+	javaHTTP.Protocol = "java_http"
+	for _, category := range []string{"Java HTTP", "protocol_behavior_session"} {
+		updated, errs := applyImportSettings(javaHTTP, category, []ImportSettingsChange{settingChange("config.java_http.content_type", `"application/x-java-serialized-object"`)})
+		if len(errs) != 0 || updated == nil || updated.Config.JavaHTTP.ContentType != "application/x-java-serialized-object" {
+			t.Fatalf("java_http under %q: errs=%v", category, errs)
+		}
+	}
+	kafka := settingsTestScript()
+	kafka.Protocol = "kafka"
+	for _, category := range []string{"Diagnostics", "errors_logging_diagnostics"} {
+		updated, errs := applyImportSettings(kafka, category, []ImportSettingsChange{settingChange("config.observability.trace_carrier", `"w3c"`)})
+		if len(errs) != 0 || updated == nil || updated.Config.Observability.TraceCarrier != "w3c" {
+			t.Fatalf("trace carrier under %q: errs=%v", category, errs)
+		}
+	}
+	// A Diagnostics edit still cannot reach another family's settings.
+	if _, errs := applyImportSettings(kafka, "Diagnostics", []ImportSettingsChange{settingChange("config.kafka.topic", `"orders"`)}); len(errs) == 0 {
+		t.Fatal("a Kafka setting applied under Diagnostics")
+	}
+}
+
+// Every import-scope field of the WebSocket, Database, Network and Appium
+// families applies under the category the settings list serves it with (the
+// one the dashboard sends back) and under its canonical group, and lands at
+// its own path. A served field without a sample here fails, so a new field is
+// covered the day it is added.
+func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *testing.T) {
+	samples := map[string]string{
+		"config.websocket.callback_interval_ms": "250",
+		"config.websocket.read_timeout_ms":      "45000",
+		"config.websocket.write_timeout_ms":     "4000",
+		"config.websocket.max_message_size":     "2097152",
+		"config.websocket.subprotocol":          `"graphql-transport-ws"`,
+		"config.websocket.origin":               `"https://app.example.test"`,
+		"config.websocket.compression":          "true",
+		"config.websocket.reconnect":            "false",
+		"config.database.driver":                `"postgres"`,
+		"config.database.dsn":                   `"{{secret.ORDERS_DSN}}"`, // a typed DSN is refused like any credential
+		"config.database.dsn_secret":            `"ORDERS_DSN"`,
+		"config.database.max_open_conns":        "8",
+		"config.database.max_idle_conns":        "4",
+		"config.database.conn_max_lifetime_ms":  "60000",
+		"config.database.query_timeout_ms":      "20000",
+		"config.database.max_rows":              "500",
+		"config.database.read_only":             "true",
+		"config.database.rollback_on_teardown":  "true",
+		"config.network.subprotocol":            `"smtp"`,
+		"config.network.host":                   `"mail.example.test"`,
+		"config.network.port":                   "2525",
+		"config.network.address":                `"127.0.0.1:2525"`,
+		"config.network.timeout_ms":             "3000",
+		"config.network.tls":                    "true",
+		"config.network.username":               `"bind"`,
+		"config.network.password":               `"{{secret.SMTP_PASSWORD}}"`,
+		"config.network.from":                   `"load@example.test"`,
+		"config.network.to":                     `["ops@example.test"]`,
+		"config.network.base_dn":                `"dc=example,dc=test"`,
+		"config.appium.server_url":              `"http://127.0.0.1:4723"`,
+		"config.appium.capabilities":            `{"platformName":"iOS"}`,
+		"config.appium.session_timeout_ms":      "120000",
+		"config.appium.element_timeout_ms":      "20000",
+	}
+	readPath := func(t *testing.T, script *dsl.Script, path string) any {
+		t.Helper()
+		raw, err := json.Marshal(script.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var node any
+		if err := json.Unmarshal(raw, &node); err != nil {
+			t.Fatal(err)
+		}
+		for _, segment := range strings.Split(strings.TrimPrefix(path, "config."), ".") {
+			object, ok := node.(map[string]any)
+			if !ok {
+				return nil
+			}
+			node = object[segment]
+		}
+		return node
+	}
+	for _, protocol := range []string{"websocket", "database", "network", "appium"} {
+		served := 0
+		for _, field := range widenedImportSettingFields(protocol) {
+			if !strings.HasPrefix(field.Path, "config."+protocol+".") {
+				continue
+			}
+			served++
+			sample, ok := samples[field.Path]
+			if !ok {
+				t.Errorf("%s is served for import but has no sample in this test", field.Path)
+				continue
+			}
+			var want any
+			if err := json.Unmarshal([]byte(sample), &want); err != nil {
+				t.Fatal(err)
+			}
+			categories := []string{field.Category}
+			if field.Group != "" && field.Group != field.Category {
+				categories = append(categories, field.Group)
+			}
+			for _, category := range categories {
+				script := settingsTestScript()
+				script.Protocol = protocol
+				updated, errs := applyImportSettings(script, category, []ImportSettingsChange{settingChange(field.Path, sample)})
+				if len(errs) != 0 || updated == nil {
+					t.Errorf("%s under %q: errs=%v", field.Path, category, errs)
+					continue
+				}
+				if got := readPath(t, updated, field.Path); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s under %q landed as %v, want %v", field.Path, category, got, want)
+				}
+			}
+		}
+		if served == 0 {
+			t.Errorf("no %s fields are served for import", protocol)
+		}
 	}
 }

@@ -192,6 +192,8 @@ export interface ImportTransportEdit {
 export interface ApplyImportTransportRequest {
   script: ScriptDefinition
   edits: ImportTransportEdit[]
+  /** The protected import session of a credential-free draft; the apply replaces it with one holding the same edits. */
+  import_session_id?: string
 }
 
 export interface ApplyImportTransportResponse {
@@ -199,6 +201,10 @@ export interface ApplyImportTransportResponse {
   changes: Array<ImportTransportEdit & { resolved?: string[] }>
   warnings?: string[]
   import_draft_expires_at?: string
+  // The protected session that replaced the request's import_session_id;
+  // absent when none was replaced.
+  import_session_id?: string
+  expires_at?: string
 }
 
 export interface ExcludeImportDraftActionsRequest {
@@ -298,6 +304,10 @@ export interface ApplySharedValuesRequest {
   values: Record<string, string>
   /** Inputs the source left unset, read per virtual user instead: a data pool column or a generated value. */
   bindings?: Record<string, { mode: 'data' | 'generated' | 'secret'; alias?: string; column?: string; generator?: 'uuid' | 'timestamp' | 'digits'; digits?: number; secret?: string }>
+  /** The protected import session of a single credential-free draft; the apply replaces it with one holding the same values. */
+  import_session_id?: string
+  /** The multi-script form: one protected session per script by position ('' for none); each named one is replaced. */
+  import_session_ids?: string[]
 }
 
 export interface ApplySharedValuesResponse {
@@ -313,6 +323,16 @@ export interface ApplySharedValuesResponse {
   // collection shares, so the caller must replace its stored block with this
   // one rather than keep showing the pre-apply candidates.
   shared_values?: SharedValues
+  // The protected session that replaced the request's import_session_id;
+  // absent when none was replaced.
+  import_session_id?: string
+  // The multi-script form: the replacing session of each script by position,
+  // '' where none was replaced.
+  import_session_ids?: string[]
+  expires_at?: string
+  // Positions of the scripts whose protected session could not be replaced:
+  // their uploaded source will not be kept when they are saved.
+  import_sources_not_kept?: number[]
 }
 
 // A credential location presented for operator review. Most imports expose a
@@ -594,6 +614,8 @@ export interface DetectedSourceProtocol {
   warnings?: string[]
   required_evidence?: string[]
   runner_requirement?: string
+  /** A review_only routing a draft change clears ('database_driver_not_in_build'). */
+  review_reason?: string
 }
 
 export interface EnterpriseArchiveReviewArtifact {

@@ -33,6 +33,18 @@ vi.mock('recharts', () => {
   }
 })
 
+
+const effectiveLabelPaths: Record<string, string[]> = {
+  'Base URL': ['base_url'],
+  'Think time': ['think_time'],
+  Pacing: ['pacing'],
+  Iterations: ['run_logic.iterations'],
+  'Auto transactions': ['run_logic.auto_transactions'],
+  'Log level': ['log.level'],
+  'Snapshot on error': ['error_handling.snapshot_on_error'],
+  'HTTP runtime': ['http.version', 'http.max_conns_per_host'],
+}
+
 describe('TestExecutionScenarioPreview', () => {
   let container: HTMLDivElement
   let root: Root
@@ -184,10 +196,10 @@ describe('TestExecutionScenarioPreview', () => {
     expect(container.textContent).toContain('Stop On SLA Breach')
     expect(container.textContent).toContain('Stop On Max Errors')
     expect(container.textContent).toContain('Pacing')
-    expect(container.textContent).toContain('Fixed delay · 1.2 seconds')
+    expect(container.textContent).toContain('Fixed delay · 1200 ms (1.2 s)')
     expect(container.textContent).toContain('Think time')
-    expect(container.textContent).toContain('fixed · 900ms')
-    expect(container.textContent).toContain('Browser Runtime')
+    expect(container.textContent).toContain('Fixed · 900 ms')
+    expect(container.textContent).toContain('Browser runtime')
     expect(container.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
     expect(container.textContent).toContain('Continue on error')
     expect(container.textContent).toContain('Enabled')
@@ -246,7 +258,7 @@ describe('TestExecutionScenarioPreview', () => {
       queuedScenarioRows={[{ group, detail: detail as never, actionCount: 0, initCount: 0, teardownCount: 0, dataSourceCount: 0 }]}
       snapshotSource="immutable_manifest" snapshotLoading={false} snapshotError="" expandedScenarioScript="Version"
       onExpandedScenarioScriptChange={vi.fn()} onEditScript={vi.fn()} groupColors={['#0a84ff']} />))
-    const card = Array.from(container.querySelectorAll('.scenario-script-detail-card')).find(item => item.querySelector('.scenario-script-detail-label')?.textContent === 'HTTP Runtime')!
+    const card = Array.from(container.querySelectorAll('.scenario-script-detail-card')).find(item => item.querySelector('.scenario-script-detail-label')?.textContent === 'HTTP runtime')!
     expect(card.querySelector('.scenario-script-detail-value')?.textContent).toBe(`${expected} · 7 conns/host`)
     expect(detail.script.config.http.version).toBe(version)
   })
@@ -330,12 +342,12 @@ describe('TestExecutionScenarioPreview', () => {
       ?.textContent
 
     // The group's section wins whole, so the omitted snapshot half executes false. Reporting the
-    // run-level 'Enabled (scenario default)' here would claim snapshots the run never takes.
+    // run-level 'Enabled (run default)' here would claim snapshots the run never takes.
     expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Disabled (group override)')
 
-    // Same rule one level up: the run-level section is pinned but omits continue_on_error, so the
-    // script's own value is discarded and continue executes false — not 'not exposed'.
-    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Disabled')
+    // continue_on_error is the exception: a section omitting it states nothing, so the
+    // scenario policy stays enabled by default (continue_on_error_policy.go).
+    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (default)')
     expect(cardValue('.scenario-setting-card', 'Snapshot on error')).toBe('Enabled')
   })
 
@@ -386,15 +398,67 @@ describe('TestExecutionScenarioPreview', () => {
       ?.querySelector('.scenario-setting-value, .scenario-script-detail-value')
       ?.textContent
     // The partial group lists only continue_on_error, so the run's snapshot setting applies.
-    expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Enabled (scenario default)')
+    expect(cardValue('.scenario-script-detail-card', 'Snapshot on error')).toBe('Enabled (run default)')
     expect(cardValue('.scenario-setting-card', 'Iterations')).toBe('7')
-    expect(cardValue('.scenario-setting-card', 'Log level')).toBe('extended')
-    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Script-level value not exposed')
-    expect(cardValue('.scenario-setting-card', 'Browser Runtime')).toBe('iphone-15')
+    expect(cardValue('.scenario-setting-card', 'Log level')).toBe('Extended')
+    expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (default)')
+    expect(cardValue('.scenario-setting-card', 'Browser runtime')).toBe('iphone-15')
     const text = container.textContent || ''
     expect(text).toContain('5 (group override)')
     expect(text).toContain('debug (group override)')
     expect(text).toContain('actions (group override)')
+  })
+
+  it('lists each group runtime setting once: the effective list leaves out what the cards show', async () => {
+    const groupRuntime = {
+      think_time: { type: 'fixed', mean_ms: 800 },
+      log: { level: 'debug' },
+      http: { request_timeout_ms: 45000 },
+      override_fields: ['think_time.type', 'think_time.mean_ms', 'log.level', 'http.request_timeout_ms'],
+    }
+    const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout Script', protocol: 'http', vusers: 10, runtime_settings: groupRuntime }
+    await act(async () => {
+      root.render(
+        <TestExecutionScenarioPreview
+          test={{ id: 'test-dedupe', name: 'Dedupe', status: 'QUEUED', total_vusers: 10, duration: '5m', created_at: '2026-05-12T20:00:00Z', groups: [group] } as never}
+          startCapacityConflict={null}
+          startShakeoutConflict={null}
+          startFeedback=""
+          onDismissStartConflict={vi.fn()}
+          onConfirmStartAnyway={vi.fn()}
+          onContinueAfterShakeoutFailure={vi.fn()}
+          onCancelShakeoutRun={vi.fn()}
+          queuedScenarioPreview={{ points: [{ second: 0, group0: 10, total: 10 }], totalVUsers: 10, showVUsers: true, peakVUsers: 10, totalSeconds: 300, steadySeconds: 300, startDelaySeconds: 0, preBaselineSeconds: 0, postBaselineSeconds: 0 }}
+          queuedScenarioRows={[{
+            group,
+            detail: { id: 'script-1', name: 'Checkout Script', protocol: 'http', script: { config: { base_url: 'https://script.example.test', run_logic: { auto_transactions: 'actions' }, http: { max_conns_per_host: 7 } }, actions: [] } },
+            actionCount: 0, initCount: 0, teardownCount: 0, dataSourceCount: 0,
+          }] as never}
+          snapshotSource="immutable_manifest"
+          snapshotLoading={false}
+          snapshotError=""
+          expandedScenarioScript="Checkout"
+          onExpandedScenarioScriptChange={vi.fn()}
+          onEditScript={vi.fn()}
+          groupColors={['#0a84ff']}
+        />,
+      )
+    })
+    const cardValue = (label: string) => Array.from(container.querySelectorAll('.scenario-script-detail-card'))
+      .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === label)
+      ?.querySelector('.scenario-script-detail-value')?.textContent
+    const view = container.querySelector('[data-testid="effective-runtime-settings"]')
+    const listedPaths = Array.from(view?.querySelectorAll('[data-runtime-path]') ?? []).map(entry => entry.getAttribute('data-runtime-path') ?? '')
+    // The cards carry these settings, with their layer.
+    expect(cardValue('Think time')).toBe('Fixed · 800 ms (group override)')
+    expect(cardValue('Log level')).toBe('debug (group override)')
+    expect(cardValue('Base URL')).toBe('https://script.example.test')
+    // No list entry repeats a card.
+    for (const paths of Object.values(effectiveLabelPaths)) {
+      for (const prefix of paths) expect(listedPaths.filter(path => path === prefix || path.startsWith(`${prefix}.`))).toEqual([])
+    }
+    // Settings no card shows stay in the list.
+    expect(listedPaths).toContain('http.request_timeout_ms')
   })
 
   it('resolves partial pacing and think_time leaves over the run row and the script section', async () => {
@@ -442,12 +506,12 @@ describe('TestExecutionScenarioPreview', () => {
       ?.querySelector('.scenario-setting-value, .scenario-script-detail-value')
       ?.textContent
     // The group's think_time leaf lands on the run row's random section, not a defaulted 'fixed'.
-    expect(cardValue('.scenario-script-detail-card', 'Think time')).toBe('random · 800ms (group override)')
+    expect(cardValue('.scenario-script-detail-card', 'Think time')).toBe('Random · 800 ms (group override)')
     // The group's pacing leaf lands on the script's fixed_delay pacing instead of being skipped.
     expect(cardValue('.scenario-script-detail-card', 'Pacing')).toBe(`${formatPacingTiming({ type: 'fixed_delay', delay_ms: 500 })} (group override)`)
     // Run-level cards: the unlisted pacing.type never applies, so the script's own pacing runs.
     expect(cardValue('.scenario-setting-card', 'Pacing')).toBe('Script pacing with overridden fields')
-    expect(cardValue('.scenario-setting-card', 'Think time')).toBe('random · 200ms')
+    expect(cardValue('.scenario-setting-card', 'Think time')).toBe('Random · 200 ms')
   })
 
   it('discloses when the manifest preview was synthesized from retained run state', async () => {
@@ -815,7 +879,7 @@ describe('TestExecutionScenarioPreview', () => {
       )
     })
 
-    expect(cardValue('.scenario-script-detail-card', 'HTTP Runtime')).toBe('HTTP/3 required (no fallback) · 32 conns/host')
+    expect(cardValue('.scenario-script-detail-card', 'HTTP runtime')).toBe('HTTP/3 required (no fallback) · 32 conns/host (group override)')
   })
 
   it('shows group base_url, SOAP and TLS overrides in the shared effective runtime view, credentials masked', async () => {
@@ -864,8 +928,9 @@ describe('TestExecutionScenarioPreview', () => {
     expect(view.querySelector('[data-runtime-path="soap.version"]')?.textContent).toContain('1.2')
     expect(provenance('soap.fault_handling.fail_on_fault')).toBe('group_override')
     expect(provenance('http.tls.max_version')).toBe('group_override')
-    expect(provenance('base_url')).toBe('group_override')
-    expect(provenance('log.level')).toBe('scenario_default')
+    // Base URL and log level read once, on their cards; the list leaves them out.
+    expect(provenance('base_url')).toBeUndefined()
+    expect(provenance('log.level')).toBeUndefined()
     expect(view.querySelector('[data-runtime-path="soap.ws_security.username_token.password"]')?.textContent).toContain('Stored secret (hidden)')
     expect(view.textContent).not.toContain('[REDACTED]')
   })
@@ -907,15 +972,16 @@ describe('TestExecutionScenarioPreview', () => {
     const view = container.querySelector('[data-testid="effective-runtime-settings"]')
     expect(view).toBeTruthy()
     if (!view) return
-    const iterations = view.querySelector('[data-runtime-path="run_logic.iterations"]')
-    expect(iterations?.textContent).toContain('Script cap 1 (overridden by the schedule)')
-    // The Iterations card above the view gives the same answer.
+    // The Iterations card gives the shared model's answer; the list does not repeat it.
+    expect(view.querySelector('[data-runtime-path="run_logic.iterations"]')).toBeNull()
     const iterationsCard = Array.from(container.querySelectorAll('.scenario-script-detail-card'))
       .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === 'Iterations')
     expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('Script cap 1 (overridden by the schedule)')
     const continueOnError = view.querySelector('[data-runtime-path="error_handling.continue_on_error"]')
     expect(continueOnError?.textContent).toContain('Enabled')
-    expect(continueOnError?.getAttribute('data-provenance')).toBe('scenario_default')
+    // The policy default is no row's value: it reads as Default, not as the run row.
+    expect(continueOnError?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(continueOnError?.querySelector('.runtime-field-provenance')?.textContent).toBe('Default')
   })
 
   it('labels a scenario-row iteration count the way the shared runtime view does', async () => {
@@ -952,11 +1018,9 @@ describe('TestExecutionScenarioPreview', () => {
     })
     const iterationsCard = Array.from(container.querySelectorAll('.scenario-script-detail-card'))
       .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === 'Iterations')
-    expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('5 (scenario default)')
-    const entry = container.querySelector('[data-testid="effective-runtime-settings"] [data-runtime-path="run_logic.iterations"]')
-    expect(entry?.getAttribute('data-provenance')).toBe('scenario_default')
-    expect(entry?.textContent).toContain('5')
-    expect(entry?.textContent).toContain('Scenario default')
+    expect(iterationsCard?.querySelector('.scenario-script-detail-value')?.textContent).toBe('5 (run default)')
+    // The card carries the count once; the list below does not repeat it.
+    expect(container.querySelector('[data-testid="effective-runtime-settings"] [data-runtime-path="run_logic.iterations"]')).toBeNull()
   })
 
   it('reads a listed group clear the way the shared runtime view and execution do, in one provenance vocabulary', async () => {
@@ -999,13 +1063,98 @@ describe('TestExecutionScenarioPreview', () => {
     expect(cardValue('Base URL')).toBe('Not set (engine default applies) (group override)')
     expect(cardValue('Log level')).toBe('Not set (engine default applies) (group override)')
     // The scenario row's layer reads as the shared view names it.
-    expect(cardValue('Auto transactions')).toBe('actions (scenario default)')
+    expect(cardValue('Auto transactions')).toBe('actions (run default)')
     const view = container.querySelector('[data-testid="effective-runtime-settings"]')
-    for (const path of ['base_url', 'log.level']) {
-      const entry = view?.querySelector(`[data-runtime-path="${path}"]`)
-      expect(entry?.getAttribute('data-provenance')).toBe('group_override')
-      expect(entry?.textContent).toContain('Not set (engine default applies)')
-    }
+    // The cards are the one place these read; the list leaves them out.
+    for (const path of ['base_url', 'log.level']) expect(view?.querySelector(`[data-runtime-path="${path}"]`)).toBeNull()
     expect(container.textContent).not.toContain('scenario override')
+  })
+
+  function renderPreview(test: Record<string, unknown>, detail?: Record<string, unknown>) {
+    const group = (test.groups as Array<Record<string, unknown>>)[0]
+    return act(async () => root.render(<TestExecutionScenarioPreview
+      test={{ id: 'preview-test', name: 'Preview', status: 'QUEUED', total_vusers: 1, duration: '1m', created_at: '2026-05-12T20:00:00Z', ...test } as never}
+      startCapacityConflict={null} startShakeoutConflict={null} startFeedback="" onDismissStartConflict={vi.fn()}
+      onConfirmStartAnyway={vi.fn()} onContinueAfterShakeoutFailure={vi.fn()} onCancelShakeoutRun={vi.fn()}
+      queuedScenarioPreview={{ points: [{ second: 0, group0: 1, total: 1 }], totalVUsers: 1, showVUsers: true, peakVUsers: 1, totalSeconds: 60, steadySeconds: 60, startDelaySeconds: 0, preBaselineSeconds: 0, postBaselineSeconds: 0 }}
+      queuedScenarioRows={[{ group, detail, actionCount: detail ? 0 : null, initCount: detail ? 0 : null, teardownCount: detail ? 0 : null, dataSourceCount: detail ? 0 : null }] as never}
+      snapshotSource="immutable_manifest" snapshotLoading={false} snapshotError="" expandedScenarioScript={String(group.name)}
+      onExpandedScenarioScriptChange={vi.fn()} onEditScript={vi.fn()} groupColors={['#0a84ff']} />))
+  }
+
+  const settingCard = (label: string) => Array.from(container.querySelectorAll('.scenario-setting-card'))
+    .find(card => card.querySelector('.scenario-setting-label')?.textContent === label)
+    ?.querySelector('.scenario-setting-value')?.textContent
+  const detailCard = (label: string) => Array.from(container.querySelectorAll('.scenario-script-detail-card'))
+    .find(card => card.querySelector('.scenario-script-detail-label')?.textContent === label)
+    ?.querySelector('.scenario-script-detail-value')?.textContent
+
+  it.each([
+    { name: 'a v1 error_handling section omitting the flag', runtime: { error_handling: { max_retries: 2 } }, expected: 'Enabled (default)' },
+    { name: 'no run row', runtime: undefined, expected: 'Enabled (default)' },
+    { name: 'an explicit false', runtime: { error_handling: { continue_on_error: false } }, expected: 'Disabled' },
+    { name: 'an explicit true', runtime: { error_handling: { continue_on_error: true } }, expected: 'Enabled' },
+  ])('shows the run continue-on-error policy for $name', async ({ runtime, expected }) => {
+    const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1 }
+    await renderPreview({ runtime_settings: runtime, groups: [group] })
+    expect(settingCard('Continue on error')).toBe(expected)
+    if (runtime?.error_handling && 'max_retries' in runtime.error_handling) {
+      // The v1 section does replace snapshot_on_error, which then executes false.
+      expect(settingCard('Snapshot on error')).toBe('Disabled')
+    }
+  })
+
+  it('prints no defaulted think time or HTTP value for a partial row when the script is not loaded', async () => {
+    const group = {
+      name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1,
+      runtime_settings: { think_time: { mean_ms: 800 }, http: { version: '2' }, override_fields: ['think_time.mean_ms', 'http.version'] },
+    }
+    await renderPreview({ groups: [group], runtime_settings: { think_time: { mean_ms: 500 }, override_fields: ['think_time.mean_ms'] } })
+    expect(detailCard('Think time')).toBe('Script think time with overridden fields (group override)')
+    expect(settingCard('Think time')).toBe('Script think time with overridden fields')
+    const http = detailCard('HTTP runtime') ?? ''
+    expect(http).not.toContain('100 conns/host')
+    expect(http).toContain('script conns/host')
+    // Each part names the layer that decides it; the script's own part names none.
+    expect(http).toBe('HTTP/2 required (no fallback) (group override) · script conns/host')
+  })
+
+  it('lays a partial think time row over the loaded script type', async () => {
+    const group = {
+      name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1,
+      runtime_settings: { think_time: { mean_ms: 800 }, override_fields: ['think_time.mean_ms'] },
+    }
+    await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { think_time: { type: 'random', mean_ms: 300 } }, actions: [] } })
+    expect(detailCard('Think time')).toBe('Random · 800 ms (group override)')
+  })
+
+  it.each([
+    { name: 'a v1 http section omitting it', runtime: { http: { version: '2' } } },
+    { name: 'a partial row listing it with no value', runtime: { http: {}, override_fields: ['http.max_conns_per_host'] } },
+  ])('shows the engine connection default, not the script value, for $name', async ({ runtime }) => {
+    const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1, runtime_settings: runtime }
+    await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } })
+    expect(detailCard('HTTP runtime')).toMatch(/ · 100 conns\/host \(group override\)$/)
+  })
+
+  it.each([
+    { source: 'run_snapshot' as const, expected: 'Script values come from the copy compiled when this run was queued' },
+    { source: 'library' as const, expected: 'The run executes the copy compiled when it was queued, so later library edits are not part of it.' },
+  ])('says where the script values of a $source detail come from', async ({ source, expected }) => {
+    const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1 }
+    await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', source, script: { config: {}, actions: [] } })
+    expect(container.querySelector('[data-testid="scenario-script-settings-source"]')?.textContent).toContain(expected)
+  })
+
+  it('names the layer of each HTTP runtime part when the group and the run decide different parts', async () => {
+    const group = {
+      name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1,
+      runtime_settings: { http: { version: '2' }, override_fields: ['http.version'] },
+    }
+    await renderPreview(
+      { groups: [group], runtime_settings: { http: { max_conns_per_host: 12 }, override_fields: ['http.max_conns_per_host'] } },
+      { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } },
+    )
+    expect(detailCard('HTTP runtime')).toBe('HTTP/2 required (no fallback) (group override) · 12 conns/host (run default)')
   })
 })

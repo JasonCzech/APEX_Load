@@ -138,7 +138,6 @@ export default function ScriptBrowserEvidence({
   nativeReplayUnavailable,
   nativeReplayDisabled,
   nativeReplayTitle,
-  nativeReplayNote,
   onStartNativeReplay,
   onCompleteNativeReplay,
   onDismissNativeReplay,
@@ -156,8 +155,6 @@ export default function ScriptBrowserEvidence({
   nativeReplayUnavailable?: boolean
   nativeReplayDisabled?: boolean
   nativeReplayTitle?: string
-  /** Why the replay will not match the debugger's options (for example, session runtime overrides it does not apply). */
-  nativeReplayNote?: string
   onStartNativeReplay?: () => Promise<string | null>
   onCompleteNativeReplay?: (report: BrowserReplayReport | null, events: BrowserReplayEvent[]) => void
   onDismissNativeReplay?: () => void
@@ -183,7 +180,6 @@ export default function ScriptBrowserEvidence({
         <div>
           <h4>Native browser replay</h4>
           <p>Run one browser iteration and retain a native HAR and replay evidence archive.</p>
-          {nativeReplayNote && <p className="form-hint" data-testid="native-replay-note">{nativeReplayNote}</p>}
         </div>
         <button
           type="button"
@@ -258,7 +254,7 @@ export default function ScriptBrowserEvidence({
     {!event ? (
       <>
         <h3>Browser evidence</h3>
-        <p>{running || activeNativeRunning ? 'Waiting for the first action. Select a completed action to inspect its evidence.' : 'Choose Debug > Run a single iteration to capture screenshots, assertions, DOM, network, and variables. Configure the target and capture options in Runtime Settings.'}</p>
+        <p>{running || activeNativeRunning ? 'Waiting for the first action. Select a completed action to inspect its evidence.' : 'Choose Debug > Run a single iteration to capture screenshots, assertions, DOM, network, and variables. Configure the target and capture options in Runtime settings.'}</p>
       </>
     ) : (
       <>
@@ -298,7 +294,7 @@ export default function ScriptBrowserEvidence({
           })}
         </TabList>
         <div id={panelId} role="tabpanel" aria-labelledby={activeTabId} className="selected-evidence-body">
-          {tab === 'Screenshot' && <>{screenshotError && <p role="status">Screenshot capture failed: {screenshotError}</p>}{(event.screenshot_omitted || snapshot?.screenshot_omitted) && <p role="status">A screenshot was omitted because it exceeded the retained evidence limit.</p>}{screenshot ? <><button type="button" className="btn btn-sm btn-secondary" onClick={() => setFullSize(true)}>View full size</button><img className="selected-evidence-screenshot" src={`data:image/png;base64,${screenshot}`} alt={`Screenshot after ${event.action_name || event.action_type}`} /></> : !(screenshotError || event.screenshot_omitted || snapshot?.screenshot_omitted) && <p>No screenshot was captured for this action. Enable per-action capture in Runtime Settings and debug again.</p>}</>}
+          {tab === 'Screenshot' && <>{screenshotError && <p role="status">Screenshot capture failed: {screenshotError}</p>}{(event.screenshot_omitted || snapshot?.screenshot_omitted) && <p role="status">A screenshot was omitted because it exceeded the retained evidence limit.</p>}{screenshot ? <><button type="button" className="btn btn-sm btn-secondary" onClick={() => setFullSize(true)}>View full size</button><img className="selected-evidence-screenshot" src={`data:image/png;base64,${screenshot}`} alt={`Screenshot after ${event.action_name || event.action_type}`} /></> : !(screenshotError || event.screenshot_omitted || snapshot?.screenshot_omitted) && <p>No screenshot was captured for this action. Enable per-action capture in Runtime settings › Errors, logging &amp; diagnostics and debug again.</p>}</>}
           {tab === 'Assertions' && <>{Boolean(event.protocol_evidence_omitted_count) && <p role="status">{event.protocol_evidence_omitted_count} protocol evidence {event.protocol_evidence_omitted_count === 1 ? 'item was' : 'items were'} omitted or shortened by retention limits.</p>}<SnapshotBodyPreview body={JSON.stringify(event.protocol_evidence || { result: event.success ? 'Action passed; no detailed assertion result captured.' : event.error_message }, null, 2)} headers={{ 'Content-Type': 'application/json' }} /></>}
           {tab === 'DOM' && <>{htmlError && <p role="status">HTML capture failed: {htmlError}</p>}<SnapshotBodyPreview body={JSON.stringify(event.dom_summary || snapshot?.dom_summary || {}, null, 2)} headers={{ 'Content-Type': 'application/json' }} /><SnapshotTextPreview text={event.html || snapshot?.html || (htmlError ? '' : 'No HTML captured for this action.')} /></>}
           {tab === 'Network' && <SnapshotTextPreview text={formatNetworkEntries(event.network_entries || snapshot?.network_entries || []) || 'No network entries captured for this action.'} />}

@@ -37,6 +37,18 @@ export interface ScenarioFormState {
   assignment?: GeneratorAssignmentSettings
   /** Canonical data-pool bindings shared by editing, validation and submission. */
   data_pools?: ScenarioDataPoolBinding[]
+  /**
+   * The saved scenario a copy was made from. Saving the copy sends it, so the
+   * server keeps the source's stored credentials behind the copied masks.
+   */
+  source_scenario_id?: string
+  /**
+   * Why the stored scenario-wide runtime row cannot be used (the server's
+   * runtime_settings_issues entry for it); it reads as no runtime settings.
+   */
+  stored_runtime_issue?: string
+  /** Saving sends an explicit empty row, replacing (discarding) the unusable stored one. */
+  discard_stored_runtime?: boolean
 }
 
 export interface ScenarioFormGroup {
@@ -57,4 +69,8 @@ export interface ScenarioFormGroup {
   parameterOverrides?: ParameterOverrides
   /** The script the overrides were written for; overrides for another script are dropped. */
   parameterOverridesScriptId?: string
+  /** Why this group's stored runtime row cannot be used; it reads as no runtime settings. */
+  storedRuntimeIssue?: string
+  /** Saving sends an explicit empty row, replacing (discarding) the unusable stored one. */
+  discardStoredRuntime?: boolean
 }

@@ -24,7 +24,8 @@ func TestNativeCompatibilityOverrideRoundTrip(t *testing.T) {
 	if merged.WebSocket.CallbackIntervalMs != 100 || source.WebSocket.CallbackIntervalMs != 500 {
 		t.Fatal("merge or isolation broken")
 	}
-	if !fieldApplicableForProtocol("websocket", "websocket") || fieldApplicableForProtocol("websocket", "http") {
+	// HTTP scripts run ws_* steps on the same WebSocket settings.
+	if !fieldApplicableForProtocol("websocket", "websocket") || !fieldApplicableForProtocol("websocket", "http") || fieldApplicableForProtocol("websocket", "soap") {
 		t.Fatal("callback override applicability incorrect")
 	}
 }

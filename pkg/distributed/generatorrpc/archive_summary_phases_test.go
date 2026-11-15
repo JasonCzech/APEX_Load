@@ -172,7 +172,105 @@ func TestGeneratorArchiveIntervalSummaryRecordsNetworkPhases(t *testing.T) {
 	if err := json.Unmarshal(payload, &want); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(golden, want) {
+	if !archiveJSONEqual(golden, want, 1e-9) {
 		t.Fatalf("archived HTTP row drifted from %s:\n got %v\nwant %v", archivePhaseGoldenRow, golden, want)
+	}
+}
+
+func archiveJSONEqual(got, want any, tol float64) bool {
+	switch w := want.(type) {
+	case float64:
+		g, ok := got.(float64)
+		return ok && !math.IsNaN(g) && !math.IsNaN(w) && !math.IsInf(g, 0) && !math.IsInf(w, 0) && math.Abs(g-w) <= tol
+	case map[string]any:
+		g, ok := got.(map[string]any)
+		if !ok || len(g) != len(w) {
+			return false
+		}
+		for key, wantValue := range w {
+			gotValue, exists := g[key]
+			if !exists || !archiveJSONEqual(gotValue, wantValue, tol) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		g, ok := got.([]any)
+		if !ok || len(g) != len(w) {
+			return false
+		}
+		for index := range w {
+			if !archiveJSONEqual(g[index], w[index], tol) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(got, want)
+	}
+}
+
+func TestArchiveJSONEqual(t *testing.T) {
+	tests := []struct {
+		name string
+		got  any
+		want any
+		ok   bool
+	}{
+		{
+			name: "accepts sub-1e-9 float ULP delta",
+			got:  map[string]any{"p90_ms": 180.08940523608476, "nested": map[string]any{"connect": 3.0}, "tags": []any{"a", 1.0}},
+			want: map[string]any{"p90_ms": 180.0894052360848, "nested": map[string]any{"connect": 3.0}, "tags": []any{"a", 1.0}},
+			ok:   true,
+		},
+		{
+			name: "rejects float drift beyond tolerance",
+			got:  map[string]any{"p90_ms": 180.089406},
+			want: map[string]any{"p90_ms": 180.0894052360848},
+			ok:   false,
+		},
+		{
+			name: "rejects NaN and Inf even when equal",
+			got:  math.NaN(),
+			want: math.NaN(),
+			ok:   false,
+		},
+		{
+			name: "rejects Inf",
+			got:  math.Inf(1),
+			want: math.Inf(1),
+			ok:   false,
+		},
+		{
+			name: "rejects extra map key",
+			got:  map[string]any{"p90_ms": 180.0, "extra": 1.0},
+			want: map[string]any{"p90_ms": 180.0},
+			ok:   false,
+		},
+		{
+			name: "rejects missing map key",
+			got:  map[string]any{"p90_ms": 180.0},
+			want: map[string]any{"p90_ms": 180.0, "missing": 1.0},
+			ok:   false,
+		},
+		{
+			name: "rejects type mismatch",
+			got:  map[string]any{"p90_ms": "180.0"},
+			want: map[string]any{"p90_ms": 180.0},
+			ok:   false,
+		},
+		{
+			name: "rejects slice length mismatch",
+			got:  []any{1.0, 2.0},
+			want: []any{1.0},
+			ok:   false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := archiveJSONEqual(tc.got, tc.want, 1e-9); got != tc.ok {
+				t.Fatalf("archiveJSONEqual() = %v, want %v", got, tc.ok)
+			}
+		})
 	}
 }

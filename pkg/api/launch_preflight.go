@@ -1314,8 +1314,13 @@ func (tr *TestRunner) launchCapacityEventForScenarioLocked(schedule *storage.Sce
 			Iterations:                   script.Iterations,
 			Initialization:               script.Initialization,
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(script.TransactionResponseTimeSLAMs),
+			RuntimeSettings:              cloneRuntimeSettings(script.RuntimeSettings),
 		})
 	}
+	// Estimate on the same inputs run creation uses: each group's runtime row
+	// and its stored script, so HTTP/3 class, browser device and override
+	// complexity reach the cron slot's generator recommendation.
+	groups = tr.hydrateCapacityGroupsLocked(groups)
 	duration, err := time.ParseDuration(scenario.Duration)
 	if err != nil || duration <= 0 {
 		duration = time.Hour

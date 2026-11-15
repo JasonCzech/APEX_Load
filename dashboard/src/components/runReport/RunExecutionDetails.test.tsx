@@ -86,6 +86,20 @@ describe('RunExecutionDetails load timeline', () => {
     expect(container.querySelector('[aria-label="Execution load timeline"]')?.textContent).toContain('do not say when, so the plan is drawn without the pause')
   })
 
+  it('gives each group a labelled runtime settings section, by canonical group, linked from its row', async () => {
+    const withOverrides = { ...run, groups: [{ ...run.groups![0], runtime_settings: { http: { request_timeout_ms: 45000 }, override_fields: ['http.request_timeout_ms'] } }] } as unknown as TestSummary
+    await act(async () => root.render(<RunExecutionDetails test={withOverrides} report={null} history={[]} manifestModel={manifestModel} />))
+    // No disclosure inside a table cell.
+    expect(container.querySelector('.run-execution-groups details')).toBeNull()
+    const link = container.querySelector<HTMLAnchorElement>('.run-execution-groups a')
+    expect(link?.textContent).toBe('Runtime settings')
+    const section = container.querySelector(`[id="${link!.getAttribute('href')!.slice(1)}"]`)
+    expect(section?.getAttribute('aria-label')).toBe('Browse runtime settings')
+    expect(section?.querySelector('h3')?.textContent).toBe('Browse')
+    expect(section?.closest('[aria-label="Group runtime settings"]')).toBeTruthy()
+    expect(section?.querySelector('[data-canonical-group="transport_connections"]')).toBeTruthy()
+  })
+
   it('keeps the telemetry receipt with the manifest on Execution, and in view on the evidence tabs', async () => {
     const withManifest = { ...(manifestModel as object), manifest: { telemetry_policy: {}, runtime_changes: [] } } as never
     await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={withManifest} />))
@@ -119,7 +133,7 @@ describe('RunExecutionDetails load timeline', () => {
     } } as never
     await act(async () => root.render(<RunExecutionDetails test={record} report={null} history={[]} manifestModel={immutable} />))
 
-    const groups = container.querySelector('[aria-label="Execution groups"]')
+    const groups = container.querySelector('[aria-label="Group runtime settings"]')
     expect(groups).toBeTruthy()
     if (!groups) return
     const view = groups.querySelector('[data-testid="effective-runtime-settings"]')
@@ -131,6 +145,13 @@ describe('RunExecutionDetails load timeline', () => {
     expect(row('http.tls.max_version')?.textContent).toContain('1.2')
     expect(row('soap.fault_handling.fail_on_fault')?.getAttribute('data-provenance')).toBe('group_override')
     expect(row('soap.ws_security.username_token.password')?.textContent).toContain('Stored secret (hidden)')
+    // Under the panel's h2 and the group's h3: the block is an h4 and its
+    // categories h5, so no heading level is skipped.
+    expect(view.closest('[aria-label="Orders runtime settings"]')?.querySelector('h3')?.textContent).toBe('Orders')
+    expect(view.querySelector('h4')?.textContent).toBe('Runtime overrides')
+    expect(view.querySelectorAll('h5').length).toBe(view.querySelectorAll('[data-canonical-group]').length)
+    expect(view.querySelector('h2, h3, h6')).toBeNull()
+    expect(view.querySelector('section, [role="region"]')).toBeNull()
     expect(view.textContent).not.toContain('later.example.test')
     expect(view.textContent).not.toContain('[REDACTED]')
   })
@@ -162,5 +183,60 @@ describe('RunExecutionDetails load timeline', () => {
 
     await act(async () => root.render(<RunExecutionDetails manifestModel={withInputs} test={run} report={null} evidenceOnly />))
     expect(container.querySelector('[aria-label="Run inputs"]')).toBeNull()
+  })
+
+  it("lists every setting with its effective value and source when the manifest recorded the script's own config", async () => {
+    const recorded = { ...(manifestModel as object), manifest: {
+      runtime_changes: [],
+      initial_configuration_provenance: { source: 'archive_provenance', immutable: true },
+      initial_configuration: {
+        duration: '2m', total_vusers: 4,
+        runtime_settings: { http: { connect_timeout_ms: 5000 }, override_fields: ['http.connect_timeout_ms'] },
+        groups: [{ name: 'Browse', script_id: 's', script_name: 'Browse', protocol: 'http', vusers: 4, iteration_override_known: true,
+          runtime_settings: { http: { tls_timeout_ms: 7000 }, override_fields: ['http.tls_timeout_ms'] } }],
+      },
+      scripts: [{
+        group_name: 'Browse', protocol: 'http', script_version: '3.2.0', script_saved_at: '2026-11-10T14:03:00Z',
+        script_config: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 45000, proxy: { password: '********' }, auth: { password: '********' } } },
+      }],
+    } } as never
+    await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={recorded} />))
+
+    const section = container.querySelector('[aria-label="Browse runtime settings"]')!
+    expect(section.textContent).toContain('Version 3.2.0, saved')
+    const view = section.querySelector('[data-testid="effective-runtime-settings"]')!
+    expect(view.querySelector('h4')?.textContent).toBe('Effective runtime settings')
+    const toggle = view.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show all effective settings')
+    await act(async () => toggle.click())
+
+    const row = (path: string) => view.querySelector(`[data-runtime-path="${path}"]`)
+    expect(row('http.connect_timeout_ms')?.getAttribute('data-provenance')).toBe('scenario_default')
+    expect(row('http.connect_timeout_ms')?.textContent).toContain('Run default')
+    expect(row('http.tls_timeout_ms')?.getAttribute('data-provenance')).toBe('group_override')
+    expect(row('http.request_timeout_ms')?.getAttribute('data-provenance')).toBe('script')
+    expect(row('http.request_timeout_ms')?.textContent).toContain('45000')
+    expect(row('base_url')?.getAttribute('data-provenance')).toBe('script')
+    expect(row('http.idle_timeout_ms')?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(view.textContent).not.toContain('Not recorded for this run')
+    expect(view.querySelector('[data-testid="effective-runtime-unrecorded-note"]')).toBeNull()
+    // Masked credentials never become a listed setting value.
+    expect(view.textContent).not.toContain('********')
+  })
+
+  it('keeps an older manifest without script values readable, saying they were not recorded', async () => {
+    const older = { ...(manifestModel as object), manifest: {
+      runtime_changes: [],
+      initial_configuration_provenance: { source: 'archive_provenance', immutable: true },
+      initial_configuration: { duration: '2m', total_vusers: 4, groups: [{ name: 'Browse', script_id: 's', protocol: 'http', vusers: 4 }] },
+      scripts: [{ group_name: 'Browse', protocol: 'http' }],
+    } } as never
+    await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={older} />))
+    const section = container.querySelector('[aria-label="Browse runtime settings"]')!
+    expect(section.textContent).toContain('Script revisionNot recorded')
+    const toggle = section.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show every setting')
+    await act(async () => toggle.click())
+    expect(section.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('Not recorded for this run')
   })
 })

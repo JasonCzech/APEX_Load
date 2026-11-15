@@ -4,7 +4,7 @@ This guide is for engineers and operators who want to automate APEX Load from CI
 
 For the exhaustive, current route inventory, use the dashboard [API Reference](#/swagger). Those views are generated from the controller route catalog; this repository guide is hand-maintained prose for common automation flows and operational context.
 
-Last reviewed against `pkg/api/server.go`, `pkg/api/route_catalog.go`, and the generated endpoint catalog for the September 24, 2026 documentation update. Behavioral corrections also reference the HTTP protocol and execution-plan orchestrator.
+Last reviewed against `pkg/api/server.go`, `pkg/api/route_catalog.go`, and the generated endpoint catalog for the September 24, 2026 documentation update; the execution-plan runtime override rules were reviewed against `pkg/api/execution_plan_runtime_secrets.go` on November 14, 2026. Behavioral corrections also reference the HTTP protocol and execution-plan orchestrator.
 
 ### Reference Coverage
 
@@ -252,6 +252,14 @@ curl -X POST http://localhost:8080/api/v1/scripts/replay/sessions \
   }'
 ```
 
+The optional `runtime_overrides` object is a session runtime override row (the dashboard's **Session runtime overrides**), accepted on every replay, debug and browser replay start route. It applies to an execution-only copy of the script for that session and never changes the script. Without `override_fields` it is a v1 row whose sections replace the script's; with a non-empty `override_fields` only the listed paths apply. The [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has the path grammar and rules, and `GET /api/v1/dsl/config-catalog?scope=debug` lists the paths a session row may set.
+
+- The explicit start fields win over it: `iterations`, `ignore_think_time` and `continue_on_error` override what the row sets for those settings. `log_level` on the start body filters the session's own log; the row's `log.level` sets the script's VUser logging. Pacing is skipped in single-VUser debug replay.
+- A credential typed into it is resolved as a secret for that session only; a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference is refused.
+- On a stored-script start without a `script` body, the controller applies the row to the saved script, so imported credentials and a Java VUser approval stay valid. For an approved Java VUser script, a row that changes the classpath, JDK, VM parameters or actions, or moves it into thread mode, is refused with 400; apply those changes in the script and re-approve it.
+- `expected_content_revision`, on a stored-script start without a `script` body, is the stored revision the client shows. If the stored script has changed since, the start answers 409 `debug_script_revision_changed` instead of running content the client never saw.
+- The row is decoded strictly: an unknown or misplaced key inside it is refused with 400 `invalid runtime_overrides: ...` instead of being dropped, because a listed path whose value was dropped would clear the script's setting. The rest of the start body stays tolerant of unknown keys. A row may list at most 1,000 `override_fields` paths.
+
 Stored scripts use `POST /api/v1/scripts/{id}/replay/sessions` with the same payload minus `script` unless overriding the draft definition. The response includes `preflight` readiness checks and a `session` object with `mode`, `runtime_profile`, lifecycle state, logs, events, and final report. `POST /api/v1/scripts/debug/sessions` (and `POST /api/v1/scripts/{id}/debug/sessions`) are also registered and behave as compatibility wrappers over the same session engine; prefer the `replay/sessions` start routes. Browser replay start routes (`/api/v1/scripts/browser-replay/sessions`) remain for browser replay canary sessions. Replay sessions are protocol-agnostic; browser scripts include screenshots, DOM, console, network, Core Web Vitals, and HTML evidence when captured.
 
 Replay control endpoints (`/api/v1/replay/sessions/...` is canonical; the identical `/api/v1/script-debug/sessions/...` routes are registered but marked deprecated in `swagger.yaml`):
@@ -301,7 +309,7 @@ The four conversion dispositions are:
 
 These names are shared review semantics, not new required fields on every legacy response. Existing routes, request fields, response compatibility fields, merge behavior, and status-code contracts remain in place; older envelopes may surface the result through `preflight`, diagnostics, review sections, and action metadata. Finding acknowledgement can permit commit where that workflow already supports acknowledgement, but cannot make an execution-blocked draft runnable.
 
-Literal values in URL components, ordered headers, typed auth, JSON, XML, forms, multipart, and GraphQL are preserved directly in the converted DSL without scrubbing or forced secret tokenization (except where vendor ciphertext lacks plaintext in the source or an input value is absent). Operators and API clients can optionally bind credentials to `{{secret.NAME}}` project secrets during review or authoring; when an inspection response supplies optional `import_session_id` and `expires_at`, clients may commit through that session or post the reviewed script directly. Missing configured project-secret values are checked dynamically at execution rather than written as permanent import findings, and both `{{secret.*}}` bindings and literal credentials in the DSL are automatically redacted from replay, debug, and load-test outputs and logs.
+Literal values in URL components, ordered headers, typed auth, JSON, XML, forms, multipart, and GraphQL are preserved directly in the converted DSL without scrubbing or forced secret tokenization (except where vendor ciphertext lacks plaintext in the source or an input value is absent). Operators and API clients can optionally bind credentials to `{{secret.NAME}}` project secrets during review or authoring; when an inspection response supplies optional `import_session_id` and `expires_at`, clients may commit through that session or post the reviewed script directly. Missing configured project-secret values are checked dynamically at execution rather than written as permanent import findings. Values resolved through `{{secret.*}}` bindings are always hidden in replay, debug, and load-test outputs and logs. Literal credentials in the DSL are not secrets: they are redacted from replay and load-test evidence only when `config.log.redact_run_evidence` is on (off by default), and the interactive debugger shows them as the script holds them.
 
 Archive-backed WSDL, DevWeb, and Enterprise Script Archive imports accept regular files only and enforce bounded entry count, per-entry and total expanded size, path depth, and compression ratio. Traversal, absolute/drive paths, links/devices, invalid UTF-8 or control characters, names with leading or trailing whitespace, case/NFC/separator collisions, size mismatches, excessive compression ratios, and decompression bombs are rejected before source-root selection. See the [Web/API Execution Support Matrix](PROTOCOL_SUPPORT.md#shared-request-import-pipeline) for the per-importer tested disposition matrix.
 
@@ -310,6 +318,22 @@ Enterprise Script Archive requests are multipart form uploads. Choose a `.zip` i
 A complete Java external-runner draft is review-required, not fidelity-loss blocked. Save it as one authoring session and approve it through the normal authoring workflow. Approval may place the draft in the script library, but test launch remains blocked until a governed Java runner advertises the required capability and capacity. The draft's classpath starts with an `apexload-script-classes.jar` entry for the script's own classes. `POST /api/v1/scripts/import/{id}/java-compile` compiles the reviewed `.java` files on the operator's Java runner and returns a jar binding for that entry (with its `compiled_from` source manifest digest); alternatively attach a compiled jar, or provision the `Actions` class and its reviewed third-party dependencies on the runner classpath. See [Compiling the script source](PROTOCOL_SUPPORT.md#compiling-the-script-source).
 
 The import response uses the shared import review envelope: `script`/`scripts`, `warnings`, `stats`, `review_sections`, `repair_suggestions`, `source_review`, `fidelity_report`, `detected_protocol`, `protocol_compat_report`, `review_artifact`, `trueclient2_compat_report`, and `parameterization`. `detected_protocol.mode` and `protocol_compat_report.import_mode` may be `review_then_executable`, `review_only`, or `external_runner_required`. SAP GUI archives are preserved as `sap_gui` external-runner drafts for a Windows SAP GUI runner. TruClient 2 Web archives now produce executable browser drafts with replay, object-identification, runtime, and optional browser-to-HTTP review sections.
+
+#### Runtime settings catalog
+
+`GET /api/v1/dsl/config-catalog` describes every `ScriptConfig` runtime setting: the seven canonical groups (`groups`) and one row per config path (`fields`) with its group, subgroup, label, description, type, unit, options, default, numeric bounds, secret and sealed markers, and the protocols and editor scopes it applies to. Two optional query parameters narrow the fields:
+
+| Parameter | Effect |
+| --- | --- |
+| `protocol` | Only rows for that script protocol plus the universal rows (`jms-solace`, `jms-ibmmq` and `jms-servicebus` match exactly; `http/2` and `http/3` read as `http`). |
+| `scope` | Only rows editable on that surface: `import`, `author`, `debug` or `scenario`. Any other value is a 400. |
+
+```bash
+curl -s "http://localhost:8080/api/v1/dsl/config-catalog?protocol=kafka&scope=scenario" \
+  -H "Authorization: Bearer $APEXLOAD_API_KEY"
+```
+
+The dashboard ships the same catalog as a generated module (`dashboard/src/types/generated/runtimeConfigCatalog.ts`, written by `go run ./cmd/dslschema`), so every runtime settings surface names a setting with its catalog label and unit. `GET /api/v1/dsl/config-defaults` returns the engine's default `ScriptConfig`.
 
 ### 3. Sync Scripts With GitHub Enterprise And CI
 
@@ -417,6 +441,28 @@ Useful scenario endpoints:
 - `DELETE /api/v1/projects/{id}/scenario-drafts/{draftID}` — Delete a draft; `?revision=` deletes
   it only at that revision, keeping later work
 
+A scenario's or run's `runtime_settings` row (the root and each group's) has two shapes. Without
+`override_fields` it is a v1 row: every section it gives replaces that whole section, except
+`web_runtime`, `java_vuser`, the compact `browser` block and `env`, which merge the values given.
+With a non-empty `override_fields` only the listed paths apply, and a value the row holds at a path the
+list does not name is ignored and not stored. The write still succeeds; scenario create and save
+responses and run create responses name those paths in `ignored_runtime_fields` (for example
+`runtime_settings.base_url` or `groups[0].runtime_settings.think_time.type`), so add a path to
+`override_fields` when its value should apply. An unknown `override_fields` path is refused with
+400 `... invalid override_fields: unknown runtime override field "..."`, and a key inside the row that no
+runtime setting reads, at any depth, is refused with 400 naming its JSON path (for example
+`unknown runtime settings key groups[0].runtime_settings.kafka.sasl`) instead of being dropped. The same
+check applies to `POST /api/v1/tests` (and its estimate and preflight), `POST /api/v1/remotes/{id}/runs`
+(refused before anything reaches the remote controller), the Command Center group edit
+(`PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings`) and execution plan entry
+`runtime_overrides`; keys outside the row stay tolerated. The same writes refuse a row whose
+`override_fields` lists `env.KEY` with no `env` entry for `KEY`, with 400 naming where the row is
+(for example `groups[0].runtime_settings: override_fields lists "env.REGION" but env has no "REGION"
+entry; send the value (an empty string clears it)`). A `runtime_settings` row given on
+`POST /api/v1/tests` replaces the scenario's row at that place for the run. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
+grammar, the implicit paths, layer order and credential rules.
+
 #### IP Spoofing (Source-IP Pool)
 
 Set a pool of local source IP addresses and APEX Load binds each virtual user to one of them
@@ -433,11 +479,11 @@ or as a test-level runtime override:
 }
 ```
 
-In the dashboard this is the **Source IPs (IP spoofing)** field (one IP per line) in the Script Editor's runtime settings, and the **Source IPs** field on the **Web/HTTP** tab of the scenario runtime-settings group editor.
+In the dashboard this is the **Source IPs (IP spoofing)** field (one IP per line) in the Script Editor's Runtime settings › Protocol behavior & session, and the **Source IPs** field in the same group of the scenario runtime-settings group editor.
 
 - **HTTP-family protocols (`http`, `soap`, and `java_http`).** Binding applies across HTTP/1.1, HTTP/2, HTTP/3 (per-VUser QUIC UDP sockets bind the assigned source IP), `soap`, and `java_http`; non-HTTP protocols ignore the pool.
 - **Generators must own the addresses.** Each generator host must already have these IPs configured on its network interfaces, or the connection fails at dial time (`bind: cannot assign requested address`). In distributed runs every generator uses the full pool — IPs are not partitioned per host.
-- **Validated on create.** Each entry must parse as an IPv4/IPv6 address; an invalid value is rejected when the scenario or run is validated, rather than failing silently at runtime. The runtime override merges field-by-field, so supplying `source_ips` does not clear other `web_runtime` settings (e.g. `network_simulation`).
+- **Validated on create.** Each entry must parse as an IPv4/IPv6 address; an invalid value is rejected when the scenario or run is validated, rather than failing silently at runtime. A `web_runtime` override merges setting by setting even without `override_fields`, so supplying `source_ips` does not clear other `web_runtime` settings (e.g. `network_simulation`); most other sections of a v1 override replace the script's whole section.
 - The LoadRunner `lr_enable_ip_spoofing` / `lr_disable_ip_spoofing` calls are accepted for import compatibility but are no-ops — binding is governed entirely by the `source_ips` pool.
 
 ### 5. Run And Control Tests
@@ -596,7 +642,15 @@ Secret writes are intentionally unavailable to service accounts even when the ac
 
 ### 12. Orchestrate Execution Plans, Reservations, And CI Runs
 
-Execution plans group ordered scenario entries with per-entry runtime/data-pool overrides. `run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
+Execution plans group ordered scenario entries with per-entry runtime/data-pool overrides. An entry's `runtime_overrides` row is merged onto the scenario's runtime defaults for that entry's run: in it, a non-empty `override_fields` list means only the listed fields are overridden; without it, each section the override gives replaces that whole section and the sections it does not give keep the scenario's (stored rows from before `override_fields` keep this behavior). An empty object means no override. See the [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows). A create or update is refused with 400 when an entry's `runtime_overrides`:
+
+- holds a typed password, token, URL credential or credential-shaped username: credentials must be exact `{{secret.NAME}}` references to project secrets;
+- holds the `[REDACTED]` placeholder a masked read of an older entry returns: replace it with a reference or clear it;
+- repeats a key in one object, including setting and header names that differ only in letter case (env names and other map keys are case-sensitive, so `API_TOKEN` and `api_token` are two variables);
+- holds a credential in `java_vuser.additional_vm_parameters`, which neither a typed value nor a reference can carry;
+- names an unknown `override_fields` path or `browser.har_artifact_dir`.
+
+`run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
 
 - `POST /api/v1/execution-plans` — Create a plan
 - `PUT /api/v1/execution-plans/{id}` — Update a plan

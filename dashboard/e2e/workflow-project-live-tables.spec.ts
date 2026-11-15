@@ -163,8 +163,10 @@ test('native service declarations, literal JavaScript and distributed rendezvous
   const open = async () => { await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`); await page.reload() }
   await open()
   const workbench = page.getByRole('region', { name: 'Author center workbench' })
-  await workbench.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
+  await workbench.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   const services = page.getByRole('region', { name: 'Native script services' })
+  // The section starts folded while the script declares no services.
+  await services.getByText('Native script services', { exact: true }).click()
   await services.getByRole('button', { name: 'Add live-table declaration', exact: true }).click()
   await services.getByLabel('Alias', { exact: true }).fill('work')
   await services.getByLabel('push', { exact: true }).check()
@@ -195,7 +197,7 @@ test('native service declarations, literal JavaScript and distributed rendezvous
   await page.getByRole('navigation', { name: 'Script outline' }).getByRole('treeitem', { name: /Native producer/ }).click()
   await expect(native.getByRole('textbox', { name: 'JavaScript source', exact: true })).toHaveValue(literal)
   await page.screenshot({ path: testInfo.outputPath('native-script-authoring.png'), fullPage: true })
-  await workbench.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
+  await workbench.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   await expect(services.getByLabel('Alias', { exact: true })).toHaveValue('work')
   await expect(services.getByLabel('push', { exact: true })).toBeChecked()
 })

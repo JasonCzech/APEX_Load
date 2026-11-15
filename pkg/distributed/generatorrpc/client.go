@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,10 +102,14 @@ type AssignmentResult struct {
 	RuntimeResourceAdmission *pb.RuntimeResourceAdmission
 	JavaHost                 *pb.JavaHostPlacement
 	// JavaVM is the generator's shared-JVM outcome for the group, if it asked.
-	JavaVM            *pb.JavaVMOutcome
-	Accepted          bool
-	ErrorMessage      string
-	AvailableCapacity int32
+	JavaVM *pb.JavaVMOutcome
+	// ScriptSourcedRedactionDropped reports that the generator could not fit
+	// the group's script credential values into its redaction matcher with
+	// config.log.redact_run_evidence on, so they will not be redacted.
+	ScriptSourcedRedactionDropped bool
+	Accepted                      bool
+	ErrorMessage                  string
+	AvailableCapacity             int32
 }
 
 type WorkCommitResult struct {
@@ -1200,9 +1205,11 @@ func (c *Client) AssignWork(ctx context.Context, assignment Assignment) (Assignm
 		RuntimeResourceAdmission: CloneRuntimeResourceAdmission(ack.GetRuntimeResourceAdmission()),
 		JavaHost:                 cloneJavaHostPlacement(ack.GetJavaHost()),
 		JavaVM:                   validJavaVMOutcome(ack.GetJavaVm()),
-		Accepted:                 ack.GetAccepted(),
-		ErrorMessage:             ack.GetErrorMessage(),
-		AvailableCapacity:        ack.GetAvailableCapacity(),
+		// Only the assigned group can be named; anything else is ignored.
+		ScriptSourcedRedactionDropped: slices.Contains(ack.GetScriptSourcedRedactionDroppedGroups(), assignment.GroupName),
+		Accepted:                      ack.GetAccepted(),
+		ErrorMessage:                  ack.GetErrorMessage(),
+		AvailableCapacity:             ack.GetAvailableCapacity(),
 	}, nil
 }
 

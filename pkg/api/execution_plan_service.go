@@ -115,21 +115,43 @@ func (service *testRunnerExecutionPlanService) Validate(plan *storage.ExecutionP
 			return http.StatusBadRequest, "entry failure_policy must be halt or skip"
 		}
 		if len(entry.RuntimeOverrides) > 0 {
+			// Each refusal names the entry, so a plan with many entries
+			// says which one to open.
+			entryError := func(message string) (int, string) {
+				return http.StatusBadRequest, fmt.Sprintf("entry %d (%s): %s", entryIndex+1, executionEntryLabel(*entry), message)
+			}
 			if len(entry.RuntimeOverrides) > maxExecutionPlanRuntimeOverrideBytes {
-				return http.StatusBadRequest, fmt.Sprintf("entry runtime_overrides exceeds the %d-byte limit", maxExecutionPlanRuntimeOverrideBytes)
+				return entryError(fmt.Sprintf("runtime_overrides exceeds the %d-byte limit", maxExecutionPlanRuntimeOverrideBytes))
+			}
+			if executionPlanRowNestsDeeperThan(entry.RuntimeOverrides, maxExecutionPlanRowWriteDepth) {
+				return entryError(fmt.Sprintf("runtime_overrides nests deeper than %d levels", maxExecutionPlanRowWriteDepth))
+			}
+			if entry.RuntimeOverridesSchema > executionPlanRuntimeOverridesSchema {
+				// A newer controller wrote the row; saving it here would
+				// stamp this schema and drop the keys this build ignores.
+				return entryError(fmt.Sprintf("runtime_overrides were saved under runtime overrides schema %d, newer than the schema %d this controller reads; edit the plan on a controller of that version", entry.RuntimeOverridesSchema, executionPlanRuntimeOverridesSchema))
 			}
 			var runtimeOverrides *RuntimeSettingsOverride
 			if err := json.Unmarshal(entry.RuntimeOverrides, &runtimeOverrides); err != nil {
-				return http.StatusBadRequest, "entry runtime_overrides must be a valid runtime settings object"
+				return entryError("runtime_overrides must be a valid runtime settings object")
+			}
+			if err := validateRuntimeOverrideFieldCount(runtimeOverrides); err != nil {
+				return http.StatusBadRequest, "entry runtime_overrides: " + err.Error()
 			}
 			if err := validateExecutionPlanRuntimeOverrideKeys(entry.RuntimeOverrides); err != nil {
-				return http.StatusBadRequest, err.Error()
+				return entryError(err.Error())
 			}
 			if err := validateExecutionPlanRuntimeOverrideRedactions(entry.RuntimeOverrides); err != nil {
-				return http.StatusBadRequest, err.Error()
+				return entryError(err.Error())
 			}
 			if err := validateExecutionPlanRuntimeOverrideSecrets(runtimeOverrides); err != nil {
-				return http.StatusBadRequest, err.Error()
+				return entryError(err.Error())
+			}
+			if err := validateExecutionPlanRuntimeOverrideApplies(runtimeOverrides); err != nil {
+				return entryError(err.Error())
+			}
+			if err := rejectManagedHARArtifactDirOverride(runtimeOverrides); err != nil {
+				return http.StatusBadRequest, "entry runtime_overrides: " + err.Error()
 			}
 			// The row was validated under the current schema, whatever the
 			// client sent, so its keys apply as this schema reads them.

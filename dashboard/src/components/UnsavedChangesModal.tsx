@@ -56,7 +56,7 @@ export default function UnsavedChangesModal({
       >
         <div className="modal-header">
           <div>
-            <h3 id={titleId}>Unsaved Changes</h3>
+            <h3 id={titleId}>Unsaved changes</h3>
             <p id={descriptionId} className="page-subtitle">
               {description ?? (canSave ? `${label} has unsaved changes. Save them before leaving, discard them, or keep editing.` : `${label} has work that is not saved yet. Leaving discards it; keep editing to finish it first.`)}
             </p>

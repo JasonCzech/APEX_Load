@@ -55,14 +55,13 @@ type RedactionRule struct {
 }
 
 type RedactionConfig struct {
-	Rules                  []RedactionRule
-	compiled               []payloadReplacement
-	secretReplacers        []*strings.Replacer
-	runtimeSecretValues    map[string]struct{}
-	runtimeSecretVariants  map[string]struct{}
-	runtimeSecretRawBytes  int
-	runtimePatternBytes    int
-	runtimeMatcherComplete bool
+	Rules                 []RedactionRule
+	compiled              []payloadReplacement
+	secretReplacers       []*strings.Replacer
+	runtimeSecretValues   map[string]struct{}
+	runtimeSecretVariants map[string]struct{}
+	runtimeSecretRawBytes int
+	runtimePatternBytes   int
 	// runtimePublicationUnavailable is an immutable publication-only sentinel.
 	// It carries no values and cannot replace the exact execution matcher.
 	runtimePublicationUnavailable bool
@@ -97,6 +96,12 @@ type RedactionConfig struct {
 	// content keeps the full scrubber. Derived layers inherit it through
 	// cloneRedactionPolicy and the runtimeParent chain.
 	authoredEvidenceVisible bool
+	// consoleShapesVisible marks a config apexctl built for a script that
+	// leaves config.log.redact_run_evidence off: the text apexctl prints
+	// itself then skips the generic shape pass (see ConsoleTextShapeScrubbing).
+	// The engine never reads it, so run evidence keeps its own rules. Derived
+	// layers inherit it like authoredEvidenceVisible.
+	consoleShapesVisible bool
 }
 
 type dynamicSecretRegistry struct {
@@ -504,7 +509,7 @@ func withSecretValueRedactionOrigin(
 	// cross-chunk substring ambiguity, rebuilding ensures optional variants from
 	// an older snapshot can never consume capacity needed by a newly added raw
 	// value.
-	variants, replacer, patternBytes, complete, err := compileRuntimeSecretReplacement(
+	variants, replacer, patternBytes, err := compileRuntimeSecretReplacement(
 		sortedRuntimeSecretValues(unique),
 		nil,
 		0,
@@ -517,7 +522,6 @@ func withSecretValueRedactionOrigin(
 	detached.runtimeSecretVariants = variants
 	detached.runtimeSecretRawBytes = rawBytes
 	detached.runtimePatternBytes = patternBytes
-	detached.runtimeMatcherComplete = complete
 	detached.secretReplacers = []*strings.Replacer{replacer}
 	// This layer now carries the flattened value set, so it must also carry the
 	// flattened origin set. Values added by this call take THIS call's origin;
@@ -572,10 +576,11 @@ func compileRuntimeSecretReplacement(
 	values []string,
 	existing map[string]struct{},
 	patternBytes int,
-) (map[string]struct{}, *strings.Replacer, int, bool, error) {
+) (map[string]struct{}, *strings.Replacer, int, error) {
+	// Raw spellings are mandatory; an optional encoded variant that does not fit
+	// the pattern budget is skipped (the raw value is still matched).
 	variants := make(map[string]struct{}, len(values)*8)
 	ordered := make([]string, 0, len(values)*8)
-	complete := true
 	addVariant := func(variant string, required bool) error {
 		if variant == "" || variant == redactedPayloadValue {
 			return nil
@@ -592,7 +597,6 @@ func compileRuntimeSecretReplacement(
 			if required {
 				return errors.New("resolved secrets exceed the runtime redaction matcher limit")
 			}
-			complete = false
 			return nil
 		}
 		patternBytes += candidateBytes
@@ -604,13 +608,13 @@ func compileRuntimeSecretReplacement(
 	// Raw spellings are mandatory even for the compatibility wrapper.
 	for _, value := range values {
 		if err := addVariant(value, true); err != nil {
-			return nil, nil, patternBytes, false, err
+			return nil, nil, patternBytes, err
 		}
 	}
 	for _, value := range values {
 		for _, variant := range runtimeSecretRedactionVariants(value) {
 			if err := addVariant(variant, false); err != nil {
-				return nil, nil, patternBytes, false, err
+				return nil, nil, patternBytes, err
 			}
 		}
 	}
@@ -624,7 +628,7 @@ func compileRuntimeSecretReplacement(
 	for _, value := range ordered {
 		replacements = append(replacements, value, runtimeSecretPlaceholder(value))
 	}
-	return variants, strings.NewReplacer(replacements...), patternBytes, complete, nil
+	return variants, strings.NewReplacer(replacements...), patternBytes, nil
 }
 
 func cloneRedactionPolicy(config *RedactionConfig) *RedactionConfig {
@@ -634,6 +638,7 @@ func cloneRedactionPolicy(config *RedactionConfig) *RedactionConfig {
 		detached.compiled = append([]payloadReplacement(nil), config.compiled...)
 		detached.dynamic = config.findDynamicRegistry()
 		detached.authoredEvidenceVisible = !config.scrubsAuthoredEvidence()
+		detached.consoleShapesVisible = !config.ConsoleTextShapeScrubbing()
 	}
 	return detached
 }
@@ -651,6 +656,43 @@ func (c *RedactionConfig) scrubsAuthoredEvidence() bool {
 		c = c.runtimeParent
 	}
 	return true
+}
+
+// ConsoleTextShapeScrubbing reports whether text apexctl prints itself (error
+// and warning lines, script validate/explain output, JUnit names) takes the
+// generic shape pass. It is true unless the config, or a layer it was derived
+// from, was built for a script that leaves config.log.redact_run_evidence off,
+// so a nil config or one built without a script keeps the full scrub.
+func (c *RedactionConfig) ConsoleTextShapeScrubbing() bool {
+	for depth := 0; c != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
+		if c.consoleShapesVisible {
+			return false
+		}
+		c = c.runtimeParent
+	}
+	return true
+}
+
+// WithConsoleTextShapeScrubbing applies a script's
+// config.log.redact_run_evidence setting to apexctl's console text. With the
+// setting on the config is returned unchanged; with it off a detached copy is
+// marked so ConsoleTextShapeScrubbing reports false (a nil config, which has
+// no rules, becomes an empty config carrying the mark). Exact value matching
+// (secret-store values, runtime override credentials, and script literals
+// when the setting is on) is unchanged.
+func WithConsoleTextShapeScrubbing(config *RedactionConfig, redactRunEvidence bool) *RedactionConfig {
+	if redactRunEvidence || !config.ConsoleTextShapeScrubbing() {
+		return config
+	}
+	if config == nil {
+		return &RedactionConfig{consoleShapesVisible: true}
+	}
+	detached := &RedactionConfig{}
+	*detached = *config
+	detached.Rules = append([]RedactionRule(nil), config.Rules...)
+	detached.compiled = append([]payloadReplacement(nil), config.compiled...)
+	detached.consoleShapesVisible = true
+	return detached
 }
 
 // withAuthoredEvidenceScrubbing applies the script's config.log.redact_run_evidence
@@ -704,7 +746,6 @@ func withRuntimeSecretValueOverlay(
 	detached.runtimeSecretVariants = runtime.runtimeSecretVariants
 	detached.runtimeSecretRawBytes = runtime.runtimeSecretRawBytes
 	detached.runtimePatternBytes = runtime.runtimePatternBytes
-	detached.runtimeMatcherComplete = runtime.runtimeMatcherComplete
 	detached.runtimeScriptSourcedValues = runtime.runtimeScriptSourcedValues
 	detached.runtimeParent = base
 	return detached, nil
@@ -919,6 +960,7 @@ func attachRuntimeSecretRedaction(config, runtime *RedactionConfig) *RedactionCo
 	}
 	detached := &RedactionConfig{
 		authoredEvidenceVisible:    !config.scrubsAuthoredEvidence(),
+		consoleShapesVisible:       !config.ConsoleTextShapeScrubbing(),
 		Rules:                      append([]RedactionRule(nil), config.Rules...),
 		compiled:                   append([]payloadReplacement(nil), config.compiled...),
 		secretReplacers:            runtime.secretReplacers,
@@ -926,7 +968,6 @@ func attachRuntimeSecretRedaction(config, runtime *RedactionConfig) *RedactionCo
 		runtimeSecretVariants:      runtime.runtimeSecretVariants,
 		runtimeSecretRawBytes:      runtime.runtimeSecretRawBytes,
 		runtimePatternBytes:        runtime.runtimePatternBytes,
-		runtimeMatcherComplete:     runtime.runtimeMatcherComplete,
 		runtimeScriptSourcedValues: runtime.runtimeScriptSourcedValues,
 		runtimeParent:              runtime.runtimeParent,
 		dynamic:                    config.findDynamicRegistry(),
@@ -962,6 +1003,20 @@ func runtimeSecretRedactionVariants(value string) []string {
 		add(lowerPercentEscapes(percentSpaceEscaped))
 		add(pathEscaped)
 		add(lowerPercentEscapes(pathEscaped))
+		// net/url spells a URL path segment and a userinfo half with their own
+		// escape sets, which differ from both QueryEscape and PathEscape: a
+		// path keeps ";,$&+=:@", a userinfo password keeps "$&+,;=" but
+		// escapes "@" and ":". Request URLs are recorded with URL.String(),
+		// so those are the spellings evidence carries.
+		escapedPath := (&url.URL{Path: candidate}).EscapedPath()
+		userinfoName := url.User(candidate).String()
+		userinfoPassword := strings.TrimPrefix(url.UserPassword("", candidate).String(), ":")
+		add(escapedPath)
+		add(lowerPercentEscapes(escapedPath))
+		add(userinfoName)
+		add(lowerPercentEscapes(userinfoName))
+		add(userinfoPassword)
+		add(lowerPercentEscapes(userinfoPassword))
 		add(base64.StdEncoding.EncodeToString([]byte(candidate)))
 		add(base64.RawStdEncoding.EncodeToString([]byte(candidate)))
 		add(base64.URLEncoding.EncodeToString([]byte(candidate)))
@@ -976,6 +1031,18 @@ func runtimeSecretRedactionVariants(value string) []string {
 	// Raw reversible encodings are the most common and retain priority if the
 	// fixed variant budget is exhausted.
 	addEncoded(value, true)
+	// net/http turns https://VALUE@host into "Basic base64(VALUE:)", and an
+	// empty user name with VALUE as the password into base64(":VALUE"). Neither
+	// payload always contains base64(VALUE): the extra byte shifts the
+	// encoding whenever len(VALUE)%3 is 1 (or, for the leading colon, always).
+	add(base64.StdEncoding.EncodeToString([]byte(value + ":")))
+	add(base64.StdEncoding.EncodeToString([]byte(":" + value)))
+	// A secret stored with surrounding whitespace (a pasted trailing newline)
+	// is trimmed wherever the runtime normalizes the field it lands in, such
+	// as a URL target, so the trimmed spelling is what evidence then carries.
+	if trimmed := strings.TrimSpace(value); trimmed != value && len(trimmed) >= minDerivedRuntimeSecretBytes {
+		addEncoded(trimmed, true)
+	}
 
 	// Evidence often contains a response body as text rather than as a parsed
 	// object. In that representation a quote/control character from a secret is
@@ -1002,6 +1069,13 @@ func runtimeSecretRedactionVariants(value string) []string {
 	for _, candidate := range escaped {
 		add(candidate)
 	}
+	// A composite secret (an auth header value, a URL with a userinfo
+	// password, a connection string) can surface in evidence as its credential
+	// part alone, for example when a server echoes the token without its
+	// scheme or a broker error prints only the password.
+	for _, component := range runtimeSecretCredentialComponents(value) {
+		addEncoded(component, false)
+	}
 	// Prioritize representative composite spellings that commonly appear when
 	// neutral JSON/HTML evidence is subsequently URL- or base64-encoded.
 	for _, candidate := range []string{
@@ -1020,6 +1094,76 @@ func runtimeSecretRedactionVariants(value string) []string {
 		addEncoded(candidate, false)
 	}
 	return variants
+}
+
+// minDerivedRuntimeSecretBytes is the shortest spelling derived from a
+// registered value (its trimmed form, or the credential part of a composite)
+// that the matcher also registers. Shorter fragments are too likely to occur
+// in unrelated evidence; the registered value itself is never subject to it.
+const minDerivedRuntimeSecretBytes = 8
+
+// runtimeSecretCredentialAuthSchemes are the authorization schemes whose
+// credential follows the scheme name and a space.
+var runtimeSecretCredentialAuthSchemes = []string{"bearer", "basic", "token", "apikey", "negotiate", "ntlm", "sharedaccesssignature"}
+
+// runtimeSecretConnectionStringKeys name the credential segments of a
+// key=value;key=value connection string (Event Hubs, Service Bus, Azure
+// Storage, ADO.NET and ODBC spellings).
+var runtimeSecretConnectionStringKeys = map[string]struct{}{
+	"sharedaccesskey": {}, "sharedaccesssignature": {}, "accountkey": {},
+	"password": {}, "pwd": {},
+}
+
+// runtimeSecretCredentialComponents returns the credential parts of a
+// composite value: the credential after a leading authorization scheme, the
+// userinfo password of a URL, and the credential segments of a connection
+// string. Parts shorter than minDerivedRuntimeSecretBytes are omitted.
+func runtimeSecretCredentialComponents(value string) []string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	var components []string
+	add := func(candidate string) {
+		candidate = strings.TrimSpace(candidate)
+		if len(candidate) < minDerivedRuntimeSecretBytes || candidate == trimmed {
+			return
+		}
+		for _, existing := range components {
+			if existing == candidate {
+				return
+			}
+		}
+		components = append(components, candidate)
+	}
+	if scheme, rest, found := strings.Cut(trimmed, " "); found {
+		for _, known := range runtimeSecretCredentialAuthSchemes {
+			if strings.EqualFold(scheme, known) {
+				add(rest)
+				break
+			}
+		}
+	}
+	if strings.Contains(trimmed, "://") {
+		if parsed, err := url.Parse(trimmed); err == nil && parsed.User != nil {
+			if password, ok := parsed.User.Password(); ok {
+				add(password)
+			}
+		}
+	}
+	if strings.Contains(trimmed, "=") {
+		for _, segment := range strings.Split(trimmed, ";") {
+			key, segmentValue, found := strings.Cut(segment, "=")
+			if !found {
+				continue
+			}
+			normalized := strings.ToLower(strings.TrimSpace(key))
+			if _, credential := runtimeSecretConnectionStringKeys[normalized]; credential {
+				add(segmentValue)
+			}
+		}
+	}
+	return components
 }
 
 func upperJSONUnicodeEscapes(value string) string {
@@ -1707,10 +1851,16 @@ func scrubAuthoredTextWithConfig(value string, config *RedactionConfig) string {
 		return value
 	}
 	redacted := scrubRuntimeSecretText(value, config)
+	ruled := redacted
 	for _, pattern := range config.compiled {
-		redacted = pattern.re.ReplaceAllString(redacted, pattern.repl)
+		ruled = pattern.re.ReplaceAllString(ruled, pattern.repl)
 	}
-	return scrubRuntimeSecretText(redacted, config)
+	if ruled == redacted {
+		// No project rule changed the text, so the exact-value pass already saw
+		// exactly this input: running it again finds nothing new.
+		return redacted
+	}
+	return scrubRuntimeSecretText(ruled, config)
 }
 
 // scrubAuthoredBodyTextWithConfig is the request-body form of
@@ -1809,24 +1959,36 @@ func scrubStructurallyValidJWTs(value string) string {
 	})
 }
 
-func applyRuntimeSecretLayer(original string, layer *RedactionConfig, matchedOffsets []bool) bool {
+// applyRuntimeSecretLayer marks the offsets of original that layer matches. The
+// offsets slice is allocated on the first match, so evidence that carries no
+// runtime secret costs no per-byte allocation.
+func applyRuntimeSecretLayer(original string, layer *RedactionConfig, offsets *[]bool) bool {
 	if layer == nil {
 		return false
+	}
+	matchedOffsets := *offsets
+	defer func() { *offsets = matchedOffsets }()
+	mark := func(index int) {
+		if matchedOffsets == nil {
+			matchedOffsets = make([]bool, len(original))
+		}
+		matchedOffsets[index] = true
 	}
 	matched := false
 	for _, replacer := range layer.secretReplacers {
 		candidate := replacer.Replace(original)
-		if len(candidate) != len(original) {
+		if len(candidate) != len(original) || candidate == original {
 			// Runtime replacements are constructed same-width. Ignore an
 			// impossible malformed layer rather than indexing mismatched
-			// evidence; the ordinary scrubbers still run afterwards.
+			// evidence; the ordinary scrubbers still run afterwards. An
+			// unchanged candidate matched nothing.
 			continue
 		}
 		for index := range candidate {
 			if candidate[index] != 0 || original[index] == 0 {
 				continue
 			}
-			matchedOffsets[index] = true
+			mark(index)
 			matched = true
 		}
 	}
@@ -1844,7 +2006,7 @@ func applyRuntimeSecretLayer(original string, layer *RedactionConfig, matchedOff
 			}
 			index += offset
 			for matchIndex := index; matchIndex < index+len(variant); matchIndex++ {
-				matchedOffsets[matchIndex] = true
+				mark(matchIndex)
 			}
 			matched = true
 			offset = index + 1
@@ -1863,15 +2025,15 @@ func scrubRuntimeSecretText(value string, config *RedactionConfig) string {
 	// matching (or vice versa), so union their same-width placeholder spans
 	// before exposing the public marker.
 	original := value
-	matchedOffsets := make([]bool, len(value))
+	var matchedOffsets []bool
 	matched := false
 	if dyn := config.dynamicOverlay(); dyn != nil {
-		if applyRuntimeSecretLayer(original, dyn, matchedOffsets) {
+		if applyRuntimeSecretLayer(original, dyn, &matchedOffsets) {
 			matched = true
 		}
 	}
 	for depth := 0; config != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
-		if applyRuntimeSecretLayer(original, config, matchedOffsets) {
+		if applyRuntimeSecretLayer(original, config, &matchedOffsets) {
 			matched = true
 		}
 		config = config.runtimeParent
@@ -1888,13 +2050,13 @@ func runtimeSecretMatchedRuns(value string, config *RedactionConfig) []string {
 	if value == "" || !hasRuntimeSecretReplacers(config) {
 		return nil
 	}
-	matchedOffsets := make([]bool, len(value))
+	var matchedOffsets []bool
 	matched := false
-	if dyn := config.dynamicOverlay(); dyn != nil && applyRuntimeSecretLayer(value, dyn, matchedOffsets) {
+	if dyn := config.dynamicOverlay(); dyn != nil && applyRuntimeSecretLayer(value, dyn, &matchedOffsets) {
 		matched = true
 	}
 	for layer, depth := config, 0; layer != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
-		if applyRuntimeSecretLayer(value, layer, matchedOffsets) {
+		if applyRuntimeSecretLayer(value, layer, &matchedOffsets) {
 			matched = true
 		}
 		layer = layer.runtimeParent
@@ -1984,7 +2146,7 @@ func scrubBrowserDocumentEvidence(evidence *protocol.BrowserDocumentEvidence, co
 // ProtocolEvidenceAuthoredRequestMarker is the protocol_evidence key the engine
 // sets (to true) when it scrubbed the request-describing entries of the
 // evidence under a script that left config.log.redact_run_evidence off. Those
-// entries (protocolEvidenceAuthoredKeys, and metadata.headers/params/soap) then
+// entries (IsProtocolEvidenceAuthoredKey and IsProtocolEvidenceAuthoredMetadataKey) then
 // hold what the script authored with only exact platform-managed values and
 // project rules applied, so the archive sanitizer keeps them as they are.
 const ProtocolEvidenceAuthoredRequestMarker = "authored_request_retained"
@@ -1994,6 +2156,44 @@ const ProtocolEvidenceAuthoredRequestMarker = "authored_request_retained"
 // Every other metadata entry (error, extractions, status, ...) is result or
 // response content and keeps the full scrub.
 var protocolEvidenceAuthoredMetadataKeys = map[string]struct{}{"headers": {}, "params": {}, "soap": {}}
+
+// protocolEvidenceAuthoredTopLevelKeys are the top-level protocol_evidence
+// entries that describe the request the action authored.
+var protocolEvidenceAuthoredTopLevelKeys = map[string]struct{}{"target": {}, "operation": {}}
+
+// IsProtocolEvidenceAuthoredKey reports whether a top-level protocol_evidence
+// entry describes the authored request (and so follows the authored rule when
+// the evidence carries ProtocolEvidenceAuthoredRequestMarker).
+func IsProtocolEvidenceAuthoredKey(key string) bool {
+	_, ok := protocolEvidenceAuthoredTopLevelKeys[key]
+	return ok
+}
+
+// IsProtocolEvidenceAuthoredMetadataKey reports whether a
+// protocol_evidence.metadata entry describes the authored request.
+func IsProtocolEvidenceAuthoredMetadataKey(key string) bool {
+	_, ok := protocolEvidenceAuthoredMetadataKeys[key]
+	return ok
+}
+
+// ProtocolEvidenceAuthoredKeys returns the top-level authored entries, sorted.
+func ProtocolEvidenceAuthoredKeys() []string {
+	return sortedKeySet(protocolEvidenceAuthoredTopLevelKeys)
+}
+
+// ProtocolEvidenceAuthoredMetadataKeys returns the authored metadata entries, sorted.
+func ProtocolEvidenceAuthoredMetadataKeys() []string {
+	return sortedKeySet(protocolEvidenceAuthoredMetadataKeys)
+}
+
+func sortedKeySet(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
 
 // scrubSensitiveProtocolEvidence scrubs a result's protocol_evidence. With
 // authored scrubbing on (or no script decision) it is scrubSensitiveEvidenceMap.
@@ -2025,8 +2225,6 @@ func scrubSensitiveProtocolEvidence(input map[string]any, config *RedactionConfi
 	for key, value := range input {
 		switch key {
 		case ProtocolEvidenceAuthoredRequestMarker:
-		case "target", "operation":
-			authored[key] = value
 		case "metadata":
 			if typed, ok := normalizeEvidenceValue(value).(map[string]any); ok {
 				metadata = typed
@@ -2034,7 +2232,11 @@ func scrubSensitiveProtocolEvidence(input map[string]any, config *RedactionConfi
 				rest[key] = value
 			}
 		default:
-			rest[key] = value
+			if IsProtocolEvidenceAuthoredKey(key) {
+				authored[key] = value
+			} else {
+				rest[key] = value
+			}
 		}
 	}
 	out := scrubSensitiveEvidenceMap(rest, config)
@@ -2048,7 +2250,7 @@ func scrubSensitiveProtocolEvidence(input map[string]any, config *RedactionConfi
 		metadataRest := make(map[string]any, len(metadata))
 		metadataAuthored := map[string]any{}
 		for key, value := range metadata {
-			if _, ok := protocolEvidenceAuthoredMetadataKeys[key]; ok {
+			if IsProtocolEvidenceAuthoredMetadataKey(key) {
 				metadataAuthored[key] = value
 			} else {
 				metadataRest[key] = value

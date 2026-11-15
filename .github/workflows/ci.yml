@@ -700,8 +700,10 @@ jobs:
           set -euo pipefail
           scripts/run-dashboard-workflows.sh
 
+      # bundle:check runs its own production build, so it does not depend on
+      # the workflow regressions above; it still runs when they fail.
       - name: Bundle budgets
-        if: matrix.profile == 'dev-admin'
+        if: ${{ !cancelled() && matrix.profile == 'dev-admin' }}
         working-directory: dashboard
         run: npm run bundle:check
 

@@ -86,7 +86,9 @@ type RemoteRunProxyResponse struct {
 
 func (s *Server) handleCreateRemoteRun(w http.ResponseWriter, r *http.Request) {
 	var req RemoteRunCreateRequest
-	if !decodeJSONBody(w, r, &req) {
+	// The runtime settings are forwarded as decoded, so a key this controller
+	// does not know would reach the remote already dropped.
+	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
 	remote, ok, releaseCreateFence, err := s.reserveRemoteRunCreateConfig(r.PathValue("id"))
@@ -108,7 +110,9 @@ func (s *Server) handleCreateRemoteRun(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusBadRequest
 		if errors.Is(err, errServiceAccountLibraryBundleScope) {
 			status = http.StatusForbidden
-		} else if errors.Is(err, errRemoteRunScenarioPolicy) {
+		} else if errors.Is(err, errRemoteRunScenarioPolicy) || errors.Is(err, errLibraryExportUnusableRuntimeSettings) {
+			// The pushed scenario's runtime settings need repair, as for a
+			// library export.
 			status = http.StatusConflict
 		}
 		writeError(w, status, err.Error())

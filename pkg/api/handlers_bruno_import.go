@@ -4,6 +4,7 @@ import "github.com/jasonczech/apexload/pkg/internal/importreview"
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -177,7 +178,13 @@ type brunoCommitRequest struct {
 	UpdateTargets map[string]brunoNativeUpdateTarget `json:"update_targets,omitempty"`
 	// HeaderRepairs maps a bruno_invalid_header_value finding ID to
 	// brunoconvert.HeaderRepairTrim or HeaderRepairRemove.
-	HeaderRepairs        map[string]string `json:"header_repairs,omitempty"`
+	HeaderRepairs map[string]string `json:"header_repairs,omitempty"`
+	// RuntimeSettings maps a native candidate ID to the runtime setting
+	// changes the review made to that request's script, as config paths the
+	// import settings endpoint takes. The review edits a display copy; the
+	// commit applies the same changes to the server's own candidate, after
+	// credentials are bound, and refuses any the endpoint would refuse.
+	RuntimeSettings      map[string][]ImportSettingsChange `json:"runtime_settings,omitempty"`
 	candidateIDsOmitted  bool
 	nameOverridesOmitted bool
 }
@@ -1416,7 +1423,7 @@ func (s *Server) handleCommitBrunoNativeImport(
 		"project_id": {}, "import_session_id": {}, "mode": {}, "folder_id": {},
 		"candidate_ids": {}, "name_overrides": {}, "secret_bindings": {},
 		"migrate_secrets": {}, "acknowledged_finding_ids": {}, "shared_values": {},
-		"update_targets": {}, "header_repairs": {}, "parameterization_selections": {}, "input_bindings": {},
+		"update_targets": {}, "header_repairs": {}, "parameterization_selections": {}, "input_bindings": {}, "runtime_settings": {},
 	}
 	var incompatible []string
 	for field := range fields {
@@ -1604,6 +1611,12 @@ func (s *Server) handleCommitBrunoNativeImport(
 	for candidateID := range request.UpdateTargets {
 		if _, ok := selectedIDs[candidateID]; !ok {
 			writeError(w, http.StatusConflict, fmt.Sprintf("update target candidate %q is not selected", candidateID))
+			return
+		}
+	}
+	for candidateID := range request.RuntimeSettings {
+		if _, ok := selectedIDs[candidateID]; !ok {
+			writeError(w, http.StatusBadRequest, "runtime_settings names a request that is not being saved")
 			return
 		}
 	}
@@ -1960,6 +1973,19 @@ func (s *Server) handleCommitBrunoNativeImport(
 				return
 			}
 			bound = applied
+		}
+		if changes := request.RuntimeSettings[candidateIDs[index]]; len(changes) > 0 {
+			edited, fieldErrors := applyImportSettingsWithContext(r.Context(), bound, "", changes)
+			if len(fieldErrors) > 0 || edited == nil {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+					"error":        "native Bruno runtime settings validation failed",
+					"code":         "bruno_native_runtime_settings_failed",
+					"candidate_id": candidateIDs[index],
+					"field_errors": fieldErrors,
+				})
+				return
+			}
+			bound = edited
 		}
 		safeScript, persistErr := preparePersistentBrunoNativeScript(bound)
 		if persistErr != nil {
@@ -3027,7 +3053,62 @@ func normalizeBrunoNativeCommitRequest(request *brunoCommitRequest) error {
 		bindings[id] = binding
 	}
 	request.InputBindings = bindings
+	runtimeSettings, err := normalizeBrunoNativeRuntimeSettings(request.RuntimeSettings)
+	if err != nil {
+		return err
+	}
+	request.RuntimeSettings = runtimeSettings
 	return nil
+}
+
+// normalizeBrunoNativeRuntimeSettings trims candidate IDs and paths, compacts
+// each value and orders a candidate's changes by path, so the commit digest
+// is the same for the same edits. Each change names one runtime setting
+// (a config path) once; parameter edits are not runtime settings.
+func normalizeBrunoNativeRuntimeSettings(values map[string][]ImportSettingsChange) (map[string][]ImportSettingsChange, error) {
+	normalized := make(map[string][]ImportSettingsChange, len(values))
+	for rawID, changes := range values {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			return nil, errors.New("runtime_settings cannot contain an empty candidate id")
+		}
+		if _, duplicate := normalized[id]; duplicate {
+			return nil, fmt.Errorf("runtime_settings contains keys that normalize to the same value %q", id)
+		}
+		if len(changes) == 0 {
+			continue
+		}
+		if len(changes) > 256 {
+			return nil, fmt.Errorf("runtime_settings for %q holds more than 256 changes", id)
+		}
+		paths := make(map[string]struct{}, len(changes))
+		out := make([]ImportSettingsChange, 0, len(changes))
+		for _, change := range changes {
+			path := strings.TrimSpace(change.Path)
+			if !strings.HasPrefix(path, "config.") || len(path) == len("config.") {
+				return nil, fmt.Errorf("runtime_settings for %q names %q, which is not a runtime setting", id, change.Path)
+			}
+			if strings.TrimSpace(change.Parameter) != "" {
+				return nil, fmt.Errorf("runtime_settings for %q cannot change parameters", id)
+			}
+			if _, duplicate := paths[path]; duplicate {
+				return nil, fmt.Errorf("runtime_settings for %q changes %q more than once", id, path)
+			}
+			paths[path] = struct{}{}
+			value := json.RawMessage("null")
+			if trimmed := bytes.TrimSpace(change.Value); len(trimmed) > 0 {
+				var compact bytes.Buffer
+				if err := json.Compact(&compact, trimmed); err != nil {
+					return nil, fmt.Errorf("runtime_settings for %q has an invalid value for %q", id, path)
+				}
+				value = json.RawMessage(compact.Bytes())
+			}
+			out = append(out, ImportSettingsChange{Path: path, Value: value})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+		normalized[id] = out
+	}
+	return normalized, nil
 }
 
 func normalizeBrunoNativeStringMap(field string, values map[string]string) (map[string]string, error) {
@@ -3484,15 +3565,17 @@ func brunoNativeCommitRequestSHAV4(request brunoCommitRequest) (string, error) {
 		selections[strings.TrimSpace(candidateID)] = sorted
 	}
 	payload, err := json.Marshal(struct {
-		Profile                    string                         `json:"profile"`
-		V3RequestSHA256            string                         `json:"v3_request_sha256"`
-		ParameterizationSelections map[string][]string            `json:"parameterization_selections"`
-		InputBindings              map[string]sharedvalue.Binding `json:"input_bindings,omitempty"`
+		Profile                    string                            `json:"profile"`
+		V3RequestSHA256            string                            `json:"v3_request_sha256"`
+		ParameterizationSelections map[string][]string               `json:"parameterization_selections"`
+		InputBindings              map[string]sharedvalue.Binding    `json:"input_bindings,omitempty"`
+		RuntimeSettings            map[string][]ImportSettingsChange `json:"runtime_settings,omitempty"`
 	}{
 		Profile:                    storage.ImportBatchDigestBrunoNativeCommitV4,
 		V3RequestSHA256:            v3,
 		ParameterizationSelections: selections,
 		InputBindings:              request.InputBindings,
+		RuntimeSettings:            request.RuntimeSettings,
 	})
 	if err != nil {
 		return "", err

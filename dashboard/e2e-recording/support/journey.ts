@@ -11,7 +11,7 @@ export async function studio(page: Page, h: Harness, { discardReview = false } =
   await page.goto(`${h.url}/#/scripts?${scopeQuery(h.workspace)}`)
   if (discardReview) {
     // An unsaved recording review asks before it is left (AUTH-1).
-    const unsaved = page.getByRole('dialog', { name: 'Unsaved Changes' })
+    const unsaved = page.getByRole('dialog', { name: 'Unsaved changes' })
     await unsaved.getByRole('button', { name: 'Discard changes', exact: true }).click()
     await expect(unsaved).toBeHidden()
     // The library may then name itself (mode=list); only Record must be gone.
@@ -56,7 +56,7 @@ export async function startRecording(page: Page, h: Harness, agent = false, opti
     if (options.excludeHosts) await page.getByLabel('Exclude hosts',{exact:true}).fill(options.excludeHosts)
     if (options.screenshots) await page.getByLabel('Capture per-step screenshot thumbnails').check()
     if (options.minimal) await page.getByLabel('Allow the in-page advanced sidebar', { exact: false }).uncheck()
-    if (options.ws !== undefined) await page.getByLabel('Capture WebSocket frame payloads (scrubbed)', { exact: true }).setChecked(options.ws)
+    if (options.ws !== undefined) await page.getByLabel(/^Capture WebSocket frame payloads(?: \(scrubbed\))?$/).setChecked(options.ws)
   }
   const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/browser-recorder/sessions' && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Start browser recording', exact: true }).click()

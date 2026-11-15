@@ -45,18 +45,74 @@ describe('EffectiveRuntimeSettingsView', () => {
     const orders = container.querySelector('[data-group-name="Orders"]')
     expect(orders).toBeTruthy()
     if (!orders) return
-    expect(orders.textContent).toContain('Orders · soap')
-    expect(Array.from(orders.querySelectorAll('[data-canonical-group] > h6')).map(heading => heading.textContent)).toEqual([
-      'Target & identity',
-      'Security, proxy & auth',
-      'Protocol behavior & session',
-      'Other runtime settings',
-    ])
-    expect(entry('Orders', 'soap.version')?.textContent).toBe('SOAP version1.2Group override')
-    expect(entry('Orders', 'base_url')?.getAttribute('data-provenance')).toBe('scenario_default')
-    expect(entry('Orders', 'base_url')?.textContent).toContain('Scenario default')
-    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('TLS max version1.3Script value')
+    expect(orders.textContent).toContain('Orders · Web services (SOAP)')
+    const categoryHeadings = (scope: Element) => Array.from(scope.querySelectorAll('[data-canonical-group] > h6')).map(heading => heading.firstChild?.textContent)
+    expect(categoryHeadings(orders)).toEqual(['Security, proxy & auth', 'Protocol behavior & session'])
+    expect(entry('Orders', 'soap.version')?.textContent).toBe('SOAP protocol versionSOAP 1.2Group override')
+    // The scenario defaults both groups share read once, above the groups.
+    const shared = container.querySelector('[data-testid="effective-runtime-shared"]')
+    expect(shared).toBeTruthy()
+    if (!shared) return
+    expect(categoryHeadings(shared)).toEqual(['Target & identity', 'Other runtime settings'])
+    expect(shared.querySelector('[data-runtime-path="base_url"]')?.getAttribute('data-provenance')).toBe('scenario_default')
+    expect(shared.querySelector('[data-runtime-path="base_url"]')?.textContent).toContain('Scenario default')
+    expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
+    expect(entry('Browse', 'http.tls.max_version')?.textContent).toBe('Maximum TLS version1.3Script value')
     expect(container.textContent).toContain("Settings not listed here run with the script's own values.")
+  })
+
+  it('names the run row on a run surface and the continue-on-error policy as a default', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[
+          { name: 'Orders', protocol: 'http', scriptConfig: {} as ScriptConfig },
+          { name: 'Browse', protocol: 'http', scriptConfig: {} as ScriptConfig },
+        ]}
+        scenarioRow={{ base_url: 'https://shop.example.test' }}
+        scenarioRowLabel="Run default"
+      />,
+    )
+    const shared = container.querySelector('[data-testid="effective-runtime-shared"]')!
+    expect(shared.textContent).toContain('Run defaults for every group')
+    expect(shared.querySelector('[data-runtime-path="base_url"] .runtime-field-provenance')?.textContent).toBe('Run default')
+    // Nobody set continue on error: the policy turns it on, which no row states.
+    const policy = entry('Orders', 'error_handling.continue_on_error')
+    expect(policy?.getAttribute('data-provenance')).toBe('engine_default')
+    expect(policy?.querySelector('.runtime-field-provenance')?.textContent).toBe('Default')
+    expect(container.textContent).not.toContain('Scenario default')
+  })
+
+  it('names a run-level row Run default and lists every setting on request without claiming a source the run did not record', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Orders', protocol: 'http', row: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }]}
+        scenarioRow={{ base_url: 'https://shop.example.test' }}
+        showGroupNames={false}
+        scenarioRowLabel="Run default"
+        showAllToggle
+      />,
+    )
+    const baseURL = container.querySelector('[data-runtime-path="base_url"]')
+    expect(baseURL?.textContent).toContain('Run default')
+    expect(baseURL?.textContent).not.toContain('Scenario default')
+    expect(container.querySelector('[data-runtime-path="http.connect_timeout_ms"]')).toBeNull()
+    expect(container.textContent).toContain('choose Show every setting to list the rest')
+
+    const toggle = container.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!
+    expect(toggle.closest('label')?.textContent).toBe('Show every setting')
+    await act(async () => toggle.click())
+    // The run recorded no script values: the row says so, names the engine default it
+    // falls back to, and carries no source badge rather than claiming "Script value".
+    const connect = container.querySelector('[data-runtime-path="http.connect_timeout_ms"]')
+    expect(connect?.textContent).toContain('Not recorded for this run; engine default 30000 ms (30 s)')
+    expect(connect?.hasAttribute('data-provenance')).toBe(false)
+    expect(connect?.textContent).not.toContain('Script value')
+    expect(container.querySelector('[data-testid="effective-runtime-unrecorded-note"]')?.textContent).toContain("ran with the script's value, or with the engine default")
+    // Overridden settings keep their own value and source; nothing is listed twice.
+    expect(container.querySelectorAll('[data-runtime-path="http.request_timeout_ms"]')).toHaveLength(1)
+    expect(container.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('Group override')
+    // Settings of other protocols are not listed for an HTTP group.
+    expect(container.querySelector('[data-runtime-path="kafka.brokers"]')).toBeNull()
   })
 
   it('never renders the "[REDACTED]" mask as a value and shows secret references as references', async () => {
@@ -72,6 +128,66 @@ describe('EffectiveRuntimeSettingsView', () => {
     const reference = entry('Orders', 'env.HOST')
     expect(reference?.querySelector('.secret-reference code')?.textContent).toBe('{{secret.SHOP_HOST}}')
     expect(entry('Orders', 'http.proxy.url')?.textContent).toContain('http://***@proxy.example.test:8080')
+  })
+
+  it('collapses a group with no override of its own and counts each group overrides', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[
+          { name: 'Orders', row: { log: { level: 'debug' }, override_fields: ['log.level'] } },
+          { name: 'Browse' },
+          { name: 'Search' },
+        ]}
+        scenarioRow={{ base_url: 'https://shop.example.test' }}
+      />,
+    )
+    const group = (name: string) => container.querySelector<HTMLDetailsElement>(`details[data-group-name="${name}"]`)
+    expect(group('Orders')?.open).toBe(true)
+    expect(group('Browse')?.open).toBe(false)
+    expect(group('Browse')?.querySelector('[data-testid="effective-runtime-override-count"]')?.textContent).toBe('0 group overrides')
+    expect(group('Orders')?.querySelector('[data-testid="effective-runtime-override-count"]')?.textContent).toBe('1 group override')
+    expect(container.querySelectorAll('[data-runtime-path="base_url"]')).toHaveLength(1)
+  })
+
+  it('leaves out the paths the surface shows elsewhere and says when nothing else is set', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Api', protocol: 'http', row: { log: { level: 'debug' }, override_fields: ['log.level'] } }]}
+        showGroupNames={false}
+        omitPaths={['log.level']}
+      />,
+    )
+    expect(container.querySelector('[data-runtime-path="log.level"]')).toBeNull()
+    expect(container.textContent).toContain('No runtime settings beyond the ones above.')
+    expect(container.textContent).not.toContain('No group or scenario runtime overrides')
+  })
+
+  it('titles finished-run overrides apart from a summary that knows the script', async () => {
+    await render(<EffectiveRuntimeSettingsView groups={[{ name: 'Run', row: { base_url: 'https://a.example.test' } }]} />)
+    expect(container.querySelector('h4')?.textContent).toBe('Runtime overrides')
+    await render(<EffectiveRuntimeSettingsView groups={[{ name: 'Queued', scriptConfig: { base_url: 'https://a.example.test' } as ScriptConfig }]} />)
+    expect(container.querySelector('h4')?.textContent).toBe('Effective runtime settings')
+  })
+
+  it('follows the given heading level and labels each category with its group', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Orders', row: { base_url: 'https://a.example.test', log: { level: 'debug' }, override_fields: ['base_url', 'log.level'] } }]}
+        showGroupNames={false}
+        headingLevel={3}
+      />,
+    )
+    expect(container.querySelector('h3')?.textContent).toBe('Runtime overrides')
+    expect(container.querySelector('h5, h6')).toBeNull()
+    expect(container.querySelector('[role="region"], section')).toBeNull()
+    const categories = Array.from(container.querySelectorAll('[data-canonical-group]'))
+    expect(categories.length).toBe(2)
+    for (const category of categories) {
+      expect(category.getAttribute('role')).toBe('group')
+      const heading = document.getElementById(category.getAttribute('aria-labelledby') ?? '')
+      expect(heading?.tagName).toBe('H4')
+      expect(heading?.textContent).toContain('(Orders)')
+    }
   })
 
   it('says a group without overrides runs with its script settings', async () => {

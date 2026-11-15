@@ -1,0 +1,11 @@
+/* Rate stage tables (Author and scenario editors): a heading row over aligned stage inputs. */
+.runtime-rate-stage-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 72px auto;
+  gap: 6px;
+  align-items: center;
+}
+.runtime-rate-stage-header {
+  color: var(--text-secondary);
+  font-size: 12px;
+}

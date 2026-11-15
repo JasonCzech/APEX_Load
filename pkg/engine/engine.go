@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,8 +90,11 @@ type Engine struct {
 	// Every VUser this engine creates is handed it; see
 	// runtimeSecretValuesForScript.
 	importedCredentials *importedCredentialInspection
-	sourceParameters    *sourceParameterState
-	sourceSamplers      *sourceSamplerRuntime
+	// redactionNotices records a run-scoped script-sourced redaction drop so the
+	// run result carries it, not only the process log.
+	redactionNotices *scriptSourcedRedactionNotices
+	sourceParameters *sourceParameterState
+	sourceSamplers   *sourceSamplerRuntime
 	// javaVuserCapacityLimit is populated by the governed runtime validation
 	// immediately before Run acquires its process-wide persistent-session lease.
 	javaVuserCapacityLimit int64
@@ -141,6 +145,16 @@ type RunResult struct {
 	TotalTransactions int64           // Total completed transactions across all VUsers
 	TotalErrors       int64           // Total failed transactions
 	FinalSnapshot     MetricsSnapshot // Aggregated metrics at end of run
+	// Warnings are operator-facing notes about how the run was executed that
+	// do not fail it, such as script-sourced run-evidence redaction dropped on a
+	// matcher bound. They never carry credential values.
+	Warnings []string
+}
+
+// ScriptSourcedRedactionDropped reports whether a matcher bound forced this
+// run's script-sourced run-evidence redaction to be dropped (so far).
+func (e *Engine) ScriptSourcedRedactionDropped() bool {
+	return e != nil && len(e.redactionNotices.scopes()) > 0
 }
 
 // New creates a new Engine with the given config.
@@ -228,8 +242,10 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("prepare runtime secret redaction: %s", scrubSensitiveTextWithConfig(err.Error(), cfg.RedactionConfig))
 	}
+	redactionNotices := newScriptSourcedRedactionNotices(true)
 	if scriptSourcedDropped {
 		warnScriptSourcedRedactionDropped("script", cfg.Script.Name)
+		redactionNotices.record("")
 	}
 	redactionConfig := ensureDynamicSecretRegistry(attachRuntimeSecretRedaction(inboundRuntimeRedactionBase(cfg.RedactionConfig, runtimeRedaction), runtimeRedaction))
 	redactionConfig = withAuthoredEvidenceScrubbing(redactionConfig, scriptRedactsRunEvidence(cfg.Script))
@@ -264,6 +280,7 @@ func New(cfg Config) (*Engine, error) {
 		secrets:                   secretResolver,
 		redaction:                 redactionConfig,
 		importedCredentials:       importedCredentials,
+		redactionNotices:          redactionNotices,
 	}, nil
 }
 
@@ -613,6 +630,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				SecretResolver:               e.secrets,
 				RedactionConfig:              e.redaction,
 				importedCredentialInspection: e.importedCredentials,
+				redactionNotices:             e.redactionNotices,
 				sourceParameters:             e.sourceParameters,
 				sourceSamplers:               e.sourceSamplers,
 				IterationRateLimiter:         iterationRateLimiter,
@@ -644,6 +662,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 		Duration:            elapsed,
 		TotalTransactions:   e.metrics.TotalTransactions(),
 		TotalErrors:         e.metrics.TotalErrors(),
+		Warnings:            e.redactionNotices.warnings(),
 	}
 	if snap, ok := e.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
@@ -881,6 +900,7 @@ func (e *Engine) runOpenWorkload(
 				SecretResolver:               e.secrets,
 				RedactionConfig:              e.redaction,
 				importedCredentialInspection: e.importedCredentials,
+				redactionNotices:             e.redactionNotices,
 				sourceParameters:             e.sourceParameters,
 				sourceSamplers:               e.sourceSamplers,
 				ExecutionGoals:               executionGoals,
@@ -915,6 +935,7 @@ func (e *Engine) runOpenWorkload(
 		Duration:          elapsed,
 		TotalTransactions: e.metrics.TotalTransactions(),
 		TotalErrors:       e.metrics.TotalErrors(),
+		Warnings:          e.redactionNotices.warnings(),
 	}
 	if snap, ok := e.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
@@ -923,8 +944,31 @@ func (e *Engine) runOpenWorkload(
 }
 
 func newIterationRateLimiter(script *dsl.Script) *TokenBucket {
-	if script == nil || dsl.CanonicalPacingType(script.Config.Pacing.Type) != "tps" || script.Config.Pacing.TPS <= 0 {
+	return newShardIterationRateLimiter(script, DataShardConfig{})
+}
+
+// closedPacingShardTPS returns this generator's share of a closed-model
+// pacing.tps target. pacing.tps is the group's aggregate throughput, so a
+// group sharded across N generators paces each one at TPS/N, the same split
+// open workloads use (openWorkloadShardTPS).
+func closedPacingShardTPS(script *dsl.Script, shard DataShardConfig) float64 {
+	if script == nil || dsl.CanonicalPacingType(script.Config.Pacing.Type) != "tps" {
+		return 0
+	}
+	tps := script.Config.Pacing.TPS
+	if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
+		return 0
+	}
+	if shard.Count > 1 {
+		return tps / float64(shard.Count)
+	}
+	return tps
+}
+
+func newShardIterationRateLimiter(script *dsl.Script, shard DataShardConfig) *TokenBucket {
+	tps := closedPacingShardTPS(script, shard)
+	if tps <= 0 {
 		return nil
 	}
-	return NewTokenBucket(script.Config.Pacing.TPS)
+	return NewTokenBucket(tps)
 }

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -370,4 +372,97 @@ func TestImportDraftMutationKeepsReplacementWhenRetiredDraftCleanupFails(t *test
 		t.Fatalf("replacement draft is not usable: %v", err)
 	}
 	server.releaseImportDraftAttestation(next)
+}
+
+func protectedDraftForSettings(t *testing.T) (*Server, *dsl.Script) {
+	t.Helper()
+	server, masked, manager, held := protectedDraftHeldByAnotherRequest(t)
+	if err := manager.Release(held.Claim); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(masked[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var draft dsl.Script
+	if err := json.Unmarshal(raw, &draft); err != nil {
+		t.Fatal(err)
+	}
+	return server, &draft
+}
+
+func postImportSettingsTimeout(t *testing.T, server *Server, draft *dsl.Script) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(ImportSettingsRequest{
+		Script:   draft,
+		Category: "HTTP",
+		Changes:  []ImportSettingsChange{settingChange("config.http.request_timeout_ms", "4500")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/settings", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.mux.ServeHTTP(response, request)
+	return response
+}
+
+func TestImportSettingsRejectsCapabilityWithoutCredentialPolicyMarker(t *testing.T) {
+	server, draft := protectedDraftForSettings(t)
+	delete(draft.Metadata.Import.Preserved, dsl.ImportPreservedCredentialPolicyKey)
+	if importDraftAttestationToken(draft) == "" {
+		t.Fatal("test draft lost its capability")
+	}
+	response := postImportSettingsTimeout(t, server, draft)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "stale or expired") {
+		t.Fatalf("status = %d body=%s, want the stale-draft conflict", response.Code, response.Body.String())
+	}
+}
+
+// saveFailingStore refuses every new protected session, as a full or broken
+// protected store would.
+type saveFailingStore struct {
+	*importartifact.EncryptedStore
+}
+
+func (s *saveFailingStore) SaveSession(context.Context, importsession.SessionDescriptor, io.Reader, int64) error {
+	return errors.New("simulated protected store save failure")
+}
+
+func (s *saveFailingStore) SaveSessionBytes(context.Context, importsession.SessionDescriptor, []byte, int64) error {
+	return errors.New("simulated protected store save failure")
+}
+
+func TestImportSettingsRotationFailureReturnsTokenlessDraftAndLogs(t *testing.T) {
+	server, draft := protectedDraftForSettings(t)
+	objects, err := server.brunoArtifactStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server.importSessions, err = importsession.NewManager(&saveFailingStore{EncryptedStore: objects}); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	response := postImportSettingsTimeout(t, server, draft)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s, want the degraded success", response.Code, response.Body.String())
+	}
+	var result ImportSettingsResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Script.Config.HTTP.RequestTimeoutMs != 4500 {
+		t.Fatalf("degraded apply lost the edit: %d", result.Script.Config.HTTP.RequestTimeoutMs)
+	}
+	if token := importDraftAttestationToken(result.Script); token != "" || result.ImportDraftExpiresAt != nil {
+		t.Fatalf("degraded draft capability = %q expiry=%v, want neither", token, result.ImportDraftExpiresAt)
+	}
+	if !strings.Contains(logs.String(), "rotation failed") || !strings.Contains(logs.String(), "simulated protected store save failure") {
+		t.Fatalf("rotation failure was not logged: %q", logs.String())
+	}
 }

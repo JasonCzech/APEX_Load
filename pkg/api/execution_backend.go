@@ -210,6 +210,11 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	// forever and deadlock the backstop behind it.
 	unlockArchiveCommit := tr.lockArchiveCommitFence(test.ID)
 	defer unlockArchiveCommit()
+	if dropped := mge.ScriptSourcedRedactionDroppedGroups(); len(dropped) > 0 {
+		if recorder, ok := artifacts.recorder.(interface{ SetScriptSourcedRedactionDropped([]string) }); ok {
+			recorder.SetScriptSourcedRedactionDropped(dropped)
+		}
+	}
 	if recorder, ok := artifacts.recorder.(interface{ SetTerminationReason(string) }); ok {
 		reason := "unknown"
 		if finalStatus == "COMPLETE" && gracefulStopCompleted {

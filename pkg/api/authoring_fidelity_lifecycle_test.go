@@ -63,7 +63,7 @@ func runAuthoringFidelityLifecycle(t *testing.T, openStore func() storage.Store)
 		}
 	}
 	for _, id := range []string{"fidelity-ws-source", "fidelity-ws-target"} {
-		script := &dsl.Script{ID: id, Name: id, Version: "1.0", Protocol: "websocket", Config: dsl.ScriptConfig{BaseURL: "ws://example.test", WebSocket: dsl.WebSocketConfig{CallbackIntervalMs: 500, Compression: true, Reconnect: true}}, Actions: []dsl.Action{{Name: "Connect", Type: "ws_connect", Target: "ws://example.test"}}}
+		script := &dsl.Script{ID: id, Name: id, Version: "1.0", Protocol: "websocket", Config: dsl.ScriptConfig{BaseURL: "ws://example.test", WebSocket: dsl.WebSocketConfig{CallbackIntervalMs: 500, Compression: true, Reconnect: dsl.BoolPtr(true)}}, Actions: []dsl.Action{{Name: "Connect", Type: "ws_connect", Target: "ws://example.test"}}}
 		if _, err := server.runner.StoreScriptDurable(script); err != nil {
 			t.Fatal(err)
 		}
@@ -72,12 +72,12 @@ func runAuthoringFidelityLifecycle(t *testing.T, openStore func() storage.Store)
 	request := CreateScenarioRequest{
 		Name: "Fidelity scenario", WorkloadShapeID: &shape, Duration: "1m", ScenarioMode: "vuser_driven",
 		GoalConfig:      &GoalConfig{WorkloadShapeConfig: &WorkloadShapeConfig{ClosedVUser: &ClosedVUserConfig{Scope: "scenario", Scenario: &ClosedVUserDefinition{PeakVUsers: 4, RampUp: "10s", Sustain: "50s", RampDownEnabled: false, RampDown: "0s"}}}},
-		RuntimeSettings: &RuntimeSettingsOverride{Results: &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "errors", IncludeResources: boolPointer(true)}}, WebSocket: &dsl.WebSocketConfig{CallbackIntervalMs: 500, ReadTimeoutMs: 1000, Compression: true, Reconnect: true}},
+		RuntimeSettings: &RuntimeSettingsOverride{Results: &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "errors", IncludeResources: boolPointer(true)}}, WebSocket: &dsl.WebSocketConfig{CallbackIntervalMs: 500, ReadTimeoutMs: 1000, Compression: true, Reconnect: dsl.BoolPtr(true)}},
 		Groups: []CreateGroupEntry{
 			{Name: "HTTP source", ScriptID: "fidelity-http-source", VUsers: 1, InitStrategy: "at_once", RampUp: "3s", RampDown: "4s", StartOffset: "1s", TransactionResponseTimeSLAMs: &sla, RuntimeSettings: &RuntimeSettingsOverride{Results: cloneViaJSON(results)}},
 			{Name: "HTTP target", ScriptID: "fidelity-http-target", VUsers: 1, InitStrategy: "at_runtime", StartOffset: "2s", TransactionResponseTimeSLAMs: &sla, RuntimeSettings: &RuntimeSettingsOverride{Results: &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "off", IncludeResources: boolPointer(false)}}}},
-			{Name: "WS source", ScriptID: "fidelity-ws-source", VUsers: 1, InitStrategy: "at_runtime", RuntimeSettings: &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{CallbackIntervalMs: 0, ReadTimeoutMs: 0, WriteTimeoutMs: 0, MaxMessageSize: 0, Compression: false, Reconnect: false}}},
-			{Name: "WS target", ScriptID: "fidelity-ws-target", VUsers: 1, InitStrategy: "at_runtime", Stages: []storage.LoadStage{{Type: "hold", Duration: "50s", TargetVUsers: 1}}, RuntimeSettings: &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{CallbackIntervalMs: 777, Reconnect: true}}},
+			{Name: "WS source", ScriptID: "fidelity-ws-source", VUsers: 1, InitStrategy: "at_runtime", RuntimeSettings: &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{CallbackIntervalMs: 0, ReadTimeoutMs: 0, WriteTimeoutMs: 0, MaxMessageSize: 0, Compression: false}}},
+			{Name: "WS target", ScriptID: "fidelity-ws-target", VUsers: 1, InitStrategy: "at_runtime", Stages: []storage.LoadStage{{Type: "hold", Duration: "50s", TargetVUsers: 1}}, RuntimeSettings: &RuntimeSettingsOverride{WebSocket: &dsl.WebSocketConfig{CallbackIntervalMs: 777, Reconnect: dsl.BoolPtr(true)}}},
 		},
 	}
 	scenario, err := server.runner.StoreScenario(request)

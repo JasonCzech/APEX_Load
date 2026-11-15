@@ -124,8 +124,8 @@ func appendHTTPConfig(cfg map[string]any, script *dsl.Script) {
 			cfg["web_data_formatting_chain"] = flattenDFEChain(dataFormatting.Chain)
 		}
 	}
-	if networkCfg := script.Config.WebRuntime.NetworkSimulation; networkCfg.Mode != "" {
-		cfg["web_network_simulation_mode"] = networkCfg.Mode
+	if networkCfg := script.Config.WebRuntime.NetworkSimulation; dsl.EffectiveNetworkSimulationMode(networkCfg) != "" {
+		cfg["web_network_simulation_mode"] = dsl.EffectiveNetworkSimulationMode(networkCfg)
 		if networkCfg.Preset != "" {
 			cfg["web_network_simulation_preset"] = networkCfg.Preset
 		}
@@ -238,8 +238,10 @@ func appendWebSocketConfig(cfg map[string]any, script *dsl.Script) {
 	if webSocketCfg.Compression {
 		cfg["websocket_compression"] = true
 	}
-	if webSocketCfg.Reconnect {
-		cfg["websocket_reconnect"] = true
+	// The adapter reconnects when the key is absent, so an explicit false
+	// must be sent for "off" to take effect.
+	if webSocketCfg.Reconnect != nil {
+		cfg["websocket_reconnect"] = *webSocketCfg.Reconnect
 	}
 }
 

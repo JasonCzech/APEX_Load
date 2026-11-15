@@ -596,3 +596,57 @@ func TestGatedMessagingSamplerConsumesPrecedingPause(t *testing.T) {
 		t.Fatalf("pause leaked past the gated messaging sampler: %#v", actions[1].ThinkTime)
 	}
 }
+
+func TestConvertJMXJDBCUnlinkedDriverImportsWithDriverDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		url, driver string
+		warn        bool
+	}{
+		{url: "jdbc:mysql://db.example.com:3306/orders", driver: "mysql", warn: true},
+		{url: "jdbc:oracle:thin:@db.example.com:1521:orcl", driver: "oracle", warn: true},
+		{url: "jdbc:postgresql://db.example.com:5432/orders", driver: "postgres", warn: false},
+	} {
+		jmx := `<?xml version="1.0" encoding="UTF-8"?>
+<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
+  <hashTree>
+    <TestPlan testname="DB Plan" enabled="true"/>
+    <hashTree>
+      <ThreadGroup testname="DB Users" enabled="true"/>
+      <hashTree>
+        <JDBCDataSource testname="Orders Pool" enabled="true">
+          <stringProp name="dataSource">pool1</stringProp>
+          <stringProp name="dbUrl">` + tc.url + `</stringProp>
+        </JDBCDataSource>
+        <hashTree/>
+        <JDBCSampler testname="Select Orders" enabled="true">
+          <stringProp name="dataSource">pool1</stringProp>
+          <stringProp name="query">SELECT 1</stringProp>
+          <stringProp name="queryType">Select Statement</stringProp>
+        </JDBCSampler>
+        <hashTree/>
+      </hashTree>
+    </hashTree>
+  </hashTree>
+</jmeterTestPlan>`
+		result, err := ConvertJMX([]byte(jmx), ConvertOptions{FileName: "db.jmx"})
+		if err != nil || len(result.Scripts) != 1 {
+			t.Fatalf("%s: ConvertJMX = %v scripts, err %v", tc.driver, result, err)
+		}
+		script := result.Scripts[0]
+		if got := script.Config.Database.Driver; got != tc.driver {
+			t.Fatalf("%s: driver = %q (import preserves the source driver)", tc.driver, got)
+		}
+		if issues := dsl.ValidateScriptIssues(script); len(issues) != 0 {
+			t.Fatalf("%s: imported script must still validate: %#v", tc.driver, issues)
+		}
+		warned := false
+		for _, item := range result.Unsupported {
+			if text := item.String(); strings.Contains(text, "not included in this build") && strings.Contains(text, tc.driver) {
+				warned = true
+			}
+		}
+		if warned != tc.warn {
+			t.Fatalf("%s: driver diagnostic = %v, want %v (diagnostics %#v)", tc.driver, warned, tc.warn, result.Unsupported)
+		}
+	}
+}

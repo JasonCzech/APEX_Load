@@ -1643,7 +1643,7 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
                                 <>
                                   {browserRuntimeSummary && (
                                     <div className="results-compare-metric">
-                                      <span className="results-compare-label">Browser Runtime</span>
+                                      <span className="results-compare-label">Browser runtime</span>
                                       <span className="results-compare-value">{browserRuntimeSummary}</span>
                                     </div>
                                   )}

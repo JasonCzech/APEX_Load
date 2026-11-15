@@ -6,10 +6,12 @@ import { type ScriptConfig } from '../types/scripts'
 import { hasParameterPatch } from './inputsModel'
 import { parseDurationToSeconds } from '../utils/timeUtils'
 import { normalizeRequiredLabels } from './assignmentLabels'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import {
   applyRuntimeOverrideDiff,
   effectiveRuntimeSection,
   effectiveRuntimeValue,
+  formatThinkTime,
   resolveRuntimeRowsValue,
   isFieldOverridden,
   isPartialRuntimeDraft,
@@ -26,7 +28,8 @@ import {
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import { canonicalThinkTimeType } from './thinkTimeConfig'
-import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
+import { formatPacingTiming, formatRuntimeUnitValue } from './runtimeTiming'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { trafficProfileMappingForGroup, trafficProfileTargetAt, trafficProfileTimelineSeconds, trafficProfileTpsStatistics } from './trafficProfilePreviewModel'
 import { initialStageLevel, maxStageVUsers, stageBoundarySeconds, stageLevelAt, stageRampStepSeconds } from './workloadStages'
 import { engineLevelAtDeadline, engineRampDownLevel, engineRampDownSeconds, engineRampUpLevel, engineRampUpSeconds } from './loadPlanSteps'
@@ -244,30 +247,34 @@ export function groupOverrideCount(overrides: Record<string, GroupRunOverride>) 
  * A section partial rows set only some leaves of, over a script section this page never loads:
  * without a listed type the timing is the script's own, adjusted by the listed leaves.
  */
-function formatPartialTiming(prefix: string, section?: object | null) {
+function formatPartialTiming(prefix: string, sectionKey: 'pacing' | 'think_time', section?: object | null) {
   const leaves = Object.entries(section || {})
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([key, value]) => `${key.replace(/_/g, ' ')} ${String(value)}`)
+    .map(([key, value]) => {
+      // Each leaf by its catalog label and in its catalog unit, as the editors name it.
+      const field = runtimeConfigField(`${sectionKey}.${key}`)
+      const label = field?.short_label || field?.label || key.replace(/_/g, ' ')
+      return `${label} ${typeof value === 'number' ? formatRuntimeUnitValue(value, field?.unit) : String(value)}`
+    })
   return leaves.length ? `${prefix} · ${leaves.join(', ')}` : prefix
 }
 
 function formatRuntimePacingConfig(pacing?: RuntimeSettingsOverride['pacing'] | null, partial = false) {
-  if (partial && !pacing?.type) return formatPartialTiming('Script pacing', pacing)
-  return formatPacingTiming(pacing) || 'Script default'
+  if (partial && !pacing?.type) return formatPartialTiming('Script pacing', 'pacing', pacing)
+  return formatPacingTiming(pacing) || 'Script value'
 }
 
 function formatRuntimePacingTableValue(pacing?: RuntimeSettingsOverride['pacing'] | null, partial = false) {
-  if (partial && !pacing?.type) return formatPartialTiming('Script timing', pacing)
+  if (partial && !pacing?.type) return formatPartialTiming('Script timing', 'pacing', pacing)
   if (!pacing?.type) return 'Script timing'
   return formatRuntimePacingConfig(pacing)
 }
 
 function formatRuntimeThinkTimeConfig(thinkTime?: RuntimeSettingsOverride['think_time'] | null, partial = false) {
-  if (!thinkTime) return 'Script default'
+  if (!thinkTime) return 'Script value'
   if (thinkTime.ignore) return 'Disabled'
-  if (partial && !thinkTime.type) return formatPartialTiming('Script think time', thinkTime)
-  if (thinkTime.type === 'recorded') return 'Replay recorded think time'
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  if (partial && !thinkTime.type) return formatPartialTiming('Script think time', 'think_time', thinkTime)
+  return formatThinkTime(thinkTime) ?? 'Script value'
 }
 
 function formatRuntimeThinkTimeTableValue(thinkTime?: RuntimeSettingsOverride['think_time'] | null, partial = false) {
@@ -276,7 +283,7 @@ function formatRuntimeThinkTimeTableValue(thinkTime?: RuntimeSettingsOverride['t
 }
 
 function formatRuntimeBooleanValue(value?: boolean | null) {
-  if (value === undefined || value === null) return 'Script default'
+  if (value === undefined || value === null) return 'Script value'
   return value ? 'Enabled' : 'Disabled'
 }
 
@@ -302,19 +309,24 @@ function formatRuntimeText(value: string | undefined | null, fallback: string) {
 //     omits executes as false rather than as the script's own value.
 // Two consequences this file has to honour everywhere it reports error handling:
 //   1. ANY section a level transmits — a retry-only one that names neither boolean, or the
-//      literally EMPTY `{}` the API returns for an all-false section, since every field is
-//      omitempty behind a pointer — pins BOTH halves, driving the unnamed half to false.
-//      'Script default' is therefore keyed off section PRESENCE (errorHandlingSectionIsPinned),
+//      literally EMPTY `{}` the API returns for a section with no set field, since every field
+//      is omitempty behind a pointer — pins the snapshot half, driving it to false when unnamed.
+//      'Script value' is therefore keyed off section PRESENCE (errorHandlingSectionIsPinned),
 //      never off the two booleans and never off whether the section has content: only when
 //      nothing in the group-overlay -> scenario/run-default chain transmits a section does the
 //      run inherit the script's own config.error_handling, which this page never loads.
 //   2. The chain is resolved SECTION-wise, not field-wise. The first level that transmits a
 //      section wins entirely; lower levels contribute nothing, not even a half the winner omits.
-function formatRuntimeErrorHandlingTableValue(continueOnError?: boolean, snapshotOnError?: boolean, sectionPinned = false) {
-  if (!sectionPinned && continueOnError === undefined && snapshotOnError === undefined) return 'Script default'
-  // A half no layer lists (partial rows resolve per path) inherits the script's own setting.
-  const continueLabel = continueOnError === undefined ? 'Script default' : continueOnError ? 'Continue' : 'Stop'
-  const snapshotLabel = snapshotOnError === undefined ? 'Script default snapshot' : snapshotOnError ? 'Snapshot' : 'No snapshot'
+// continue_on_error is the exception to both rules: test creation resolves it per layer after
+// the overrides (pkg/api continue_on_error_policy.go), so a section that omits it states nothing
+// and the run falls through to the next row, the script, then the enabled-by-default policy.
+function formatRuntimeErrorHandlingTableValue(continueOnError?: boolean, snapshotOnError?: boolean, sectionPinned = false, scriptContinueOnError?: boolean) {
+  // No row states continue-on-error: the script's own value, else the enabled policy.
+  const continueValue = continueOnError ?? scriptContinueOnError ?? true
+  if (!sectionPinned && snapshotOnError === undefined) return `${continueValue ? 'Continue' : 'Stop'} / Script value snapshot`
+  // A snapshot half no layer lists (partial rows resolve per path) inherits the script's own setting.
+  const continueLabel = continueValue ? 'Continue' : 'Stop'
+  const snapshotLabel = snapshotOnError === undefined ? 'Script value snapshot' : snapshotOnError ? 'Snapshot' : 'No snapshot'
   return `${continueLabel} / ${snapshotLabel}`
 }
 
@@ -346,8 +358,9 @@ export function errorHandlingSectionHasValues(errorHandling?: RuntimeSettingsOve
  * True when a section would still be transmitted after both booleans are removed, i.e. the
  * group dialog's inherit option CANNOT release it. The dialog edits only continue_on_error and
  * snapshot_on_error, so retry fields it cannot reach keep the section — and the section is
- * applied whole, so both booleans keep executing as false. Callers must not offer an inherit
- * option that promises a script/scenario default this leaves unreachable.
+ * applied whole, so an unnamed snapshot keeps executing as false (continue_on_error is resolved
+ * by the continue-on-error policy either way). Callers must not offer an inherit option that
+ * promises a script/scenario default this leaves unreachable.
  */
 export function errorHandlingSurvivesBooleanClear(errorHandling?: RuntimeSettingsOverride['error_handling']) {
   return errorHandlingSectionHasValues(errorHandlingResidual(errorHandling))
@@ -374,7 +387,7 @@ export type ErrorHandlingHalf = keyof GroupErrorHandlingDraftHalves
  * `script.Config.ErrorHandling = *overrides.ErrorHandling`), so a group can only stop pinning ONE
  * half by transmitting no section at all. Selecting it on either select therefore moves BOTH to
  * inherit — otherwise the surviving half keeps the section alive and the half just released
- * executes as false, which is the opposite of the "Scenario default"/"Script default" the option
+ * executes as false, which is the opposite of the "Scenario default"/"Script value" the option
  * names. Picking an explicit value leaves the sibling alone: a section that omits a half executes
  * it as false, exactly as the dialog already displays it.
  */
@@ -393,15 +406,17 @@ export function applyGroupErrorHandlingDraftEdit(
  * One function owns the whole-section rule, because every cell of the truth table turns on it:
  *   * BOTH halves on inherit and no retry policy left -> the group transmits NOTHING (undefined),
  *     so the level above it wins intact. Seeding the run level's section back in would pin it and
- *     drive the halves the winner omits to false. A retry policy the dialog cannot edit keeps the
- *     section on the wire, so there the halves are resolved rather than dropped.
+ *     drive a snapshot half the winner omits to false. A retry policy the dialog cannot edit keeps
+ *     the section on the wire, so there the halves are resolved rather than dropped.
  *   * a half on inherit while the OTHER half still pins the section -> the section is transmitted
- *     regardless, so an omitted half would execute false rather than inherit. Materialise the
- *     value the option names when an ancestor pins a section; when nothing above the group pins
- *     one there is no value to materialise (this page never loads the script's own
- *     config.error_handling) and the half is left out, executing false exactly as before. That
- *     cell is unreachable from the dialog because applyGroupErrorHandlingDraftEdit turns the
- *     inherit option into a section-level clear.
+ *     regardless. An omitted snapshot_on_error would execute false rather than inherit; an omitted
+ *     continue_on_error states nothing, and test creation resolves it through the
+ *     continue-on-error policy (the next row that states it, then the script, then enabled).
+ *     Materialise the value the option names when an ancestor pins a section; when nothing above
+ *     the group pins one there is no value to materialise and the half is left out (snapshot
+ *     executes false, continue-on-error falls through to the policy). That cell is unreachable
+ *     from the dialog because applyGroupErrorHandlingDraftEdit turns the inherit option into a
+ *     section-level clear.
  *   * an untouched half keeps whatever the winning section already says, so the value saved stays
  *     the value the dialog displayed.
  */
@@ -476,21 +491,64 @@ function runtimeLayerSectionIsPartial(section: string, group?: RuntimeSettingsOv
 
 /**
  * Resolve the two error-handling booleans through the group row and the run-level row the
- * way the backend does. Each half is resolved per path: a partial row supplies only the halves
- * it lists, and an unlisted half falls through to the next layer (undefined = the script's own
- * config.error_handling, which this page never loads). A v1 row lists its error_handling
- * section whole, so a half it omits resolves to false (whole-section v1 semantics) and lower
- * layers contribute nothing.
+ * way the backend does. snapshot_on_error is resolved per path: a partial row supplies only the
+ * halves it lists, and an unlisted half falls through to the next layer (undefined = the
+ * script's own config.error_handling). A v1 row lists its error_handling section whole, so a
+ * snapshot it omits resolves to false (whole-section v1 semantics) and lower layers contribute
+ * nothing. continue_on_error follows the continue-on-error policy instead: only a row that
+ * states a boolean supplies it, so a section that omits it falls through to the next row and
+ * then (undefined) to the script and the enabled-by-default policy.
  */
 function resolveErrorHandlingLayers(group?: RuntimeSettingsOverride, root?: RuntimeSettingsOverride): ResolvedErrorHandling {
   const resolved: ResolvedErrorHandling = { continue_on_error: undefined, snapshot_on_error: undefined, error_handling_pinned: false }
-  for (const half of ['continue_on_error', 'snapshot_on_error'] as const) {
-    const { listed, value } = runtimeLayerValue(`error_handling.${half}`, group, root)
-    if (!listed) continue
-    resolved[half] = Boolean(value)
+  const snapshot = runtimeLayerValue('error_handling.snapshot_on_error', group, root)
+  if (snapshot.listed) {
+    resolved.snapshot_on_error = Boolean(snapshot.value)
     resolved.error_handling_pinned = true
   }
+  if (runtimeLayerValue('error_handling.continue_on_error', group, root).listed) resolved.error_handling_pinned = true
+  resolved.continue_on_error = statedRowContinueOnError(group) ?? statedRowContinueOnError(root)
   return resolved
+}
+
+/** The continue-on-error a single row states: a boolean it supplies (a v1 section omitting the
+ *  field, or a partial row not listing it, states nothing). */
+function statedRowContinueOnError(row?: RuntimeSettingsOverride): boolean | undefined {
+  if (!row) return undefined
+  const { listed, value } = runtimeLayerValue('error_handling.continue_on_error', row)
+  return listed && typeof value === 'boolean' ? value : undefined
+}
+
+/** An inherit option naming the boolean the run resolves, as the runtime editors word it. */
+const inheritBooleanLabel = (value: boolean) => `Inherit (${value ? 'Enabled' : 'Disabled'})`
+
+/** The continue-on-error inherit option where each group's script decides it. */
+export const CONTINUE_ON_ERROR_POLICY_INHERIT_LABEL = 'Inherit (on unless a script disables it)'
+
+/**
+ * The label of a continue-on-error inherit option: what the run resolves when this level states
+ * nothing. `rows` are the rows below the edited level, highest first; then the script's own
+ * value when it is loaded, then the enabled-by-default policy. With no script loaded, each
+ * group's script still decides, so the option says so instead of naming a value.
+ */
+export function continueOnErrorInheritLabel(rows: ReadonlyArray<RuntimeSettingsOverride | undefined>, scriptConfig?: ScriptConfig): string {
+  for (const row of rows) {
+    const value = statedRowContinueOnError(row)
+    if (value !== undefined) return inheritBooleanLabel(value)
+  }
+  if (!scriptConfig) return CONTINUE_ON_ERROR_POLICY_INHERIT_LABEL
+  const scriptValue = scriptConfig.error_handling?.continue_on_error
+  return inheritBooleanLabel(typeof scriptValue === 'boolean' ? scriptValue : true)
+}
+
+/**
+ * The label of a snapshot-on-error inherit option: the value a row below states, else the
+ * loaded script's (the engine default is off), else the script's value as an unknown.
+ */
+export function snapshotOnErrorInheritLabel(rowValue: boolean | undefined, scriptConfig?: ScriptConfig): string {
+  if (rowValue !== undefined) return inheritBooleanLabel(rowValue)
+  if (!scriptConfig) return INHERIT_SCRIPT_VALUE
+  return inheritBooleanLabel(scriptConfig.error_handling?.snapshot_on_error === true)
 }
 
 const BROWSER_TABLE_FIELDS = ['headless', 'device_profile', 'touch_mode', 'orientation'] as const
@@ -543,6 +601,11 @@ export function cloneRuntimeSettingsForRun(settings?: RuntimeSettingsOverride): 
  */
 export function mergeRuntimeSettingsForRun(base?: RuntimeSettingsOverride, overlay?: RuntimeSettingsOverride): RuntimeSettingsOverride | undefined {
   if (!base && !overlay) return undefined
+  // A complete partial row (the full runtime editor's, or buildPartialGroupRunRuntimeOverride's)
+  // already holds the stored row plus every edit, so it is the row the run applies: re-deriving it
+  // from its values would turn a leaf think_time/pacing edit into a whole-section replace and drop
+  // a path it lists with no value.
+  if (isCompletePartialRuntimeRow(overlay)) return cloneRuntimeSettingsForRun(overlay)
   if (isPartialRuntimeDraft(base)) return mergePartialRuntimeSettingsForRun(base as PartialRuntimeSettingsOverride, overlay)
   // A partial overlay over a v1 (or absent) row: the row is upgraded to the partial row that
   // applies exactly what it did (every v1 section listed whole), so the overlay's paths can be
@@ -560,6 +623,23 @@ export function mergeRuntimeSettingsForRun(base?: RuntimeSettingsOverride, overl
     }
   }
   return hasRuntimeSettingsValues(merged) ? merged : undefined
+}
+
+/**
+ * True for a partial row whose override_fields covers every value it carries and that holds no
+ * null tombstone. A partial overlay that fails this is a value patch laid over a copy of an earlier
+ * merge (the shape older saved New Test drafts hold), which mergePartialRuntimeSettingsForRun
+ * re-derives from its values.
+ */
+function isCompletePartialRuntimeRow(row?: RuntimeSettingsOverride): boolean {
+  if (!row || !isPartialRuntimeDraft(row)) return false
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'override_fields' || value === undefined) continue
+    if (value === null) return false
+    const path = key === 'browser' ? 'browser' : normalizeRuntimeOverrideFieldPath(key)
+    if (!path || !isFieldOverridden(row, path)) return false
+  }
+  return true
 }
 
 /** Run editors replace these sections whole, so a run edit lists the section rather than mixing
@@ -661,6 +741,25 @@ export function groupRunRuntimeIsPartial(
   return isPartialRuntimeDraft(mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings))
     || isPartialRuntimeDraft(scenario.runtime_settings)
     || isPartialRuntimeDraft(buildRuntimeSettingsForRun(scenario, runDefaultOverrides))
+}
+
+/**
+ * True when the group dialog's error-handling edit must be written as partial paths: the rows are
+ * partial already, or no level pins an error_handling section. A v1 section written where none
+ * exists would be applied whole (pkg/api/runtime_overrides.go), replacing the script's own retry
+ * policy and the other flag; a section a v1 group or scenario row already carries is applied whole
+ * regardless, so a v1 edit inside it changes nothing else.
+ */
+export function groupErrorHandlingEditIsPartial(
+  group: ScenarioScriptGroup,
+  scenario: StoredScenario,
+  runDefaultOverrides: RunDefaultOverrides,
+  override?: GroupRunOverride,
+): boolean {
+  if (groupRunRuntimeIsPartial(group, scenario, runDefaultOverrides, override)) return true
+  const groupRow = mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings)
+  return !errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [groupRow]))
+    && !errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [runLevelRuntimeSettings(scenario, runDefaultOverrides)]))
 }
 
 /**
@@ -913,8 +1012,9 @@ function hasRunRuntimeOverrides(overrides: RunDefaultOverrides) {
  * unlisted section), and a run-level clear resets the path to inherited instead of deleting a
  * key the row still lists (which the backend would apply as the zero value).
  */
-function buildPartialRuntimeSettingsForRun(base: PartialRuntimeSettingsOverride, runtimeOverrides: RunDefaultOverrides['runtime_settings']): RuntimeSettingsOverride | undefined {
-  let draft = runtimeDraftFromOverride(cloneRuntimeSettingsForRun(base) as PartialRuntimeSettingsOverride)
+function buildPartialRuntimeSettingsForRun(base: RuntimeSettingsOverride | undefined, runtimeOverrides: RunDefaultOverrides['runtime_settings']): RuntimeSettingsOverride | undefined {
+  // A v1 (or absent) row is upgraded to the partial row that applies exactly what it did.
+  let draft = upgradeRuntimeDraftToPartial(runtimeDraftFromOverride(cloneRuntimeSettingsForRun(base) as PartialRuntimeSettingsOverride))
   const apply = (path: string, value: unknown) => {
     draft = value === undefined ? resetOverrideField(draft, path) : setOverrideField(draft, path, value)
   }
@@ -936,11 +1036,17 @@ function buildPartialRuntimeSettingsForRun(base: PartialRuntimeSettingsOverride,
 export function buildRuntimeSettingsForRun(scenario: StoredScenario, overrides: RunDefaultOverrides): RuntimeSettingsOverride | undefined {
   if (!hasRunRuntimeOverrides(overrides)) return undefined
   const runtimeOverrides = overrides.runtime_settings
-  if (isPartialRuntimeDraft(scenario.runtime_settings)) {
-    return buildPartialRuntimeSettingsForRun(scenario.runtime_settings as PartialRuntimeSettingsOverride, runtimeOverrides)
+  // An error flag set over a row without an error_handling section is written as its own path: a
+  // flags-only v1 section would be applied whole, replacing each script's retry policy and the
+  // other flag. A v1 section the row already carries is applied whole regardless, so it stays v1.
+  const setsErrorFlag = runtimeOverrides.continue_on_error != null || runtimeOverrides.snapshot_on_error != null
+  if (isPartialRuntimeDraft(scenario.runtime_settings)
+    || (setsErrorFlag && !errorHandlingSectionIsPinned(effectiveRuntimeSection('error_handling', [scenario.runtime_settings])))) {
+    return buildPartialRuntimeSettingsForRun(scenario.runtime_settings, runtimeOverrides)
   }
   const payload = cloneRuntimeSettingsForRun(scenario.runtime_settings) || {}
 
+  // runtime-row-v1-write-begin: the v1 row (partial rows return above) is edited section by section
   if (hasOwnKey(runtimeOverrides, 'iterations')) {
     setRuntimeIterations(payload, runtimeOverrides.iterations == null ? undefined : Number(runtimeOverrides.iterations))
   }
@@ -971,6 +1077,7 @@ export function buildRuntimeSettingsForRun(scenario: StoredScenario, overrides: 
     if (errorHandlingSectionHasValues(errorHandling)) payload.error_handling = errorHandling
     else delete payload.error_handling
   }
+  // runtime-row-v1-write-end
 
   return payload
 }
@@ -1154,24 +1261,24 @@ export function buildRunDefaultCards(scenario: StoredScenario | undefined, overr
     {
       key: 'iterations',
       label: 'Iterations',
-      value: effectiveRuntime.iterations === undefined ? 'Script default' : String(effectiveRuntime.iterations),
-      scenarioValue: String(scenarioResolved.iterations ?? 'Script default'),
+      value: effectiveRuntime.iterations === undefined ? 'Script value' : String(effectiveRuntime.iterations),
+      scenarioValue: String(scenarioResolved.iterations ?? 'Script value'),
       isDefault: effectiveRuntime.iterations === undefined,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'iterations'),
     },
     {
       key: 'log_level',
       label: 'Log level',
-      value: effectiveRuntime.log_level || 'Script default',
-      scenarioValue: scenarioResolved.log_level || 'Script default',
+      value: effectiveRuntime.log_level || 'Script value',
+      scenarioValue: scenarioResolved.log_level || 'Script value',
       isDefault: !effectiveRuntime.log_level,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'log_level'),
     },
     {
       key: 'auto_transactions',
       label: 'Auto transactions',
-      value: effectiveRuntime.auto_transactions || 'Script default',
-      scenarioValue: scenarioResolved.auto_transactions || 'Script default',
+      value: effectiveRuntime.auto_transactions || 'Script value',
+      scenarioValue: scenarioResolved.auto_transactions || 'Script value',
       isDefault: !effectiveRuntime.auto_transactions,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'auto_transactions'),
     },
@@ -1194,8 +1301,9 @@ export function buildRunDefaultCards(scenario: StoredScenario | undefined, overr
     {
       key: 'continue_on_error',
       label: 'Continue on error',
-      value: formatRuntimeBooleanValue(effectiveRuntime.continue_on_error),
-      scenarioValue: formatRuntimeBooleanValue(scenarioResolved.continue_on_error),
+      // No row stating it leaves the scenario's enabled-by-default policy, never 'Script value'.
+      value: formatEnabledValue(effectiveRuntime.continue_on_error ?? true),
+      scenarioValue: formatEnabledValue(scenarioResolved.continue_on_error ?? true),
       isDefault: effectiveRuntime.continue_on_error === undefined,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'continue_on_error'),
     },
@@ -1244,9 +1352,9 @@ export function buildRunDefaultEditDraft(key: RunDefaultKey, scenario: StoredSce
   if (key === 'pacing') {
     const pacing = effectiveRuntime.pacing
     const amount = pacing?.type === 'fixed_delay'
-      ? formatMillisecondsAsSecondsValue(pacing.delay_ms, 0, true)
+      ? millisecondsAmount(pacing.delay_ms)
       : pacing?.type === 'fixed_interval'
-        ? formatMillisecondsAsSecondsValue(pacing.interval_ms, 0, true)
+        ? millisecondsAmount(pacing.interval_ms)
         : pacing?.type === 'tps'
           ? pacing.tps
           : ''
@@ -1288,7 +1396,7 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
     const key = groupOverrideKey(group)
     const override = overrides[key]
     const effective = applyGroupOverride(group, override)
-    const runtimeSettings = mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings)
+    const { iterations, runtimeSettings } = groupRunIterations(group.iterations, mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings))
     const parameterOverrides = override?.parameter_overrides
     const hasParamOverrides = Boolean(parameterOverrides && Object.values(parameterOverrides).some(hasParameterPatch))
     const assignment = override?.assignment || group.assignment
@@ -1302,13 +1410,35 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
       start_offset: effective.start_offset || undefined,
       ...(group.transaction_response_time_sla_ms !== undefined ? { transaction_response_time_sla_ms: group.transaction_response_time_sla_ms } : {}),
       stages: effective.stages,
-      iterations: group.iterations,
+      iterations,
       initialization: effective.initialization || 'at_runtime',
       ...(runtimeSettings ? { runtime_settings: runtimeSettings } : {}),
       ...(hasParamOverrides ? { parameter_overrides: parameterOverrides } : {}),
       ...(assignment ? { assignment } : {}),
     }
   })
+}
+
+/**
+ * One authoritative iterations count for a group payload. The API rejects a compact group
+ * iterations beside a runtime row that states a different count (pkg/api/testcreation.go,
+ * runtimeSettingsIterationValue), which is what a run edit of the count on a group stored with the
+ * compact field (import-seeded or API-created scenarios) produced. A runtime row that states a
+ * count wins and the compact field is left out; a row that lists run_logic without a count (a v1
+ * run_logic section copied in for a sibling) is given the stored count, so it is not lost.
+ */
+function groupRunIterations(stored: number | undefined, row: RuntimeSettingsOverride | undefined): { iterations: number | undefined; runtimeSettings: RuntimeSettingsOverride | undefined } {
+  if (stored === undefined || !row || !runtimeRowCoversPath(row, 'run_logic.iterations')) return { iterations: stored, runtimeSettings: row }
+  const value = Number(resolveRuntimeRowsValue('run_logic.iterations', [row]).value ?? 0)
+  if (value === stored) return { iterations: stored, runtimeSettings: row }
+  if (value > 0) return { iterations: undefined, runtimeSettings: row }
+  if (isPartialRuntimeDraft(row)) {
+    const draft = setOverrideField(runtimeDraftFromOverride(cloneRuntimeSettingsForRun(row) as PartialRuntimeSettingsOverride), 'run_logic.iterations', stored)
+    return { iterations: undefined, runtimeSettings: partialRuntimeOverrideFromDraft(draft) }
+  }
+  const filled = cloneRuntimeSettingsForRun(row) as RuntimeSettingsOverride
+  setRuntimeIterations(filled, stored)
+  return { iterations: undefined, runtimeSettings: filled }
 }
 
 export function formatGroupPlacement(override?: GroupRunOverride, group?: ScenarioScriptGroup) {
@@ -1377,15 +1507,45 @@ export function selectedGeneratorCapacity(generators: SystemInventoryGenerator[]
   return generators.reduce((total, generator) => selected.has(generator.target) ? total + (generator.available_capacity || 0) : total, 0)
 }
 
-export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride) {
+// The engine's own value (pkg/dsl defaults.go) when a row lists the path without one and the
+// engine defaults have not been read.
+const GROUP_TEXT_ENGINE_FALLBACK: Record<GroupInheritableTextField, string> = { log_level: 'Standard', auto_transactions: 'None' }
+
+/**
+ * The table's log level / auto transactions text: the value a row sets; else, when a row lists
+ * the path without a value (a v1 section that omits the leaf), the engine default it runs with;
+ * else the script's own setting, named once the script has been read.
+ */
+function groupRuntimeTextTableValue(
+  field: GroupInheritableTextField,
+  value: string | undefined | null,
+  group: ScenarioScriptGroup,
+  scenario: StoredScenario,
+  runDefaultOverrides: RunDefaultOverrides,
+  override?: GroupRunOverride,
+  scriptConfig?: ScriptConfig,
+  engineDefaults?: ScriptConfig,
+) {
+  if (value) return formatRuntimeText(value, '')
+  const path = GROUP_INHERITABLE_TEXT_PATHS[field]
+  const groupRow = mergeRuntimeSettingsForRun(group.runtime_settings, override?.runtime_settings)
+  const listed = runtimeLayerValue(path, groupRow).listed || runtimeLayerValue(path, runLevelRuntimeSettings(scenario, runDefaultOverrides)).listed
+  const inherited = groupInheritedRuntimeText(field, group, scenario, runDefaultOverrides, override, scriptConfig, engineDefaults)
+  if (listed) return formatRuntimeText(inherited, GROUP_TEXT_ENGINE_FALLBACK[field])
+  return scriptConfig && inherited ? `Script value (${formatRuntimeText(inherited, '')})` : 'Script value'
+}
+
+export function buildGroupRuntimeTableValues(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride, scriptConfig?: ScriptConfig, engineDefaults?: ScriptConfig) {
   const runtime = effectiveGroupRuntimeSettings(group, scenario, runDefaultOverrides, override)
+  const textValue = (field: GroupInheritableTextField, value: string | undefined | null) =>
+    groupRuntimeTextTableValue(field, value, group, scenario, runDefaultOverrides, override, scriptConfig, engineDefaults)
   return {
     iterations: runtime.iterations === undefined ? 'Duration driven' : String(runtime.iterations),
     pacing: formatRuntimePacingTableValue(runtime.pacing, runtime.pacing_partial),
     thinkTime: formatRuntimeThinkTimeTableValue(runtime.think_time, runtime.think_time_partial),
-    logLevel: formatRuntimeText(runtime.log_level, 'Standard'),
-    autoTransactions: formatRuntimeText(runtime.auto_transactions, 'None'),
-    errorHandling: formatRuntimeErrorHandlingTableValue(runtime.continue_on_error, runtime.snapshot_on_error, runtime.error_handling_pinned),
+    logLevel: textValue('log_level', runtime.log_level),
+    autoTransactions: textValue('auto_transactions', runtime.auto_transactions),
+    errorHandling: formatRuntimeErrorHandlingTableValue(runtime.continue_on_error, runtime.snapshot_on_error, runtime.error_handling_pinned, scriptConfig?.error_handling?.continue_on_error),
     browser: formatRuntimeBrowserTableValue(runtime.browser),
   }
 }
@@ -1418,9 +1578,14 @@ export function emptyGroupEditDraft(): GroupEditDraft {
   }
 }
 
+/** A pacing amount in the milliseconds the New Test pacing field takes. */
+function millisecondsAmount(valueMs: number | undefined): string {
+  return valueMs === undefined || valueMs === null || !Number.isFinite(valueMs) ? '' : String(valueMs)
+}
+
 function runtimePacingAmount(pacing?: RuntimeSettingsOverride['pacing']) {
-  if (pacing?.type === 'fixed_delay') return formatMillisecondsAsSecondsValue(pacing.delay_ms, 0, true)
-  if (pacing?.type === 'fixed_interval') return formatMillisecondsAsSecondsValue(pacing.interval_ms, 0, true)
+  if (pacing?.type === 'fixed_delay') return millisecondsAmount(pacing.delay_ms)
+  if (pacing?.type === 'fixed_interval') return millisecondsAmount(pacing.interval_ms)
   if (pacing?.type === 'tps') return pacing.tps
   return ''
 }
@@ -1451,9 +1616,10 @@ function buildRuntimeGroupEditDraftValues(runtime: ReturnType<typeof effectiveGr
     thinkTimeConfig: runtime.think_time
       ? { ...runtime.think_time, type: canonicalThinkTimeType(runtime.think_time.type) }
       : undefined,
-    // A pinned section resolves to a real boolean (an omitted half executes false), so the
-    // dialog pre-fills Enabled/Disabled; '' ('Script default') is reserved for the only
-    // case that really inherits the script's own config.error_handling.
+    // A pinned section resolves snapshot to a real boolean (an omitted half executes false), so
+    // the dialog pre-fills Enabled/Disabled; '' ('Script value') is reserved for the only
+    // case that really inherits the script's own config.error_handling. continue_on_error is ''
+    // whenever no row states it: the run resolves it through the continue-on-error policy.
     continue_on_error: runtime.continue_on_error === undefined ? '' : String(runtime.continue_on_error),
     snapshot_on_error: runtime.snapshot_on_error === undefined ? '' : String(runtime.snapshot_on_error),
     browser_device_profile: runtime.browser?.device_profile || '',

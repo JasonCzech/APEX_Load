@@ -52,6 +52,7 @@ const apiMock = {
   applySecretBindings: vi.fn(),
   applyImportParameterization: vi.fn(),
   uploadImportAsset: vi.fn(),
+  applyImportSharedValues: vi.fn(),
   excludeImportDraftActions: vi.fn(),
   getProjectSecretStatuses: vi.fn(),
   createProjectSecrets: vi.fn(),
@@ -1793,6 +1794,178 @@ describe('ProtocolAssetImport', () => {
     expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({
       import_session_id: undefined,
     }))
+  })
+
+  it('shows the refreshed replay preflight of a single HAR script after a runtime settings apply', async () => {
+    const applied = settingsRequest.getMockImplementation()!
+    settingsRequest.mockImplementation(async (url, options) => {
+      const result = await applied(url, options)
+      result.script.metadata = { import: { preserved: { replay_preflight: {
+        valid: false, action_count: 1, expected_action_count: 1, data_source_count: 0, parameter_count: 0, browser_required: false,
+        required_secrets: ['HAR_TOKEN'], missing_secrets: ['HAR_TOKEN'],
+        checks: [{ id: 'secrets', label: 'Secret bindings', status: 'fail', detail: 'Project secret HAR_TOKEN is not configured.' }],
+      } } } }
+      return result
+    })
+    await act(async () => root.render(<ProtocolAssetImport kind="har" projectId="project-1" />))
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' })] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('Needs attention (HAR replay accounting)')
+
+    await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!, '1750'))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+    await flushPromises()
+
+    expect(container.textContent).toContain('(Secret bindings)')
+    expect(container.textContent).not.toContain('HAR replay accounting')
+  })
+
+  describe('the rotated draft expiry after a runtime settings apply', () => {
+    // A single HAR script whose draft carries a credential-preserving attestation; the apply
+    // answers with the rotated expiry the server issued.
+    const applyThinkTime = async (rotatedExpiry: string) => {
+      const applied = settingsRequest.getMockImplementation()!
+      settingsRequest.mockImplementation(async (url, options) => {
+        const result = await applied(url, options)
+        return url === '/scripts/import/settings' ? { ...result, import_draft_expires_at: rotatedExpiry } : result
+      })
+      const harImport = await apiMock.importHAR.getMockImplementation()!()
+      apiMock.importHAR.mockResolvedValueOnce({ ...harImport, import_draft_expires_at: new Date(Date.now() + 10 * 60_000).toISOString() })
+      await act(async () => root.render(<ProtocolAssetImport kind="har" projectId="project-1" />))
+      const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+      await act(async () => {
+        Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' })] })
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+      })
+      await flushPromises()
+      expect(container.textContent).toContain('This import review expires at')
+      expect(container.textContent).toContain('(in 10 min)')
+      // The runtime settings table with its canonical group navigation.
+      const groups = container.querySelector('nav[aria-label="Imported runtime settings sections"]')
+      expect(groups).not.toBeNull()
+      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All sections', 'Think time']))
+      await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+        .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!, '1750'))
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+      await flushPromises()
+      expect(container.textContent).toContain('Settings applied')
+    }
+
+    it('shows the renewed expiry the server returned', async () => {
+      await applyThinkTime(new Date(Date.now() + 30 * 60_000).toISOString())
+      expect(container.textContent).toContain('This import review expires at')
+      expect(container.textContent).toContain('(in 30 min)')
+    })
+
+    it('disables saving once the returned expiry has passed', async () => {
+      await applyThinkTime('2000-01-01T00:00:00Z')
+      expect(container.textContent).toContain('This credential-preserving import draft has expired. Re-run the import')
+      const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Save draft'))
+      expect(save?.disabled).toBe(true)
+    })
+  })
+
+  it('keeps the protected OpenAPI candidate the server replaced after a runtime edit', async () => {
+    // The settings table also loads its field rows through request(); only the apply answers the replaced session.
+    const applied = settingsRequest.getMockImplementation()!
+    settingsRequest.mockImplementation(async (url, options) => {
+      if (url !== '/scripts/import/settings') return applied(url, options)
+      const { script } = JSON.parse(options.body)
+      return { script, findings: [], readiness: {}, secret_binding_requirements: [], import_session_id: 'openapi-session-2', expires_at: '2099-07-26T12:30:00Z' }
+    })
+    await act(async () => root.render(<ProtocolAssetImport kind="openapi" projectId="project-1" />))
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{}'], 'orders.yaml', { type: 'application/yaml' })] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+    })
+    await flushPromises()
+
+    await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+    const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
+    await act(async () => setInputValue(thinkTimeInput, '1750'))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+    await flushPromises()
+    const settingsCall = settingsRequest.mock.calls.find(call => call[0] === '/scripts/import/settings')
+    expect(JSON.parse(settingsCall![1].body).import_session_id).toBe('openapi-session-1')
+    const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Save draft'))
+    await act(async () => save?.click())
+    await flushPromises()
+
+    expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({
+      import_session_id: 'openapi-session-2',
+    }))
+  })
+
+  // A protected commit uses the server's candidate and does not replay
+  // collection values, so the save keeps a session only when the server
+  // replaced it with one holding the values.
+  describe('collection values on a protected OpenAPI candidate', () => {
+    const applyTenantValue = async (response: Record<string, unknown>) => {
+      const imported = await apiMock.importOpenAPI()
+      apiMock.importOpenAPI.mockResolvedValueOnce({
+        ...imported,
+        shared_values: {
+          candidates: [{ id: 'sv_tenant', kind: 'existing_parameter', name: 'tenant', current_value: 'acme', occurrence_count: 2, script_names: ['Imported Orders API'] }],
+          summary: { total: 1, by_kind: { existing_parameter: 1 }, credential_count: 0, multi_script_count: 0 },
+        },
+      })
+      apiMock.applyImportSharedValues.mockImplementationOnce(async (payload: { scripts: unknown[] }) => ({ scripts: payload.scripts, diffs: [], applied_count: 1, ...response }))
+      await act(async () => root.render(<ProtocolAssetImport kind="openapi" projectId="project-1" />))
+      const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+      await act(async () => {
+        Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{}'], 'orders.yaml', { type: 'application/yaml' })] })
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+      })
+      await flushPromises()
+      const input = container.querySelector<HTMLInputElement>('#shared-value-sv_tenant')
+      expect(input).not.toBeNull()
+      await act(async () => setInputValue(input!, 'zebra-tenant-77'))
+      await act(async () => container.querySelector<HTMLButtonElement>('.shared-values-actions button')!.click())
+      await flushPromises()
+      expect(apiMock.applyImportSharedValues).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: 'openapi-session-1' }))
+      const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent?.includes('Save draft'))
+      await act(async () => save?.click())
+      await flushPromises()
+    }
+
+    it('keeps the session the server replaced', async () => {
+      await applyTenantValue({ import_session_id: 'openapi-session-2', expires_at: '2099-07-26T12:30:00Z' })
+      expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: 'openapi-session-2' }))
+    })
+
+    it('drops a session the server did not replace so the draft carries the values', async () => {
+      await applyTenantValue({})
+      expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: undefined }))
+    })
   })
 
   it('renders DevWeb supported protocols and limitations from its support matrix', async () => {
@@ -4726,6 +4899,73 @@ describe('ProtocolAssetImport', () => {
         expect.objectContaining({ name: 'Checkout' }),
         expect.objectContaining({ name: 'Browse' }),
       ]),
+    }))
+  })
+
+  it('keeps the protected CloudTest candidate the server replaced after a runtime edit, and the other scripts\' sessions', async () => {
+    // The settings table also loads its field rows through request(); only the apply answers the replaced session.
+    const applied = settingsRequest.getMockImplementation()!
+    settingsRequest.mockImplementation(async (url, options) => {
+      if (url !== '/scripts/import/settings') return applied(url, options)
+      const { script } = JSON.parse(options.body)
+      return { script, findings: [], readiness: {}, secret_binding_requirements: [], import_session_id: 'cloudtest-session-2', expires_at: '2099-07-26T12:30:00Z' }
+    })
+    const clip = (name: string) => ({
+      name,
+      version: '1.0.0',
+      protocol: 'http',
+      project_id: 'project-1',
+      generated_from: 'cloudtest',
+      config: { base_url: '' },
+      metadata: { import: { source: 'cloudtest' } },
+      actions: [{ name: `${name} source review`, type: 'source_review', metadata: { execution_blocker: 'cloudtest_fixture_mapping_unproven' } }],
+    })
+    const scripts = [clip('Checkout'), clip('Browse')]
+    apiMock.importCloudTest.mockResolvedValueOnce({
+      scripts,
+      script: scripts[0],
+      import_session_ids: ['cloudtest-session-1', ''],
+      import_session_id: 'cloudtest-session-1',
+      expires_at: '2099-07-26T12:00:00Z',
+      warnings: [],
+      unsupported_elements: [],
+      assumptions: [],
+      review_sections: [],
+      repair_suggestions: [],
+      correlations: [],
+      stats: { clips: 2 },
+      summary: {},
+    })
+    await act(async () => root.render(<ProtocolAssetImport kind="cloudtest" projectId="project-1" />))
+    await flushPromises()
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['<Repository/>'], 'repository.xml', { type: 'application/xml' })] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+    })
+    await flushPromises()
+
+    await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
+    const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
+    await act(async () => setInputValue(thinkTimeInput, '1750'))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
+    await flushPromises()
+    const settingsCall = settingsRequest.mock.calls.find(call => call[0] === '/scripts/import/settings')
+    expect(JSON.parse(settingsCall![1].body).import_session_id).toBe('cloudtest-session-1')
+
+    const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Save All 2 Clip Scripts Atomically'))!
+    await act(async () => save.click())
+    await flushPromises()
+    expect(apiMock.commitGenericImportBatch).toHaveBeenCalledWith(expect.objectContaining({
+      source_profile: 'cloudtest',
+      import_session_ids: ['cloudtest-session-2', ''],
     }))
   })
 

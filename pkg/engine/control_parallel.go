@@ -284,6 +284,7 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		SecretResolver:               vu.SecretResolver,
 		RedactionConfig:              vu.RedactionConfig,
 		importedCredentialInspection: vu.importedCredentialInspection,
+		redactionNotices:             vu.redactionNotices,
 		SnapshotStore:                vu.SnapshotStore,
 		PauseControl:                 vu.PauseControl,
 		IterationRateLimiter:         vu.IterationRateLimiter,

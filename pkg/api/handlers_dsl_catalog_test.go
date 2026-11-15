@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -194,5 +195,26 @@ func TestHandleParameterCatalogReturnsCatalog(t *testing.T) {
 	}
 	if !sawSelection || !sawScope {
 		t.Fatalf("missing selection (%v) or scope (%v) field in catalog", sawSelection, sawScope)
+	}
+}
+
+// The config catalog advertises that this controller applies partial runtime
+// override rows path by path, so a client can refuse override_fields against
+// a controller that would apply them as whole sections.
+func TestConfigCatalogAdvertisesPartialRuntimeOverrides(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	w := httptest.NewRecorder()
+	server.mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d: %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(response.Capabilities, "runtime_overrides_partial") {
+		t.Fatalf("capabilities = %v, want runtime_overrides_partial", response.Capabilities)
 	}
 }

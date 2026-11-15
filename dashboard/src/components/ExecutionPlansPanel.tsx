@@ -23,15 +23,16 @@ import {
 } from '../types'
 import type { GroupParameterOverrides } from '../types/inputs'
 import { useSystemApi } from '../hooks/api/useSystemApi'
-import type { PartialRuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
+import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import InputsPanel from './InputsPanel'
 import { overrideCount } from './inputsModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
-import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
+import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
-import { isPartialRuntimeDraft, legacyRuntimeOverrideFields, runtimeOverrideFieldPaths, sameRuntimeValue } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, isPartialRuntimeDraft, isRuntimeDraftEmpty, legacyRuntimeOverrideFields, normalizeRuntimeOverrideFieldPath, resetOverrideField, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
+import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import type { ExecutionPlanListItem, ExecutionPlanOverlap, ExecutionPlanOverlapPolicy, ExecutionPlanRunEntry, ExecutionPlanRunEntryView, ExecutionPlanRunView } from '../types/executionPlans'
 import {
   OVERLAP_POLICY_OPTIONS,
@@ -53,6 +54,7 @@ import { confirmAction } from './ux/confirmAction'
 import ExecutionPlanApprovalsModal from './ExecutionPlanApprovalsModal'
 import ExecutionPlanSchedulesModal from './ExecutionPlanSchedulesModal'
 import { dialogBackdropProps } from './dialogBackdropProps'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import { listAllExecutionPlans } from './schedulingCatalogModel'
 import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
@@ -63,16 +65,71 @@ import PlanEntryDataNote from './PlanEntryDataNote'
 import { dataBindingErrors, isUntouchedDataBinding } from './scenarioDataBindingModel'
 import RowActions from './ux/RowActions'
 import { scenarioNameCounts, scenarioNameKey } from './scenarioNames'
-import { planEntryRuntimeSecretError } from './executionPlanRuntimeSecrets'
+import { PLAN_ENTRY_SERVER_CREDENTIAL_REASON, planEntryJVMCredentialPaths, planEntryLegacyIgnoredMessage, planEntryLegacyIgnoredPaths, planEntryLegacyRefusedFields, planEntryLegacyRefusedMessage, planEntryRedactedPaths, planEntryRuntimeSecretError, planEntryServerCredentialRefusal, planEntryTypedCredentialPaths } from './executionPlanRuntimeSecrets'
 
-/** Every protocol family with protocol-gated runtime sections: a plan entry's
- *  overrides apply to every group of the scenario it runs. */
-const PLAN_ENTRY_RUNTIME_PROTOCOLS = ['http', 'browser', 'java_vuser', 'websocket', 'soap']
+/** The message for a row that still holds the placeholder of a masked read. */
+function planEntryRedactedMessage(paths: string[]): string {
+  return `${paths.join(', ')} still hold the [REDACTED] placeholder from a masked read. Enter a {{secret.NAME}} reference to a project credential or clear the value.`
+}
+
+/**
+ * The first entry whose row the server would refuse for a credential, named
+ * as the server names it ("Entry 2 (Checkout): ..."), so Save says which entry
+ * to open instead of sending the plan.
+ */
+function planEntriesCredentialError(entries: ExecutionPlanEntry[]): string {
+  for (const [index, entry] of entries.entries()) {
+    if (!hasPlanEntryRuntimeOverrides(entry.runtime_overrides)) continue
+    const redacted = planEntryRedactedPaths(entry.runtime_overrides)
+    const problem = redacted.length > 0 ? planEntryRedactedMessage(redacted) : planEntryRuntimeSecretError(entry.runtime_overrides)
+    if (problem) return `Entry ${index + 1} (${entry.scenario_name || entry.scenario_id}): ${problem}`
+  }
+  return ''
+}
+
+/**
+ * The override a Remove action drops for a refused field: a list item (a
+ * client certificate, a JVM argument) goes with its list, since a list is one
+ * override unit; undefined when no override path names it.
+ */
+function planEntryRemovalPath(path: string): string | undefined {
+  const segments = path.split('.')
+  const item = segments.findIndex(segment => /^\d+$/.test(segment))
+  const target = item > 0 ? segments.slice(0, item).join('.') : path
+  return normalizeRuntimeOverrideFieldPath(target) ? target : undefined
+}
+
+/** The fields of an entry row the plan refuses: masked placeholders, typed credentials and JVM argument credentials. */
+function planEntryRefusedPaths(row: PartialRuntimeSettingsOverride | undefined, serverRefused: readonly string[] = []): string[] {
+  if (!row) return [...serverRefused]
+  return [...new Set([...planEntryRedactedPaths(row), ...planEntryJVMCredentialPaths(row), ...planEntryTypedCredentialPaths(row), ...serverRefused])]
+}
+
+/** The reference rule, as the plan entry dialog states it. */
+const PLAN_ENTRY_REFERENCE_RULE = 'Credentials here (passwords, tokens, keys and credential-named environment variables) must be {{secret.NAME}} references to project secrets: plans store runtime overrides as written, so typed credentials are refused.'
 
 /** The paths an entry's stored row overrides, for its badge. */
 function planEntryOverridePaths(overrides?: PartialRuntimeSettingsOverride): string[] {
   if (!overrides) return []
   return isPartialRuntimeDraft(overrides) ? runtimeOverrideFieldPaths(overrides) : legacyRuntimeOverrideFields(overrides)
+}
+
+/**
+ * An entry's "Runtime overrides" pill. It opens (by keyboard or touch too) a
+ * list of the settings the entry overrides, by label and path; values stay
+ * out, since a value may be a credential reference.
+ */
+function PlanEntryOverridesBadge({ overrides, testId }: { overrides?: PartialRuntimeSettingsOverride, testId: string }) {
+  const paths = planEntryOverridePaths(overrides)
+  if (paths.length === 0) return <span className="pp-pill pp-pill-label" data-testid={testId}>Runtime overrides</span>
+  return (
+    <details className="pp-entry-overrides">
+      <summary className="pp-pill pp-pill-label" title={paths.join(', ')} data-testid={testId}>Runtime overrides</summary>
+      <ul aria-label="Overridden settings">
+        {paths.map(path => <li key={path}>{effectiveRuntimeFieldLabel(path)} <code>{path}</code></li>)}
+      </ul>
+    </details>
+  )
 }
 
 /** A stored entry row is kept as saved unless the user changes it; `{}` included. */
@@ -82,13 +139,19 @@ function hasPlanEntryRuntimeOverrides(overrides?: PartialRuntimeSettingsOverride
 
 /**
  * Edits one plan entry's runtime_overrides with the shared runtime settings editor.
- * The entry's row becomes the run's test-level runtime row (buildPlanEntryCreateRequest),
- * so edits are written as override paths through the runtime settings model. Applying
- * without a change keeps the stored row exactly as saved.
+ * The entry's row layers over the scenario's runtime defaults at run time
+ * (buildPlanEntryCreateRequest), so the editor shows those defaults as the
+ * inherited layer and edits are written as override paths through the runtime
+ * settings model. Applying without a change keeps the stored row exactly as saved.
  */
-function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
+function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, serverRefusedPaths, onApply, onClose }: {
   entryLabel: string
   value?: PartialRuntimeSettingsOverride
+  scenarioDefault?: RuntimeSettingsOverride
+  /** The stored row's runtime_overrides_schema; undefined for a row authored in this editor. */
+  schema?: number
+  /** Fields the server refused as typed credentials at the last plan save. */
+  serverRefusedPaths?: readonly string[]
   onApply: (next: PartialRuntimeSettingsOverride | undefined) => void
   onClose: () => void
 }) {
@@ -97,8 +160,43 @@ function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>()
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(() => (value ? buildRuntimeSettingsDraft(value) : undefined))
   const [touched, setTouched] = useState(false)
-  const [error, setError] = useState('')
-  useModalDialog({ dialogRef, onClose })
+  // A stored row that still holds a masked credential is flagged on open, so
+  // the user sees what to replace before saving the plan.
+  const [error, setError] = useState(() => {
+    const redacted = value ? planEntryRedactedPaths(value) : []
+    if (redacted.length > 0) return planEntryRedactedMessage(redacted)
+    return serverRefusedPaths?.length ? `The server refused ${serverRefusedPaths.join(', ')} as typed credentials. Use {{secret.NAME}} references to project credentials.` : ''
+  })
+  // Each refused field shows the reason beside it until the row is edited.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string> | undefined>(() => (
+    serverRefusedPaths?.length ? Object.fromEntries(serverRefusedPaths.map(path => [path, PLAN_ENTRY_SERVER_CREDENTIAL_REASON])) : undefined
+  ))
+  // A legacy stored row's native protocol settings are dropped at run time
+  // until the plan is saved under the current schema.
+  const legacyIgnored = schema === undefined ? [] : planEntryLegacyIgnoredPaths(value, schema)
+  // A legacy partial row that names such a setting is refused at run instead.
+  const legacyRefused = schema === undefined ? [] : planEntryLegacyRefusedFields(value, schema)
+  // Once a refusal is shown (on open, or when Apply is refused), each refused
+  // field is listed with a Remove action, also the ones this editor has no
+  // control for (an environment variable, a browser credential).
+  const [listRefused, setListRefused] = useState(() => error !== '')
+  // A refused Apply opens the group of the first refused field.
+  const [focusRequest, setFocusRequest] = useState<{ paths: readonly string[] } | undefined>()
+  const currentRow = draft ? buildRuntimeSettingsPayload(draft) as PartialRuntimeSettingsOverride | undefined : undefined
+  const refusedPaths = listRefused ? planEntryRefusedPaths(currentRow, fieldErrors ? serverRefusedPaths : []) : []
+  const removeRefused = (path: string) => {
+    const target = planEntryRemovalPath(path)
+    if (!target) return
+    const next = resetOverrideField(draft, target)
+    setTouched(true)
+    setError('')
+    setFieldErrors(undefined)
+    setDraft(isRuntimeDraftEmpty(next) ? undefined : next)
+  }
+  const draftPayload = () => currentRow
+  // Escape, the backdrop, Close and Cancel ask before dropping an edit the entry does not have yet.
+  const requestClose = discardGuardedClose(() => touched && !sameRuntimeOverrideRow(draftPayload(), value), onClose)
+  useModalDialog({ dialogRef, onClose: requestClose })
   useEffect(() => {
     let cancelled = false
     getConfigDefaults().then(res => { if (!cancelled) setEngineDefaults(res.config) }).catch(() => {})
@@ -106,39 +204,79 @@ function PlanEntryRuntimeDialog({ entryLabel, value, onApply, onClose }: {
   }, [getConfigDefaults])
   const apply = () => {
     if (!touched) { onClose(); return }
-    const payload = draft ? buildRuntimeSettingsPayload(draft) as PartialRuntimeSettingsOverride | undefined : undefined
-    // An edit undone back to the stored row keeps the row byte-for-byte as saved.
-    const baseline = value ? buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(value)) : undefined
-    if (sameRuntimeValue(payload ?? null, baseline ?? null)) { onClose(); return }
+    const payload = draftPayload()
+    // An edit undone back to the stored row (in any path order, or a v1 row
+    // re-expressed as paths) keeps the row byte-for-byte as saved.
+    if (sameRuntimeOverrideRow(payload, value)) { onClose(); return }
     const secretError = planEntryRuntimeSecretError(payload)
-    if (secretError) { setError(secretError); return }
+    if (secretError) {
+      setError(secretError)
+      // A credential field says why beside itself as it is typed; the list
+      // names every refused field, also the ones with no control here.
+      setListRefused(true)
+      setFocusRequest({ paths: planEntryRefusedPaths(payload) })
+      return
+    }
     onApply(payload && Object.keys(payload).length > 0 ? payload : undefined)
   }
   return (
-    <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(onClose)}>
+    <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(requestClose)}>
       <div ref={dialogRef} className="pp-modal pp-modal-wide" role="dialog" aria-modal="true" aria-labelledby="execution-plan-entry-runtime-title" data-testid="plan-entry-runtime-dialog">
         <div className="pp-modal-header">
           <h3 id="execution-plan-entry-runtime-title">Runtime settings · {entryLabel}</h3>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>Close</button>
         </div>
         <div className="pp-modal-form">
+          {(legacyRefused.length > 0 || legacyIgnored.length > 0) && (
+            <p className="pp-notice-warning" role="status" data-testid="plan-entry-runtime-legacy-notice">
+              {legacyRefused.length > 0 ? planEntryLegacyRefusedMessage(legacyRefused) : planEntryLegacyIgnoredMessage(legacyIgnored)}
+            </p>
+          )}
           <RuntimeSettingsGroupEditor
             title="Entry runtime overrides"
-            description="These overrides become the run's runtime defaults for this entry and replace the scenario's own runtime defaults. Fields left unset use each group's overrides and script settings."
+            description={`These overrides layer over the scenario's runtime defaults for this entry: only the fields you set here change, and every other field keeps the scenario's value. A scenario group's own overrides still take precedence for that group, and each script's settings apply beneath both. With no field set, the entry has no override and runs with the scenario's runtime defaults. ${PLAN_ENTRY_REFERENCE_RULE}`}
+            credentialReferencesOnly
+            focusRequest={focusRequest}
             overrideLabel="Entry override"
+            scenarioDefault={scenarioDefault}
             hideApplyPanel
             groups={[{ name: 'Entry overrides', scriptId: 'plan-entry-overrides' }]}
             focusedIndex={0}
             onFocusChange={() => {}}
             overrides={[draft]}
             engineDefaults={engineDefaults}
-            onChange={(_, next) => { setTouched(true); setError(''); setDraft(next) }}
+            onChange={(_, next) => { setTouched(true); setError(''); setFieldErrors(undefined); setDraft(next) }}
+            fieldErrors={fieldErrors}
             onApplyToGroups={() => {}}
-            applicableProtocols={PLAN_ENTRY_RUNTIME_PROTOCOLS}
+            applicableProtocols={ALL_RUNTIME_SECTION_PROTOCOLS}
           />
+          <p className="pp-muted" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.</p>
         </div>
         {error && <div className="pp-error" role="alert">{error}</div>}
+        {refusedPaths.length > 0 && (
+          <ul className="pp-plan-entry-refused" aria-label="Refused fields" data-testid="plan-entry-runtime-refused-fields">
+            {refusedPaths.map(path => {
+              const label = effectiveRuntimeFieldLabel(path)
+              const target = planEntryRemovalPath(path)
+              return (
+                <li key={path} data-refused-path={path}>
+                  <span>{label}</span>
+                  {' '}<code>{path}</code>
+                  {target && (
+                    <>
+                      {' '}
+                      <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove ${label} override`} onClick={() => removeRefused(path)}>
+                        {target === path ? 'Remove override' : `Remove ${effectiveRuntimeFieldLabel(target)} override`}
+                      </button>
+                    </>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
         <div className="pp-modal-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={apply}>Apply to entry</button>
         </div>
       </div>
@@ -328,7 +466,7 @@ interface Props {
   projectId?: string
   canManage?: boolean
   canAdmin?: boolean
-  scenarioOptions?: { id: string; name: string; ref_key?: string; data_pools?: ScenarioDataPoolBinding[] }[]
+  scenarioOptions?: { id: string; name: string; ref_key?: string; data_pools?: ScenarioDataPoolBinding[]; runtime_settings?: RuntimeSettingsOverride }[]
   onOpenTest?: (testId: string) => void
   // When set, opens a new-plan draft pre-seeded with this scenario as the first entry.
   seedScenarioId?: string
@@ -344,6 +482,12 @@ type EntryDraft = {
   data_pools: ScenarioDataPoolBinding[]
   parameter_overrides?: GroupParameterOverrides
   runtime_overrides?: PartialRuntimeSettingsOverride
+  /**
+   * The schema the stored row was saved under (0 for a legacy row), kept so
+   * a save sends it back and the server can refuse to rewrite a row a newer
+   * controller saved. Undefined for a row authored in this editor.
+   */
+  runtime_overrides_schema?: number
 }
 
 type PlanDraft = {
@@ -503,6 +647,8 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
   const [runtimeEntryIndex, setRuntimeEntryIndex] = useState<number | null>(null)
   const [inputsEntryIndex, setInputsEntryIndex] = useState<number | null>(null)
   const [draftNotice, setDraftNotice] = useState('')
+  // The entry fields the server refused as typed credentials at the last save.
+  const [serverCredentialRefusal, setServerCredentialRefusal] = useState<{ entryIndex: number, paths: string[] } | null>(null)
   // Timeslots are chosen by name, not typed as IDs. When they cannot be listed,
   // the editor falls back to ID fields.
   const { listTimeslots } = useCapacityApi()
@@ -565,6 +711,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 		setRuntimeEntryIndex(null)
 		setInputsEntryIndex(null)
 		setDraftNotice('')
+		setServerCredentialRefusal(null)
 	}, [])
 	const closeDraft = useCallback(() => runGuarded(discardDraft), [discardDraft, runGuarded])
   const closeRunResult = useCallback(() => setRunResult(null), [])
@@ -808,7 +955,10 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
             ? { parameter_overrides: structuredClone(e.parameter_overrides) }
             : {}),
           ...(hasPlanEntryRuntimeOverrides(e.runtime_overrides)
-            ? { runtime_overrides: structuredClone(e.runtime_overrides) }
+            ? {
+                runtime_overrides: structuredClone(e.runtime_overrides),
+                ...(e.runtime_overrides_schema ? { runtime_overrides_schema: e.runtime_overrides_schema } : {}),
+              }
             : {}),
         }
       })
@@ -817,8 +967,14 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
 		if (!draft || !projectId) return false
     const scope = { ...scopeRef.current }
     const entries = draftToEntries(draft.entries)
+    const credentialError = planEntriesCredentialError(entries)
+    if (credentialError) {
+      setError(credentialError)
+      return false
+    }
     setBusy(true)
     setError(null)
+    setServerCredentialRefusal(null)
     try {
 			let saved: ExecutionPlan
       const placement = { application_id: draft.release_id ? draft.application_id : '', release_id: draft.release_id, overlap_policy: draft.overlap_policy }
@@ -836,7 +992,10 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
       await load()
 			return true
     } catch (err) {
-      if (isCurrentScope(scope)) setError(err instanceof ApiError ? err.message : 'Failed to save execution plan.')
+      if (isCurrentScope(scope)) {
+        setError(err instanceof ApiError ? err.message : 'Failed to save execution plan.')
+        setServerCredentialRefusal(err instanceof ApiError ? planEntryServerCredentialRefusal(err.message) : null)
+      }
 			return false
     } finally {
       if (isCurrentScope(scope)) setBusy(false)
@@ -978,7 +1137,7 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                 ? { parameter_overrides: structuredClone(e.parameter_overrides) }
                 : {}),
               ...(hasPlanEntryRuntimeOverrides(e.runtime_overrides)
-                ? { runtime_overrides: structuredClone(e.runtime_overrides) }
+                ? { runtime_overrides: structuredClone(e.runtime_overrides), runtime_overrides_schema: e.runtime_overrides_schema ?? 0 }
                 : {}),
             }))
           : [{ ...emptyEntry }],
@@ -1177,8 +1336,14 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                         {hasPlanEntryRuntimeOverrides(entry.runtime_overrides) && (
                           <>
                             {' · '}
-                            <span className="pp-pill pp-pill-label" title={planEntryOverridePaths(entry.runtime_overrides).join(', ') || undefined} data-testid={`plan-entry-${entry.order}-runtime-overrides-badge`}>
-                              Runtime overrides
+                            <PlanEntryOverridesBadge overrides={entry.runtime_overrides} testId={`plan-entry-${entry.order}-runtime-overrides-badge`} />
+                          </>
+                        )}
+                        {planEntryLegacyIgnoredPaths(entry.runtime_overrides, entry.runtime_overrides_schema).length > 0 && (
+                          <>
+                            {' · '}
+                            <span className="pp-pill pp-pill-warning" title={planEntryLegacyIgnoredMessage(planEntryLegacyIgnoredPaths(entry.runtime_overrides, entry.runtime_overrides_schema))} data-testid={`plan-entry-${entry.order}-legacy-ignored-badge`}>
+                              Settings not applied
                             </span>
                           </>
                         )}
@@ -1366,8 +1531,11 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
                       </div>
                       <div className="pp-entry-advanced">
                         {hasPlanEntryRuntimeOverrides(entry.runtime_overrides) && (
-                          <span className="pp-pill pp-pill-label" title={planEntryOverridePaths(entry.runtime_overrides).join(', ') || 'Runtime overrides'} data-testid={`entry-${index + 1}-runtime-overrides-badge`}>
-                            Runtime overrides
+                          <PlanEntryOverridesBadge overrides={entry.runtime_overrides} testId={`entry-${index + 1}-runtime-overrides-badge`} />
+                        )}
+                        {planEntryRedactedPaths(entry.runtime_overrides).length > 0 && (
+                          <span className="pp-pill pp-pill-warning" title={planEntryRedactedMessage(planEntryRedactedPaths(entry.runtime_overrides))} data-testid={`entry-${index + 1}-masked-credential-badge`}>
+                            Masked credential
                           </span>
                         )}
                         <button
@@ -1439,10 +1607,14 @@ export default function ExecutionPlansPanel({ projectId, canManage = false, canA
           key={runtimeEntryIndex}
           entryLabel={draft.entries[runtimeEntryIndex].scenario_id ? entryScenarioName(draft.entries[runtimeEntryIndex]) : `Entry ${runtimeEntryIndex + 1}`}
           value={draft.entries[runtimeEntryIndex].runtime_overrides}
+          scenarioDefault={scenarioOptions?.find(option => option.id === draft.entries[runtimeEntryIndex].scenario_id)?.runtime_settings}
+          schema={draft.entries[runtimeEntryIndex].runtime_overrides_schema}
+          serverRefusedPaths={serverCredentialRefusal?.entryIndex === runtimeEntryIndex ? serverCredentialRefusal.paths : undefined}
           onClose={() => setRuntimeEntryIndex(null)}
           onApply={next => {
             const target = runtimeEntryIndex
             setDraft(d => (d ? { ...d, entries: d.entries.map((e, i) => (i === target ? { ...e, runtime_overrides: next } : e)) } : d))
+            setServerCredentialRefusal(refusal => (refusal?.entryIndex === target ? null : refusal))
             setRuntimeEntryIndex(null)
           }}
         />

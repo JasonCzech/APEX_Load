@@ -4,8 +4,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import DebugSessionOverridesPanel from './DebugSessionOverridesPanel'
-import { sessionOverrideValue, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { isSessionOverridden, sessionOverrideValue, type DebugSessionOverrideDraft } from './debugSessionOverrides'
+import { partialRuntimeOverrideFromDraft } from './runtimeSettingsModel'
 import { DEBUG_OVERRIDE_FIELDS } from './debugSessionOverrideFields'
 import { effectiveRuntimeFieldLabel, hasCuratedRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 
@@ -81,7 +83,7 @@ describe('DebugSessionOverridesPanel', () => {
     await render(<Harness />)
     const editor = container.querySelector('[data-testid="runtime-settings-editor"]')
     expect(editor?.getAttribute('data-runtime-editor-mode')).toBe('debug')
-    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Debug VUsers session overrides')
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Debug session overrides')
   })
 
   it('says how a saved script and an edited draft combine with the overrides', async () => {
@@ -91,24 +93,71 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="debug-session-overrides-source"]')?.textContent).toContain('The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it')
   })
 
-  it('tells a browser script that native browser replay does not apply the session overrides', async () => {
-    await render(<Harness />)
-    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')).toBeNull()
+  it('does not tell a browser script that native browser replay skips the session overrides', async () => {
     await render(<Harness script={{ ...SCRIPT, protocol: 'browser' }} />)
-    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')?.textContent).toBe('Session runtime overrides apply to debug runs only. Native browser replay uses the script’s runtime settings.')
+    expect(container.querySelector('[data-testid="debug-session-overrides-native-replay"]')).toBeNull()
+    expect(container.textContent).not.toContain('apply to debug runs only')
   })
 
-  it('starts timeout and max connection overrides at 1, since 0 means the engine default', async () => {
+  it('starts timeout and max connection overrides at 1 and never turns a typed 0 into 1 ms', async () => {
     await render(<Harness />)
     await selectGroup('transport_connections')
     for (const path of ['http.request_timeout_ms', 'http.connect_timeout_ms', 'http.tls_timeout_ms', 'http.idle_timeout_ms', 'http.max_conns_per_host']) {
       const input = field(path)?.querySelector<HTMLInputElement>('input')
       expect(input?.min).toBe('1')
       await typeInto(input!, '0')
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('must be from 1 to')
     }
     for (const path of ['http.request_timeout_ms', 'http.connect_timeout_ms', 'http.tls_timeout_ms', 'http.idle_timeout_ms', 'http.max_conns_per_host']) {
-      expect(sessionOverrideValue(latest, path)).toBe(1)
+      expect(sessionOverrideValue(latest, path)).toBeUndefined()
     }
+  })
+
+  it('turns a pinned HTTP version or auth scheme off for the session with an explicit empty choice', async () => {
+    await render(<Harness script={{ ...SCRIPT, config: { ...SCRIPT.config, http: { ...SCRIPT.config.http, version: '2', auth: { type: 'basic' } } } }} />)
+    await selectGroup('transport_connections')
+    const version = field('http.version')!.querySelector('select')!
+    const auto = Array.from(version.options).find(option => option.textContent === 'Auto-negotiate (HTTP/2 or HTTP/1.1)')!
+    await typeInto(version, auto.value)
+    expect(latest?.override_fields).toEqual(['http.version'])
+    expect(sessionOverrideValue(latest, 'http.version') ?? '').toBe('')
+    expect(field('http.version')!.querySelector('select')!.selectedOptions[0].textContent).toBe('Auto-negotiate (HTTP/2 or HTTP/1.1)')
+    await selectGroup('security_proxy_auth')
+    const auth = field('http.auth.type')!.querySelector('select')!
+    await typeInto(auth, Array.from(auth.options).find(option => option.textContent === 'None')!.value)
+    expect(latest?.override_fields).toEqual(['http.version', 'http.auth.type'])
+    expect(field('http.auth.type')!.querySelector('select')!.selectedOptions[0].textContent).toBe('None')
+  })
+
+  it('starts the SOAP timestamp TTL override at 1, since 0 means the 300 s default and not "no timestamp"', async () => {
+    await render(<Harness script={{ ...SCRIPT, protocol: 'soap', config: { ...SCRIPT.config, soap: { version: '1.1' } } }} />)
+    await selectGroup('security_proxy_auth')
+    const input = field('soap.ws_security.timestamp.ttl_seconds')?.querySelector<HTMLInputElement>('input')
+    expect(input?.min).toBe('1')
+    // A typed 0 is refused (never stored as another value) and says why.
+    await typeInto(input!, '0')
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('must be at least 1')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBeUndefined()
+    await typeInto(input!, '60')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBe(60)
+  })
+
+  it('turns the script WS-Security timestamp off for the session, then back on with the script TTL kept', async () => {
+    await render(<Harness script={{ ...SCRIPT, protocol: 'soap', config: { ...SCRIPT.config, soap: { version: '1.1', ws_security: { timestamp: { ttl_seconds: 60 } } } } }} />)
+    await selectGroup('security_proxy_auth')
+    const send = () => field('soap.ws_security.timestamp')!.querySelector<HTMLSelectElement>('select')!
+    expect(send().options[0].textContent).toBe('Inherit (Sent)')
+    await typeInto(send(), 'false')
+    expect(isSessionOverridden(latest, 'soap.ws_security.timestamp')).toBe(true)
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp')).toBeUndefined()
+    const row = partialRuntimeOverrideFromDraft(latest)
+    expect(row?.override_fields).toEqual(['soap.ws_security.timestamp'])
+    expect(row?.soap?.ws_security?.timestamp).toBeUndefined()
+    expect(send().value).toBe('false')
+    await typeInto(send(), 'true')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp')).toEqual({})
+    await typeInto(send(), '')
+    expect(latest).toBeUndefined()
   })
 
   it('overrides one timeout as a partial row with session provenance, then resets it', async () => {
@@ -145,19 +194,39 @@ describe('DebugSessionOverridesPanel', () => {
     const password = field('http.proxy.password')?.querySelector<HTMLInputElement>('input[type="password"]')
     expect(password).toBeTruthy()
     expect(password!.value).toBe('')
+    expect(password!.placeholder).toBe('Inherit (set by the script)')
     expect(container.innerHTML).not.toContain('script-proxy-secret')
     await typeInto(password!, 'session-secret')
     expect(latest?.http?.proxy?.password).toBe('session-secret')
     expect(latest?.override_fields).toEqual(['http.proxy.password'])
   })
 
+  it('never shows the script HTTP auth password and sends a typed one as an override', async () => {
+    const script: ScriptDefinition = {
+      ...SCRIPT,
+      config: { ...SCRIPT.config, http: { auth: { type: 'basic', username: 'script-user', password: 'script-auth-secret' } } },
+    }
+    await render(<Harness script={script} />)
+    await selectGroup('security_proxy_auth')
+    for (const path of ['http.tls.max_version', 'http.tls.insecure_skip_verify', 'http.auth.type', 'http.auth.username', 'http.auth.token', 'http.auth.domain']) {
+      expect(field(path), path).toBeTruthy()
+    }
+    const password = field('http.auth.password')?.querySelector<HTMLInputElement>('input[type="password"]')
+    expect(password).toBeTruthy()
+    expect(password!.value).toBe('')
+    expect(container.innerHTML).not.toContain('script-auth-secret')
+    await typeInto(password!, 'session-auth-secret')
+    expect(latest?.http?.auth?.password).toBe('session-auth-secret')
+    expect(latest?.override_fields).toEqual(['http.auth.password'])
+  })
+
   it('leaves the Debug-option-owned settings to Debug options', async () => {
     await render(<Harness />)
     await selectGroup('errors_logging_diagnostics')
     expect(field('error_handling.max_retries')).toBeTruthy()
-    expect(field('log.level')).toBeNull()
+    expect(field('log.level')).toBeTruthy()
     expect(field('error_handling.continue_on_error')).toBeNull()
-    expect(container.textContent).toContain('Log level and what follows a failure are Debug options')
+    expect(container.textContent).toContain('What follows a failure is a Debug option')
     await selectGroup('run_logic_pacing')
     expect(container.textContent).toContain('Skipped in single-VUser debug replay')
     expect(container.querySelector('[data-override-path^="pacing"], [data-override-path^="run_logic"]')).toBeNull()
@@ -200,17 +269,195 @@ describe('DebugSessionOverridesPanel', () => {
     expect(latest?.http?.default_headers).toEqual({ 'X-Debug': 'trace' })
   })
 
+  it('shows the script value a header override replaces, from the ordered list', async () => {
+    const script: ScriptDefinition = { ...SCRIPT, config: { ...SCRIPT.config, http: { ...SCRIPT.config.http, default_header_list: [{ name: 'X-Env', value: 'prod' }] } } }
+    await render(<Harness script={script} />)
+    await selectGroup('protocol_behavior_session')
+    await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Header name"]')!, 'x-env')
+    await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Header value"]')!, 'qa')
+    await act(async () => { [...container.querySelectorAll('button')].find(button => button.textContent === 'Add header')!.click() })
+    expect(container.querySelector('[data-testid="debug-session-header-script-value-x-env"]')?.textContent).toBe('Replaces the script value: prod')
+  })
+
   it('promotes only when there is something to promote, then reports it', async () => {
     await render(<Harness />)
     const promote = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Promote session overrides to script')
     expect(promote()?.disabled).toBe(true)
+    // With nothing to promote the button says why it is unavailable, beside it and to assistive tech.
+    const reason = container.querySelector('[data-testid="debug-session-promote-blocked"]')
+    expect(reason?.textContent).toBe('Nothing to promote yet: set a session override first.')
+    expect(promote()?.getAttribute('aria-describedby')).toBe('debug-session-promote-blocked')
+    expect(promote()?.title).toBe('Nothing to promote yet: set a session override first.')
     const baseURL = field('base_url')?.querySelector<HTMLInputElement>('input')
     expect(baseURL).toBeTruthy()
     await typeInto(baseURL!, 'https://staging.example.test')
     expect(promote()?.disabled).toBe(false)
+    expect(container.querySelector('[data-testid="debug-session-promote-blocked"]')).toBeNull()
     await act(async () => { promote()!.click() })
+    expect(onPromote).not.toHaveBeenCalled()
+    const confirm = [...container.querySelectorAll('button')].find(button => button.textContent === 'Promote 1 setting')
+    expect(confirm).toBeTruthy()
+    await act(async () => { confirm!.click() })
     expect(onPromote).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Promoted 2 settings')
+    expect(container.querySelector('[data-testid="debug-session-promote-preview"]')).toBeNull()
+  })
+
+  it('lists every override Promote writes, by group with the script and session values, before writing', async () => {
+    await render(<Harness />)
+    await typeInto(field('base_url')!.querySelector<HTMLInputElement>('input')!, 'https://staging.example.test')
+    await selectGroup('transport_connections')
+    await typeInto(field('http.request_timeout_ms')!.querySelector<HTMLInputElement>('input')!, '5000')
+    await selectGroup('security_proxy_auth')
+    await typeInto(field('http.proxy.password')!.querySelector<HTMLInputElement>('input[type="password"]')!, 'session-secret')
+    await act(async () => { [...container.querySelectorAll('button')].find(button => button.textContent === 'Promote session overrides to script')!.click() })
+    const preview = container.querySelector('[data-testid="debug-session-promote-preview"]')
+    expect(preview).toBeTruthy()
+    expect(onPromote).not.toHaveBeenCalled()
+    const groups = [...preview!.querySelectorAll('strong')].map(node => node.textContent)
+    expect(groups).toEqual(['Target & identity', 'Transport & connections', 'Security, proxy & auth'])
+    expect(container.querySelector('[data-testid="debug-session-promote-row-base_url"]')?.textContent).toBe('Base URL: https://shop.example.test → https://staging.example.test')
+    expect(container.querySelector('[data-testid="debug-session-promote-row-http.request_timeout_ms"]')?.textContent).toBe('Request timeout (ms): Not set → 5000')
+    expect(container.querySelector('[data-testid="debug-session-promote-row-http.proxy.password"]')?.textContent).toContain('Set (hidden)')
+    expect(preview!.textContent).not.toContain('session-secret')
+    expect(preview!.textContent).not.toContain('script-proxy-secret')
+    expect(preview!.textContent).toContain('the next debug run sends the editor’s copy of the script')
+    await act(async () => { [...preview!.querySelectorAll('button')].find(button => button.textContent === 'Cancel')!.click() })
+    expect(container.querySelector('[data-testid="debug-session-promote-preview"]')).toBeNull()
+    expect(onPromote).not.toHaveBeenCalled()
+    expect(latest?.override_fields).toEqual(['base_url', 'http.request_timeout_ms', 'http.proxy.password'])
+  })
+
+  it('offers the parameters of the selected think-time type and bounds the multiplier', async () => {
+    await render(<Harness script={{ ...SCRIPT, config: { ...SCRIPT.config, think_time: { type: 'fixed', mean_ms: 1000 } } }} />)
+    await selectGroup('think_time')
+    expect(field('think_time.min_percent')).toBeNull()
+    expect(field('think_time.std_ms')).toBeNull()
+    const type = field('think_time.type')!.querySelector('select')!
+    await typeInto(type, 'random_percentage')
+    await typeInto(field('think_time.min_percent')!.querySelector<HTMLInputElement>('input')!, '50')
+    await typeInto(field('think_time.max_percent')!.querySelector<HTMLInputElement>('input')!, '150')
+    expect(latest?.override_fields).toEqual(['think_time.type', 'think_time.min_percent', 'think_time.max_percent'])
+    expect(latest?.think_time).toMatchObject({ type: 'random_percentage', min_percent: 50, max_percent: 150 })
+    expect(field('think_time.std_ms')).toBeNull()
+    await typeInto(type, 'gaussian')
+    expect(field('think_time.std_ms')).toBeTruthy()
+    // The percentages the session still sets keep their controls (and resets).
+    expect(field('think_time.min_percent')).toBeTruthy()
+    const multiplier = field('think_time.multiplier')!.querySelector<HTMLInputElement>('input')!
+    expect(multiplier.max).toBe('100')
+    // The defaults payload omits the multiplier; it runs at the catalog default 1.
+    expect(multiplier.placeholder).toBe('Inherit (1)')
+    await typeInto(multiplier, '150')
+    expect(sessionOverrideValue(latest, 'think_time.multiplier')).toBeUndefined()
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('must be from 0 to 100')
+  })
+
+  it('refuses values above the limits script validation enforces and names the range', async () => {
+    await render(<Harness />)
+    await selectGroup('transport_connections')
+    const conns = field('http.max_conns_per_host')!.querySelector<HTMLInputElement>('input')!
+    expect(conns.max).toBe('256')
+    await typeInto(conns, '500')
+    expect(sessionOverrideValue(latest, 'http.max_conns_per_host')).toBeUndefined()
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Maximum connections per host must be from 1 to 256')
+    await typeInto(field('http.request_timeout_ms')!.querySelector<HTMLInputElement>('input')!, '7200000')
+    expect(sessionOverrideValue(latest, 'http.request_timeout_ms')).toBeUndefined()
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('from 1 to 3600000')
+    await typeInto(conns, '256')
+    expect(sessionOverrideValue(latest, 'http.max_conns_per_host')).toBe(256)
+    expect(field('http.max_redirects')!.querySelector<HTMLInputElement>('input')!.max).toBe('50')
+  })
+
+  it('offers WS-Security nonce and created once the script or session has a UsernameToken', async () => {
+    await render(<Harness script={{ ...SCRIPT, protocol: 'soap' }} />)
+    await selectGroup('security_proxy_auth')
+    for (const path of ['soap.ws_security.username_token.nonce', 'soap.ws_security.username_token.created', 'soap.ws_security.username_token.password_type']) {
+      expect(field(path)?.querySelector('select')?.disabled, path).toBe(true)
+      expect(container.querySelector(`[data-testid="debug-session-field-note-${path}"]`)?.textContent).toContain('set a WS-Security username')
+    }
+    const soapScript: ScriptDefinition = { ...SCRIPT, protocol: 'soap', config: { ...SCRIPT.config, soap: { ws_security: { username_token: { username: 'svc', password: 'pw' } } } } }
+    await render(<Harness script={soapScript} />)
+    const nonce = field('soap.ws_security.username_token.nonce')!.querySelector('select')!
+    expect(nonce.disabled).toBe(false)
+    await typeInto(nonce, 'true')
+    await typeInto(field('soap.ws_security.username_token.created')!.querySelector('select')!, 'false')
+    expect(latest?.override_fields).toEqual(['soap.ws_security.username_token.nonce', 'soap.ws_security.username_token.created'])
+    expect(latest?.soap?.ws_security?.username_token).toMatchObject({ nonce: true, created: false })
+  })
+
+  it('says browser emulation owns the User-Agent instead of offering an override that is never sent', async () => {
+    const emulated: ScriptDefinition = { ...SCRIPT, config: { ...SCRIPT.config, browser_emulation: { mode: 'custom', custom_user_agent: 'LoadAgent/1.0' } } }
+    await render(<Harness script={emulated} />)
+    await selectGroup('protocol_behavior_session')
+    const input = field('http.user_agent')!.querySelector<HTMLInputElement>('input')!
+    expect(input.disabled).toBe(true)
+    expect(input.placeholder).toBe('Inherit (LoadAgent/1.0)')
+    expect(field('http.user_agent')!.getAttribute('data-provenance')).toBe('script')
+    expect(container.querySelector('[data-testid="debug-session-field-note-http.user_agent"]')?.textContent).toContain('Browser emulation (custom User-Agent) sets the User-Agent')
+    await render(<Harness />)
+    await selectGroup('protocol_behavior_session')
+    expect(field('http.user_agent')!.querySelector<HTMLInputElement>('input')!.disabled).toBe(false)
+    expect(container.querySelector('[data-testid="debug-session-field-note-http.user_agent"]')).toBeNull()
+  })
+
+  it('searches only the settings the session can override', async () => {
+    await render(<Harness />)
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    await typeInto(search, 'quic')
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).toBeNull()
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-search-empty"]')).toBeTruthy()
+    await typeInto(search, 'request timeout')
+    expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).toBeTruthy()
+  })
+
+  it('describes each group by the settings the session can override and searches that description', async () => {
+    // The group's label and description (the folded header also holds the value-source legend).
+    const summary = () => ['summary', '.runtime-canonical-group-description']
+      .map(selector => container.querySelector(`[data-testid="runtime-editor-active-group-summary"] ${selector}`)?.textContent ?? '')
+      .join(' ')
+    await render(<Harness />)
+    await selectGroup('transport_connections')
+    // The full group description lists QUIC and other settings the debugger never offers.
+    expect(summary()).not.toMatch(/quic/i)
+    expect(summary()).toContain('Request timeout')
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    // Every word of the shown description finds the group.
+    for (const word of summary().split(/[^A-Za-z]+/).filter(item => item.length > 3)) {
+      await typeInto(search, word)
+      expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]'), word).toBeTruthy()
+    }
+    await typeInto(search, '')
+    await selectGroup('protocol_behavior_session')
+    expect(summary()).toContain('Default headers')
+  })
+
+  it('searches the default headers editor the panel renders for HTTP and nothing it hides', async () => {
+    const pill = (id: string) => container.querySelector(`[data-testid="runtime-settings-canonical-group-${id}"]`)
+    await render(<Harness />)
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    await typeInto(search, 'default headers')
+    expect(pill('protocol_behavior_session')).toBeTruthy()
+    // The script's think time type uses neither the std dev nor the percentages, so the panel hides them.
+    await typeInto(search, 'std dev')
+    expect(pill('think_time')).toBeNull()
+    await typeInto(search, 'percent')
+    expect(pill('think_time')).toBeNull()
+    await render(<Harness script={{ ...SCRIPT, config: { ...SCRIPT.config, think_time: { type: 'gaussian', mean_ms: 500 } } }} />)
+    await typeInto(container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!, 'std dev')
+    expect(pill('think_time')).toBeTruthy()
+    // A protocol without the HTTP headers editor never matches it.
+    await render(<Harness script={{ ...SCRIPT, protocol: 'kafka' }} />)
+    await typeInto(container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!, 'default headers')
+    expect(pill('protocol_behavior_session')).toBeNull()
+  })
+
+  it('offers base URL only to protocols that read it and names the session scope in an empty group', async () => {
+    await render(<Harness script={{ ...SCRIPT, protocol: 'kafka' }} />)
+    expect(field('base_url')).toBeNull()
+    expect(container.querySelector('[data-testid="debug-session-overrides-empty-group"]')?.textContent).toContain('Session overrides cover the base URL, HTTP, SOAP, think time, error handling and logging settings.')
+    await render(<Harness script={{ ...SCRIPT, protocol: 'grpc' }} />)
+    expect(field('base_url')).toBeTruthy()
   })
 
   it('clears every session override at once', async () => {
@@ -218,7 +465,7 @@ describe('DebugSessionOverridesPanel', () => {
     const baseURL = field('base_url')?.querySelector<HTMLInputElement>('input')
     expect(baseURL).toBeTruthy()
     await typeInto(baseURL!, 'https://staging.example.test')
-    const clear = [...container.querySelectorAll('button')].find(button => button.textContent === 'Clear session runtime overrides')
+    const clear = [...container.querySelectorAll('button')].find(button => button.textContent === 'Clear session overrides')
     expect(clear).toBeTruthy()
     await act(async () => { clear!.click() })
     expect(latest).toBeUndefined()
@@ -231,21 +478,20 @@ describe('DebugSessionOverridesPanel', () => {
 })
 
 describe('debug session override labels', () => {
-  it('names every field the way the group editor and the shared read-only view do', () => {
+  it('names every field the way the config catalog and the shared read-only view do', () => {
     for (const spec of DEBUG_OVERRIDE_FIELDS) {
       expect(hasCuratedRuntimeFieldLabel(spec.path), spec.path).toBe(true)
       expect(spec.label, spec.path).toBe(effectiveRuntimeFieldLabel(spec.path))
     }
     const shown = (path: string) => DEBUG_OVERRIDE_FIELDS.find(field => field.path === path)?.label
-    expect(shown('http.tls.min_version')).toBe('TLS min version')
-    expect(shown('soap.fault_handling.fail_on_fault')).toBe('Fail on SOAP fault')
+    for (const spec of DEBUG_OVERRIDE_FIELDS) {
+      const catalogLabel = runtimeConfigFieldDisplayLabel(spec.path)
+      if (catalogLabel) expect(spec.label, spec.path).toBe(catalogLabel)
+    }
+    expect(shown('http.tls.min_version')).toBe('Minimum TLS version')
+    expect(shown('soap.fault_handling.fail_on_fault')).toBe('Fail action on SOAP fault')
     expect(shown('http.request_timeout_ms')).toBe('Request timeout (ms)')
-    expect(shown('http.max_conns_per_host')).toBe('Max connections per host')
-    expect(shown('http.tls_timeout_ms')).toBe('TLS handshake timeout (ms)')
-    expect(shown('think_time.mean_ms')).toBe('Think time mean (ms)')
-    expect(shown('log.on_error_only')).toBe('Extended log only on errors')
-    expect(shown('http.user_agent')).toBe('User agent')
-    expect(shown('http.cookies_enabled')).toBe('Cookies')
-    expect(shown('error_handling.max_retries')).toBe('Max retries')
+    expect(shown('http.max_conns_per_host')).toBe('Maximum connections per host')
+    expect(shown('think_time.mean_ms')).toBe('Mean delay (ms)')
   })
 })

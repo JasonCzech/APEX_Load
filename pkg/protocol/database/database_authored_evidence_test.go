@@ -44,7 +44,7 @@ func TestDatabaseAuthoredRequestEvidenceFollowsRunEvidenceSetting(t *testing.T) 
 				Body:    []byte(`{"password":"` + literalPwd + `"}`),
 			}
 			snapshot := d.databaseSnapshot(action, &protocol.Result{StatusCode: 500, ResponseBody: "password=server-echo-7803"})
-			params := d.redactParamsMap(action.RedactedParams, action.Params)
+			params := d.authoredEvidence().Params(action.RedactedParams, action.Params)
 			encoded, _ := json.Marshal(map[string]any{"snapshot": snapshot, "params": params})
 			text := string(encoded)
 			if strings.Contains(text, platform) || snapshot.RequestHeaders["X-Api-Key"] != "[REDACTED]" {

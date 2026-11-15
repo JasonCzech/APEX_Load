@@ -1443,6 +1443,12 @@ func validateProjectSecretInputs(raw []projectSecretInput) ([]projectSecretInput
 		if err != nil {
 			return nil, err
 		}
+		// The controller names the credentials it seals from runtime
+		// overrides under this prefix; a project secret created there could
+		// take the name a later seal needs.
+		if strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+			return nil, fmt.Errorf("secret name %q uses the reserved %s prefix; choose another name", name, runtimeOverrideSecretPrefix)
+		}
 		if err := validateProjectSecretValue(input.Value); err != nil {
 			return nil, err
 		}

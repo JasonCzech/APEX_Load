@@ -131,7 +131,7 @@ export default function ThinkTimeMultiplierInput({
   )
   if (label === undefined) return input
   return (
-    <label className={wrapperClassName} htmlFor={inputID}>
+    <label className={wrapperClassName} htmlFor={inputID} data-catalog-path="config.think_time.multiplier">
       <span>{label}</span>
       {input}
     </label>

@@ -52,6 +52,8 @@ export type ScenarioUpsertPayload = {
   telemetry_budget_policy_id?: string
   runtime_settings?: RuntimeOverridePayload
   data_pools?: ScenarioDataPoolBinding[]
+  /** A copy's source scenario: a create keeps its stored credentials behind the copied masks. */
+  source_scenario_id?: string
 }
 
 export type CreateTestPayload = {
@@ -112,6 +114,13 @@ type ScenarioUpsertPayloadInput = ScenarioPayloadInput & {
   projectId?: string
   workloadShapeId?: string
   dataPools?: ScenarioDataPoolBinding[]
+  sourceScenarioId?: string
+  /**
+   * The editor discards the scenario's unusable stored runtime row: without
+   * runtime settings of its own the save sends an empty row, which replaces
+   * it (a save that sends no row keeps the stored row).
+   */
+  discardStoredRuntimeSettings?: boolean
 }
 
 type CreateTestPayloadInput = ScenarioPayloadInput & {
@@ -185,7 +194,7 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
     }
 
     if (group.iterations !== undefined && group.iterationPayloadSource !== 'runtime') {
-      payload.iterations = Number(group.iterations)
+      payload.iterations = Number(group.iterations) // runtime-row-v1-write: the group's compact iterations, not a row
     }
 
     if (group.runtimeSettings) {
@@ -193,6 +202,10 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
       if (runtimeSettings) {
         payload.runtime_settings = runtimeSettings
       }
+    }
+    // An empty row replaces the group's unusable stored row; sending none keeps it.
+    if (group.discardStoredRuntimeSettings && payload.runtime_settings === undefined) {
+      payload.runtime_settings = {}
     }
 
     const assignment = buildGroupAssignmentPayload(group.assignment)
@@ -369,10 +382,13 @@ export function buildScenarioExecutionPayload(input: ScenarioPayloadInput & { da
 }
 
 export function buildScenarioUpsertPayload(input: ScenarioUpsertPayloadInput): ScenarioUpsertPayload {
+ const execution = buildScenarioExecutionPayload(input)
  return {
-  ...buildScenarioExecutionPayload(input), name: input.name.trim(),
+  ...execution, name: input.name.trim(),
+  ...(input.discardStoredRuntimeSettings && execution.runtime_settings === undefined ? {runtime_settings: {}} : {}),
   ...(input.projectId ? {project_id: input.projectId} : {}),
   ...(input.workloadShapeId !== undefined ? {workload_shape_id: input.workloadShapeId} : {}),
+  ...(input.sourceScenarioId ? {source_scenario_id: input.sourceScenarioId} : {}),
  }
 }
 

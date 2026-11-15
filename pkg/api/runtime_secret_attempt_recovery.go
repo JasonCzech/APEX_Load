@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -73,6 +74,11 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttemptReconciliation() {
 		}
 		tr.scheduleRuntimeOverrideSecretAttempt(attempt.ID, attempt.LeaseExpiresAt)
 	}
+	// Another controller may journal an attempt and die, or leave it to
+	// recovery, without this process ever learning of it: keep a periodic
+	// sweep armed so the leader reconciles such a journal within about one
+	// lease rather than at its next restart or leadership change.
+	tr.scheduleRuntimeOverrideSecretAttempt("", now.Add(runtimeOverrideSecretRecoverySweep))
 }
 
 func (tr *TestRunner) scheduleRuntimeOverrideSecretAttempt(_ string, expiresAt time.Time) {
@@ -112,6 +118,9 @@ func (tr *TestRunner) scheduleRuntimeOverrideSecretAttempt(_ string, expiresAt t
 		tr.secretRecovery.mu.Unlock()
 		defer tr.endRuntimeOverrideSecretRecovery()
 		if !tr.holdsExecutionLeadership() {
+			// A follower keeps the sweep armed: leadership may move here
+			// without this process observing a term transition.
+			tr.scheduleRuntimeOverrideSecretAttempt("", time.Now().Add(runtimeOverrideSecretRecoverySweep))
 			return
 		}
 		if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
@@ -195,6 +204,27 @@ func (tr *TestRunner) reconcileRuntimeOverrideSecretAttempt(record *storage.Runt
 		},
 		Names:          append([]string(nil), record.SecretNames...),
 		LeaseExpiresAt: record.LeaseExpiresAt,
+	}
+	if resourceType == "scenario_retirement" {
+		// A follower's deferred retirement (deferRuntimeOverrideSecretRetirement):
+		// the leader retires the names nothing references now, and runs
+		// created from the previous scenario version keep theirs. The scan
+		// and delete hold the project's mutation gate exclusively, so a run
+		// this leader is creating (which holds the gate shared through its
+		// durable insert) either stored its reference before the scan or
+		// starts after the delete. The gate is only tried: a sweep may run
+		// inside a project mutation, and must not wait behind a project
+		// deletion; a busy project keeps the journal for the next sweep.
+		release, acquired := tr.projectDeletionGates.tryAcquireExclusive(record.ProjectID)
+		if !acquired {
+			tr.scheduleRuntimeOverrideSecretAttempt(record.ID, time.Now().Add(runtimeOverrideSecretRecoveryRetry))
+			return nil
+		}
+		defer release()
+		names := append([]string(nil), record.SecretNames...)
+		sort.Strings(names)
+		tr.retireRuntimeOverrideSecretNames(record.ProjectID, names, "scenario", strings.TrimSpace(record.RefKey), attempt.AuditActor, "deferred_scenario_retirement", nil)
+		return tr.completeRuntimeOverrideSecretAttempt(attempt)
 	}
 	for _, name := range record.SecretNames {
 		attempt.Candidates = append(attempt.Candidates, runtimeOverrideSecretRollbackCandidate{

@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestGroupsEditor from './CreateTestGroupsEditor'
+import { allRuntimePanelLabels, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { clampVUsersForRole, validateAggregateVUserDemand } from './observerGroupModel'
 import { type LoadStageDraft, type ScenarioDraftGroup, type StoredScript } from '../types'
 
@@ -393,13 +394,13 @@ describe('CreateTestGroupsEditor', () => {
     expect(onUpdateGroup).toHaveBeenCalledWith(0, { role: 'load' })
   })
   describe('per-group runtime settings', () => {
-    function mockApi(scriptConfig: Record<string, unknown>) {
+    function mockApi(scriptConfig: Record<string, unknown>, scriptBlocks: Record<string, unknown[]> = { actions: [] }) {
       const calls: string[] = []
       vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         calls.push(url)
         const body = url.includes('/scripts/script-http')
-          ? { id: 'script-http', name: 'Checkout API', protocol: 'http', version: '1.0.0', created_at: '', script: { name: 'Checkout API', protocol: 'http', config: scriptConfig, actions: [] } }
+          ? { id: 'script-http', name: 'Checkout API', protocol: 'http', version: '1.0.0', created_at: '', script: { name: 'Checkout API', protocol: 'http', config: scriptConfig, ...scriptBlocks } }
           : { config: {} }
         return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
       })
@@ -446,10 +447,11 @@ describe('CreateTestGroupsEditor', () => {
       expect(dialog()?.textContent).toContain('Runtime settings · Buyers')
       // The listed script is a summary, so its full definition is read for the inherited layer.
       expect(calls.some(url => url.includes('/scripts/script-http'))).toBe(true)
-      expect(summarySource('Log level')).toBe('Group override')
-      expect(summarySource('Think time')).toBe('Scenario default')
-      await click(dialog()!, 'Clear Log level override')
-      expect(summarySource('Log level')).toBe('Script default')
+      expect(summarySource('VUser log level')).toBe('Group override')
+      // The test-wide row is the layer below the group: its values read as the test's.
+      expect(summarySource('Think time')).toBe('Test override')
+      await click(dialog()!, 'Reset VUser log level to inherited')
+      expect(summarySource('VUser log level')).toBe('Script value')
       expect(onUpdateGroup).not.toHaveBeenCalled()
       await click(dialog()!, 'Apply to group')
       expect(dialog()).toBeNull()
@@ -458,6 +460,35 @@ describe('CreateTestGroupsEditor', () => {
       expect(index).toBe(0)
       expect(patch.runtimeSettings.override_fields).toEqual(['http.request_timeout_ms'])
       expect(patch.runtimeSettings.http).toEqual({ request_timeout_ms: 5000 })
+    })
+
+    it('offers the WebSocket tab when the fetched HTTP script runs ws_* steps', async () => {
+      const tabs = () => allRuntimePanelLabels(dialog()!)
+      const renderEditor = async () => {
+        await act(async () => {
+          root.render(
+            <CreateTestGroupsEditor
+              scenarioMode="vuser_driven"
+              groups={[draftGroup({ name: 'Buyers' })]}
+              scripts={scripts}
+              onAddGroup={vi.fn()}
+              onUpdateGroup={vi.fn()}
+              onRemoveGroup={vi.fn()}
+            />,
+          )
+        })
+        await click(container, 'Runtime settings for Buyers')
+      }
+      mockApi({}, { actions: [{ name: 'open', type: 'ws_connect', target: '/socket' }] })
+      await renderEditor()
+      expect(tabs()).toContain('WebSocket')
+      await click(dialog()!, 'Cancel')
+      vi.restoreAllMocks()
+      mockApi({}, { actions: [{ name: 'home', type: 'request', method: 'GET', target: '/' }] })
+      await act(async () => { root.unmount() })
+      root = createRoot(container)
+      await renderEditor()
+      expect(tabs()).not.toContain('WebSocket')
     })
 
     it('discards edits on Cancel and leaves an unedited group alone on Apply', async () => {
@@ -475,13 +506,54 @@ describe('CreateTestGroupsEditor', () => {
           />,
         )
       })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Clear Pacing override')
+      await click(dialog()!, 'Reset Pacing to inherited')
       await click(dialog()!, 'Cancel')
+      expect(confirm).toHaveBeenCalledTimes(1)
       await click(container, 'Runtime settings for Buyers')
       expect(summarySource('Pacing')).toBe('Group override')
       await click(dialog()!, 'Apply to group')
       expect(onUpdateGroup).not.toHaveBeenCalled()
+    })
+
+    it('asks before Escape, the backdrop or Close drop an edit, and closes an untouched editor at once', async () => {
+      mockApi({})
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers', runtimeSettings: { log_level: '', auto_transactions: '', pacing: { type: 'fixed_delay', delay_ms: 5 } } })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={vi.fn()}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      const pressEscape = async () => {
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+        await flushAll()
+      }
+      await click(container, 'Runtime settings for Buyers')
+      expect(dialog()?.textContent).toContain('Apply keeps these overrides on the group. Nothing is saved until you submit the test.')
+      await pressEscape()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(dialog()).toBeNull()
+
+      await click(container, 'Runtime settings for Buyers')
+      await click(dialog()!, 'Reset Pacing to inherited')
+      await pressEscape()
+      await act(async () => { (document.querySelector('.create-test-group-runtime-overlay') as HTMLElement).click() })
+      await flushAll()
+      await click(dialog()!, 'Close')
+      expect(confirm).toHaveBeenCalledTimes(3)
+      expect(dialog()).not.toBeNull()
+      expect(summarySource('Pacing')).not.toBe('Group override')
+      confirm.mockReturnValue(true)
+      await pressEscape()
+      expect(dialog()).toBeNull()
     })
 
     it('keeps the compact iteration showing the row value when Apply changes another field', async () => {
@@ -500,7 +572,7 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Clear HTTP transport override')
+      await click(dialog()!, 'Reset HTTP transport to inherited')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       // The row still runs 4 iterations, so the card shows 4 rather than the script default.
@@ -525,13 +597,79 @@ describe('CreateTestGroupsEditor', () => {
         )
       })
       await click(container, 'Runtime settings for Buyers')
-      await click(dialog()!, 'Clear Iterations override')
+      await click(dialog()!, 'Reset Iterations per VUser to inherited')
       await click(dialog()!, 'Apply to group')
       const patch = onUpdateGroup.mock.calls[0][1]
       expect(patch.iterations).toBeUndefined()
       expect('iterations' in patch).toBe(true)
       expect(patch.iterationPayloadSource).toBeUndefined()
       expect(patch.runtimeSettings.override_fields).toEqual(['http.request_timeout_ms'])
+    })
+
+    it('keeps a cleared Iterations override cleared when the row lists another run logic field', async () => {
+      mockApi({})
+      const onUpdateGroup = vi.fn()
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers', iterations: 4, iterationPayloadSource: 'runtime', runtimeSettings: { log_level: '', auto_transactions: '', run_logic: { iterations: 4, auto_transactions: 'per_action' }, override_fields: ['run_logic.iterations', 'run_logic.auto_transactions'] } })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={onUpdateGroup}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      await click(container, 'Runtime settings for Buyers')
+      await click(dialog()!, 'Reset Iterations per VUser to inherited')
+      await click(dialog()!, 'Apply to group')
+      const patch = onUpdateGroup.mock.calls[0][1]
+      expect(patch.runtimeSettings.override_fields).toEqual(['run_logic.auto_transactions'])
+      expect(patch.iterations).toBeUndefined()
+      expect(patch.iterationPayloadSource).toBeUndefined()
+    })
+
+    async function openPacingTab() {
+      await click(container, 'Runtime settings for Buyers')
+      const tab = runtimePanelButton(dialog()!, 'Iteration pacing')
+      await act(async () => tab.click())
+    }
+
+    it('hides the LLM quota override for a group whose script runs no LLM actions', async () => {
+      mockApi({}, { actions: [{ name: 'get', type: 'http' }] })
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers' })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={vi.fn()}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      await openPacingTab()
+      expect(dialog()!.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+    })
+
+    it('offers the LLM quota override for a group whose script runs LLM actions', async () => {
+      mockApi({}, { init: [{ name: 'chat', type: 'llm_request' }], actions: [] })
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers' })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={vi.fn()}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      await openPacingTab()
+      expect(dialog()!.querySelector('[data-testid="pacing-quota-editor"]')).not.toBeNull()
     })
   })
 })

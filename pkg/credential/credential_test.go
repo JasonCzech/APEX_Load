@@ -38,6 +38,13 @@ func TestSensitiveNamePreservesNormalizedVocabulary(t *testing.T) {
 		{":session_feature_flags", false},
 		{"token_type", false},
 		{"auth.mode", false},
+		// A unit after the property word still names the property: the
+		// Appium session_timeout_ms is a number of milliseconds.
+		{"session_timeout_ms", false},
+		{"sessionTimeoutMs", false},
+		{"token_ttl_seconds", false},
+		{"session_ms", true},
+		{"token_ms", true},
 		{"session_id", true},
 		{"user_session", true},
 		{"access_token_expires_in", true},
@@ -309,6 +316,24 @@ func TestNonCredentialNameExemptsOnlyTokenEndpointAndSASPolicyName(t *testing.T)
 		}
 		if NonCredentialName(name) {
 			t.Errorf("NonCredentialName(%q) = true", name)
+		}
+	}
+}
+
+// API-key header names qualified by the service that issues the key are
+// always sensitive, in any letter case; a bare *-key name is not.
+func TestAlwaysSensitiveHeaderQualifiedKeyNamesInAnyCase(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"Ocp-Apim-Subscription-Key", "x-functions-key", "X-Subscription-Key", "x-license-key", "x-rapidapi-key", "X-Rapidapi-Key", "X-RapidAPI-Key", "X-JWT-Assertion"} {
+		for _, spelling := range []string{name, strings.ToLower(name), strings.ToUpper(name)} {
+			if !AlwaysSensitiveHeader(spelling) {
+				t.Errorf("AlwaysSensitiveHeader(%q) = false, want true", spelling)
+			}
+		}
+	}
+	for _, name := range []string{"Idempotency-Key", "Sec-WebSocket-Key", "x-partition-key", "X-Request-Id", "X-Tenant"} {
+		if AlwaysSensitiveHeader(name) {
+			t.Errorf("AlwaysSensitiveHeader(%q) = true, want false", name)
 		}
 	}
 }

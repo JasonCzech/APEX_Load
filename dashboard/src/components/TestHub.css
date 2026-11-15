@@ -870,8 +870,9 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 .stepped-ramp-worksheet[data-settings-tab="phases"] > .stepped-ramp-section[data-tab="phases"],
 .stepped-ramp-worksheet[data-settings-tab="advanced"] > .stepped-ramp-section[data-tab="advanced"] { display: grid; }
 
-/* The per-group runtime editor has up to 8 tabs; wrap them in a flex row rather than
-   forcing the fixed 3-column grid the main run-settings tabs use. */
+/* The per-group runtime editor has up to 20 tabs (the shared sections plus one per
+   native protocol on a plan entry or a scope spanning every protocol); wrap them in a
+   flex row rather than forcing the fixed 3-column grid the main run-settings tabs use. */
 .runtime-override-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -2710,3 +2711,9 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 .scenario-release-add .settings-input { flex: 1; min-width: 0; }
 /* Scenario name and release share a row, stacking when the step is narrow (or when there is no release field). */
 .scenario-core-grid.scenario-name-release-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; align-items: start; }
+
+/* Protocol override tabs list their fields in the canonical groups the catalog
+   assigns them, each group holding its catalog subgroups. */
+.runtime-protocol-override-group + .runtime-protocol-override-group { margin-top: 12px; }
+.runtime-protocol-override-group > h5 { margin: 0 0 6px; }
+.runtime-protocol-override-group h6 { margin: 8px 0 4px; font-size: 0.85rem; font-weight: 600; }

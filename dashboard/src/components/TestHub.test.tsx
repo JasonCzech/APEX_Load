@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { type LoadModelTemplate, type StoredScript, type StoredScenario } from '../types'
 import TestHub from './TestHub'
+import { runtimePanelButton, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { withScenarioAuthoring } from '../test/scenarioAuthoringFixtures'
 import { ApiError } from '../hooks/apiClient'
 import { duplicateScenarioGroupNameIndexes, scenarioGroupNameAfterScriptSelection } from './scenarioGroupUtils'
@@ -19,7 +20,7 @@ import {
   runtimeSettingsFromForm,
   scenarioFormStateFromStoredScenario,
 } from './scenarioFormModel'
-import { applyEffectiveRuntimeSettingsToGroups, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
+import { applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
 import { scenarioAuthoringDraftFromScripts } from './scenarioAuthoringDraft'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 
@@ -189,8 +190,10 @@ describe('TestHub', () => {
     })
   }
 
+  // A run settings tab, or inside the runtime editor the canonical group that shows a panel.
   const clickRunSettingsTab = async (text: string) => {
     const button = Array.from(container.querySelectorAll('.scenario-run-settings-tab')).find(item => item.textContent?.includes(text))
+      ?? (container.querySelector('[data-testid="runtime-settings-canonical-groups"]') ? runtimePanelButton(container, text) : undefined)
     expect(button).toBeTruthy()
     if (!button) return
     await act(async () => {
@@ -611,7 +614,8 @@ describe('TestHub', () => {
     const browser = copyRuntimeSettingsForProtocol(source, 'browser')
     expect(browser.browser).toEqual({ headless: true })
     expect(browser.browser_config).toEqual({ engine: 'chromium' })
-    expect(browser.http).toEqual({ request_timeout_ms: 1500 })
+    // A browser group reads only HTTP errors as warnings from the HTTP section.
+    expect(browser.http).toBeUndefined()
     expect(browser.web_runtime).toEqual({ additional_attributes: { runner: 'ApexLoad' } })
     browser.env!.REGION = 'changed'
     expect(source.env.REGION).toBe('east')
@@ -693,7 +697,7 @@ describe('TestHub', () => {
       },
     ]
 
-    const result = applyEffectiveRuntimeSettingsToGroups(
+    const result = applyEffectiveRuntimeSettingsToGroupsWithReport(
       groups,
       scripts,
       {
@@ -715,7 +719,7 @@ describe('TestHub', () => {
       },
       0,
       [1],
-    )
+    ).groups
 
     expect(result[0].runtimeSettings).toBeUndefined()
     expect(result[1].runtimeSettings).toMatchObject({
@@ -729,16 +733,17 @@ describe('TestHub', () => {
         additional_attributes: { scenario: 'yes' },
         network_simulation: { jitter_ms: 2 },
       },
-      base_url: 'https://source.test',
       env: { API_SECRET: 'target-secret' },
       redaction_rules: [{ name: 'target-token', pattern: 'target-secret', replacement: '***' }],
     })
     expect(result[1].runtimeSettings?.http?.request_timeout_ms).not.toBe(9999)
     expect(result[1].runtimeSettings?.pacing?.delay_ms).not.toBe(999)
     expect(result[1].runtimeSettings?.env).not.toHaveProperty('SOURCE_SECRET')
+    // The base URL names the source script's host: the target keeps its own script's.
+    expect(result[1].runtimeSettings?.base_url).toBeUndefined()
     expect(result[1].iterations).toBeUndefined()
 
-    const emptyProtected = applyEffectiveRuntimeSettingsToGroups(
+    const emptyProtected = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [groups[0], {
         ...groups[1],
         runtimeSettings: { http: { request_timeout_ms: 777 }, log_level: '', auto_transactions: '', env: {}, redaction_rules: [] },
@@ -748,11 +753,11 @@ describe('TestHub', () => {
       undefined,
       0,
       [1],
-    )
+    ).groups
     expect(emptyProtected[1].runtimeSettings?.env).toEqual({})
     expect(emptyProtected[1].runtimeSettings?.redaction_rules).toEqual([])
 
-    const absentProtected = applyEffectiveRuntimeSettingsToGroups(
+    const absentProtected = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [groups[0], {
         ...groups[1],
         runtimeSettings: { http: { request_timeout_ms: 777 }, log_level: '', auto_transactions: '' },
@@ -762,7 +767,7 @@ describe('TestHub', () => {
       undefined,
       0,
       [1],
-    )
+    ).groups
     expect(absentProtected[1].runtimeSettings?.env).toBeUndefined()
     expect(absentProtected[1].runtimeSettings?.redaction_rules).toBeUndefined()
   })
@@ -842,6 +847,7 @@ describe('TestHub', () => {
               continue_on_error: true,
               snapshot_on_error: true,
             },
+            override_fields: ['error_handling.continue_on_error', 'error_handling.snapshot_on_error'],
           },
           groups: [{
             name: 'chaos-steady-state',
@@ -1017,6 +1023,31 @@ describe('TestHub', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('says when builder progress could not be autosaved instead of skipping it silently', async () => {
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+    await flushPromises()
+    await chooseLibraryScriptForGroup()
+    const setItem = Storage.prototype.setItem
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name: string, value: string) {
+      if (name.startsWith('apexload.scenario.authoring.')) throw new Error('Drafts can\'t keep typed credentials: kafka.sasl_password (group 1).')
+      setItem.call(this, name, value)
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Not autosaved'))
+      await act(async () => { vi.advanceTimersByTime(2000) })
+      expect(container.querySelector('[data-testid="scenario-autosave-skipped"]')?.textContent).toBe('Not autosaved in this browser: Drafts can\'t keep typed credentials: kafka.sasl_password (group 1).')
+      blocked.mockRestore()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Autosaved again'))
+      await act(async () => { vi.advanceTimersByTime(2000) })
+    } finally {
+      vi.useRealTimers()
+      blocked.mockRestore()
+    }
+    expect(container.querySelector('[data-testid="scenario-autosave-skipped"]')).toBeNull()
+    expect(window.localStorage.getItem('apexload.scenario.authoring.v1.project-1')).toContain('Autosaved again')
   })
 
   it('resumes unsaved work on a project draft as that draft, so its Save updates it', async () => {
@@ -1277,15 +1308,17 @@ describe('TestHub', () => {
     await clickScenarioSettingsSection('Advanced settings')
     const assurance = () => container.querySelector('[data-testid="pre-run-assurance"]')!
     const flagSelect = (label: string) => assurance().querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
-    expect(flagSelect('Continue on action errors').value).toBe('')
-    expect(flagSelect('Continue on action errors').options[0].textContent).toBe('Inherit (on unless a script disables it)')
-    expect(flagSelect('Snapshot on error').value).toBe('')
-    await act(async () => setSelectValue(flagSelect('Continue on action errors'), 'false'))
-    await act(async () => setSelectValue(flagSelect('Snapshot on error'), 'true'))
-    expect(flagSelect('Snapshot on error').closest('.scenario-option-card')?.classList.contains('selected')).toBe(true)
+    expect(flagSelect('Continue iteration on action error').value).toBe('')
+    expect(flagSelect('Continue iteration on action error').options[0].textContent).toBe('Inherit (on unless a script disables it)')
+    expect(flagSelect('Capture exchange snapshot on error').value).toBe('')
+    // The same name the runtime-defaults editor gives the script's own value.
+    expect(flagSelect('Capture exchange snapshot on error').options[0].textContent).toBe('Inherit (script value)')
+    await act(async () => setSelectValue(flagSelect('Continue iteration on action error'), 'false'))
+    await act(async () => setSelectValue(flagSelect('Capture exchange snapshot on error'), 'true'))
+    expect(flagSelect('Capture exchange snapshot on error').closest('.scenario-option-card')?.classList.contains('selected')).toBe(true)
     // Back to inherit: the flag leaves the row instead of being pinned false.
-    await act(async () => setSelectValue(flagSelect('Snapshot on error'), ''))
-    expect(flagSelect('Snapshot on error').value).toBe('')
+    await act(async () => setSelectValue(flagSelect('Capture exchange snapshot on error'), ''))
+    expect(flagSelect('Capture exchange snapshot on error').value).toBe('')
     await clickButton('Save scenario')
     await flushPromises()
     const payload = apiMock.createScenario.mock.calls[0][0] as { runtime_settings?: { error_handling?: Record<string, unknown>; override_fields?: string[] } }
@@ -1961,7 +1994,7 @@ describe('TestHub', () => {
 
     expect(apiMock.getScript).toHaveBeenCalledWith('script-1')
     expect(container.textContent).toContain("Checkout Flow captures no page timings or Web Vitals")
-    expect(container.textContent).toContain("Turn them on in the script's Runtime Settings › Browser.")
+    expect(container.textContent).toContain("Turn them on in the script's Runtime settings › Errors, logging & diagnostics.")
   })
 
   it('shows the configured duration and script-group values on review', async () => {
@@ -2170,7 +2203,7 @@ describe('TestHub', () => {
     expect(container.querySelectorAll('.closed-vuser-phase-preview tbody tr')).toHaveLength(2)
     expect(findControlByLabel<HTMLSelectElement>(container, 'Scenario Mode', 'select')).toBeUndefined()
     await clickScenarioSettingsSection('Advanced settings')
-    for (const assurance of ['Script shakeout gate', 'Resource baseline windows', 'Continue on action errors', 'Snapshot on error']) {
+    for (const assurance of ['Script shakeout gate', 'Resource baseline windows', 'Continue iteration on action error', 'Capture exchange snapshot on error']) {
       expect(container.textContent).toContain(assurance)
     }
     await clickScenarioSettingsSection('Run phases')
@@ -2340,7 +2373,7 @@ describe('TestHub', () => {
     const tabs = Array.from(container.querySelectorAll('.scenario-run-settings-tab'))
     expect(tabs.map(tab => tab.textContent)).toEqual([
       'Target load', 'Ramp pattern', 'Run phases', 'Advanced settings',
-      'Browser/script runtime',
+      'Runtime settings',
       'Controller/generator',
     ])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
@@ -2387,13 +2420,13 @@ describe('TestHub', () => {
     expect(container.textContent).toContain('Automatic placement')
     expect(container.textContent).not.toContain('Load per group')
 
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
 
     expect(container.textContent).toContain('Scenario runtime defaults')
-    expect(container.textContent).toContain('Iterations')
+    expect(container.textContent).toContain('Iterations per VUser')
     expect(container.textContent).toContain('Pacing')
-    expect(container.textContent).toContain('Auto-transactions')
-    expect(container.textContent).toContain('Think Time')
+    expect(container.textContent).toContain('Automatic transaction wrapping')
+    expect(container.textContent).toContain('Think time')
     expect(container.textContent).not.toContain('Automatic placement')
   })
 
@@ -2433,7 +2466,7 @@ describe('TestHub', () => {
     if (!threshold) return
     await act(async () => setInputValue(threshold, '7.5'))
 
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     expect(container.querySelectorAll('[data-testid="protect-the-run"]')).toHaveLength(0)
     expect(container.querySelectorAll('[data-testid="pre-run-assurance"]')).toHaveLength(0)
     await clickRunSettingsTab('Advanced settings')
@@ -2548,7 +2581,42 @@ describe('TestHub', () => {
     expect(container.querySelector('.scenario-script-group-card strong')?.textContent).toBe('Checkout Flow')
   })
 
-  it('persists script runtime settings from the Browser/script runtime tab', async () => {
+  it('keeps the group and scenario-defaults runtime editors apart across a scope round trip', async () => {
+    await act(async () => {
+      root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />)
+    })
+    await flushPromises()
+    await clickWizardStep('Start')
+    const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'Scenario name')!
+    await act(async () => { setInputValue(nameInput, 'Scope Round Trip') })
+    await chooseLibraryScriptForGroup()
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Runtime settings')
+    const scope = () => findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
+    const activeEditorTab = () => shownRuntimeView(container)
+    const meanDelay = () => findControlByLabel<HTMLInputElement>(container, 'Mean delay (ms)', 'input')!
+
+    // A group override, edited in the group editor's Think time group.
+    await act(async () => setSelectValue(scope(), '0'))
+    const groupStartTab = activeEditorTab()
+    await clickRunSettingsTab('Think time')
+    await act(async () => setInputValue(meanDelay(), '250'))
+    expect(activeEditorTab()).toBe('think_time')
+
+    // The defaults editor is its own mount: it opens on its own first view and holds no group value.
+    await act(async () => setSelectValue(scope(), 'defaults'))
+    expect(activeEditorTab()).not.toBe('think_time')
+    await clickRunSettingsTab('Think time')
+    expect(meanDelay().value).toBe('')
+
+    // Back on the group, the editor is mounted fresh and the group's value is still there.
+    await act(async () => setSelectValue(scope(), '0'))
+    expect(activeEditorTab()).toBe(groupStartTab)
+    await clickRunSettingsTab('Think time')
+    expect(meanDelay().value).toBe('250')
+  })
+
+  it('persists script runtime settings from the Runtime settings tab', async () => {
     const onSelectTest = vi.fn()
 
     await act(async () => {
@@ -2568,14 +2636,16 @@ describe('TestHub', () => {
 
     await chooseLibraryScriptForGroup()
     await clickWizardStep('Run settings')
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
+    // A group without its own row reads as inheriting everything.
+    expect(scope.options[1]?.textContent).toMatch(/ — inherits all$/)
 
     // The runtime editor groups overrides into sub-tabs; drive each one.
-    await clickRunSettingsTab('Run Logic')
-    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations', 'input')
-    const autoTransactionsSelect = findControlByLabel<HTMLSelectElement>(container, 'Auto-transactions', 'select')
+    await clickRunSettingsTab('Run logic')
+    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations per VUser', 'input')
+    const autoTransactionsSelect = findControlByLabel<HTMLSelectElement>(container, 'Automatic transaction wrapping', 'select')
     expect(iterationsInput).toBeTruthy()
     expect(autoTransactionsSelect).toBeTruthy()
     if (!iterationsInput || !autoTransactionsSelect) return
@@ -2583,20 +2653,21 @@ describe('TestHub', () => {
       setInputValue(iterationsInput, '3')
       setSelectValue(autoTransactionsSelect, 'per_iteration')
     })
+    expect(findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')?.options[1]?.textContent).toMatch(/ — 2 overrides$/)
 
-    await clickRunSettingsTab('Iteration Pacing')
-    const pacingSelect = findControlByLabel<HTMLSelectElement>(container, 'Pacing', 'select')
+    await clickRunSettingsTab('Iteration pacing')
+    const pacingSelect = findControlByLabel<HTMLSelectElement>(container, 'Pacing mode', 'select')
     expect(pacingSelect).toBeTruthy()
     if (!pacingSelect) return
     await act(async () => { setSelectValue(pacingSelect, 'fixed_delay') })
-    const pacingDelayInput = findControlByLabel<HTMLInputElement>(container, 'Pacing delay (seconds)', 'input')
+    const pacingDelayInput = findControlByLabel<HTMLInputElement>(container, 'Post-iteration delay (ms)', 'input')
     expect(pacingDelayInput).toBeTruthy()
     if (!pacingDelayInput) return
-    await act(async () => { setInputValue(pacingDelayInput, '0.75') })
+    await act(async () => { setInputValue(pacingDelayInput, '750') })
 
-    await clickRunSettingsTab('Think Time')
-    const distributionSelect = findControlByLabel<HTMLSelectElement>(container, 'Distribution', 'select')
-    const meanInput = findControlByLabel<HTMLInputElement>(container, 'Mean (ms)', 'input')
+    await clickRunSettingsTab('Think time')
+    const distributionSelect = findControlByLabel<HTMLSelectElement>(container, 'Think time mode', 'select')
+    const meanInput = findControlByLabel<HTMLInputElement>(container, 'Mean delay (ms)', 'input')
     expect(distributionSelect).toBeTruthy()
     expect(meanInput).toBeTruthy()
     if (!distributionSelect || !meanInput) return
@@ -2605,8 +2676,8 @@ describe('TestHub', () => {
       setInputValue(meanInput, '250')
     })
 
-    await clickRunSettingsTab('Error Handling')
-    const logLevelSelect = findControlByLabel<HTMLSelectElement>(container, 'Log level', 'select')
+    await clickRunSettingsTab('Error handling')
+    const logLevelSelect = findControlByLabel<HTMLSelectElement>(container, 'VUser log level', 'select')
     expect(logLevelSelect).toBeTruthy()
     if (!logLevelSelect) return
     await act(async () => { setSelectValue(logLevelSelect, 'extended') })
@@ -2767,6 +2838,66 @@ describe('TestHub', () => {
     expect(stored).toEqual(original)
     payload.goal_config.transaction_rules[0].threshold = 999
     expect(stored).toEqual(original)
+  })
+
+  it('does not serialize constituent script bodies again when an unrelated builder field changes', async () => {
+    const marker = 'constituent-body-marker'
+    const groups = Array.from({ length: 10 }, (_, index) => ({ order: index, script_id: 'script-1', vusers: 2, name: `Group ${index + 1}` }))
+    const stored: StoredScenario = { id: 'render-cost', name: 'Render cost', duration: '5m', workload_shape_id: 'closed-vuser', scenario_mode: 'vuser_driven', scripts: groups, created_at: '', updated_at: '', script_count: 10 }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [{ id: 'script-1', name: 'Checkout Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z', script: { name: marker, actions: [] } }],
+      count: 1,
+    })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await clickWizardStep('Start')
+    const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'Scenario name')
+    expect(nameInput).toBeTruthy()
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      await act(async () => setInputValue(nameInput!, 'Render cost 2'))
+      expect(stringify).toHaveBeenCalled()
+      const serializedBodies = stringify.mock.results.filter(result => typeof result.value === 'string' && result.value.includes(marker))
+      expect(serializedBodies).toHaveLength(0)
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
+  it('asks before a template with runtime settings replaces authored scenario defaults', async () => {
+    const stored: StoredScenario = { id: 'template-runtime-source', name: 'Template runtime source', duration: '5m', workload_shape_id: 'closed-vuser', scenario_mode: 'vuser_driven', scripts: [{ order: 0, script_id: 'script-1', vusers: 12 }], runtime_settings: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 45000 } }, created_at: '', updated_at: '', script_count: 1 }
+    const template: LoadModelTemplate = { id: 'runtime-template', name: 'Runtime profile template', description: 'Brings its own runtime settings', shape_id: 'open-arrival-rate', scenario: { duration: '5m', scenario_mode: 'goal_oriented', groups: [{ name: 'Templated', vusers: 5 }], goal_config: { target_average_tps: 25, min_vusers: 1, max_vusers: 20, transaction_response_time_sla_ms: 500, transaction_rules: [] }, runtime_settings: { pacing: { type: 'none' } } } }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    apiMock.listLoadModelTemplates.mockResolvedValue({ templates: [template], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await clickWizardStep('Model & shape')
+    await clickModelFamily('Goal-Driven')
+    await clickButton('Runtime profile template')
+    const confirm = () => container.querySelector('[data-testid="scenario-template-replace-confirm"]')
+    expect(confirm()?.textContent).toContain('replaces these scenario defaults: Base URL, HTTP.')
+    const templateButton = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Runtime profile template')
+    // Declining leaves the form and the template selection as they were.
+    await clickButton('Keep current defaults')
+    expect(confirm()).toBeNull()
+    expect(templateButton()?.className).not.toContain('btn-primary')
+    await clickButton('Runtime profile template')
+    await clickButton('Apply template')
+    expect(confirm()).toBeNull()
+    expect(templateButton()?.className).toContain('btn-primary')
+    await clickWizardStep('Run settings')
+    const art = container.querySelector<HTMLInputElement>('input[aria-label^="Average response time for "]')
+    expect(art).not.toBeNull()
+    await act(async () => setInputValue(art!, '400'))
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).toHaveBeenCalledOnce()
+    const payload = apiMock.updateScenario.mock.calls[0][1]
+    expect(payload.runtime_settings).not.toHaveProperty('base_url')
+    expect(payload.runtime_settings).not.toHaveProperty('http')
   })
 
   it('keeps omitted guardrails and applies explicit replacements from an actual workload template', async () => {
@@ -2944,7 +3075,7 @@ describe('TestHub', () => {
     await addGroupWithScript()
     await addGroupWithScript()
     await clickWizardStep('Run settings')
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     await act(async () => setSelectValue(container.querySelector<HTMLSelectElement>('[aria-label="Runtime scope"]')!, '1'))
     await clickWizardStep('Start')
     await act(async () => container.querySelector<HTMLButtonElement>('.scenario-script-group-card .scenario-group-remove')!.click())
@@ -2988,12 +3119,12 @@ describe('TestHub', () => {
     })
     await flushPromises()
     await clickWizardStep('Run settings')
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
-    await clickRunSettingsTab('Run Logic')
+    await clickRunSettingsTab('Run logic')
 
-    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations', 'input')
+    const iterationsInput = findControlByLabel<HTMLInputElement>(container, 'Iterations per VUser', 'input')
     expect(iterationsInput?.value).toBe('7')
     expect(iterationsInput).toBeTruthy()
     if (!iterationsInput) return
@@ -4172,37 +4303,41 @@ describe('TestHub', () => {
     await chooseLibraryScriptForGroup('Mobile Checkout')
     await clickWizardStep('Run settings')
 
-    expect(container.textContent).toContain('Browser/script runtime')
-    expect(container.textContent).not.toContain('Device profile')
+    expect(container.textContent).toContain('Runtime settings')
+    expect(container.textContent).not.toContain('Emulated device profile')
 
-    await clickRunSettingsTab('Browser/script runtime')
+    await clickRunSettingsTab('Runtime settings')
     const scope = findControlByLabel<HTMLSelectElement>(container, 'Runtime scope', 'select')!
     await act(async () => setSelectValue(scope, '0'))
 
     expect(container.textContent).toContain('Runtime overrides')
 
-    // Browser device settings fold into the HTTP Transport tab's "Browser emulation" sub-tab.
-    await clickRunSettingsTab('HTTP Transport')
-    await act(async () => {
-      const browserEmulationTab = Array.from(container.querySelectorAll('.http-transport-tab')).find(tab => tab.textContent?.includes('Browser (Playwright)'))
-      browserEmulationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    // The Playwright browser's device settings sit under Target & identity
+    // (their catalog group), its headless switch under Protocol behavior & session.
+    await clickRunSettingsTab('Target & identity')
+    expect(container.querySelector('[data-http-subtab-panel="browser_emulation"]')).toBeTruthy()
+    const selectNamed = (text: string) => Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes(text)) as HTMLSelectElement | undefined
 
-    const profileSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Device profile')) as HTMLSelectElement | undefined
-    const orientationSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Orientation')) as HTMLSelectElement | undefined
-    const touchSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Touch mode')) as HTMLSelectElement | undefined
-    const headlessSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Headless')) as HTMLSelectElement | undefined
+    const profileSelect = selectNamed('Emulated device profile')
+    const orientationSelect = selectNamed('Screen orientation')
+    const touchSelect = selectNamed('Enable touch input emulation')
 
     expect(profileSelect).toBeTruthy()
     expect(orientationSelect).toBeTruthy()
     expect(touchSelect).toBeTruthy()
-    expect(headlessSelect).toBeTruthy()
-    if (!profileSelect || !orientationSelect || !touchSelect || !headlessSelect) return
+    if (!profileSelect || !orientationSelect || !touchSelect) return
 
     await act(async () => {
       setSelectValue(profileSelect, 'iphone_se')
       setSelectValue(orientationSelect, 'portrait')
       setSelectValue(touchSelect, 'true')
+    })
+
+    await clickRunSettingsTab('Session & cache')
+    const headlessSelect = selectNamed('Run browser headless')
+    expect(headlessSelect).toBeTruthy()
+    if (!headlessSelect) return
+    await act(async () => {
       setSelectValue(headlessSelect, 'false')
     })
 
@@ -4375,7 +4510,7 @@ describe('TestHub', () => {
     await clickScenarioSettingsSection('Advanced settings')
     expect(container.textContent).toContain('Pre-run assurance')
     expect(container.textContent).toContain('Script shakeout gate')
-    expect(container.textContent).toContain('Snapshot on error')
+    expect(container.textContent).toContain('Capture exchange snapshot on error')
 
     await clickButton('Save scenario')
     await flushPromises()
@@ -4390,11 +4525,13 @@ describe('TestHub', () => {
         target_average_tps: 15,
         max_error_pct: 5,
       }),
+      // Only the two flags are overridden, so each script keeps its own retry policy.
       runtime_settings: {
         error_handling: {
           continue_on_error: true,
           snapshot_on_error: true,
         },
+        override_fields: ['error_handling.continue_on_error', 'error_handling.snapshot_on_error'],
       },
       groups: [expect.objectContaining({
         name: 'chaos-steady-state',
@@ -5692,6 +5829,19 @@ describe('TestHub', () => {
     await flushPromises()
     expect(apiMock.updateScenarioDraft).not.toHaveBeenCalled()
     expect(apiMock.createScenarioDraft).toHaveBeenCalledWith('project-1', expect.objectContaining({ name: 'Checkout changes' }))
+  })
+
+  it('opens a project draft whose typed credentials were withheld and says what to re-enter', async () => {
+    const summary = { id: 'scenario-draft-9', project_id: 'project-1', name: 'Old draft', revision: 1, created_at: '', updated_at: '' }
+    apiMock.listScenarioDrafts.mockResolvedValue({ drafts: [summary], count: 1 })
+    const form = { ...emptyFormForDraft('Old draft'), runtime_settings: { kafka: { sasl_password: '' } } }
+    apiMock.getScenarioDraft.mockResolvedValueOnce({ ...summary, document: { version: 3, projectId: 'project-1', savedAt: '2026-10-13T10:00:00Z', editingId: null, editingUpdatedAt: '', form, source: 'shape', startChoice: '', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0, withheldCredentials: ['form.runtime_settings.kafka.sasl_password'] } })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Continue the draft Old draft"]')!.click())
+    await flushPromises()
+    expect(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')?.value).toBe('Old draft')
+    expect(container.querySelector('.scenario-save-notice')?.textContent).toContain('Typed credentials this draft held were removed: form.runtime_settings.kafka.sasl_password. Re-enter them as {{secret.NAME}} references')
   })
 
   it('refuses a draft this builder cannot read, and shows a viewer the drafts with nothing to change', async () => {

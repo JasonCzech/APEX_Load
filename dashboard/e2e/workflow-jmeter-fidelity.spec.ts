@@ -41,10 +41,11 @@ test('JMeter fidelity review retains blockers and regenerates explicit timestamp
   await controls.getByRole('button', { name: 'Inspect & review', exact: true }).click()
   const after = await json(await repaired)
   expect(JSON.stringify(after)).not.toContain('jmeter_timestamp_timezone_required')
-  expect(after.review_summary).toMatchObject({ blocking_behaviors: 2, unsupported_behaviors: 0 })
+  expect(JSON.stringify(after)).not.toContain('jmeter_masked_source_value')
+  expect(after.review_summary).toMatchObject({ blocking_behaviors: 0, unsupported_behaviors: 0 })
   expect(after.unsupported_elements).toEqual([])
-  expect(JSON.stringify(after)).toContain('execution_blocker')
-  expect(after).toMatchObject({ scripts: [expect.objectContaining({ config: expect.objectContaining({ results: { csv_exports: [expect.objectContaining({ file_name: 'traceId-results.csv' })] } }) })] })
+  expect(JSON.stringify(after)).not.toContain('execution_blocker')
+  expect(after).toMatchObject({ scripts: [expect.objectContaining({ config: expect.objectContaining({ http: expect.objectContaining({ default_headers: expect.objectContaining({ client_id: '****' }) }), results: { csv_exports: [expect.objectContaining({ file_name: 'traceId-results.csv' })] } }) })] })
 })
 
 test('JMeter repaired import saves finite workload and downloads native per-run CSV', async ({ page }) => {

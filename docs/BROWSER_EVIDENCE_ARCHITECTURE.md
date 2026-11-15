@@ -91,7 +91,7 @@ Native HAR ownership on Windows (`pkg/internal/winfs`) enforces equivalent isola
 For browser contexts without a native HAR (or runs on older/unqualified platforms), `pkg/harsynth` (`apexload.synthetic_har` v1) derives a deterministic HAR 1.2 stream on demand from retained archive transaction network entries without storing duplicate artifacts:
 
 - Excludes entries matching any native HAR's `evidence_generation` (counted as `native_har`; legacy native HARs without `evidence_generation` increment `_apexload.native_har_coverage_unknown`).
-- Applies safe-transaction sanitization followed by the native HAR credential/PII scrubber, always omitting bodies (`body_policy: "omitted"`).
+- Applies safe-transaction sanitization followed by the native HAR credential/PII scrubber, always omitting bodies (`body_policy: "omitted"`). Entries from a script that leaves `config.log.redact_run_evidence` off keep their script-authored request side (secret-store values are still withheld); `_apexload.authored_request_retained_entries` counts them, and the file stays labelled `scrubbed`.
 - Never fabricates timings or byte counts: unmeasured optional phases (`blocked`, `dns`, `connect`, `ssl`) and unknown header/body sizes emit `-1`, while required non-negative HAR 1.2 fields (`send`, `wait`, `receive`, `content.size`) emit `0` and list their names in `_apexload.unavailable_fields`. Caps output at `100,000` entries and `100 MiB` (`completeness: "partial"` or `"truncated"`).
 
 ---

@@ -1,11 +1,29 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScriptConfig } from '../types/scripts'
-import { canonicalWorkloadModel, runtimeTimingIssues } from './runtimeWorkspaceModel'
+import { canonicalWorkloadModel, effectiveThinkTimeLabel, runtimeTimingIssues } from './runtimeWorkspaceModel'
 
 const config = (extra: Partial<ScriptConfig>): ScriptConfig => ({ base_url: '', ...extra }) as ScriptConfig
 
 describe('runtimeTimingIssues runtime semantics', () => {
+  it('reads the think-time type as the engine does: any case, any type with a maximum', () => {
+    expect(runtimeTimingIssues(config({ think_time: { type: 'Uniform', min_ms: 6000, max_ms: 2000 } })))
+      .toEqual(['Maximum think time must be at least the minimum think time.'])
+    expect(runtimeTimingIssues(config({ think_time: { type: ' NORMAL ', mean_ms: 3000, min_ms: 6000, max_ms: 2000 } })))
+      .toEqual(['Maximum think time must be at least the minimum think time.'])
+    // DSL validation rejects min_ms > max_ms > 0 for every type.
+    expect(runtimeTimingIssues(config({ think_time: { type: 'fixed', mean_ms: 3000, min_ms: 6000, max_ms: 2000 } })))
+      .toEqual(['Maximum think time must be at least the minimum think time.'])
+    expect(runtimeTimingIssues(config({ think_time: { type: 'Exponential', mean_ms: 3000, min_ms: 6000, max_ms: 2000 } })))
+      .toEqual(['Cap base must be at least the minimum think time.'])
+  })
+
+  it('labels an empty think-time type as no delay, since the engine samples nothing for it', () => {
+    expect(effectiveThinkTimeLabel(config({ think_time: { type: '', mean_ms: 3000 } }))).toBe('No think-time delay')
+    expect(effectiveThinkTimeLabel(config({ think_time: { type: 'Uniform', min_ms: 1000, max_ms: 2000 } }))).toBe('Uniform · 1000–2000 ms (1–2 s) × 1')
+    expect(effectiveThinkTimeLabel(config({ think_time: { type: '', distribution: 'exponential', mean_ms: 3000 } }))).toBe('Exponential · 3000 ms (3 s) × 1')
+  })
+
   it('rejects an exponential minimum above max_ms, matching DSL validation (not the 4x engine cap)', () => {
     // validate.go rejects min_ms > max_ms for any type when max_ms > 0.
     expect(runtimeTimingIssues(config({ think_time: { type: 'exponential', mean_ms: 3000, min_ms: 6000, max_ms: 2000 } })))
@@ -19,13 +37,13 @@ describe('runtimeTimingIssues runtime semantics', () => {
   })
 
   it('flags gamma arrivals without a burstiness in (0, 1000], matching DSL validation', () => {
-    const gamma = (burstiness?: number) => config({ pacing: { type: 'tps', tps: 5, arrival_process: 'gamma', burstiness } as ScriptConfig['pacing'] })
+    const gamma = (burstiness?: number) => config({ pacing: { type: 'tps', tps: 5, arrival_process: 'gamma', burstiness } })
     const issue = 'Gamma arrivals need a burstiness above 0 and at most 1000.'
     expect(runtimeTimingIssues(gamma(undefined))).toContain(issue)
     expect(runtimeTimingIssues(gamma(0))).toContain(issue)
     expect(runtimeTimingIssues(gamma(1001))).toContain(issue)
     expect(runtimeTimingIssues(gamma(1))).not.toContain(issue)
-    expect(runtimeTimingIssues(config({ pacing: { type: 'tps', tps: 5, arrival_process: 'poisson' } as ScriptConfig['pacing'] }))).not.toContain(issue)
+    expect(runtimeTimingIssues(config({ pacing: { type: 'tps', tps: 5, arrival_process: 'poisson' } }))).not.toContain(issue)
   })
 
   it('canonicalizes workload_model like dsl.CanonicalWorkloadModel', () => {

@@ -125,7 +125,7 @@ func enabledSortedEntries(entries []storage.ExecutionPlanEntry) []storage.Execut
 }
 
 // buildPlanEntryCreateRequest maps a plan entry to a test-create request, applying
-// per-entry runtime overrides, data-pool overrides (each replacing the scenario's
+// per-entry runtime overrides (layered over the scenario's root runtime row), data-pool overrides (each replacing the scenario's
 // binding for the same alias; the scenario's other bindings stay), and an
 // optional timeslot (entry-level, else the plan-level fallback). Shared by both the
 // sequential orchestrator and the parallel materialize path.
@@ -140,11 +140,26 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		if err := json.Unmarshal(entry.RuntimeOverrides, &parsed); err != nil {
 			return CreateTestRequest{}, fmt.Errorf("decode runtime overrides for scenario %s: %w", entry.ScenarioID, err)
 		}
-		if err := prepareExecutionPlanEntryRuntimeOverrides(parsed, entry.RuntimeOverridesSchema); err != nil {
+		dropped, err := prepareExecutionPlanEntryRuntimeOverrides(parsed, entry.RuntimeOverridesSchema)
+		if err != nil {
 			return CreateTestRequest{}, fmt.Errorf("runtime overrides for scenario %s: %w", entry.ScenarioID, err)
 		}
-		req.RuntimeSettings = parsed
+		if len(dropped) > 0 {
+			slog.Warn("execution plan entry runtime overrides were saved without the schema marker; settings that marker introduced are not applied (save the plan again to apply them)",
+				"plan", planName, "scenario", entry.ScenarioID, "entry_order", entry.Order, "dropped", strings.Join(dropped, ", "))
+		}
+		// An entry row layers over the scenario's runtime defaults (a partial row
+		// per listed path, a v1 row per whole section); a row that sets nothing
+		// ({} or null) is no override at all.
+		if !runtimeSettingsOverrideEmpty(parsed) {
+			req.RuntimeSettings = parsed
+			req.runtimeLayersOverScenario = true
+		}
 	}
+	// Whether the row or the scenario supplies the run's root settings, a
+	// plan run keeps plain usernames literal; its restore (linked to the
+	// plan) reads them the same way.
+	req.planEntryRuntimeSettings = true
 	if len(entry.DataPools) > 0 {
 		req.DataPools = append([]storage.ScenarioDataPoolBinding(nil), entry.DataPools...)
 		// Plan entries are durable snapshots. Older rows may carry access-mode
@@ -266,7 +281,7 @@ func (tr *TestRunner) preflightExecutionPlanRuntimeSecretAuthority(plan *storage
 		}
 		for _, group := range preview.Groups {
 			if len(group.runtimeSecretValues) > 0 {
-				return actorErr
+				return fmt.Errorf("execution plan entry %d (%s) carries typed runtime credentials the run must store as project secrets: %w", index+1, executionEntryLabel(entry), actorErr)
 			}
 		}
 	}

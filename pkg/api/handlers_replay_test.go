@@ -1824,10 +1824,12 @@ func TestClassicReplayHonorsIterationsOverride(t *testing.T) {
 	}
 }
 
-// Classic replay and debug sessions default to info logging. The script's
-// own config.log.level replaces that default only when a runtime override
-// names the log level.
-func TestReplayAndDebugLogLevelDefaultUnlessOverridden(t *testing.T) {
+// The debugger log level (error..trace) and the script's VUser log level
+// (config.log.level: disabled/standard/extended) are separate settings.
+// Classic replay and debug sessions default the debugger level to info; a
+// log.level runtime override sets the VUser level only, and an explicit
+// log_level sets the debugger level only.
+func TestReplayAndDebugLogLevelIsSeparateFromScriptLogLevel(t *testing.T) {
 	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
 		return &protocol.Result{StatusCode: 200, Success: true}, nil
 	})
@@ -1838,7 +1840,7 @@ func TestReplayAndDebugLogLevelDefaultUnlessOverridden(t *testing.T) {
 		Protocol: protocolName,
 		Config: dsl.ScriptConfig{
 			BaseURL: "https://stored-log.example.test",
-			Log:     dsl.LogConfig{Level: "error"},
+			Log:     dsl.LogConfig{Level: "extended"},
 		},
 		Actions: []dsl.Action{{Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/items"}},
 	})
@@ -1851,6 +1853,7 @@ func TestReplayAndDebugLogLevelDefaultUnlessOverridden(t *testing.T) {
 	cases := []struct {
 		name      string
 		overrides *RuntimeSettingsOverride
+		logLevel  string
 		sessionID string
 		want      string
 	}{
@@ -1863,15 +1866,22 @@ func TestReplayAndDebugLogLevelDefaultUnlessOverridden(t *testing.T) {
 		},
 		{
 			name:      "partial log.level override",
-			overrides: &RuntimeSettingsOverride{Log: &dsl.LogConfig{Level: "warn"}, OverrideFields: []string{"log.level"}},
+			overrides: &RuntimeSettingsOverride{Log: &dsl.LogConfig{Level: "disabled"}, OverrideFields: []string{"log.level"}},
 			sessionID: "a1100000-0000-4000-8000-000000000003",
-			want:      "warn",
+			want:      "info",
 		},
 		{
 			name:      "legacy whole log section",
-			overrides: &RuntimeSettingsOverride{Log: &dsl.LogConfig{Level: "debug"}},
+			overrides: &RuntimeSettingsOverride{Log: &dsl.LogConfig{Level: "standard"}},
 			sessionID: "a1100000-0000-4000-8000-000000000004",
-			want:      "debug",
+			want:      "info",
+		},
+		{
+			name:      "explicit debugger log level beside a log.level override",
+			overrides: &RuntimeSettingsOverride{Log: &dsl.LogConfig{Level: "disabled"}, OverrideFields: []string{"log.level"}},
+			logLevel:  "trace",
+			sessionID: "a1100000-0000-4000-8000-000000000005",
+			want:      "trace",
 		},
 	}
 	for _, tc := range cases {
@@ -1880,12 +1890,13 @@ func TestReplayAndDebugLogLevelDefaultUnlessOverridden(t *testing.T) {
 			if resp.Code != http.StatusOK {
 				t.Fatalf("replay status = %d body=%s", resp.Code, resp.Body.String())
 			}
-			if got := replayResponseRuntimeLogLevel(t, resp); got != tc.want {
-				t.Fatalf("classic replay log_level = %q, want %q", got, tc.want)
+			if got := replayResponseRuntimeLogLevel(t, resp); got != "info" {
+				t.Fatalf("classic replay log_level = %q, want info", got)
 			}
 
 			resp = postReplayAPIJSON(t, server, debugPath, ScriptDebugStartRequest{
 				ReplaySessionID:  tc.sessionID,
+				LogLevel:         tc.logLevel,
 				RuntimeOverrides: tc.overrides,
 			})
 			if resp.Code != http.StatusOK {
@@ -1899,14 +1910,130 @@ func TestReplayAndDebugLogLevelDefaultUnlessOverridden(t *testing.T) {
 	}
 }
 
+// The debug options never write the debugger log level into the script's
+// VUser log level, whose vocabulary is disabled/standard/extended.
+func TestApplyScriptDebugOverridesKeepsScriptLogLevel(t *testing.T) {
+	for _, tc := range []struct{ scriptLevel, debugLevel string }{
+		{"extended", "info"},
+		{"disabled", "trace"},
+		{"standard", "error"},
+	} {
+		script := &dsl.Script{Name: "log", Protocol: "http", Config: dsl.ScriptConfig{Log: dsl.LogConfig{Level: tc.scriptLevel}}}
+		req := &ScriptDebugStartRequest{LogLevel: tc.debugLevel, Iterations: 2}
+		got := applyScriptDebugOverrides(script, req)
+		if got.Config.Log.Level != tc.scriptLevel {
+			t.Fatalf("script %q with debugger level %q ran with config.log.level %q", tc.scriptLevel, tc.debugLevel, got.Config.Log.Level)
+		}
+		if script.Config.Log.Level != tc.scriptLevel || script.Config.RunLogic.Iterations != 0 {
+			t.Fatalf("applyScriptDebugOverrides mutated its input: %#v", script.Config)
+		}
+		if req.LogLevel != tc.debugLevel {
+			t.Fatalf("req.LogLevel = %q, want %q", req.LogLevel, tc.debugLevel)
+		}
+	}
+}
+
+// One rule decides the iteration count and the think-time flag for classic
+// replay, debug sessions and browser replay.
+func TestReplayRunControlsResolveExplicitThenOverrideThenDefault(t *testing.T) {
+	script := &dsl.Script{Config: dsl.ScriptConfig{
+		RunLogic:  dsl.RunLogicConfig{Iterations: 4},
+		ThinkTime: dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 10},
+	}}
+	iterationsRow := &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{Iterations: 4}, OverrideFields: []string{"run_logic.iterations"}}
+	thinkRow := &RuntimeSettingsOverride{ThinkTime: &dsl.ThinkTimeConfig{Type: "fixed"}, OverrideFields: []string{"think_time.type"}}
+	unrelated := &RuntimeSettingsOverride{BaseURL: "https://x.example.test", OverrideFields: []string{"base_url"}}
+
+	for _, tc := range []struct {
+		name      string
+		overrides *RuntimeSettingsOverride
+		explicit  int
+		want      int
+	}{
+		{"explicit wins", iterationsRow, 2, 2},
+		{"override names iterations", iterationsRow, 0, 4},
+		{"override silent keeps one", unrelated, 0, 0},
+		{"no override keeps one", nil, 0, 0},
+	} {
+		got, err := replayIterations(script, tc.overrides, tc.explicit)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s: replayIterations = %d, %v; want %d", tc.name, got, err, tc.want)
+		}
+	}
+	over := &dsl.Script{Config: dsl.ScriptConfig{RunLogic: dsl.RunLogicConfig{Iterations: maxScriptDebugIterations + 1}}}
+	if _, err := replayIterations(over, iterationsRow, 0); err == nil || err.Error() != scriptDebugIterationsError {
+		t.Fatalf("over-limit iterations error = %v, want %q", err, scriptDebugIterationsError)
+	}
+	if _, err := replayIterations(script, nil, -1); err == nil {
+		t.Fatal("negative explicit iterations accepted")
+	}
+
+	explicitFalse := false
+	if replayIgnoreThinkTime(script, thinkRow, &explicitFalse) {
+		t.Fatal("explicit ignore_think_time=false lost")
+	}
+	if replayIgnoreThinkTime(script, thinkRow, nil) {
+		t.Fatal("think_time override with type fixed should wait")
+	}
+	if !replayIgnoreThinkTime(script, unrelated, nil) || !replayIgnoreThinkTime(script, nil, nil) {
+		t.Fatal("debug default should ignore think time")
+	}
+	if maxScriptDebugIterations != engine.MaxReplayIterations {
+		t.Fatalf("API iteration limit %d differs from the engine's %d", maxScriptDebugIterations, engine.MaxReplayIterations)
+	}
+}
+
+// A classic replay records one audit event that names the applied runtime
+// override paths, never their values.
+func TestClassicReplayAuditsAppliedRuntimeOverridePaths(t *testing.T) {
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{StatusCode: 200, Success: true}, nil
+	})
+	store := auditEventStore(t)
+	server := NewServer(ServerConfig{Store: store})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Replay Audit",
+		Version:  "1.0.0",
+		Protocol: protocolName,
+		Config:   dsl.ScriptConfig{BaseURL: "https://stored-audit.example.test"},
+		Actions:  []dsl.Action{{Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/items"}},
+	})
+	if stored == nil {
+		t.Fatal("StoreScript returned nil")
+	}
+	const token = "audit-token-value-never-recorded"
+	resp := postReplayAPIJSON(t, server, "/api/v1/scripts/"+stored.ID+"/replay", ReplayScriptRequest{RuntimeOverrides: &RuntimeSettingsOverride{
+		BaseURL:        "https://override-audit.example.test",
+		HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: token}},
+		OverrideFields: []string{"base_url", "http.auth.token", "http.auth.type"},
+	}})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("replay status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	events, err := store.ListAuditEvents(storage.AuditEventFilter{Action: "script.replay", Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("script.replay audit events = %d, want 1", len(events))
+	}
+	encoded, _ := json.Marshal(events[0].Details)
+	if strings.Contains(string(encoded), token) || strings.Contains(string(encoded), "override-audit.example.test") {
+		t.Fatalf("audit detail carries an override value: %s", encoded)
+	}
+	for _, path := range []string{"base_url", "http.auth.token", "http.auth.type"} {
+		if !strings.Contains(string(encoded), `"`+path+`"`) {
+			t.Fatalf("audit detail %s does not list %s", encoded, path)
+		}
+	}
+}
+
 // A stored credential-preserving import (import_value_policy=preserve) that is
-// replayed or debugged with runtime_overrides must be judged by the
-// retained-credential edit policy against the durable stored snapshot, both
-// when the request runs the stored script and when it echoes an edited
-// projection in req.Script. That policy is permissive today (imported values
-// are not secrets), so the override runs; the stub proves the policy hook is
-// consulted with the overridden clone and the stored snapshot as prior.
-func TestPreservedImportRuntimeOverridesConsultCredentialEditPolicy(t *testing.T) {
+// replayed or debugged with runtime_overrides runs the override, both when the
+// request runs the stored script and when it echoes an edited projection in
+// req.Script: imported values are not secrets (standing product decision), so
+// a base_url override on a preserved import is not refused.
+func TestPreservedImportRuntimeOverridesRun(t *testing.T) {
 	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
 		return &protocol.Result{StatusCode: 200, Success: true}, nil
 	})
@@ -1966,33 +2093,56 @@ func TestPreservedImportRuntimeOverridesConsultCredentialEditPolicy(t *testing.T
 		}
 		waitForScriptDebugStatus(t, server.scriptDebug, sessionID, ScriptDebugCompleted)
 	}
+}
 
-	var consulted []string
-	original := validatePreservedImportCredentialEdits
-	validatePreservedImportCredentialEdits = func(candidate, prior *dsl.Script) error {
-		consulted = append(consulted, candidate.Config.BaseURL+" <- "+prior.Config.BaseURL)
-		return errors.New("stub credential edit policy refusal")
+// A credential typed as a replay session override is sealed under a
+// controller-reserved name the session supplies: the preflight does not list
+// that name as a project secret to configure.
+func TestReplayPreflightOmitsSealedSessionCredentialNames(t *testing.T) {
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{StatusCode: 200, Success: true}, nil
+	})
+	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Sealed Session Credential",
+		Version:  "1.0.0",
+		Protocol: protocolName,
+		Config:   dsl.ScriptConfig{BaseURL: "https://replay.example.test"},
+		Actions: []dsl.Action{{
+			Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/orders",
+		}},
+	})
+	resp := postReplayAPIJSON(t, server, "/api/v1/scripts/"+stored.ID+"/replay", ReplayScriptRequest{
+		RuntimeOverrides: &RuntimeSettingsOverride{
+			HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "typed-session-token-4410"}},
+			OverrideFields: []string{"http.auth"},
+		},
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 body=%s", resp.Code, resp.Body.String())
 	}
-	t.Cleanup(func() { validatePreservedImportCredentialEdits = original })
+	body := resp.Body.String()
+	if strings.Contains(body, runtimeOverrideSecretPrefix) || strings.Contains(body, "typed-session-token-4410") {
+		t.Fatalf("replay response names the sealed session credential: %s", body)
+	}
+	if !strings.Contains(body, "1 session credential supplied") {
+		t.Fatalf("replay preflight does not count the session credential: %s", body)
+	}
+	if strings.Contains(body, ".;") {
+		t.Fatalf("replay preflight secrets detail joins sentences badly: %s", body)
+	}
+}
 
-	for _, tc := range []struct {
-		name    string
-		path    string
-		payload any
-	}{
-		{"stored replay", replayPath, ReplayScriptRequest{RuntimeOverrides: overrides}},
-		{"stored debug", debugPath, ScriptDebugStartRequest{ReplaySessionID: "a1100000-0000-4000-8000-000000000020", RuntimeOverrides: overrides}},
-		{"echoed replay", replayPath, ReplayScriptRequest{Script: cloneScriptDefinition(echoed), RuntimeOverrides: overrides}},
-		{"echoed debug", debugPath, ScriptDebugStartRequest{ReplaySessionID: "a1100000-0000-4000-8000-000000000021", Script: cloneScriptDefinition(echoed), RuntimeOverrides: overrides}},
-	} {
-		before := len(consulted)
-		resp := postReplayAPIJSON(t, server, tc.path, tc.payload)
-		if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "stub credential edit policy refusal") {
-			t.Fatalf("%s status = %d body=%s, want 400 from the credential edit policy", tc.name, resp.Code, resp.Body.String())
-		}
-		want := "https://other-host.example.test <- https://trusted-import.example.test"
-		if len(consulted) != before+1 || consulted[before] != want {
-			t.Fatalf("%s policy consulted with %q, want one call %q (prior = stored snapshot)", tc.name, consulted[before:], want)
-		}
+func TestWithoutSealedSessionSecretNamesKeepsProjectAndMissingNames(t *testing.T) {
+	sealed := runtimeOverrideSecretPrefix + "G1_ABC"
+	unresolved := runtimeOverrideSecretPrefix + "G1_DEF"
+	preflight := &ReplayPreflight{
+		RequiredSecrets: []string{"API_TOKEN", sealed, unresolved},
+		MissingSecrets:  []string{unresolved},
+		Checks:          []ReplayPreflightCheck{{ID: "secrets", Status: "fail"}},
+	}
+	got := withoutSealedSessionSecretNames(nil, preflight)
+	if strings.Join(got.RequiredSecrets, ",") != "API_TOKEN,"+unresolved || got.Checks[0].Status != "fail" {
+		t.Fatalf("filtered preflight = %#v", got)
 	}
 }

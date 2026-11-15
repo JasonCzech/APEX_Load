@@ -5,7 +5,7 @@ export * from './types/timeAnatomy'
 // Compatibility barrel for dashboard domain contracts. New API/domain code
 // should import from ./types/<domain>; existing consumers can migrate without a
 // flag day while these re-exports preserve their public type names.
-import type { ScriptActionDefinition, ScriptDefinition, ScriptParameterDefinition } from './types/scripts'
+import type { ScriptActionDefinition, ScriptConfig, ScriptDefinition, ScriptParameterDefinition } from './types/scripts'
 import type { LibraryImportResultItem, LibraryRemote } from './types/library'
 import type { DashboardAuditEvent } from './types/auth'
 import type { DiagnosticDistribution, WebSocketDiagnostics, WebSocketSummary, ProtocolDiagnosticFinding } from './types/protocolDiagnostics'
@@ -808,6 +808,8 @@ export interface TestSummary {
   elk_capture?: { connection_id: string; connection_name?: string }
   dynatrace_capture?: { connection_id: string; connection_name?: string }
   monitor_warnings?: string[]
+  /** Groups whose script credential values exceeded the redaction matcher limit with run-evidence redaction on. */
+  script_sourced_redaction_dropped_groups?: string[]
   monitor_bindings?: { revision?: number; sources: import('./types/runMonitoring').MonitorBinding[] }
   activity?: import("./types/objectActivity").ObjectActivitySummary
   termination_mode?: "duration" | "iterations"
@@ -1180,6 +1182,17 @@ export interface TestRunManifestScript {
   }
   initialization?: string
   continue_on_error?: ContinueOnErrorResolution
+  /**
+   * The script's own runtime config as the run compiled it, before run, scenario and group
+   * overrides, masked by the API. Absent on runs recorded before it existed.
+   */
+  script_config?: ScriptConfig
+  /** The authored version of the script content the run compiled. */
+  script_version?: string
+  /** When the script content the run compiled was saved. */
+  script_saved_at?: string
+  /** The durable content revision (scr-v1) of the saved script the run compiled. */
+  script_content_revision?: string
 }
 
 export interface TestRunManifestContinueOnErrorConflict {
@@ -2323,6 +2336,7 @@ export interface RunArchiveReport {
   // Browser sessions whose browser major version differs from the driver's
   // tested build or from the recording's.
   browser_version_skews?: BrowserVersionSkew[]
+  browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
   // Each step's Salesforce EPT readings beside its own times (calibration).
@@ -2761,6 +2775,14 @@ export interface BrowserIterationTransaction {
   warm?: BrowserIterationTimes
 }
 
+// One kind of browser evidence (HAR or screenshots) the run's sessions
+// withheld because the run uses secrets, with the sessions that reported it.
+export interface BrowserEvidenceWithheld {
+  code: string
+  message: string
+  sessions: number
+}
+
 // One browser version mismatch the run's sessions reported: the launched
 // browser's version and the one expected by the Playwright driver ('driver')
 // or the recording ('recording').
@@ -2821,6 +2843,8 @@ export interface ScenarioDraftGroup {
 	transactionResponseTimeSlaMs?: number
   parameterOverrides?: import('./types/inputs').ParameterOverrides
   parameterOverridesScriptId?: string
+  /** Without runtime settings of its own, the save sends an empty row to discard the unusable stored one. */
+  discardStoredRuntimeSettings?: boolean
 }
 
 export interface ScenarioDraftRevisionContext {
@@ -2871,6 +2895,10 @@ export interface ScenarioDraft {
   dataPools?: ScenarioDataPoolBinding[]
   /** Immutable source-run context carried only when a queued run is revised. */
   revisionContext?: ScenarioDraftRevisionContext
+  /** The saved scenario a copy was made from, whose stored credentials a save keeps. */
+  sourceScenarioId?: string
+  /** Without scenario-wide runtime settings, the save sends an empty row to discard the unusable stored one. */
+  discardStoredRuntimeSettings?: boolean
 }
 
 export type TestStatus =

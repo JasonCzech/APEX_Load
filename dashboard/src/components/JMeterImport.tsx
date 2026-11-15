@@ -136,6 +136,8 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   reviewProjectIdRef.current = projectId
   const [parameterizationApplyingByScript, setParameterizationApplyingByScript] = useState<Record<string, boolean>>({})
   const [parameterizationScriptIndex, setParameterizationScriptIndex] = useState(0)
+  // The generated script the Runtime tab's settings table shows.
+  const [settingsScriptIndex, setSettingsScriptIndex] = useState(0)
   const [assetPage, setAssetPage] = useState(0)
   const [extractorPage, setExtractorPage] = useState(0)
   const parameterizationApplying = Object.values(parameterizationApplyingByScript).some(Boolean)
@@ -172,6 +174,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     setNotice('')
     setParameterizationApplyingByScript({})
     setParameterizationScriptIndex(0)
+    setSettingsScriptIndex(0)
     setAssetPage(0)
     setExtractorPage(0)
     credentialBusyOwnerRef.current = null
@@ -223,6 +226,8 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   const saveChoices = useImportSaveChoices(result?.existing_scripts)
   const safeParameterizationScriptIndex = Math.min(parameterizationScriptIndex, Math.max(0, resultScripts.length - 1))
   const parameterizationScript = resultScripts[safeParameterizationScriptIndex]
+  const safeSettingsScriptIndex = Math.min(settingsScriptIndex, Math.max(0, resultScripts.length - 1))
+  const settingsScript = resultScripts.length > 1 ? resultScripts[safeSettingsScriptIndex] : undefined
   const assetPageCount = Math.max(1, Math.ceil(resultScripts.length / JMETER_ASSET_PAGE_SIZE))
   const safeAssetPage = Math.min(assetPage, assetPageCount - 1)
   const assetPageStart = safeAssetPage * JMETER_ASSET_PAGE_SIZE
@@ -349,6 +354,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     setNotice('')
     setResult(null)
     setParameterizationScriptIndex(0)
+    setSettingsScriptIndex(0)
     setAssetPage(0)
     setExtractorPage(0)
     try {
@@ -397,6 +403,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     setNotice('')
     setResult(null)
     setParameterizationScriptIndex(0)
+    setSettingsScriptIndex(0)
     setAssetPage(0)
     setExtractorPage(0)
     try {
@@ -955,7 +962,37 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             existingScripts={{ choices: saveChoices, labels: resultScripts.map(script => script.name) }}
             onSettingsBusyChange={setSettingsEditing}
             onSettingsApplied={updated => handleParameterizationApplied(0)(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
+            onSettingsScriptApplied={updated => handleParameterizationApplied(safeSettingsScriptIndex)(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
             settingsDisabled={Boolean(savedResult) || Boolean(result.batch)}
+            settingsDisabledReason={result.batch && !savedResult ? 'A batch import keeps its generated scripts on the server, so runtime settings are not edited here. Save the batch, then edit each script\'s runtime settings in Author.' : undefined}
+            settingsScript={settingsScript}
+            settingsScriptLabel={settingsScript ? `script ${safeSettingsScriptIndex + 1} of ${resultScripts.length}: ${settingsScript.name}` : undefined}
+            settingsIdentity={settingsScript ? String(safeSettingsScriptIndex) : undefined}
+            settingsHeader={settingsScript && (
+              <nav className="lr-pagination" aria-label="JMeter script runtime settings selector">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-label="Review runtime settings for previous generated script"
+                  disabled={settingsEditing || saving || workingMode !== null || safeSettingsScriptIndex === 0}
+                  onClick={() => setSettingsScriptIndex(index => Math.max(0, index - 1))}
+                >
+                  Show previous script
+                </button>
+                <span role="status" aria-live="polite">
+                  Script {safeSettingsScriptIndex + 1} of {resultScripts.length}: {settingsScript.name}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-label="Review runtime settings for next generated script"
+                  disabled={settingsEditing || saving || workingMode !== null || safeSettingsScriptIndex >= resultScripts.length - 1}
+                  onClick={() => setSettingsScriptIndex(index => Math.min(resultScripts.length - 1, index + 1))}
+                >
+                  Show next script
+                </button>
+              </nav>
+            )}
             showCredentials={!result.batch}
             onCredentialSetup={result.batch && !savedResult ? openCredentialRepair : undefined}
             issueAction={issue => jmeterIssueAction(issue, { batch: Boolean(result.batch), saved: Boolean(savedResult), suggestions: result.repair_suggestions, scripts: result.scripts, openTimestampPolicy, openBatchRepair })}

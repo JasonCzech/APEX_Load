@@ -1,5 +1,5 @@
 import type { RuntimeSettingsOverride } from '../types/runtimeSettings'
-import { parseSecondsInputAsMilliseconds } from './runtimeTiming'
+import { parseMillisecondsInput } from './runtimeTiming'
 
 const DEFAULT_RANDOM_PACING_BOUND_MS = 1000
 
@@ -16,7 +16,7 @@ function randomPacingFromEdit(
   const fixedSeed = type === 'random_delay'
     ? baseline?.delay_ms
     : baseline?.interval_ms
-  const parsedTypedSeed = parseSecondsInputAsMilliseconds(amount)
+  const parsedTypedSeed = parseMillisecondsInput(amount)
   const typedSeed = typeof parsedTypedSeed === 'number' ? parsedTypedSeed : undefined
   const seed = finiteNonNegative(fixedSeed ?? typedSeed, DEFAULT_RANDOM_PACING_BOUND_MS)
   const lowerRaw = type === 'random_delay' ? baseline?.min_delay_ms : baseline?.min_interval_ms
@@ -62,14 +62,14 @@ export function pacingFromEdit(
   }
   if (type === baseline?.type) {
     const next = { ...baseline }
-    if (type === 'fixed_delay') next.delay_ms = parseSecondsInputAsMilliseconds(amount) ?? 0
-    else if (type === 'fixed_interval') next.interval_ms = parseSecondsInputAsMilliseconds(amount) ?? 0
+    if (type === 'fixed_delay') next.delay_ms = parseMillisecondsInput(amount) ?? 0
+    else if (type === 'fixed_interval') next.interval_ms = parseMillisecondsInput(amount) ?? 0
     else if (type === 'tps') next.tps = amount ? Number(amount) : 0
     return next
   }
   if (type === 'none') return { type: 'none' }
-  if (type === 'fixed_interval') return { type, interval_ms: parseSecondsInputAsMilliseconds(amount) ?? 0 }
+  if (type === 'fixed_interval') return { type, interval_ms: parseMillisecondsInput(amount) ?? 0 }
   if (type === 'tps') return { type, tps: amount ? Number(amount) : 0 }
-  if (type === 'fixed_delay') return { type, delay_ms: parseSecondsInputAsMilliseconds(amount) ?? 0 }
+  if (type === 'fixed_delay') return { type, delay_ms: parseMillisecondsInput(amount) ?? 0 }
   return { type }
 }

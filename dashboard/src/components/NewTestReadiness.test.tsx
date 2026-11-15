@@ -44,7 +44,7 @@ describe('NewTestReadiness browser evidence', () => {
     await render([{ name: 'Shop', script_id: 'shop' }, { name: 'Search', script_id: 'search' }, { name: 'API', script_id: 'api' }], true)
     expect(container.querySelector('summary small')?.textContent).toContain('1 browser group without page timings')
     expect(container.textContent).toContain('Shop captures no page timings or Web Vitals')
-    expect(container.textContent).toContain("Turn them on in the script's Runtime Settings › Browser.")
+    expect(container.textContent).toContain("Turn them on in the script's Runtime settings › Errors, logging & diagnostics.")
   })
 
   it('says where each group\'s browser settings come from', async () => {

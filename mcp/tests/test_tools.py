@@ -491,6 +491,71 @@ async def test_debugger_authoring_sizing_and_live_triage_tools_call_expected_rou
 
 
 @pytest.mark.asyncio
+async def test_config_catalog_tools_call_expected_routes():
+    seen: list[tuple[str, str, str]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.url.query.decode()))
+        return httpx.Response(200, json={"ok": True})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    for spec, query in [
+        (tool("dsl_config_catalog"), {"scope": "scenario", "protocol": "http"}),
+        (tool("script_import_settings_fields"), {"protocol": "soap"}),
+    ]:
+        assert spec.mutating is False
+        assert json.loads(await run_endpoint_tool(spec, client=client, query=query))["ok"] is True
+
+    assert [(method, path) for method, path, _ in seen] == [
+        ("GET", "/api/v1/dsl/config-catalog"),
+        ("GET", "/api/v1/scripts/import/settings/fields"),
+    ]
+    assert "scope=scenario" in seen[0][2]
+
+
+RUNTIME_OVERRIDE_REFERENCE = "docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows"
+
+
+@pytest.mark.parametrize("name", ["scenario_create", "scenario_update", "run_create", "execution_plan_create", "execution_plan_update"])
+def test_runtime_settings_writers_describe_override_fields(name):
+    description = tool(name).description
+    assert "override_fields" in description
+    assert "whole section" in description
+    assert "dsl_config_catalog" in description
+    assert RUNTIME_OVERRIDE_REFERENCE in description
+
+
+@pytest.mark.parametrize("name", ["execution_plan_create", "execution_plan_update"])
+def test_execution_plan_writers_describe_entry_credential_rules(name):
+    description = tool(name).description
+    assert "{{secret.NAME}}" in description
+    assert "[REDACTED]" in description
+    assert "letter case" in description
+
+
+@pytest.mark.parametrize("name", [
+    "script_debug_session_start_draft",
+    "script_debug_session_start_saved",
+    "script_replay_session_start_draft",
+    "script_replay_session_start_saved",
+    "script_browser_replay_draft",
+    "script_browser_replay_saved",
+])
+def test_session_start_tools_describe_runtime_overrides(name):
+    description = tool(name).description
+    assert "payload.runtime_overrides" in description
+    assert "override_fields" in description
+    assert RUNTIME_OVERRIDE_REFERENCE in description
+
+
+def test_group_runtime_settings_update_describes_its_payload():
+    description = tool("run_group_runtime_settings_update").description
+    assert "not started" in description
+    assert "payload.fields" in description
+    assert "payload.expected_revision" in description
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("importer,expected_path,validate_only", [
     ("postman", "/api/v1/scripts/import/postman", False),
     ("k6", "/api/v1/scripts/import/k6", False),

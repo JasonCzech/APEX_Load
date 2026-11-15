@@ -105,6 +105,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	iterationIndex := newArchiveIterationIndexAccumulator()
 	auraActions := newArchiveAuraActionAccumulator()
 	browserVersionSkews := newArchiveBrowserVersionSkewAccumulator()
+	browserEvidenceWithheld := newArchiveBrowserEvidenceWithheldAccumulator()
 	authoredPages := newArchiveAuthoredPageAccumulator()
 	browserIterations := newArchiveBrowserIterationAccumulator()
 	salesforceEPT := newArchiveSalesforceEPTAccumulator()
@@ -329,6 +330,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.BrowserResources = appendTopBrowserResourceTimingsFromTransaction(report.BrowserResources, tx, 50)
 		auraActions.merge(tx)
 		browserVersionSkews.merge(tx)
+		browserEvidenceWithheld.merge(tx)
 		authoredPages.merge(tx, manifest.Provenance.BrowserAuthoredSources)
 		browserIterations.merge(tx)
 		salesforceEPT.merge(tx)
@@ -606,6 +608,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.NetworkPhases = networkPhases.finalizeWithExpectation(manifest.Provenance.ProtocolMix)
 	report.AuraActions = auraActions.result()
 	report.BrowserVersionSkews = browserVersionSkews.result()
+	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()
 	report.SalesforceEPT = salesforceEPT.result()
@@ -1095,14 +1098,15 @@ func buildRunArchiveChangeAttribution(manifest *RunArchiveManifest) RunArchiveCh
 	}
 	sort.Strings(generatorVersions)
 
+	overrideFields := runAttributionOverrideFields(&provenance)
 	return RunArchiveChangeAttribution{
 		ScriptRevisions:       scriptRevisions,
 		ScenarioRevision:      strings.TrimSpace(provenance.ScenarioID),
 		Environment:           archiveFirstNonEmpty(provenance.ControllerEnv["APEXLOAD_ENVIRONMENT"], provenance.ControllerEnv["APEXLOAD_ENV"]),
 		GeneratorVersions:     generatorVersions,
 		DataRevision:          dataRevisionFromGroups(provenance.Groups),
-		RuntimeOverrides:      provenance.RuntimeSettings != nil,
-		RuntimeOverrideFields: runtimeOverrideFieldNames(provenance.RuntimeSettings),
+		RuntimeOverrides:      len(overrideFields) > 0,
+		RuntimeOverrideFields: overrideFields,
 	}
 }
 
@@ -1124,78 +1128,45 @@ func dataRevisionFromGroups(groups []TestGroup) string {
 	return strings.Join(values, ",")
 }
 
+// runAttributionOverrideFields lists the runtime override paths that shaped
+// the run: the scenario row's paths, then each group row's paths as
+// "<group>: <path>" in group-name order. Each row is read on its own, so v1
+// and partial rows keep their own semantics. The run row's redaction rules are
+// left out: that row also carries the project's redaction policy, which is not
+// an override of the scenario. A group row never carries the merged policy, so
+// its redaction rules are the user's own and count.
+func runAttributionOverrideFields(provenance *RunArchiveProvenance) []string {
+	var fields []string
+	for _, field := range runtimeOverrideFieldNames(provenance.RuntimeSettings) {
+		if field != "redaction_rules" {
+			fields = append(fields, field)
+		}
+	}
+	var groupFields []string
+	seen := map[string]struct{}{}
+	for _, group := range provenance.Groups {
+		for _, field := range runtimeOverrideFieldNames(group.RuntimeSettings) {
+			label := group.Name + ": " + field
+			if _, ok := seen[label]; ok {
+				continue
+			}
+			seen[label] = struct{}{}
+			groupFields = append(groupFields, label)
+		}
+	}
+	sort.Strings(groupFields)
+	return append(fields, groupFields...)
+}
+
+// runtimeOverrideFieldNames lists the paths a run's runtime row overrides in
+// the one vocabulary the backend applies them by (resolveEffectiveOverrideFields):
+// a partial row's listed paths plus its implicit ones, and a v1 row's sections
+// with a compact alias only where its section is absent (the section wins).
 func runtimeOverrideFieldNames(settings *RuntimeSettingsOverride) []string {
 	if settings == nil {
 		return nil
 	}
-	if len(settings.OverrideFields) > 0 {
-		// A partial override applies exactly its listed paths (plus the
-		// compact aliases it carries); sections it merely carries do not.
-		return append([]string(nil), resolveEffectiveOverrideFields(settings)...)
-	}
-	fields := make([]string, 0, 6)
-	if settings.Results != nil {
-		fields = append(fields, "results")
-	}
-	if settings.Iterations != nil {
-		fields = append(fields, "iterations")
-	}
-	if settings.Pacing != nil {
-		fields = append(fields, "pacing")
-	}
-	if settings.ThinkTime != nil {
-		fields = append(fields, "think_time")
-	}
-	if settings.Browser != nil {
-		fields = append(fields, "browser")
-	}
-	if strings.TrimSpace(settings.LogLevel) != "" {
-		fields = append(fields, "log_level")
-	}
-	if strings.TrimSpace(settings.AutoTransactions) != "" {
-		fields = append(fields, "auto_transactions")
-	}
-	if strings.TrimSpace(settings.BaseURL) != "" {
-		fields = append(fields, "base_url")
-	}
-	if len(settings.Env) > 0 {
-		fields = append(fields, "env")
-	}
-	if len(settings.RedactionRules) > 0 {
-		fields = append(fields, "redaction_rules")
-	}
-	if settings.ErrorHandling != nil {
-		fields = append(fields, "error_handling")
-	}
-	if settings.Log != nil {
-		fields = append(fields, "log")
-	}
-	if settings.RunLogic != nil {
-		fields = append(fields, "run_logic")
-	}
-	if settings.HTTP != nil {
-		fields = append(fields, "http")
-	}
-	if settings.WebRuntime != nil {
-		fields = append(fields, "web_runtime")
-	}
-	if settings.WebSocket != nil {
-		fields = append(fields, "websocket")
-	}
-	if settings.SOAP != nil {
-		fields = append(fields, "soap")
-	}
-	if settings.BrowserConfig != nil {
-		fields = append(fields, "browser_config")
-	}
-	if settings.BrowserEmulation != nil {
-		fields = append(fields, "browser_emulation")
-	}
-	if settings.JavaVuser != nil {
-		fields = append(fields, "java_vuser")
-	}
-	fields = append(fields, presentRuntimeProtocolSections(settings)...)
-	return fields
+	return append([]string(nil), resolveEffectiveOverrideFields(settings)...)
 }
 
 func archiveFirstNonEmpty(values ...string) string {
@@ -1236,6 +1207,11 @@ func buildRunArchiveCompletenessScoreFromCounts(manifest *RunArchiveManifest, re
 			} else {
 				addFinding("archive_writer", "critical", 25, "The run ended with an error, so its evidence may stop short: "+manifest.Error)
 			}
+		}
+		// Not missing evidence but evidence the operator asked to hide: the
+		// run kept going (the setting never fails a run), so say so plainly.
+		for _, warning := range engine.ScriptSourcedRedactionDroppedWarnings(manifest.ScriptSourcedRedactionDroppedGroups) {
+			addFinding("redaction", "warning", 0, warning)
 		}
 		if manifest.TransactionCount > transactionCount {
 			addFinding("artifact_truncation", "critical", 20, fmt.Sprintf("Transaction archive contains %d of %d expected events.", transactionCount, manifest.TransactionCount))

@@ -127,6 +127,20 @@ describe('explicit scenario authoring checkpoints', () => {
       expect(read!.editingId).toBe('scenario-1')
     }
   })
+  it('drops the recorded baseline when it alone pushes the checkpoint over the browser limit', () => {
+    const big = { ...draft().form, name: 'x'.repeat(1_200_000) }
+    const recorded = { ...draft(), editingId: 'scenario-1', form: big, baselineTag: '"tag-a"', baselineForm: big, baselineShapeId: 'constant' }
+    saveScenarioAuthoringDraft(recorded)
+    const read = readScenarioDraftCheckpoint('project-a')
+    expect(read?.form.name).toBe(big.name)
+    expect(read?.editingId).toBe('scenario-1')
+    expect(read).not.toHaveProperty('baselineTag')
+    expect(read).not.toHaveProperty('baselineForm')
+    expect(read).not.toHaveProperty('baselineShapeId')
+    // A form over the limit on its own is still refused.
+    const huge = { ...draft(), form: { ...draft().form, name: 'x'.repeat(2_100_000) } }
+    expect(() => saveScenarioAuthoringDraft(huge)).toThrow('exceeds the browser draft limit')
+  })
 })
 
 it('upgrades legacy first-binding overlays and preserves canonical-only arrays', () => {
@@ -253,5 +267,72 @@ describe('a scenario draft built from imported scripts', () => {
     value.form.data_pools = [{ pool_id: 'pool', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }]
     saveScenarioAuthoringDraft(value)
     expect(readScenarioDraftCheckpoint('project-a')?.form.data_pools).toEqual([{ pool_id: 'pool', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }])
+  })
+})
+
+interface DraftCredentialRow { name: string, row: Record<string, unknown>, path: string, reference?: Record<string, unknown> }
+
+// The server's rows are read at run time (pkg/api reads the same file), so
+// both guards refuse the same builder shapes.
+async function loadDraftCredentialRows(): Promise<DraftCredentialRow[]> {
+  // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+  const { readFileSync } = await import('node:fs')
+  // @ts-expect-error As above. jsdom's URL is not Node's, so the path is resolved as text.
+  const { fileURLToPath } = await import('node:url')
+  const here = (fileURLToPath(import.meta.url) as string).replace(/[^/\\]+$/, '')
+  const source = readFileSync(`${here}../../../pkg/api/testdata/scenario_draft_credential_rows.json`, 'utf8') as string
+  const rows = (JSON.parse(source) as { rows: DraftCredentialRow[] }).rows
+  expect(rows.length).toBeGreaterThan(0)
+  return rows
+}
+
+describe('draft credential guard on builder runtime rows', () => {
+  const withRow = (place: 'scenario' | 'group', row: Record<string, unknown>) => {
+    const value = draft()
+    if (place === 'scenario') value.form.runtime_settings = structuredClone(row) as unknown as ScenarioFormState['runtime_settings']
+    else value.form.groups[0].runtimeSettings = structuredClone(row) as unknown as ScenarioFormState['groups'][number]['runtimeSettings']
+    return value
+  }
+
+  it('refuses each typed credential the builder writes, naming it, and keeps references', async () => {
+    for (const { name, row, path, reference } of await loadDraftCredentialRows()) {
+      for (const place of ['scenario', 'group'] as const) {
+        const value = withRow(place, row)
+        expect(() => saveScenarioAuthoringDraft(value), `${name} (${place})`).toThrow(path)
+        expect(localStorage.length, name).toBe(0)
+        if (reference) expect(() => saveScenarioAuthoringDraft(withRow(place, reference)), `${name} reference (${place})`).not.toThrow()
+        localStorage.clear()
+      }
+    }
+  })
+
+  it('keeps the masked credentials of the scenario a draft edits, never of a new one', () => {
+    const masked = {
+      http: { auth: { type: 'basic', username: 'u', password: '[REDACTED]' }, default_headers: { 'X-Api-Key': '[REDACTED]' }, proxy: { url: 'http://[REDACTED]@proxy:8080' } },
+      kafka: { sasl_password: '[REDACTED]', brokers: ['[REDACTED]@b:9092'] },
+      env: { API_KEY: '[REDACTED]' },
+      override_fields: ['http', 'kafka', 'env'],
+    }
+    const edit = { ...withRow('scenario', masked), editingId: 'scenario-1' }
+    expect(() => saveScenarioAuthoringDraft(edit)).not.toThrow()
+    expect(readScenarioDraftCheckpoint('project-a')?.form.runtime_settings).toEqual(masked)
+    localStorage.clear()
+    expect(() => saveScenarioAuthoringDraft(withRow('scenario', masked))).toThrow()
+    // A placeholder does not excuse a typed credential beside it.
+    const mixed = { ...withRow('scenario', { ...masked, jms: { password: 'typed-2' } }), editingId: 'scenario-1' }
+    expect(() => saveScenarioAuthoringDraft(mixed)).toThrow('jms.password')
+  })
+
+  it('opens a draft saved before the guard with its typed credentials removed and named', () => {
+    const stored = withRow('group', { kafka: { sasl_password: 'typed-3', brokers: ['b:9092'] }, http: { default_header_list: [{ name: 'X-Api-Key', value: 'typed-4' }] } })
+    const parsed = parseScenarioDraftCheckpoint({ ...JSON.parse(JSON.stringify(stored)), withheldCredentials: ['form.runtime_settings.database.dsn'] }, 'project-a')
+    expect(parsed).not.toBeNull()
+    expect(JSON.stringify(parsed?.form)).not.toMatch(/typed-[34]/)
+    expect(parsed?.form.groups[0].runtimeSettings).toMatchObject({ kafka: { sasl_password: '', brokers: ['b:9092'] }, http: { default_header_list: [{ name: 'X-Api-Key', value: '' }] } })
+    // The server's list (a project draft) and the browser's own findings.
+    expect(parsed?.withheldCredentials).toEqual(['form.runtime_settings.database.dsn', 'http.default_header_list.X-Api-Key (group 1)', 'kafka.sasl_password (group 1)'])
+    // The notice is never written back into a checkpoint.
+    saveScenarioAuthoringDraft(parsed!)
+    expect(localStorage.getItem(localStorage.key(0)!)).not.toContain('withheldCredentials')
   })
 })

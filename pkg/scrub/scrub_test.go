@@ -1650,3 +1650,56 @@ func TestSiteRelativePathKeepsOnlyRecognizedSegments(t *testing.T) {
 		t.Fatal("Salesforce id checksum")
 	}
 }
+
+// A name whose parts are separated is classified alike in every letter case
+// (gRPC metadata and JMS/Kafka property names arrive lower case), and a
+// final "key" is credential material only when qualified as an API key.
+func TestSensitiveNameSeparatedNamesInEveryLetterCase(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"X-RapidAPI-Key", true},
+		{"Ocp-Apim-Subscription-Key", true},
+		{"x-functions-key", true},
+		{"X-Subscription-Key", true},
+		{"X-License-Key", true},
+		{"SIGNING_KEY", true},
+		{"ENCRYPTION_KEY", true},
+		{"subscription.key", true},
+		{"client-secret", true},
+		{"X-API-Key", true},
+		{"private_key", true},
+		{"Idempotency-Key", false},
+		{"Sec-WebSocket-Key", false},
+		{"partition.key", false},
+		{"X-Partition-Key", false},
+		{"sort_key", false},
+		{"X-Request-Id", false},
+	} {
+		for _, spelling := range []string{tc.name, strings.ToLower(tc.name), strings.ToUpper(tc.name)} {
+			if got := SensitiveName(spelling); got != tc.want {
+				t.Errorf("SensitiveName(%q) = %v, want %v", spelling, got, tc.want)
+			}
+		}
+	}
+	for _, name := range []string{"licenseKey", "subscriptionKey", "rapidApiKey"} {
+		if !SensitiveName(name) {
+			t.Errorf("SensitiveName(%q) = false, want true", name)
+		}
+	}
+}
+
+// LegacySensitiveName keeps the rule stored rows were classified by.
+func TestLegacySensitiveNameIsFrozen(t *testing.T) {
+	for _, name := range []string{"x-rapidapi-key", "Ocp-Apim-Subscription-Key", "LICENSE_KEY"} {
+		if LegacySensitiveName(name) {
+			t.Errorf("LegacySensitiveName(%q) = true, want the stored-row rule (false)", name)
+		}
+	}
+	for _, name := range []string{"X-RapidAPI-Key", "client_secret", "API_TOKEN"} {
+		if !LegacySensitiveName(name) {
+			t.Errorf("LegacySensitiveName(%q) = false, want true", name)
+		}
+	}
+}

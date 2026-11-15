@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import {
   buildScriptRuntimeSummary,
+  patchSOAPWSSecurity,
+  setSOAPTimestampEnabled,
+  setSOAPTimestampTTL,
   cloneScriptRuntimeConfig,
   formatBrowserEmulationSummary,
-  formatContentChecks,
   formatDFEChain,
   formatKeyValueLines,
   formatLineList,
@@ -18,7 +20,6 @@ import {
   httpTransportTabIsAvailable,
   parseArrivalSeed,
   parseCommaList,
-  parseContentChecks,
   parseDFEChain,
   parseExactLineList,
   parseKeyValueLines,
@@ -32,6 +33,9 @@ import {
   summarizeRuntimeSettingsReview,
   syncSOAPEnvelopeNamespace,
   transitionScriptProtocol,
+  isUnrunnableLegacyHTTPProtocol,
+  isUntouchedProtocolSeed,
+  SCRIPT_PROTOCOL_OPTIONS,
 } from './scriptEditorRuntimeSettingsModel'
 
 function runtimeConfig(): ScriptConfig {
@@ -74,6 +78,14 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(runtimeSettingsSectionIsAvailable('browser_emulation', protocol)).toBe(true)
     expect(httpTransportTabIsAvailable('browser', protocol)).toBe(false)
   })
+  it('offers the WebSocket section to HTTP scripts with ws_* steps', () => {
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'websocket')).toBe(true)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'http')).toBe(false)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'http', { webSocketSteps: true })).toBe(true)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'http/2', { webSocketSteps: true })).toBe(true)
+    expect(runtimeSettingsSectionIsAvailable('websocket', 'soap', { webSocketSteps: true })).toBe(false)
+    expect(getRuntimeProtocolCapabilities('http', { webSocketSteps: true })).toMatchObject({ webSocket: false, webSocketSettings: true })
+  })
   it('derives protocol capabilities and section availability from one registry', () => {
     expect(getRuntimeProtocolCapabilities('browser')).toMatchObject({ browser: true, httpTransport: true, http: false })
     expect(getRuntimeProtocolCapabilities('java_http')).toMatchObject({ javaHttp: true, httpTransport: true })
@@ -111,7 +123,13 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(httpTransportTabIsAvailable('browser', 'http')).toBe(false)
     expect(httpTransportTabIsAvailable('browser', 'soap')).toBe(false)
     expect(httpTransportTabIsAvailable('connection', 'http')).toBe(true)
-    expect(httpTransportTabIsAvailable('timeouts', 'browser')).toBe(true)
+  })
+
+  it('offers a browser script none of the HTTP transport panels the Playwright runtime ignores', () => {
+    for (const tab of ['request_defaults', 'session_cache', 'connection', 'timeouts', 'tls', 'proxy', 'authentication'] as const) {
+      expect(httpTransportTabIsAvailable(tab, 'browser')).toBe(false)
+      expect(httpTransportTabIsAvailable(tab, 'http')).toBe(true)
+    }
   })
 
   it('summarizes browser emulation for the nav button', () => {
@@ -139,6 +157,12 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     const summary = buildScriptRuntimeSummary({ config: runtimeConfig() })
     expect(summary.runLogicLabel).toBe('0 shared iterations')
     expect(summary.thinkTimeLabel).toBe('fixed / 0s')
+  })
+
+  it('summarizes the proxy mode the engine applies when only a proxy URL is set', () => {
+    expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy: { url: 'http://p:8080' } } } })).toMatchObject({ httpProxyMode: 'custom', httpProxySummary: 'Proxy configured' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } })).toMatchObject({ httpProxyMode: 'none', httpProxySummary: 'Default' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p:8080' } } } }).httpProxyMode).toBe('none')
   })
 
   it('summarizes recorded think time without a meaningless zero duration', () => {
@@ -180,6 +204,32 @@ describe('scriptEditorRuntimeSettingsModel', () => {
       reconnect: false,
     })
     expect(script.actions).toEqual([])
+  })
+
+  it('changes a stored legacy https script to http without touching its steps or settings', () => {
+    const script: ScriptDefinition = {
+      version: '1', name: 'S', protocol: 'https',
+      config: { base_url: 'https://example.test', http: { max_redirects: 5 } },
+      actions: [{ type: 'http_get', name: 'Home', target: '/' }],
+    }
+    expect(isUnrunnableLegacyHTTPProtocol('https')).toBe(true)
+    expect(isUnrunnableLegacyHTTPProtocol('web_http')).toBe(true)
+    expect(isUnrunnableLegacyHTTPProtocol('http')).toBe(false)
+    const next = transitionScriptProtocol(script, 'http')
+    expect(next.script.protocol).toBe('http')
+    expect(next.script.actions).toEqual(script.actions)
+    expect(next.script.config).toEqual(script.config)
+    expect(next.selectedFirstAction).toBe(false)
+  })
+
+  it('switching to Java over HTTP seeds no extractor type and keeps a stored one for review', () => {
+    const script: ScriptDefinition = { version: '1', name: 'S', protocol: 'http', config: { base_url: 'https://example.test' }, actions: [] }
+    const javaHTTP = transitionScriptProtocol(script, 'java_http').script.config.java_http || {}
+    expect(javaHTTP).not.toHaveProperty('extractor_type')
+    expect(javaHTTP).toMatchObject({ codec: 'java_serialized_object_base64', body_encoding: 'base64' })
+
+    const stored = transitionScriptProtocol({ ...script, config: { ...script.config, java_http: { extractor_type: 'xpath' } } }, 'java_http')
+    expect(stored.script.config.java_http?.extractor_type).toBe('xpath')
   })
 
   it('seeds a device observer draft for a local Appium and a simulator', () => {
@@ -260,49 +310,7 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(eventhubs.selectedFirstAction).toBe(false)
   })
 
-  it('round-trips advanced text sections without losing false flags or DFE options', () => {
-    const checks = runtimeConfig().web_runtime?.content_checks
-    expect(parseContentChecks(formatContentChecks(checks))).toEqual(checks)
-
-    const checksWithBoundaries = [
-      {
-        text: 'ERR_CODE',
-        scope: 'body_only',
-        fail_if_found: true,
-        left_boundary: '<error>',
-        right_boundary: '</error>',
-        case_insensitive: true,
-      },
-      {
-        text: 'WARN_CODE',
-        scope: 'any_response',
-        fail_if_found: false,
-        left_boundary: '[',
-        right_boundary: ']',
-      },
-    ]
-    expect(formatContentChecks(checksWithBoundaries)).toBe(
-      'ERR_CODE|body_only|true|<error>|</error>|true\nWARN_CODE|any_response|false|[|]',
-    )
-    expect(parseContentChecks(formatContentChecks(checksWithBoundaries))).toEqual(checksWithBoundaries)
-    expect(parseContentChecks('ERR_CODE|body_only|false\nWARN_CODE|any_response|true', checksWithBoundaries)).toEqual([
-      {
-        text: 'ERR_CODE',
-        scope: 'body_only',
-        fail_if_found: false,
-        left_boundary: '<error>',
-        right_boundary: '</error>',
-        case_insensitive: true,
-      },
-      {
-        text: 'WARN_CODE',
-        scope: 'any_response',
-        fail_if_found: true,
-        left_boundary: '[',
-        right_boundary: ']',
-      },
-    ])
-
+  it('round-trips advanced text sections without losing DFE options', () => {
     const chain = runtimeConfig().web_runtime?.data_formatting?.chain
     expect(parseDFEChain(formatDFEChain(chain))).toEqual(chain)
 
@@ -359,6 +367,50 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(transitionScriptProtocol(explicitFalseFault, 'soap').script.config.soap?.fault_handling).toEqual({
       fail_on_fault: false,
     })
+  })
+
+  it('stamps fail_on_fault when a saved non-SOAP script carrying the server-serialized empty soap block switches to soap', () => {
+    const savedHttp: ScriptDefinition = {
+      name: 'Saved HTTP',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://soap.example.test', soap: { fault_handling: {} } },
+      actions: [{ name: 'Get', type: 'http_request', target: '/' }],
+    }
+    expect(transitionScriptProtocol(savedHttp, 'soap').script.config.soap?.fault_handling).toEqual({ fail_on_fault: true })
+
+    const savedHttpExplicitFalse: ScriptDefinition = {
+      ...savedHttp,
+      config: { ...savedHttp.config, soap: { fault_handling: { fail_on_fault: false } } },
+    }
+    expect(transitionScriptProtocol(savedHttpExplicitFalse, 'soap').script.config.soap?.fault_handling).toEqual({ fail_on_fault: false })
+
+    const savedSoap: ScriptDefinition = { ...savedHttp, protocol: 'soap' }
+    expect(transitionScriptProtocol(savedSoap, 'soap').script.config.soap?.fault_handling?.fail_on_fault).toBeUndefined()
+  })
+
+  it('drops an emptied WS-Security username token and an empty ws_security block', () => {
+    expect(patchSOAPWSSecurity(undefined, 'username_token.nonce', true)).toEqual({ username_token: { nonce: true } })
+    expect(patchSOAPWSSecurity({ username_token: { nonce: true } }, 'username_token.nonce', false)).toBeUndefined()
+    expect(patchSOAPWSSecurity({ username_token: { username: 'svc' } }, 'username_token.username', '')).toBeUndefined()
+    expect(patchSOAPWSSecurity({ username_token: { password_type: 'digest' } }, 'username_token.password_type', 'text')).toBeUndefined()
+    expect(patchSOAPWSSecurity(
+      { username_token: { username: 'svc' }, timestamp: { ttl_seconds: 60 } },
+      'username_token.username',
+      '',
+    )).toEqual({ timestamp: { ttl_seconds: 60 } })
+    expect(patchSOAPWSSecurity({ username_token: { username: 'svc', nonce: true } }, 'username_token.nonce', false))
+      .toEqual({ username_token: { username: 'svc', nonce: false } })
+  })
+
+  it('turns the WS-Security timestamp on and off as a block, with an empty TTL meaning the runtime default', () => {
+    expect(setSOAPTimestampEnabled(undefined, true)).toEqual({ timestamp: {} })
+    expect(setSOAPTimestampEnabled({ timestamp: { ttl_seconds: 120 } }, false)).toBeUndefined()
+    expect(setSOAPTimestampEnabled({ username_token: { username: 'svc' }, timestamp: {} }, false)).toEqual({ username_token: { username: 'svc' } })
+    expect(setSOAPTimestampTTL({ timestamp: {} }, 120)).toEqual({ timestamp: { ttl_seconds: 120 } })
+    // Clearing the TTL keeps the timestamp on with the 300 s default.
+    expect(setSOAPTimestampTTL({ timestamp: { ttl_seconds: 120 } }, undefined)).toEqual({ timestamp: {} })
+    expect(setSOAPTimestampTTL({ timestamp: { ttl_seconds: 120 } }, 0)).toEqual({ timestamp: {} })
   })
 
   it('clones, detects dirty runtime edits, and resets to an isolated baseline', () => {
@@ -437,7 +489,7 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     })
     expect(getImportedRuntimeSectionId('unknown')).toBeNull()
     expect(formatRuntimeSettingStatusLabel('compatibility_only')).toBe('Compatibility-only')
-    expect(formatScriptProtocolLabel('java_vuser')).toBe('Java Vuser')
+    expect(formatScriptProtocolLabel('java_vuser')).toBe('Java VUser')
   })
 })
 
@@ -557,5 +609,47 @@ describe('run block and list helpers', () => {
     expect(scriptHasLLMActions({
       actions: [{ name: 'loop', type: 'control_loop', target: '', control: { steps: [{ name: 'c', type: 'http_request', target: '/', params: { llm_dialect: 'openai' } }] } }],
     } as Parameters<typeof scriptHasLLMActions>[0])).toBe(true)
+  })
+})
+
+describe('transitionScriptProtocol on a new draft', () => {
+  const draft = (): ScriptDefinition => ({ name: 'New draft', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] })
+
+  it('replaces the previous choice: its untouched first step and protocol block go', () => {
+    const websocket = transitionScriptProtocol(draft(), 'websocket').script
+    expect(isUntouchedProtocolSeed(websocket)).toBe(true)
+    const grpc = transitionScriptProtocol(websocket, 'grpc').script
+    expect(grpc.actions.map(action => action.name)).toEqual(['Unary_Call'])
+    expect(grpc.config.websocket).toBeUndefined()
+    expect(grpc.config.grpc).toBeTruthy()
+
+    const http = transitionScriptProtocol(transitionScriptProtocol(draft(), 'soap').script, 'http').script
+    expect(http.config.soap).toBeUndefined()
+    expect(http.actions).toEqual([])
+  })
+
+  it('keeps a step or block the author changed', () => {
+    const websocket = transitionScriptProtocol(draft(), 'websocket').script
+    const edited = { ...websocket, actions: [{ ...websocket.actions[0], target: 'wss://changed.test' }], config: { ...websocket.config, websocket: { ...websocket.config.websocket, origin: 'https://o.test' } } }
+    expect(isUntouchedProtocolSeed(edited)).toBe(false)
+    const grpc = transitionScriptProtocol(edited, 'grpc').script
+    expect(grpc.actions.map(action => action.target)).toEqual(['wss://changed.test'])
+    expect(grpc.config.websocket?.origin).toBe('https://o.test')
+  })
+
+  it('keeps settings of the WebSocket block it re-enters', () => {
+    const script = { ...draft(), config: { base_url: '', websocket: { callback_interval_ms: 250 } } }
+    expect(transitionScriptProtocol(script, 'websocket').script.config.websocket?.callback_interval_ms).toBe(250)
+  })
+
+  it('gives a Kafka draft its defaults and first step', () => {
+    const kafka = transitionScriptProtocol(draft(), 'kafka')
+    expect(kafka.script.config.kafka).toMatchObject({ acks: 'all', mock: true })
+    expect(kafka.script.actions.map(action => action.type)).toEqual(['kafka_produce'])
+    expect(kafka.selectedFirstAction).toBe(true)
+  })
+
+  it('offers only protocols the engine can run', () => {
+    expect(SCRIPT_PROTOCOL_OPTIONS.map(option => option.value)).not.toContain('https')
   })
 })

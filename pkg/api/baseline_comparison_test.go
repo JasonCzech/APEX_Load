@@ -733,3 +733,41 @@ func TestBaselineCaptureDoesNotMatchAmbiguousExternalSources(t *testing.T) {
 		})
 	}
 }
+
+// Group runtime settings follow the scenario rule: a difference is listed, but
+// no runtime value (override_fields included) is returned, in the per-field
+// rows or in the group configuration change rows.
+func TestBaselineSetupDifferencesWithholdGroupRuntimeValues(t *testing.T) {
+	provenance := func(meanMs float64, fields []string, scenarioMean float64) RunArchiveProvenance {
+		return RunArchiveProvenance{
+			ScenarioID:      "s",
+			RuntimeSettings: &RuntimeSettingsOverride{ThinkTime: &dsl.ThinkTimeConfig{Type: "fixed", MeanMs: scenarioMean}},
+			Groups: []TestGroup{{Name: "checkout", Protocol: "http", VUsers: 2, RuntimeSettings: &RuntimeSettingsOverride{
+				ThinkTime:      &dsl.ThinkTimeConfig{Type: "fixed", MeanMs: meanMs},
+				OverrideFields: fields,
+			}}},
+		}
+	}
+	run := func(id string, initial, final RunArchiveProvenance) *baselineComparisonRun {
+		return &baselineComparisonRun{identity: BaselineRunIdentity{ID: id}, manifest: &RunArchiveManifest{Provenance: final, InitialProvenance: &initial}}
+	}
+	current := run("current", provenance(1111, nil, 3333), provenance(2222, nil, 3333))
+	baseline := run("baseline", provenance(4444, []string{"think_time.mean_ms"}, 5555), provenance(4444, []string{"think_time.mean_ms"}, 5555))
+	diffs := baselineSetupDifferences(current, baseline)
+	seen := map[string]bool{}
+	for _, d := range diffs {
+		seen[d.Field] = true
+		for _, value := range []string{d.Current, d.Baseline} {
+			for _, leak := range []string{"1111", "2222", "3333", "4444", "5555", "think_time.mean_ms", "mean_ms"} {
+				if strings.Contains(value, leak) {
+					t.Errorf("%s returns runtime value %q: %q", d.Field, leak, value)
+				}
+			}
+		}
+	}
+	for _, field := range []string{"Group checkout / runtime think_time", "Group checkout / runtime override_fields", "Scenario runtime overrides", "Current run group configuration changes"} {
+		if !seen[field] {
+			t.Errorf("difference %q not listed; got %v", field, seen)
+		}
+	}
+}

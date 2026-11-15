@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
+import { secretReferenceNames } from './protocolRuntimeOptions'
 
 function formatCapabilities(capabilities?: Record<string, unknown>): string {
   return JSON.stringify(capabilities || {}, null, 2)
@@ -58,45 +60,75 @@ export default function AppiumRuntimeFields({
     }
   }
 
+  // Secret references stay references: the URL and capabilities show
+  // {{secret.NAME}} as written and name the project secrets they resolve.
+  const serverReferences = secretReferenceNames(current.server_url)
+  const capabilityReferences = [...new Set(secretReferenceNames(committed))]
+
+  // Laid out in the canonical groups the catalog assigns each field.
   return (
-    <div className="form-grid">
-      <label className="full-width">
-        <span>Appium server URL</span>
-        <input
-          value={current.server_url || ''}
-          onChange={e => onChange({ ...current, server_url: e.target.value })}
-          placeholder="http://127.0.0.1:4723 or https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub"
-        />
-      </label>
-      <label className="full-width">
-        <span>Capabilities (JSON)</span>
-        <textarea
-          rows={7}
-          value={draft}
-          onChange={e => editCapabilities(e.target.value)}
-          aria-invalid={!!draftError}
-          spellCheck={false}
-        />
-        {draftError
-          ? <span className="field-error" role="alert">{draftError}</span>
-          : <span className="field-hint">platformName, appium:automationName, appium:deviceName or appium:udid, and appium:app or appium:bundleId.</span>}
-      </label>
-      <label>
-        <span>Session start timeout (s)</span>
-        <SecondsFromMillisecondsInput
-          valueMs={current.session_timeout_ms}
-          fallbackMs={180000}
-          onChangeMs={value => onChange({ ...current, session_timeout_ms: value || undefined })}
-        />
-      </label>
-      <label>
-        <span>Element wait (s)</span>
-        <SecondsFromMillisecondsInput
-          valueMs={current.element_timeout_ms}
-          fallbackMs={15000}
-          onChangeMs={value => onChange({ ...current, element_timeout_ms: value || undefined })}
-        />
-      </label>
-    </div>
+    <>
+      <CanonicalSubGroup group="target_identity" heading="Target & identity">
+        <div className="form-grid">
+          <label className="full-width" data-catalog-path="config.appium.server_url">
+            <span>Appium server URL</span>
+            <input
+              autoComplete="off"
+              spellCheck={false}
+              value={current.server_url || ''}
+              onChange={e => onChange({ ...current, server_url: e.target.value })}
+              placeholder="http://127.0.0.1:4723 or https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub"
+            />
+            {serverReferences.length > 0 && (
+              <span className="field-hint" data-secret-reference-note>
+                References project secret {serverReferences.join(', ')}, resolved at run time and never shown here.
+              </span>
+            )}
+          </label>
+        </div>
+      </CanonicalSubGroup>
+      <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+        <div className="form-grid">
+          <label data-catalog-path="config.appium.session_timeout_ms">
+            <span>Session start timeout (ms)</span>
+            <MillisecondsInput
+              valueMs={current.session_timeout_ms}
+              fallbackMs={180000}
+              onChangeMs={value => onChange({ ...current, session_timeout_ms: value || undefined })}
+            />
+          </label>
+          <label data-catalog-path="config.appium.element_timeout_ms">
+            <span>Element wait (ms)</span>
+            <MillisecondsInput
+              valueMs={current.element_timeout_ms}
+              fallbackMs={15000}
+              onChangeMs={value => onChange({ ...current, element_timeout_ms: value || undefined })}
+            />
+          </label>
+        </div>
+      </CanonicalSubGroup>
+      <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
+        <div className="form-grid">
+          <label className="full-width" data-catalog-path="config.appium.capabilities">
+            <span>Capabilities (JSON)</span>
+            <textarea
+              rows={7}
+              value={draft}
+              onChange={e => editCapabilities(e.target.value)}
+              aria-invalid={!!draftError}
+              spellCheck={false}
+            />
+            {draftError
+              ? <span className="field-error" role="alert">{draftError}</span>
+              : <span className="field-hint">platformName, appium:automationName, appium:deviceName or appium:udid, and appium:app or appium:bundleId.</span>}
+            {capabilityReferences.length > 0 && (
+              <span className="field-hint" data-secret-reference-note>
+                Capabilities reference project secret {capabilityReferences.join(', ')}, resolved at run time.
+              </span>
+            )}
+          </label>
+        </div>
+      </CanonicalSubGroup>
+    </>
   )
 }

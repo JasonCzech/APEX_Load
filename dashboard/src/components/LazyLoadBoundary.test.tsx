@@ -57,4 +57,26 @@ describe('LazyLoadBoundary', () => {
     await act(async () => button?.click())
     expect(retry).toHaveBeenCalledTimes(1)
   })
+
+  it('renders its fallback as a table row when it sits directly in a table body', async () => {
+    await act(async () => {
+      root.render(
+        <table>
+          <tbody>
+            <LazyLoadBoundary title="Rows could not be loaded." tableRowColSpan={2}>
+              <ThrowingChild fail />
+            </LazyLoadBoundary>
+          </tbody>
+        </table>,
+      )
+    })
+
+    const row = container.querySelector('tbody > tr')
+    const cell = row?.querySelector('td')
+    expect(row).toBeTruthy()
+    expect(cell?.getAttribute('colspan')).toBe('2')
+    expect(cell?.querySelector('[role="alert"]')).toBeTruthy()
+    expect(cell?.textContent).toContain('Rows could not be loaded.')
+    expect(container.querySelector('tbody > div')).toBeNull()
+  })
 })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -77,24 +77,49 @@ describe('HttpRequestDefaultsEditor', () => {
     return { onAddRuntimeAction, onChange }
   }
 
-  it('hides the two-state cookie, cache and trace context controls only when asked', () => {
+  it('offers Default on the cookie, cache and trace controls, which returns them to unset', () => {
+    const select = (path: string) => container.querySelector<HTMLSelectElement>(`[data-catalog-path="${path}"] select`)!
+    let { onChange } = render({ cookies_enabled: false, clear_cookies_per_iteration: true, cache_enabled: true }, 'session')
+    for (const key of ['cookies_enabled', 'clear_cookies_per_iteration', 'cache_enabled'] as const) {
+      act(() => changeSelect(select(`config.http.${key}`), ''))
+      expect(onChange).toHaveBeenLastCalledWith({ [key]: undefined })
+    }
+    render({}, 'session')
+    // Unset reads as Default with the engine default it stands for.
+    expect(select('config.http.cookies_enabled').value).toBe('')
+    expect(select('config.http.cookies_enabled').selectedOptions[0].textContent).toBe('Default (enabled)')
+    expect(select('config.http.cache_enabled').selectedOptions[0].textContent).toBe('Default (disabled)')
+    ;({ onChange } = render({ traceparent: false, traceparent_sampled: false }, 'request'))
+    for (const key of ['traceparent', 'traceparent_sampled'] as const) {
+      expect(select(`config.http.${key}`).value).toBe('false')
+      act(() => changeSelect(select(`config.http.${key}`), ''))
+      expect(onChange).toHaveBeenLastCalledWith({ [key]: undefined })
+    }
+    render({}, 'request')
+    expect(select('config.http.traceparent').selectedOptions[0].textContent).toBe('Default (generate / propagate)')
+    expect(select('config.http.traceparent_sampled').selectedOptions[0].textContent).toBe('Default (sampled)')
+  })
+
+  it('hides the cookie, cache and trace context controls only when asked', () => {
     const texts = () => Array.from(container.querySelectorAll('label')).map(label => (label.querySelector('strong, span')?.textContent || '').trim())
     render({}, 'session')
-    expect(texts()).toEqual(expect.arrayContaining(['Enable cookie jar', 'Clear learned cookies each iteration', 'Simulate HTTP cache']))
+    expect(texts()).toEqual(expect.arrayContaining(['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache']))
     render({}, 'request')
-    expect(texts()).toEqual(expect.arrayContaining(['Trace context', 'Generated trace sampling']))
+    expect(texts()).toEqual(expect.arrayContaining(['Propagate W3C traceparent header', 'Mark synthesized traceparent as sampled']))
     for (const section of ['session', 'request'] as const) {
       act(() => {
         root.render(<HttpRequestDefaultsEditor hideBooleanPolicyControls onChange={vi.fn()} section={section} value={{}} />)
       })
-      for (const hidden of ['Enable cookie jar', 'Clear learned cookies each iteration', 'Simulate HTTP cache', 'Trace context', 'Generated trace sampling']) {
+      for (const hidden of ['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache', 'Propagate W3C traceparent header', 'Mark synthesized traceparent as sampled']) {
         expect(texts()).not.toContain(hidden)
       }
     }
-    // The new-user toggle has no three-state twin and stays.
+    // The override editor renders the new-user toggle three-state too.
     act(() => {
       root.render(<HttpRequestDefaultsEditor hideBooleanPolicyControls onChange={vi.fn()} section="session" value={{}} />)
     })
+    expect(container.textContent).not.toContain('Simulate a new user each iteration')
+    render({}, 'session')
     expect(container.textContent).toContain('Simulate a new user each iteration')
   })
 
@@ -261,6 +286,81 @@ describe('HttpRequestDefaultsEditor', () => {
     })
   })
 
+  describe('pinned cookies typed one key at a time', () => {
+    let latest: HTTPConfig
+    function Stateful({ initial }: { initial: HTTPConfig }) {
+      const [value, setValue] = useState(initial)
+      latest = value
+      return <HttpRequestDefaultsEditor section="session" value={value} onChange={patch => setValue(current => ({ ...current, ...patch }))} />
+    }
+    const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+    function typeKeys(element: HTMLInputElement, text: string) {
+      for (const character of text) {
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, element.value + character)
+          element.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+    }
+
+    it('keeps a space typed inside a value', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'n=' }] }} />))
+      const value = input('Pinned cookie 1 value')
+      typeKeys(value, 'a b')
+      expect(value.value).toBe('a b')
+      expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'n=a b', enabled: true }])
+    })
+
+    it('refuses a typed ";" with a message instead of adding a row', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'n=a' }] }} />))
+      const value = input('Pinned cookie 1 value')
+      typeKeys(value, ';b')
+      expect(value.value).toBe('a;b')
+      expect(value.getAttribute('aria-invalid')).toBe('true')
+      expect(container.textContent).toContain('A cookie value cannot contain ";".')
+      expect(container.querySelector('input[aria-label="Pinned cookie 2 name"]')).toBeNull()
+      expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'n=a' }])
+    })
+
+    it('refuses an "=" typed in a name instead of moving text into the value', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'na=v' }] }} />))
+      typeKeys(input('Pinned cookie 1 name'), '=me')
+      expect(container.textContent).toContain('A cookie name cannot contain "=" or ";".')
+      expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'na=v' }])
+    })
+
+    it('keeps each row\'s typed text and error to that row', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'a=1' }, { name: 'Cookie', value: 'b=2' }] }} />))
+      typeKeys(input('Pinned cookie 1 value'), ';x')
+      act(() => { input('Pinned cookie 1 value').dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+      typeKeys(input('Pinned cookie 2 value'), '0')
+      expect(input('Pinned cookie 1 value').value).toBe('1;x')
+      expect(input('Pinned cookie 1 value').getAttribute('aria-invalid')).toBe('true')
+      expect(input('Pinned cookie 2 value').value).toBe('20')
+      expect(input('Pinned cookie 2 value').getAttribute('aria-invalid')).toBeNull()
+      expect(latest.default_header_list?.map(entry => entry.value)).toEqual(['a=1', 'b=20'])
+      typeKeys(input('Pinned cookie 2 value'), ';')
+      expect(input('Pinned cookie 1 value').value).toBe('1;x')
+      expect(input('Pinned cookie 2 value').value).toBe('20;')
+      // Removing a row keeps the other row's draft with that row.
+      act(() => click(container.querySelector('button[aria-label="Remove pinned cookie 1"]')))
+      expect(input('Pinned cookie 1 value').value).toBe('20;')
+      expect(input('Pinned cookie 1 value').getAttribute('aria-invalid')).toBe('true')
+    })
+
+    it('keeps each Cookie entry in place and a combined entry whole when one cookie is edited', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [
+        { name: 'Cookie', value: 'a=1; b=2' },
+        { name: 'X-Tenant', value: 'one' },
+      ] }} />))
+      typeKeys(input('Pinned cookie 2 value'), '0')
+      expect(latest.default_header_list).toEqual([
+        { name: 'Cookie', value: 'a=1; b=20', enabled: true },
+        { name: 'X-Tenant', value: 'one' },
+      ])
+    })
+  })
+
   it('treats cookie names as case-sensitive', () => {
     expect(countPinnedCookieErrors({
       default_header_list: [
@@ -315,7 +415,7 @@ describe('HttpRequestDefaultsEditor', () => {
     expect(previewRows[0].textContent).toContain('authored-agent')
     expect(previewRows[0].textContent).not.toContain('typed-agent')
     expect(container.querySelector('.http-preview-suppressed')?.textContent).toContain('Typed setting')
-    expect(container.querySelector('.http-preview-suppressed')?.textContent).toContain('Script default')
+    expect(container.querySelector('.http-preview-suppressed')?.textContent).toContain('Script value')
   })
 
   it('includes typed authentication in the effective preview', () => {
@@ -338,7 +438,7 @@ describe('HttpRequestDefaultsEditor', () => {
 
     act(() => click(Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Show preview') || null))
     expect(container.textContent).toContain('Typed setting')
-    expect(container.textContent).toContain('Script default')
+    expect(container.textContent).toContain('Script value')
     expect(container.textContent).toContain('Action override')
   })
 

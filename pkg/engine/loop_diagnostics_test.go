@@ -3,9 +3,11 @@ package engine
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/internal/testlog"
@@ -15,8 +17,11 @@ func TestWarnLoopTruncation_DedupesPerKey(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	warnLoopTruncation(logger, "dedupe-test-loop", 5000, 1000)
-	warnLoopTruncation(logger, "dedupe-test-loop", 5000, 1000)
+	// The dedupe key is process-wide, so each run (-count above 1) needs its
+	// own action name.
+	name := fmt.Sprintf("dedupe-test-loop-%d", time.Now().UnixNano())
+	warnLoopTruncation(logger, name, 5000, 1000)
+	warnLoopTruncation(logger, name, 5000, 1000)
 
 	if got := strings.Count(buf.String(), "truncated"); got != 1 {
 		t.Fatalf("expected exactly 1 warning (deduped), got %d; log=%q", got, buf.String())
@@ -55,8 +60,10 @@ func TestControlLoop_ConditionSafetyCapWarns(t *testing.T) {
 	testlog.SetDefault(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	proto := &captureProtocol{}
+	// A per-run action name keeps the process-wide dedupe key fresh, also on
+	// a repeated run (-count above 1).
 	loop := dsl.Action{
-		Name: "condition-safety-cap-test",
+		Name: fmt.Sprintf("condition-safety-cap-test-%d", time.Now().UnixNano()),
 		Type: "control_loop",
 		Control: &dsl.ControlFlow{
 			Condition: &dsl.Condition{Expr: "true"},

@@ -16,7 +16,9 @@ func sessionIdentityOverride(identities ...dsl.BrowserIdentity) *RuntimeSettings
 
 // saveIdentityEdit stores first, masks it for the editor, lets edit build the
 // next submission from the masked identities, and saves it the way a scenario
-// save does. It returns the stored values of both saves keyed by username.
+// update does. It returns the stored values of both saves keyed by username.
+// The governed store is create-only, so the update must never seal a value
+// under a name the first save already holds.
 func saveIdentityEdit(t *testing.T, first *RuntimeSettingsOverride, edit func(masked []dsl.BrowserIdentity) []dsl.BrowserIdentity) (map[string]string, map[string]string, []dsl.BrowserIdentity) {
 	t.Helper()
 	stored, firstValues, _, err := protectLegacyRuntimeOverrideSecrets("scn-1", 0, nil, first)
@@ -30,17 +32,19 @@ func saveIdentityEdit(t *testing.T, first *RuntimeSettingsOverride, edit func(ma
 	masked := maskRuntimeSettingsForEditor(stored)
 	incoming := sessionIdentityOverride(edit(masked.BrowserConfig.Session.Identities)...)
 	reconciled := reconcileGroupRuntimeSecrets(incoming, stored)
-	next, nextValues, _, err := protectLegacyRuntimeOverrideSecrets("scn-1", 0, nil, reconciled)
+	next, nextValues, _, err := protectScenarioUpdateRuntimeOverrideSecrets("scn-1", "scn-1:save:second", 0, reconciled)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Persist: the stored secret values after the second save are the first
-	// save's plus the second save's (which overwrite by name).
+	// Persist create-only: a name the first save holds cannot be written again.
 	all := map[string]string{}
 	for name, value := range firstValues {
 		all[name] = value
 	}
 	for name, value := range nextValues {
+		if _, exists := all[name]; exists {
+			t.Fatalf("update seals a new value under %s, which already holds a stored value", name)
+		}
 		all[name] = value
 	}
 	nextByUser := map[string]string{}
@@ -175,7 +179,7 @@ func TestKafkaBrokerSentinelsRefusedAfterListEdit(t *testing.T) {
 	} {
 		incoming := &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{Brokers: brokers}}
 		_, _, _, err := protectLegacyRuntimeOverrideSecrets("scn-2", 0, nil, reconcileGroupRuntimeSecrets(incoming, stored))
-		if err == nil || !strings.Contains(err.Error(), "re-enter the credential brokers") {
+		if err == nil || !strings.Contains(err.Error(), "kafka.brokers.") || !strings.Contains(err.Error(), "the broker list changed") {
 			t.Errorf("%s: save accepted an unmatched broker sentinel (err %v)", name, err)
 		}
 	}

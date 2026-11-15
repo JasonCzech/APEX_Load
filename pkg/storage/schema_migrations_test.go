@@ -155,3 +155,32 @@ func TestBrowserSchemaPreservesPublishedAuthoringRelease(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+// A controller built before partial runtime override rows existed must not
+// start against a database this build opened: it would read
+// override_fields rows as whole-section rows and wipe what they leave out.
+func TestControllerBeforePartialOverrideRowsRefusesADatabaseThatMayHoldThem(t *testing.T) {
+	marker := -1
+	for index, release := range schemaReleases {
+		if release.Name == partialRuntimeOverrideRowsPhase {
+			marker = index
+		}
+	}
+	if marker < 0 {
+		t.Fatalf("no schema release named %q", partialRuntimeOverrideRowsPhase)
+	}
+	path := t.TempDir() + "/partial-rows.db"
+	store, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("open with the current build: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	current := schemaReleases
+	schemaReleases = append([]schemaRelease(nil), current[:marker]...)
+	defer func() { schemaReleases = current }()
+	if _, err := NewSQLiteStore(path); err == nil || !strings.Contains(err.Error(), "newer than supported") {
+		t.Fatalf("a pre-release controller opened the database: %v", err)
+	}
+}

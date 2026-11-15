@@ -40,6 +40,28 @@ const baseScript: ScriptDefinition = {
 }
 
 describe('buildLocalReplayPreflight', () => {
+  it('refuses a database driver this build does not link, as the server preflight does', () => {
+    const database = (driver: string): ScriptDefinition => ({
+      name: 'orders', version: '1.0', protocol: 'database',
+      config: { base_url: '', database: { driver, dsn: 'DSN=orders' } },
+      actions: [{ name: 'select', type: 'db_query', target: 'SELECT 1' }],
+    })
+    for (const driver of ['odbc', 'oracle', 'MySQL']) {
+      const preflight = buildLocalReplayPreflight(database(driver))
+      expect(preflight.valid).toBe(false)
+      const check = preflight.checks?.find(item => item.id === 'database_driver')
+      expect(check).toMatchObject({ label: 'Database driver', status: 'fail' })
+      expect(check?.detail).toContain(`config.database.driver "${driver}" is not included in this build; choose postgres or sqlite`)
+      expect(preflight.issues).toContain(`config.database.driver "${driver}" is not included in this build; choose postgres or sqlite`)
+    }
+    for (const driver of ['postgres', 'sqlite', 'sqlite3']) {
+      const preflight = buildLocalReplayPreflight(database(driver))
+      expect(preflight.valid).toBe(true)
+      expect(preflight.checks?.find(item => item.id === 'database_driver')).toMatchObject({ status: 'pass', detail: 'The database driver is included in this build.' })
+    }
+    expect(buildLocalReplayPreflight(baseScript).checks?.some(item => item.id === 'database_driver')).toBe(false)
+  })
+
   it('names a secret only an inactive proxy credential uses instead of claiming none is referenced', () => {
     const script: ScriptDefinition = {
       ...baseScript,
@@ -795,7 +817,7 @@ describe('buildLocalReplayPreflight', () => {
     expect(preflight.valid).toBe(true)
     expect(preflight.checks?.find(check => check.id === 'evidence_capture')).toMatchObject({
       status: 'warn',
-      detail: 'Screenshot capture is disabled; enable per_action or on_failure before using replay as promotion evidence.',
+      detail: 'Screenshot capture is disabled; enable per_action or on_error before using replay as promotion evidence.',
     })
   })
   it.each(['http', 'java_vuser', 'sap_gui'])('does not claim %s runtime availability from static checks', protocol => {

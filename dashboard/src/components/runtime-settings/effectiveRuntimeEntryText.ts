@@ -1,6 +1,6 @@
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './canonicalRuntimeTaxonomy'
 import {
-  buildEffectiveRuntimeSummary,
+  effectiveRuntimeSummaryFor,
   type EffectiveRuntimeEntry,
   type EffectiveRuntimeGroupSource,
   type StoredRuntimeRow,
@@ -11,7 +11,7 @@ import {
 
 /** The summary entry for one path, resolved exactly as EffectiveRuntimeSettingsView resolves it. */
 export function effectiveRuntimeEntry(group: EffectiveRuntimeGroupSource, scenarioRow: StoredRuntimeRow, path: string): EffectiveRuntimeEntry | undefined {
-  for (const category of buildEffectiveRuntimeSummary(group, scenarioRow).categories) {
+  for (const category of effectiveRuntimeSummaryFor(group, scenarioRow).categories) {
     const entry = category.entries.find(candidate => candidate.path === path)
     if (entry) return entry
   }
@@ -19,11 +19,14 @@ export function effectiveRuntimeEntry(group: EffectiveRuntimeGroupSource, scenar
 }
 
 /**
- * The entry's text with its layer in parentheses ("5 (scenario default)"). A script value, or a
- * value whose layer is unknown (legacy rows), reads as the bare text; the schedule's note on a
- * removed script cap is part of the text already.
+ * The entry's text with its layer in parentheses ("5 (scenario default)", or the row's name a
+ * run surface gives, "5 (run default)"). A script value, or a value whose layer is unknown
+ * (legacy rows), reads as the bare text; the schedule's note on a removed script cap is part of
+ * the text already.
  */
-export function formatEffectiveRuntimeEntryInline(entry: EffectiveRuntimeEntry): string {
+export function formatEffectiveRuntimeEntryInline(entry: EffectiveRuntimeEntry, scenarioRowLabel?: string): string {
   if (!entry.provenance || entry.provenance === 'script') return entry.text
-  return `${entry.text} (${RUNTIME_VALUE_PROVENANCE_LABELS[entry.provenance].toLowerCase()})`
+  const label = entry.provenanceLabel
+    ?? (entry.provenance === 'scenario_default' && scenarioRowLabel ? scenarioRowLabel : RUNTIME_VALUE_PROVENANCE_LABELS[entry.provenance])
+  return `${entry.text} (${label.toLowerCase()})`
 }

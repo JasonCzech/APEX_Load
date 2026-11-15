@@ -1,4 +1,5 @@
 import { useScenarioRunHistory } from './useScenarioRunHistory'
+import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import MonitorRuleEditor from './MonitorRuleEditor'
 import ObjectHistory from './ObjectHistory'
 import ObjectArchiveControls from './ObjectArchiveControls'
@@ -52,8 +53,9 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
-import { effectiveRuntimeSection, formatPacing, formatThinkTime, formatErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatReviewErrorHandling, formatReviewTiming, resolveRuntimeOverrideFields, runtimeBrowserSettings, runtimeOverrideRowFromDraft, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
+import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
 import ReplaceScenarioScriptsModal from './ReplaceScenarioScriptsModal'
 import type { ClosedVUserConfig, ClosedVUserDefinition, GoalDrivenARTConfig, GoalDrivenConfig, GoalDrivenGroupDefinition, SteppedRampConfig, SteppedRampDefinition } from '../types/goals'
@@ -97,10 +99,15 @@ import {
   scenarioGroupWithRuntimeSettings,
   reseedScenarioGroups,
   runtimeSettingsFromForm,
+  copiedMaskedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   seededScenarioRuntime,
   withAdaptedGoalBounds,
   withScenarioErrorHandlingFlag,
+  scenarioErrorHandlingSelectValue,
+  scenarioRuntimeSectionsReplacedBySeed,
+  scenarioConstituentScriptsFingerprint,
+  jsonArrayAfter,
   emptyScenarioForm,
   emptyScenarioGroup,
 } from './scenarioFormModel'
@@ -129,6 +136,7 @@ import type { RunLoadProfilePreview } from './newTestRunModel'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import { retargetRecent } from '../desktop/desktopRecents'
 import { savedScenarioBuilderHash } from './importScenario'
+import ScenarioRuntimeRepairNotice from './ScenarioRuntimeRepairNotice'
 import { persistBuilderScenario, persistScenarioProjectDraft, restoreScenarioDraftBaseline } from './scenarioAuthoringWorkflow'
 import { AuthoringCreateNeedsNewIntent, forgetAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
 import type { ScenarioFormState, ScenarioFormGroup, ScenarioStartChoice } from '../types/scenarioAuthoring'
@@ -195,6 +203,13 @@ interface ScenarioConflictState {
   current: { baseline: ScenarioAuthoringBaseline; scenario: StoredScenario; form: ScenarioFormState } | null
 }
 
+/** A group's entry in the Runtime scope select: how many paths its own row overrides, or that it inherits all. */
+function runtimeScopeGroupOptionLabel(name: string, runtimeSettings?: ScenarioRuntimeSettingsDraft): string {
+  const row = runtimeOverrideRowFromDraft(runtimeSettings)
+  const count = row ? resolveRuntimeOverrideFields(row).length : 0
+  return count > 0 ? `${name} — ${count} override${count === 1 ? '' : 's'}` : `${name} — inherits all`
+}
+
 function scenarioConflictReason(error: unknown): string {
   if (error instanceof ApiError && error.status === 412) return 'Another change was saved to this scenario after your draft was loaded. Load the current baseline, review the differences and reapply your draft.'
   if (error instanceof ApiError && error.status === 428) return 'This project requires revision-checked scenario saves. Load the current baseline before saving your draft.'
@@ -231,7 +246,9 @@ const runSettingsSections: Array<{ label: string; tab: RunSettingsTab; section?:
   { label: 'Ramp pattern', tab: 'scenario', section: 'stages' },
   { label: 'Run phases', tab: 'scenario', section: 'phases' },
   { label: 'Advanced settings', tab: 'scenario', section: 'advanced' },
-  { label: 'Browser/script runtime', tab: 'runtime' },
+  // The scenario's runtime settings editor (scenario defaults and per-group
+  // overrides of the scripts' runtime settings, by canonical group).
+  { label: 'Runtime settings', tab: 'runtime' },
   { label: 'Controller/generator', tab: 'infrastructure' },
 ]
 
@@ -355,22 +372,6 @@ function scenarioSeedFromPreset(preset: ScenarioShapePreset): ScenarioSeed {
  * resolver (each partial layer contributes only the paths it lists, laid over the layers below),
  * or `inherits` when the top layer lists nothing inside it.
  */
-function formatReviewTiming(
-  section: 'pacing' | 'think_time',
-  layers: Array<ScenarioRuntimeSettingsDraft | undefined>,
-  inherits: string,
-): string {
-  const source = runtimeSectionSource(section, layers)
-  if (source?.layer !== 0) return inherits
-  const value = effectiveRuntimeSection<unknown>(section, layers)
-  const text = section === 'pacing'
-    ? formatPacing(value as RuntimeSettingsOverride['pacing'])
-    : formatThinkTime(value as RuntimeSettingsOverride['think_time'])
-  if (text) return text
-  if (source.whole) return inherits
-  return section === 'pacing' ? 'script pacing with overridden fields' : 'script think time with overridden fields'
-}
-
 function scenarioSeedFromForm(form: ScenarioFormState): ScenarioSeed {
   return {
     duration: form.duration,
@@ -388,7 +389,7 @@ function scenarioSeedFromForm(form: ScenarioFormState): ScenarioSeed {
     goal: goalConfigFromForm(form),
     // The current runtime defaults travel as the seed's runtime_settings, so a
     // re-seed keeps them; shape adaptation reads the pacing it may replace.
-    pacing: form.runtime_settings?.pacing ? { ...form.runtime_settings.pacing } as ScenarioSeed['pacing'] : undefined, // runtime-row-v1-write: seed carries the authored row
+    pacing: effectiveRuntimeSection<ScenarioSeed['pacing']>('pacing', [form.runtime_settings]),
     runtime_settings: form.runtime_settings ? structuredClone(form.runtime_settings) : undefined,
   }
 }
@@ -411,24 +412,12 @@ function formatProfileLoad(value: number, runtimeTarget?: 'tps' | 'vusers') {
 }
 
 /** The two error-handling defaults on the Advanced card: Inherit leaves each script's own
- *  setting (continue-on-error stays on unless a layer disables it). */
+ *  setting (continue-on-error stays on unless a layer disables it), named as the runtime
+ *  editors name the script's value. */
 const ERROR_HANDLING_ASSURANCE_CARDS = [
-  { flag: 'continue_on_error', title: 'Continue on action errors', description: 'Keep collecting resilience evidence after request-level failures.', inheritLabel: 'Inherit (on unless a script disables it)' },
-  { flag: 'snapshot_on_error', title: 'Snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: "Inherit (each script's setting)" },
+  { flag: 'continue_on_error', title: runtimeConfigFieldLabel('error_handling.continue_on_error') ?? 'Continue iteration on action error', description: 'Keep collecting resilience evidence after request-level failures.', inheritLabel: 'Inherit (on unless a script disables it)' },
+  { flag: 'snapshot_on_error', title: runtimeConfigFieldLabel('error_handling.snapshot_on_error') ?? 'Capture exchange snapshot on error', description: 'Preserve request/response context for failed actions.', inheritLabel: INHERIT_SCRIPT_VALUE },
 ] as const
-
-/**
- * The scenario default an error-handling select shows, read through the shared row resolver: ''
- * when the scenario row does not set it (each script's own setting applies), else 'true' or
- * 'false'. A v1 error_handling section applies whole, so a snapshot flag it omits runs as false;
- * an omitted continue-on-error stays on, as the scenario policy says.
- */
-function scenarioErrorHandlingSelectValue(row: RuntimeSettingsOverride | undefined, flag: 'continue_on_error' | 'snapshot_on_error'): '' | 'true' | 'false' {
-  const { index, value } = resolveRuntimeRowsValue(`error_handling.${flag}`, [row])
-  if (index < 0) return ''
-  if (typeof value === 'boolean') return value ? 'true' : 'false'
-  return flag === 'snapshot_on_error' && !isPartialRuntimeDraft(row) ? 'false' : ''
-}
 
 function findScriptById(scripts: StoredScript[], scriptId?: string) {
   if (!scriptId) return undefined
@@ -930,6 +919,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // offered with that error only.
   const [createNeedsNewIntent, setCreateNeedsNewIntent] = useState('')
   const [form, setForm] = useState<ScenarioFormState>(() => emptyScenarioForm())
+  // The form serialized once per change, shared by the fingerprints and the dirty check.
+  const formJson = useMemo(() => JSON.stringify(form), [form])
   // Reloads a telemetry policy select after a save check found its list stale.
   const [telemetryPolicyRefresh, setTelemetryPolicyRefresh] = useState(0)
   const [telemetryBudgetPolicyRefresh, setTelemetryBudgetPolicyRefresh] = useState(0)
@@ -955,6 +946,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [savedNotice, setSavedNotice] = useState('')
   const [inputsNotice, setInputsNotice] = useState('')
   const [savedInputWarnings, setSavedInputWarnings] = useState<EffectiveInputsIssue[]>([])
+  // Why the last browser checkpoint was not written (typed credentials, storage).
+  const [autosaveSkipped, setAutosaveSkipped] = useState('')
+  // A starter template whose runtime settings would replace authored scenario defaults, held until
+  // the author confirms (Keep current defaults leaves the form as it is).
+  const [pendingTemplateReplace, setPendingTemplateReplace] = useState<{ templateId: string; name: string; sections: string[] } | null>(null)
   const [runtimeScope, setRuntimeScope] = useState('defaults')
   const [reviewScriptId, setReviewScriptId] = useState<string | null>(null)
   useEffect(() => {
@@ -1862,6 +1858,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Reset every builder field to a pristine "new scenario" state. Does not touch
   // showForm/view or the persisted draft — callers decide those.
   const resetBuilderToBlank = useCallback(() => {
+    setAutosaveSkipped('')
     setScenarioReleaseId('')
     setNewScenarioReleaseName('')
     setScriptReleaseFilter('all')
@@ -1874,6 +1871,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     activeCheckpointSavedAtRef.current = ''
     autosaveSavedAtRef.current = ''
     autosaveReplacedRef.current = null
+    setPendingTemplateReplace(null)
     scenarioDraftGenerationRef.current += 1
     setGoalSizingError('')
     setGoalBaselineLoadingId('')
@@ -2273,6 +2271,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidationError('')
     setModelFamilyChoice('')
     markWizardStepVisited('source')
+    setSavedNotice(copiedMaskedCredentialNotice(scenario))
     void loadScenarioRuns(scenario)
   }
 
@@ -2308,6 +2307,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // one the author picked.
   const selectShapeOption = (shapeId: string, auto = false) => {
     autoPickedShapeRef.current = auto ? shapeId : ''
+    setPendingTemplateReplace(null)
     setModelFamilyChoice('')
     if (shapeId === PRODUCTION_REPLAY_SHAPE_ID) {
       setSelectedShapeId('')
@@ -2367,13 +2367,25 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     markWizardStepVisited('source')
   }
 
-  const applyLoadModelTemplate = (templateId: string) => {
+  // confirmed skips the notice for a template whose runtime settings replace authored defaults.
+  const applyLoadModelTemplate = (templateId: string, confirmed = false) => {
+    const template = loadModelTemplates.find(item => item.id === templateId)
+    const seed = template ? adaptScenarioShapeDefaults(template.shape_id, scenarioSeedFromTemplate(template), {
+      duration: form.duration,
+      groups: form.groups,
+      goalTps: form.goal_config?.target_average_tps,
+    }) : undefined
+    const replaced = seed && !confirmed ? scenarioRuntimeSectionsReplacedBySeed(form.runtime_settings, seed) : []
+    if (template && replaced.length > 0) {
+      setPendingTemplateReplace({ templateId, name: template.name, sections: replaced })
+      return
+    }
+    setPendingTemplateReplace(null)
     autoPickedShapeRef.current = ''
     setSelectedLoadModelTemplateId(templateId)
     setLoadModelValidation(null)
     setLoadModelValidationError('')
-    const template = loadModelTemplates.find(item => item.id === templateId)
-    if (!template) return
+    if (!template || !seed) return
     setSelectedShapeId(template.shape_id)
     setSelectedCloneScenarioId('')
     setScenarioSourceMode('shape')
@@ -2381,11 +2393,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScriptSelectionTargetIndex(null)
     setStageGroupIndex(0)
     markWizardStepVisited('source')
-    const seed = adaptScenarioShapeDefaults(template.shape_id, scenarioSeedFromTemplate(template), {
-      duration: form.duration,
-      groups: form.groups,
-      goalTps: form.goal_config?.target_average_tps,
-    })
     if (template.shape_id === 'closed-vuser') closedRampDownEnabledOnceRef.current.clear()
 	if (template.shape_id === 'open-arrival-rate' || template.shape_id === 'goal-based') goalGuardrailsEditedRef.current = false
     seedFormFromScenario(seed)
@@ -2741,12 +2748,20 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   // Protocols represented in the scenario, so the scenario-defaults editor keeps
   // every section editable that at least one group can use. Before any group is
-  // added, every section stays available.
+  // added, every section stays available, SOAP and native protocols included.
   const scenarioDefaultProtocols = (() => {
     const protocols = formGroups
       .map(group => findScriptById(scripts, group.script_id)?.protocol)
       .filter((protocol): protocol is string => Boolean(protocol && protocol.trim()))
-    return protocols.length > 0 ? protocols : ['http', 'browser', 'java_vuser']
+    return protocols.length > 0 ? protocols : ALL_RUNTIME_SECTION_PROTOCOLS
+  })()
+  // Whether any group's script runs ws_* steps, so the scenario-defaults editor
+  // offers the WebSocket section to HTTP groups; unknown while a group's script
+  // body is not loaded (the editor then offers it).
+  const scenarioUsesWebSocketSteps = (() => {
+    const bodies = formGroups.map(group => findScriptById(scripts, group.script_id)?.script)
+    if (bodies.length === 0 || bodies.some(body => !body)) return undefined
+    return bodies.some(body => scriptUsesWebSocketSteps(body))
   })()
 
   // The scenario-defaults editor owns the canonical runtime_settings object.
@@ -3024,13 +3039,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidation(null)
   }
 
-  // Semantic revisions survive a library refresh but invalidate changed inputs or scripts.
-  const formValidationFingerprint = JSON.stringify([form, selectedShapeId, scenarioSourceMode])
-  const constituentScriptsFingerprint = JSON.stringify(
-    form.groups.map(group => {
-      const script = scripts.find(script => script.id === group.script_id)
-      return script ? [script.id, script.version, script.protocol, script.authoring_health, script.script] : null
-    }),
+  // Semantic revisions survive a library refresh but invalidate changed inputs or scripts. The
+  // form is serialized once per change and the script bodies only when the groups' scripts or
+  // the script list change, not on every keystroke.
+  const formValidationFingerprint = useMemo(() => jsonArrayAfter(formJson, [selectedShapeId, scenarioSourceMode]), [formJson, scenarioSourceMode, selectedShapeId])
+  const groupScriptIdsKey = useMemo(() => JSON.stringify(form.groups.map(group => group.script_id ?? null)), [form.groups])
+  const constituentScriptsFingerprint = useMemo(
+    () => scenarioConstituentScriptsFingerprint(JSON.parse(groupScriptIdsKey) as Array<string | null>, scripts),
+    [groupScriptIdsKey, scripts],
   )
   const validationRevision = useRef(0)
   useEffect(() => {
@@ -3370,7 +3386,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     onScenarioViewChange?.('library')
   }
 
-  const checkpointFingerprint = JSON.stringify([form, scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId])
+  const checkpointFingerprint = useMemo(
+    () => jsonArrayAfter(formJson, [scenarioSourceMode, scenarioStartChoice, selectedShapeId, selectedLoadModelTemplateId, selectedCloneScenarioId]),
+    [formJson, scenarioSourceMode, scenarioStartChoice, selectedCloneScenarioId, selectedLoadModelTemplateId, selectedShapeId],
+  )
   // The baseline an edit checkpoint records, unless its original holds values
   // a browser checkpoint must not keep (the checkpoint then falls back to the
   // listed update time).
@@ -3378,7 +3397,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const baselineForm = parseScenarioForm(editingBaselineFormRef.current)
     const baselineTag = scenarioBaseline?.etag || resumedBaselineTagRef.current
     if (!editingId || !baselineTag || !baselineForm) return {}
-    try { assertDraftHasNoInlineCredentials(baselineForm) } catch { return {} }
+    try { assertDraftHasNoInlineCredentials(baselineForm, { allowMasks: true }) } catch { return {} }
     return { baselineTag, baselineForm, baselineShapeId: originalShapeIdRef.current }
   }
   const buildBrowserDraft = (): ScenarioAuthoringDraft => ({
@@ -3401,7 +3420,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       // A create intent is this browser's, never the project's.
       document = buildBrowserDraft()
       delete document.createIntent
-      assertDraftHasNoInlineCredentials(document.form)
+      assertDraftHasNoInlineCredentials(document.form, { allowMasks: Boolean(editingId) })
     } catch (cause) {
       setError(getErrorMessage(cause, 'Unable to save the draft. Your edits remain here.'))
       return false
@@ -3658,9 +3677,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setWizardStep(draft.step); setMaxVisitedWizardIndex(draft.visited)
     setShowForm(true); onScenarioViewChange?.('builder')
     checkpointBaselineRef.current = resumedFingerprint
-    setSavedNotice(draft.editingId && !canResumeEdit ? 'Resumed as a new scenario because the original changed or is unavailable. Review before saving.'
+    const withheld = draft.withheldCredentials?.length
+      ? ` Typed credentials this draft held were removed: ${draft.withheldCredentials.join(', ')}. Re-enter them as {{secret.NAME}} references to project credentials.`
+      : ''
+    setSavedNotice((draft.editingId && !canResumeEdit ? 'Resumed as a new scenario because the original changed or is unavailable. Review before saving.'
       : openedName !== undefined ? `Opened the draft “${openedName}”. Save keeps it as a draft until it is complete, then saves it as a scenario.`
-        : 'Resumed unsaved work from this browser. Validate the current scripts before configuring a run.')
+        : 'Resumed unsaved work from this browser. Validate the current scripts before configuring a run.') + withheld)
   }
   // Opens a project draft in the builder; says whether it opened, failed (with
   // the reason shown) or was set aside for something opened meanwhile.
@@ -3829,7 +3851,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const currentWizardIndex = scenarioWizardSteps.findIndex(step => step.id === wizardStep)
   const scenarioBuilderDirty = showForm && (Boolean(monitorEditorError) || checkpointBaselineRef.current !== checkpointFingerprint && (
     editingId
-      ? Boolean(editingBaselineFormRef.current) && (JSON.stringify(form) !== editingBaselineFormRef.current || sourcePending)
+      ? Boolean(editingBaselineFormRef.current) && (formJson !== editingBaselineFormRef.current || sourcePending)
       : hasScenarioBuilderProgress({ form, scenarioStartChoice, maxVisitedWizardIndex })
   ))
   resetScenarioBuilderRef.current = resetScenarioBuilder
@@ -3873,7 +3895,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       saveScenarioAuthoringDraft(draft)
       activeCheckpointSavedAtRef.current = draft.savedAt
       autosaveSavedAtRef.current = draft.savedAt
-    } catch { /* best effort */ }
+      setAutosaveSkipped('')
+    } catch (cause) {
+      // Best effort, but never silent: a reload would lose these edits.
+      setAutosaveSkipped(getErrorMessage(cause, 'The browser could not store a checkpoint.'))
+    }
   }
   writeOwnCheckpointRef.current = writeOwnCheckpoint
   useEffect(() => {
@@ -4365,6 +4391,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         {template.name}
                       </button>
                     ))}</details>}
+                    {pendingTemplateReplace && option.templates.some(template => template.id === pendingTemplateReplace.templateId) && (
+                      <div className="scenario-save-notice" role="alert" data-testid="scenario-template-replace-confirm">
+                        <p>{`${pendingTemplateReplace.name} brings its own runtime settings and replaces these scenario defaults: ${pendingTemplateReplace.sections.join(', ')}.`}</p>
+                        <button type="button" className="btn btn-sm btn-primary" onClick={() => applyLoadModelTemplate(pendingTemplateReplace.templateId, true)}>Apply template</button>
+                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPendingTemplateReplace(null)}>Keep current defaults</button>
+                      </div>
+                    )}
                   </div>
                 </div>
   )
@@ -5239,8 +5272,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </>)}
             {runSettingsTab === 'runtime' && (
               <>
-              <label className="scenario-field"><span>Runtime scope</span><select aria-label="Runtime scope" className="settings-input" value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)} onChange={event => { setRuntimeScope(event.target.value); if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value)) }}><option value="defaults">Scenario defaults</option>{formGroups.map((group, index) => <option key={index} value={index}>{group.name || `Group ${index + 1}`} — group overrides</option>)}</select></label>
+              <label className="scenario-field"><span>Runtime scope</span><select aria-label="Runtime scope" className="settings-input" value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)} onChange={event => { setRuntimeScope(event.target.value); if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value)) }}><option value="defaults">Scenario defaults</option>{formGroups.map((group, index) => <option key={index} value={index}>{runtimeScopeGroupOptionLabel(group.name || `Group ${index + 1}`, group.runtimeSettings)}</option>)}</select></label>
+              {/* Distinct keys: the group and defaults editors never share state (an open apply panel, a tab). */}
               {runtimeScope !== 'defaults' ? <RuntimeSettingsGroupEditor
+                key="group-overrides"
                 hideGroupSelector
                 title={`Runtime overrides · ${formGroups[runtimeGroupIndex]?.name || `Group ${runtimeGroupIndex + 1}`}`}
                 draftScope={`${activeProjectId}:${editingId || 'new-scenario'}`}
@@ -5269,6 +5304,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onChange={updateGroupRuntime}
                 onApplyToGroups={applyRuntimeToGroups}
               /> : <RuntimeSettingsGroupEditor
+                key="scenario-defaults"
                 draftScope={`${activeProjectId}:${editingId || 'new-scenario'}:defaults`}
                 title="Scenario runtime defaults"
                 overrideLabel="Scenario default"
@@ -5279,6 +5315,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onFocusChange={() => {}}
                 engineDefaults={engineDefaults}
                 applicableProtocols={scenarioDefaultProtocols}
+                scopeUsesWebSocketSteps={scenarioUsesWebSocketSteps}
                 overrides={[runtimeSettingsFromForm(form)]}
                 onChange={(_, next) => applyScenarioDefaultRuntime(next)}
                 onApplyToGroups={() => {}}
@@ -5450,7 +5487,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           {/* A Goal-Driven run is paced to its groups' targets, not to a default pacing. */}
           <p>{isGoalDriven
             ? `Throughput targets: ${formGroups.map((group, index) => `${group.name.trim() || `Group ${index + 1}`} ${(goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.target_tps || 0).toLocaleString()} TPS`).join(', ')}; the goal controller adjusts VUsers to hold them.`
-            : `Default pacing: ${formatReviewTiming('pacing', [runtimeSettingsFromForm(form)], 'inherits script')}.`} Think time: {formatReviewTiming('think_time', [runtimeSettingsFromForm(form)], 'inherits script')}. Error handling: {formatErrorHandling(effectiveRuntimeSection<RuntimeSettingsOverride['error_handling']>('error_handling', [runtimeSettingsFromForm(form)])) || 'inherits script'}.</p>
+            : `Default pacing: ${formatReviewTiming('pacing', [runtimeSettingsFromForm(form)], 'inherits script')}.`} Think time: {formatReviewTiming('think_time', [runtimeSettingsFromForm(form)], 'inherits script')}. Error handling: {formatReviewErrorHandling([runtimeSettingsFromForm(form)])}.</p>
           <p>Scenario placement: {rootAssignment.mode || 'automatic'}{rootAssignment.selected_targets?.length ? ` · Targets: ${rootAssignment.selected_targets.join(', ')}` : ''}.</p>
           <ul>{formGroups.map((group, index) => <li key={index}><strong>{group.name || `Group ${index + 1}`}</strong>: {group.iterations ? `${group.iterations} iterations` : 'duration limited'}; placement {group.assignment?.mode || 'inherits scenario'}; runtime {group.runtimeSettings ? 'group overrides configured' : 'inherits scenario defaults'}.
             <p>Pacing: {formatReviewTiming('pacing', [group.runtimeSettings, runtimeSettingsFromForm(form)], 'inherits defaults')}. Think time: {formatReviewTiming('think_time', [group.runtimeSettings, runtimeSettingsFromForm(form)], 'inherits defaults')}. {group.assignment?.selected_targets?.length ? `Selected targets: ${group.assignment.selected_targets.join(', ')}` : ''}</p>
@@ -5587,6 +5624,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           </button>
         </p>
       )}
+      {showForm && autosaveSkipped && <p className="scenario-save-notice" role="status" data-testid="scenario-autosave-skipped">{`Not autosaved in this browser: ${autosaveSkipped}`}</p>}
       {pendingScenarioDraft && <p className="scenario-save-notice" role="note">{`${pendingScenarioDraft.updated_by || 'Someone'} saved a draft of changes to this scenario ${formatDisplayDateTime(pendingScenarioDraft.updated_at)}. To pick up those changes, continue “${pendingScenarioDraft.name}” from the library's Drafts; saving here leaves that draft as it is.`}</p>}
 
       {authoringDraft && canManageTests && <section className="scenario-draft-recovery" aria-label="Unsaved work in this browser">
@@ -5601,7 +5639,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             projectId={activeProject?.id}
             canManage={canManageTests}
             canAdmin={canManageProjects}
-            scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools }))}
+            scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools, runtime_settings: scenario.runtime_settings }))}
             onOpenTest={onSelectTest}
             seedScenarioId={planSeedScenarioId ?? undefined}
             onSeedConsumed={() => setPlanSeedScenarioId(null)}
@@ -5651,6 +5689,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 		  <div className={`scenario-builder-workspace ${showModelPreview ? 'with-preview' : ''} ${isSteppedRamp || isGuidedClosedVUser || isGoalDriven ? 'stepped-ramp-layout' : ''} ${showCompositionPreview ? 'scenario-composition-layout' : ''}`}>
             <div className="scenario-builder-main" ref={wizardPanelRef} tabIndex={-1} role="region" aria-label={`Scenario step: ${wizardStep}`}>
               {sourcePending && wizardStep === 'source' && !goalVariantOnNext && <p role="status" className="scenario-source-pending">{sourcePendingMessage}</p>}
+              <ScenarioRuntimeRepairNotice form={form} onFormChange={setForm} disabled={savePending || !canManageTests} />
               {renderWizardStep()}
               <div hidden={wizardStep !== 'data'} style={wizardStep !== 'data' ? { display: 'none' } : undefined}>
                 <MonitorRuleEditor key={`${activeProjectId}:${scenarioDraftGenerationRef.current}`} projectId={activeProjectId} value={form.goal_config?.monitor_rules || []} canEdit={canManageTests} onChange={rules => setForm(previous => scenarioFormWithGoalField(previous, 'monitor_rules', rules))} onValidationChange={setMonitorEditorError} />

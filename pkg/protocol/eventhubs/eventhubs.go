@@ -24,8 +24,11 @@ import (
 )
 
 const (
-	eventHubsProtocolName      = "eventhubs"
-	defaultTimeout             = 5 * time.Second
+	eventHubsProtocolName = "eventhubs"
+	defaultTimeout        = 5 * time.Second
+	// DefaultTimeout bounds a send or receive when the script sets no
+	// eventhubs.timeout_ms.
+	DefaultTimeout             = defaultTimeout
 	MaxConfiguredTimeout       = time.Hour
 	MaxEventHubNameBytes       = 256
 	MaxEventHubIdentifierBytes = 4 << 10

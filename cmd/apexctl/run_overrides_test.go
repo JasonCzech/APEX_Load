@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,12 +36,18 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 	tests := []struct {
 		name         string
 		inline       string
+		blankInline  bool   // --runtime-overrides given with inline as its (blank) value
 		file         string // file content; "" means no file flag
+		blankPath    bool   // --runtime-overrides-file given with a blank path
+		stdin        string // --runtime-overrides-file - reading this
 		missingFile  bool
+		allowUnknown bool
 		wantErr      string
+		wantNotInErr []string
 		wantNil      bool
 		wantRaw      string
-		wantUnknown  string
+		wantUnknown  []string
+		wantUnvalued []string
 		wantFields   []string
 		wantCredsLen int
 	}{
@@ -50,17 +57,42 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 		{name: "legacy row without override_fields", inline: `{"http":{"request_timeout_ms":1}}`, wantRaw: `{"http":{"request_timeout_ms":1}}`},
 		{name: "invalid JSON", inline: `{"http":`, wantErr: "invalid --runtime-overrides"},
 		{name: "invalid JSON in file", file: `{"http": nope}`, wantErr: "invalid --runtime-overrides-file"},
-		{name: "wrong type", inline: `{"http":"fast"}`, wantErr: "cannot unmarshal"},
+		{name: "wrong type", inline: `{"http":"fast"}`, wantErr: "http must be an object (got string)", wantNotInErr: []string{"Go struct", "cliRuntimeSettingsOverride", "cannot unmarshal"}},
+		{name: "wrong type of a nested field", inline: `{"http":{"request_timeout_ms":"30s"}}`, wantErr: "http.request_timeout_ms must be a whole number (got string)", wantNotInErr: []string{"Go struct", "cliRuntimeSettingsOverride", "cannot unmarshal"}},
+		{name: "invalid JSON names the offset", inline: `{"http": nope}`, wantErr: "not valid JSON at byte"},
 		{name: "not an object", inline: `["http"]`, wantErr: "must be a JSON object"},
 		{name: "null", inline: `null`, wantErr: "must be a JSON object"},
 		{name: "trailing data", inline: `{} {}`, wantErr: "single JSON object"},
-		{name: "unknown field is forwarded like the API", inline: `{"thinktime":{"type":"none"}}`, wantRaw: `{"thinktime":{"type":"none"}}`, wantUnknown: "thinktime"},
+		// The controller ignores a field it does not know, so the run would
+		// start without the override: every unknown path is refused.
+		{name: "unknown top-level field", inline: `{"thinkTime":{"type":"none"}}`, wantErr: "fields this apexctl does not know: thinkTime"},
+		{name: "unknown nested field", inline: `{"http":{"request_timeout":5000}}`, wantErr: "fields this apexctl does not know: http.request_timeout;"},
+		{name: "every unknown field is listed with its path", inline: `{"override_fields":["think_time.type"],"thinktime":{"type":"none"},"think_time":{"typ":"none"},"redaction_rules":[{"patern":"x"}]}`, wantErr: "fields this apexctl does not know: redaction_rules.0.patern, think_time.typ, thinktime;"},
+		{name: "field names match in any case, as the controller decodes them", inline: `{"Think_Time":{"Type":"none"}}`, wantRaw: `{"Think_Time":{"Type":"none"}}`},
+		{name: "map keys are free", inline: `{"env":{"anything.goes":"x"},"kafka":{"properties":{"any.key":"v"}},"appium":{"capabilities":{"cloud:options":{"deep":{"x":1}}}}}`, wantRaw: `{"env":{"anything.goes":"x"},"kafka":{"properties":{"any.key":"v"}},"appium":{"capabilities":{"cloud:options":{"deep":{"x":1}}}}}`},
+		{name: "unknown fields sent when allowed", allowUnknown: true, inline: `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`, wantRaw: `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`, wantUnknown: []string{"http.request_timeout", "thinktime"}},
+		{name: "a listed field with no value is reported", inline: `{"override_fields":["think_time.type","http.request_timeout_ms","env.REGION","env"],"http":{"request_timeout_ms":5000},"env":{"REGION":""}}`, wantRaw: `{"override_fields":["think_time.type","http.request_timeout_ms","env.REGION","env"],"http":{"request_timeout_ms":5000},"env":{"REGION":""}}`, wantFields: []string{"think_time.type", "http.request_timeout_ms", "env.REGION", "env"}, wantUnvalued: []string{"think_time.type"}},
+		// An env template has no fallback, so a listed env key needs its value
+		// (the controller refuses the row on every write); "" clears it.
+		{name: "a listed env key with no value is refused", inline: `{"override_fields":["env.REGION"],"env":{"region":"west"}}`, wantErr: `override_fields lists env.REGION but the runtime overrides give env no "REGION" entry; give the value (an empty string clears it)`},
+		{name: "a listed field given under an alias has a value", inline: `{"override_fields":["browser_config.locale","run_logic.iterations"],"browser_config":{"locale":"fr-FR"},"iterations":2}`, wantRaw: `{"override_fields":["browser_config.locale","run_logic.iterations"],"browser_config":{"locale":"fr-FR"},"iterations":2}`, wantFields: []string{"browser_config.locale", "run_logic.iterations"}},
+		{name: "UTF-8 byte-order mark", file: "\xEF\xBB\xBF{\"log\":{\"level\":\"info\"}}", wantRaw: `{"log":{"level":"info"}}`},
+		{name: "UTF-16 file", file: "\xFF\xFE{\x00}\x00", wantErr: "save them as UTF-8"},
+		{name: "UTF-16 big-endian file", file: "\xFE\xFF\x00{\x00}", wantErr: "save them as UTF-8"},
+		{name: "oversize file", file: `{"env":{"A":"` + strings.Repeat("x", maxRuntimeOverridesBytes) + `"}}`, wantErr: "exceed"},
+		{name: "oversize inline", inline: `{"env":{"A":"` + strings.Repeat("x", maxRuntimeOverridesBytes) + `"}}`, wantErr: "exceeds"},
+		{name: "standard input", stdin: `{"log":{"level":"warn"}}`, wantRaw: `{"log":{"level":"warn"}}`},
+		{name: "blank inline value", blankInline: true, inline: "  ", wantErr: "--runtime-overrides is empty"},
+		{name: "empty inline value", blankInline: true, wantErr: "--runtime-overrides is empty"},
+		{name: "blank file path", blankPath: true, wantErr: "--runtime-overrides-file needs a path"},
+		{name: "blank inline value beside a file", blankInline: true, file: `{}`, wantErr: "not both"},
 		{name: "missing file", missingFile: true, wantErr: "read --runtime-overrides-file"},
 		{name: "both flags", inline: `{}`, file: `{}`, wantErr: "not both"},
 		{name: "empty override field", inline: `{"override_fields":[" "]}`, wantErr: "override_fields cannot contain empty field paths"},
 		{name: "reserved secret reference", inline: `{"env":{"TOKEN":"{{secret.APEX_RUNTIME_OVERRIDE_abc}}"}}`, wantErr: "reserved internal secret references"},
 		{name: "reserved secret reference in an unknown field", inline: `{"later":"{{ secret.apex-runtime-override-x }}"}`, wantErr: "reserved internal secret references"},
-		{name: "project secret reference", inline: `{"http":{"auth":{"type":"basic","username":"svc","password":"{{secret.SVC_PASSWORD}}"}}}`, wantRaw: `{"http":{"auth":{"type":"basic","username":"svc","password":"{{secret.SVC_PASSWORD}}"}}}`, wantCredsLen: 1},
+		{name: "reserved secret reference in an unknown field that is allowed", allowUnknown: true, inline: `{"later":"{{ secret.apex-runtime-override-x }}"}`, wantErr: "reserved internal secret references"},
+		{name: "project secret reference", inline: `{"http":{"auth":{"type":"basic","username":"svc-account","password":"{{secret.SVC_PASSWORD}}"}}}`, wantRaw: `{"http":{"auth":{"type":"basic","username":"svc-account","password":"{{secret.SVC_PASSWORD}}"}}}`, wantCredsLen: 1},
 		{name: "redaction marker credential", inline: `{"soap":{"ws_security":{"username_token":{"username":"svc","password":"[REDACTED]"}}}}`, wantErr: "soap.ws_security.username_token.password is [REDACTED]"},
 		{name: "redaction marker in a plain field", inline: `{"log":{"level":"[REDACTED]"}}`, wantRaw: `{"log":{"level":"[REDACTED]"}}`},
 		// With override_fields the controller keeps only the listed fields
@@ -68,6 +100,7 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 		// never reaches it.
 		{name: "redaction marker outside override_fields", inline: `{"override_fields":["log.level"],"log":{"level":"info"},"http":{"auth":{"password":"[REDACTED]"}}}`, wantRaw: `{"override_fields":["log.level"],"log":{"level":"info"},"http":{"auth":{"password":"[REDACTED]"}}}`, wantFields: []string{"log.level"}},
 		{name: "redaction marker in an unlisted env key", inline: `{"override_fields":["env.OTHER"],"env":{"OTHER":"x","API_TOKEN":"[REDACTED]"}}`, wantRaw: `{"override_fields":["env.OTHER"],"env":{"OTHER":"x","API_TOKEN":"[REDACTED]"}}`, wantFields: []string{"env.OTHER"}},
+		{name: "redaction marker in a longer dotted env key than the listed one", inline: `{"override_fields":["env.API"],"env":{"API":"x","API.TOKEN":"[REDACTED]"}}`, wantRaw: `{"override_fields":["env.API"],"env":{"API":"x","API.TOKEN":"[REDACTED]"}}`, wantFields: []string{"env.API"}},
 		{name: "redaction marker under a listed section", inline: `{"override_fields":["http.auth"],"http":{"auth":{"password":"[REDACTED]"}}}`, wantErr: "http.auth.password is [REDACTED]"},
 		{name: "redaction marker under a listed section, any case", inline: `{"override_fields":["config.HTTP.Auth.Password"],"http":{"auth":{"password":"[REDACTED]"}}}`, wantErr: "http.auth.password is [REDACTED]"},
 		{name: "redaction marker under a listed top section", inline: `{"override_fields":["http"],"http":{"auth":{"password":"[REDACTED]"}}}`, wantErr: "http.auth.password is [REDACTED]"},
@@ -76,17 +109,31 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			path := ""
+			source := runtimeOverrideSource{inline: tc.inline, inlineGiven: tc.inline != "" || tc.blankInline, allowUnknown: tc.allowUnknown}
 			if tc.file != "" {
-				path = writeRuntimeOverridesFile(t, tc.file)
+				source.path, source.pathGiven = writeRuntimeOverridesFile(t, tc.file), true
 			}
 			if tc.missingFile {
-				path = filepath.Join(t.TempDir(), "absent.json")
+				source.path, source.pathGiven = filepath.Join(t.TempDir(), "absent.json"), true
 			}
-			got, err := loadRuntimeOverrides(tc.inline, path)
+			if tc.blankPath {
+				source.path, source.pathGiven = " ", true
+			}
+			if tc.stdin != "" {
+				previous := runtimeOverridesStdin
+				runtimeOverridesStdin = strings.NewReader(tc.stdin)
+				t.Cleanup(func() { runtimeOverridesStdin = previous })
+				source.path, source.pathGiven = "-", true
+			}
+			got, err := loadRuntimeOverrides(source)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				for _, unwanted := range tc.wantNotInErr {
+					if strings.Contains(err.Error(), unwanted) {
+						t.Fatalf("error = %v, want no %q", err, unwanted)
+					}
 				}
 				return
 			}
@@ -102,8 +149,11 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 			if string(got.raw) != tc.wantRaw {
 				t.Fatalf("raw = %s, want %s", got.raw, tc.wantRaw)
 			}
-			if got.unknownField != tc.wantUnknown {
-				t.Fatalf("unknownField = %q, want %q", got.unknownField, tc.wantUnknown)
+			if !reflect.DeepEqual(got.unknownFields, tc.wantUnknown) {
+				t.Fatalf("unknownFields = %q, want %q", got.unknownFields, tc.wantUnknown)
+			}
+			if !reflect.DeepEqual(got.unvaluedFields, tc.wantUnvalued) {
+				t.Fatalf("unvaluedFields = %q, want %q", got.unvaluedFields, tc.wantUnvalued)
 			}
 			if !reflect.DeepEqual(got.parsed.OverrideFields, tc.wantFields) {
 				t.Fatalf("override_fields = %#v, want %#v", got.parsed.OverrideFields, tc.wantFields)
@@ -134,6 +184,16 @@ func TestParseRunArgsRuntimeOverridesFlags(t *testing.T) {
 		{name: "base-url with the same base_url", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"base_url":"https://a.example.com"}`), wantRaw: `{"base_url":"https://a.example.com"}`},
 		{name: "base-url with another base_url", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"base_url":"https://b.example.com"}`), wantErr: "--base-url and base_url in the runtime overrides differ"},
 		{name: "invalid JSON", args: append(append([]string{}, api...), "--runtime-overrides", `{`), wantErr: "invalid --runtime-overrides"},
+		// A given flag counts whatever its value: blank is refused, not read
+		// as "no overrides", and a repeat is refused, not last-wins.
+		{name: "blank inline value", args: append(append([]string{}, api...), "--runtime-overrides", ""), wantErr: "--runtime-overrides is empty"},
+		{name: "whitespace inline value", args: append(append([]string{}, api...), "--runtime-overrides", "  "), wantErr: "--runtime-overrides is empty"},
+		{name: "blank file path", args: append(append([]string{}, api...), "--runtime-overrides-file", ""), wantErr: "--runtime-overrides-file needs a path"},
+		{name: "blank inline value beside a file", args: append(append([]string{}, api...), "--runtime-overrides", "", "--runtime-overrides-file", file), wantErr: "not both"},
+		{name: "repeated inline flag", args: append(append([]string{}, api...), "--runtime-overrides", `{}`, "--runtime-overrides", `{"log":{"level":"info"}}`), wantErr: "once"},
+		{name: "repeated file flag", args: append(append([]string{}, api...), "--runtime-overrides-file", file, "--runtime-overrides-file", file), wantErr: "once"},
+		{name: "unknown field", args: append(append([]string{}, api...), "--runtime-overrides", `{"thinktime":{"type":"none"}}`), wantErr: "fields this apexctl does not know: thinktime"},
+		{name: "unknown field allowed", args: append(append([]string{}, api...), "--allow-unknown-runtime-overrides", "--runtime-overrides", `{"thinktime":{"type":"none"}}`), wantRaw: `{"thinktime":{"type":"none"}}`},
 		// override_fields decides what the controller keeps, so only kept
 		// env keys and a kept base_url can conflict with the flags.
 		{name: "env flag beside an env key outside override_fields", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.OTHER"],"env":{"REGION":"east","OTHER":"x"}}`), wantRaw: `{"override_fields":["env.OTHER"],"env":{"REGION":"east","OTHER":"x"}}`},
@@ -144,12 +204,14 @@ func TestParseRunArgsRuntimeOverridesFlags(t *testing.T) {
 		{name: "base-url beside base_url outside override_fields", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"override_fields":["log.level"],"log":{"level":"info"},"base_url":"https://b.example.com"}`), wantRaw: `{"override_fields":["log.level"],"log":{"level":"info"},"base_url":"https://b.example.com"}`},
 		{name: "base-url beside a listed base_url", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"override_fields":["config.base_url"],"base_url":"https://b.example.com"}`), wantErr: "--base-url and base_url in the runtime overrides differ"},
 		// A listed field with no value is still kept: the controller copies
-		// the empty value (applyConfigOverrideField, and an empty value for a
-		// listed env key), so it conflicts with a flag that sets one.
+		// the empty value (applyConfigOverrideField), so it conflicts with a
+		// flag that sets one. A listed env key needs its value; an empty one
+		// conflicts the same way.
 		{name: "base-url beside a listed empty base_url", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"override_fields":["base_url"]}`), wantErr: "--base-url and base_url in the runtime overrides differ"},
 		{name: "listed empty base_url without base-url", args: append(append([]string{}, api...), "--runtime-overrides", `{"override_fields":["base_url"]}`), wantRaw: `{"override_fields":["base_url"]}`},
-		{name: "env flag beside a listed env key with no value", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.REGION"]}`), wantErr: "--env REGION and env.REGION in the runtime overrides differ"},
-		{name: "empty env flag beside a listed env key with no value", args: append(append([]string{}, api...), "--env", "REGION=", "--runtime-overrides", `{"override_fields":["env.REGION"]}`), wantRaw: `{"override_fields":["env.REGION"]}`},
+		{name: "env flag beside a listed env key with no value", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.REGION"]}`), wantErr: `override_fields lists env.REGION but the runtime overrides give env no "REGION" entry`},
+		{name: "env flag beside a listed empty env key", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.REGION"],"env":{"REGION":""}}`), wantErr: "--env REGION and env.REGION in the runtime overrides differ"},
+		{name: "empty env flag beside a listed empty env key", args: append(append([]string{}, api...), "--env", "REGION=", "--runtime-overrides", `{"override_fields":["env.REGION"],"env":{"REGION":""}}`), wantRaw: `{"override_fields":["env.REGION"],"env":{"REGION":""}}`},
 		// A listed whole env with no env map applies nothing.
 		{name: "env flag beside a listed empty env", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env"]}`), wantRaw: `{"override_fields":["env"]}`},
 		// Without override_fields an empty base_url leaves the script's.
@@ -190,7 +252,10 @@ func TestRuntimeOverrideCredentialsAreNotPrinted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	rc := withRuntimeOverrideCredentialRedaction(nil, overrides)
+	rc, err := withRuntimeOverrideCredentialRedaction(nil, overrides)
+	if err != nil {
+		t.Fatalf("register credentials: %v", err)
+	}
 	output := scrubCLIText("controller said: tok-env-7731 url-pass-5521 svc-user-1188 http-pass-9921 hdr-bearer-6610 soap-user-4471 soap-pass-3390 east-region-value trace-value-1", rc)
 	for _, secret := range []string{"tok-env-7731", "url-pass-5521", "svc-user-1188", "http-pass-9921", "hdr-bearer-6610", "soap-user-4471", "soap-pass-3390"} {
 		if strings.Contains(output, secret) {
@@ -205,23 +270,27 @@ func TestRuntimeOverrideCredentialsAreNotPrinted(t *testing.T) {
 	}
 }
 
-func TestRuntimeOverridesAttachToCreateTestOnly(t *testing.T) {
+func TestRuntimeOverridesAreSentOnTheCreateTestRequestOnly(t *testing.T) {
 	type seen struct {
-		path string
-		body map[string]json.RawMessage
+		method string
+		path   string
+		body   map[string]json.RawMessage
 	}
 	var requests []seen
+	redirected := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(body, &fields)
-		requests = append(requests, seen{path: r.URL.Path, body: fields})
+		requests = append(requests, seen{method: r.Method, path: r.URL.Path, body: fields})
 		switch {
-		case r.URL.Path == "/apex/api/v1/tests" && r.Header.Get("X-Test-Redirect") != "":
+		case r.URL.Path == "/apex/api/v1/tests" && !redirected:
+			// A same-origin 307 replays the create with its body.
+			redirected = true
 			http.Redirect(w, r, "/apex/api/v1/moved-tests", http.StatusTemporaryRedirect)
 		case r.URL.Path == "/apex/api/v1/tests" || r.URL.Path == "/apex/api/v1/moved-tests":
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"test-1"}`))
+			_, _ = w.Write([]byte(`{"id":"test-1","runtime_settings":` + string(fields["runtime_settings"]) + `}`))
 		default:
 			_, _ = w.Write([]byte(`{"id":"script-1"}`))
 		}
@@ -233,9 +302,7 @@ func TestRuntimeOverridesAttachToCreateTestOnly(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	client := NewApiClientWithAuth(server.URL+"/apex/", "", "")
-	if err := attachRuntimeOverridesToClient(client, overrides); err != nil {
-		t.Fatalf("attach: %v", err)
-	}
+	client.RuntimeSettings = overrides.raw
 	if _, err := client.uploadScript("s.json", []byte(`{"script":{"name":"s"}}`)); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
@@ -243,43 +310,174 @@ func TestRuntimeOverridesAttachToCreateTestOnly(t *testing.T) {
 	if err != nil || testID != "test-1" {
 		t.Fatalf("create test = %q, %v", testID, err)
 	}
-	// A same-origin 307 replay of the create, to another path, keeps the
-	// runtime settings.
-	resp, err := client.doContextWithHeaders(context.Background(), http.MethodPost, "/api/v1/tests", strings.NewReader(`{"name":"x"}`), "application/json", http.Header{"X-Test-Redirect": {"1"}})
-	if err != nil {
-		t.Fatalf("redirected create: %v", err)
-	}
-	resp.Body.Close()
 
-	if len(requests) != 4 {
-		t.Fatalf("requests = %d, want 4", len(requests))
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(requests))
 	}
 	want := `{"override_fields":["http.request_timeout_ms"],"http":{"request_timeout_ms":2500}}`
-	if got := string(requests[2].body["runtime_settings"]); got != want {
-		t.Fatalf("create before redirect runtime_settings = %s, want %s", got, want)
-	}
 	if _, ok := requests[0].body["runtime_settings"]; ok {
 		t.Fatalf("script upload carried runtime_settings: %s", requests[0].path)
 	}
-	if got := string(requests[1].body["runtime_settings"]); requests[1].path != "/apex/api/v1/tests" || got != want {
-		t.Fatalf("create-test %s runtime_settings = %s, want %s", requests[1].path, got, want)
+	for _, request := range requests[1:] {
+		if got := string(request.body["runtime_settings"]); got != want {
+			t.Fatalf("create-test %s runtime_settings = %s, want %s", request.path, got, want)
+		}
+		if got := string(request.body["script_id"]); got != `"script-1"` {
+			t.Fatalf("create-test %s script_id = %s; the request fields were not kept", request.path, got)
+		}
 	}
-	if got := string(requests[1].body["script_id"]); got != `"script-1"` {
-		t.Fatalf("create-test script_id = %s; the original body was not kept", got)
-	}
-	if got := string(requests[3].body["runtime_settings"]); requests[3].path != "/apex/api/v1/moved-tests" || got != want {
-		t.Fatalf("redirected create %s runtime_settings = %s, want %s", requests[3].path, got, want)
+	if requests[2].path != "/apex/api/v1/moved-tests" {
+		t.Fatalf("redirected create path = %s", requests[2].path)
 	}
 }
 
-func TestRunWithoutRuntimeOverridesLeavesClientUnchanged(t *testing.T) {
-	client := NewApiClientWithAuth("http://localhost:8080", "", "")
-	before := client.Client
-	if err := attachRuntimeOverridesToClient(client, nil); err != nil {
-		t.Fatalf("attach nil: %v", err)
+func TestCreateTestWithoutRuntimeOverridesSendsNoRuntimeSettings(t *testing.T) {
+	var body map[string]json.RawMessage
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &body)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"test-1"}`))
+	}))
+	defer server.Close()
+	client := NewApiClientWithAuth(server.URL, "", "")
+	if _, err := client.createTestContext(context.Background(), "script-1", 1, "1m", "0s", nil); err != nil {
+		t.Fatalf("create: %v", err)
 	}
-	if client.Client != before {
-		t.Fatal("client replaced without runtime overrides")
+	if _, ok := body["runtime_settings"]; ok {
+		t.Fatalf("create-test without overrides sent runtime_settings: %s", body["runtime_settings"])
+	}
+}
+
+// A controller that does not report the overrides back on the created run
+// (one built before override_fields, or without a section the overrides
+// set) would run with other settings than asked: the queued run is deleted
+// and the create is a configuration error naming the upgrade. A controller
+// that reports them back, masked and canonicalized, is confirmed.
+func TestCreateTestConfirmsTheControllerHonoredRuntimeOverrides(t *testing.T) {
+	const partial = `{"override_fields":["http.request_timeout_ms"],"http":{"request_timeout_ms":5000}}`
+	const v1 = `{"log":{"level":"info"},"kafka":{"brokers":["k.example:9092"],"sasl_password":"kpw-1"},"think_time":{},"iterations":0}`
+	tests := []struct {
+		name    string
+		sent    string
+		echoed  string // the create response's runtime_settings; "" omits it
+		wantErr string
+	}{
+		{name: "partial overrides without override_fields in the response", sent: partial, echoed: `{"http":{"request_timeout_ms":5000}}`, wantErr: "reported no override_fields"},
+		{name: "partial overrides without runtime_settings in the response", sent: partial, wantErr: "reported no override_fields"},
+		{name: "partial overrides echoed canonicalized", sent: partial, echoed: `{"override_fields":["http.request_timeout_ms","env"],"http":{"request_timeout_ms":5000}}`},
+		{name: "v1 section dropped", sent: v1, echoed: `{"log":{"level":"info"}}`, wantErr: "did not report kafka"},
+		{name: "v1 sections echoed with masked values", sent: v1, echoed: `{"log":{"level":"info"},"kafka":{"brokers":["k.example:9092"],"sasl_password":"[REDACTED]"}}`},
+		{name: "v1 legacy alias reported under its section", sent: `{"log_level":"debug","browser":{"headless":true}}`, echoed: `{"log":{"level":"debug"},"browser_config":{"headless":true}}`},
+		{name: "unknown sent field is not expected back", sent: `{"later":{"x":1},"log":{"level":"info"}}`, echoed: `{"log":{"level":"info"}}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			deleted := ""
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tests":
+					w.WriteHeader(http.StatusCreated)
+					response := `{"id":"test-9"`
+					if tc.echoed != "" {
+						response += `,"runtime_settings":` + tc.echoed
+					}
+					_, _ = w.Write([]byte(response + `}`))
+				case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/tests/test-9":
+					deleted = r.URL.Path
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			client := NewApiClientWithAuth(server.URL, "", "")
+			client.RuntimeSettings = json.RawMessage(tc.sent)
+			testID, err := client.createTestContext(context.Background(), "script-1", 1, "1m", "0s", nil)
+			if tc.wantErr == "" {
+				if err != nil || testID != "test-9" || deleted != "" {
+					t.Fatalf("create = %q, %v (deleted %q), want the run confirmed", testID, err, deleted)
+				}
+				return
+			}
+			var configurationErr *cliConfigurationError
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "upgrade the controller") || !errors.As(err, &configurationErr) {
+				t.Fatalf("create err = %v, want a configuration error with %q", err, tc.wantErr)
+			}
+			if deleted == "" {
+				t.Fatal("the unconfirmed queued run was not deleted")
+			}
+		})
+	}
+}
+
+// Overrides with override_fields are checked against the capabilities the
+// controller advertises before the script is uploaded.
+func TestRunPreparedTestChecksPartialOverrideCapabilityBeforeUpload(t *testing.T) {
+	tests := []struct {
+		name       string
+		settings   string
+		catalog    int    // catalog status
+		catalogDoc string // catalog body for 200
+		wantErr    string
+		wantUpload bool
+	}{
+		{name: "catalog without the capability", settings: `{"override_fields":["log.level"],"log":{"level":"info"}}`, catalog: http.StatusOK, catalogDoc: `{"groups":[],"fields":[]}`, wantErr: "runtime_overrides_partial"},
+		{name: "controller without a catalog", settings: `{"override_fields":["log.level"],"log":{"level":"info"}}`, catalog: http.StatusNotFound, wantErr: "predates override_fields"},
+		{name: "catalog with the capability", settings: `{"override_fields":["log.level"],"log":{"level":"info"}}`, catalog: http.StatusOK, catalogDoc: `{"capabilities":["runtime_overrides_partial"]}`, wantUpload: true},
+		{name: "catalog the key may not read", settings: `{"override_fields":["log.level"],"log":{"level":"info"}}`, catalog: http.StatusForbidden, wantUpload: true},
+		{name: "v1 overrides need no capability", settings: `{"log":{"level":"info"}}`, catalog: http.StatusNotFound, wantUpload: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			uploaded := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/v1/dsl/config-catalog":
+					w.WriteHeader(tc.catalog)
+					_, _ = w.Write([]byte(tc.catalogDoc))
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scripts":
+					uploaded = true
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"id":"script-1"}`))
+				default:
+					// Stop after the upload: the create answers a controller failure.
+					http.Error(w, "stop", http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+			client := NewApiClientWithAuth(server.URL, "", "")
+			client.RuntimeSettings = json.RawMessage(tc.settings)
+			_, err := client.RunPreparedTest("s.json", []byte(`{"script":{"name":"s"}}`), 1, "1m", "0s", "json", nil)
+			if uploaded != tc.wantUpload {
+				t.Fatalf("uploaded = %v, want %v (err %v)", uploaded, tc.wantUpload, err)
+			}
+			if tc.wantErr != "" {
+				var configurationErr *cliConfigurationError
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !errors.As(err, &configurationErr) {
+					t.Fatalf("err = %v, want a configuration error with %q", err, tc.wantErr)
+				}
+			}
+		})
+	}
+}
+
+// Registering the override credentials for redaction can fail (the value
+// limits); apexctl then refuses instead of printing them unscrubbed.
+func TestRuntimeOverrideCredentialRegistrationFailureIsAnError(t *testing.T) {
+	credentials := make([]string, 0, 101_100)
+	for i := 0; i < cap(credentials); i++ {
+		credentials = append(credentials, "override-credential-"+strconv.Itoa(i))
+	}
+	if _, err := withRuntimeOverrideCredentialRedaction(nil, &cliRuntimeOverrides{credentials: credentials}); err == nil || !strings.Contains(err.Error(), "cannot be kept out of apexctl output") {
+		t.Fatalf("register over the limit = %v, want an error", err)
+	}
+	rc, err := withRuntimeOverrideCredentialRedaction(nil, &cliRuntimeOverrides{credentials: []string{"override-credential-1"}})
+	if err != nil || strings.Contains(scrubCLIText("x override-credential-1 y", rc), "override-credential-1") {
+		t.Fatalf("register one credential = %v", err)
+	}
+	if rc, err := withRuntimeOverrideCredentialRedaction(nil, nil); rc != nil || err != nil {
+		t.Fatalf("no overrides = %v, %v; want nil, nil", rc, err)
 	}
 }
 
@@ -392,7 +590,10 @@ func TestRuntimeOverrideCredentialClassesMatchController(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			rc := withRuntimeOverrideCredentialRedaction(nil, overrides)
+			rc, err := withRuntimeOverrideCredentialRedaction(nil, overrides)
+			if err != nil {
+				t.Fatalf("register credentials: %v", err)
+			}
 			for _, secret := range tc.hidden {
 				if output := scrubCLIText("err: "+secret+" end", rc); strings.Contains(output, secret) {
 					t.Fatalf("credential %q printed: %s", secret, output)
@@ -517,6 +718,8 @@ func TestRunTestSendsRuntimeOverridesAndScrubsTheirCredentials(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scripts":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"script-1"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/dsl/config-catalog":
+			_, _ = w.Write([]byte(`{"capabilities":["runtime_overrides_partial"]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tests":
 			creates++
 			_ = json.Unmarshal(body, &createBody)
@@ -572,12 +775,54 @@ func TestRunTestSendsRuntimeOverridesAndScrubsTheirCredentials(t *testing.T) {
 	}
 }
 
+// TestRuntimeOverrideCreateRefusalClassifiesEveryControllerRefusal pins the
+// create-test refusals the controller returns for runtime override values
+// (bodies as pkg/api's TestCreateTestRefusesInvalidRuntimeSettingsValues
+// pins them): each is a configuration error, exit 2. A refusal that a retry
+// or another account can clear keeps its usual classification.
+func TestRuntimeOverrideCreateRefusalClassifiesEveryControllerRefusal(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"pacing type", http.StatusBadRequest, `{"error":"group[0]: config.pacing.type must be none, fixed_delay, random_delay, fixed_interval, random_interval, tps, or quota"}`, true},
+		{"think time type", http.StatusBadRequest, `{"error":"group[0]: config.think_time.type must be none, fixed, recorded, random_percentage, gaussian, normal, uniform, or exponential"}`, true},
+		{"blank base url", http.StatusBadRequest, `{"error":"group[0]: config.base_url is empty"}`, true},
+		{"negative iterations", http.StatusBadRequest, `{"error":"group[0]: config.run_logic.iterations must be zero or greater"}`, true},
+		{"request timeout range", http.StatusBadRequest, `{"error":"group[0]: config.http.request_timeout_ms must be between 0 and 3600000"}`, true},
+		{"operator-only quic key", http.StatusBadRequest, `{"error":"group[0]: config.http.quic.max_stream_receive_window is not a script setting: QUIC receive windows, header limits, stream budgets and packet sizing are operator controls (APEXLOAD_QUIC_*)"}`, true},
+		{"redaction rule without pattern", http.StatusBadRequest, `{"error":"group[0]: build redaction config: redaction rule[0] pattern is required"}`, true},
+		{"redaction rule pattern syntax", http.StatusBadRequest, `{"error":"group[0]: build redaction config: redaction rule[0] \"(\": error parsing regexp: missing closing ): ` + "`(`" + `"}`, true},
+		{"reserved secret reference", http.StatusBadRequest, `{"error":"run runtime settings env.X cannot author reserved internal secret references; keep masked credentials as [REDACTED] or use a configured project secret with a non-reserved name"}`, true},
+		{"reserved secret reference, unattributed", http.StatusBadRequest, `{"error":"runtime settings cannot author reserved internal secret references; keep masked credentials as [REDACTED] or use a configured project secret with a non-reserved name"}`, true},
+		{"unknown runtime settings key", http.StatusBadRequest, `{"error":"unknown runtime settings key runtime_settings.http.request_timeout: no runtime setting has that name at that place; remove it or correct its name"}`, true},
+		{"unknown override field", http.StatusBadRequest, `{"error":"invalid override_fields: unknown runtime override field \"http.nope\""}`, true},
+		{"redaction sentinel", http.StatusBadRequest, `{"error":"group[0]: protect root runtime credentials: runtime override http.auth.password contains a redaction sentinel; enter or clear the credential"}`, true},
+		{"literal mixed with a reference", http.StatusBadRequest, `{"error":"runtime override http.auth.token mixes literal material with a secret reference; enter only {{secret.NAME}} references (with at most a scheme such as Bearer, cookie names or URL parts around them) or a typed value"}`, true},
+		{"too many override paths", http.StatusBadRequest, `{"error":"run runtime_settings: override_fields lists 1001 paths; at most 1000 are allowed per row"}`, true},
+		{"service account typed credential", http.StatusForbidden, `{"error":"service accounts cannot create project secrets from runtime credentials; configure the secret with an authorized human user and reference it with {{secret.NAME}}"}`, true},
+		{"quota retry", http.StatusBadRequest, `{"error":"project quota evidence changed or is unavailable; retry test creation"}`, false},
+		{"missing permission", http.StatusForbidden, `{"error":"forbidden"}`, false},
+		{"controller failure", http.StatusInternalServerError, `{"error":"group[0]: config.base_url is empty"}`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runtimeOverrideCreateRefusal(tc.status, tc.body); got != tc.want {
+				t.Fatalf("runtimeOverrideCreateRefusal(%d, %s) = %v, want %v", tc.status, tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError drives the real
 // `apexctl run --api` path in a child process: a controller that refuses the
-// create-test request carrying runtime overrides (a service account's typed
-// credential: 403; an unknown override field: 400) refuses the operator's
-// configuration, so the run exits 2, not as a controller/transport failure.
-// Without runtime overrides the same refusal keeps its usual classification.
+// runtime overrides themselves (a service account's typed credential: 403; an
+// unknown override field: 400) refuses the operator's configuration, so the
+// run exits 2 and the script uploaded for it is deleted. Any other refusal of
+// the same request (a quota retry, a missing permission) keeps its usual
+// classification, with or without overrides.
 func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 	if raw := os.Getenv("APEXLOAD_TEST_RUN_RUNTIME_OVERRIDES_REFUSAL_ARGS"); raw != "" {
 		var args []string
@@ -588,29 +833,48 @@ func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 		runTest()
 		return
 	}
+	const serviceAccount = "service accounts cannot create project secrets from runtime credentials; configure the secret with an authorized human user and reference it with {{secret.NAME}}"
 	tests := []struct {
-		name      string
-		status    int
-		overrides string
-		format    string
-		wantCode  int
+		name          string
+		status        int
+		body          string
+		overrides     string
+		format        string
+		wantCode      int
+		wantDeleted   bool
+		deleteRefused bool
 	}{
-		{name: "service account credential refused", status: http.StatusForbidden, overrides: `{"http":{"auth":{"type":"basic","username":"u","password":"p-77"}}}`, format: "json", wantCode: exitCodeUsageOrConfiguration},
-		{name: "service account credential refused, text output", status: http.StatusForbidden, overrides: `{"http":{"auth":{"type":"basic","username":"u","password":"p-77"}}}`, format: "text", wantCode: exitCodeUsageOrConfiguration},
-		{name: "unknown override field refused", status: http.StatusBadRequest, overrides: `{"override_fields":["http.nope"]}`, format: "json", wantCode: exitCodeUsageOrConfiguration},
-		{name: "controller failure stays a controller failure", status: http.StatusInternalServerError, overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},
-		{name: "refusal without runtime overrides keeps its classification", status: http.StatusForbidden, format: "json", wantCode: exitCodeControllerOrTransport},
+		{name: "service account credential refused", status: http.StatusForbidden, body: serviceAccount, overrides: `{"http":{"auth":{"type":"basic","username":"u","password":"p-77"}}}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
+		{name: "service account credential refused, text output", status: http.StatusForbidden, body: serviceAccount, overrides: `{"http":{"auth":{"type":"basic","username":"u","password":"p-77"}}}`, format: "text", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
+		{name: "unknown override field refused", status: http.StatusBadRequest, body: `unknown runtime override field "http.nope"`, overrides: `{"override_fields":["http.nope"]}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
+		{name: "override refusal whose script cannot be deleted", status: http.StatusBadRequest, body: `run runtime_settings: override_fields lists 1001 paths; at most 1000 are allowed per row`, overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true, deleteRefused: true},
+		{name: "override value refused by script validation", status: http.StatusBadRequest, body: `{"error":"group[0]: config.pacing.type must be none, fixed_delay, random_delay, fixed_interval, random_interval, tps, or quota"}`, overrides: `{"pacing":{"type":"fixed"}}`, format: "json", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
+		{name: "override redaction rule refused", status: http.StatusBadRequest, body: `{"error":"group[0]: build redaction config: redaction rule[0] pattern is required"}`, overrides: `{"redaction_rules":[{"name":"r"}]}`, format: "text", wantCode: exitCodeUsageOrConfiguration, wantDeleted: true},
+		{name: "retryable quota refusal with overrides", status: http.StatusBadRequest, body: "project quota evidence changed or is unavailable; retry test creation", overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},
+		{name: "permission refusal with overrides", status: http.StatusForbidden, body: "forbidden", overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},
+		{name: "controller failure stays a controller failure", status: http.StatusInternalServerError, body: "runtime override store unavailable", overrides: `{"log":{"level":"info"}}`, format: "json", wantCode: exitCodeControllerOrTransport},
+		{name: "refusal without runtime overrides keeps its classification", status: http.StatusForbidden, body: serviceAccount, format: "json", wantCode: exitCodeControllerOrTransport},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			deleted := false
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.Copy(io.Discard, r.Body)
 				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/dsl/config-catalog":
+					_, _ = w.Write([]byte(`{"capabilities":["runtime_overrides_partial"]}`))
 				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scripts":
 					w.WriteHeader(http.StatusCreated)
 					_, _ = w.Write([]byte(`{"id":"script-1"}`))
 				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tests":
-					http.Error(w, `{"error":"refused"}`, tc.status)
+					http.Error(w, tc.body, tc.status)
+				case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/scripts/script-1":
+					deleted = true
+					if tc.deleteRefused {
+						http.Error(w, "forbidden", http.StatusForbidden)
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
 				default:
 					http.NotFound(w, r)
 				}
@@ -639,9 +903,381 @@ func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 			if code := exitErr.ExitCode(); code != tc.wantCode {
 				t.Fatalf("exit code = %d, want %d\nstdout: %s\nstderr: %s", code, tc.wantCode, stdout.String(), stderr.String())
 			}
+			if deleted != tc.wantDeleted {
+				t.Fatalf("uploaded script deleted = %v, want %v\nstdout: %s", deleted, tc.wantDeleted, stdout.String())
+			}
+			if tc.deleteRefused && !strings.Contains(stdout.String()+stderr.String(), "script-1, could not be deleted") {
+				t.Fatalf("output does not name the script left behind\nstdout: %s\nstderr: %s", stdout.String(), stderr.String())
+			}
 			if strings.Contains(stdout.String()+stderr.String(), "p-77") {
 				t.Fatalf("output printed the override credential\nstdout: %s\nstderr: %s", stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+// TestRunTestWarnsAboutUnknownAndUnvaluedOverrideFields drives `apexctl run
+// --api` in a child process: a field this apexctl does not know is refused
+// before anything is sent, unless allowed, when each one is warned about; a
+// listed field with no value is warned about and the request is still sent.
+func TestRunTestWarnsAboutUnknownAndUnvaluedOverrideFields(t *testing.T) {
+	if raw := os.Getenv("APEXLOAD_TEST_RUN_RUNTIME_OVERRIDES_WARNING_ARGS"); raw != "" {
+		var args []string
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatalf("child args: %v", err)
+		}
+		os.Args = append([]string{"apexctl", "run"}, args...)
+		runTest()
+		return
+	}
+	tests := []struct {
+		name        string
+		flags       []string
+		wantCode    int
+		wantRequest bool
+		wantStderr  []string
+	}{
+		{name: "unknown field refused before upload", flags: []string{"--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeUsageOrConfiguration, wantStderr: []string{"http.request_timeout, thinktime"}},
+		{name: "unknown fields allowed", flags: []string{"--allow-unknown-runtime-overrides", "--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"field thinktime is not one this apexctl knows", "field http.request_timeout is not one this apexctl knows", "a controller that does not know it refuses the run (exit 2)"}},
+		{name: "listed field with no value", flags: []string{"--runtime-overrides", `{"override_fields":["think_time.type"]}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"override_fields lists think_time.type, which the runtime overrides give no value; the run clears it"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				requests++
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/dsl/config-catalog":
+					_, _ = w.Write([]byte(`{"capabilities":["runtime_overrides_partial"]}`))
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scripts":
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"id":"script-1"}`))
+				default:
+					http.Error(w, "stop", http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+			script := writeTempScript(t, `{"name":"overrides","protocol":"http","config":{"base_url":"https://example.com"},"actions":[{"name":"home","type":"request","method":"GET","target":"/"}]}`)
+			args, _ := json.Marshal(append([]string{"--api", server.URL, "--script", script, "--vusers", "1", "--duration", "1s", "--format", "json"}, tc.flags...))
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRunTestWarnsAboutUnknownAndUnvaluedOverrideFields$")
+			cmd.Env = append(os.Environ(), "APEXLOAD_TEST_RUN_RUNTIME_OVERRIDES_WARNING_ARGS="+string(args), "APEXLOAD_API_KEY=", "APEXLOAD_BEARER_TOKEN=")
+			var stdout, stderr strings.Builder
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.wantCode {
+				t.Fatalf("run err = %v, want exit %d\nstdout: %s\nstderr: %s", err, tc.wantCode, stdout.String(), stderr.String())
+			}
+			if (requests > 0) != tc.wantRequest {
+				t.Fatalf("controller requests = %d, want any = %v\nstderr: %s", requests, tc.wantRequest, stderr.String())
+			}
+			for _, want := range tc.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr lacks %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
+// runtimeLeafRow builds an override JSON row holding value at a JSON path
+// (a numeric segment is a list index).
+func runtimeLeafRow(path, value string) []byte {
+	segments := strings.Split(path, ".")
+	var leaf any = value
+	for index := len(segments) - 1; index >= 0; index-- {
+		if _, err := strconv.Atoi(segments[index]); err == nil {
+			leaf = []any{leaf}
+			continue
+		}
+		leaf = map[string]any{segments[index]: leaf}
+	}
+	raw, _ := json.Marshal(leaf)
+	return raw
+}
+
+// The CLI lists a typed value or a URL with literal userinfo at exactly the
+// HTTP, SOAP and browser leaves the controller seals for a run, by the
+// controller's leaf inventory (pkg/api/testdata/runtime_credential_leaves.json):
+// a typed value at a secret or identity leaf, a credentialed URL at any leaf
+// but a plain one.
+func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_leaves.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct {
+		Leaves         map[string]string `json:"leaves"`
+		CatalogSecrets []string          `json:"catalog_secrets"`
+	}
+	if err := json.Unmarshal(raw, &inventory); err != nil || len(inventory.Leaves) < 20 || len(inventory.CatalogSecrets) < 10 {
+		t.Fatalf("decode leaf inventory: %v (%d leaves, %d catalog secrets)", err, len(inventory.Leaves), len(inventory.CatalogSecrets))
+	}
+	const typed = "typed-leaf-4471"
+	// Every config catalog field flagged Secret (any section) is a credential
+	// the CLI lists when typed.
+	for _, path := range inventory.CatalogSecrets {
+		overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, typed))
+		if err != nil {
+			t.Errorf("%s: a typed catalog secret is refused instead of listed: %v", path, err)
+			continue
+		}
+		listed := false
+		for _, credential := range overrides.credentials {
+			listed = listed || strings.Contains(credential, typed)
+		}
+		if !listed {
+			t.Errorf("%s: catalog secret typed value not listed as a credential", path)
+		}
+	}
+	for path, class := range inventory.Leaves {
+		for _, value := range []string{typed, "https://ops:" + typed + "@leaf.example.test/"} {
+			overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, value))
+			if err != nil {
+				// apexctl sends run overrides only (apexctl run), and for a
+				// run the controller seals a typed value at every inventoried
+				// leaf; the refusal of typed credentials applies to execution
+				// plan overrides alone, which the CLI never builds. So the CLI
+				// must list such a value, never refuse it. A CLI path that
+				// builds plan overrides needs its own parity test.
+				t.Errorf("%s (%s) = %q: refused instead of listed: %v", path, class, value, err)
+				continue
+			}
+			listed := false
+			for _, credential := range overrides.credentials {
+				if strings.Contains(credential, typed) {
+					listed = true
+				}
+			}
+			want := class == "secret" || class == "identity"
+			if value != typed {
+				want = class != "plain"
+			}
+			if listed != want {
+				t.Errorf("%s (%s) = %q: listed %v, want %v", path, class, value, listed, want)
+			}
+		}
+	}
+}
+
+// The CLI lists a credential for exactly the shared vector rows the
+// controller seals or refuses (pkg/api/testdata/runtime_credential_vectors.json):
+// a row of references only carries none, so no false service-account warning.
+func TestRuntimeOverrideCredentialsMatchSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		PlanRows []struct {
+			Name       string          `json:"name"`
+			TypedPaths []string        `json:"typed_paths"`
+			CLI        *bool           `json:"cli"`
+			Row        json.RawMessage `json:"row"`
+		} `json:"plan_rows"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.PlanRows) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.PlanRows {
+		if vector.CLI != nil && !*vector.CLI {
+			continue
+		}
+		t.Run(vector.Name, func(t *testing.T) {
+			overrides, err := parseRuntimeOverridesJSON(vector.Row)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			warning := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides})
+			if len(vector.TypedPaths) == 0 && (len(overrides.credentials) != 0 || warning != "") {
+				t.Fatalf("reference-only row listed credentials %q (warning %q)", overrides.credentials, warning)
+			}
+			if len(vector.TypedPaths) > 0 && (len(overrides.credentials) == 0 || warning == "") {
+				t.Fatalf("credential row %v listed no credential", vector.TypedPaths)
+			}
+		})
+	}
+}
+
+// The CLI classifies env names as the controller's sensitiveEnvKey does
+// (pkg/api/testdata/runtime_credential_vectors.json env_names).
+func TestRuntimeOverrideEnvNamesMatchSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		EnvNames []struct {
+			Name      string `json:"name"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"env_names"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.EnvNames) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.EnvNames {
+		if got := cliSensitiveEnvKey(vector.Name); got != vector.Sensitive {
+			t.Errorf("cliSensitiveEnvKey(%q) = %v, want %v", vector.Name, got, vector.Sensitive)
+		}
+	}
+}
+
+// The CLI classifies free-text protocol values and env value shapes as the
+// controller does, and lists a nested literal for scrubbing.
+func TestRuntimeOverrideFreeTextMatchesSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		FreeText []struct {
+			Key        string `json:"key"`
+			Value      string `json:"value"`
+			Capability bool   `json:"capability"`
+			Carries    bool   `json:"carries"`
+			Literal    string `json:"literal"`
+		} `json:"free_text"`
+		EnvValues []struct {
+			Value     string `json:"value"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"env_values"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.FreeText) == 0 || len(vectors.EnvValues) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.FreeText {
+		bearing := cliFreeTextSecretBearing(vector.Key, vector.Value)
+		if vector.Capability {
+			bearing = bearing || cliCredentialCapabilityKey(vector.Key) && !cliRuntimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(vector.Value))
+		}
+		if bearing != vector.Carries {
+			t.Errorf("free text (%q, %q, capability=%v) = %v, want %v", vector.Key, vector.Value, vector.Capability, bearing, vector.Carries)
+		}
+		if vector.Literal != "" && !slices.Contains(cliFreeTextCredentialParts(vector.Value), vector.Literal) {
+			t.Errorf("free text %q: literal %q not listed for scrubbing (got %q)", vector.Value, vector.Literal, cliFreeTextCredentialParts(vector.Value))
+		}
+	}
+	for _, vector := range vectors.EnvValues {
+		if got := cliSensitiveValue(vector.Value); got != vector.Sensitive {
+			t.Errorf("cliSensitiveValue(%q) = %v, want %v", vector.Value, got, vector.Sensitive)
+		}
+	}
+}
+
+// A signed (sig=) URL in any native protocol URL leaf is scrubbed and warned
+// about, as the controller seals it; a URL whose credentials are all
+// references is not.
+func TestRuntimeOverrideProtocolURLLeavesMatchController(t *testing.T) {
+	const signed = "https://acct.blob.example/c?sv=2022-11-02&sig=sigleaf-4401"
+	for name, raw := range map[string]string{
+		"eventhubs checkpoint": `{"eventhubs":{"checkpoint_container_url":"` + signed + `"}}`,
+		"schema registry":      `{"kafka":{"schema_registry_url":"` + signed + `"}}`,
+		"oauth token url":      `{"kafka":{"oauth":{"token_url":"` + signed + `"}}}`,
+		"kafka broker":         `{"kafka":{"brokers":["` + signed + `"]}}`,
+		"jms broker":           `{"jms":{"broker_url":"` + signed + `"}}`,
+		"network address":      `{"network":{"address":"` + signed + `"}}`,
+		"appium hub":           `{"appium":{"server_url":"` + signed + `"}}`,
+	} {
+		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		rc, err := withRuntimeOverrideCredentialRedaction(nil, overrides)
+		if err != nil {
+			t.Fatalf("%s: register credentials: %v", name, err)
+		}
+		if output := scrubCLIText("err: "+signed+" end", rc); strings.Contains(output, "sigleaf-4401") {
+			t.Errorf("%s: signature printed: %s", name, output)
+		}
+		if runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}) == "" {
+			t.Errorf("%s: no service-account warning", name)
+		}
+	}
+	for name, raw := range map[string]string{
+		"appium reference userinfo":   `{"appium":{"server_url":"https://{{secret.HUB_USER}}:{{secret.HUB_KEY}}@hub.example/wd/hub"}}`,
+		"schema registry reference":   `{"kafka":{"schema_registry_url":"https://{{secret.SR_USER}}:{{secret.SR_PASS}}@sr.example"}}`,
+		"jms broker reference":        `{"jms":{"broker_url":"amqps://{{secret.JMS_USER}}:{{secret.JMS_PASS}}@b.example:5671"}}`,
+		"query reference":             `{"appium":{"server_url":"https://hub.example/wd/hub?token={{secret.SAS}}"}}`,
+		"signature reference":         `{"eventhubs":{"checkpoint_container_url":"https://acct.blob.example/c?sv=1&sig={{secret.SAS_SIG}}"}}`,
+		"base url reference userinfo": `{"base_url":"https://{{secret.U}}:{{secret.P}}@api.example"}`,
+	} {
+		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		if len(overrides.credentials) != 0 {
+			t.Errorf("%s: credentials = %q, want none", name, overrides.credentials)
+		}
+		if got := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}); got != "" {
+			t.Errorf("%s: false service-account warning", name)
+		}
+	}
+}
+
+// The CLI canonicalizes every shared override_fields vector as the controller
+// does (pkg/api/testdata/runtime_override_field_paths.json, which has a
+// mixed-case key for every map-typed override field).
+func TestCLICanonicalOverrideFieldMatchesControllerVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_override_field_paths.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Paths []struct{ Raw, Want string } `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.Paths) == 0 {
+		t.Fatalf("decode override field path vectors: %v", err)
+	}
+	for _, vector := range vectors.Paths {
+		if got := cliCanonicalOverrideField(vector.Raw); got != vector.Want {
+			t.Errorf("cliCanonicalOverrideField(%q) = %q, want the controller's %q", vector.Raw, got, vector.Want)
+		}
+	}
+}
+
+// Past a map-typed field the rest of an override_fields path is the map key
+// and keeps its case, as the controller keeps it.
+func TestCLICanonicalOverrideFieldKeepsMapKeyCase(t *testing.T) {
+	for raw, want := range map[string]string{
+		"grpc.metadata.Authorization":          "grpc.metadata.Authorization",
+		"GRPC.Metadata.Authorization":          "grpc.metadata.Authorization",
+		"kafka.properties.SSL.Key.Password":    "kafka.properties.SSL.Key.Password",
+		"jms.properties.Solace_JMS_Password":   "jms.properties.Solace_JMS_Password",
+		"appium.capabilities.appium:unlockKey": "appium.capabilities.appium:unlockKey",
+		"http.default_headers.X-Api-Key":       "http.default_headers.X-Api-Key",
+		"config.HTTP.Auth.Password":            "http.auth.password",
+		"browser_config.proxy.Password":        "browser.proxy.password",
+		"env.Api_Token":                        "env.Api_Token",
+	} {
+		if got := cliCanonicalOverrideField(raw); got != want {
+			t.Errorf("cliCanonicalOverrideField(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	// So a masked value under a listed metadata key is refused by the CLI.
+	_, err := parseRuntimeOverridesJSON([]byte(`{"grpc":{"metadata":{"Authorization":"[REDACTED]"}},"override_fields":["grpc.metadata.Authorization"]}`))
+	if err == nil || !strings.Contains(err.Error(), "grpc.metadata.Authorization") {
+		t.Fatalf("masked metadata value = %v, want the CLI refusal naming the path", err)
+	}
+}
+
+// A masked value copied from the dashboard under a listed mixed-case map key
+// is refused before the script upload, as the controller refuses it after.
+// (A JAAS config is free text, a credential only when it carries one, so a
+// bare [REDACTED] there is a plain value to the controller and to the CLI.)
+func TestRuntimeOverrideRedactedMapKeyValuesAreRefusedBeforeUpload(t *testing.T) {
+	for _, row := range []string{
+		`{"override_fields":["grpc.metadata.Authorization"],"grpc":{"metadata":{"Authorization":"[REDACTED]"}}}`,
+		`{"override_fields":["kafka.properties.SSL.Key.Password"],"kafka":{"properties":{"SSL.Key.Password":"[REDACTED]"}}}`,
+		`{"override_fields":["appium.capabilities.appium:accessKey"],"appium":{"capabilities":{"appium:accessKey":"[REDACTED]"}}}`,
+		`{"override_fields":["GRPC.Metadata.X-Api-Key"],"grpc":{"metadata":{"X-Api-Key":"[REDACTED]"}}}`,
+	} {
+		if _, err := parseRuntimeOverridesJSON([]byte(row)); err == nil || !strings.Contains(err.Error(), "is [REDACTED]") {
+			t.Errorf("%s: err = %v, want the [REDACTED] refusal", row, err)
+		}
+	}
+	if _, err := parseRuntimeOverridesJSON([]byte(`{"override_fields":["kafka.properties.Sasl.Jaas.Config"],"kafka":{"properties":{"Sasl.Jaas.Config":"[REDACTED]"}}}`)); err != nil {
+		t.Errorf("a bare [REDACTED] JAAS config: err = %v, want a plain value", err)
 	}
 }

@@ -42,7 +42,7 @@ import { useImportReviewGeneration } from './importReviewGeneration'
 import { refreshedSecretBindingRequirements } from './secretBindingUtils'
 import { credentialPreservingImportDraftRequiresSave, earliestImportDraftExpiry } from './protectedImportSession'
 import { type ImportedSaveResult } from './useScriptsAuthoringState'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput, { DurationHint } from './MillisecondsInput'
 import { useSourceSecretSessionLifecycle } from './sourceSecretSessionLifecycle'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
@@ -718,7 +718,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     script.config.http = {
       ...(script.config.http || {}),
       ...(touchedOptions.request_timeout_ms || script.config.http?.request_timeout_ms === undefined
-        ? { request_timeout_ms: Number(options.request_timeout_ms) || 60000 }
+        ? { request_timeout_ms: parseRequestTimeoutMs(options.request_timeout_ms) ?? 60000 }
         : {}),
     }
     if (options.user_agent.trim()) {
@@ -727,7 +727,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
 
     const parsedHeaders = parseDefaultHeaders(options.default_headers)
     if (parsedHeaders && parsedHeaders !== true) {
-      script.config.http.default_headers = parsedHeaders
+      script.config.http.default_headers = mergeDefaultHeaders(script.config.http.default_headers, parsedHeaders)
     }
 
     if (options.auth_type === 'basic') {
@@ -754,6 +754,10 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     const headersValid = parseDefaultHeaders(options.default_headers, true)
     if (headersValid === false) {
       setMessageError('Default headers must be a valid JSON object.')
+      return
+    }
+    if (touchedOptions.request_timeout_ms && options.request_timeout_ms.trim() !== '' && parseRequestTimeoutMs(options.request_timeout_ms) === undefined) {
+      setMessageError('Request timeout must be a whole number of milliseconds greater than 0.')
       return
     }
 
@@ -899,11 +903,14 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     _selectedIds: string[],
     importDraftExpiresAt?: string,
     refreshedRequirements?: SampleImportResult['secret_binding_requirements'],
+    serverPreflight?: ReplayPreflight,
   ) => {
     if (!result) return
     advanceReviewGeneration()
     resetSaveTask()
-    const preflight = buildLocalReplayPreflight(parameterizedScript)
+    // A settings apply returns the server's re-evaluated preflight (project
+    // secrets included); other edits rebuild the local one.
+    const preflight = serverPreflight ?? buildLocalReplayPreflight(parameterizedScript)
     convertTask.setValue({
       ...replaceImportResultScript(result, attachReplayPreflight(parameterizedScript, preflight), preflight),
       ...(refreshedRequirements ? { secret_binding_requirements: refreshedRequirements } : {}),
@@ -1009,7 +1016,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       <div className="sample-import-card">
         <div className="sample-import-section-header">
           <div>
-            <h3>1. Input Format</h3>
+            <h3>1. Input format</h3>
             <p>{getFormatHelp(preset, format)}</p>
           </div>
           <div className="sample-import-format-controls">
@@ -1043,7 +1050,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             onDragLeave={event => handleDragLeave(event, 'primary')}
             onDrop={event => handleDrop(event, 'primary')}
           >
-            <span>Primary Sample</span>
+            <span>Primary sample</span>
             <div className={`sample-import-upload-row ${primaryIngest.hostClassName}`}>
               <DropIngestOverlay phase={primaryIngest.phase} label={primaryIngest.label} inline />
               <input
@@ -1072,7 +1079,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                 </div>
               </div>
             )}
-            <textarea aria-label="Primary Sample" value={primaryContent} onChange={e => {
+            <textarea aria-label="Primary sample" value={primaryContent} onChange={e => {
               invalidateSampleSource()
               const next = e.target.value
               setPrimaryContent(next)
@@ -1096,7 +1103,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               onDragLeave={event => handleDragLeave(event, 'secondary')}
               onDrop={event => handleDrop(event, 'secondary')}
             >
-              <span>Sample Response (optional)</span>
+              <span>Sample response (optional)</span>
               <div className={`sample-import-upload-row ${secondaryIngest.hostClassName}`}>
                 <DropIngestOverlay phase={secondaryIngest.phase} label={secondaryIngest.label} inline />
                 <input
@@ -1125,7 +1132,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
                   </div>
                 </div>
               )}
-              <textarea aria-label="Sample Response (optional)" value={secondaryContent} onChange={e => { invalidateSampleSource(); setSecondaryContent(e.target.value) }} rows={10} spellCheck={false} />
+              <textarea aria-label="Sample response (optional)" value={secondaryContent} onChange={e => { invalidateSampleSource(); setSecondaryContent(e.target.value) }} rows={10} spellCheck={false} />
             </label>
           )}
         </div>
@@ -1134,39 +1141,41 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       <div className="sample-import-card">
         <div className="sample-import-section-header">
           <div>
-            <h3>2. Script Details</h3>
+            <h3>2. Script details</h3>
             <p>Capture the runtime and protocol details that usually need to be set before a script is usable.</p>
           </div>
         </div>
 
         <div className="sample-import-grid three-col">
           <label className="sample-import-field">
-            <span>Script Name</span>
+            <span>Script name</span>
             <input value={options.name} onChange={e => updateOption('name', e.target.value)} placeholder="Order Flow Sample" />
           </label>
           <label className="sample-import-field">
-            <span>Base URL Override</span>
+            <span>Base URL override</span>
             <input value={options.base_url} onChange={e => updateOption('base_url', e.target.value)} placeholder="https://api.example.com" />
           </label>
           <label className="sample-import-field">
-            <span>Request Timeout (ms)</span>
+            <span>Request timeout (ms)</span>
             <input value={options.request_timeout_ms} onChange={e => updateOption('request_timeout_ms', e.target.value)} inputMode="numeric" />
+            <DurationHint valueMs={Number(options.request_timeout_ms) || undefined} />
           </label>
 
           <label className="sample-import-field">
             <span>Think time (ms)</span>
             <input value={options.think_time_ms} onChange={e => updateOption('think_time_ms', e.target.value)} inputMode="numeric" />
+            <DurationHint valueMs={Number(options.think_time_ms) || undefined} />
           </label>
           <label className="sample-import-field">
             <span>Pacing</span>
             <select value={options.pacing_type} onChange={e => updateOption('pacing_type', e.target.value as PacingType)}>
               <option value="none">None</option>
-              <option value="fixed_delay">Fixed Delay</option>
+              <option value="fixed_delay">Fixed delay</option>
             </select>
           </label>
           <label className="sample-import-field">
-            <span>Pacing Delay (seconds)</span>
-            <SecondsFromMillisecondsInput
+            <span>Pacing delay (ms)</span>
+            <MillisecondsInput
               valueMs={options.pacing_delay_ms.trim() === '' ? undefined : Number(options.pacing_delay_ms)}
               emptyWhenUndefined
               onChangeMs={valueMs => updateOption('pacing_delay_ms', valueMs === undefined ? '' : String(valueMs))}
@@ -1183,18 +1192,18 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             </select>
           </label>
           <label className="sample-import-field">
-            <span>User Agent</span>
+            <span>User agent</span>
             <input value={options.user_agent} onChange={e => updateOption('user_agent', e.target.value)} placeholder="APEX Load Sample Import" />
           </label>
           <label className="sample-import-field">
-            <span>Max Retries</span>
+            <span>Max retries</span>
             <input value={options.max_retries} onChange={e => updateOption('max_retries', e.target.value)} inputMode="numeric" />
           </label>
 
           {options.auth_type === 'basic' && (
             <>
               <label className="sample-import-field">
-                <span>Auth Username</span>
+                <span>Auth username</span>
                 <input value={options.auth_username} onChange={e => updateOption('auth_username', e.target.value)} />
               </label>
               <label className="sample-import-field">
@@ -1214,7 +1223,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
           )}
 
           <label className="sample-import-field sample-import-span-3">
-            <span>Default Headers (JSON object, optional)</span>
+            <span>Default headers (JSON object, optional)</span>
             <textarea value={options.default_headers} onChange={e => updateOption('default_headers', e.target.value)} rows={5} spellCheck={false} placeholder='{"x-tenant-id":"demo"}' />
           </label>
         </div>
@@ -1285,7 +1294,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             onTransportApplied={savedResult ? undefined : (updated, importDraftExpiresAt) => handleParameterizationApplied(updated, [], [], importDraftExpiresAt)}
             transportDiagnostics={result.diagnostics}
             onSettingsBusyChange={setSettingsEditing}
-            onSettingsApplied={updated => handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
+            onSettingsApplied={updated => handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [], updated.script.metadata?.import?.preserved?.replay_preflight as ReplayPreflight | undefined)}
             settingsDisabled={Boolean(savedResult)}
             secretBindingRequirements={result.secret_binding_requirements}
             onSecretBindingsApply={handleSecretBindingsApply}
@@ -1330,6 +1339,23 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       )}
     </div>
   )
+}
+
+// A request timeout of 0 means "no value" to the runtime (it falls back to its own default), so
+// only a positive whole number of milliseconds is a timeout; an empty field keeps the form default.
+function parseRequestTimeoutMs(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+// Typed default headers layer over the converter's by header name (case-insensitive), so a typed
+// header replaces a converter header of the same name and every other converter header is kept.
+function mergeDefaultHeaders(converterHeaders: Record<string, string> | undefined, typedHeaders: Record<string, string>) {
+  const typedNames = new Set(Object.keys(typedHeaders).map(name => name.toLowerCase()))
+  const kept = Object.fromEntries(Object.entries(converterHeaders || {}).filter(([name]) => !typedNames.has(name.toLowerCase())))
+  return { ...kept, ...typedHeaders }
 }
 
 function parseDefaultHeaders(value: string, validateOnly = false) {

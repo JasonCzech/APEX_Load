@@ -98,7 +98,7 @@ describe('NavigationGuardProvider', () => {
     await click('Navigate')
 
     expect(proceed).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('keeps editing without running the pending navigation', async () => {
@@ -107,12 +107,12 @@ describe('NavigationGuardProvider', () => {
     await renderHarness({ dirty: true, proceed })
     await click('Navigate')
 
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
     expect(proceed).not.toHaveBeenCalled()
 
     await click('Keep editing')
 
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
     expect(proceed).not.toHaveBeenCalled()
   })
 
@@ -126,7 +126,7 @@ describe('NavigationGuardProvider', () => {
 
     expect(discard).toHaveBeenCalledTimes(1)
     expect(proceed).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('saves and proceeds only when the save succeeds', async () => {
@@ -145,7 +145,7 @@ describe('NavigationGuardProvider', () => {
 
     expect(save).toHaveBeenCalledTimes(2)
     expect(proceed).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('goes ahead without saving when the work was saved or closed while the prompt was open', async () => {
@@ -167,7 +167,7 @@ describe('NavigationGuardProvider', () => {
       await click('Save changes')
       expect(save, settle).not.toHaveBeenCalled()
       expect(proceed, settle).toHaveBeenCalledOnce()
-      expect(container.textContent).not.toContain('Unsaved Changes')
+      expect(container.textContent).not.toContain('Unsaved changes')
       await act(async () => root.render(<></>))
     }
   })
@@ -209,7 +209,7 @@ describe('NavigationGuardProvider', () => {
     await click('Mark clean')
     await click('Navigate')
     expect(proceed).toHaveBeenCalledOnce()
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('ignores a second guarded navigation while a prompt is open', async () => {
@@ -237,13 +237,13 @@ describe('NavigationGuardProvider', () => {
     })
 
     await click('Navigate nested')
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
 
     await click('Discard changes')
 
     expect(discard).toHaveBeenCalledTimes(1)
     expect(proceed).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('prompts for the most recently registered dirty guard', async () => {
@@ -277,7 +277,7 @@ describe('NavigationGuardProvider', () => {
 
     expect(pageDiscard).toHaveBeenCalledTimes(1)
     expect(proceed).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('does not prompt after the guard unregisters', async () => {
@@ -304,7 +304,7 @@ describe('NavigationGuardProvider', () => {
     await click('Navigate')
 
     expect(proceed).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('prevents native unload only while a registered guard is dirty', async () => {

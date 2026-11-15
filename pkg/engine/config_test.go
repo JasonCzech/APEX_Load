@@ -1305,7 +1305,7 @@ func TestBuildProtoConfig_WebSocket(t *testing.T) {
 				Subprotocol:    "graphql-ws",
 				Origin:         "https://app.example.test",
 				Compression:    true,
-				Reconnect:      true,
+				Reconnect:      dsl.BoolPtr(true),
 			},
 		},
 	}
@@ -1476,5 +1476,34 @@ func TestBuildProtoConfigEPTCalibration(t *testing.T) {
 		if got := buildProtoConfig(script)["browser_ept_calibration"]; got != tc.want {
 			t.Errorf("ept_calibration %v: config %v, want %v", tc.value, got, tc.want)
 		}
+	}
+}
+
+// {{secret.*}} references inside list-valued Appium capabilities resolve like
+// the ones in capability maps, without mutating the script.
+func TestBuildProtoConfigResolvesSecretReferencesInsideCapabilityLists(t *testing.T) {
+	resolver := SecretResolverFunc(func(name string) (string, bool) {
+		return "resolved-cloud-token", name == "CLOUD_TOKEN"
+	})
+	script := &dsl.Script{Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{
+		ServerURL: "https://hub.example.test/wd/hub",
+		Capabilities: map[string]any{
+			"appium:args":   []any{"--api-key", "{{secret.CLOUD_TOKEN}}"},
+			"cloud:options": map[string]any{"tokens": []any{"{{secret.CLOUD_TOKEN}}", 3.0}},
+		},
+	}}}
+	cfg := buildProtoConfigWithSecretResolver(script, resolver)
+	caps, _ := cfg["appium_capabilities"].(map[string]any)
+	args, _ := caps["appium:args"].([]any)
+	if len(args) != 2 || args[0] != "--api-key" || args[1] != "resolved-cloud-token" {
+		t.Fatalf("appium:args = %#v", caps["appium:args"])
+	}
+	options, _ := caps["cloud:options"].(map[string]any)
+	tokens, _ := options["tokens"].([]any)
+	if len(tokens) != 2 || tokens[0] != "resolved-cloud-token" || tokens[1] != 3.0 {
+		t.Fatalf("cloud:options.tokens = %#v", options["tokens"])
+	}
+	if got := script.Config.Appium.Capabilities["appium:args"].([]any)[1]; got != "{{secret.CLOUD_TOKEN}}" {
+		t.Fatalf("script capabilities mutated: %v", got)
 	}
 }

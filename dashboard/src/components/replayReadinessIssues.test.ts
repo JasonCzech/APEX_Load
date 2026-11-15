@@ -164,7 +164,7 @@ describe('replayReadinessIssues', () => {
     ])
     expect(issues[0].location).toEqual({ phase: 'action', actionIndex: 3 })
     expect(issues[0].description).toBe('Replay sends headers exactly as written. Correct or remove it in this request\'s headers.')
-    expect(issues[2].description).toContain('Runtime Settings › Request Defaults')
+    expect(issues[2].description).toContain('Runtime settings › Protocol behavior & session')
     expect(issues.every(issue => !issue.description?.includes('header_list'))).toBe(true)
     expect(headerIssueText('actions[0] "Pay": execution blocker legacy_tls_replacement blocks replay until the imported behavior is resolved')).toBeNull()
   })

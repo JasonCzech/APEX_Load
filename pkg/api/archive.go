@@ -91,6 +91,11 @@ type RunArchiveManifest struct {
 	// digest-only groups were dropped without a digest (no key wrapper), so
 	// lookups cannot match them.
 	BusinessKeyDigestsUnavailable bool `json:"business_key_digests_unavailable,omitempty"`
+	// ScriptSourcedRedactionDroppedGroups names the groups whose
+	// config.log.redact_run_evidence was on but whose script credential values
+	// exceeded the redaction matcher limit, so those values were not redacted
+	// from the run's evidence. Secret-store values stay redacted regardless.
+	ScriptSourcedRedactionDroppedGroups []string `json:"script_sourced_redaction_dropped_groups,omitempty"`
 	// Continuity records the HA controller failovers the run survived
 	// (docs/HA_RUN_CONTINUITY_PLAN.md); absent when the run never failed over.
 	Continuity                        *RunContinuityStatus `json:"continuity,omitempty"`
@@ -713,6 +718,7 @@ type RunArchiveReport struct {
 	BrowserResources                  []BrowserResourceTiming                        `json:"browser_resources,omitempty"`
 	AuraActions                       []AuraActionRollup                             `json:"aura_actions,omitempty"`
 	BrowserVersionSkews               []BrowserVersionSkew                           `json:"browser_version_skews,omitempty"`
+	BrowserEvidenceWithheld           []BrowserEvidenceWithheld                      `json:"browser_evidence_withheld,omitempty"`
 	BrowserIterations                 []BrowserIterationTransaction                  `json:"browser_iterations,omitempty"`
 	SalesforceEPT                     []SalesforceEPTCalibration                     `json:"salesforce_ept,omitempty"`
 	AuraParity                        []AuraParityTransaction                        `json:"aura_parity,omitempty"`

@@ -3,6 +3,10 @@
 // path; scenarioOverrideOptions.parity.test.ts reads pkg/dsl/config_catalog.go
 // so a list cannot drift from the backend contract.
 
+import { PROTOCOL_RUNTIME_SELECT_OPTIONS } from '../protocolRuntimeOptions'
+import { ALT_SVC_CACHE_OPTIONS } from '../httpQUICModel'
+import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
+
 export interface OverrideOption {
   value: string
   label: string
@@ -75,10 +79,114 @@ export const SOAP_PASSWORD_TYPE_OPTIONS: readonly OverrideOption[] = [
   { value: 'digest', label: 'Digest' },
 ]
 
+/** HTTP proxy modes, with one wording on the Author, scenario and debugger surfaces. */
+export const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'No proxy' },
+  { value: 'system', label: 'System / environment proxy' },
+  { value: 'pac', label: 'PAC script' },
+  { value: 'custom', label: 'Custom proxy' },
+]
+
+/** HTTP authentication schemes; "None" (the explicit empty value) is offered apart from these. */
+export const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'bearer', label: 'Bearer token' },
+  { value: 'digest', label: 'Digest' },
+  { value: 'ntlm', label: 'NTLM' },
+  { value: 'negotiate', label: 'Negotiate (NTLM)' },
+  { value: 'negotiate_any', label: 'Any challenge (Basic, Digest, NTLM, Negotiate)' },
+]
+
+export const IP_VERSION_OPTIONS: readonly OverrideOption[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'ipv4', label: 'IPv4' },
+  { value: 'ipv6', label: 'IPv6' },
+]
+
+export const LOG_LEVEL_OPTIONS: readonly OverrideOption[] = [
+  { value: 'disabled', label: 'Disabled' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'extended', label: 'Extended' },
+]
+
+/** Automatic transaction wrapping; the editor's Inherit is the empty value. */
+export const AUTO_TRANSACTIONS_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'None' },
+  { value: 'per_action', label: 'Per action' },
+  { value: 'per_iteration', label: 'Per iteration' },
+]
+
+export const WORKLOAD_MODEL_OPTIONS: readonly OverrideOption[] = [
+  { value: 'closed', label: 'Closed' },
+  { value: 'open', label: 'Open' },
+]
+
+/** Browser device presets; the WebKit-only devices say so. */
+export const BROWSER_DEVICE_PROFILE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'desktop_1080p', label: 'desktop_1080p' },
+  { value: 'galaxy_s24', label: 'galaxy_s24' },
+  { value: 'pixel_8', label: 'pixel_8' },
+  { value: 'ipad_air', label: 'ipad_air (WebKit)' },
+  { value: 'iphone_15_pro', label: 'iphone_15_pro (WebKit)' },
+  { value: 'iphone_se', label: 'iphone_se (WebKit)' },
+]
+
+export const BROWSER_ORIENTATION_OPTIONS: readonly OverrideOption[] = [
+  { value: 'portrait', label: 'Portrait' },
+  { value: 'landscape', label: 'Landscape' },
+]
+
+/** Script validation accepts only Chromium and WebKit. */
+export const BROWSER_ENGINE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'chromium', label: 'Chromium' },
+  { value: 'webkit', label: 'WebKit' },
+]
+
+export const BROWSER_CAPTURE_SCREENSHOTS_OPTIONS: readonly OverrideOption[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'on_error', label: 'On error' },
+  { value: 'per_action', label: 'Per action' },
+]
+
+export const BROWSER_DOWNLOAD_RESOURCES_OPTIONS: readonly OverrideOption[] = [
+  { value: 'none', label: 'HTML only' },
+  { value: 'recorded', label: 'Recorded resources' },
+  { value: 'all', label: 'All resources' },
+]
+
+/** HTTP-transport browser emulation; the empty mode is the engine default. */
+export const BROWSER_EMULATION_MODE_OPTIONS: readonly OverrideOption[] = [
+  { value: 'specific', label: 'Specific browser' },
+  { value: 'custom', label: 'Custom browser' },
+]
+
+export const BROWSER_QUIC_OPTIONS: readonly OverrideOption[] = [
+  { value: 'auto', label: 'Browser default' },
+  { value: 'off', label: 'Off (launch with QUIC disabled)' },
+]
+
 /** pkg/dsl validate: config.log.max_response_bytes must be between 0 and 1048576. */
 export const LOG_MAX_RESPONSE_BYTES = 1048576
+/** pkg/protocol/httpcontract MaxConfiguredTimeout (1 h): config.http.*_timeout_ms upper bound. */
+export const MAX_HTTP_TIMEOUT_MS = 3600000
+/** pkg/protocol/httpcontract MaxConfiguredConnsPerHost: config.http.max_conns_per_host upper bound. */
+export const MAX_HTTP_CONNS_PER_HOST = 256
+/** pkg/protocol/httpcontract MaxConfiguredRedirects: config.http.max_redirects upper bound. */
+export const MAX_HTTP_REDIRECTS = 50
+/** pkg/dsl MaxConfiguredProtocolTimeoutMS: think-time and retry-delay milliseconds upper bound. */
+export const MAX_PROTOCOL_TIMEOUT_MS = 3600000
+/** pkg/dsl MaxErrorRetries: config.error_handling.max_retries upper bound. */
+export const MAX_ERROR_RETRIES = 10
+/** pkg/dsl validate: think_time.min_percent and max_percent at most 100 * MaxThinkTimeMultiplier. */
+export const MAX_THINK_TIME_PERCENT = 10000
 /** pkg/dsl validate: pacing.burstiness above 0 and at most 1000 for gamma arrivals. */
 export const MAX_ARRIVAL_BURSTINESS = 1000
+
+/**
+ * What burstiness does: the engine uses it as the gamma shape k, so the gap
+ * variance is 1/k of a Poisson process's (pkg/engine/arrival_process.go).
+ */
+export const ARRIVAL_BURSTINESS_HELP = '1.0 matches Poisson; values below 1 make arrivals burstier, values above 1 make them more regular.'
 
 /** The select options by DSL config path, for the catalog parity test. */
 export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly OverrideOption[]>> = {
@@ -93,4 +201,41 @@ export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly 
   'config.http.tls.max_version': TLS_VERSION_OPTIONS,
   'config.soap.version': SOAP_VERSION_OPTIONS,
   'config.soap.ws_security.username_token.password_type': SOAP_PASSWORD_TYPE_OPTIONS,
+  'config.http.proxy_mode': PROXY_MODE_OPTIONS,
+  'config.http.auth.type': AUTH_TYPE_OPTIONS,
+  'config.log.level': LOG_LEVEL_OPTIONS,
+  'config.run_logic.auto_transactions': AUTO_TRANSACTIONS_OPTIONS,
+  'config.run_logic.workload_model': WORKLOAD_MODEL_OPTIONS,
+  'config.browser.device_profile': BROWSER_DEVICE_PROFILE_OPTIONS,
+  'config.browser.orientation': BROWSER_ORIENTATION_OPTIONS,
+  'config.browser.engine': BROWSER_ENGINE_OPTIONS,
+  'config.browser.capture_screenshots': BROWSER_CAPTURE_SCREENSHOTS_OPTIONS,
+  'config.browser.download_resources': BROWSER_DOWNLOAD_RESOURCES_OPTIONS,
+  'config.browser.quic': BROWSER_QUIC_OPTIONS,
+  'config.browser_emulation.mode': BROWSER_EMULATION_MODE_OPTIONS,
+}
+
+/**
+ * Selects whose options another module owns (the HTTP version policy, IP
+ * family, Alt-Svc cache scope), so import review names their values the way
+ * Author and the override editor do.
+ */
+const SHARED_SELECT_OPTION_LABELS: Readonly<Record<string, readonly OverrideOption[]>> = {
+  'config.http.version': HTTP_VERSION_OPTIONS.filter(option => option.value !== ''),
+  'config.http.ip_version': IP_VERSION_OPTIONS,
+  'config.http.quic.alt_svc_cache': ALT_SVC_CACHE_OPTIONS,
+}
+
+const SELECT_OPTION_LABELS: ReadonlyMap<string, string> = new Map(
+  [...Object.entries(SCENARIO_OVERRIDE_SELECT_OPTIONS), ...Object.entries(PROTOCOL_RUNTIME_SELECT_OPTIONS), ...Object.entries(SHARED_SELECT_OPTION_LABELS)].flatMap(([path, options]) =>
+    (options as readonly OverrideOption[]).map(option => [`${path.replace(/^config\./, '')}:${option.value}`, option.label] as [string, string])),
+)
+
+/**
+ * The one label a select value carries on every surface (Author, scenario
+ * override, debugger, import review), or undefined when no editor offers it.
+ * The config. prefix is optional.
+ */
+export function runtimeSelectOptionLabel(path: string, value: string): string | undefined {
+  return SELECT_OPTION_LABELS.get(`${path.replace(/^config\./, '')}:${value}`)
 }

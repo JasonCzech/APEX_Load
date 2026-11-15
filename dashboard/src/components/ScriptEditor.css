@@ -2008,6 +2008,25 @@
   font-size: 12px;
   text-transform: var(--label-case, uppercase);
 }
+/* Read-only rows for settings edited in the script source (JMeter metadata,
+   sampler schedules, external metrics, CSV exports, the observer session). */
+.runtime-readonly-list {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+.runtime-readonly-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 14em) minmax(0, 1fr);
+  gap: 8px;
+}
+.runtime-readonly-list dt { color: var(--text-muted); }
+.runtime-readonly-list dd { margin: 0; }
 .auto-parameter-section {
   display: grid;
   gap: 12px;
@@ -5199,6 +5218,11 @@ details.replay-code-block > summary,
 
 /* Sub-sections */
 .sub-section { display: flex; flex-direction: column; gap: 8px; }
+/* Native script services follow the target fields, folded while none are declared. */
+.native-services-section { margin-top: 12px; }
+.native-services-disclosure > summary { cursor: pointer; }
+.native-services-heading { display: inline; margin: 0 6px 0 0; font-size: 14px; }
+.native-services-disclosure > :not(summary) { margin: 8px 0 0; }
 .sub-header { display: flex; justify-content: space-between; align-items: center; }
 .sub-header h4 { font-size: 13px; color: var(--text-secondary); font-weight: 600; margin: 0; text-transform: var(--label-case, uppercase); letter-spacing: var(--label-tracking, 0.03em); }
 .kv-row, .extractor-row, .assertion-row { display: flex; gap: 6px; align-items: center; }
@@ -5430,6 +5454,43 @@ details.replay-code-block > summary,
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+}
+/* The canonical groups are the navigation: one column holds the selected
+   group's sub-sections, with no second section list beside it. */
+.runtime-settings-grid.runtime-settings-grid-grouped {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.runtime-group-subsection + .runtime-group-subsection,
+.http-transport-tab-panel + .http-transport-tab-panel {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.runtime-group-subsection-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+.runtime-settings-detail .runtime-active-heading {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.runtime-settings-heading-issues {
+  color: var(--warning-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.runtime-protocol-build-note {
+  margin-top: 12px;
+}
+/* Labels that wrap keep their inputs on one row line. */
+.runtime-settings .form-grid {
+  align-items: end;
 }
 .runtime-settings-toolbar {
   display: flex;
@@ -6390,6 +6451,9 @@ details.replay-code-block > summary,
   .runtime-settings-grid {
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);
+  }
+  .runtime-settings-grid.runtime-settings-grid-grouped {
+    grid-template-rows: auto;
   }
   .runtime-settings-tabs,
   .runtime-settings-nav {
@@ -7903,6 +7967,13 @@ button.debugger-problem-row:hover {
   .parameter-workspace-detail { overflow: visible; }
 }
 .runtime-effective-summary { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--bg-secondary); font-size: 13px; }
+@media (max-width: 900px) {
+  /* Tablet: keep the header stack short so the group's first field is on screen. */
+  .runtime-effective-summary { padding: 8px 14px; }
+  .runtime-effective-summary p { margin: 4px 0; }
+  .runtime-settings-detail { padding: 12px 14px 18px; }
+  .runtime-settings-detail .runtime-active-heading { margin-bottom: 8px; font-size: 15px; }
+}
 .runtime-effective-summary p { margin: 6px 0; color: var(--text-secondary); }
 .runtime-settings-nav h4 { margin: 16px 0 6px; font-size: 12px; color: var(--text-secondary); }
 .runtime-settings-nav > label { display: grid; gap: 6px; margin-bottom: 10px; }
@@ -7983,6 +8054,8 @@ button.debugger-problem-row:hover {
 .runtime-context-toolbar .runtime-settings-search { flex: 1 1 220px; max-width: 340px; }
 .runtime-context-toolbar .runtime-settings-search input { min-width: 100px; }
 .runtime-context-details { margin-top: 8px; font-size: 12px; }
+.runtime-context-toolbar > .runtime-context-details { margin-top: 0; }
+.runtime-context-toolbar > .runtime-context-details[open] { flex: 1 0 100%; }
 .runtime-context-details > summary { cursor: pointer; color: var(--text-secondary); }
 .runtime-settings-detail .runtime-active-heading { margin: 0 0 12px; }
 
@@ -8936,102 +9009,6 @@ span.script-outline-gutter { cursor: inherit; }
 .add-parameter-section-header, .add-parameter-import-summary, .add-parameter-scan-section { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .add-parameter-import-box { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 6px; background: var(--bg-primary); font-size: 12px; }
 .add-parameter-dialog-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
-
-/* Canonical runtime settings editor: header, group search, provenance legend and group rail. */
-.runtime-canonical-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
-}
-.runtime-canonical-header-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 320px;
-  min-width: 0;
-  font-size: 12px;
-}
-.runtime-canonical-group-search {
-  box-sizing: border-box;
-  flex: 0 1 280px;
-  min-width: 0;
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font: inherit;
-}
-.runtime-canonical-group-search:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.runtime-canonical-provenance-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex-basis: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.repository-status-pill.provenance-session_override,
-.repository-status-pill.provenance-group_override {
-  background: rgba(var(--warning-rgb), 0.14);
-  color: var(--warning-text);
-}
-.repository-status-pill.provenance-scenario_default {
-  background: rgba(var(--info-rgb), 0.14);
-  color: var(--info-text);
-}
-.repository-status-pill.provenance-script {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-.runtime-canonical-groups-rail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex-basis: 100%;
-}
-.runtime-canonical-group-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-}
-.runtime-canonical-group-pill:hover {
-  border-color: var(--accent-border);
-  color: var(--text-primary);
-}
-.runtime-canonical-group-pill:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.runtime-canonical-group-pill.active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-.runtime-canonical-group-index {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
 
 .debug-readonly-banner {
   display: flex;

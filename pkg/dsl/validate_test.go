@@ -743,6 +743,35 @@ func TestValidateScriptIssues_HTTPRejectsUnsupportedTLSAndProxy(t *testing.T) {
 	assertIssue(t, issues, "config.http.proxy.url must be an absolute http, https, socks5, or socks5h URL")
 }
 
+// A proxy URL or browser proxy server that is one whole {{secret.NAME}}
+// reference is checked once resolved, as a PAC URL is; a literal one is
+// still checked here.
+func TestValidateScriptIssues_ProxyServersAcceptWholeSecretReferences(t *testing.T) {
+	const ref = "{{secret.APEX_RUNTIME_OVERRIDE_G1_ABCDEF}}"
+	script := &Script{
+		Name:     "http-sealed-proxy",
+		Protocol: "http",
+		Config: ScriptConfig{
+			BaseURL: "https://example.test",
+			HTTP:    HTTPConfig{ProxyMode: "custom", Proxy: ProxyConfig{URL: ref}},
+		},
+		Actions: []Action{{Name: "home", Type: "request", Method: "GET", Target: "/"}},
+	}
+	for _, issue := range ValidateScriptIssues(script) {
+		if strings.Contains(issue, "proxy") {
+			t.Fatalf("whole secret reference proxy refused: %q", issue)
+		}
+	}
+	script.Config.HTTP.Proxy.URL = "prefix-" + ref
+	assertIssue(t, ValidateScriptIssues(script), "config.http.proxy.url must be an absolute http, https, socks5, or socks5h URL")
+
+	if issues := validateBrowserProxyConfigIssues(BrowserProxyConfig{Server: ref}); len(issues) != 0 {
+		t.Fatalf("whole secret reference browser proxy server refused: %v", issues)
+	}
+	assertIssue(t, validateBrowserProxyConfigIssues(BrowserProxyConfig{Server: "file://" + ref}),
+		"config.browser.proxy.server must be an HTTP, HTTPS, SOCKS, or host:port proxy")
+}
+
 func TestValidateScriptIssues_HTTPUsesRuntimeDefaultTLSMinimum(t *testing.T) {
 	script := &Script{
 		Name:     "http-invalid-default-tls-range",

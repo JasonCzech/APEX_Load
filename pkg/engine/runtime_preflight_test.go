@@ -163,7 +163,7 @@ func TestSafeRuntimeWarningCodeRejectsSecretBearingText(t *testing.T) {
 
 func TestEngineRuntimePreflightFailsBeforeVUserInitialization(t *testing.T) {
 	var initCalls atomic.Int32
-	protocol.Register("runtime_preflight_rejection_test", func() protocol.Protocol {
+	registerTestProtocol("runtime_preflight_rejection_test", func() protocol.Protocol {
 		return &rejectingPreflightProtocol{initCalls: &initCalls}
 	})
 	engine, err := New(Config{
@@ -185,7 +185,7 @@ func TestEngineRuntimePreflightFailsBeforeVUserInitialization(t *testing.T) {
 func TestEngineRuntimePreflightContainsAdapterPanicWithoutLeakingValue(t *testing.T) {
 	var initCalls atomic.Int32
 	const panicValue = "resolved-preflight-secret"
-	protocol.Register("runtime_preflight_panic_test", func() protocol.Protocol {
+	registerTestProtocol("runtime_preflight_panic_test", func() protocol.Protocol {
 		return &rejectingPreflightProtocol{initCalls: &initCalls, panicValue: panicValue}
 	})
 	engine, err := New(Config{
@@ -210,7 +210,7 @@ func TestMultiGroupRuntimePreflightFailsBeforeVUserInitialization(t *testing.T) 
 	var initCalls atomic.Int32
 	var preflightCalls atomic.Int32
 	const resolvedSecret = "https://resolved-runtime-secret.example.test"
-	protocol.Register("runtime_preflight_multigroup_rejection_test", func() protocol.Protocol {
+	registerTestProtocol("runtime_preflight_multigroup_rejection_test", func() protocol.Protocol {
 		return &rejectingPreflightProtocol{
 			initCalls:      &initCalls,
 			preflightCalls: &preflightCalls,

@@ -35,11 +35,14 @@ type handlerContractAnalysis struct {
 	responseMedia    map[string]bool
 	jsonRequest      bool
 	optionalJSONBody bool
-	multipartRequest bool
-	rawRequest       bool
-	jsonResponse     bool
-	requestSchema    *oasSchema
-	responseSchemas  map[int]oasSchema
+	// requiredBodyGuard records a handler that refuses an empty body before
+	// its tolerant decoder runs, so its body is required after all.
+	requiredBodyGuard bool
+	multipartRequest  bool
+	rawRequest        bool
+	jsonResponse      bool
+	requestSchema     *oasSchema
+	responseSchemas   map[int]oasSchema
 }
 
 func newHandlerContractAnalysis() *handlerContractAnalysis {
@@ -1047,13 +1050,15 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 		}
 
 		switch callName {
-		case "decodeJSONBody", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
+		case "decodeJSONBody", "decodeJSONBodyRefusingUnknownRuntimeSettings", "decodeRequestBody", "decodeAnalysisDefinitionJSON", "decodeAnalysisQueryRequest", "decodeClientRenderReport", "decodeProjectTableBody", "decodeProjectTableMutationBody":
 			analysis.jsonRequest = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)
-		case "decodeOptionalJSONBody", "decodeOptionalJSONBodyAllowingUnknownFields":
+		case "decodeOptionalJSONBody", "decodeOptionalJSONBodyAllowingUnknownFields", "decodeReplayStartBody":
 			analysis.jsonRequest = true
 			analysis.optionalJSONBody = true
 			setInferredRequestSchema(call, variableTypes, typeDefinitions, analysis)
+		case "requireNonEmptyReplayBody":
+			analysis.requiredBodyGuard = true
 		case "ParseMultipartForm", "MultipartReader":
 			analysis.multipartRequest = true
 		case "NewDecoder":
@@ -1377,7 +1382,7 @@ func inferredRequestBody(route discoveredRoute, analysis *handlerContractAnalysi
 			}
 		}
 		return &oasRequestBody{
-			Required: !analysis.optionalJSONBody,
+			Required: !analysis.optionalJSONBody || analysis.requiredBodyGuard,
 			Content: map[string]oasMediaType{
 				"application/json": {Schema: schema},
 			},
@@ -1679,6 +1684,7 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 		schema := openAPISchemaForASTTypeInPackage(definition, typeDefinitions, visiting, depth+1, currentPackage)
 		applyBrowserEvidenceWireNullability(currentPackage, value.Name, &schema)
 		applyScriptDebugRequestDocs(currentPackage, value.Name, &schema)
+		applyRuntimeSettingsOverrideDocs(currentPackage, value.Name, &schema)
 		delete(visiting, definitionKey)
 		return schema
 	case *ast.StarExpr:
@@ -1780,6 +1786,9 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 			property := openAPISchemaForASTTypeInPackage(field.Type, typeDefinitions, visiting, depth+1, currentPackage)
 			if quoted {
 				property = quotedJSONScalarSchema(property)
+			}
+			if openAPIReadOnlyField(field) {
+				property.ReadOnly = true
 			}
 			properties[name] = property
 			if !omitEmpty {
@@ -1954,6 +1963,20 @@ func jsonFieldTag(field *ast.Field) (string, bool, bool, bool) {
 		return "", false, false, false
 	}
 	return field.Names[0].Name, true, false, false
+}
+
+// openAPIReadOnlyField reports a field tagged openapi:"readonly": the server
+// sets it and ignores (or refuses) a client's value, so the contract marks it
+// readOnly.
+func openAPIReadOnlyField(field *ast.Field) bool {
+	if field.Tag == nil {
+		return false
+	}
+	tagValue, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(strings.Fields(tagValue), `openapi:"readonly"`)
 }
 
 // quotedJSONScalarSchema is a scalar's schema under the ",string" tag

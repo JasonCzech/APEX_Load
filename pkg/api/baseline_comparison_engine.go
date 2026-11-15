@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -429,8 +430,10 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	return out
 }
 
-// Only disclosure-safe metadata is displayed. Runtime settings are compared as
-// serialized values but never returned: they can contain credential references.
+// Only disclosure-safe metadata is displayed. Runtime settings, at the scenario
+// and at each group, are compared as serialized values but never returned:
+// they can contain credential references. A runtime difference is listed with
+// the placeholder baselineRecordedSetupValue instead of its values.
 func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDifference {
 	left, right := maskRunArchiveProvenance(a.manifest.Provenance), maskRunArchiveProvenance(b.manifest.Provenance)
 	if a.manifest.InitialProvenance != nil {
@@ -440,7 +443,8 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 		right = maskRunArchiveProvenance(*b.manifest.InitialProvenance)
 	}
 	result := []BaselineSetupDifference{}
-	add := func(field string, x, y any, known bool, show bool) {
+	// addShown compares x with y and, when they differ, displays dx and dy.
+	addShown := func(field string, x, y, dx, dy any, known bool, show bool) {
 		sx, _ := json.Marshal(x)
 		sy, _ := json.Marshal(y)
 		status := "match"
@@ -452,7 +456,9 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 		if status == "match" {
 			return
 		}
-		cx, cy := string(sx), string(sy)
+		ex, _ := json.Marshal(dx)
+		ey, _ := json.Marshal(dy)
+		cx, cy := string(ex), string(ey)
 		if len(cx) > 1000 {
 			cx = cx[:1000] + "… (open run evidence)"
 		}
@@ -460,17 +466,22 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 			cy = cy[:1000] + "… (open run evidence)"
 		}
 		if !show {
-			cx, cy = "Recorded (open run evidence)", "Recorded (open run evidence)"
+			cx, cy = baselineRecordedSetupValue, baselineRecordedSetupValue
 		}
 		if !known {
 			cx, cy = "Not fully recorded", "Not fully recorded"
 		}
 		result = append(result, BaselineSetupDifference{b.identity.ID, field, cx, cy, status})
 	}
+	add := func(field string, x, y any, known bool, show bool) {
+		addShown(field, x, y, x, y, known, show)
+	}
 	add("Scenario identity", left.ScenarioID, right.ScenarioID, left.ScenarioID != "" && right.ScenarioID != "", true)
 	add("Configured VUsers", left.TotalVUsers, right.TotalVUsers, left.TotalVUsers > 0 && right.TotalVUsers > 0, true)
 	add("Duration", left.Duration, right.Duration, left.Duration != "" && right.Duration != "", true)
-	groupFields := func(groups []TestGroup) map[string]any {
+	// groupFields lists each group's setup fields. With hideRuntime set, a
+	// runtime value is replaced by the recorded placeholder, for display.
+	groupFields := func(groups []TestGroup, hideRuntime bool) map[string]any {
 		fields := map[string]any{}
 		for _, g := range groups {
 			prefix := "Group " + g.Name + " / "
@@ -491,13 +502,16 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 				var values map[string]any
 				_ = json.Unmarshal(encoded, &values)
 				for key, value := range values {
+					if hideRuntime {
+						value = baselineRecordedSetupValue
+					}
 					fields[prefix+"runtime "+key] = value
 				}
 			}
 		}
 		return fields
 	}
-	af, bf := groupFields(left.Groups), groupFields(right.Groups)
+	af, bf := groupFields(left.Groups, false), groupFields(right.Groups, false)
 	fields := map[string]bool{}
 	for field := range af {
 		fields[field] = true
@@ -513,7 +527,7 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 	for _, field := range names {
 		av, aok := af[field]
 		bv, bok := bf[field]
-		add(field, av, bv, aok && bok, true)
+		add(field, av, bv, aok && bok, !strings.Contains(field, " / runtime "))
 	}
 	add("Scenario mode", left.ScenarioMode, right.ScenarioMode, true, true)
 	add("Termination mode", left.TerminationMode, right.TerminationMode, true, true)
@@ -526,12 +540,17 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 	add("Generator capacity and versions", a.manifest.Provenance.GeneratorInventory, b.manifest.Provenance.GeneratorInventory, len(a.manifest.Provenance.GeneratorInventory) > 0 && len(b.manifest.Provenance.GeneratorInventory) > 0, false)
 	add("Execution configuration fingerprint", left.ComparisonFingerprint, right.ComparisonFingerprint, left.ComparisonFingerprint != "" && right.ComparisonFingerprint != "", true)
 	add("Environment", left.ControllerEnv["APEXLOAD_ENV"], right.ControllerEnv["APEXLOAD_ENV"], left.ControllerEnv["APEXLOAD_ENV"] != "" && right.ControllerEnv["APEXLOAD_ENV"] != "", true)
-	add("Current run group configuration changes", groupFields(left.Groups), groupFields(maskRunArchiveProvenance(a.manifest.Provenance).Groups), a.manifest.InitialProvenance != nil, true)
-	add("Baseline group configuration changes", groupFields(right.Groups), groupFields(maskRunArchiveProvenance(b.manifest.Provenance).Groups), b.manifest.InitialProvenance != nil, true)
+	currentGroups, baselineGroups := maskRunArchiveProvenance(a.manifest.Provenance).Groups, maskRunArchiveProvenance(b.manifest.Provenance).Groups
+	addShown("Current run group configuration changes", groupFields(left.Groups, false), groupFields(currentGroups, false), groupFields(left.Groups, true), groupFields(currentGroups, true), a.manifest.InitialProvenance != nil, true)
+	addShown("Baseline group configuration changes", groupFields(right.Groups, false), groupFields(baselineGroups, false), groupFields(right.Groups, true), groupFields(baselineGroups, true), b.manifest.InitialProvenance != nil, true)
 	add("Current run runtime changes", left.RuntimeSettings, a.manifest.Provenance.RuntimeSettings, a.manifest.InitialProvenance != nil, false)
 	add("Baseline runtime changes", right.RuntimeSettings, b.manifest.Provenance.RuntimeSettings, b.manifest.InitialProvenance != nil, false)
 	return result
 }
+
+// baselineRecordedSetupValue stands in for a setup value the comparison does
+// not return (runtime settings, traffic and generator details).
+const baselineRecordedSetupValue = "Recorded (open run evidence)"
 
 func buildBaselineFindings(out *BaselineComparisonSnapshot) {
 	for _, d := range out.Setup {

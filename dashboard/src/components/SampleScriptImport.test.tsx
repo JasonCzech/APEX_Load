@@ -24,6 +24,13 @@ vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
 
+const clientMocks = vi.hoisted(() => ({ request: vi.fn() }))
+vi.mock('../hooks/apiClient', async importOriginal => {
+  const original = await importOriginal<typeof import('../hooks/apiClient')>()
+  clientMocks.request.mockImplementation(original.request)
+  return { ...original, request: clientMocks.request }
+})
+
 vi.mock('./LinkedCodePane', () => ({
   default: ({ value, ariaLabel }: { value: string; ariaLabel?: string }) => (
     <pre aria-label={ariaLabel}>{value}</pre>
@@ -375,16 +382,17 @@ describe('SampleScriptImport', () => {
       .find(label => label.textContent?.includes('Pacing'))
       ?.querySelector('select')
     const pacingDelay = Array.from(container.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing Delay (seconds)'))
+      .find(label => label.textContent?.includes('Pacing delay (ms)'))
       ?.querySelector('input')
     expect(pacingSelect).toBeTruthy()
     expect(pacingDelay).toBeTruthy()
     if (!pacingSelect || !pacingDelay) return
     await act(async () => {
       setControlValue(pacingSelect, 'fixed_delay')
-      setControlValue(pacingDelay, '2.5')
+      setControlValue(pacingDelay, '2500')
     })
-    expect(pacingDelay.value).toBe('2.5')
+    expect(pacingDelay.value).toBe('2500')
+    expect(pacingDelay.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('2.5 s')
 
     const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))
     expect(convertButton).toBeTruthy()
@@ -975,6 +983,42 @@ describe('SampleScriptImport', () => {
     expect(container.textContent).toContain('Ready')
   })
 
+  it('shows the server replay preflight after a runtime settings apply', async () => {
+    const draft = { name: 'Token draft', protocol: 'http', version: '1.0', config: { base_url: 'https://api.example.com', http: { request_timeout_ms: 3000 } }, actions: [{ name: 'Call', type: 'GET', method: 'GET', target: '/' }] }
+    apiMock.importSample.mockResolvedValue({ script: draft, warnings: [], correlations: [], stats: { format: 'rest_json', total_requests: 1, converted_actions: 1, assertions: 0, extractors: 0, correlations_detected: 0 } })
+    const original = clientMocks.request.getMockImplementation()
+    clientMocks.request.mockImplementation(async (endpoint: string, init?: RequestInit) => {
+      if (endpoint !== '/scripts/import/settings') return original?.(endpoint, init)
+      const posted = JSON.parse(String(init?.body)).script
+      return {
+        script: { ...posted, config: { ...posted.config, http: { request_timeout_ms: 4500 } }, metadata: { import: { preserved: { replay_preflight: {
+          valid: false, action_count: 1, expected_action_count: 1, data_source_count: 0, parameter_count: 0, required_secrets: ['SAMPLE_TOKEN'], missing_secrets: ['SAMPLE_TOKEN'],
+          checks: [{ id: 'secrets', label: 'Secret bindings', status: 'fail', detail: 'Project secret SAMPLE_TOKEN is not configured.' }],
+        } } } } },
+        validation_issues: [], findings: [], readiness: { replay_ready: false, promotion_ready: false }, secret_binding_requirements: [],
+      }
+    })
+    try {
+      await act(async () => { root.render(<SampleScriptImport projectId="project-1" />) })
+      await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+      await flushPromises()
+      expect(container.textContent).not.toContain('Project secret SAMPLE_TOKEN is not configured.')
+      const runtimeTab = container.querySelector<HTMLButtonElement>('[role="tab"][id$="-runtime"]') || Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.includes('Runtime settings'))!
+      await act(async () => runtimeTab.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')!.click())
+      const timeout = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(timeout, '4500')
+        timeout.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply HTTP')!.click())
+      await flushPromises()
+      expect(container.textContent).toContain('Project secret SAMPLE_TOKEN is not configured.')
+    } finally {
+      clientMocks.request.mockImplementation(original!)
+    }
+  })
+
   it('promotes Java-over-HTTP sample imports into java_http drafts with bounded warnings', async () => {
     const onImported = vi.fn()
 
@@ -1213,7 +1257,7 @@ it('follows a pasted raw HTTP sample instead of parsing it as JSON', async () =>
     await act(async () => root.render(<SampleScriptImport projectId="project-1" />))
     const format = container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
     expect(format.value).toBe('rest_json')
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary Sample"]')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary sample"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'POST /api/orders HTTP/1.1\nHost: shop.example\n\n{"sku":"A1"}')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1236,7 +1280,7 @@ it('keeps HAR selected for a single pasted HAR entry', async () => {
     await act(async () => root.render(<SampleScriptImport projectId="project-1" />))
     const format = container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
     await act(async () => setControlValue(format, 'har'))
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary Sample"]')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary sample"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '{"request":{"method":"GET","url":"https://shop.example/"},"response":{"status":200}}')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1332,8 +1376,8 @@ it('preserves converter-authored think_time, pacing, max_retries, request_timeou
     await act(async () => {
       setControlValue(fieldInput('Think time (ms)'), '400')
       setControlValue(fieldInput('Pacing'), 'fixed_delay')
-      setControlValue(fieldInput('Max Retries'), '2')
-      setControlValue(fieldInput('Request Timeout (ms)'), '9000')
+      setControlValue(fieldInput('Max retries'), '2')
+      setControlValue(fieldInput('Request timeout (ms)'), '9000')
       continueCheckbox.click()
     })
 
@@ -1520,4 +1564,91 @@ it('tracks operationBusy during asset upload, hides ImportFileAssets after save,
     await act(async () => root.unmount())
     container.remove()
   }
+})
+
+describe('SampleScriptImport typed timeout and default headers', () => {
+  beforeEach(() => {
+    apiMock.importSample.mockReset()
+  })
+
+  const converterResult = () => ({
+    script: {
+      name: 'Converter Headers Script',
+      protocol: 'http',
+      config: {
+        base_url: 'https://converter.example.test',
+        http: { request_timeout_ms: 15000, default_headers: { Accept: 'application/json', 'X-Trace': 'converter' } },
+      },
+      actions: [{ name: 'GET /items', type: 'http_request', method: 'GET', target: '/items' }],
+    },
+    warnings: [],
+    correlations: [],
+    stats: { format: 'rest_json', total_requests: 1, converted_actions: 1, assertions: 0, extractors: 0, correlations_detected: 0 },
+  })
+
+  const renderImport = async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const onEdit = vi.fn()
+    await act(async () => root.render(<SampleScriptImport onEdit={onEdit} />))
+    const field = (labelText: string) => {
+      const control = Array.from(container.querySelectorAll<HTMLLabelElement>('label.sample-import-field'))
+        .find(label => label.querySelector('span')?.textContent === labelText)
+        ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+      if (!control) throw new Error(`missing sample import field: ${labelText}`)
+      return control
+    }
+    const convert = async () => {
+      const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))!
+      await act(async () => {
+        convertButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushPromises()
+    }
+    const openDraft = async () => {
+      const editButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open draft in Visual Editor'))!
+      await act(async () => {
+        editButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    }
+    const cleanup = async () => {
+      await act(async () => root.unmount())
+      container.remove()
+    }
+    return { container, onEdit, field, convert, openDraft, cleanup }
+  }
+
+  it('merges typed default headers over the converter headers by name', async () => {
+    const view = await renderImport()
+    try {
+      apiMock.importSample.mockResolvedValueOnce(converterResult())
+      await act(async () => {
+        setControlValue(view.field('Default headers (JSON object, optional)'), '{"X-A":"1","x-trace":"typed"}')
+      })
+      await view.convert()
+      await view.openDraft()
+
+      const draft = view.onEdit.mock.calls[0][0]
+      expect(draft.config.http.default_headers).toEqual({ Accept: 'application/json', 'X-A': '1', 'x-trace': 'typed' })
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('refuses a typed request timeout of 0 instead of saving 60000', async () => {
+    const view = await renderImport()
+    try {
+      await act(async () => {
+        setControlValue(view.field('Request timeout (ms)'), '0')
+      })
+      await view.convert()
+
+      expect(apiMock.importSample).not.toHaveBeenCalled()
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('Request timeout must be a whole number of milliseconds greater than 0.')
+      expect(view.onEdit).not.toHaveBeenCalled()
+    } finally {
+      await view.cleanup()
+    }
+  })
 })

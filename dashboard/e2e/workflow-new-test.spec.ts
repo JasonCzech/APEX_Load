@@ -122,7 +122,7 @@ test('New Test saves drafts without execution, retains both tabs and validates r
   await page.goto(route)
   await page.reload()
   await expect(page.getByRole('group', { name: 'Selected scenario', exact: true })).toContainText('Duplicate workload')
-  await page.getByRole('textbox', { name: 'Run Name', exact: true }).fill('Saved draft only')
+  await page.getByRole('textbox', { name: 'Run name', exact: true }).fill('Saved draft only')
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).not.toBeVisible()
   const scenarioSelect = page.getByRole('combobox', { name: 'Scenario', exact: true })
@@ -136,7 +136,7 @@ test('New Test saves drafts without execution, retains both tabs and validates r
   await expect(page.getByRole('button', { name: 'Create schedule', exact: true })).toBeDisabled()
   await expect(page.locator('#new-test-cron-error')).toBeVisible()
   await page.getByRole('button', { name: 'Run setup', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Run Name', exact: true })).toHaveValue('Saved draft only')
+  await expect(page.getByRole('textbox', { name: 'Run name', exact: true })).toHaveValue('Saved draft only')
   await page.getByRole('navigation').getByRole('button', { name: 'Dashboard', exact: true }).click()
   const guard = page.getByRole('dialog', { name: 'Unsaved changes' })
   await expect(guard).toBeVisible()
@@ -145,7 +145,7 @@ test('New Test saves drafts without execution, retains both tabs and validates r
   expect(mutations).toEqual([])
   await page.getByRole('navigation').getByRole('button', { name: 'New run', exact: true }).click()
   await page.getByRole('button', { name: 'Restore saved draft', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Run Name', exact: true })).toHaveValue('Saved draft only')
+  await expect(page.getByRole('textbox', { name: 'Run name', exact: true })).toHaveValue('Saved draft only')
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Schedule name', exact: true })).toHaveValue('Draft trigger')
   await page.getByText('Advanced cron expression', { exact: true }).click()
@@ -164,12 +164,12 @@ test('New Test restores the default name after clearing and reselecting the same
   const scenarioId = await seedScenario(request, workspace, scriptId, 'Reselected workload')
   await page.goto(`/#/new-test?${scopeQuery(workspace)}&scenarioId=${scenarioId}`)
   await page.reload()
-  await expect(page.getByRole('textbox', { name: 'Run Name', exact: true })).toHaveValue('Reselected workload')
+  await expect(page.getByRole('textbox', { name: 'Run name', exact: true })).toHaveValue('Reselected workload')
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()
   await page.getByRole('combobox', { name: 'Scenario', exact: true }).selectOption('')
   await page.getByRole('button', { name: 'Run setup', exact: true }).click()
   await page.locator('.new-test-scenario-table-row').filter({ hasText: 'Reselected workload' }).click()
-  await expect(page.getByRole('textbox', { name: 'Run Name', exact: true })).toHaveValue('Reselected workload')
+  await expect(page.getByRole('textbox', { name: 'Run name', exact: true })).toHaveValue('Reselected workload')
 })
 
 test('New Test exposes editable groups and saves a paused recurring schedule with visible policies', async ({ page }, testInfo) => {
@@ -185,7 +185,7 @@ test('New Test exposes editable groups and saves a paused recurring schedule wit
   await page.getByRole('button', { name: 'Edit settings for orders', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await expect(editor).toBeVisible()
-  await expect(editor.getByText('Browser Runtime', { exact: true })).not.toBeVisible()
+  await expect(editor.getByText('Browser runtime', { exact: true })).not.toBeVisible()
   await expect(editor.getByRole('button', { name: 'Refresh host inventory' })).toBeVisible()
   await editor.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()
@@ -358,7 +358,7 @@ test('actual held-run serialization and an API-seeded queued copy preserve compl
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await editor.getByRole('spinbutton', { name: /^VUsers/ }).fill('4')
   await editor.getByRole('button', { name: 'Apply to this run', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Run Name', exact: true }).fill('Held fidelity serializer')
+  await page.getByRole('textbox', { name: 'Run name', exact: true }).fill('Held fidelity serializer')
   await page.getByLabel('Release', { exact: true }).selectOption(workspace.releaseId)
   const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tests')
   // The real free-capacity UI holds a RESERVED run; it does not promise QUEUED.
@@ -585,7 +585,7 @@ test('queued-copy preserves iteration completion and explicitly clears source de
   await editor.getByLabel('Scenario Name', { exact: true }).fill('Delay and root runtime cleared')
   await expect(editor.getByLabel('Global Start Delay', { exact: true })).toHaveValue('10')
   await editor.getByLabel('Global Start Delay', { exact: true }).fill('')
-  await editor.getByRole('button', { name: 'Clear Log level override', exact: true }).click()
+  await editor.getByRole('button', { name: 'Reset VUser log level to inherited', exact: true }).click()
   saved = page.waitForResponse(result => result.request().method() === 'POST' && new URL(result.url()).pathname === '/api/v1/tests')
   await editor.getByRole('button', { name: /^Create revised copy \(\d+ groups?\)$/ }).click()
   response = await saved
@@ -655,7 +655,7 @@ test('queued-copy joins a history-guard save to its actual submitted receipt and
     // A real hash/history route change reaches the app guard even while the
     // underlying page is inert. Save must join the already accepted POST.
     await page.evaluate(() => { window.location.hash = '#/dashboard' })
-    const pendingGuard = page.getByRole('dialog', { name: 'Unsaved Changes', exact: true })
+    const pendingGuard = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
     await expect(pendingGuard).toBeVisible()
     await pendingGuard.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(pendingGuard.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled()
@@ -673,7 +673,7 @@ test('queued-copy joins a history-guard save to its actual submitted receipt and
     expect(actualCreated.name).toBe('Submitted snapshot')
     await testInfo.attach('history-joined-single-flight-reopened', { body: JSON.stringify({ post_count: postCount, joined_count: joinedCount, receipt, reopened: actualCreated }, null, 2), contentType: 'application/json' })
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
-    const guard = page.getByRole('dialog', { name: 'Unsaved Changes', exact: true })
+    const guard = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
     await expect(guard).toBeVisible()
     await guard.getByRole('button', { name: 'Keep editing', exact: true }).click()
     await expect(name).toHaveValue('Later unsaved snapshot')
@@ -759,12 +759,12 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   await page.reload()
   const open = async (group: string) => {
     await page.getByRole('button', { name: `${group} runtime settings`, exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: `Runtime Settings — ${group}`, exact: true })
+    const dialog = page.getByRole('dialog', { name: `Runtime settings · ${group}`, exact: true })
     await expect(dialog.getByRole('button', { name: 'Save to run', exact: true })).toBeVisible()
     return dialog
   }
   const httpDialog = await open('orders')
-  await httpDialog.getByRole('tab', { name: 'Error Handling', exact: true }).click()
+  await httpDialog.getByRole('button', { name: /Errors, logging & diagnostics/ }).click()
   await httpDialog.getByRole('combobox', { name: /^Exchange capture/ }).selectOption('off')
   await httpDialog.getByRole('combobox', { name: /^Include fetched resources/ }).selectOption('false')
   await httpDialog.getByLabel('Retained exchange limit', { exact: true }).fill('0')
@@ -772,21 +772,18 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   await httpDialog.getByRole('button', { name: 'Save to run', exact: true }).click()
   const httpResponse = await httpSaved
   expect(httpResponse.ok(), await httpResponse.text()).toBeTruthy()
-  expect(httpResponse.request().postDataJSON().runtime_settings).toEqual({
-    override_fields: ['results.message_detail'],
-    results: { message_detail: { mode: 'off', include_resources: false, max_items: 0 } },
-  })
+  // A partial row: only the edited path is sent and listed; the script's
+  // csv_exports and property_analytics stay inherited.
+  const httpBody = httpResponse.request().postDataJSON()
+  expect(httpBody.runtime_settings.results).toEqual({ message_detail: { mode: 'off', include_resources: false, max_items: 0 } })
+  expect(httpBody.runtime_settings.override_fields).toEqual(['results.message_detail'])
   await expect(httpDialog).toBeHidden()
-  const httpView = await json(await request.get(`/api/v1/tests/${run}/groups/orders/runtime-settings`))
-  expect(httpView.runtime_settings).toMatchObject({
-    override_fields: ['results.message_detail'],
-    results: { message_detail: { mode: 'off', include_resources: false } },
-  })
-  expect(httpView.effective_settings).toMatchObject({
-    results: { ...results, message_detail: { mode: 'off', include_resources: false } },
-  })
+  const httpView = await json(await request.get(`/api/v1/tests/${run}/groups/orders/runtime-settings`)) as { runtime_settings: { results?: unknown; override_fields?: string[] }; effective_settings: { results?: unknown } }
+  expect(httpView.runtime_settings.results).toEqual({ message_detail: { mode: 'off', include_resources: false } })
+  expect(httpView.runtime_settings.override_fields).toEqual(['results.message_detail'])
+  expect(httpView.effective_settings.results).toMatchObject({ ...results, message_detail: { mode: 'off', include_resources: false } })
   const wsDialog = await open('WS')
-  const callback = wsDialog.getByLabel('WebSocket callback interval (ms)', { exact: true })
+  const callback = wsDialog.getByLabel('Callback dispatch interval (ms)', { exact: true })
   await expect(callback).toHaveValue('500')
   await callback.fill('0')
   const wsSaved = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/tests/${run}/groups/WS/runtime-settings`)
@@ -796,7 +793,7 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   expect(wsResponse.request().postDataJSON().runtime_settings.websocket).toEqual({ callback_interval_ms: 0, read_timeout_ms: 100, compression: true })
   await expect(wsDialog).toBeHidden()
   const clearDialog = await open('WS')
-  await clearDialog.getByRole('button', { name: 'Clear WebSocket override', exact: true }).click()
+  await clearDialog.getByRole('button', { name: 'Reset WebSocket to inherited', exact: true }).click()
   const cleared = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/tests/${run}/groups/WS/runtime-settings`)
   await clearDialog.getByRole('button', { name: 'Save to run', exact: true }).click()
   const clearResponse = await cleared
@@ -806,8 +803,8 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   await expect(clearDialog).toBeHidden()
   await page.reload()
   const inherited = await open('WS')
-  await expect(inherited.getByLabel('WebSocket callback interval (ms)', { exact: true })).toHaveAttribute('placeholder', '250')
-  await expect(inherited.getByLabel('WebSocket callback interval (ms)', { exact: true })).toHaveValue('')
+  await expect(inherited.getByLabel('Callback dispatch interval (ms)', { exact: true })).toHaveAttribute('placeholder', 'Inherit (250)')
+  await expect(inherited.getByLabel('Callback dispatch interval (ms)', { exact: true })).toHaveValue('')
   expect(await json(await request.get(`/api/v1/scripts/${http}`))).toEqual(originalHTTP)
   expect(await json(await request.get(`/api/v1/scripts/${websocket}`))).toEqual(originalWS)
   expect(target.count()).toBe(0)

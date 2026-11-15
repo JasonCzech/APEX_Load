@@ -424,12 +424,23 @@ func (s *Server) libraryScriptBundleItem(id string) (LibraryBundleItem, error) {
 	}, nil
 }
 
+// errLibraryExportUnusableRuntimeSettings refuses to export a scenario with a
+// stored runtime settings row this controller cannot use: the bundle would
+// carry no runtime settings for an undecodable row and drop the values of an
+// unknown override path, so the destination would get a different scenario.
+var errLibraryExportUnusableRuntimeSettings = errors.New("scenario runtime settings need repair before export")
+
 func (s *Server) libraryScenarioBundleItem(id string) (LibraryBundleItem, error) {
 	scenario, ok := s.runner.GetScenario(id)
 	if !ok || scenario == nil {
 		return LibraryBundleItem{}, fmt.Errorf("scenario not found")
 	}
-	req := portableScenarioRequestFromStored(maskStoredScenario(scenario))
+	if len(scenario.RuntimeSettingsIssues) > 0 {
+		return LibraryBundleItem{}, fmt.Errorf("%w: scenario %q (%s) cannot be exported: %s; repair its runtime settings first (save the row again, or discard the stored row in the scenario editor), then export it", errLibraryExportUnusableRuntimeSettings, scenario.Name, scenario.ID, strings.Join(scenario.RuntimeSettingsIssues, "; "))
+	}
+	// Project-secret references travel (they are names, and the destination
+	// binds the same secrets); sealed values and literals stay masked.
+	req := portableScenarioRequestFromStored(maskStoredScenarioPortable(scenario))
 	return LibraryBundleItem{
 		Kind:             "scenario",
 		SourceInstanceID: s.controllerID,
@@ -649,14 +660,23 @@ func (s *Server) importLibraryBundleWithArchive(req LibraryImportRequest, remote
 					intendedRequest.Groups[index].ScriptID = mapped
 				}
 			}
+			// The import drops the masked credentials it cannot restore
+			// (importLibraryScenarioWithWarnings); the recovery hash covers
+			// the request as it is stored.
+			var intendedPrior *StoredScenario
+			if effectiveLink != nil {
+				intendedPrior = scenarioBefore
+			}
+			dropUnresolvedRuntimeSentinels(&intendedRequest, intendedPrior)
 			intendedLocalHash := s.libraryScenarioRequestRecoveryHash(intendedRequest)
 			if err := claims.prepare(item, plannedLocalID, linkBefore, nil, scenarioBefore, nil, false, false, "", intendedLocalHash); err != nil {
 				return abort(LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: plannedLocalID, Reason: "persist scenario import intent: " + err.Error()})
 			}
-			localID, action, conflict := s.importLibraryScenario(item, projectID, remoteID, idMap)
+			localID, action, warnings, conflict := s.importLibraryScenarioWithWarnings(item, projectID, remoteID, idMap)
 			if conflict != nil {
 				return abort(*conflict)
 			}
+			response.Warnings = append(response.Warnings, warnings...)
 			scenarioAfter, ok := s.runner.GetScenario(localID)
 			if !ok || scenarioAfter == nil {
 				return abort(LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "imported scenario disappeared before commit"})
@@ -913,8 +933,7 @@ func (s *Server) preflightLibraryImport(req LibraryImportRequest, remoteID strin
 					conflict(item, "existing sync link belongs to a different destination project")
 					continue
 				}
-				localHash := hashLibraryScenario(local)
-				if localHash != link.LocalContentHash && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
+				if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && !libraryScenarioHashMatches(local, item.ContentHash) {
 					conflict(item, "local and remote scenario changed since last sync")
 				}
 			}
@@ -1083,6 +1102,25 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 }
 
 func (s *Server) importLibraryScenario(item LibraryBundleItem, projectID string, remoteID string, idMap map[string]string) (string, string, *LibraryConflict) {
+	localID, action, _, conflict := s.importLibraryScenarioWithWarnings(item, projectID, remoteID, idMap)
+	return localID, action, conflict
+}
+
+// importLibraryScenarioWithWarnings is importLibraryScenario that also returns
+// one warning per row whose masked credentials could not be imported. A bundle
+// carries the source's override credentials masked; with no destination copy
+// to restore them from, they are dropped (a partial row stops listing them so
+// the script's own value applies) and the warning names them to re-enter.
+func (s *Server) importLibraryScenarioWithWarnings(item LibraryBundleItem, projectID string, remoteID string, idMap map[string]string) (string, string, []string, *LibraryConflict) {
+	var warnings []string
+	localID, action, conflict := s.importLibraryScenarioReporting(item, projectID, remoteID, idMap, &warnings)
+	if conflict != nil {
+		return "", "", nil, conflict
+	}
+	return localID, action, warnings, nil
+}
+
+func (s *Server) importLibraryScenarioReporting(item LibraryBundleItem, projectID string, remoteID string, idMap map[string]string, warnings *[]string) (string, string, *LibraryConflict) {
 	if item.Scenario == nil {
 		return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: "scenario payload is missing"}
 	}
@@ -1104,8 +1142,7 @@ func (s *Server) importLibraryScenario(item LibraryBundleItem, projectID string,
 			if normalizeProjectID(local.ProjectID) != projectID {
 				return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "existing sync link belongs to a different destination project"}
 			}
-			localHash := hashLibraryScenario(local)
-			if localHash != link.LocalContentHash && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
+			if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && !libraryScenarioHashMatches(local, item.ContentHash) {
 				return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "local and remote scenario changed since last sync"}
 			}
 			prior = local
@@ -1170,6 +1207,9 @@ func (s *Server) importLibraryScenario(item LibraryBundleItem, projectID string,
 			LocalItemID: localID, Reason: "the selected workload shape is disabled by the destination domain administrator",
 			Code: "domain_feature_disabled", FeatureID: featureID, DomainID: domainID,
 		}
+	}
+	for _, note := range dropUnresolvedRuntimeSentinels(&req, prior) {
+		*warnings = append(*warnings, fmt.Sprintf("scenario %q %s", item.Name, note))
 	}
 	if localID == "" {
 		importID, err := deterministicLibraryImportID(remoteID, projectID, item)
@@ -1780,6 +1820,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
 		DataPools:                   scenario.DataPools,
+		unreadableRuntimeSettings:   scenario.unreadableRuntimeSettings,
 	}
 	shapeID := strings.TrimSpace(scenario.WorkloadShapeID)
 	req.WorkloadShapeID = &shapeID
@@ -1799,6 +1840,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 			InitStrategy:                 script.Initialization,
 			TransactionResponseTimeSLAMs: script.TransactionResponseTimeSLAMs,
 			ParameterOverrides:           dsl.CloneParameterPatches(script.ParameterOverrides),
+			unreadableRuntimeSettings:    script.unreadableRuntimeSettings,
 		})
 	}
 	return req

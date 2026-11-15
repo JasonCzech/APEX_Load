@@ -202,6 +202,11 @@ func RunRuntimePreflight(ctx context.Context, instance Protocol, request Runtime
 	return result, true, err
 }
 
+// WithheldRequestBodyEvidence is the Action.RedactedBody placeholder the
+// engine uses when a request body's evidence is withheld entirely. Adapters
+// that reshape the redacted body (SOAP envelopes) pass it through unchanged.
+const WithheldRequestBodyEvidence = "[REDACTED: request body withheld]"
+
 // FeatureJavaVuserPersistentLifecycleV1 identifies a Java Vuser runtime that
 // keeps one JVM and one Actions instance alive for the full VUser lifecycle.
 const FeatureJavaVuserPersistentLifecycleV1 = "java_vuser_persistent_lifecycle_v1"
@@ -301,6 +306,22 @@ type RuntimeTextRedactorSetter interface {
 // content keeps using the RuntimeTextRedactorSetter redactor.
 type RuntimeAuthoredTextRedactorSetter interface {
 	SetRuntimeAuthoredTextRedactor(TextRedactor)
+}
+
+// PlatformValueProbe reports whether a resolved value contains a
+// platform-managed (secret-store) value. It is independent of
+// config.log.redact_run_evidence: a script literal never counts.
+type PlatformValueProbe func(string) bool
+
+// RuntimePlatformValueProbeSetter is an optional capability the engine binds
+// in the unredacted debugger, where script values are shown whatever the
+// setting says. A protocol that must prove a credential is a script literal
+// before showing a keyed-hash form of it (an HTTP Digest response) uses the
+// probe instead of the authored evidence redactor, which also matches script
+// literals when the setting is on. Without a bound probe the protocol keeps
+// its fail-closed default.
+type RuntimePlatformValueProbeSetter interface {
+	SetRuntimePlatformValueProbe(PlatformValueProbe)
 }
 
 // RedactsAuthoredEvidence reports whether a protocol's own name/shape masking

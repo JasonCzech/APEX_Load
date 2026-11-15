@@ -156,13 +156,16 @@ func browserEmulationNewUserEachIteration(cfg *dsl.ScriptConfig) bool {
 
 // clearIterationUserState applies the cookie and cache resets a new
 // iteration's simulated user starts with (browser_emulation new user each
-// iteration, http.clear_cookies_per_iteration). It returns the failed step.
+// iteration, http.clear_cookies_per_iteration). The HTTP flag applies to every
+// HTTP-family script protocol the catalog offers it for (http and its
+// versioned aliases, soap, java_http); browser cookies stay governed by
+// browser.new_user_per_iteration. It returns the failed step.
 func (vu *VUser) clearIterationUserState(ctx context.Context, cfg *dsl.ScriptConfig) (string, error) {
 	if vu == nil || cfg == nil {
 		return "", nil
 	}
 	newUser := browserEmulationNewUserEachIteration(cfg)
-	if newUser || (vu.Script != nil && (vu.Script.Protocol == "http" || vu.Script.Protocol == "soap") && cfg.HTTP.ClearCookiesPerIter != nil && *cfg.HTTP.ClearCookiesPerIter) {
+	if newUser || (vu.Script != nil && dsl.IsHTTPFamilyProtocol(vu.Script.Protocol) && cfg.HTTP.ClearCookiesPerIter != nil && *cfg.HTTP.ClearCookiesPerIter) {
 		if err := vu.clearProtocolCookies(ctx); err != nil {
 			return "cookie clear", err
 		}
@@ -1711,15 +1714,39 @@ func (vu *VUser) handleSourceParameterAction(function string, action dsl.Action)
 		}
 	case "lr_save_var":
 		if len(args) >= 4 {
-			vu.setResolvedSourceVariable(args[3], sourceSaveVarValue(vu.interpolate(values[0]), action.Params["source_offset"], args[1]))
+			source := vu.interpolate(values[0])
+			slice := sourceSaveVarValue(source, action.Params["source_offset"], args[1])
+			// Register the slice before the variable can reach evidence: a slice of
+			// a secret-store value is not one of the spellings the matcher derives.
+			vu.registerSecretDerivedValues("var:"+strings.ToLower(strings.TrimSpace(args[3])), source, []string{slice})
+			vu.setResolvedSourceVariable(args[3], slice)
 		}
 	case "lr_param_sprintf":
 		if len(args) >= 2 {
+			// Like LoadRunner, the format applies to resolved values, so a
+			// precision (%.Ns) slices the value rather than its template text.
+			// The specs come from the authored format: its parameters resolve
+			// only inside the literal text between specs, so a resolved '%'
+			// (a URL-encoded value) never consumes an argument. Nothing is
+			// interpolated again: resolved bytes that look like a template
+			// stay as they are.
+			inputs := make([]string, 0, len(values))
 			formatted := make([]any, 0, len(values)-2)
 			for _, arg := range values[2:] {
-				formatted = append(formatted, arg)
+				resolved := vu.interpolate(arg)
+				inputs = append(inputs, resolved)
+				formatted = append(formatted, resolved)
 			}
-			vu.setSourceVariable(args[0], renderPrintfLikeMessage(values[1], formatted))
+			rendered := renderPrintfLikeSegments(values[1], formatted, func(text string) string {
+				resolved := vu.interpolate(text)
+				inputs = append(inputs, resolved)
+				return resolved
+			})
+			// Register the result before the variable can reach evidence: a
+			// slice of a secret-store value is not one of the spellings the
+			// matcher derives.
+			vu.registerSecretDerivedValues("var:"+strings.ToLower(strings.TrimSpace(args[0])), strings.Join(inputs, "\x00"), []string{rendered})
+			vu.setResolvedSourceVariable(args[0], rendered)
 		}
 	case "lr_param_increment":
 		if len(args) >= 1 {
@@ -1887,7 +1914,8 @@ func (vu *VUser) handleWebConvertParamAction(action dsl.Action, args []string) {
 	}
 	sourceEncoding := sourceActionParamString(action, "source_encoding", args)
 	targetEncoding := sourceActionParamString(action, "target_encoding", args)
-	value := vu.interpolate(source)
+	resolved := vu.interpolate(source)
+	value := resolved
 	switch strings.ToLower(strings.TrimSpace(sourceEncoding)) {
 	case "html":
 		value = html.UnescapeString(value)
@@ -1898,6 +1926,8 @@ func (vu *VUser) handleWebConvertParamAction(action dsl.Action, args []string) {
 	case "html":
 		value = html.EscapeString(value)
 	}
+	// A re-encoding of a secret-store value is derived from it.
+	vu.registerSecretDerivedValues("var:"+strings.ToLower(strings.TrimSpace(saveName)), resolved, []string{value})
 	vu.setSourceVariable(saveName, value)
 }
 

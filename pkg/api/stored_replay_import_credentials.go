@@ -183,7 +183,7 @@ func prepareUnmaskedStoredImportCandidateForExecution(candidate, prior *dsl.Scri
 		return nil, fmt.Errorf("failed to prepare imported script for replay")
 	}
 	stripImportDraftAttestation(restored)
-	if err := validateJavaVMParameterSafety(restored, true); err != nil {
+	if err := validateJavaVMParameterSafety(restored); err != nil {
 		return nil, err
 	}
 	sourceProfile := ""
@@ -223,7 +223,7 @@ func restoreDurableImportCredentialsForExecution(candidate, prior *dsl.Script, o
 	// A save attestation is a short-lived capability for one durable write. It
 	// is never execution provenance and must not reach a runtime session.
 	stripImportDraftAttestation(restored)
-	if err := validateJavaVMParameterSafety(restored, true); err != nil {
+	if err := validateJavaVMParameterSafety(restored); err != nil {
 		return nil, err
 	}
 	// Adapter provenance is durable server-owned state. An ordinary editor may

@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/xml"
 	"fmt"
 	"html"
+	"io"
 	stdhttp "net/http"
 	"regexp"
 	"sort"
@@ -38,9 +40,23 @@ type SOAP struct {
 	// authoredRedactor is forwarded to the HTTP transport, which may bind it
 	// before Init creates that transport.
 	authoredRedactor protocol.TextRedactor
+	// platformProbe is forwarded the same way (unredacted debugger only).
+	platformProbe protocol.PlatformValueProbe
 }
 
-var _ protocol.RuntimeAuthoredTextRedactorSetter = (*SOAP)(nil)
+var (
+	_ protocol.RuntimeAuthoredTextRedactorSetter = (*SOAP)(nil)
+	_ protocol.RuntimePlatformValueProbeSetter   = (*SOAP)(nil)
+)
+
+// SetRuntimePlatformValueProbe forwards the debugger's platform-value probe
+// to the HTTP transport (Digest auth evidence relies on it).
+func (s *SOAP) SetRuntimePlatformValueProbe(probe protocol.PlatformValueProbe) {
+	s.platformProbe = probe
+	if s.http != nil {
+		s.http.SetRuntimePlatformValueProbe(probe)
+	}
+}
 
 // SetRuntimeAuthoredTextRedactor forwards the engine's exact-match authored
 // redactor to the HTTP transport (Digest auth evidence relies on it).
@@ -125,7 +141,11 @@ func (s *SOAP) ValidateSharedSessionAction(action *protocol.Action) error {
 	prepared.Method = stdhttp.MethodPost
 	prepared.Headers = cloneHeaders(action.Headers)
 	preparedBody, _ := shapeSOAPBody(action, s.version, s.namespaces)
-	prepared.Body = s.applySecurity(preparedBody)
+	securedBody, err := s.applySecurity(preparedBody)
+	if err != nil {
+		return err
+	}
+	prepared.Body = securedBody
 	s.applyDefaults(&prepared)
 	return s.http.ValidateSharedSessionAction(&prepared)
 }
@@ -151,6 +171,7 @@ func (s *SOAP) Init(ctx context.Context, config map[string]any) error {
 	s.security = readSecurityConfig(config)
 	s.http = &httpproto.HTTP{}
 	s.http.SetRuntimeAuthoredTextRedactor(s.authoredRedactor)
+	s.http.SetRuntimePlatformValueProbe(s.platformProbe)
 	return s.http.Init(ctx, config)
 }
 
@@ -186,28 +207,54 @@ func (s *SOAP) Execute(ctx context.Context, action *protocol.Action) (*protocol.
 	// recognize) replaced in every evidence copy, including unredacted debug;
 	// a PasswordDigest's Nonce is withheld with it, Created is kept. The wire
 	// body is never altered.
-	securityXML, evidenceSecurityXML := s.securityHeaders()
-	prepared.Body = insertSOAPSecurityHeader(preparedBody, securityXML)
+	securityXML, evidenceSecurityXML, securityErr := s.securityHeaders()
+	securedBody, inserted := insertSOAPSecurityHeader(preparedBody, securityXML)
+	if failure := soapSecurityFailure(securityErr, inserted); failure != "" {
+		// Fail the sample rather than send a request the server can only
+		// reject for missing credentials; nothing goes on the wire. A
+		// WS-Security configuration problem is the sample's failure, reported
+		// on the result like any other failed step, not an adapter error.
+		return &protocol.Result{
+			StartTime:      time.Now(),
+			DependencyType: "soap",
+			ErrorMessage:   failure,
+		}, nil
+	}
+	prepared.Body = securedBody
 	s.applyDefaults(&prepared)
-	if len(prepared.RedactedBody) == 0 {
-		redactedPrepared := *action
-		redactedPrepared.Method = stdhttp.MethodPost
-		redactedPrepared.Headers = cloneHeaders(action.Headers)
-		if len(action.RedactedHeaders) > 0 {
-			redactedPrepared.Headers = cloneHeaders(action.RedactedHeaders)
-		}
-		redactedPrepared.SOAP = action.SOAP
-		if action.RedactedSOAP != nil {
-			redactedPrepared.SOAP = action.RedactedSOAP
-		}
-		redactedPreparedBody, _ := shapeSOAPBody(&redactedPrepared, s.version, s.namespaces)
-		redactedPreparedBody = insertSOAPSecurityHeader(redactedPreparedBody, evidenceSecurityXML)
-		redactedPrepared.Body = redactedPreparedBody
-		s.applyDefaults(&redactedPrepared)
-		prepared.RedactedBody = redactedPreparedBody
-		prepared.RedactedHeaders = cloneHeaders(redactedPrepared.Headers)
+	// The redacted copy goes through the same envelope path as the wire body
+	// (generated-body wrapping, the evidence WS-Security header, the SOAP
+	// default headers), so a snapshot shows the request that was sent. The
+	// engine always supplies RedactedBody, equal to Body when nothing is
+	// redacted; the withheld-body sentinel is kept as is.
+	redactedPrepared := *action
+	redactedPrepared.Method = stdhttp.MethodPost
+	redactedPrepared.Headers = cloneHeaders(action.Headers)
+	if len(action.RedactedHeaders) > 0 {
+		redactedPrepared.Headers = cloneHeaders(action.RedactedHeaders)
+	}
+	redactedPrepared.SOAP = action.SOAP
+	if action.RedactedSOAP != nil {
+		redactedPrepared.SOAP = action.RedactedSOAP
+	}
+	if len(action.RedactedBody) > 0 {
+		redactedPrepared.Body = action.RedactedBody
+	}
+	if string(redactedPrepared.Body) == protocol.WithheldRequestBodyEvidence {
+		prepared.RedactedBody = redactedPrepared.Body
 	} else {
-		prepared.RedactedBody = insertSOAPSecurityHeader(prepared.RedactedBody, evidenceSecurityXML)
+		redactedPreparedBody, _ := shapeSOAPBody(&redactedPrepared, s.version, s.namespaces)
+		redactedPreparedBody, _ = insertSOAPSecurityHeader(redactedPreparedBody, evidenceSecurityXML)
+		prepared.RedactedBody = redactedPreparedBody
+	}
+	// Without authored redacted headers, or a redacted SOAP action that
+	// differs from the wire one (its SOAPAction header must be masked), the
+	// snapshot keeps the wire headers, which already carry the SOAP defaults
+	// and the transport's own headers.
+	redactedSOAPDiffers := action.RedactedSOAP != nil && (action.SOAP == nil || *action.RedactedSOAP != *action.SOAP)
+	if len(action.RedactedHeaders) > 0 || redactedSOAPDiffers {
+		s.applyDefaults(&redactedPrepared)
+		prepared.RedactedHeaders = cloneHeaders(redactedPrepared.Headers)
 	}
 	// Evidence copies of the wire body are rebuilt from the shaped body with
 	// the evidence header rather than derived by text matching, so a
@@ -216,7 +263,8 @@ func (s *SOAP) Execute(ctx context.Context, action *protocol.Action) (*protocol.
 	// neither the wire header verbatim nor the evidence header is withheld
 	// entirely: fail closed.
 	wireBodyText := string(prepared.Body)
-	evidenceWireBodyText := string(insertSOAPSecurityHeader(preparedBody, evidenceSecurityXML))
+	evidenceWireBody, _ := insertSOAPSecurityHeader(preparedBody, evidenceSecurityXML)
+	evidenceWireBodyText := string(evidenceWireBody)
 	maskWireSecurity := func(text string) string {
 		if evidenceSecurityXML == securityXML || securityXML == "" || text == "" {
 			return text
@@ -296,16 +344,19 @@ func (s *SOAP) Execute(ctx context.Context, action *protocol.Action) (*protocol.
 		}
 		if s.failOnFault {
 			result.Success = false
-			if result.ErrorMessage == "" {
-				result.ErrorMessage = fault
-			}
 			if result.Snapshot == nil {
 				result.Snapshot = buildSOAPSnapshot(&prepared, targetURL, result, s.unredactedDebugSnapshots)
 				result.Snapshot.RequestBody = maskWireSecurity(result.Snapshot.RequestBody)
 			}
 		}
-	} else if s.failOnFault && result.StatusCode >= 500 && result.ErrorMessage == "" {
-		result.ErrorMessage = "soap fault response"
+		// A failed sample names the parsed fault, whether fail_on_fault or
+		// the HTTP status failed it; fail_on_fault alone decides whether a
+		// fault fails a 2xx sample.
+		if !result.Success && result.ErrorMessage == "" {
+			result.ErrorMessage = fault
+		}
+	} else if !result.Success && result.StatusCode >= 500 && result.ErrorMessage == "" {
+		result.ErrorMessage = soapHTTPStatusMessage(result.StatusCode)
 	}
 	evidenceAction := prepared
 	if s.unredactedDebugSnapshots {
@@ -321,6 +372,14 @@ func (s *SOAP) Execute(ctx context.Context, action *protocol.Action) (*protocol.
 	}
 
 	return result, nil
+}
+
+// soapHTTPStatusMessage describes a failed status that carried no SOAP fault.
+func soapHTTPStatusMessage(status int) string {
+	if text := stdhttp.StatusText(status); text != "" {
+		return fmt.Sprintf("HTTP %d %s", status, text)
+	}
+	return fmt.Sprintf("HTTP %d", status)
 }
 
 func soapEnvelopeOverheadKB(action *protocol.Action, preparedBody []byte) float64 {
@@ -628,7 +687,7 @@ func shapeSOAPBody(action *protocol.Action, version string, namespaces map[strin
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		attrs = append(attrs, fmt.Sprintf(`xmlns:%s="%s"`, key, allNamespaces[key]))
+		attrs = append(attrs, fmt.Sprintf(`xmlns:%s="%s"`, key, xmlEscape(allNamespaces[key])))
 	}
 
 	envelope := fmt.Sprintf(
@@ -640,67 +699,89 @@ func shapeSOAPBody(action *protocol.Action, version string, namespaces map[strin
 	return []byte(envelope), namespaceConflict
 }
 
-func (s *SOAP) applySecurity(body []byte) []byte {
-	wire, _ := s.securityHeaders()
-	return insertSOAPSecurityHeader(body, wire)
+func (s *SOAP) applySecurity(body []byte) ([]byte, error) {
+	wire, _, err := s.securityHeaders()
+	if err != nil {
+		return body, err
+	}
+	secured, ok := insertSOAPSecurityHeader(body, wire)
+	if !ok {
+		return body, errSOAPSecurityNotInsertable
+	}
+	return secured, nil
 }
+
+// errSOAPSecurityNotInsertable reports a request that must carry the
+// configured WS-Security header but whose body has no SOAP envelope to put
+// it in. Sending it without the header would only surface as an
+// authentication fault from the server.
+var errSOAPSecurityNotInsertable = fmt.Errorf("WS-Security is configured but the request body is not a SOAP envelope with a Body element, so the security header cannot be added")
 
 // securityHeaders builds one WS-Security header (fresh Nonce/Created) for the
-// wire and its evidence copy, or "" for both when security is disabled or the
-// header cannot be built. The evidence copy equals the wire header except that
-// a secret-store password's Password element value is withheld.
-func (s *SOAP) securityHeaders() (wire, evidence string) {
+// wire and its evidence copy, or "" for both when security is disabled. The
+// evidence copy equals the wire header except that a secret-store password's
+// Password element value is withheld. An error means security is configured
+// but the header could not be built (for example the nonce source failed).
+func (s *SOAP) securityHeaders() (wire, evidence string, err error) {
 	if !s.security.enabled() {
-		return "", ""
+		return "", "", nil
 	}
-	wire, evidence, err := buildSecurityHeaders(s.security, s.now().UTC(), s.nonceGenerator)
+	wire, evidence, err = buildSecurityHeaders(s.security, s.now().UTC(), s.nonceGenerator)
 	if err != nil {
-		return "", ""
+		return "", "", fmt.Errorf("WS-Security header could not be built: %w", err)
 	}
-	return wire, evidence
+	return wire, evidence, nil
 }
 
-// insertSOAPSecurityHeader places a prebuilt WS-Security header into a SOAP
-// envelope body. Non-envelope bodies and an empty header are returned as-is.
-func insertSOAPSecurityHeader(body []byte, securityXML string) []byte {
+// insertSOAPSecurityHeader places a prebuilt WS-Security header into the
+// envelope's Header (creating one before the Body when there is none). It
+// reports false when a header is required but the body is not an envelope
+// with a Body element; an empty header needs no insertion and reports true.
+// The envelope prefix is the one the Envelope element is written with, and an
+// unprefixed (default-namespace) envelope gets an unprefixed Header. Only the
+// part before the Body is searched for an existing Header, so a payload
+// element named Header is never mistaken for the envelope's.
+func insertSOAPSecurityHeader(body []byte, securityXML string) ([]byte, bool) {
 	if securityXML == "" {
-		return body
+		return body, true
 	}
 	bodyStr := strings.TrimSpace(string(body))
 	if bodyStr == "" || !looksLikeSOAPEnvelope(bodyStr) {
-		return body
+		return body, false
 	}
 	prefix := detectEnvelopePrefix(bodyStr)
-	if prefix == "" {
-		prefix = "soapenv"
+	qualified := func(local string) string {
+		if prefix == "" {
+			return local
+		}
+		return prefix + ":" + local
+	}
+	quotedName := func(local string) string {
+		return regexp.QuoteMeta(qualified(local))
 	}
 
-	quotedPrefix := regexp.QuoteMeta(prefix)
-	headerClosePattern := compileGeneratedSOAPPattern("header-close:"+prefix, fmt.Sprintf(`(?is)</%s:Header\s*>`, quotedPrefix))
+	bodyOpenPattern := compileGeneratedSOAPPattern("body-open:"+prefix, fmt.Sprintf(`(?is)<%s\b[^>]*>`, quotedName("Body")))
+	bodyOpenLoc := bodyOpenPattern.FindStringIndex(bodyStr)
+	if bodyOpenLoc == nil {
+		return body, false
+	}
+	beforeBody := bodyStr[:bodyOpenLoc[0]]
+
 	// The header is spliced in literally: a regexp replacement template would
 	// expand '$' sequences inside a password (or any other header text) and
 	// put a different value on the wire than the one configured.
-	if headerClosePattern.MatchString(bodyStr) {
-		return []byte(headerClosePattern.ReplaceAllStringFunc(bodyStr, func(match string) string {
-			return securityXML + match
-		}))
+	headerClosePattern := compileGeneratedSOAPPattern("header-close:"+prefix, fmt.Sprintf(`(?is)</%s\s*>`, quotedName("Header")))
+	if loc := headerClosePattern.FindStringIndex(beforeBody); loc != nil {
+		return []byte(bodyStr[:loc[0]] + securityXML + bodyStr[loc[0]:]), true
 	}
-	selfClosingHeaderPattern := compileGeneratedSOAPPattern("header-self-close:"+prefix, fmt.Sprintf(`(?is)<%s:Header\b([^>]*)/>`, quotedPrefix))
-	if selfClosingHeaderPattern.MatchString(bodyStr) {
-		return []byte(selfClosingHeaderPattern.ReplaceAllStringFunc(bodyStr, func(match string) string {
-			attrs := ""
-			if sub := selfClosingHeaderPattern.FindStringSubmatch(match); len(sub) > 1 {
-				attrs = sub[1]
-			}
-			return "<" + prefix + ":Header" + attrs + ">" + securityXML + "</" + prefix + ":Header>"
-		}))
+	selfClosingHeaderPattern := compileGeneratedSOAPPattern("header-self-close:"+prefix, fmt.Sprintf(`(?is)<%s\b([^>]*)/>`, quotedName("Header")))
+	if sub := selfClosingHeaderPattern.FindStringSubmatchIndex(beforeBody); sub != nil {
+		attrs := beforeBody[sub[2]:sub[3]]
+		replacement := "<" + qualified("Header") + attrs + ">" + securityXML + "</" + qualified("Header") + ">"
+		return []byte(bodyStr[:sub[0]] + replacement + bodyStr[sub[1]:]), true
 	}
-	bodyOpenPattern := compileGeneratedSOAPPattern("body-open:"+prefix, fmt.Sprintf(`(?is)<%s:Body\b[^>]*>`, quotedPrefix))
-	if bodyOpen := bodyOpenPattern.FindString(bodyStr); bodyOpen != "" {
-		header := fmt.Sprintf("<%s:Header>%s</%s:Header>", prefix, securityXML, prefix)
-		return []byte(strings.Replace(bodyStr, bodyOpen, header+bodyOpen, 1))
-	}
-	return body
+	header := "<" + qualified("Header") + ">" + securityXML + "</" + qualified("Header") + ">"
+	return []byte(bodyStr[:bodyOpenLoc[0]] + header + bodyStr[bodyOpenLoc[0]:]), true
 }
 
 func looksLikeSOAPEnvelope(body string) bool {
@@ -803,11 +884,6 @@ func wrapSOAPOperation(body, operation string) string {
 		return body
 	}
 	return fmt.Sprintf("<%s>%s</%s>", operation, body, operation)
-}
-
-func buildSecurityHeaderXML(security soapSecurityConfig, now time.Time, nonceGenerator func() ([]byte, error)) (string, error) {
-	wire, _, err := buildSecurityHeaders(security, now, nonceGenerator)
-	return wire, err
 }
 
 // buildSecurityHeaders returns the wire header and its evidence copy, built
@@ -914,8 +990,8 @@ func detectSOAPFault(body string) (string, string, string, bool) {
 	if !looksLikeSOAPEnvelope(body) {
 		return "", "", "", false
 	}
-	faultXML := firstSOAPTagInnerXML(body, "Fault")
-	if strings.TrimSpace(faultXML) == "" {
+	faultXML, ok := envelopeBodyFaultInnerXML(body)
+	if !ok {
 		return "", "", "", false
 	}
 	reason := firstSOAPTagText(faultXML, "faultstring")
@@ -936,6 +1012,65 @@ func detectSOAPFault(body string) (string, string, string, bool) {
 		message = fmt.Sprintf("soap fault: %s", code)
 	}
 	return code, classifySOAPFaultCategory(code), message, true
+}
+
+// envelopeBodyFaultInnerXML finds a Fault element that is a direct child of
+// the envelope's Body, in the envelope's namespace, and returns its inner
+// XML (empty for an empty Fault). A payload element named Fault at any other
+// depth, or in another namespace, is not a SOAP fault. A body that does not
+// parse as XML up to that point has no detectable fault.
+func envelopeBodyFaultInnerXML(body string) (string, bool) {
+	decoder := xml.NewDecoder(strings.NewReader(body))
+	decoder.Strict = false
+	decoder.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
+	depth := 0
+	envelopeSpace := ""
+	inBody := false
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return "", false
+		}
+		switch element := token.(type) {
+		case xml.StartElement:
+			depth++
+			switch {
+			case depth == 1:
+				if element.Name.Local != "Envelope" {
+					return "", false
+				}
+				envelopeSpace = element.Name.Space
+			case depth == 2 && element.Name.Local == "Body" && element.Name.Space == envelopeSpace:
+				inBody = true
+			case depth == 3 && inBody:
+				// An unqualified Fault is accepted too: some servers omit
+				// the envelope namespace on it.
+				if element.Name.Local != "Fault" || (element.Name.Space != envelopeSpace && element.Name.Space != "") {
+					continue
+				}
+				innerStart := decoder.InputOffset()
+				if err := decoder.Skip(); err != nil {
+					return "", false
+				}
+				end := decoder.InputOffset()
+				inner := body[innerStart:end]
+				if closeAt := strings.LastIndex(inner, "</"); closeAt >= 0 {
+					inner = inner[:closeAt]
+				} else {
+					// A self-closing <Fault/>: the decoder reports the
+					// element's end at the start tag itself.
+					inner = ""
+				}
+				return inner, true
+			}
+		case xml.EndElement:
+			if depth == 2 && inBody {
+				// The Body closed without a Fault child.
+				return "", false
+			}
+			depth--
+		}
+	}
 }
 
 func firstSOAPTagText(body, tag string) string {
@@ -1000,16 +1135,6 @@ func (s *SOAP) applyDefaults(action *protocol.Action) {
 	applySOAPDefaultsWithDefaultHeaders(action, version, charset, defaultHeaders, defaultHeaderList)
 }
 
-func applySOAPDefaults(action *protocol.Action, version, charset string) {
-	var defaultHeaders map[string]string
-	var defaultHeaderList protocol.HeaderList
-	if action != nil && action.ResolvedDefaultHeaders {
-		defaultHeaders = action.DefaultHeaders
-		defaultHeaderList = action.DefaultHeaderList
-	}
-	applySOAPDefaultsWithDefaultHeaders(action, version, charset, defaultHeaders, defaultHeaderList)
-}
-
 func applySOAPDefaultsWithDefaultHeaders(action *protocol.Action, version, charset string, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) {
 	if action == nil {
 		return
@@ -1027,18 +1152,136 @@ func applySOAPDefaultsWithDefaultHeaders(action *protocol.Action, version, chars
 		setHeaderCanonical(action.Headers, "Content-Type", defaultSOAPContentType(version, charset, soapAction))
 	}
 	if version == "1.1" {
-		if soapAction == "" {
-			if existing, ok := getHeaderValue(action.Headers, "SOAPAction"); ok {
-				soapAction = strings.Trim(existing, `"`)
-			}
+		_, actionMapHasSOAPAction := getHeaderValue(action.Headers, "SOAPAction")
+		if soapAction == "" && actionMapHasSOAPAction {
+			existing, _ := getHeaderValue(action.Headers, "SOAPAction")
+			soapAction = strings.Trim(existing, `"`)
 		}
-		setHeaderCanonical(action.Headers, "SOAPAction", quoteSOAPAction(soapAction))
+		// SOAP 1.1 requires the header, so an unset action is sent as "".
+		// A SOAPAction authored in the action header list or the script
+		// default headers is left to the HTTP transport instead: writing the
+		// empty value into the action map would shadow it.
+		if soapAction != "" || actionMapHasSOAPAction || !hasConfiguredHeader("SOAPAction", nil, action.HeaderList, defaultHeaders, defaultHeaderList) {
+			setHeaderCanonical(action.Headers, "SOAPAction", quoteSOAPAction(soapAction))
+		}
 	} else {
 		deleteHeaderCanonical(action.Headers, "SOAPAction")
+		if soapAction != "" {
+			addSOAP12ActionParameter(action, soapAction, defaultHeaders, defaultHeaderList)
+		}
 	}
 	if !hasConfiguredHeader("Accept", action.Headers, action.HeaderList, defaultHeaders, defaultHeaderList) {
 		setHeaderCanonical(action.Headers, "Accept", "text/xml, application/soap+xml")
 	}
+}
+
+// soapSecurityFailure is the failed-sample message for a WS-Security header
+// that could not be built or inserted, or "" when the request can be sent.
+func soapSecurityFailure(buildErr error, inserted bool) string {
+	switch {
+	case buildErr != nil:
+		return buildErr.Error()
+	case !inserted:
+		return errSOAPSecurityNotInsertable.Error()
+	default:
+		return ""
+	}
+}
+
+// addSOAP12ActionParameter carries the SOAP 1.2 action on an authored
+// application/soap+xml Content-Type that has no action parameter. SOAP 1.2
+// has no SOAPAction header, so without the parameter a configured action
+// would be sent nowhere. The header list is copied, never edited in place.
+// A Content-Type that comes only from the script default headers is copied
+// onto the action with the parameter added.
+func addSOAP12ActionParameter(action *protocol.Action, soapAction string, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) {
+	if !hasConfiguredHeader("Content-Type", action.Headers, action.HeaderList, nil, nil) {
+		if value, ok := effectiveDefaultHeader("Content-Type", defaultHeaders, defaultHeaderList); ok {
+			if updated, changed := soap12ContentTypeWithAction(value, soapAction); changed {
+				setHeaderCanonical(action.Headers, "Content-Type", updated)
+			}
+		}
+		return
+	}
+	for key, value := range action.Headers {
+		if strings.EqualFold(key, "Content-Type") {
+			if updated, ok := soap12ContentTypeWithAction(value, soapAction); ok {
+				action.Headers[key] = updated
+			}
+		}
+	}
+	action.HeaderList = soap12HeaderListWithAction(action.HeaderList, soapAction)
+	// The evidence copy of the list (a snapshot's request headers) gets the
+	// parameter the wire list got, with the redacted action when it differs.
+	if len(action.RedactedHeaderList) > 0 {
+		redactedAction := soapAction
+		if action.RedactedSOAP != nil {
+			redactedAction = strings.TrimSpace(action.RedactedSOAP.Action)
+		}
+		if redactedAction != "" {
+			action.RedactedHeaderList = soap12HeaderListWithAction(action.RedactedHeaderList, redactedAction)
+		}
+	}
+}
+
+// soap12HeaderListWithAction returns list with the SOAP 1.2 action parameter
+// added to each application/soap+xml Content-Type entry that lacks one: a copy
+// when anything changes, list itself otherwise.
+func soap12HeaderListWithAction(list protocol.HeaderList, soapAction string) protocol.HeaderList {
+	var updatedList protocol.HeaderList
+	for i, entry := range list {
+		if !strings.EqualFold(strings.TrimSpace(entry.Name), "Content-Type") {
+			continue
+		}
+		updated, ok := soap12ContentTypeWithAction(entry.Value, soapAction)
+		if !ok {
+			continue
+		}
+		if updatedList == nil {
+			updatedList = append(protocol.HeaderList(nil), list...)
+		}
+		updatedList[i].Value = updated
+	}
+	if updatedList != nil {
+		return updatedList
+	}
+	return list
+}
+
+// effectiveDefaultHeader returns the script default header value the HTTP
+// transport would send: an enabled header-list entry wins, and the map only
+// counts when the list does not name the header.
+func effectiveDefaultHeader(name string, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) (string, bool) {
+	value, found := "", false
+	for _, entry := range defaultHeaderList {
+		if entry.Enabled != nil && !*entry.Enabled {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(entry.Name), name) {
+			value, found = entry.Value, true
+		}
+	}
+	if found {
+		return value, true
+	}
+	if hasAnyHeaderInList(defaultHeaderList, name) {
+		return "", false
+	}
+	return getHeaderValue(defaultHeaders, name)
+}
+
+func soap12ContentTypeWithAction(value, soapAction string) (string, bool) {
+	parts := strings.Split(value, ";")
+	if !strings.EqualFold(strings.TrimSpace(parts[0]), "application/soap+xml") {
+		return value, false
+	}
+	for _, param := range parts[1:] {
+		name, _, _ := strings.Cut(param, "=")
+		if strings.EqualFold(strings.TrimSpace(name), "action") {
+			return value, false
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(value), "; ") + "; action=\"" + strings.Trim(soapAction, `"`) + "\"", true
 }
 
 func hasConfiguredHeader(name string, actionHeaders map[string]string, actionHeaderList protocol.HeaderList, defaultHeaders map[string]string, defaultHeaderList protocol.HeaderList) bool {

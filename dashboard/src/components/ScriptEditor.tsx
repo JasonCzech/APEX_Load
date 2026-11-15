@@ -289,7 +289,7 @@ import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariab
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { ScriptReplayDebuggerView } from './ScriptReplayDebuggerView'
 import { debugRunTarget } from './debugRunConfigurationModel'
-import { draftSessionRequestBody, nativeReplaySessionOverridesNote, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
+import { draftSessionRequestBody, sessionOverridePaths, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
 import {
   applyValidationRuntimeSettingsMetadata,
   findActionIndexByName,
@@ -334,11 +334,16 @@ import {
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
 import { useEditorDialogRef } from './useEditorDialogRef'
-import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
+import { withScriptFieldValue } from './scriptFieldPath'
+import LazyLoadBoundary from './LazyLoadBoundary'
+import LoadingState from './ux/LoadingState'
 import type { HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import {
+  isUntouchedProtocolSeed,
   transitionScriptProtocol,
 } from './scriptEditorRuntimeSettingsModel'
+import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { useScriptRuntimeSettingsController } from './useScriptRuntimeSettingsController'
 import './ScriptEditor.css'
 
@@ -348,6 +353,21 @@ export type { ActionEditorSelectionState } from './scriptEditorJsonModel'
 // The Recording diff panel and its correlation diagnosis model load on first
 // use, keeping them off the initial ScriptEditor chunk.
 const RecordingDiffPanel = lazy(() => import('./RecordingDiffPanel'))
+// The Runtime Settings document (every protocol's section editors) also loads
+// on demand; the editor preloads it on mount so the tab normally opens at once.
+const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
+
+// Focuses what locate finds, waiting up to `frames` animation frames for it to
+// render: a field in the on-demand Runtime Settings document can appear a few
+// frames after its tab opens for the first time.
+function focusOnceRendered(locate: () => HTMLElement | null | undefined, frames = 120) {
+  const element = locate()
+  if (element) {
+    element.focus()
+    return
+  }
+  if (frames > 0) requestAnimationFrame(() => focusOnceRendered(locate, frames - 1))
+}
 
 // focusOutlineRow's stand-in for "the outline's selected row".
 const SELECTED_OUTLINE_ROW = '\u0000selected'
@@ -1200,7 +1220,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const isDatabaseScript = script.protocol === 'database'
   const isNetworkScript = script.protocol === 'network'
   const isAppiumScript = script.protocol === 'appium'
-  const canEditProtocol = !scriptId && !script.metadata?.import && !scriptHasAuthoredActions(script)
+  // A new draft's only step can be the one the protocol choice seeded; the
+  // choice stays open until the author edits or adds a step.
+  const canEditProtocol = !scriptId && !script.metadata?.import && (!scriptHasAuthoredActions(script) || isUntouchedProtocolSeed(script))
   // True when editing a saved script (has an id) vs. authoring a brand-new draft. Drives
   // context-aware sidebar emphasis: scaffolding aids lead for new scripts, review/parameter
   // aids lead when editing.
@@ -1467,7 +1489,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: SCRIPT_JSON_TAB_ID, label: 'DSL', title: 'DSL', closeable: false },
       { id: 'debug-summary', label: 'Summary', title: 'Debug run summary', closeable: false },
       ...(isBrowserScript ? [{ id: BROWSER_REPLAY_TAB_ID, label: 'Browser Replay', title: 'Browser Replay Cockpit', closeable: false }] : []),
-      { id: 'runtime-settings', label: 'Runtime Settings', title: 'Runtime Settings', closeable: false },
+      { id: 'runtime-settings', label: 'Runtime settings', title: 'Runtime settings', closeable: false },
       { id: 'parameter-data', label: 'Data and parameters', title: 'Data and parameters', closeable: false },
       // The full imported metadata JSON is not a tab: DSL opens it on
       // demand, so its multi-MB read-only editor never mounts unasked.
@@ -1719,6 +1741,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const runtimeSettingsController = useScriptRuntimeSettingsController({
     onOpenRuntimeTab: () => openCenterTab('runtime-settings'),
     protocol: script.protocol,
+    webSocketSteps: scriptUsesWebSocketSteps(script),
     setOpenSections,
   })
   const {
@@ -3083,19 +3106,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   useWebSocket({ onMessage: handleReplaySocketMessage, projectId })
 
   const updateField = (path: string, value: unknown) => {
-    setScript(prev => {
-      const next = JSON.parse(JSON.stringify(prev)) as ScriptData
-      const keys = path.split('.')
-      let obj: Record<string, unknown> = next as unknown as Record<string, unknown>
-      for (let i = 0; i < keys.length - 1; i++) {
-        const key = keys[i]
-        const current = obj[key]
-        if (!current || typeof current !== 'object' || Array.isArray(current)) obj[key] = {}
-        obj = obj[key] as Record<string, unknown>
-      }
-      obj[keys[keys.length - 1]] = value
-      return next
-    })
+    setScript(prev => withScriptFieldValue(prev, path, value))
   }
 
   const updateProtocol = (protocol: string) => {
@@ -4728,6 +4739,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         capture: currentRunRef.current?.options.capture,
         network_trace: currentRunRef.current ? currentRunRef.current.options.networkTrace !== false : undefined,
         iterations: currentRunRef.current?.iterations,
+        // Paths only, never values: a session credential may be a literal.
+        session_override_paths: currentRunRef.current ? sessionOverridePaths(currentRunRef.current.options.runtimeOverrides) : undefined,
         breakpoints: currentRunRef.current?.breakpoints,
         seed_variable_names: Object.keys(replaySeedVariables),
       },
@@ -7144,7 +7157,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         onSelect: issue.id === 'script:base_url' ? () => {
           openCenterTab('runtime-settings')
           selectRuntimeSettingsSection('script_config')
-          requestAnimationFrame(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')?.focus())
+          requestAnimationFrame(() => focusOnceRendered(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')))
         } : undefined,
       })),
       ...actionProblemRows.map(({ issue, row }) => ({
@@ -7210,7 +7223,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const openScriptConfiguration = (baseUrl: boolean) => {
       openCenterTab('runtime-settings')
       selectRuntimeSettingsSection('script_config')
-      if (baseUrl) requestAnimationFrame(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')?.focus())
+      if (baseUrl) requestAnimationFrame(() => focusOnceRendered(() => editorElementRef.current?.querySelector<HTMLElement>('[data-author-field="base_url"]')))
     }
     // An unsaved draft's project secrets are configured once it is saved, and
     // saving is the author's choice: its secret row (which "Resolve", F5 and a
@@ -8809,6 +8822,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // debug Summary's Recording diff, for non-browser scripts with a run.
   useEffect(() => {
     void import('./RecordingDiffPanel').catch(() => {})
+    void import('./ScriptRuntimeSettingsView').catch(() => {})
   }, [])
   const recordingDiff = !isBrowserScript && replayReport ? (
     <Suspense fallback={null}>
@@ -8915,7 +8929,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           nativeReplayUnavailable={nativeReplayUnavailable}
           nativeReplayDisabled={replaying || nativeReplayBusy || replayGateButton.disabled || Boolean(jsonParseMessage)}
           nativeReplayTitle={replayGateButton.disabled ? replayGateButton.title : undefined}
-          nativeReplayNote={nativeReplaySessionOverridesNote(replayOptions.runtimeOverrides)}
           onStartNativeReplay={async () => {
             const replayResourceScope = editorResourceScopeRef.current
             if (replaying || nativeReplayRunningRef.current || replayStartInFlightRef.current === replayResourceScope) return null
@@ -8940,7 +8953,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               const liveTableSeeds = parseLiveTableSandboxSeeds(replayOptions.liveTableSeedsText)
               const runIdProblem = debugRunIdError(replayOptions.runId)
               if (runIdProblem) throw new Error(runIdProblem)
-              const payload = {
+              const payload = draftSessionRequestBody({
                 ...buildReplayStartPayload(currentScript, {
                   projectId,
                   groupName: replayOptions.groupName,
@@ -8951,7 +8964,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 ...(replayOptions.runId.trim() ? { run_id: replayOptions.runId.trim() } : {}),
                 ...(replayOptions.afterFailure !== 'test-run' ? { continue_on_error: replayOptions.afterFailure === 'continue' } : {}),
                 record_har: true,
-              }
+              }, replayOptions.runtimeOverrides)
               const response = scriptId
                 ? await api.startBrowserReplaySession(scriptId, payload)
                 : await api.startDraftBrowserReplaySession(payload)
@@ -9009,11 +9022,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 setReplayDocumentFingerprint(replayDraft.fingerprint)
                 setReplayRunVariablesKey(replayVariablesKey(variables))
                 setReplaySeedVariables(variables || {})
+                // Native replay applies the session overrides, so its record names the
+                // target they send it to (credentials hidden), as the other replay paths do.
+                const nativeTarget = debugRunTarget(replayOptions.runtimeOverrides, currentScript.config)
                 setReplayActivity([{
                   id: 'start',
                   kind: 'start',
                   title: 'Native browser replay started',
-                  detail: currentScript.config.base_url || 'Action-specific targets',
+                  detail: nativeTarget,
                   timestamp: startedAt,
                 }])
                 currentRunRef.current = {
@@ -9023,7 +9039,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   options: structuredClone({ ...replayOptions, startPaused: false, liveTableSeedsText: undefined }),
                   breakpoints: [],
                   iterations: 1,
-                  target: currentScript.config.base_url || 'Action-specific targets',
+                  target: nativeTarget,
                   draft: scriptEditorDirty,
                   dataSourceCount: currentScript.data_sources?.length || 0,
                   failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
@@ -9318,7 +9334,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         if (activeRuntimeSettingsSection === 'script_config') {
           return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
         }
-        return { kind: 'runtime-settings', title: 'Runtime Settings', railLabel: 'Runtime' }
+        return { kind: 'runtime-settings', title: 'Runtime settings', railLabel: 'Runtime' }
       default:
         return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
     }
@@ -9595,7 +9611,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 </button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => activateWorkspaceTab('debug')}>Debug</button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('parameter-data')}>Review Parameters</button>
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('runtime')}>Review Runtime Settings</button>
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('runtime')}>Review runtime settings</button>
               </div>
             </div>
           </>
@@ -10400,7 +10416,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     Review Parameters
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => openEditorSection('runtime')}>
-                    Review Runtime Settings
+                    Review runtime settings
                   </button>
                 </div>
               </div>
@@ -10409,14 +10425,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
           {/* Runtime Settings Panels */}
           {centerTabMountTarget('runtime-settings') && createPortal(
-            renderStructuredCenterDocument('Runtime Settings', (<>
+            renderStructuredCenterDocument('Runtime settings', (<>
               {workspaceTab === 'debug' && <DebugReadOnlyBanner onEditInAuthor={() => editInAuthor('runtime-settings')} />}
               {importMetadata && <ImportedRuntimeParityReview controller={importReviewController} onOpenRuntimeSettings={openImportedRuntimeSettings} />}
+              <LazyLoadBoundary title="Runtime settings could not be loaded.">
+              <Suspense fallback={<LoadingState what="runtime settings" />}>
               <ScriptRuntimeSettingsView
                 hideSave
                 readOnly={workspaceTab === 'debug'}
+                editorMode="author"
                 debugContext={workspaceTab === 'debug' ? replayOptions : undefined}
-                baselineConfig={(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? parsed.script.config : undefined })()}
+                {...(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? { baselineConfig: parsed.script.config, baselineGoalConfig: parsed.script.goal_config } : {} })()}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
                 canEditProtocol={canEditProtocol}
@@ -10437,6 +10456,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 saving={saving}
                 script={script}
               />
+              </Suspense>
+              </LazyLoadBoundary>
             </>)), centerTabMountTarget('runtime-settings')!)}
 
           {/* Actions List + Detail */}

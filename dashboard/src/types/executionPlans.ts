@@ -8,7 +8,8 @@ export interface ExecutionPlanEntry {
   scenario_id: string
   scenario_name?: string
   enabled?: boolean
-  /** Stored and returned verbatim (no masking): the run's test-level runtime row, v1 or partial. */
+  /** The run's test-level runtime row, v1 or partial. Stored as written; a read masks
+   *  any typed credential an older row still holds (maskExecutionPlanForResponse). */
   runtime_overrides?: PartialRuntimeSettingsOverride
   /** Override schema version the server stamps on every write (0/omitted = legacy row). */
   runtime_overrides_schema?: number

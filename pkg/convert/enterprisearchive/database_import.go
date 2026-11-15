@@ -241,6 +241,20 @@ func ConvertDatabase(actions []*ParsedAction, opts ConvertOptions, detected Dete
 	if opts.RuntimeSettings != nil {
 		mergeScriptConfig(&result.Script.Config, opts.RuntimeSettings)
 	}
+	// The source driver is preserved, but the build links only postgres and
+	// sqlite; say so now rather than leaving the run to fail at start.
+	// It routes the import review_only (decision 4) until the draft's driver is
+	// changed to one of them; the live driver blocker says why.
+	if driver := strings.TrimSpace(result.Script.Config.Database.Driver); driver != "" && !dsl.DatabaseDriverInBuild(driver) {
+		result.Warnings = append(result.Warnings, dsl.UnsupportedDatabaseDriverMessage(driver)+" before replay.")
+		if result.DetectedProtocol != nil && result.DetectedProtocol.ImportMode == ImportModeExecutable {
+			gated := *result.DetectedProtocol
+			gated.ImportMode = ImportModeReviewOnly
+			gated.ReviewReason = DetectedReviewReasonDatabaseDriver
+			gated.RequiredEvidence = appendUnique(gated.RequiredEvidence, "A database driver included in this build (postgres or sqlite)")
+			result.DetectedProtocol = &gated
+		}
+	}
 	switch {
 	case sawJavaJDBC && jdbcConfigSet && len(jdbcReviewReason) == 0:
 		result.Warnings = append(

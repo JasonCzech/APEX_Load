@@ -48,7 +48,7 @@ export function formatOverrideValue(value: unknown): string {
  * a credential leaf without its value, anything else through formatOverrideValue.
  */
 export function formatOverrideEntryValue(path: string, value: unknown): string {
-  if (!path.includes('.') && path !== 'env' && value !== null && typeof value === 'object' && !Array.isArray(value)) return 'Whole section (v1)'
+  if (!path.includes('.') && path !== 'env' && value !== null && typeof value === 'object' && !Array.isArray(value)) return 'Whole section replaced'
   const leaf = path.slice(path.lastIndexOf('.') + 1)
   if (SECRET_LEAF_PATTERN.test(leaf) && typeof value === 'string' && value !== '' && value !== REDACTED_SECRET) return 'Set (hidden)'
   return formatOverrideValue(value)

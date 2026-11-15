@@ -560,13 +560,36 @@ A script from an older import can reference a name ending in a hashed identity; 
 editor's Secret bindings, Author Problems and Checks, and the script library show it by
 its readable name, with the exact name in the details or on hover. Shared assets lists
 exact names.
-Values resolved through `{{secret.NAME}}` as well as literal credentials present in an
-imported or authored script are automatically redacted from logs, snapshots, failure
-samples, reports, and run archives during replay, debugging, and test runs. Turning on
-`log.redact_run_evidence` extends redaction to additional session and response evidence
-without modifying the script itself. Moving literal credentials into application or
-project secrets (`{{secret.NAME}}`) remains optional when you want centralized rotation
-or separate secret administration.
+Values resolved through `{{secret.NAME}}` from the project secret store are always hidden
+from logs, snapshots, failure samples, reports, and run archives during replay, debugging,
+shakeout, and test runs. Credentials written in an imported or authored script are not
+secrets: they are redacted from run evidence only when **Redact script credentials in run
+evidence** (`log.redact_run_evidence`) is on, and the setting is off by default. Turning it
+on also scrubs sensitive headers, cookies, and tokens the script sends by name and shape;
+it never changes the script itself. The interactive debugger shows script values whatever
+the setting says and hides only secret-store values. Credential-like values passed with
+`apexctl --env` are treated like script values. Moving literal credentials into
+application or project secrets (`{{secret.NAME}}`) is the way to keep a value hidden
+everywhere, and also gives you centralized rotation and separate secret administration.
+A group or scenario log override that does not set `log.redact_run_evidence` keeps the
+script's (or scenario's) choice; only an explicit off turns it off. The setting never fails
+a run: when a script carries more credential values than the redaction matcher holds (about
+100,000 values or 16 MB of them), the run proceeds without redacting those script values,
+secret-store values stay redacted, and the run says so. Once the run starts an affected
+group, Command Center shows a note on the run that names the groups ("Run-evidence redaction
+of script values was not applied for ...") and says secret-store values remain redacted. The
+note stays on the run after it ends, on the controller that ran it, until that controller
+restarts. The run report lists a redaction warning for those groups (local and distributed
+runs), and a replay or a pre-run shakeout returns the same warning.
+
+A credential typed into a group, scenario, run or debug override is stored as a run secret
+and is hidden like a project secret. Because a screenshot or a raw browser HAR cannot be
+scrubbed, a browser group whose run holds a project secret or such a run secret keeps no
+screenshots and records no browser HAR; the results carry the warnings
+`browser_screenshot_unavailable_runtime_secrets` and
+`browser_har_unavailable_har_runtime_secrets` once per browser context. The run report's
+browser section lists them under "Browser evidence withheld" with how many sessions reported
+each. The override editor notes this under each credential field.
 
 ## Validating And Replaying
 
@@ -823,8 +846,9 @@ identifiers, anti-forgery headers, and trace headers present in the imported art
 preserved directly in the converted DSL; credential review lists operator-supplied
 credentials (authorization headers, API and subscription keys, auth tokens, passwords) so
 you can optionally bind them to `{{secret.NAME}}` project secrets during import or later in
-the editor, and runtime replay and test execution automatically redact both `{{secret.NAME}}`
-and literal credentials from outputs and logs. An input the source references but never
+the editor. Runtime replay and test execution always hide `{{secret.NAME}}` values in
+outputs and logs; literal credentials kept in the script are redacted only when
+`log.redact_run_evidence` is on (see [Parameters, data & secrets](#parameterizing-and-data)). An input the source references but never
 supplies (**Required runtime inputs** under the review's data substitutions) takes one value
 for every user, a column of a data pool each virtual user reads its own row of
 (`{{data.alias.column}}`; bind the alias in the scenario's Data step), or a value generated
@@ -1067,7 +1091,16 @@ A scenario brings together:
   elapsed time; during and after a run, the observed VUsers are drawn over it.
 - **Runtime settings** — per-group options such as think time, pacing, network
   simulation, and IP spoofing (a pool of source IPs so the run presents many client
-  addresses).
+  addresses). The scenario defaults and each group also set environment variables
+  (under Target & identity; names are case-sensitive, and a credential value is
+  stored as a project secret) and redaction rules (under Errors, logging &
+  diagnostics; they apply on top of the project's rules). A browser group overrides
+  its Playwright locale, timezone, storage state, HTTP credentials, proxy, HAR capture
+  and diagnostics there too; its geolocation, client certificates and observer
+  sessions, like every script's run blocks, are edited on the script. A queued run's
+  settings dialog changes neither environment variables nor redaction rules. Run logic
+  blocks show here read-only; edit them in the script's Run logic
+  (see [scope decisions](RUNTIME_SETTINGS_PARITY.md#run-logic-blocks-are-edited-in-the-script)).
 - **Placement** — which generators, regions, or load zones run each group, including
   weighted distribution across zones.
 - **Application and release** — the scenario is assigned to the workspace's application
@@ -1084,8 +1117,9 @@ protocol, run as its own group of one virtual user, usually with a **Start offse
 so it begins once the load has ramped up. Its transactions appear in the run's
 report next to the load's, by group.
 
-In the script's **Appium Device** runtime settings, set the Appium server and the
-capabilities that name the device and the app:
+In the script's Runtime settings, set the Appium server (Runtime settings › Target &
+identity) and the capabilities that name the device and the app (Runtime settings ›
+Protocol behavior & session):
 
 - a device cloud's WebDriver hub, with its credentials as project-secret
   references, such as `https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub`;
@@ -1139,9 +1173,12 @@ scenario).
    and per-group parameter overrides). The **Inputs** panel shows per-group data needs
    with their effective sources alongside each parameter and the layer that set any
    overridden field; override dialogs apply changes with **Apply to this run** so the
-   scenario default stays unchanged. Monitor bindings, criteria, Elastic and Dynatrace
-   capture and trace context are under **Monitoring for this run**, folded unless one
-   needs attention.
+   scenario default stays unchanged. Global run settings has quick-edit cards for the
+   run defaults; every other runtime setting is under **All runtime settings** in a
+   group's **Edit settings** (see
+   [scope decisions](RUNTIME_SETTINGS_PARITY.md#new-test-run-defaults-are-quick-edit-cards)).
+   Monitor bindings, criteria, Elastic and Dynatrace capture and trace context are
+   under **Monitoring for this run**, folded unless one needs attention.
 4. Choose to start now or schedule a start time. If something blocks the launch, each
    reason you can fix on the page links to its field. The launch review lists each
    data binding: a read-only data pool, or a live table with where it starts and what
@@ -1154,6 +1191,15 @@ scenario).
    under [Project limits & quotas](#/settings?setting=limits) or to approve it as an
    execution plan run.
 5. Start.
+
+A queued run's page shows **Effective runtime settings**: the settings each group will run
+with, in the runtime settings editor's groups, each marked with where its value comes from
+(**Group override**, **Scenario default**, **Script value** or **Engine default**). A project
+secret reference shows the secret's name, and other credentials stay masked. Where the
+script values are not known, as in a finished run's report, manifest and archive, the block
+reads **Runtime overrides** and lists what the run's overrides set. How overrides from
+the scenario, its groups, a run and a plan entry combine is described in the
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows).
 
 Three things can happen between "start" and "running":
 
@@ -1310,9 +1356,10 @@ don't share sessions or record locks with the load. For a Salesforce qualificati
 `config.browser.ept_calibration` reads Salesforce's Experienced Page Time counter after
 each step, and the **Browser Metrics** section sets it beside the step's own time. Page timings and Web
 Vitals, like the interaction evidence on
-the run report's **Browser** tab, are recorded only when **Capture page timings and
-Web Vitals** (and **Capture interaction evidence**) is on in the browser script's
-Runtime Settings › Browser; a scenario's or group's own browser runtime settings
+the run report's **Browser** tab, are recorded only when **Capture document navigation
+metrics** (and **Capture interaction evidence**) is on in the browser script's Runtime
+settings › Errors, logging & diagnostics (**Page timings and Web Vitals** on a scenario
+group); a scenario's or group's own browser runtime settings
 replace the script's, these two included. Both are off by default and need
 generators that support browser evidence. The run readiness review names the browser
 groups that will capture none and where to turn them on, and empty panels name the
@@ -1379,8 +1426,9 @@ A typical release-qualification plan runs one after another:
 Each plan's card lists its entries in run order with what each does if it fails.
 **Run** starts the plan; **More** holds Edit, Schedules, Approvals and Delete. In the
 editor each entry is one row: its scenario, what happens if it fails (stop the plan, or
-continue with the next) and whether it is enabled. Two scenarios with the same name
-show their reference keys.
+continue with the next), whether it is enabled, and a **Runtime settings** action that
+opens the entry's runtime overrides. Two scenarios with the same name show their
+reference keys.
 
 ### When A Plan Is Over The VUser Limit
 
@@ -1409,6 +1457,26 @@ uses a release of its own, the plan keeps its application.
 
 Each run a plan starts names its plan on the run's page ("Plan: Nightly regression,
 entry 2 of 3"), linked to **Scenarios › Execution plans**.
+
+An entry's runtime settings layer over the scenario's runtime defaults: only the fields the
+entry sets change for that run, and the scenario's other defaults, its env values and its
+redaction rules still apply. A scenario group's own overrides still take precedence for that
+group, and each script's settings apply beneath both. An entry saved before per-field
+overrides replaces each whole section it carries (for example all of pacing) and keeps the
+scenario's other sections. An
+entry with no runtime settings, or an empty `runtime_overrides` object, runs with the
+scenario's defaults unchanged.
+
+**Runtime settings** on an entry's row opens **Entry runtime overrides**, the same runtime
+settings editor the scenario uses, with the scenario's runtime defaults as what each field
+inherits. Set only the fields this entry should change, then **Apply to entry** and save the plan. A group's
+own runtime settings still win for that group where they set a value. Credentials in an
+entry must be project secret references (`{{secret.NAME}}`), because a plan stores and
+shows its entries as written: a typed password, token or URL credential is refused when
+the plan is saved. An entry saved before this rule can show masked credential values;
+replace each with a reference or clear it before saving. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has
+the full rules.
 
 An entry's data pool overrides replace the scenario's binding for the same alias; the
 scenario's other bindings, its live tables included, stay as the scenario sets them.

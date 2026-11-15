@@ -187,11 +187,16 @@ func (h *errorLogHandler) WithGroup(name string) slog.Handler {
 	}
 	return &c
 }
+
+// defaultErrorBufferBytes is the on_error_only ring buffer when
+// config.log.error_buffer_bytes is 0.
+const defaultErrorBufferBytes = 100 * 1024
+
 func (vu *VUser) errorOnlyLogger(cfg dsl.LogConfig) *slog.Logger {
 	if vu.errorLogs == nil {
 		limit := cfg.ErrorBufferBytes
 		if limit == 0 {
-			limit = 100 * 1024
+			limit = defaultErrorBufferBytes
 		}
 		if limit < 0 || limit > 1<<20 {
 			limit = 1 << 20
@@ -219,7 +224,7 @@ func (vu *VUser) logDiagnosticResult(message, name string, action *protocol.Acti
 	}
 	if !result.Success {
 		vu.makeLogger(cfg).Error(message+" failed", actionLogAttrs(name, action, result, cfg, true, vu.resultPublicationRedactionConfig())...)
-	} else if cfg.OnErrorOnly || cfg.Level == "extended" {
+	} else if cfg.OnErrorOnly || cfg.Level == logLevelExtended {
 		vu.makeLogger(cfg).Info(message+" ok", actionLogAttrs(name, action, result, cfg, false, vu.resultPublicationRedactionConfig())...)
 	}
 }

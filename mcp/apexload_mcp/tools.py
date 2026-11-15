@@ -23,6 +23,26 @@ READ = "Read-only APEX Load API call."
 WRITE = "Mutates APEX Load state; requires confirm=true."
 DESTRUCTIVE = "Destructive or admin action; requires confirm=true and reason."
 
+# Runtime override rows (scenario, group, run, plan entry and session
+# runtime settings). docs/RUNTIME_SETTINGS_PARITY.md is the one reference.
+RUNTIME_OVERRIDE_REFERENCE = "docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows"
+RUNTIME_ROW_HINT = (
+    "A runtime settings row with a non-empty override_fields applies only the listed paths (list valid paths with dsl_config_catalog, query.scope=scenario); "
+    "without override_fields each section it gives replaces the script's whole section, except web_runtime, java_vuser, the compact browser block and env, which merge. "
+    f"Rules: {RUNTIME_OVERRIDE_REFERENCE}."
+)
+SESSION_OVERRIDE_HINT = (
+    "Optional payload.runtime_overrides is a runtime settings row applied to a copy of the script for this session only; "
+    "with a non-empty override_fields only the listed paths apply (list them with dsl_config_catalog, query.scope=debug), "
+    "and explicit iterations, ignore_think_time and continue_on_error win over it. "
+    f"Rules: {RUNTIME_OVERRIDE_REFERENCE}."
+)
+PLAN_ENTRY_HINT = (
+    "Each entries[].runtime_overrides row merges onto the scenario's runtime defaults. " + RUNTIME_ROW_HINT + " "
+    "Credentials in it must be {{secret.NAME}} references: a typed credential, a [REDACTED] value read back from a masked plan, "
+    "or a key repeated in one object (including setting or header names that differ only in letter case; env names are case-sensitive) is refused with 400."
+)
+
 
 ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("system_health", "GET", "/system/health", f"{READ} Check controller health."),
@@ -104,8 +124,8 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("script_recording_status", "GET", "/scripts/{id}/recording/status", f"{READ} Check whether a recorded baseline exists for a script."),
     EndpointTool("script_diagnose_replay", "POST", "/scripts/{id}/diagnose-replay", f"{WRITE} Diff a replay against the script's recorded baseline and return ranked correlation repair suggestions.", True),
     EndpointTool("script_validate_draft", "POST", "/scripts/validate", "Validate a draft script without saving."),
-    EndpointTool("script_replay_draft", "POST", "/scripts/replay", f"{WRITE} Replay a draft script.", True, False, True),
-    EndpointTool("script_browser_replay_draft", "POST", "/scripts/browser-replay/sessions", f"{WRITE} Start draft browser replay.", True, False, True),
+    EndpointTool("script_replay_draft", "POST", "/scripts/replay", f"{WRITE} Replay a draft script. {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_browser_replay_draft", "POST", "/scripts/browser-replay/sessions", f"{WRITE} Start draft browser replay. {SESSION_OVERRIDE_HINT}", True, False, True),
     EndpointTool("script_browser_to_http_preview", "POST", "/scripts/browser-to-http/preview", "Preview browser-to-HTTP conversion."),
     EndpointTool("script_authoring_capabilities", "GET", "/scripts/authoring/capabilities", f"{READ} Get authoring capabilities."),
     EndpointTool("script_authoring_templates", "GET", "/scripts/authoring/templates", f"{READ} Get authoring templates."),
@@ -118,11 +138,12 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("script_authoring_session_approve", "POST", "/scripts/authoring/sessions/{id}/approve", f"{WRITE} Approve and promote an authoring session.", True),
     EndpointTool("script_authoring_correlation_preview", "POST", "/scripts/authoring/sessions/{id}/correlations/preview", "Preview or apply authoring correlation repair; use payload.apply=false unless confirmed."),
     EndpointTool("script_validate_saved", "POST", "/scripts/{id}/validate", "Validate a saved script."),
-    EndpointTool("script_replay_saved", "POST", "/scripts/{id}/replay", f"{WRITE} Replay a saved script.", True),
-    EndpointTool("script_browser_replay_saved", "POST", "/scripts/{id}/browser-replay/sessions", f"{WRITE} Start saved-script browser replay.", True),
+    EndpointTool("script_replay_saved", "POST", "/scripts/{id}/replay", f"{WRITE} Replay a saved script. {SESSION_OVERRIDE_HINT}", True),
+    EndpointTool("script_browser_replay_saved", "POST", "/scripts/{id}/browser-replay/sessions", f"{WRITE} Start saved-script browser replay. {SESSION_OVERRIDE_HINT}", True),
     EndpointTool("script_export", "POST", "/scripts/{id}/export", f"{WRITE} Export a script artifact from the controller.", True),
     EndpointTool("script_download", "GET", "/scripts/{id}/download", f"{READ} Download a script."),
     EndpointTool("script_runtime_settings_report", "GET", "/scripts/{id}/runtime-settings/report", f"{READ} Get script runtime settings report."),
+    EndpointTool("script_import_settings_fields", "GET", "/scripts/import/settings/fields", f"{READ} List the runtime settings an import review can edit, with each field's category, type, options and bounds; query.protocol narrows it to one protocol."),
     EndpointTool("script_enterprise_archive_support_matrix", "GET", "/scripts/import/enterprise-script-archive/support-matrix", f"{READ} Get Enterprise Script Archive import support."),
     EndpointTool("script_jmeter_support_matrix", "GET", "/scripts/import/jmeter/support-matrix", f"{READ} Get JMeter import support."),
     EndpointTool("script_web_api_support_matrix", "GET", "/scripts/web-api/support-matrix", f"{READ} Get Web/API execution support."),
@@ -143,13 +164,13 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("github_script_status", "GET", "/scripts/{id}/github/status", f"{READ} Get GitHub link and drift status for a saved script."),
 
     EndpointTool("scenario_list", "GET", "/scenarios", f"{READ} List scenarios.", default_project=True),
-    EndpointTool("scenario_create", "POST", "/scenarios", f"{WRITE} Create a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}} (sparse dsl.ParameterPatch map). A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Use scenario_effective_inputs to preview each group's data sources and effective parameters across layers before saving.", True, False, True),
+    EndpointTool("scenario_create", "POST", "/scenarios", f"{WRITE} Create a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}} (sparse dsl.ParameterPatch map). A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Use scenario_effective_inputs to preview each group's data sources and effective parameters across layers before saving. payload.runtime_settings is the scenario's row and payload.groups[].runtime_settings each group's. {RUNTIME_ROW_HINT}", True, False, True),
     EndpointTool("scenario_validate_load_model", "POST", "/scenarios/validate-load-model", "Validate a scenario load model without saving."),
     EndpointTool("scenario_effective_inputs", "POST", "/scenarios/effective-inputs", f"{READ} Preview each group's data sources and effective parameters for a scenario draft, with optional plan_entry and run layers. Note: run.data_pools (and plan_entry.data_pools) overlay base bindings by alias for preview convenience, whereas POST /tests payload.data_pools (when non-nil, including []) replaces the scenario's complete binding list."),
     EndpointTool("scenario_archive", "POST", "/scenarios/{id}/archive", f"{WRITE} Archive a scenario; provide its current updated_at in body.", True),
     EndpointTool("scenario_restore", "POST", "/scenarios/{id}/restore", f"{WRITE} Restore a scenario; provide its current updated_at in body.", True),
     EndpointTool("scenario_get", "GET", "/scenarios/{id}", f"{READ} Get a scenario. Use query.view=authoring to read its editable projection and response etag for a conditional save."),
-    EndpointTool("scenario_update", "PUT", "/scenarios/{id}", f"{WRITE} Update a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass if_match with the etag from scenario_get(query.view=authoring); required when the project requires conditional saves. A 412 requires reading and reconciling the current document, not retrying automatically. Use scenario_effective_inputs to preview each group's data sources and effective parameters before saving.", True),
+    EndpointTool("scenario_update", "PUT", "/scenarios/{id}", f"{WRITE} Update a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass if_match with the etag from scenario_get(query.view=authoring); required when the project requires conditional saves. A 412 requires reading and reconciling the current document, not retrying automatically. Use scenario_effective_inputs to preview each group's data sources and effective parameters before saving. {RUNTIME_ROW_HINT}", True),
     EndpointTool("scenario_delete", "DELETE", "/scenarios/{id}", f"{DESTRUCTIVE} Delete a scenario.", True, True),
     EndpointTool("scenario_load_model_support_matrix", "GET", "/scenarios/load-models/support-matrix", f"{READ} Get load model support."),
     EndpointTool("scenario_load_model_templates", "GET", "/scenarios/load-models/templates", f"{READ} Get load model templates."),
@@ -177,9 +198,9 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("timeslot_bind", "POST", "/capacity/timeslots/{id}/bind", f"{WRITE} Bind an approved timeslot to a test run.", True),
 
     EndpointTool("execution_plan_list", "GET", "/execution-plans", f"{READ} List execution plans.", default_project=True),
-    EndpointTool("execution_plan_create", "POST", "/execution-plans", f"{WRITE} Create an execution plan. Supply per-entry parameter overrides at entries[].parameter_overrides as {{group: {{param: patch}}}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass plan_entry overrides to scenario_effective_inputs to preview merged effective parameters and data bindings before saving.", True, False, True),
+    EndpointTool("execution_plan_create", "POST", "/execution-plans", f"{WRITE} Create an execution plan. Supply per-entry parameter overrides at entries[].parameter_overrides as {{group: {{param: patch}}}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass plan_entry overrides to scenario_effective_inputs to preview merged effective parameters and data bindings before saving. {PLAN_ENTRY_HINT}", True, False, True),
     EndpointTool("execution_plan_get", "GET", "/execution-plans/{id}", f"{READ} Get an execution plan."),
-    EndpointTool("execution_plan_update", "PUT", "/execution-plans/{id}", f"{WRITE} Update an execution plan. Supply per-entry parameter overrides at entries[].parameter_overrides as {{group: {{param: patch}}}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass plan_entry overrides to scenario_effective_inputs to verify merged effective parameters and data bindings before saving.", True),
+    EndpointTool("execution_plan_update", "PUT", "/execution-plans/{id}", f"{WRITE} Update an execution plan. Supply per-entry parameter overrides at entries[].parameter_overrides as {{group: {{param: patch}}}}. A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Pass plan_entry overrides to scenario_effective_inputs to verify merged effective parameters and data bindings before saving. {PLAN_ENTRY_HINT}", True),
     EndpointTool("execution_plan_delete", "DELETE", "/execution-plans/{id}", f"{DESTRUCTIVE} Delete an execution plan.", True, True),
     EndpointTool("execution_plan_run", "POST", "/execution-plans/{id}/runs", f"{WRITE} Materialize and run an execution plan (sequential plans are dependency-gated; parallel plans stage one test per enabled entry).", True),
     EndpointTool("execution_plan_run_list", "GET", "/execution-plans/{id}/runs", f"{READ} List an execution plan's materialized runs (progress history)."),
@@ -264,7 +285,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
         f"{READ} Export a shared data pool's rows as CSV (query.status: all (default) or active). The export is audited. Returns a bounded text preview, so a large export is truncated (see truncated/total_chars).",
     ),
 
-    EndpointTool("run_create", "POST", "/tests", f"{WRITE} Create and queue a test run. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}}. Unlike POST /scenarios/effective-inputs run.data_pools (which overlays by alias for preview), payload.data_pools when non-nil (including []) supplies the complete binding list replacing the scenario's bindings (omit or pass null to inherit scenario bindings). payload.monitor_bindings omitted inherits scenario bindings; [] disables monitoring; [{{source_id,required}}] overrides them for this immutable run. payload.goal_config.monitor_rules declares explicit terminal monitoring metric/unit/statistic thresholds; Prometheus rules also specify query_id and evaluation_mode; Dynatrace rules specify provider, backend, metric ID, source statistic and resolution. Use revision_source_test_id to create a revised copy of a queued run.", True, False, True),
+    EndpointTool("run_create", "POST", "/tests", f"{WRITE} Create and queue a test run. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}}. Unlike POST /scenarios/effective-inputs run.data_pools (which overlays by alias for preview), payload.data_pools when non-nil (including []) supplies the complete binding list replacing the scenario's bindings (omit or pass null to inherit scenario bindings). payload.monitor_bindings omitted inherits scenario bindings; [] disables monitoring; [{{source_id,required}}] overrides them for this immutable run. payload.goal_config.monitor_rules declares explicit terminal monitoring metric/unit/statistic thresholds; Prometheus rules also specify query_id and evaluation_mode; Dynatrace rules specify provider, backend, metric ID, source statistic and resolution. Use revision_source_test_id to create a revised copy of a queued run. payload.runtime_settings and payload.groups[].runtime_settings, when given, replace the scenario's rows for this run. {RUNTIME_ROW_HINT}", True, False, True),
     EndpointTool("run_estimate", "POST", "/tests/estimate", "Estimate a test run without queueing."),
     EndpointTool("run_list", "GET", "/tests", f"{READ} List runs.", default_project=True),
     EndpointTool("run_get", "GET", "/tests/{id}", f"{READ} Get run status and live summary."),
@@ -355,10 +376,10 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("results_imports", "GET", "/results/imports", f"{READ} List external result imports.", default_project=True),
 
     # Unified Script Debugger & Replay Session Tools
-    EndpointTool("script_debug_session_start_draft", "POST", "/scripts/debug/sessions", f"{WRITE} Start an interactive script debug session for a draft script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace).", True, False, True),
-    EndpointTool("script_debug_session_start_saved", "POST", "/scripts/{id}/debug/sessions", f"{WRITE} Start an interactive script debug session for a saved script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace).", True),
-    EndpointTool("script_replay_session_start_draft", "POST", "/scripts/replay/sessions", f"{WRITE} Start an asynchronous replay session for a draft script.", True, False, True),
-    EndpointTool("script_replay_session_start_saved", "POST", "/scripts/{id}/replay/sessions", f"{WRITE} Start an asynchronous replay session for a saved script.", True),
+    EndpointTool("script_debug_session_start_draft", "POST", "/scripts/debug/sessions", f"{WRITE} Start an interactive script debug session for a draft script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace). {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_debug_session_start_saved", "POST", "/scripts/{id}/debug/sessions", f"{WRITE} Start an interactive script debug session for a saved script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace). Pass payload.expected_content_revision to refuse (409) a script that changed since it was read. {SESSION_OVERRIDE_HINT}", True),
+    EndpointTool("script_replay_session_start_draft", "POST", "/scripts/replay/sessions", f"{WRITE} Start an asynchronous replay session for a draft script. {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_replay_session_start_saved", "POST", "/scripts/{id}/replay/sessions", f"{WRITE} Start an asynchronous replay session for a saved script. Pass payload.expected_content_revision to refuse (409) a script that changed since it was read. {SESSION_OVERRIDE_HINT}", True),
     EndpointTool("replay_session_get", "GET", "/replay/sessions/{session_id}", f"{READ} Get a replay or debug session's status, step events, snapshots, protocol_evidence.network_trace, and DEBUG/TRACE log entries."),
     EndpointTool("replay_session_export", "GET", "/replay/sessions/{session_id}/export", f"{READ} Export a replay or debug session artifact; pass query.format='json'|'har'|'log' ('log' exports full DEBUG/TRACE wire and transport logs)."),
     EndpointTool("replay_session_pause", "POST", "/replay/sessions/{session_id}/pause", f"{WRITE} Pause a running replay or debug session at the next step boundary.", True),
@@ -375,6 +396,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     # DSL Discovery, Correlation Studio, Script Repairs & Secret Bindings
     EndpointTool("dsl_actions_list", "GET", "/dsl/actions", f"{READ} List the complete JSON DSL action catalog and per-action schema metadata."),
     EndpointTool("dsl_config_defaults", "GET", "/dsl/config-defaults", f"{READ} Get default DSL protocol and runtime configuration values."),
+    EndpointTool("dsl_config_catalog", "GET", "/dsl/config-catalog", f"{READ} Get the runtime settings config catalog: every setting's path (the override_fields path), group, type, unit, options, bounds and default. query.scope=import|author|debug|scenario and query.protocol filter it; capabilities lists runtime_overrides_partial when the controller applies partial override rows. Rules: {RUNTIME_OVERRIDE_REFERENCE}."),
     EndpointTool("dsl_browser_emulation_catalog", "GET", "/dsl/browser-emulation-catalog", f"{READ} Get browser emulation device and network profile catalog."),
     EndpointTool("dsl_parameter_preview", "POST", "/dsl/parameter-preview", f"{READ} Preview parameter value selection and iteration behavior."),
     EndpointTool("script_validation_context", "POST", "/scripts/validation-context", f"{READ} Inspect resolved validation context (parameters, data pools, secrets, and runtime settings) for a script.", default_project=True),
@@ -467,7 +489,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("run_runtime_adjustment_preview", "POST", "/tests/{id}/runtime-adjustments/preview", f"{READ} Preview mid-run runtime setting adjustments before applying."),
     EndpointTool("run_runtime_adjustment_apply", "PATCH", "/tests/{id}/runtime-adjustments", f"{WRITE} Apply mid-run runtime setting adjustments to an active test.", True),
     EndpointTool("run_group_runtime_settings_get", "GET", "/tests/{id}/groups/{group}/runtime-settings", f"{READ} Get live effective runtime settings for a specific group in a test."),
-    EndpointTool("run_group_runtime_settings_update", "PATCH", "/tests/{id}/groups/{group}/runtime-settings", f"{WRITE} Update live runtime settings (e.g. enabling extended_log='advanced_trace') for a group in a running test.", True),
+    EndpointTool("run_group_runtime_settings_update", "PATCH", "/tests/{id}/groups/{group}/runtime-settings", f"{WRITE} Edit one group's runtime settings in a run that has not started (queued, reserved, scheduled or pending): payload.runtime_settings holds the values, payload.fields names the top-level settings to change (env and redaction_rules are refused) and payload.expected_revision is the revision from run_group_runtime_settings_get. Use run_runtime_adjustment_apply for a running test.", True),
     EndpointTool("run_group_parameters_get", "GET", "/tests/{id}/groups/{group}/parameters", f"{READ} Get runtime parameter bindings for a group in a test."),
     EndpointTool("run_group_parameters_update", "PUT", "/tests/{id}/groups/{group}/parameters", f"{WRITE} Update runtime parameter bindings for a group in a test.", True),
     EndpointTool("run_inputs_get", "GET", "/tests/{id}/inputs", f"{READ} Get each group's data sources and effective parameters for a run (or frozen snapshot after start), with the layer that set each overridden field."),

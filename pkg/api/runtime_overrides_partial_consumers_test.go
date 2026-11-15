@@ -203,13 +203,13 @@ func TestPartialOverridePartialRunLogicSiblingDoesNotClaimIterations(t *testing.
 	}
 
 	// An unlisted open workload model does not make the group open-model.
-	if runtimeOverrideDeclaresOpenModel(&RuntimeSettingsOverride{
+	if effectiveGroupWorkloadModel(nil, &RuntimeSettingsOverride{
 		RunLogic:       &dsl.RunLogicConfig{WorkloadModel: "open"},
 		OverrideFields: []string{"run_logic.iterations"},
-	}) {
+	}) == "open" {
 		t.Fatalf("unlisted workload_model=open counted as open model")
 	}
-	if !runtimeOverrideDeclaresOpenModel(&RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}) {
+	if effectiveGroupWorkloadModel(nil, &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}) != "open" {
 		t.Fatalf("legacy workload_model=open not counted as open model")
 	}
 }
@@ -271,5 +271,32 @@ func TestPartialOverrideArchiveRuntimeOverrideFieldNames(t *testing.T) {
 	}
 	if got := runtimeOverrideFieldNames(partial); !slices.Equal(got, []string{"soap.version"}) {
 		t.Fatalf("partial field names = %v, want [soap.version]", got)
+	}
+}
+
+// A v1 row's archive field names use the vocabulary the backend applies it by:
+// a compact alias its section shadows is not listed, and an equivalent partial
+// row names the same paths.
+func TestArchiveRuntimeOverrideFieldNamesShareOneVocabulary(t *testing.T) {
+	iterations := 5
+	v1 := &RuntimeSettingsOverride{
+		Iterations: &iterations, RunLogic: &dsl.RunLogicConfig{Iterations: 2},
+		LogLevel: "debug", Log: &dsl.LogConfig{Level: "warn"},
+		Browser: &RuntimeBrowserOverride{DeviceProfile: "pixel"}, BrowserConfig: &dsl.BrowserConfig{DeviceProfile: "iphone"},
+	}
+	got := runtimeOverrideFieldNames(v1)
+	if !slices.Equal(got, []string{"log", "run_logic", "browser"}) {
+		t.Fatalf("v1 field names = %v, want [log run_logic browser] (aliases shadowed by their sections)", got)
+	}
+	partial := &RuntimeSettingsOverride{
+		RunLogic: &dsl.RunLogicConfig{Iterations: 2}, Log: &dsl.LogConfig{Level: "warn"}, BrowserConfig: &dsl.BrowserConfig{DeviceProfile: "iphone"},
+		OverrideFields: []string{"log", "run_logic", "browser"},
+	}
+	if partialNames := runtimeOverrideFieldNames(partial); !slices.Equal(partialNames, got) {
+		t.Fatalf("partial field names = %v, want the v1 vocabulary %v", partialNames, got)
+	}
+	compact := &RuntimeSettingsOverride{Iterations: &iterations, LogLevel: "debug"}
+	if names := runtimeOverrideFieldNames(compact); !slices.Equal(names, []string{"log.level", "run_logic.iterations"}) {
+		t.Fatalf("compact alias field names = %v, want their canonical paths", names)
 	}
 }

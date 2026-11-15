@@ -5,8 +5,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 12px;
-  padding: 12px 20px;
+  gap: 6px 12px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-secondary);
 }
@@ -15,13 +15,17 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 1 1 320px;
+  /* Content width: the search gives way first, so the chips and the folded
+     description stay on one line at tablet width. */
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 12px;
 }
 .runtime-canonical-group-search {
   box-sizing: border-box;
-  flex: 0 1 280px;
+  flex: 1 1 200px;
+  max-width: 280px;
+  margin-left: auto;
   min-width: 0;
   min-height: 34px;
   padding: 7px 10px;
@@ -38,11 +42,25 @@
 .runtime-canonical-provenance-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  flex-basis: 100%;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
+  font-size: 11px;
+}
+.runtime-canonical-provenance-legend .repository-status-pill {
+  padding: 1px 6px;
+}
+.runtime-canonical-group-about .runtime-canonical-provenance-legend {
+  margin-top: 6px;
+}
+.runtime-canonical-group-about {
+  min-width: 0;
+}
+.runtime-canonical-group-about > summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  font-weight: 600;
 }
 .repository-status-pill.provenance-session_override,
 .repository-status-pill.provenance-group_override {
@@ -91,7 +109,30 @@
   background: var(--accent-soft);
   color: var(--text-primary);
 }
+.runtime-canonical-group-pill.not-applicable {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+.runtime-canonical-group-pill.not-applicable.active {
+  color: var(--text-primary);
+}
 .runtime-canonical-group-index {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* At tablet width the pills keep to one row that scrolls sideways, instead of
+   wrapping to two rows above the group's first field. */
+@media (max-width: 1180px) {
+  .runtime-canonical-groups-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    padding-bottom: 2px;
+  }
+  .runtime-canonical-group-pill {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
 }

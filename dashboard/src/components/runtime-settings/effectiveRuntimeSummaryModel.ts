@@ -1,12 +1,20 @@
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../../types/runtimeSettings'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig } from '../../types/scripts'
 import type { ContinueOnErrorResolution } from '../../types/testConfiguration'
+import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
+import { isSensitiveCredentialPreviewHeader } from '../credentialPreviewPolicy'
+import { formatHTTPVersion } from '../httpVersionModel'
 import {
   JAVA_VUSER_OVERRIDE_FIELDS,
   RUNTIME_OVERRIDE_SCHEMA,
+  RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
   effectiveRuntimeValue,
+  prepareRuntimeRows,
   resolveRuntimeOverrideFields,
   resolveRuntimeRowsValue,
+  runtimeProtocolFamily,
+  type PreparedRuntimeRows,
 } from '../runtimeSettingsModel'
 import {
   CANONICAL_RUNTIME_GROUPS,
@@ -14,6 +22,26 @@ import {
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
+import { CONTINUE_ON_ERROR_POLICY_LABEL } from './runtimeValueProvenance'
+import {
+  isCredentialShapedValue,
+  protocolCredentialLeaves,
+  protocolLeafSecretBearing,
+  secretNameFieldIssue,
+  type ProtocolCredentialLeaf,
+} from './protocolCredentialLeaves'
+import { PROTOCOL_OVERRIDE_OPTION_LABELS } from './protocolOverrideFieldSpecs'
+import { RUNTIME_CATALOG_FIELDS } from './runtimeCatalogFieldMirror'
+import {
+  AUTH_TYPE_OPTIONS,
+  IP_VERSION_OPTIONS,
+  LOG_LEVEL_OPTIONS,
+  PROXY_MODE_OPTIONS,
+  SCENARIO_OVERRIDE_SELECT_OPTIONS,
+  runtimeSelectOptionLabel,
+  type OverrideOption,
+} from './scenarioOverrideOptions'
+import { formatRuntimeUnitValue } from '../runtimeTiming'
 import { REDACTED_SECRET, formatOverrideValue } from './scenarioOverrideValues'
 
 // The read-only "effective runtime settings" summary shared by the queued
@@ -22,10 +50,12 @@ import { REDACTED_SECRET, formatOverrideValue } from './scenarioOverrideValues'
 // applies them (resolveRuntimeRowsValue: group row over the scenario/run row; a
 // partial row supplies only the paths override_fields lists, a v1 row supplies
 // every section it carries whole), then the script's own value when the
-// surface knows the script. Values arrive masked by the API (maskRuntimeSettings)
-// and are never shown raw: the "[REDACTED]" mask reads as a stored secret, a
-// {{secret.NAME}} reference reads as a reference, and credential leaves are
-// never echoed.
+// surface knows the script. Values arrive masked by the API (maskRuntimeSettings),
+// and that mask is the control. This view adds a best-effort backstop on top: the
+// "[REDACTED]" mask reads as a stored secret, a {{secret.NAME}} reference reads as a
+// reference, the catalogued native protocol credential leaves are classified as
+// Apply to groups classifies them (protocolCredentialLeaves), and any other leaf or
+// key named like a credential is not echoed.
 
 /** A stored override row as the API returns it (masked), v1 or partial. */
 export type StoredRuntimeRow = RuntimeSettingsOverride | PartialRuntimeSettingsOverride | null | undefined
@@ -80,6 +110,8 @@ export interface EffectiveRuntimeEntry {
   secretName?: string
   /** The layer that supplies the value; absent when only the resolved value is known (legacy rows). */
   provenance?: RuntimeValueProvenance
+  /** The badge text when it is not the provenance's own label (the continue-on-error policy default). */
+  provenanceLabel?: string
 }
 
 export type EffectiveRuntimeCategoryId = CanonicalRuntimeGroupId | 'other'
@@ -92,8 +124,6 @@ export interface EffectiveRuntimeCategory {
 
 export interface EffectiveRuntimeSummary {
   categories: EffectiveRuntimeCategory[]
-  /** Entries an override layer (group or scenario) supplies. */
-  overrideCount: number
   /** Whether script values were known when the summary was resolved. */
   scriptKnown: boolean
 }
@@ -118,118 +148,39 @@ export const SCRIPT_KEY_PATHS = [
   'log.level',
 ] as const
 
+/**
+ * Per protocol family, the further paths a summary shows from the script (the
+ * endpoint and the main timeout), so a native-protocol group shows its own
+ * settings rather than HTTP ones only. Never a credential path.
+ */
+export const PROTOCOL_SCRIPT_KEY_PATHS: Readonly<Record<string, readonly string[]>> = {
+  kafka: ['kafka.brokers', 'kafka.topic', 'kafka.client_id', 'kafka.acks'],
+  jms: ['jms.provider', 'jms.broker_url', 'jms.destination', 'jms.timeout_ms'],
+  eventhubs: ['eventhubs.namespace', 'eventhubs.event_hub', 'eventhubs.consumer_group', 'eventhubs.timeout_ms'],
+  grpc: ['grpc.authority', 'grpc.plain_text', 'grpc.timeout_ms'],
+  database: ['database.driver', 'database.query_timeout_ms', 'database.max_rows'],
+  network: ['network.host', 'network.port', 'network.timeout_ms'],
+  appium: ['appium.server_url', 'appium.element_timeout_ms', 'appium.session_timeout_ms'],
+  java_http: ['java_http.codec', 'java_http.content_type'],
+}
+
+/** The script key paths a summary shows for a group running protocol. */
+export function scriptKeyPathsForProtocol(protocol?: string): readonly string[] {
+  return [...SCRIPT_KEY_PATHS, ...(PROTOCOL_SCRIPT_KEY_PATHS[runtimeProtocolFamily(protocol)] ?? [])]
+}
+
+// Catalog fields take their label (and unit) from pkg/dsl/config_catalog.go
+// through the generated catalog, so the debugger, the scenario views and the
+// read-only views (preview, manifest, run report, archive) agree with every
+// other surface. These name the whole-section rows the catalog does not list.
 const FIELD_LABELS: Readonly<Record<string, string>> = {
-  base_url: 'Base URL',
-  'http.version': 'HTTP version',
-  'http.request_timeout_ms': 'Request timeout (ms)',
-  'http.connect_timeout_ms': 'Connect timeout (ms)',
+  env: 'Environment variables',
+  redaction_rules: 'Redaction rules',
   'http.tls': 'TLS settings',
-  'http.tls.min_version': 'TLS min version',
-  'http.tls.max_version': 'TLS max version',
   soap: 'SOAP settings',
-  'soap.version': 'SOAP version',
-  'soap.fault_handling.fail_on_fault': 'Fail on SOAP fault',
   'soap.ws_security': 'WS-Security',
-  'soap.ws_security.username_token.username': 'WS-Security username',
-  'soap.ws_security.username_token.password': 'WS-Security password',
-  'soap.ws_security.username_token.password_type': 'WS-Security password type',
-  'soap.ws_security.username_token.nonce': 'WS-Security nonce',
-  'soap.ws_security.username_token.created': 'WS-Security created timestamp',
-  'soap.ws_security.timestamp.ttl_seconds': 'WS-Security timestamp TTL (seconds)',
-  'run_logic.iterations': 'Iterations',
-  'log.level': 'Log level',
-  // Every field the debugger's session overrides editor offers has a name here, so the
-  // debugger and the read-only views (preview, manifest, run report, archive) agree.
-  'http.user_agent': 'User agent',
-  'think_time.type': 'Think time type',
-  'think_time.mean_ms': 'Think time mean (ms)',
-  'think_time.min_ms': 'Think time min (ms)',
-  'think_time.max_ms': 'Think time max (ms)',
-  'think_time.multiplier': 'Think time multiplier',
-  'think_time.limit_ms': 'Think time limit (ms)',
-  'http.tls_timeout_ms': 'TLS handshake timeout (ms)',
-  'http.idle_timeout_ms': 'Idle timeout (ms)',
-  'http.max_conns_per_host': 'Max connections per host',
-  'http.keep_alive': 'Keep-alive',
-  'http.tls.insecure_skip_verify': 'Skip TLS verification',
-  'http.proxy_mode': 'Proxy mode',
-  'http.proxy.url': 'Proxy URL',
-  'http.proxy.pac_url': 'PAC URL',
-  'http.proxy.username': 'Proxy username',
-  'http.proxy.password': 'Proxy password',
-  'http.auth.type': 'Auth type',
-  'http.auth.username': 'Auth username',
-  'http.auth.password': 'Auth password',
-  'http.auth.token': 'Auth token',
-  'http.auth.domain': 'Auth domain',
-  'http.max_redirects': 'Max redirects',
-  'http.cookies_enabled': 'Cookies',
-  'error_handling.max_retries': 'Max retries',
-  'error_handling.retry_delay_ms': 'Retry delay (ms)',
-  'error_handling.retry_backoff': 'Retry backoff',
-  'error_handling.snapshot_on_error': 'Snapshot on error',
-  'log.on_error_only': 'Extended log only on errors',
-  'log.max_response_bytes': 'Max logged response (bytes)',
-  // The group editor's own names for the paths it edits, so the read-only views match it.
-  'error_handling.continue_on_error': 'Continue on error',
-  'error_handling.fail_transaction_on_error_message': 'Fail transaction on error message',
-  'error_handling.honor_retry_after': 'Honor Retry-After',
-  'error_handling.retry_after_max_ms': 'Retry-After cap (ms)',
-  'error_handling.retry_on': 'Retry on',
-  'pacing.type': 'Pacing',
-  'pacing.arrival_process': 'Arrival process',
-  'pacing.burstiness': 'Burstiness',
-  'pacing.delay_ms': 'Pacing delay (ms)',
-  'pacing.interval_ms': 'Pacing interval (ms)',
-  'pacing.min_delay_ms': 'Min pacing delay (ms)',
-  'pacing.max_delay_ms': 'Max pacing delay (ms)',
-  'pacing.min_interval_ms': 'Min pacing interval (ms)',
-  'pacing.max_interval_ms': 'Max pacing interval (ms)',
-  'pacing.quota.adaptive_aimd': 'Adaptive AIMD throttling',
-  'pacing.rate_stages': 'Rate stages',
-  'pacing.seed': 'Arrival seed',
-  'pacing.tps': 'Target TPS',
-  'run_logic.action_sequence': 'Action sequence',
-  'run_logic.auto_transactions': 'Auto-transactions',
-  'run_logic.block_scheduling': 'Block scheduling',
-  'run_logic.blocks': 'Run logic blocks',
-  'run_logic.global_iterations': 'Global iterations',
-  'run_logic.max_in_flight': 'Maximum in-flight iterations',
-  'run_logic.max_transactions': 'Max transactions',
-  'run_logic.termination_mode': 'Termination mode',
-  'run_logic.workload_model': 'Workload model',
-  'think_time.distribution': 'Think time distribution',
-  'think_time.std_ms': 'Think time std dev (ms)',
-  'http.auth.hosts': 'Send credentials only to hosts',
-  'http.cache_enabled': 'HTTP cache',
-  'http.clear_cookies_per_iteration': 'Clear learned cookies each iteration',
-  'http.max_idle_conns': 'Max idle connections',
-  'http.proxy.no_proxy': 'No-proxy hosts',
-  'http.tls.ca_cert_file': 'CA cert file',
-  'http.tls.client_cert_file': 'Client cert file',
-  'http.tls.client_key_file': 'Client key file',
-  'http.traceparent': 'Trace context',
-  'http.traceparent_sampled': 'Trace sampling',
-  'browser.capture_screenshots': 'Capture screenshots',
-  'browser.device_profile': 'Device profile',
-  'browser.download_resources': 'Download resources',
-  'browser.engine': 'Browser engine',
-  'browser.headless': 'Headless',
-  'browser.orientation': 'Orientation',
-  'browser.quic': 'HTTP/3 (QUIC)',
-  'browser.slow_mo_ms': 'Slow-mo (ms)',
-  'browser.system_language': 'Emulated system language',
-  'browser.touch_mode': 'Touch mode',
-  'browser.user_agent': 'Browser user agent',
-  'browser.viewport.height': 'Viewport height',
-  'browser.viewport.width': 'Viewport width',
-  'browser_emulation.browser_type': 'Browser type',
-  'browser_emulation.browser_version': 'Browser version',
-  'browser_emulation.cache.clear_cache_for_new_user': 'Clear cache for a new user',
-  'browser_emulation.custom_user_agent': 'Custom User-Agent',
-  'browser_emulation.language': 'Browser language',
-  'browser_emulation.mode': 'Browser emulation mode',
-  'browser_emulation.platform': 'Browser platform',
+  // A block whose presence is the setting (sent or not); only its TTL is a catalog field.
+  'soap.ws_security.timestamp': 'WS-Security timestamp',
 }
 
 const LABEL_WORDS: Readonly<Record<string, string>> = {
@@ -237,11 +188,14 @@ const LABEL_WORDS: Readonly<Record<string, string>> = {
   ip: 'IP', ips: 'IPs', jdk: 'JDK', jvm: 'JVM', vm: 'VM', dns: 'DNS', html: 'HTML', quic: 'QUIC', pac: 'PAC',
   ca: 'CA', id: 'ID', tps: 'TPS', tpm: 'TPM', rpm: 'RPM', ttl: 'TTL', mime: 'MIME', vusers: 'VUsers', csv: 'CSV',
   har: 'HAR', jwt: 'JWT', aimd: 'AIMD', ept: 'EPT', xbootclasspath: 'Xbootclasspath',
+  jms: 'JMS', grpc: 'gRPC', eventhubs: 'Event Hubs', websocket: 'WebSocket', sasl: 'SASL', oauth: 'OAuth', dsn: 'DSN',
+  ssl: 'SSL', jmeter: 'JMeter', llm: 'LLM', kafka: 'Kafka', aad: 'AAD',
 }
 
 const SECTION_WORDS: Readonly<Record<string, string>> = {
   env: 'Environment variable',
-  java_vuser: 'Java',
+  java_vuser: 'Java VUser',
+  java_http: 'Java over HTTP',
   browser: 'Browser',
   web_runtime: 'Web runtime',
 }
@@ -250,25 +204,45 @@ function humanize(segment: string): string[] {
   return segment.split('_').filter(Boolean).map(word => LABEL_WORDS[word.toLowerCase()] ?? word.toLowerCase())
 }
 
+/** The longest prefix of `path` that is a map (headers, properties, metadata), or undefined. */
+function mapPrefix(path: string): string | undefined {
+  const segments = path.split('.')
+  for (let index = segments.length - 1; index >= 1; index--) {
+    const prefix = segments.slice(0, index).join('.')
+    if (mapKind(prefix)) return prefix
+  }
+  return undefined
+}
+
 /** Whether a path has a curated name rather than one built from its segments. */
 export function hasCuratedRuntimeFieldLabel(path: string): boolean {
-  return Object.prototype.hasOwnProperty.call(FIELD_LABELS, path)
+  return Object.prototype.hasOwnProperty.call(FIELD_LABELS, path) || runtimeConfigFieldDisplayLabel(path) !== undefined
 }
 
 /** A sentence-case label for a canonical override path. */
 export function effectiveRuntimeFieldLabel(path: string): string {
-  const known = FIELD_LABELS[path]
+  const known = FIELD_LABELS[path] ?? runtimeConfigFieldDisplayLabel(path)
   if (known) return known
   const [root, ...rest] = path.split('.')
   if (root === 'env' && rest.length > 0) return `Environment variable ${rest.join('.')}`
-  const words = [...(SECTION_WORDS[root] ? [SECTION_WORDS[root]] : humanize(root))]
-  // A map key (a header name, an attribute) is kept verbatim.
-  rest.forEach((segment, index) => {
-    if (index > 0 && mapKind(path.split('.').slice(0, index + 1).join('.'))) words.push(segment)
-    else words.push(...humanize(segment))
-  })
+  // A map key (a header name, a client property such as max.request.size) is kept verbatim, whole.
+  const map = mapPrefix(path)
+  if (map) return `${effectiveRuntimeFieldLabel(map)} ${path.slice(map.length + 1)}`
+  const rootWord = SECTION_WORDS[root] ?? LABEL_WORDS[root.toLowerCase()]
+  const words = [...(rootWord ? [rootWord] : humanize(root)), ...rest.flatMap(segment => humanize(segment))]
   const text = words.join(' ')
-  return text.charAt(0).toUpperCase() + text.slice(1)
+  // A table word keeps its own case (gRPC); a humanized word starts the sentence.
+  return rootWord ? text : text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/**
+ * A field's label in an editor (the scenario group editor): the name the
+ * read-only views give the path (the catalog label with its unit), so editing
+ * and reviewing a setting use one name. A control that takes another unit
+ * (seconds for a millisecond field) names that unit instead.
+ */
+export function editorRuntimeFieldLabel(path: string, unit?: string): string {
+  return (unit ? runtimeConfigFieldDisplayLabel(path, { unit }) : undefined) ?? effectiveRuntimeFieldLabel(path)
 }
 
 // ---------------------------------------------------------------------------
@@ -329,22 +303,27 @@ function hasDisplayValue(value: unknown): boolean {
  * section a v1 row applies whole).
  */
 function leafPaths(path: string, value: unknown, top = true): string[] {
+  return leafEntries(path, value, top).map(([leaf]) => leaf)
+}
+
+/** leafPaths with each leaf's value (a map key may hold dots, so values are not re-read by path). */
+function leafEntries(path: string, value: unknown, top = true): Array<[string, unknown]> {
   const shape = pathKind(path)
-  if (shape.kind === 'leaf') return top || hasDisplayValue(value) ? [path] : []
-  const children: string[] = []
+  if (shape.kind === 'leaf') return top || hasDisplayValue(value) ? [[path, value]] : []
+  const children: Array<[string, unknown]> = []
   if (isPlainObject(value)) {
     const keys = shape.kind === 'struct' ? shape.fields.filter(field => Object.prototype.hasOwnProperty.call(value, field)) : Object.keys(value)
     for (const key of keys) {
       const child = `${path}.${key}`
       if (shape.kind === 'map') {
-        children.push(child)
+        children.push([child, value[key]])
         continue
       }
-      children.push(...leafPaths(child, value[key], false))
+      children.push(...leafEntries(child, value[key], false))
     }
   }
   if (children.length > 0) return children
-  return top ? [path] : []
+  return top ? [[path, value]] : []
 }
 
 // ---------------------------------------------------------------------------
@@ -368,11 +347,124 @@ function withoutMasks(text: string): string {
   return MASK_TOKENS.reduce((current, token) => current.split(token).join('***'), text)
 }
 
-function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry, 'kind' | 'text' | 'secretName'> {
-  if (!hasDisplayValue(value)) {
-    return { kind: 'cleared', text: 'Not set (engine default applies)' }
+/** Option labels the editors show for paths outside the scenario select table. */
+const READ_ONLY_OPTION_LABELS: Readonly<Record<string, readonly OverrideOption[]>> = {
+  'http.proxy_mode': PROXY_MODE_OPTIONS,
+  'http.auth.type': AUTH_TYPE_OPTIONS,
+  'http.ip_version': IP_VERSION_OPTIONS,
+  'log.level': LOG_LEVEL_OPTIONS,
+}
+
+/** The editor's name for a stored select value, or undefined when the path has no option table. */
+function optionLabel(path: string, value: string): string | undefined {
+  if (path === 'http.version') {
+    const label = formatHTTPVersion(value)
+    return label.startsWith('Unsupported') ? undefined : label
+  }
+  const protocol = PROTOCOL_OVERRIDE_OPTION_LABELS[`${path}:${value}`]
+  if (protocol) return protocol
+  const options = SCENARIO_OVERRIDE_SELECT_OPTIONS[`config.${path}`] ?? READ_ONLY_OPTION_LABELS[path]
+  const wanted = value.trim().toLowerCase()
+  // Then the one label a select value carries on every surface (the Author and protocol tabs).
+  return options?.find(option => option.value.toLowerCase() === wanted)?.label ?? runtimeSelectOptionLabel(path, value.trim())
+}
+
+const PROTOCOL_SECTIONS: ReadonlySet<string> = new Set(RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)
+
+/**
+ * The catalogued native protocol credential leaf a string at `path` is
+ * (protocolCredentialLeaves, the classifier Apply to groups and the plan check
+ * use), or undefined for any other path.
+ */
+function protocolCredentialLeafAt(path: string, value: string): ProtocolCredentialLeaf | undefined {
+  const section = path.slice(0, path.indexOf('.'))
+  if (!PROTOCOL_SECTIONS.has(section)) return undefined
+  const map = mapPrefix(path)
+  const segments = map ? [...map.split('.'), path.slice(map.length + 1)] : path.split('.')
+  const row: Record<string, unknown> = {}
+  let node = row
+  segments.forEach((segment, index) => {
+    if (index === segments.length - 1) {
+      // The broker list is the one list leaf; each broker is classified on its own.
+      node[segment] = path === 'kafka.brokers' ? [value] : value
+      return
+    }
+    const child: Record<string, unknown> = {}
+    node[segment] = child
+    node = child
+  })
+  return protocolCredentialLeaves(row as RuntimeProtocolOverrideSections, [section as RuntimeProtocolSectionKey])
+    .find(leaf => leaf.fieldPath === path)
+}
+
+/** Whether a catalogued protocol leaf's value is credential material (never shown). */
+function protocolLeafHidden(leaf: ProtocolCredentialLeaf): boolean {
+  switch (leaf.kind) {
+    case 'secret':
+      return true
+    case 'secret_name':
+      // A secret NAME is shown; anything else in the field is read as the credential itself.
+      return secretNameFieldIssue(leaf.value) !== undefined
+    case 'identity':
+      // Without the sibling credential the leaf is judged by its shape alone.
+      return isCredentialShapedValue(leaf.value)
+    default:
+      return protocolLeafSecretBearing(leaf)
+  }
+}
+
+/** Whether a string at `path` is withheld: a catalogued protocol credential, or a leaf or key named like one. */
+function credentialValueHidden(path: string, value: string): boolean {
+  const protocolLeaf = protocolCredentialLeafAt(path, value)
+  if (protocolLeaf) {
+    if (protocolLeafHidden(protocolLeaf)) return true
+    // Only secret names and URLs are exempt from the name rule; a header or property
+    // keyed like a credential (x-password, ssl.key.password) is still withheld.
+    if (protocolLeaf.kind === 'secret_name' || protocolLeaf.kind === 'url') return false
+    if (protocolLeaf.kind === 'header' || protocolLeaf.kind === 'free_text') {
+      return credentialLeaf(protocolLeaf.key ?? path.slice(path.lastIndexOf('.') + 1))
+    }
   }
   const leaf = path.slice(path.lastIndexOf('.') + 1)
+  if (credentialLeaf(leaf)) return true
+  if (path.startsWith('env.') && credentialLeaf(path.slice('env.'.length))) return true
+  const map = mapPrefix(path)
+  if (map === 'http.default_headers' && isSensitiveCredentialPreviewHeader(path.slice(map.length + 1))) return true
+  return false
+}
+
+const HIDDEN_ITEM = '***'
+
+/**
+ * One item of a list, or one field of a structured value (a rate stage, a header list
+ * row): masks and credentials read as ***. A field inside an object is also hidden when
+ * its text is credential-shaped, since its key alone may not say what it holds.
+ */
+function describeNestedText(path: string, value: unknown, insideObject = false): string {
+  if (insideObject && typeof value === 'string' && isCredentialShapedValue(value)) return HIDDEN_ITEM
+  const described = describeValue(path, value)
+  if (described.kind === 'secret_reference') return `{{secret.${described.secretName}}}`
+  if (described.kind === 'hidden' || described.kind === 'stored_secret') return HIDDEN_ITEM
+  return described.text
+}
+
+/** An object's fields, in its own order. A {name, value} row hides the value of a credential-named header or setting. */
+function describeObjectFields(path: string, value: Record<string, unknown>): string {
+  const name = typeof value.name === 'string' ? value.name : undefined
+  const credentialNamed = name !== undefined && (credentialLeaf(name) || isSensitiveCredentialPreviewHeader(name))
+  return Object.keys(value)
+    .filter(key => hasDisplayValue(value[key]))
+    .map(key => `${key}: ${credentialNamed && key === 'value' ? HIDDEN_ITEM : describeNestedText(`${path}.${key}`, value[key], true)}`)
+    .join(', ')
+}
+
+function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry, 'kind' | 'text' | 'secretName'> {
+  const leaf = path.slice(path.lastIndexOf('.') + 1)
+  // A zero timeout is passed to no protocol (each applies its own only when > 0), so a
+  // listed timeout with no value reads as the engine default, not as "0".
+  if (!hasDisplayValue(value) || (value === 0 && /timeout/.test(leaf))) {
+    return { kind: 'cleared', text: 'Not set (engine default applies)' }
+  }
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (trimmed === REDACTED_SECRET) return { kind: 'stored_secret', text: 'Stored secret (hidden)' }
@@ -382,9 +474,7 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
         ? { kind: 'stored_secret', text: 'Stored secret (hidden)' }
         : { kind: 'secret_reference', text: 'Secret reference', secretName: reference[1] }
     }
-    if (credentialLeaf(leaf) || (path.startsWith('env.') && credentialLeaf(path.slice('env.'.length)))) {
-      return { kind: 'hidden', text: 'Set (hidden)' }
-    }
+    if (credentialValueHidden(path, value)) return { kind: 'hidden', text: 'Set (hidden)' }
     // A masked URL or header keeps its shape; the masked parts read as ***.
     const shown = formatOverrideValue(value)
     if (containsMask(shown)) {
@@ -392,22 +482,19 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
         ? { kind: 'value', text: withoutMasks(shown) }
         : { kind: 'stored_secret', text: 'Stored secret (hidden)' }
     }
-    return { kind: 'value', text: shown }
+    return { kind: 'value', text: optionLabel(path, trimmed) ?? shown }
   }
   if (Array.isArray(value)) {
-    if (value.some(item => isPlainObject(item) || Array.isArray(item))) {
-      return { kind: 'value', text: `${value.length} ${value.length === 1 ? 'entry' : 'entries'}` }
-    }
     if (credentialLeaf(leaf)) return { kind: 'hidden', text: 'Set (hidden)' }
-    const items = value.map(item => describeValue(`${path}.item`, item))
-    if (items.some(item => item.kind === 'stored_secret' || item.kind === 'hidden')) {
-      return { kind: 'value', text: items.map(item => (item.kind === 'value' ? item.text : '***')).join(', ') }
-    }
-    return { kind: 'value', text: items.map(item => item.secretName ? `{{secret.${item.secretName}}}` : item.text).join(', ') }
+    // Each list item reads as the field itself would (a broker, a retry condition, a rate stage).
+    const items = value.map(item => (isPlainObject(item) ? describeObjectFields(path, item) : describeNestedText(path, item)))
+    return { kind: 'value', text: items.join(value.some(isPlainObject) ? '; ' : ', ') }
   }
-  if (isPlainObject(value)) {
-    const count = Object.keys(value).length
-    return { kind: 'value', text: `${count} ${count === 1 ? 'field' : 'fields'} set` }
+  if (isPlainObject(value)) return { kind: 'value', text: describeObjectFields(path, value) }
+  // A millisecond or byte value reads in its unit with the hint the editors show ("45000 ms (45 s)").
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const unit = runtimeConfigField(path)?.unit
+    if (unit === 'ms' || unit === 'bytes') return { kind: 'value', text: formatRuntimeUnitValue(value, unit) }
   }
   return { kind: 'value', text: formatOverrideValue(value) }
 }
@@ -416,6 +503,19 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
 export function formatEffectiveRuntimeValue(path: string, value: unknown): string {
   const described = describeValue(path, value)
   return described.kind === 'secret_reference' ? `${described.text} {{secret.${described.secretName}}}` : described.text
+}
+
+/**
+ * A whole section (or one leaf) as one line of a summary row: each set leaf as
+ * "label: value" in the read-only views' words, with masks, references and
+ * credentials never echoed. A leaf path reads as its value alone. Null when the
+ * value sets nothing.
+ */
+export function describeEffectiveRuntimeSection(path: string, value: unknown): string | null {
+  if (pathKind(path).kind === 'leaf') return hasDisplayValue(value) ? formatEffectiveRuntimeValue(path, value) : null
+  const leaves = leafEntries(path, value, false).filter(([, leafValue]) => hasDisplayValue(leafValue))
+  if (leaves.length === 0) return null
+  return leaves.map(([leaf, leafValue]) => `${effectiveRuntimeFieldLabel(leaf)}: ${formatEffectiveRuntimeValue(leaf, leafValue)}`).join(' · ')
 }
 
 // ---------------------------------------------------------------------------
@@ -442,31 +542,50 @@ const SECTION_CATEGORIES: Readonly<Record<string, CanonicalRuntimeGroupId>> = {
   results: 'errors_logging_diagnostics',
 }
 
-function categoryFor(path: string): EffectiveRuntimeCategoryId {
-  const direct = getCanonicalGroupForPath(path) ?? SECTION_CATEGORIES[path]
+/** The catalog group of `path` or of its nearest catalogued ancestor (kafka.properties.KEY). */
+function catalogGroupFor(path: string): CanonicalRuntimeGroupId | undefined {
+  const segments = path.split('.')
+  for (let length = segments.length; length >= 1; length--) {
+    const group = RUNTIME_CATALOG_FIELDS[segments.slice(0, length).join('.')]?.[1]
+    if (group) return group
+  }
+  return undefined
+}
+
+/**
+ * The canonical group a path reads under: the offline taxonomy, then the catalog
+ * group for the fields only the catalog places (native protocols, browser, Java),
+ * then the group holding a nested struct's fields. Only paths neither knows (env
+ * keys, redaction rules) read under "Other".
+ */
+export function effectiveRuntimeCategoryFor(path: string): EffectiveRuntimeCategoryId {
+  const direct = getCanonicalGroupForPath(path) ?? catalogGroupFor(path) ?? SECTION_CATEGORIES[path]
   if (direct) return direct
-  // A nested struct (http.quic) reads under the group that holds its fields.
+  // A nested struct (http.quic, kafka.oauth) reads under the group that holds its fields.
   const holder = CANONICAL_RUNTIME_GROUPS.find(definition => definition.configPaths.some(field => field.startsWith(`${path}.`)))
-  return holder?.id ?? 'other'
+  if (holder) return holder.id
+  const catalogChild = Object.keys(RUNTIME_CATALOG_FIELDS).find(field => field.startsWith(`${path}.`) && RUNTIME_CATALOG_FIELDS[field][1])
+  return catalogChild ? RUNTIME_CATALOG_FIELDS[catalogChild][1]! : 'other'
 }
 
 const ITERATIONS_PATH = 'run_logic.iterations'
 const CONTINUE_ON_ERROR_PATH = 'error_handling.continue_on_error'
 
-type ResolvedValue = { value: unknown; provenance?: RuntimeValueProvenance; text?: string }
+type ResolvedValue = { value: unknown; provenance?: RuntimeValueProvenance; provenanceLabel?: string; text?: string }
 
 /** The provenance of each continue-on-error source the API reports (continue_on_error_policy.go). */
 const CONTINUE_ON_ERROR_PROVENANCE: Readonly<Record<string, RuntimeValueProvenance>> = {
   group: 'group_override',
   scenario: 'scenario_default',
   script: 'script',
-  scenario_default: 'scenario_default',
 }
 
+/** Continue on error no layer states: the policy's default, not a value the scenario row holds. */
+const CONTINUE_ON_ERROR_POLICY_DEFAULT = { provenance: 'engine_default', provenanceLabel: CONTINUE_ON_ERROR_POLICY_LABEL } as const
+
 /** Whether a row states continue-on-error: it supplies the path with a value (a section omitting it states nothing). */
-function statedContinueOnError(row: StoredRuntimeRow): boolean | undefined {
-  if (!row) return undefined
-  const { index, value } = resolveRuntimeRowsValue(CONTINUE_ON_ERROR_PATH, [row])
+function statedContinueOnError(row: PreparedRuntimeRows): boolean | undefined {
+  const { index, value } = resolveRuntimeRowsValue(CONTINUE_ON_ERROR_PATH, row)
   return index === 0 && typeof value === 'boolean' ? value : undefined
 }
 
@@ -475,12 +594,13 @@ function statedContinueOnError(row: StoredRuntimeRow): boolean | undefined {
  * otherwise the same layering (resolveGroupContinueOnError) — the group or scenario row only when
  * it states the value, then the script, then the scenario's enabled-by-default policy.
  */
-function resolveContinueOnError(group: EffectiveRuntimeGroupSource, scenarioRow: StoredRuntimeRow): ResolvedValue | undefined {
+function resolveContinueOnError(group: EffectiveRuntimeGroupSource, groupRow: PreparedRuntimeRows, scenarioRow: PreparedRuntimeRows): ResolvedValue | undefined {
   const reported = group.continueOnError
   if (reported && typeof reported.effective === 'boolean') {
+    if (reported.source === 'scenario_default') return { value: reported.effective, ...CONTINUE_ON_ERROR_POLICY_DEFAULT }
     return { value: reported.effective, provenance: CONTINUE_ON_ERROR_PROVENANCE[reported.source] }
   }
-  const groupValue = statedContinueOnError(group.row)
+  const groupValue = statedContinueOnError(groupRow)
   if (groupValue !== undefined) return { value: groupValue, provenance: 'group_override' }
   const scenarioValue = statedContinueOnError(scenarioRow)
   if (scenarioValue !== undefined) return { value: scenarioValue, provenance: 'scenario_default' }
@@ -488,7 +608,7 @@ function resolveContinueOnError(group: EffectiveRuntimeGroupSource, scenarioRow:
   if (!group.scriptConfig) return undefined
   const scriptValue = group.scriptConfig.error_handling?.continue_on_error
   if (typeof scriptValue === 'boolean') return { value: scriptValue, provenance: 'script' }
-  return { value: true, provenance: 'scenario_default' }
+  return { value: true, ...CONTINUE_ON_ERROR_POLICY_DEFAULT }
 }
 
 /**
@@ -499,10 +619,14 @@ function resolveContinueOnError(group: EffectiveRuntimeGroupSource, scenarioRow:
  */
 export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource, scenarioRow?: StoredRuntimeRow): EffectiveRuntimeSummary {
   const rows = [group.row ?? undefined, scenarioRow ?? undefined]
+  // Each row's canonical state is built once here, not once per resolved path.
+  const prepared = prepareRuntimeRows(rows)
+  const singleRows = rows.map(row => prepareRuntimeRows([row]))
   const entries = new Map<string, EffectiveRuntimeEntry>()
 
   const resolveLayers = (path: string): ResolvedValue | undefined => {
-    const { index, value } = resolveRuntimeRowsValue(path, rows)
+    // The script decides whether a pointer block (jms.tls) exists for a listed leaf inside it.
+    const { index, value } = resolveRuntimeRowsValue(path, prepared, group.scriptConfig)
     if (index >= 0) return { value, provenance: LAYER_PROVENANCE[index] }
     if (!group.scriptConfig) return undefined
     const script = effectiveRuntimeValue(path, { script: group.scriptConfig })
@@ -522,24 +646,26 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
     const effective = typeof group.iterations === 'number' ? group.iterations : undefined
     if (group.iterationOverrideKnown) {
       if (typeof group.iterationOverride === 'number') return { value: group.iterationOverride, provenance: 'group_override' }
-      const fromRows = resolveRuntimeRowsValue(ITERATIONS_PATH, rows)
+      const fromRows = resolveRuntimeRowsValue(ITERATIONS_PATH, prepared)
       if (fromRows.index >= 0) return { value: fromRows.value, provenance: LAYER_PROVENANCE[fromRows.index] }
       // No layer sets it: an effective count is the script cap an iteration-terminated run kept.
       if (effective !== undefined) return { value: effective, provenance: 'script' }
     } else if (effective !== undefined) {
       // A legacy row: the effective count is known, the layer that set it is not.
-      const fromRows = resolveRuntimeRowsValue(ITERATIONS_PATH, rows)
+      const fromRows = resolveRuntimeRowsValue(ITERATIONS_PATH, prepared)
       if (fromRows.index >= 0 && fromRows.value === effective) return { value: effective, provenance: LAYER_PROVENANCE[fromRows.index] }
       return { value: effective }
     }
     const resolved = resolveLayers(ITERATIONS_PATH)
     if (resolved?.provenance !== 'script' || scheduleKeepsScriptCap()) return resolved
+    // A script cap of 0 sets no cap, so there is nothing for the schedule to override.
+    if (Number(resolved.value) === 0) return undefined
     return { value: resolved.value, provenance: 'script', text: `Script cap ${formatOverrideValue(resolved.value)} (overridden by the schedule)` }
   }
 
   const resolvePath = (path: string): ResolvedValue | undefined => {
     if (path === ITERATIONS_PATH) return resolveIterations()
-    if (path === CONTINUE_ON_ERROR_PATH) return resolveContinueOnError(group, scenarioRow ?? undefined)
+    if (path === CONTINUE_ON_ERROR_PATH) return resolveContinueOnError(group, singleRows[0], singleRows[1])
     return resolveLayers(path)
   }
 
@@ -553,6 +679,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
       path,
       label: effectiveRuntimeFieldLabel(path),
       provenance: resolved.provenance,
+      ...(resolved.provenanceLabel ? { provenanceLabel: resolved.provenanceLabel } : {}),
       ...described,
       ...(resolved.text ? { text: resolved.text } : {}),
     })
@@ -563,7 +690,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   rows.forEach((row, rowIndex) => {
     for (const field of rowFields(row)) {
       if (field === 'java_vuser' || pathKind(field).kind !== 'struct') continue
-      const winner = resolveRuntimeRowsValue(field, rows).index
+      const winner = resolveRuntimeRowsValue(field, prepared).index
       if (winner !== rowIndex || entries.has(field)) continue
       entries.set(field, {
         path: field,
@@ -577,14 +704,14 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
     }
   })
   if (group.scriptConfig) {
-    for (const path of SCRIPT_KEY_PATHS) add(path)
+    for (const path of scriptKeyPathsForProtocol(group.protocol)) add(path)
   } else {
     add(ITERATIONS_PATH)
     add(CONTINUE_ON_ERROR_PATH)
   }
-  rows.forEach(row => {
+  rows.forEach((row, rowIndex) => {
     for (const field of rowFields(row)) {
-      const { value } = resolveRuntimeRowsValue(field, [row])
+      const { value } = resolveRuntimeRowsValue(field, singleRows[rowIndex])
       for (const leaf of leafPaths(field, value)) {
         if (leaf === field && pathKind(field).kind === 'struct') continue
         add(leaf, true)
@@ -594,7 +721,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
 
   const byCategory = new Map<EffectiveRuntimeCategoryId, EffectiveRuntimeEntry[]>()
   for (const entry of entries.values()) {
-    const id = categoryFor(entry.path)
+    const id = effectiveRuntimeCategoryFor(entry.path)
     byCategory.set(id, [...(byCategory.get(id) ?? []), entry])
   }
   const categories: EffectiveRuntimeCategory[] = [
@@ -603,6 +730,46 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   ]
     .map(category => ({ ...category, entries: byCategory.get(category.id) ?? [] }))
     .filter(category => category.entries.length > 0)
-  const overrideCount = [...entries.values()].filter(entry => entry.provenance === 'group_override' || entry.provenance === 'scenario_default').length
-  return { categories, overrideCount, scriptKnown: Boolean(group.scriptConfig) }
+  return { categories, scriptKnown: Boolean(group.scriptConfig) }
+}
+
+const NO_OBJECT = {}
+type SummaryCache = WeakMap<object, WeakMap<object, WeakMap<object, Map<string, EffectiveRuntimeSummary>>>>
+const summaryCache: SummaryCache = new WeakMap()
+
+function cacheLevel<V>(map: WeakMap<object, V>, key: object, create: () => V): V {
+  let value = map.get(key)
+  if (value === undefined) {
+    value = create()
+    map.set(key, value)
+  }
+  return value
+}
+
+/**
+ * buildEffectiveRuntimeSummary for read-only views, reused while the group row, the
+ * scenario row and the script config are the same objects and the group's resolved
+ * scalars are unchanged, so a view re-rendering on unrelated state (live history,
+ * an expanded row) and a card beside it share one summary. Callers must not
+ * change the rows or the returned summary.
+ */
+export function effectiveRuntimeSummaryFor(group: EffectiveRuntimeGroupSource, scenarioRow?: StoredRuntimeRow): EffectiveRuntimeSummary {
+  const scalars = JSON.stringify([
+    group.iterations ?? null,
+    group.iterationOverride ?? null,
+    group.iterationOverrideKnown ?? null,
+    group.continueOnError ?? null,
+    group.scheduleTerminationMode ?? null,
+    // The script key paths a summary shows depend on the protocol.
+    group.protocol ?? null,
+  ])
+  const byScenario = cacheLevel(summaryCache, group.row ?? NO_OBJECT, () => new WeakMap())
+  const byScript = cacheLevel(byScenario, scenarioRow ?? NO_OBJECT, () => new WeakMap())
+  const byScalars = cacheLevel(byScript, group.scriptConfig ?? NO_OBJECT, () => new Map<string, EffectiveRuntimeSummary>())
+  let summary = byScalars.get(scalars)
+  if (!summary) {
+    summary = buildEffectiveRuntimeSummary(group, scenarioRow)
+    byScalars.set(scalars, summary)
+  }
+  return summary
 }

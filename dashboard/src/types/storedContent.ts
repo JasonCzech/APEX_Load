@@ -55,6 +55,8 @@ export interface ScenarioAuthoringDocument {
   duration: string
   groups: Array<Record<string, unknown> & { script_id: string; vusers: number }>
   data_pools: Array<Record<string, unknown> & { pool_id: string; alias: string }>
+  /** Read-only: the stored runtime rows this controller cannot use (each reads as no runtime settings above). */
+  runtime_settings_issues?: string[]
   [field: string]: unknown
 }
 
@@ -173,4 +175,6 @@ export interface StoredScenario {
   last_run_test_id?: string
   last_run_at?: string
   last_run_ended_at?: string
+  /** Stored runtime settings rows this controller cannot use (undecodable, or naming an override path it does not know). The scenario cannot run until its runtime settings are saved again. */
+  runtime_settings_issues?: string[]
 }

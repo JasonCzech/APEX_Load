@@ -283,6 +283,28 @@ export interface ThinkTimeConfig {
   ignore?: boolean
   // An action delay applied exactly whatever the think-time settings say (lr_force_think_time).
   force?: boolean
+  /** "uniform" (default) or "exponential" sampling (dsl.ThinkTimeConfig.Distribution). */
+  distribution?: string
+}
+
+/** One open-model rate stage (dsl.PacingRateStage). */
+export interface PacingRateStage {
+  duration_seconds?: number
+  target_tps?: number
+  /** When set, the stage ramps linearly from target_tps to end_tps. */
+  end_tps?: number | null
+  warmup?: boolean
+}
+
+/** Token and request quota pacing for LLM workloads (dsl.QuotaPacingConfig). */
+export interface QuotaPacingConfig {
+  tpm?: number
+  rpm?: number
+  estimated_tokens_per_request?: number
+  burst_tokens?: number
+  adaptive_aimd?: boolean
+  default_tokens?: number
+  headroom_ratio?: number
 }
 
 export interface PacingConfig {
@@ -294,6 +316,13 @@ export interface PacingConfig {
   min_interval_ms?: number
   max_interval_ms?: number
   tps?: number
+  /** "uniform" (default), "poisson" or "gamma" (dsl.PacingConfig.ArrivalProcess). */
+  arrival_process?: string
+  /** Gamma shape parameter k > 0. */
+  burstiness?: number
+  seed?: number
+  rate_stages?: PacingRateStage[]
+  quota?: QuotaPacingConfig
 }
 
 export interface RunLogicConfig {

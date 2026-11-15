@@ -12,7 +12,7 @@ surface the result in its native test UI.
 | Command | Exit 0 | Exit 1 | Exit 2+ |
 | --- | --- | --- | --- |
 | `apexctl ci run` | passed | SLA breach, a run the project's validity gate fails (`run_invalid`), a `fail_ci` telemetry acceptance failure (`telemetry_failed`), or a run that executed and then failed or was aborted (`execution_error` or `cancelled` with status `FAILED`, `ABORTED` or `NO_RESULTS`) | configuration (including an unmapped inconclusive telemetry verdict, `telemetry_inconclusive`), other execution errors, timeout, or cancellation (see JSON `outcome`; the agent-v1 contract README lists every outcome and code) |
-| `apexctl run` | test ran, no SLA breach | execution error **or** SLA breach | — |
+| `apexctl run` | test ran, no SLA breach | execution error **or** SLA breach | 2: bad arguments or configuration, including refused runtime overrides ([per-run runtime overrides](#per-run-runtime-overrides)); 3: controller or transport failure |
 | `apexctl status` | not breached, not failed | SLA breached, or test FAILED/ABORTED | bad args / fetch error |
 | `apexctl wait` | terminal COMPLETE, not breached | breach, FAILED/ABORTED, or timeout | bad args |
 
@@ -62,6 +62,49 @@ apexctl run --script order-flow.json \
 
 CLI flags take precedence over script-declared goals (see
 `cmd/apexctl/sla.go:mergeGoalConfigs`).
+
+### Per-run runtime overrides
+
+`apexctl run --api <controller>` can change runtime settings for one run without
+editing the script: `--runtime-overrides '<json>'` or `--runtime-overrides-file <path>`
+(`-` reads standard input) sends a runtime settings row as the run's
+`runtime_settings`. List the paths to change in `override_fields`, so only those
+fields change and the script keeps the rest:
+
+```
+apexctl run --api https://apexload.internal --script order-flow.json \
+  --runtime-overrides '{"override_fields":["http.request_timeout_ms","think_time.type"],"http":{"request_timeout_ms":5000},"think_time":{"type":"none"}}'
+```
+
+Without `override_fields` the row is a v1 row: most sections it gives replace the
+script's whole section (the example's `http` would also drop the script's headers,
+auth, TLS and proxy), while `web_runtime`, `java_vuser`, the compact `browser` block
+and `env` merge the values given. The
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has
+the path grammar and rules.
+
+- A service account or CI identity (an `APEXLOAD_API_KEY` or a bearer token) cannot
+  create secrets, so credentials in the overrides must reference project secrets
+  with `{{secret.NAME}}`.
+- apexctl refuses a field it does not know before uploading anything;
+  `--allow-unknown-runtime-overrides` sends it anyway for a newer controller. A
+  controller at this version that does not know the field refuses the create with
+  a 400 naming its JSON path, and apexctl exits 2 (an older controller ignored it).
+- With `override_fields` the controller must advertise and confirm partial overrides
+  (`runtime_overrides_partial` in `GET /api/v1/dsl/config-catalog`); otherwise the
+  queued run is deleted and apexctl exits 2. A controller refusal of the overrides
+  themselves also exits 2, as a configuration error that retrying will not fix, and
+  the script apexctl uploaded for the run is deleted: an override path or value the
+  controller refuses, and a value the script fails validation on once the overrides
+  are applied (`group[0]: config.pacing.type must be ...`, `config.base_url is empty`,
+  `build redaction config: ...`).
+- `apexctl ci run` does not take runtime overrides; it refuses the flags, so put the
+  settings in the script it runs. A local `apexctl run` (no `--api`) refuses them too
+  ([scope decisions](RUNTIME_SETTINGS_PARITY.md#apexctl-runtime-overrides-need-the-controller)).
+- Text apexctl prints itself (error lines, JUnit suite and script names)
+  [follows `redact_run_evidence`](RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting)
+  like run evidence: script literals and token-shaped values print as written
+  when it is off. Turn it on for scripts whose CI logs are shared widely.
 
 ## Patterns
 

@@ -5,9 +5,9 @@
   gap: 10px;
   min-width: 0;
 }
-.effective-runtime-settings h4,
+.effective-runtime-settings > :is(h2, h3, h4, h5),
 .effective-runtime-group-name,
-.effective-runtime-category h6 {
+.effective-runtime-category > :is(h3, h4, h5, h6) {
   margin: 0;
 }
 .effective-runtime-group {
@@ -15,7 +15,21 @@
   gap: 8px;
   min-width: 0;
 }
-.effective-runtime-category h6 {
+.effective-runtime-category > :is(h3, h4, h5, h6) {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+details.effective-runtime-group > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+details.effective-runtime-group > summary .effective-runtime-group-name {
+  display: inline;
+}
+.effective-runtime-override-count {
   font-size: 12px;
   color: var(--text-secondary);
 }

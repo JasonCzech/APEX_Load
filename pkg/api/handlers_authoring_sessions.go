@@ -93,7 +93,7 @@ func prepareAuthoringSessionDraftWithImportTrust(
 	trustedImport bool,
 	options importreview.PreservedImportEditOptions,
 ) (*dsl.Script, bool) {
-	if err := validateJavaVMParameterSafety(draft, true); err != nil {
+	if err := validateJavaVMParameterSafety(draft); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, false
 	}

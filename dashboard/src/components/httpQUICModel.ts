@@ -1,4 +1,5 @@
 import type { HTTPConfig, HTTPQUICConfig, NetworkSimulationConfig, WebRuntimeConfig } from '../types/scripts'
+import { effectiveNetworkProfileMode, effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
 
 /** The script settings an HTTP/3 request policy must agree with. */
 export type HTTP3ScriptContext = { base_url?: string; http?: HTTPConfig | null; web_runtime?: WebRuntimeConfig | null }
@@ -19,7 +20,7 @@ export type QUICField = 'handshake_timeout_ms' | 'max_idle_timeout_ms' | 'keep_a
 export const QUIC_FIELDS: readonly QUICField[] = ['handshake_timeout_ms', 'max_idle_timeout_ms', 'keep_alive_ms', 'alt_svc_cache', 'broken_ttl_ms']
 
 export const ALT_SVC_CACHE_OPTIONS = [
-  { value: 'per_vuser', label: 'Per virtual user' },
+  { value: 'per_vuser', label: 'Per VUser' },
   { value: 'per_iteration', label: 'Per iteration' },
 ] as const
 
@@ -49,7 +50,7 @@ export function quicFieldIssues(config?: HTTPQUICConfig | null): Partial<Record<
   }
   const cache = config.alt_svc_cache
   if (cache !== undefined && cache !== '' && cache !== 'per_vuser' && cache !== 'per_iteration') {
-    issues.alt_svc_cache = 'Choose per virtual user or per iteration.'
+    issues.alt_svc_cache = 'Choose per VUser or per iteration.'
   }
   const broken = config.broken_ttl_ms
   if (broken !== undefined && (!integer(broken) || broken < brokenTTLMs.min || broken > brokenTTLMs.max)) {
@@ -102,7 +103,7 @@ function shapingActive(config?: NetworkSimulationConfig | null): boolean {
 }
 
 export function networkShapingActive(web?: WebRuntimeConfig | null): boolean {
-  return shapingActive(web?.network_simulation) || (web?.network_profiles ?? []).some(profile => shapingActive(profile))
+  return shapingActive(web?.network_simulation && { ...web.network_simulation, mode: effectiveNetworkSimulationMode(web.network_simulation) }) || (web?.network_profiles ?? []).some(profile => shapingActive({ ...profile, mode: effectiveNetworkProfileMode(profile) }))
 }
 
 /** Why the QUIC settings cannot apply, or '' when they can. */

@@ -4219,6 +4219,7 @@ func (tr *TestRunner) buildManagedTestForScheduleSweepLockedWithTerm(req CreateT
 		req.releaseContextEvidence = snapshot.loadCreateTestReleaseEvidence(req)
 	}
 	req.releaseContextEvidence = snapshot.withProjectLegacyReleaseEvidence(req, status)
+	snapshot.stampDurableScriptRevisionsForBuild()
 	test, err := snapshot.buildManagedTestLocked(req, id, status)
 	tr.mu.Lock()
 	tr.mergeSchedulerSnapshotSequenceLocked(snapshot)

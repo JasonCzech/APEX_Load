@@ -198,7 +198,7 @@ func createQueuedGroupSettingsTest(t *testing.T, server *Server) *ManagedTest {
 			ScriptID: "script-a",
 			VUsers:   5,
 			RuntimeSettings: &RuntimeSettingsOverride{
-				LogLevel: "debug",
+				LogLevel: "extended",
 				Pacing:   &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 500},
 			},
 		}},
@@ -217,7 +217,8 @@ func createQueuedGroupSettingsTest(t *testing.T, server *Server) *ManagedTest {
 // top-level section to RuntimeSettingsOverride (or a new key to
 // runtimeOverrideFieldKeys) requires matching manual cases in
 // replaceRuntimeFields and runtimeSettingsFieldValue, plus the dialog's
-// EDITABLE_FIELD_KEYS (enforced by a tsc-level check on the frontend). This
+// COMMAND_CENTER_PATCH_FIELD_KEYS (groupRuntimeSettingsModel.parity.test.ts
+// reads commandCenterRuntimeFieldKeys from this package). This
 // test fails with the missing site named instead of letting edits to the new
 // section silently stop being applied or audited.
 func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
@@ -228,8 +229,8 @@ func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
 		Pacing:        &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 100},
 		ThinkTime:     &dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 100},
 		ErrorHandling: &dsl.ErrorHandlingConfig{MaxRetries: 2},
-		Log:           &dsl.LogConfig{Level: "debug"},
-		RunLogic:      &dsl.RunLogicConfig{Iterations: 3, AutoTransactions: "actions"},
+		Log:           &dsl.LogConfig{Level: "extended"},
+		RunLogic:      &dsl.RunLogicConfig{Iterations: 3, AutoTransactions: "per_action"},
 		HTTP:          &dsl.HTTPConfig{MaxRedirects: &maxRedirects},
 		WebRuntime:    &dsl.WebRuntimeConfig{},
 		SOAP:          &dsl.SOAPConfig{Version: "1.2"},
@@ -261,7 +262,7 @@ func TestCommandCenterRuntimeFieldCoverage(t *testing.T) {
 			continue
 		}
 		if !commandCenterRuntimeFieldKeys[tag] {
-			t.Errorf("RuntimeSettingsOverride field %q is not command-center editable; add it to runtimeOverrideFieldKeys (or commandCenterRuntimeFieldKeys) with replaceRuntimeFields + runtimeSettingsFieldValue cases and the dialog's EDITABLE_FIELD_KEYS", tag)
+			t.Errorf("RuntimeSettingsOverride field %q is not command-center editable; add it to runtimeOverrideFieldKeys (or commandCenterRuntimeFieldKeys) with replaceRuntimeFields + runtimeSettingsFieldValue cases and the dialog's COMMAND_CENTER_PATCH_FIELD_KEYS", tag)
 		}
 	}
 	for key := range commandCenterRuntimeFieldKeys {
@@ -292,8 +293,8 @@ func TestGetTestGroupRuntimeSettingsViewReturnsLayers(t *testing.T) {
 	if view.Group != "Buyers" || view.Protocol != "http" {
 		t.Fatalf("unexpected identity: %#v", view)
 	}
-	if view.RuntimeSettings == nil || view.RuntimeSettings.LogLevel != "debug" {
-		t.Fatalf("group override layer = %#v, want log_level=debug", view.RuntimeSettings)
+	if view.RuntimeSettings == nil || view.RuntimeSettings.LogLevel != "extended" {
+		t.Fatalf("group override layer = %#v, want log_level=extended", view.RuntimeSettings)
 	}
 	if view.TestRuntimeSettings == nil || view.TestRuntimeSettings.ThinkTime == nil || view.TestRuntimeSettings.ThinkTime.MeanMs != 250 {
 		t.Fatalf("test override layer = %#v, want think_time 250ms", view.TestRuntimeSettings)
@@ -301,8 +302,8 @@ func TestGetTestGroupRuntimeSettingsViewReturnsLayers(t *testing.T) {
 	if view.EffectiveSettings == nil || view.EffectiveSettings.Pacing == nil || view.EffectiveSettings.Pacing.DelayMs != 500 {
 		t.Fatalf("effective layer = %#v, want pacing delay 500", view.EffectiveSettings)
 	}
-	if view.EffectiveSettings.Log == nil || view.EffectiveSettings.Log.Level != "debug" {
-		t.Fatalf("effective log = %#v, want debug", view.EffectiveSettings.Log)
+	if view.EffectiveSettings.Log == nil || view.EffectiveSettings.Log.Level != "extended" {
+		t.Fatalf("effective log = %#v, want extended", view.EffectiveSettings.Log)
 	}
 	fieldSet := map[string]bool{}
 	for _, field := range view.EditableFields {
@@ -462,6 +463,60 @@ func TestUpdateTestGroupRuntimeSettingsAppliesPreStart(t *testing.T) {
 	}
 	if storedGroups[0].script == nil || storedGroups[0].script.Config.Pacing.DelayMs != 2000 {
 		t.Fatalf("stored runtime script pacing not persisted")
+	}
+}
+
+// The Command Center dialog sends an Exchange capture edit as a partial row
+// (results.message_detail only). The stored row stays partial and the
+// compiled run keeps the script's own Results siblings.
+func TestUpdateTestGroupRuntimeSettingsPartialResultsRowKeepsScriptSiblings(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	script := httpScript("script-results", "Results")
+	script.Actions[0].Name = "orders"
+	script.Config.Results = dsl.ResultsConfig{
+		CSVExports:        []dsl.CSVExport{{ID: "calls", FileName: "calls.csv", ActionName: "orders", Columns: []dsl.CSVExportColumn{{Name: "latency", Metric: "latency_ms"}}}},
+		PropertyAnalytics: []dsl.PropertyAnalytics{{Name: "category", Extraction: "category", Values: []string{"one"}}},
+	}
+	server.runner.StoreScript(script)
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Partial results run",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "orders", ScriptID: "script-results", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	includeResources := false
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "orders", mustGroupSettingsRevision(t, server.runner, test.ID, "orders"), &RuntimeSettingsOverride{
+		Results:        &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "off", IncludeResources: &includeResources}},
+		OverrideFields: []string{"results.message_detail"},
+	}, []string{"results"}); err != nil {
+		t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+	}
+
+	view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "orders")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
+	stored := view.RuntimeSettings
+	if stored == nil || stored.Results == nil || stored.Results.MessageDetail == nil || stored.Results.MessageDetail.Mode != "off" {
+		t.Fatalf("stored group row = %#v, want results.message_detail mode off", stored)
+	}
+	if len(stored.Results.CSVExports) != 0 || len(stored.Results.PropertyAnalytics) != 0 {
+		t.Fatalf("stored group row copied script Results siblings: %#v", stored.Results)
+	}
+	if !reflect.DeepEqual(stored.OverrideFields, []string{"results.message_detail"}) {
+		t.Fatalf("stored override_fields = %v, want [results.message_detail]", stored.OverrideFields)
+	}
+	effective := view.EffectiveSettings
+	if effective == nil || effective.Results == nil {
+		t.Fatalf("effective settings = %#v, want Results", effective)
+	}
+	if !reflect.DeepEqual(effective.Results.CSVExports, script.Config.Results.CSVExports) || !reflect.DeepEqual(effective.Results.PropertyAnalytics, script.Config.Results.PropertyAnalytics) {
+		t.Fatalf("effective Results lost script siblings: %#v", effective.Results)
+	}
+	if detail := effective.Results.MessageDetail; detail == nil || detail.Mode != "off" || detail.IncludeResources == nil || *detail.IncludeResources {
+		t.Fatalf("effective message_detail = %#v, want mode off without resources", detail)
 	}
 }
 
@@ -650,11 +705,104 @@ func TestUpdateTestGroupRuntimeSettingsCredentialEdits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal changes: %v", err)
 	}
-	if strings.Contains(string(payload), "secret-a") || strings.Contains(string(payload), "ROTATED_TOKEN") {
-		t.Fatalf("audit change payload leaked credential material: %s", payload)
+	if strings.Contains(string(payload), "secret-a") || strings.Contains(string(payload), runtimeOverrideSecretPrefix) {
+		t.Fatalf("audit change payload leaked credential material or an internal name: %s", payload)
 	}
-	if masked := string(payload); !strings.Contains(masked, "REDACTED") {
-		t.Fatalf("audit change payload should carry masked credential markers: %s", masked)
+	// The sealed creation-time token stays masked; the project secret the
+	// token now binds is a name, so the audit says which one.
+	if masked := string(payload); !strings.Contains(masked, "REDACTED") || !strings.Contains(masked, "{{secret.ROTATED_TOKEN}}") {
+		t.Fatalf("audit change payload should mask the sealed token and name the bound secret: %s", masked)
+	}
+}
+
+// A credential edit in the Command Center is a swap of one project-secret
+// reference for another. The swap must advance the shared revision so a
+// second reader holding the earlier revision gets a conflict, and the audit
+// names both references.
+func TestUpdateTestGroupRuntimeSettingsSecretReferenceSwapAdvancesRevision(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-swap", "Swap Checkout"))
+	// The database section applies only to a database script's group.
+	server.runner.StoreScript(&dsl.Script{
+		ID:       "script-swap-db",
+		Name:     "Swap Orders DB",
+		Protocol: "database",
+		Version:  "1.0",
+		Config:   dsl.ScriptConfig{Database: dsl.DatabaseConfig{Driver: "postgres", DSNSecret: "orders_dsn"}},
+		Actions:  []dsl.Action{{Name: "ping", Type: "db_query", Target: "SELECT 1"}},
+	})
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Reference Swap Run",
+		Duration: "5m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: "script-swap",
+			VUsers:   2,
+			RuntimeSettings: &RuntimeSettingsOverride{
+				HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_A}}"}},
+			},
+		}, {
+			Name:     "Readers",
+			ScriptID: "script-swap-db",
+			VUsers:   1,
+			RuntimeSettings: &RuntimeSettingsOverride{
+				Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "{{secret.DSN_A}}"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	staleRevision := mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
+	result, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", staleRevision, &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_B}}"}},
+	}, []string{"http"})
+	if err != nil {
+		t.Fatalf("first swap: %v", err)
+	}
+	if result.Revision == staleRevision {
+		t.Fatal("a secret reference swap did not advance the revision")
+	}
+	payload, err := json.Marshal(result.Changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), "{{secret.TOKEN_A}}") || !strings.Contains(string(payload), "{{secret.TOKEN_B}}") {
+		t.Fatalf("audit should name both references: %s", payload)
+	}
+	_, err = server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", staleRevision, &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_C}}"}},
+	}, []string{"http"})
+	var conflict *testGroupSettingsRevisionConflictError
+	if err == nil || !errors.As(err, &conflict) {
+		t.Fatalf("stale reference swap = %v, want revision conflict", err)
+	}
+	current, _ := server.runner.GetTest(test.ID)
+	if token := current.Groups[0].RuntimeSettings.HTTP.Auth.Token; token != "{{secret.TOKEN_B}}" {
+		t.Fatalf("token = %q, want the first swap kept", token)
+	}
+
+	// The same holds for a protocol credential leaf.
+	revision := mustGroupSettingsRevision(t, server.runner, test.ID, "Readers")
+	swapped, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Readers", revision, &RuntimeSettingsOverride{
+		Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "{{secret.DSN_B}}"},
+	}, []string{"database"})
+	if err != nil {
+		t.Fatalf("database swap: %v", err)
+	}
+	if swapped.Revision == revision {
+		t.Fatal("a database reference swap did not advance the revision")
+	}
+
+	// The revision never carries a literal credential: rows that differ only
+	// in a literal hash alike.
+	first, err := testGroupEditableSettingsRevision(&RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "literal-one"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := testGroupEditableSettingsRevision(&RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "literal-two"}}}, nil)
+	if err != nil || first != second {
+		t.Fatalf("literal credentials entered the revision: %q vs %q (%v)", first, second, err)
 	}
 }
 
@@ -716,6 +864,51 @@ func TestUpdateTestGroupRuntimeSettingsMaskedCredentialUsernamesSurviveSiblingEd
 		http := managed.Groups[0].RuntimeSettings.HTTP
 		if http.Auth.Username != storedUsername || http.RequestTimeoutMs != 4321 {
 			t.Fatalf("HTTP sibling edit did not preserve the protected username: %#v", http)
+		}
+	})
+
+	t.Run("sealed credentialed proxy URL", func(t *testing.T) {
+		server, _ := newRuntimeOverrideTestServer(t)
+		server.runner.StoreScript(parameterizedHTTPScript("script-http-proxy", "HTTP Proxy"))
+		test, err := server.runner.CreateTest(CreateTestRequest{
+			Name:     "HTTP Proxy Run",
+			Duration: "5m",
+			Groups: []CreateGroupEntry{{
+				Name:     "Buyers",
+				ScriptID: "script-http-proxy",
+				VUsers:   2,
+				// The proxy mode inherits, so the sealed URL is not
+				// validated as a custom proxy here.
+				RuntimeSettings: &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{
+					Proxy: dsl.ProxyConfig{URL: "http://proxy-user:proxy-pass-7731@proxy.example.test:8080"},
+				}},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		managed, _ := server.runner.GetTest(test.ID)
+		storedURL := managed.Groups[0].RuntimeSettings.HTTP.Proxy.URL
+		if !isReservedRuntimeOverrideSecretReference(storedURL) {
+			t.Fatalf("stored proxy URL = %q, want a sealed internal reference", storedURL)
+		}
+		view, err := server.runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers")
+		if err != nil {
+			t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+		}
+		if got := view.RuntimeSettings.HTTP.Proxy.URL; got != scrub.Redacted {
+			t.Fatalf("GET proxy URL = %q, want redacted", got)
+		}
+		if payload, _ := json.Marshal(view); strings.Contains(string(payload), runtimeOverrideSecretPrefix) || strings.Contains(string(payload), "proxy-pass-7731") {
+			t.Fatalf("GET view exposed the sealed proxy URL: %s", payload)
+		}
+		view.RuntimeSettings.HTTP.RequestTimeoutMs = 4321
+		if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", view.Revision, view.RuntimeSettings, []string{"http"}); err != nil {
+			t.Fatalf("masked HTTP sibling edit: %v", err)
+		}
+		managed, _ = server.runner.GetTest(test.ID)
+		if http := managed.Groups[0].RuntimeSettings.HTTP; http.Proxy.URL != storedURL || http.RequestTimeoutMs != 4321 {
+			t.Fatalf("HTTP sibling edit did not keep the sealed proxy URL: %#v", http.Proxy)
 		}
 	})
 
@@ -1520,6 +1713,17 @@ func TestGroupSettingsEndpointsOverHTTP(t *testing.T) {
 	if conflictRec.Code != http.StatusConflict {
 		t.Fatalf("PATCH on running test status = %d, want 409", conflictRec.Code)
 	}
+	if code := groupSettingsErrorCode(t, conflictRec); code != "not_editable" {
+		t.Fatalf("PATCH on running test code = %q, want not_editable; body=%s", code, conflictRec.Body.String())
+	}
+	// The failed audit row says why, without the error text.
+	failed, err := store.ListAuditEvents(storage.AuditEventFilter{ResourceType: "test", ResourceID: test.ID, Action: "test.runtime_settings.update", Status: "failed", Limit: 10})
+	if err != nil || len(failed) != 1 {
+		t.Fatalf("failed audit events = %d (%v), want 1", len(failed), err)
+	}
+	if failed[0].Details["reason"] != "not_editable" {
+		t.Fatalf("failed audit reason = %#v", failed[0].Details)
+	}
 
 	missing := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+test.ID+"/groups/Nope/runtime-settings", nil)
 	missingRec := httptest.NewRecorder()
@@ -1627,6 +1831,21 @@ func TestUpdateTestGroupParametersStaleHTTPClientGetsConflict(t *testing.T) {
 	if secondRec.Code != http.StatusConflict {
 		t.Fatalf("stale update = %d, want 409 body=%s", secondRec.Code, secondRec.Body.String())
 	}
+	if code := groupSettingsErrorCode(t, secondRec); code != "revision_conflict" {
+		t.Fatalf("stale update code = %q, want revision_conflict; body=%s", code, secondRec.Body.String())
+	}
+}
+
+func groupSettingsErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == "" {
+		t.Fatalf("error body = %s (%v)", rec.Body.String(), err)
+	}
+	return body.Code
 }
 
 func TestUpdateTestGroupParametersStampsRunLayer(t *testing.T) {

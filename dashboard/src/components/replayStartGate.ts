@@ -185,7 +185,7 @@ export interface ReplayStartGateInput {
   hasName: boolean
   actionCount: number
   jsonInvalid: boolean
-  /** Malformed debugger session options (Session Variables JSON, Run identity, or live-table seeds). */
+  /** Malformed debugger session options (Session variables JSON, Run identity, or live-table seeds). */
   optionsError?: string
   /** Whether the project secrets the draft needs have a known status. */
   secretStatus: 'known' | 'checking' | 'unavailable'

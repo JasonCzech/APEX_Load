@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -1004,7 +1006,7 @@ func TestBuildRunArchiveReportIncludesChangeAttribution(t *testing.T) {
 	if strings.Join(attribution.GeneratorVersions, ",") != "0.2.0,0.3.0" {
 		t.Fatalf("generator versions = %#v, want deduplicated versions", attribution.GeneratorVersions)
 	}
-	if !attribution.RuntimeOverrides || strings.Join(attribution.RuntimeOverrideFields, ",") != "iterations,log_level,base_url" {
+	if !attribution.RuntimeOverrides || strings.Join(attribution.RuntimeOverrideFields, ",") != "base_url,log.level,run_logic.iterations" {
 		t.Fatalf("runtime override attribution = %#v", attribution)
 	}
 	if attribution.DataRevision != "script-a:data,script-b:data" {
@@ -1738,5 +1740,50 @@ func TestRecurringErrorPatternSeverityUsesItsOwnPopulation(t *testing.T) {
 	legacy := RunArchiveErrorPattern{Count: 30}
 	if rate := archiveErrorPatternFailureRate(report, legacy); rate != 0.015 {
 		t.Fatalf("legacy failure rate = %v, want 0.015", rate)
+	}
+}
+
+func TestRunArchiveChangeAttributionCountsGroupOverrides(t *testing.T) {
+	groupOnly := &RunArchiveManifest{Provenance: RunArchiveProvenance{Groups: []TestGroup{
+		{Name: "browse", RuntimeSettings: &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "fixed_interval", IntervalMs: 1000}}},
+		{Name: "checkout", RuntimeSettings: &RuntimeSettingsOverride{BaseURL: "https://checkout.example", HTTP: &dsl.HTTPConfig{RequestTimeoutMs: 5000}, OverrideFields: []string{"base_url", "http.request_timeout_ms"}}},
+		{Name: "idle"},
+	}}}
+	got := buildRunArchiveChangeAttribution(groupOnly)
+	want := []string{"browse: pacing", "checkout: base_url", "checkout: http.request_timeout_ms"}
+	if !got.RuntimeOverrides || !reflect.DeepEqual(got.RuntimeOverrideFields, want) {
+		t.Fatalf("group-only attribution = %v %v, want true %v", got.RuntimeOverrides, got.RuntimeOverrideFields, want)
+	}
+
+	both := &RunArchiveManifest{Provenance: RunArchiveProvenance{
+		RuntimeSettings: &RuntimeSettingsOverride{Log: &dsl.LogConfig{Level: "debug"}},
+		Groups:          []TestGroup{{Name: "checkout", RuntimeSettings: &RuntimeSettingsOverride{BaseURL: "https://checkout.example"}}},
+	}}
+	got = buildRunArchiveChangeAttribution(both)
+	if want := []string{"log", "checkout: base_url"}; !got.RuntimeOverrides || !reflect.DeepEqual(got.RuntimeOverrideFields, want) {
+		t.Fatalf("two-level attribution = %v %v, want true %v", got.RuntimeOverrides, got.RuntimeOverrideFields, want)
+	}
+
+	// A group row never carries the merged project policy, so redaction rules a
+	// user set on a group are an override of that group.
+	withGroupRules := &RunArchiveManifest{Provenance: RunArchiveProvenance{
+		RuntimeSettings: &RuntimeSettingsOverride{RedactionRules: []engine.RedactionRule{{Name: "project", Pattern: `\d{16}`}}},
+		Groups:          []TestGroup{{Name: "checkout", RuntimeSettings: &RuntimeSettingsOverride{RedactionRules: []engine.RedactionRule{{Name: "order", Pattern: `ORD-\d+`}}}}},
+	}}
+	got = buildRunArchiveChangeAttribution(withGroupRules)
+	if want := []string{"checkout: redaction_rules"}; !got.RuntimeOverrides || !reflect.DeepEqual(got.RuntimeOverrideFields, want) {
+		t.Fatalf("group redaction attribution = %v %v, want true %v", got.RuntimeOverrides, got.RuntimeOverrideFields, want)
+	}
+
+	// The run row carries the project's redaction policy; that alone, or an
+	// empty row, is not a runtime override.
+	for name, root := range map[string]*RuntimeSettingsOverride{
+		"project redaction rules only": {RedactionRules: []engine.RedactionRule{{Name: "card", Pattern: `\d{16}`}}},
+		"empty row":                    {},
+	} {
+		got := buildRunArchiveChangeAttribution(&RunArchiveManifest{Provenance: RunArchiveProvenance{RuntimeSettings: root}})
+		if got.RuntimeOverrides || len(got.RuntimeOverrideFields) != 0 {
+			t.Errorf("%s attribution = %v %v, want no overrides", name, got.RuntimeOverrides, got.RuntimeOverrideFields)
+		}
 	}
 }

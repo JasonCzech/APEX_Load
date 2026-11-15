@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
-	_ "embed"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -21,40 +23,67 @@ import (
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
-//go:embed import_settings_fields.json
-var importSettingsFieldsJSON []byte
-
 type importSettingField struct {
-	Category string   `json:"category"`
-	Group    string   `json:"group,omitempty"`
-	Subgroup string   `json:"subgroup,omitempty"`
-	Path     string   `json:"path"`
-	Label    string   `json:"label"`
-	Type     string   `json:"type"`
-	Unit     string   `json:"unit,omitempty"`
-	Options  []string `json:"options,omitempty"`
-	Secret   bool     `json:"secret,omitempty"`
+	Category    string `json:"category"`
+	Group       string `json:"group,omitempty"`
+	Subgroup    string `json:"subgroup,omitempty"`
+	Path        string `json:"path"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	// Type is the editor type the POST validates against: number is a
+	// non-negative number, signed any number; Integer narrows either to whole
+	// numbers.
+	Type    string   `json:"type"`
+	Integer bool     `json:"integer,omitempty"`
+	Unit    string   `json:"unit,omitempty"`
+	Options []string `json:"options,omitempty"`
+	// Min and Max bound a set value (from the catalog); ExclusiveMin and
+	// ExclusiveMax exclude the bound itself.
+	Min          *float64 `json:"min,omitempty"`
+	Max          *float64 `json:"max,omitempty"`
+	ExclusiveMin bool     `json:"exclusive_min,omitempty"`
+	ExclusiveMax bool     `json:"exclusive_max,omitempty"`
+	TriState     bool     `json:"tri_state,omitempty"`
+	Nullable     bool     `json:"nullable,omitempty"`
+	ClearOnly    bool     `json:"clear_only,omitempty"`
+	Secret       bool     `json:"secret,omitempty"`
+	Protocols    []string `json:"protocols,omitempty"`
+	// Default is the catalog's engine default, the value an unset field
+	// replays with.
+	Default any `json:"default,omitempty"`
 }
 
-var importSettingFields = func() []importSettingField {
-	var fields []importSettingField
-	if err := json.Unmarshal(importSettingsFieldsJSON, &fields); err != nil {
-		panic(err)
-	}
-	return fields
-}()
+// importNarrowedSelectOptions lists the import selects whose choices are
+// deliberately narrower than the catalog's: a new TLS bound is 1.2 or 1.3, the
+// versions the select_tls repair migrates to. Every other import field takes
+// its type, options and metadata from dsl.ConfigCatalog().
+var importNarrowedSelectOptions = map[string][]string{
+	"config.http.tls.min_version": {"1.2", "1.3"},
+	"config.http.tls.max_version": {"1.2", "1.3"},
+}
 
-// importSettingFieldsByPath indexes the import contract fields. Their options
-// may deliberately narrow the catalog (TLS is 1.2/1.3 only, matching the
-// select_tls repair), so a catalog list only fills in a field the contract
-// leaves open, whichever category the edit arrives under.
-var importSettingFieldsByPath = func() map[string]importSettingField {
-	out := make(map[string]importSettingField, len(importSettingFields))
-	for _, f := range importSettingFields {
-		out[f.Path] = f
+// importOperatorOwnedPaths are Java VUser runner settings the protocol takes
+// from the operator environment (APEXLOAD_JAVA_VUSER_*), never from the
+// script (pkg/engine appendJavaVuserConfig). The catalog keeps them out of
+// the import scope, so the review offers no control for them; an imported
+// value re-sent unchanged is accepted as a no-op, and an edit is refused.
+var importOperatorOwnedPaths = map[string]bool{
+	"config.java_vuser.enabled":        true,
+	"config.java_vuser.runner_command": true,
+	"config.java_vuser.harness_jar":    true,
+	"config.java_vuser.work_dir":       true,
+	"config.java_vuser.max_processes":  true,
+}
+
+// importSettingFieldForMeta is the import field the GET serves and the POST
+// enforces for one import-scope catalog row.
+func importSettingFieldForMeta(meta dsl.ConfigFieldMeta) importSettingField {
+	f := importSettingFieldFromCatalogMeta(meta, defaultImportCategoryForCatalogMeta(meta))
+	if narrowed, ok := importNarrowedSelectOptions[meta.Path]; ok {
+		f.Options = append([]string(nil), narrowed...)
 	}
-	return out
-}()
+	return f
+}
 
 type importSettingsFieldsResponse struct {
 	Groups []dsl.ConfigGroupMeta `json:"groups"`
@@ -71,42 +100,14 @@ func (s *Server) handleImportSettingsFields(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// widenedImportSettingFields serves every import-scope catalog row for the
+// protocol (every protocol when empty), with the category the review files it
+// under and the type, options and bounds the POST enforces.
 func widenedImportSettingFields(protocol string) []importSettingField {
 	importCatalog := dsl.ConfigCatalogForFilter(protocol, dsl.ConfigScopeImport)
-	seen := make(map[string]int, len(importSettingFields))
-	out := make([]importSettingField, 0, len(importSettingFields)+len(importCatalog))
-	for _, f := range importSettingFields {
-		if meta, ok := dsl.ConfigFieldForPath(f.Path); ok {
-			if protocol != "" {
-				matched := false
-				for _, m := range importCatalog {
-					if m.Path == f.Path {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					continue
-				}
-			}
-			f.Group = meta.Group
-			f.Subgroup = meta.Subgroup
-			f.Unit = meta.Unit
-			f.Secret = meta.Secret
-			if len(f.Options) == 0 {
-				f.Options = append([]string(nil), meta.Options...)
-			}
-		} else if protocol != "" {
-			continue
-		}
-		seen[f.Path] = len(out)
-		out = append(out, f)
-	}
+	out := make([]importSettingField, 0, len(importCatalog))
 	for _, meta := range importCatalog {
-		if _, exists := seen[meta.Path]; exists {
-			continue
-		}
-		out = append(out, importSettingFieldFromCatalogMeta(meta, defaultImportCategoryForCatalogMeta(meta)))
+		out = append(out, importSettingFieldForMeta(meta))
 	}
 	return out
 }
@@ -117,9 +118,13 @@ type ImportSettingsChange struct {
 	Value     json.RawMessage `json:"value"`
 }
 type ImportSettingsRequest struct {
-	Script   *dsl.Script            `json:"script"`
-	Category string                 `json:"category"`
-	Changes  []ImportSettingsChange `json:"changes"`
+	Script *dsl.Script `json:"script"`
+	// ImportSessionID names the protected import candidate of a draft that
+	// carries no draft capability (a credential-free import). The apply
+	// replaces that candidate with the edited one so the commit still uses it.
+	ImportSessionID string                 `json:"import_session_id,omitempty"`
+	Category        string                 `json:"category"`
+	Changes         []ImportSettingsChange `json:"changes"`
 }
 type ImportSettingsResponse struct {
 	Script                    *dsl.Script                `json:"script"`
@@ -129,6 +134,31 @@ type ImportSettingsResponse struct {
 	Findings                  []importreview.Finding     `json:"findings"`
 	Readiness                 importreview.Readiness     `json:"readiness"`
 	SecretBindingRequirements []SecretBindingRequirement `json:"secret_binding_requirements"`
+	// ImportSessionID and ExpiresAt name the protected candidate that replaced
+	// the request's import_session_id; absent when none was replaced.
+	ImportSessionID string     `json:"import_session_id,omitempty"`
+	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
+}
+
+// maxImportSettingsChanges bounds one import settings request.
+const maxImportSettingsChanges = 256
+
+// importSettingsDecodeErrorMessage says why an import settings body could not
+// be read: too large, an unknown key (named), or not valid JSON for the
+// request shape.
+func importSettingsDecodeErrorMessage(err error) string {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return fmt.Sprintf("The request body is larger than the %d MB limit", tooLarge.Limit>>20)
+	}
+	if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		return "The request has an unknown field " + field
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
+		return fmt.Sprintf("The request field %s has the wrong type", typeErr.Field)
+	}
+	return "The request body is not valid JSON"
 }
 
 // handleImportSettings applies one category atomically to the exact import draft.
@@ -139,18 +169,33 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 	var req ImportSettingsRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil || req.Script == nil || len(req.Changes) == 0 || len(req.Changes) > 256 {
-		writeError(w, 400, "Supply a draft and between 1 and 256 setting changes")
+	if err := decoder.Decode(&req); err != nil {
+		writeError(w, 400, importSettingsDecodeErrorMessage(err))
+		return
+	}
+	if req.Script == nil {
+		writeError(w, 400, "Supply the import draft in script")
+		return
+	}
+	if len(req.Changes) == 0 || len(req.Changes) > maxImportSettingsChanges {
+		writeError(w, 400, fmt.Sprintf("Supply between 1 and %d setting changes; this request has %d", maxImportSettingsChanges, len(req.Changes)))
 		return
 	}
 	var claim *importDraftAttestationClaim
-	if importDraftAttestationToken(req.Script) != "" || isJMeterBatchChildDraft(req.Script) {
+	if token := importDraftAttestationToken(req.Script); token != "" || isJMeterBatchChildDraft(req.Script) {
 		var err error
 		claim, err = s.claimImportDraftMutation(r, req.Script)
 		if err != nil {
 			if writeImportDraftBusy(w, err) {
 				return
 			}
+			writeError(w, 409, "Import draft is stale or expired; re-import to continue")
+			return
+		}
+		// Every server-issued capability travels with the credential-policy
+		// marker. A token without it was hand-built or altered; applying it
+		// statelessly would skip the claim's busy and stale fences.
+		if claim == nil && token != "" {
 			writeError(w, 409, "Import draft is stale or expired; re-import to continue")
 			return
 		}
@@ -169,43 +214,46 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 	if target == nil || !s.requireDomainFeatureForProject(w, target.ProjectID, featureIDForImportProfile(profile)) {
 		return
 	}
-	draft, fieldErrors := applyImportSettings(target, req.Category, req.Changes)
+	draft, fieldErrors := applyImportSettingsWithContext(r.Context(), target, req.Category, req.Changes)
 	if len(fieldErrors) > 0 {
 		writeJSON(w, 422, map[string]any{"error": "Check the highlighted settings", "field_errors": fieldErrors})
 		return
 	}
 
-	// Rebuild runtime coverage from the current draft; preserved source files remain untouched.
-	if draft.Metadata != nil && draft.Metadata.Import != nil && draft.Metadata.Import.Preserved["runtime_settings_parity"] != nil {
-		parity := buildValidationRuntimeSettingsParity(draft)
-		if len(parity) > 0 {
-			if draft.Metadata.Import.Preserved == nil {
-				draft.Metadata.Import.Preserved = map[string]any{}
-			}
-			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
-		}
-	}
-	findings, err := importreview.RefreshDependencies(draft)
-	if err != nil {
+	refreshImportSettingsParity(draft)
+	// Every apply re-evaluates the draft it returns, with the project's
+	// secrets, so a new {{secret.*}} reference or proxy binding shows in the
+	// readiness and the replay preflight at once. The rotated attestation below
+	// then names that evaluated draft.
+	resolver := s.runner.secretResolverForProject(draft.ProjectID)
+	findings, requirements, readiness, report, err := evaluateRepairedScript(draft, resolver)
+	if errors.Is(err, errRepairTraversal) {
 		writeError(w, 422, "Cannot evaluate draft dependencies")
 		return
-	}
-	issues := dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
-	requirements := discoverSecretBindingRequirements(draft, 0)
-	readiness, err := importreview.EvaluateScript(draft, importreview.EvaluationInput{ValidationIssues: issues, UnresolvedBindings: len(requirements)})
-	var report map[string]any
-	if importSettingsSelectsTLS(req.Changes) && err == nil {
-		resolver := s.runner.secretResolverForProject(draft.ProjectID)
-		findings, requirements, readiness, report, err = evaluateRepairedScript(draft, resolver)
-		issues = dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
-		if err == nil {
-			attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
-		}
 	}
 	if err != nil {
 		writeError(w, 422, "Cannot evaluate draft readiness")
 		return
 	}
+	selectsTLS := importSettingsSelectsTLS(req.Changes)
+	if !selectsTLS {
+		// The evaluation writes a fidelity report, which launch admission reads
+		// as a promotion gate; a draft imported without one (HAR, OpenAPI) must
+		// not gain one that no later review edit refreshes. The TLS migration
+		// keeps stamping it, as the guided repair does.
+		dropAddedImportFidelityReport(draft, target)
+		if draft.Metadata == nil || draft.Metadata.Import == nil || draft.Metadata.Import.Preserved["fidelity_report"] == nil {
+			report = nil
+		}
+	}
+	issues := dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
+	if selectsTLS || preservedReplayPreflight(target) != nil {
+		attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
+	}
+	// Only a request that arrived without a capability names a separate
+	// protected candidate: a capability's rotation below retires the session
+	// it wraps, so replacing that one again would always fail.
+	requestHadCapability := claim != nil
 	var expiry *time.Time
 	if claim != nil {
 		expires, rotateErr := s.completeImportDraftMutation(r, claim, draft)
@@ -215,27 +263,195 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 				expiry = &expires
 			}
 		} else {
+			// The degraded tokenless draft stays saveable through the trusted
+			// import path, so the apply still succeeds; record why the
+			// capability and its expiry are missing.
+			slog.Warn("import settings draft capability rotation failed; returning a tokenless draft", "error", rotateErr)
 			stripImportDraftAttestation(draft)
 		}
 	}
+	var sessionID string
+	var sessionExpiry *time.Time
+	if !requestHadCapability && strings.TrimSpace(req.ImportSessionID) != "" {
+		id, expires, rotateErr := s.replaceImportSettingsCandidateSession(r, req)
+		if rotateErr != nil {
+			// The draft stays saveable through the legacy path; the client
+			// drops the session it sent, and the uploaded source is not kept.
+			slog.Warn("import settings could not replace the protected import candidate", "error", rotateErr)
+		} else {
+			sessionID = id
+			if !expires.IsZero() {
+				sessionExpiry = &expires
+			}
+		}
+	}
 	s.recordAuditEvent(r, "script.import.settings", "success", "script", draft.Name, draft.ProjectID, map[string]any{"category": req.Category, "changes": len(req.Changes)})
-	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements})
+	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements, ImportSessionID: sessionID, ExpiresAt: sessionExpiry})
+}
+
+// refreshImportSettingsParity rebuilds runtime coverage from the current
+// draft; preserved source files remain untouched.
+func refreshImportSettingsParity(draft *dsl.Script) {
+	if draft.Metadata != nil && draft.Metadata.Import != nil && draft.Metadata.Import.Preserved["runtime_settings_parity"] != nil {
+		parity := buildValidationRuntimeSettingsParity(draft)
+		if len(parity) > 0 {
+			if draft.Metadata.Import.Preserved == nil {
+				draft.Metadata.Import.Preserved = map[string]any{}
+			}
+			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
+		}
+	}
+}
+
+// replaceImportSettingsCandidateSession applies the same settings to the
+// protected candidate named by req.ImportSessionID. A protected commit uses
+// the candidate rather than the submitted draft, so without this the client
+// must drop the session after an apply and the uploaded source is not retained.
+func (s *Server) replaceImportSettingsCandidateSession(r *http.Request, req ImportSettingsRequest) (string, time.Time, error) {
+	return s.replaceProtectedImportCandidateSession(r, req.Script, req.ImportSessionID, func(candidate *dsl.Script) (*dsl.Script, error) {
+		draft, fieldErrors := applyImportSettingsWithContext(r.Context(), candidate, req.Category, req.Changes)
+		if len(fieldErrors) > 0 {
+			return nil, fmt.Errorf("settings do not apply to the protected candidate: %v", fieldErrors)
+		}
+		refreshImportSettingsParity(draft)
+		if _, err := importreview.RefreshDependencies(draft); err != nil {
+			return nil, err
+		}
+		return draft, nil
+	})
+}
+
+// replaceProtectedImportCandidateSession claims the protected candidate named
+// by sessionID for a draft that carries no draft capability, applies mutate to
+// the candidate's own script, and registers the result as a new candidate
+// carrying the original upload and credential requirements, then retires the
+// old one. The mutation runs on the server's candidate, never on the
+// submitted draft, so the commit keeps its importer trust.
+func (s *Server) replaceProtectedImportCandidateSession(
+	r *http.Request,
+	script *dsl.Script,
+	sessionID string,
+	mutate func(*dsl.Script) (*dsl.Script, error),
+) (string, time.Time, error) {
+	if script == nil || script.Metadata == nil || script.Metadata.Import == nil {
+		return "", time.Time{}, errors.New("draft has no import source")
+	}
+	profile := strings.ToLower(strings.TrimSpace(script.Metadata.Import.Source))
+	projectID := script.ProjectID
+	if authorized, scoped := authorizedProjectFromRequest(r); scoped {
+		projectID = authorized
+	}
+	candidate, claim, err := s.claimProtectedImportCandidateSession(r, profile, sessionID, projectID)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	release := true
+	defer func() {
+		clearProtectedImportCandidate(candidate)
+		if release {
+			s.releaseImportCandidateClaim(claim)
+		}
+	}()
+	if _, batched := scriptBatch(candidate.Script); batched {
+		return "", time.Time{}, errors.New("batched import candidates are replaced by their batch")
+	}
+	draft, err := mutate(candidate.Script)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if draft == nil {
+		return "", time.Time{}, errors.New("protected import candidate mutation returned no script")
+	}
+	id, expiresAt, err := s.registerImportCandidateSessionInternal(
+		r,
+		profile,
+		draft,
+		candidate.CredentialRequirements,
+		importCandidateSource{Bytes: candidate.RawSource, Format: candidate.RawSourceFormat},
+		candidate.ExpirationDisabled,
+	)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return "", time.Time{}, errors.New("protected import candidate was not created")
+	}
+	release = false
+	if err := s.completeImportCandidateClaim(r.Context(), claim); err != nil {
+		// The replacement is durable; the old candidate expires on its own.
+		slog.Warn("replaced protected import candidate was not retired", "error", err)
+	}
+	return id, expiresAt, nil
+}
+
+// appliedImportSetting is one change written into the draft's wire form.
+type appliedImportSetting struct {
+	key   string
+	path  []string
+	value any
+}
+
+// importSettingNotEditableMessage says why a change has no editable field:
+// a known catalog field filed under another category, a known setting
+// import does not edit, or a path the catalog does not have.
+func importSettingNotEditableMessage(change ImportSettingsChange, catalogMeta *dsl.ConfigFieldMeta) string {
+	if change.Parameter != "" || catalogMeta != nil {
+		return "This field is not editable in this category"
+	}
+	if _, known := dsl.ConfigFieldForPath(change.Path); known || importOperatorOwnedPaths[change.Path] {
+		return "This setting cannot be changed during import"
+	}
+	return "Unknown setting path"
+}
+
+// importSettingsDecodeFailureKey finds the change whose value alone makes
+// the strict script decode fail, by applying each change to a fresh copy of
+// the source (raw). It returns "" when no single change explains it.
+func importSettingsDecodeFailureKey(raw []byte, applied []appliedImportSetting) string {
+	for _, change := range applied {
+		var trial map[string]any
+		if decodeImportSettingJSON(raw, &trial) != nil {
+			return ""
+		}
+		setImportSettingValue(trial, change.path, change.value)
+		encoded, err := json.Marshal(trial)
+		if err != nil {
+			return change.key
+		}
+		var script dsl.Script
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&script) != nil {
+			return change.key
+		}
+	}
+	return ""
 }
 
 func applyImportSettings(source *dsl.Script, category string, changes []ImportSettingsChange) (*dsl.Script, map[string]string) {
+	return applyImportSettingsWithContext(context.Background(), source, category, changes)
+}
+
+// applyImportSettingsWithContext is applyImportSettings bound to a request:
+// the credential post-check stops when ctx ends and its probe work is capped.
+func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, category string, changes []ImportSettingsChange) (*dsl.Script, map[string]string) {
 	errors := map[string]string{}
 	raw, _ := json.Marshal(source)
 	var wire map[string]any
 	_ = decodeImportSettingJSON(raw, &wire)
 	var original map[string]any
 	_ = decodeImportSettingJSON(raw, &original)
-	safeRaw, _ := json.Marshal(repairDisclosure(source))
-	var safe map[string]any
-	_ = decodeImportSettingJSON(safeRaw, &safe)
 	seen := map[string]bool{}
+	var applied []appliedImportSetting
 	for _, change := range changes {
 		key := change.Path
 		path := strings.Split(change.Path, ".")
+		// The catalog lookup trims a path, but the draft is written at the
+		// path as sent, so a padded path would land under a padded key.
+		if change.Path != strings.TrimSpace(change.Path) {
+			errors[key] = "Remove the spaces around this setting path"
+			continue
+		}
 		var field *importSettingField
 		var parameterType string
 		var catalogMeta *dsl.ConfigFieldMeta
@@ -252,33 +468,31 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 					break
 				}
 			}
-		} else {
-			for _, f := range importSettingFields {
-				if f.Path == change.Path && (category == "" || f.Category == category) {
-					copy := f
-					field = &copy
-					break
-				}
+		} else if meta, ok := dsl.ConfigFieldForPath(change.Path); ok && slices.Contains(meta.Scopes, dsl.ConfigScopeImport) {
+			metaCopy := meta
+			catalogMeta = &metaCopy
+			if importCatalogFieldMatchesCategory(meta, category) {
+				f := importSettingFieldForMeta(meta)
+				field = &f
 			}
-			if meta, ok := dsl.ConfigFieldForPath(change.Path); ok && slices.Contains(meta.Scopes, "import") {
-				metaCopy := meta
-				catalogMeta = &metaCopy
-				if field == nil && importCatalogFieldMatchesCategory(meta, category) {
-					f := importSettingFieldFromCatalogMeta(meta, defaultImportCategoryForCatalogMeta(meta))
-					if contract := importSettingFieldsByPath[meta.Path]; len(contract.Options) > 0 {
-						f.Options = append([]string(nil), contract.Options...)
-					}
-					field = &f
-				} else if field != nil && len(field.Options) == 0 {
-					field.Options = append([]string(nil), meta.Options...)
-				}
-				if field != nil && isSignedConfigCatalogField(meta.Path) {
-					field.Type = "signed"
-				}
+		} else if importOperatorOwnedPaths[change.Path] && !seen[key] {
+			// An operator-owned runner setting resent unchanged is a no-op. The
+			// DSL omits a zero value (an importer-stamped enabled=false), so
+			// the zero value resends an absent leaf unchanged.
+			var value any
+			if decodeImportSettingJSON(change.Value, &value) == nil && (importSettingValuesEqual(value, importSettingValue(wire, path)) || importSettingValue(wire, path) == nil && importSettingZeroValue(value)) {
+				seen[key] = true
+				continue
 			}
+			errors[key] = "The operator configures this setting on the runner"
+			continue
 		}
-		if field == nil || seen[key] {
-			errors[key] = "This field is not editable in this category"
+		if seen[key] {
+			errors[key] = "This setting is listed more than once"
+			continue
+		}
+		if field == nil {
+			errors[key] = importSettingNotEditableMessage(change, catalogMeta)
 			continue
 		}
 		seen[key] = true
@@ -287,7 +501,13 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 			errors[key] = "Invalid value"
 			continue
 		}
-		if !validImportSettingValue(*field, value) {
+		// A select value the importer wrote (a mysql/oracle/odbc database
+		// driver the catalog no longer offers, say) is accepted when resent
+		// unchanged, even when the option list omits it; choosing such a value
+		// anew is refused, and the TLS bounds stay refused so a legacy version
+		// cannot pass without the guided migration.
+		unchangedSelect := field.Type == "select" && value != nil && importNarrowedSelectOptions[field.Path] == nil && importSettingValuesEqual(value, importSettingValue(wire, path))
+		if !unchangedSelect && !validImportSettingValue(*field, value) {
 			errors[key] = "Enter a valid " + field.Type + " value"
 			continue
 		}
@@ -321,14 +541,14 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 				continue
 			}
 		}
-		// Only a value the disclosure projection withholds (a protected import
-		// credential) is locked here. Every other imported leaf is
-		// script-sourced, never a secret, so it stays editable: it may be
-		// replaced with a {{secret.*}} reference, cleared, or re-sent
-		// unchanged. A new typed credential literal is refused by the checks
-		// below and after the change, against the masking projections of the
-		// new tree.
-		if importSettingOverwritesProtectedValue(value, importSettingValue(wire, path), path, wire, safe) {
+		// Only an edit that adds the masking placeholder is locked here: it
+		// would write the mask over the protected value the placeholder hid.
+		// Every imported leaf is script-sourced, never a secret, so it stays
+		// editable: it may be replaced with a {{secret.*}} reference, cleared,
+		// or re-sent unchanged. A new typed credential literal is refused by
+		// the checks below and after the change, against the masking
+		// projection of the new tree.
+		if importSettingOverwritesProtectedValue(value, importSettingValue(wire, path), path, wire) {
 			errors[key] = "Protected values must be managed in Credentials"
 			continue
 		}
@@ -351,6 +571,7 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 			continue
 		}
 		setImportSettingValue(wire, path, value)
+		applied = append(applied, appliedImportSetting{key: key, path: path, value: value})
 	}
 	if len(errors) > 0 {
 		return nil, errors
@@ -360,7 +581,11 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 	dec := json.NewDecoder(bytes.NewReader(updated))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&draft); err != nil {
-		errors["category"] = "One or more settings have an invalid type"
+		if key := importSettingsDecodeFailureKey(raw, applied); key != "" {
+			errors[key] = "This setting has an invalid type"
+		} else {
+			errors["category"] = "One or more settings have an invalid type"
+		}
 		return nil, errors
 	}
 	// Only new validation failures block this category; existing import blockers remain visible.
@@ -382,31 +607,36 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 			}
 		}
 	}
-	projectSafe := func(script *dsl.Script) any { return repairDisclosure(script) }
 	projectMasked := func(script *dsl.Script) any { return maskScriptSecrets(&dsl.Script{Config: script.Config}) }
-	afterSafe := importSettingProjectTree(&draft, projectSafe)
 	afterRaw, _ := json.Marshal(&draft)
 	var after map[string]any
 	_ = decodeImportSettingJSON(afterRaw, &after)
 	maskedAfter := importSettingProjectTree(&draft, projectMasked)
+	if maskedAfter == nil {
+		// A failed projection is not a credential finding: without it every
+		// changed leaf would read as differing from its masked form.
+		errors["category"] = "These settings could not be checked for credential material"
+		return nil, errors
+	}
+	budget := newImportSettingProbeBudget(ctx)
 	for _, change := range changes {
+		// The masking projection covers Config alone; a parameter setting's
+		// values are script-sourced and have no projection to differ from.
+		if change.Parameter != "" {
+			continue
+		}
 		path := strings.Split(change.Path, ".")
 		key := change.Path
-		if change.Parameter != "" {
-			key = change.Parameter + "." + change.Path
-			for i, p := range draft.Parameters {
-				if p.Name == change.Parameter {
-					path = []string{"parameters", fmt.Sprint(i), change.Path}
-					break
-				}
-			}
-		}
-		projections := []importSettingProjection{{tree: afterSafe, project: projectSafe}}
-		if change.Parameter == "" {
-			projections = append(projections, importSettingProjection{tree: maskedAfter, project: projectMasked})
-		}
+		projections := []importSettingProjection{{tree: maskedAfter, project: projectMasked, budget: budget}}
 		if importSettingChangedLeafDiffers(importSettingValue(after, path), importSettingValue(original, path), path, after, projections...) {
 			errors[key] = "Use Credentials for sensitive values"
+		}
+		if budget.cancelled {
+			return nil, map[string]string{"category": "The request was cancelled"}
+		}
+		if budget.exhausted {
+			errors[key] = "Too many credential-bearing values to check in one apply; apply fewer changes at a time"
+			break
 		}
 	}
 	if len(errors) > 0 {
@@ -471,18 +701,11 @@ func validImportSettingValue(f importSettingField, v any) bool {
 		number, ok := v.(json.Number)
 		n, err := number.Float64()
 		return ok && err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0
-	case "int":
-		number, ok := v.(json.Number)
-		if !ok {
-			return false
-		}
-		_, err := number.Int64()
-		return err == nil
-	case "signed", "float":
+	case "signed":
 		number, ok := v.(json.Number)
 		n, err := number.Float64()
 		return ok && err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
-	case "text", "string":
+	case "text":
 		s, ok := v.(string)
 		return ok && len(s) <= 65536
 	case "select":
@@ -505,7 +728,7 @@ func validImportSettingValue(f importSettingField, v any) bool {
 			}
 		}
 		return false
-	case "lines", "string_list":
+	case "lines":
 		values, ok := v.([]any)
 		if !ok || len(values) > 10000 {
 			return false
@@ -547,24 +770,6 @@ func validImportSettingValue(f importSettingField, v any) bool {
 	return false
 }
 
-// importSettingChangedLeaves lists, relative to the setting, the leaves of
-// next that are new or changed against prior. A value is unchanged when it
-// equals an imported value at the same place: map entries match the same key,
-// and a list element matches any imported element of that list (so reordering,
-// inserting or removing imported elements adds nothing). A map element of a
-// list is not compared with the prior element at its index, which an insert,
-// remove or reorder would shift; each of its leaves instead matches the same
-// key of every imported element, as importSettingValueCarriesCredential does.
-// So editing one field of a moved element (toggling enabled, renaming) leaves
-// its other, imported fields unchanged. Removed entries are not listed.
-func importSettingChangedLeaves(next, prior any) [][]string {
-	var out [][]string
-	for _, leaf := range importSettingChangedLeavesWithPools(next, prior) {
-		out = append(out, leaf.at)
-	}
-	return out
-}
-
 // importSettingChangedLeaf is a changed leaf with the pool of imported values
 // it was compared against.
 type importSettingChangedLeaf struct {
@@ -572,6 +777,17 @@ type importSettingChangedLeaf struct {
 	pool *importSettingPriorPool
 }
 
+// importSettingChangedLeavesWithPools lists, relative to the setting, the
+// leaves of next that are new or changed against prior. A value is unchanged
+// when it equals an imported value at the same place: map entries match the
+// same key, and a list element matches any imported element of that list (so
+// reordering, inserting or removing imported elements adds nothing). A map
+// element of a list is not compared with the prior element at its index,
+// which an insert, remove or reorder would shift; each of its leaves instead
+// matches the same key of every imported element, as
+// importSettingValueCarriesCredential does. So editing one field of a moved
+// element (toggling enabled, renaming) leaves its other, imported fields
+// unchanged. Removed entries are not listed.
 func importSettingChangedLeavesWithPools(next, prior any) []importSettingChangedLeaf {
 	var out []importSettingChangedLeaf
 	var walk func(next any, pool *importSettingPriorPool, at []string)
@@ -603,6 +819,120 @@ func importSettingChangedLeavesWithPools(next, prior any) []importSettingChanged
 type importSettingProjection struct {
 	tree    map[string]any
 	project func(*dsl.Script) any
+	// budget, shared by every projection of one request, bounds the probe
+	// trees the credential post-check builds (nil: unbounded).
+	budget *importSettingProbeBudget
+}
+
+// The credential post-check builds a probe tree per candidate leaf and
+// projects it. These caps bound that work for one request whatever the shape
+// of the submitted values; the editor changes one entry at a time, far below
+// them.
+// The byte cap charges each probe its whole section, so a config section
+// larger than it would refuse even a one-field apply; the first
+// importSettingMinProbes probes therefore count only against the probe cap.
+const (
+	importSettingMaxProbes     = 512
+	importSettingMaxProbeBytes = 2 << 20
+	importSettingMinProbes     = 8
+)
+
+// importSettingProbeBudget counts the probe trees one request builds, stops
+// when the request ends, and caches the serialized section a probe starts
+// from so it is encoded once per request.
+type importSettingProbeBudget struct {
+	ctx       context.Context
+	probes    int
+	bytes     int
+	exhausted bool
+	cancelled bool
+	sections  map[string][]byte
+}
+
+func newImportSettingProbeBudget(ctx context.Context) *importSettingProbeBudget {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &importSettingProbeBudget{ctx: ctx, sections: map[string][]byte{}}
+}
+
+// stopped reports whether the post-check must stop: the request ended or
+// the probe budget ran out.
+func (b *importSettingProbeBudget) stopped() bool {
+	if b == nil {
+		return false
+	}
+	if !b.cancelled && b.ctx.Err() != nil {
+		b.cancelled = true
+	}
+	return b.cancelled || b.exhausted
+}
+
+// charge books one probe of size bytes and reports whether it may run.
+func (b *importSettingProbeBudget) charge(size int) bool {
+	if b == nil {
+		return true
+	}
+	if b.stopped() {
+		return false
+	}
+	b.probes++
+	b.bytes += size
+	if b.probes > importSettingMaxProbes || (b.probes > importSettingMinProbes && b.bytes > importSettingMaxProbeBytes) {
+		b.exhausted = true
+		return false
+	}
+	return true
+}
+
+// importSettingProbeBase returns the serialized tree a probe for the leaf at
+// full starts from. The masking projection reads only the section that holds
+// an editable setting (it projects Config alone), so a probe carries just that
+// section rather than the whole script with its actions.
+func importSettingProbeBase(tree map[string]any, full []string, budget *importSettingProbeBudget) ([]byte, bool) {
+	base := tree
+	section := ""
+	if len(full) > 1 && (full[0] == "config" || full[0] == "parameters") {
+		section = full[0]
+		base = map[string]any{section: tree[section]}
+	}
+	if budget != nil {
+		if raw, ok := budget.sections[section]; ok {
+			return raw, budget.charge(len(raw))
+		}
+	}
+	raw, err := json.Marshal(base)
+	if err != nil {
+		return nil, false
+	}
+	if budget != nil {
+		budget.sections[section] = raw
+		return raw, budget.charge(len(raw))
+	}
+	return raw, true
+}
+
+// importSettingProbeScript is the script the probe base becomes with text at
+// full.
+func importSettingProbeScript(text string, full []string, tree map[string]any, projections []importSettingProjection) (*dsl.Script, bool) {
+	var budget *importSettingProbeBudget
+	if len(projections) > 0 {
+		budget = projections[0].budget
+	}
+	raw, ok := importSettingProbeBase(tree, full, budget)
+	if !ok {
+		return nil, false
+	}
+	var probe map[string]any
+	if decodeImportSettingJSON(raw, &probe) != nil || !importSettingReplaceLeaf(probe, full, text) {
+		return nil, false
+	}
+	probeRaw, _ := json.Marshal(probe)
+	var script dsl.Script
+	if json.Unmarshal(probeRaw, &script) != nil {
+		return nil, false
+	}
+	return &script, true
 }
 
 func importSettingProjectTree(script *dsl.Script, project func(*dsl.Script) any) map[string]any {
@@ -623,6 +953,9 @@ func importSettingProjectTree(script *dsl.Script, project func(*dsl.Script) any)
 // other material a projection hides stays refused.
 func importSettingChangedLeafDiffers(next, prior any, path []string, tree map[string]any, projections ...importSettingProjection) bool {
 	for _, leaf := range importSettingChangedLeavesWithPools(next, prior) {
+		if len(projections) > 0 && projections[0].budget.stopped() {
+			return true
+		}
 		full := append(slices.Clip(path), leaf.at...)
 		want := importSettingValue(tree, full)
 		differs := false
@@ -726,22 +1059,13 @@ func importSettingStripReferenceUserinfo(text string) (string, bool) {
 // importSettingProjectLeaf projects tree with text at full through each
 // projection and returns the leaf each one produces, in order.
 func importSettingProjectLeaf(text string, full []string, tree map[string]any, projections []importSettingProjection) ([]any, bool) {
-	raw, err := json.Marshal(tree)
-	if err != nil {
-		return nil, false
-	}
-	var probe map[string]any
-	if decodeImportSettingJSON(raw, &probe) != nil || !importSettingReplaceLeaf(probe, full, text) {
-		return nil, false
-	}
-	probeRaw, _ := json.Marshal(probe)
-	var script dsl.Script
-	if json.Unmarshal(probeRaw, &script) != nil {
+	script, ok := importSettingProbeScript(text, full, tree, projections)
+	if !ok {
 		return nil, false
 	}
 	out := make([]any, 0, len(projections))
 	for _, projection := range projections {
-		out = append(out, importSettingValue(importSettingProjectTree(&script, projection.project), full))
+		out = append(out, importSettingValue(importSettingProjectTree(script, projection.project), full))
 	}
 	return out, true
 }
@@ -773,10 +1097,6 @@ func importSettingLeafKeepsMaskedMaterial(text string, projected []any, pool *im
 	if len(hidden) == 0 {
 		return false
 	}
-	raw, err := json.Marshal(tree)
-	if err != nil {
-		return false
-	}
 	imported := map[string]struct{}{}
 	seen := map[string]struct{}{}
 	for _, prior := range pool.values {
@@ -788,17 +1108,15 @@ func importSettingLeafKeepsMaskedMaterial(text string, projected []any, pool *im
 			continue
 		}
 		seen[priorText] = struct{}{}
-		var probe map[string]any
-		if decodeImportSettingJSON(raw, &probe) != nil || !importSettingReplaceLeaf(probe, full, priorText) {
-			continue
-		}
-		probeRaw, _ := json.Marshal(probe)
-		var script dsl.Script
-		if json.Unmarshal(probeRaw, &script) != nil {
+		script, ok := importSettingProbeScript(priorText, full, tree, projections)
+		if !ok {
+			if len(projections) > 0 && projections[0].budget.stopped() {
+				return false
+			}
 			continue
 		}
 		for _, projection := range projections {
-			projected, ok := importSettingValue(importSettingProjectTree(&script, projection.project), full).(string)
+			projected, ok := importSettingValue(importSettingProjectTree(script, projection.project), full).(string)
 			if !ok {
 				continue
 			}
@@ -1286,18 +1604,11 @@ func importSettingNameByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.' || b == '-'
 }
 
-// importSettingTokenCarriesUserinfo reports literal userinfo in a token. After
-// a scheme (https://...) a literal password, or a lone user part, counts;
-// without one only a user:password@ form counts, so a bare email address or image digest does
-// not.
-func importSettingTokenCarriesUserinfo(token string) bool {
-	_, found := importSettingTokenUserinfoMaterial(token)
-	return found
-}
-
 // importSettingTokenUserinfoMaterial returns the literal userinfo material in
-// a token (see importSettingTokenCarriesUserinfo): each literal password, or
-// lone userinfo part, it carries.
+// a token: each literal password, or lone userinfo part, it carries. After a
+// scheme (https://...) a literal password, or a lone user part, counts;
+// without one only a user:password@ form counts, so a bare email address or
+// image digest does not.
 func importSettingTokenUserinfoMaterial(token string) ([]string, bool) {
 	schemes := importSettingURLScheme.FindAllStringIndex(token, -1)
 	if len(schemes) == 0 {
@@ -1413,7 +1724,7 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 	case "string_list":
 		fieldType = "lines"
 	}
-	return importSettingField{
+	field := importSettingField{
 		Category: category,
 		Group:    meta.Group,
 		Subgroup: meta.Subgroup,
@@ -1421,9 +1732,51 @@ func importSettingFieldFromCatalogMeta(meta dsl.ConfigFieldMeta, category string
 		Label:    meta.Label,
 		Type:     fieldType,
 		Unit:     meta.Unit,
-		Options:  append([]string(nil), meta.Options...),
+		Options:  servedImportSettingOptions(meta.Options),
 		Secret:   meta.Secret,
 	}
+	applyCatalogValueMetadata(&field, meta)
+	return field
+}
+
+// applyCatalogValueMetadata copies the catalog's value metadata onto a served
+// import field, so a client builds the same form the POST enforces.
+func applyCatalogValueMetadata(field *importSettingField, meta dsl.ConfigFieldMeta) {
+	// The review rows sit under their subgroup, so they take the catalog's
+	// short label where it declares one.
+	field.Label = meta.Label
+	if meta.ShortLabel != "" {
+		field.Label = meta.ShortLabel
+	}
+	field.Description = meta.Description
+	field.Integer = meta.Type == dsl.ConfigFieldTypeInt
+	field.Min, field.Max = cloneFloatBound(meta.Min), cloneFloatBound(meta.Max)
+	field.ExclusiveMin, field.ExclusiveMax = meta.ExclusiveMin, meta.ExclusiveMax
+	field.TriState = meta.TriState
+	field.Nullable = meta.Nullable
+	field.ClearOnly = meta.ClearOnly
+	field.Protocols = append([]string(nil), meta.Protocols...)
+	field.Default = meta.Default
+}
+
+func cloneFloatBound(bound *float64) *float64 {
+	if bound == nil {
+		return nil
+	}
+	value := *bound
+	return &value
+}
+
+// servedImportSettingOptions drops the catalog's blank (unset) select entry:
+// the editor renders its own Default entry and the POST accepts "" anyway.
+func servedImportSettingOptions(options []string) []string {
+	var out []string
+	for _, option := range options {
+		if option != "" {
+			out = append(out, option)
+		}
+	}
+	return out
 }
 
 func isSignedConfigCatalogField(path string) bool {
@@ -1440,13 +1793,17 @@ func isSignedConfigCatalogField(path string) bool {
 
 func defaultImportCategoryForCatalogMeta(meta dsl.ConfigFieldMeta) string {
 	switch {
+	case meta.Path == "config.base_url":
+		// The review files the script's target under Target & identity, the
+		// category the dashboard's offline field list gives it.
+		return "Target & identity"
 	case strings.HasPrefix(meta.Path, "config.soap."):
 		return "SOAP"
 	case strings.HasPrefix(meta.Path, "config.web_runtime."):
 		return "HTTP"
 	case strings.HasPrefix(meta.Path, "config.http.proxy."):
 		return "Proxy"
-	case strings.HasPrefix(meta.Path, "config.http.") || meta.Path == "config.base_url" || meta.Path == "config.headers" || meta.Path == "config.cookies":
+	case strings.HasPrefix(meta.Path, "config.http."):
 		return "HTTP"
 	case strings.HasPrefix(meta.Path, "config.run_logic."):
 		return "Run logic"
@@ -1458,7 +1815,7 @@ func defaultImportCategoryForCatalogMeta(meta dsl.ConfigFieldMeta) string {
 		return "Logging"
 	case strings.HasPrefix(meta.Path, "config.error_handling.") || strings.HasPrefix(meta.Path, "config.transaction_granularity."):
 		return "Error handling"
-	case strings.HasPrefix(meta.Path, "config.results.") || strings.HasPrefix(meta.Path, "config.replay_diagnostics."):
+	case strings.HasPrefix(meta.Path, "config.results.") || strings.HasPrefix(meta.Path, "config.replay_diagnostics.") || strings.HasPrefix(meta.Path, "config.observability."):
 		return "Diagnostics"
 	case strings.HasPrefix(meta.Path, "config.browser_emulation."):
 		return "Browser emulation"
@@ -1482,9 +1839,45 @@ func defaultImportCategoryForCatalogMeta(meta dsl.ConfigFieldMeta) string {
 		return "Appium"
 	case strings.HasPrefix(meta.Path, "config.java_vuser."):
 		return "Java VUser"
+	case strings.HasPrefix(meta.Path, "config.java_http."):
+		return "Java HTTP"
+	case strings.HasPrefix(meta.Path, "config.sapgui."):
+		return "SAP GUI"
+	case strings.HasPrefix(meta.Path, "config.native_services."):
+		return "Native services"
 	default:
+		// A family without its own name files under the group's label, never
+		// the raw group id.
+		for _, group := range dsl.ConfigGroups() {
+			if group.ID == meta.Group {
+				return group.Label
+			}
+		}
 		return meta.Group
 	}
+}
+
+// importSettingValuesEqual reports whether a decoded change value equals the
+// draft's current value at the same path.
+func importSettingValuesEqual(value, current any) bool {
+	return reflect.DeepEqual(value, current)
+}
+
+// importSettingZeroValue reports whether a decoded value is the JSON zero of
+// its type (null, false, 0 or ""), which the DSL omits from a stored draft.
+func importSettingZeroValue(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case bool:
+		return !v
+	case string:
+		return v == ""
+	case json.Number:
+		n, err := v.Float64()
+		return err == nil && n == 0
+	}
+	return false
 }
 
 func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string) bool {
@@ -1500,9 +1893,9 @@ func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string
 	}
 	switch strings.ToLower(strings.TrimSpace(category)) {
 	case "http", "internet_protocol:preferences":
-		return strings.HasPrefix(meta.Path, "config.http.") || strings.HasPrefix(meta.Path, "config.web_runtime.") || meta.Path == "config.base_url" || meta.Path == "config.headers" || meta.Path == "config.cookies" || strings.HasPrefix(meta.Path, "config.bandwidth.") || strings.HasPrefix(meta.Path, "config.streaming.")
+		return strings.HasPrefix(meta.Path, "config.http.") || strings.HasPrefix(meta.Path, "config.web_runtime.") || meta.Path == "config.base_url"
 	case "soap":
-		return strings.HasPrefix(meta.Path, "config.soap.") || meta.Subgroup == "soap"
+		return strings.HasPrefix(meta.Path, "config.soap.")
 	case "web_runtime", "web runtime", "internet_protocol:download_filters", "internet_protocol:content_check":
 		return strings.HasPrefix(meta.Path, "config.web_runtime.")
 	case "tls", "http_tls":
@@ -1516,25 +1909,21 @@ func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string
 	case "base_url", "target", "target_identity":
 		return meta.Path == "config.base_url" || meta.Group == dsl.ConfigGroupTargetIdentity
 	case "run_logic", "run logic":
-		return strings.HasPrefix(meta.Path, "config.run_logic.") || meta.Subgroup == "iterations"
+		return strings.HasPrefix(meta.Path, "config.run_logic.")
 	case "pacing":
-		return strings.HasPrefix(meta.Path, "config.pacing.") || meta.Subgroup == "pacing"
+		return strings.HasPrefix(meta.Path, "config.pacing.")
 	case "think_time", "think time":
 		return strings.HasPrefix(meta.Path, "config.think_time.") || meta.Group == dsl.ConfigGroupThinkTime
 	case "log", "logging":
-		return strings.HasPrefix(meta.Path, "config.log.") || meta.Subgroup == "logging"
+		return strings.HasPrefix(meta.Path, "config.log.")
 	case "error_handling", "error handling", "miscellaneous":
 		return strings.HasPrefix(meta.Path, "config.error_handling.") || strings.HasPrefix(meta.Path, "config.transaction_granularity.")
 	case "diagnostics":
-		return strings.HasPrefix(meta.Path, "config.results.") || strings.HasPrefix(meta.Path, "config.replay_diagnostics.")
+		return strings.HasPrefix(meta.Path, "config.results.") || strings.HasPrefix(meta.Path, "config.replay_diagnostics.") || strings.HasPrefix(meta.Path, "config.observability.")
 	case "browser_emulation", "browser emulation":
 		return strings.HasPrefix(meta.Path, "config.browser_emulation.") || strings.HasPrefix(meta.Path, "config.browser.")
 	case "browser":
 		return strings.HasPrefix(meta.Path, "config.browser.") || strings.HasPrefix(meta.Path, "config.browser_emulation.")
-	case "network:speed_simulation", "bandwidth":
-		return strings.HasPrefix(meta.Path, "config.bandwidth.") || meta.Subgroup == "bandwidth"
-	case "streaming":
-		return strings.HasPrefix(meta.Path, "config.streaming.") || meta.Subgroup == "streaming_media"
 	}
 	return false
 }
