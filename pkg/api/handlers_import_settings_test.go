@@ -462,9 +462,14 @@ func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 		t.Fatalf("expected 0 fields for unknown protocol=bruno, got %d", len(unknownProtoResp.Fields))
 	}
 
-	// An unknown protocol or scope on the config catalog lists no fields but
-	// still the seven groups.
-	for _, query := range []string{"protocol=nonsense_protocol", "scope=nonsense"} {
+	// An unknown protocol on the config catalog lists no fields but still the
+	// seven groups; an unknown scope is refused.
+	wBadScope := httptest.NewRecorder()
+	server.mux.ServeHTTP(wBadScope, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog?scope=nonsense", nil))
+	if wBadScope.Code != 400 {
+		t.Fatalf("GET /api/v1/dsl/config-catalog?scope=nonsense status=%d, want 400: %s", wBadScope.Code, wBadScope.Body.String())
+	}
+	for _, query := range []string{"protocol=nonsense_protocol"} {
 		wEmpty := httptest.NewRecorder()
 		server.mux.ServeHTTP(wEmpty, httptest.NewRequest("GET", "/api/v1/dsl/config-catalog?"+query, nil))
 		if wEmpty.Code != 200 {
