@@ -15,13 +15,17 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 1 1 320px;
+  /* Content width: the search gives way first, so the chips and the folded
+     description stay on one line at tablet width. */
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 12px;
 }
 .runtime-canonical-group-search {
   box-sizing: border-box;
-  flex: 0 1 280px;
+  flex: 1 1 200px;
+  max-width: 280px;
+  margin-left: auto;
   min-width: 0;
   min-height: 34px;
   padding: 7px 10px;

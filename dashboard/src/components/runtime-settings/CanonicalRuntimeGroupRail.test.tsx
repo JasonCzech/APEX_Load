@@ -144,6 +144,18 @@ describe('CanonicalRuntimeGroupRail', () => {
     expect(Number(tablet?.[1])).toBeGreaterThanOrEqual(1024)
     expect(tablet?.[2]).toMatch(/\.runtime-canonical-groups-rail\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/)
     expect(tablet?.[2]).toMatch(/\.runtime-canonical-group-pill\s*\{[^}]*white-space:\s*nowrap;/)
+    // The chips and folded description take their own width and the search
+    // gives way first, so they keep to one line instead of wrapping the
+    // description under the chips: at a 768 px viewport the header's content
+    // box is about 624 px and the chips with the description about 350 px.
+    const rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+    expect(rule('.runtime-canonical-header-meta')).toMatch(/flex:\s*0 1 auto;/)
+    const search = rule('.runtime-canonical-group-search')
+    const searchBasis = Number(/flex:\s*1 1 (\d+)px;/.exec(search)?.[1])
+    expect(searchBasis).toBeGreaterThan(0)
+    expect(350 + 12 + searchBasis).toBeLessThanOrEqual(624)
+    expect(search).toMatch(/max-width:\s*280px;/)
+    expect(search).toMatch(/margin-left:\s*auto;/)
   })
 
   it('scrolls the scrolling pill row sideways to keep the active pill in view, never the page', () => {
