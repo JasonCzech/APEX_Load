@@ -321,6 +321,29 @@ func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*Stor
 	return current, nil
 }
 
+// scenarioCopySourceRuntimeSecretNames returns the reserved names the source
+// of a scenario copy holds now, read from durable storage when there is one.
+// A source that is gone holds none. The caller must not hold tr.mu.
+func (tr *TestRunner) scenarioCopySourceRuntimeSecretNames(scenarioStore scenarioPersistence, sourceID string) (map[string]struct{}, error) {
+	names := map[string]struct{}{}
+	if scenarioStore == nil {
+		tr.mu.RLock()
+		defer tr.mu.RUnlock()
+		return storedScenarioRuntimeSecretNames(tr.scenarios[sourceID]), nil
+	}
+	durable, scripts, err := scenarioStore.GetScenario(sourceID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && durable == nil) {
+		return names, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := reservedRuntimeSecretNamesIn(names, durable, scripts); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
 // scenarioRequestCarriesRedactionMasks reports whether any runtime row of a
 // scenario save still holds the placeholder of a masked read (a redaction
 // rule's replacement text is not one).
@@ -760,6 +783,12 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	commitFingerprint := scenarioRuntimeCommitFingerprint(scenario, scripts)
 	scenarioStore := tr.scenarioStore
 	tr.mu.Unlock()
+	var copyResolved map[string]struct{}
+	if existing == nil && prior != nil {
+		// The copy's restored references that resolve now, after it read its
+		// source: one of them gone after the commit was retired meanwhile.
+		copyResolved = tr.resolvingScenarioCopyRuntimeSecrets(projectID, runtimeSecretValues, scenario, scripts)
+	}
 	runtimeSecretAttempt, persistErr := tr.persistRuntimeOverrideSecretValuesForResource(
 		projectID, id, commitFingerprint, refKey, credentialGroups, actor,
 		runtimeSecretProvisioningOptions{ResourceType: "scenario", CommitFingerprint: commitFingerprint},
@@ -800,7 +829,11 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		// retirement reads references again after deleting, so a copy that
 		// finds its value gone now is the one it could not see. The copy is
 		// removed and refused for a retry.
-		if missing := tr.missingScenarioCopyRuntimeSecrets(projectID, runtimeSecretValues, scenario, scripts); len(missing) > 0 {
+		sourceID := prior.ID
+		sourceHolds := func() (map[string]struct{}, error) {
+			return tr.scenarioCopySourceRuntimeSecretNames(scenarioStore, sourceID)
+		}
+		if missing := tr.missingScenarioCopyRuntimeSecrets(projectID, runtimeSecretValues, copyResolved, sourceHolds, scenario, scripts); len(missing) > 0 {
 			slog.Warn("scenario copy references retired credentials; the copy is removed", "scenario_id", id, "source_scenario_id", prior.ID, "secrets", strings.Join(missing, ","))
 			persistErr = tr.removeRefusedScenarioCopy(id, scenario.UpdatedAt, projectID, runtimeSecretAttempt)
 		}

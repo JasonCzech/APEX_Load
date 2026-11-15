@@ -250,3 +250,52 @@ func TestScenarioCopyIsRefusedWhenItsCredentialIsRetiredWhileCopying(t *testing.
 		t.Fatalf("cached scenarios = %d, want %d (the refused copy is not listed)", cached, len(before))
 	}
 }
+
+// A source whose credential reference already has no value (an operator
+// deleted it, or a legacy placeholder was repaired into a reference) can
+// still be copied: the copy keeps the reference as the source does, and its
+// runs fail closed like the source's until the credential is entered again.
+func TestScenarioCopyKeepsACredentialReferenceTheSourceAlreadyHeldWithoutAValue(t *testing.T) {
+	server, records := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	source, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", "pw")}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario source: %v", err)
+	}
+	secrets := server.runner.projectSecretStore.(*runtimeProjectionSecretStore)
+	secrets.mu.Lock()
+	if len(secrets.values) == 0 {
+		secrets.mu.Unlock()
+		t.Fatal("precondition: the source stored no governed credential")
+	}
+	for key := range secrets.values {
+		delete(secrets.values, key)
+		delete(secrets.creators, key)
+	}
+	secrets.mu.Unlock()
+	before, err := records.ListScenarios()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source (copy)", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups:           editorEchoGroups(t, server, source.ID),
+		SourceScenarioID: source.ID,
+	})
+	if err != nil {
+		t.Fatalf("copy of a source whose credential has no value = %v, want it stored", err)
+	}
+	after, err := records.ListScenarios()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatalf("scenarios %d -> %d, want the copy stored", len(before), len(after))
+	}
+	if names := storedScenarioRuntimeSecretNames(copied); len(names) == 0 {
+		t.Fatal("copy dropped the source's credential reference")
+	}
+}
