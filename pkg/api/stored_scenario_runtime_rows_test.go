@@ -621,3 +621,61 @@ func TestRemoteRunAndDiffRefuseAScenarioWithUnusableRuntimeRowsAsConflict(t *tes
 		})
 	}
 }
+
+// A save that sends back the rows it read unchanged (the editor clones a read
+// row into its form) keeps the rows this build cannot use as stored, as a
+// save that sends none does. A client that edits such a row is refused with
+// the reason the row is unusable.
+func TestScenarioSaveEchoingTheReadUnusableRowsKeepsThemAsStored(t *testing.T) {
+	for _, kind := range unusableRuntimeRowKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			server, records := newRuntimeOverrideTestServer(t)
+			loaded, wantRoot, wantGroup := storeUnusableRuntimeRows(t, server, records, kind.root, kind.group)
+			read := authoringAPIRequest(t, server, http.MethodGet, "/api/v1/scenarios/"+loaded.ID, nil, "")
+			if read.Code != http.StatusOK {
+				t.Fatalf("GET: %d %s", read.Code, read.Body.String())
+			}
+			var got struct {
+				RuntimeSettings json.RawMessage `json:"runtime_settings"`
+				Scripts         []struct {
+					Name            string          `json:"name"`
+					ScriptID        string          `json:"script_id"`
+					VUsers          int             `json:"vusers"`
+					RuntimeSettings json.RawMessage `json:"runtime_settings"`
+				} `json:"scripts"`
+			}
+			if err := json.Unmarshal(read.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			echo := func(groupRow json.RawMessage) map[string]any {
+				group := map[string]any{"name": got.Scripts[0].Name, "script_id": got.Scripts[0].ScriptID, "vusers": got.Scripts[0].VUsers}
+				if len(groupRow) > 0 && string(groupRow) != "null" {
+					group["runtime_settings"] = groupRow
+				}
+				body := map[string]any{"name": "Renamed", "duration": "1m", "scenario_mode": "vuser_driven", "groups": []any{group}}
+				if len(got.RuntimeSettings) > 0 && string(got.RuntimeSettings) != "null" {
+					body["runtime_settings"] = got.RuntimeSettings
+				}
+				return body
+			}
+			if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, echo(got.Scripts[0].RuntimeSettings), ""); response.Code != http.StatusOK {
+				t.Fatalf("unchanged GET -> PUT: %d %s", response.Code, response.Body.String())
+			}
+			requireUnusableRowsKept(t, server, records, loaded.ID, wantRoot, wantGroup)
+			if kind.name != "unknown override path" {
+				return
+			}
+			var edited map[string]any
+			if err := json.Unmarshal(got.Scripts[0].RuntimeSettings, &edited); err != nil {
+				t.Fatal(err)
+			}
+			edited["kafka"] = map[string]any{"topic": "edited"}
+			editedRow, _ := json.Marshal(edited)
+			response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+loaded.ID, echo(editedRow), "")
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "kafka.future_field") {
+				t.Fatalf("save editing the unusable row = %d %s, want 400 naming the unknown path", response.Code, response.Body.String())
+			}
+			requireUnusableRowsKept(t, server, records, loaded.ID, wantRoot, wantGroup)
+		})
+	}
+}
