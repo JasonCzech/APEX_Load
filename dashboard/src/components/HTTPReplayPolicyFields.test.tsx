@@ -6,7 +6,7 @@ import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it('edits each policy and preserves explicit zero and empty exclusion overrides', () => {
+it('edits each policy and preserves explicit zero overrides', () => {
  const container = document.createElement('div'); document.body.appendChild(container)
  const root = createRoot(container); const onChange = vi.fn()
  try {
@@ -31,7 +31,8 @@ it('edits each policy and preserves explicit zero and empty exclusion overrides'
   edit('Discover HTML resources', 'any'); expect(onChange).toHaveBeenLastCalledWith({ html_parse_mode: 'any' })
   edit('Aura actions that failed in the recording', 'accept_recorded'); expect(onChange).toHaveBeenLastCalledWith({ aura_recorded_failures: 'accept_recorded' })
   edit('Aura actions that failed in the recording', ''); expect(onChange).toHaveBeenLastCalledWith({ aura_recorded_failures: undefined })
-  edit('Do not cache MIME types', ''); expect(onChange).toHaveBeenLastCalledWith({ cache_excluded_mime_types: [] })
+  // On an override layer an emptied list inherits again.
+  edit('Do not cache MIME types', ''); expect(onChange).toHaveBeenLastCalledWith({ cache_excluded_mime_types: undefined })
   edit('Do not discover resources', 'text/xml\ntext/plain'); expect(onChange).toHaveBeenLastCalledWith({ html_excluded_mime_types: ['text/xml', 'text/plain'] })
  } finally { act(() => root.unmount()); container.remove() }
 })
@@ -55,5 +56,38 @@ it('names an inherited policy by the value it resolves to, in the option\'s own 
   expect(inheritOption('IP family')).toBe('Inherit (Automatic)')
   const labels = [...container.querySelectorAll('option[value=""]')].map(option => option.textContent)
   expect(labels.filter(label => /^Inherit( \((default|enabled|disabled|auto)\))?$/.test(label ?? ''))).toEqual([])
+ } finally { act(() => root.unmount()); container.remove() }
+})
+
+it('keeps an emptied MIME list empty in the script editor, and offers an explicit empty list over an inherited one', () => {
+ const container = document.createElement('div'); document.body.appendChild(container)
+ const root = createRoot(container); const onChange = vi.fn()
+ const textarea = (label: string) => [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))!.querySelector('textarea')!
+ const erase = (element: HTMLTextAreaElement) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, ''); element.dispatchEvent(new Event('change', { bubbles: true })) })
+ try {
+  // The script editor has no layer below it: an emptied list is an empty list.
+  act(() => root.render(<HTTPReplayPolicyFields section="session" value={{ cache_excluded_mime_types: ['image/png'] }} onChange={onChange} />))
+  erase(textarea('Do not cache MIME types'))
+  expect(onChange).toHaveBeenLastCalledWith({ cache_excluded_mime_types: [] })
+  // An override layer inheriting a list: the explicit empty is its own action.
+  act(() => root.render(<HTTPReplayPolicyFields section="session" inherited={{ cache_excluded_mime_types: ['image/png'] }} onChange={onChange} />))
+  expect(textarea('Do not cache MIME types').placeholder).toBe('image/png')
+  const clear = [...container.querySelectorAll('button')].find(button => button.textContent === 'Override with no value')!
+  act(() => clear.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  expect(onChange).toHaveBeenLastCalledWith({ cache_excluded_mime_types: [] })
+  // Overridden with no value: the placeholder says so instead of showing the inherited list.
+  act(() => root.render(<HTTPReplayPolicyFields section="session" value={{ cache_excluded_mime_types: [] }} inherited={{ cache_excluded_mime_types: ['image/png'] }} onChange={onChange} />))
+  expect(textarea('Do not cache MIME types').placeholder).toBe('No MIME types (overrides inherited)')
+ } finally { act(() => root.unmount()); container.remove() }
+})
+
+it('drops the decimals of a whole-number policy', () => {
+ const container = document.createElement('div'); document.body.appendChild(container)
+ const root = createRoot(container); const onChange = vi.fn()
+ try {
+  act(() => root.render(<HTTPReplayPolicyFields section="timeouts" inherited={{}} onChange={onChange} />))
+  const input = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith('Whole-page timeout'))!.querySelector('input')!
+  act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '2500.7'); input.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(onChange).toHaveBeenLastCalledWith({ page_timeout_ms: 2500 })
  } finally { act(() => root.unmount()); container.remove() }
 })

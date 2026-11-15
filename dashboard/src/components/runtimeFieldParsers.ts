@@ -67,3 +67,16 @@ export function parseKeyValues(raw: string): Record<string, string> {
     })
   return out
 }
+
+/**
+ * A whole-number field's typed value: empty is unset (the field inherits), a
+ * fraction drops its decimals (the Go field is an int, so 2.5 would be refused
+ * on save), and the value is kept within [min, max].
+ */
+export function parseIntegerInput(raw: string, min = 0, max?: number): number | undefined {
+  if (raw.trim() === '') return undefined
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return undefined
+  const whole = Math.max(min, Math.trunc(parsed))
+  return max === undefined ? whole : Math.min(max, whole)
+}

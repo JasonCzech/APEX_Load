@@ -12,7 +12,7 @@ import {
 } from '../runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
-import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder as inh, parseIntegerInput } from '../runtimeFieldParsers'
 import { EMPTY_RUNTIME_DRAFT, applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
 import { canonicalPacingType } from '../runtimeWorkspaceModel'
@@ -370,7 +370,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
               type="number"
               min={0}
               value={draft.run_logic?.iterations ?? draft.iterations ?? ''}
-              onChange={event => patchRunLogic({ iterations: event.target.value === '' ? undefined : Number(event.target.value) })}
+              onChange={event => patchRunLogic({ iterations: parseIntegerInput(event.target.value) })}
               placeholder={inh(inheritedIterations, 'Inherit (duration-driven)')}
             />
           </label>
@@ -436,13 +436,13 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
         {field('run_logic.global_iterations', catalogLabel('run_logic.global_iterations'), (
           <label>
             <span>{catalogLabel('run_logic.global_iterations')}</span>
-            <input className="settings-input" type="number" min={0} value={draft.run_logic?.global_iterations ?? ''} onChange={event => patchRunLogic({ global_iterations: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedRunLogic.global_iterations)} />
+            <input className="settings-input" type="number" min={0} value={draft.run_logic?.global_iterations ?? ''} onChange={event => patchRunLogic({ global_iterations: parseIntegerInput(event.target.value) })} placeholder={inh(inheritedRunLogic.global_iterations)} />
           </label>
         ))}
         {field('run_logic.max_transactions', catalogLabel('run_logic.max_transactions'), (
           <label>
             <span>{catalogLabel('run_logic.max_transactions')}</span>
-            <input className="settings-input" type="number" min={0} value={draft.run_logic?.max_transactions ?? ''} onChange={event => patchRunLogic({ max_transactions: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedRunLogic.max_transactions)} />
+            <input className="settings-input" type="number" min={0} value={draft.run_logic?.max_transactions ?? ''} onChange={event => patchRunLogic({ max_transactions: parseIntegerInput(event.target.value) })} placeholder={inh(inheritedRunLogic.max_transactions)} />
           </label>
         ))}
         {field('run_logic.action_sequence', catalogLabel('run_logic.action_sequence'), (

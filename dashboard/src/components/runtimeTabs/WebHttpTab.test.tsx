@@ -291,10 +291,14 @@ describe('WebHttpTab enum vocabulary', () => {
     act(() => {
       root.render(<WebHttpTab web={undefined} inheritedWeb={{ data_formatting: { chain: [{ type: 'base64_decode' }] } }} setWeb={setWeb} />)
     })
-    const autoDetect = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Auto-detect formatting'),
-    )?.querySelector('input[type="checkbox"]') as HTMLInputElement
-    act(() => autoDetect.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const autoDetect = container.querySelector('select[aria-label="Auto-detect formatting"]') as HTMLSelectElement
+    // Inherit, or this layer's own Enabled / Disabled.
+    expect(autoDetect.value).toBe('')
+    expect(autoDetect.options[0].textContent).toBe('Inherit (Disabled)')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(autoDetect, 'true')
+      autoDetect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     expect(setWeb).toHaveBeenLastCalledWith({ data_formatting: { auto_detect: true } })
   })
 

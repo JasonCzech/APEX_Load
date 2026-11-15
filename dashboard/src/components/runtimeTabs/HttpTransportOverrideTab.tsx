@@ -6,7 +6,7 @@ import AuthHostsField from '../AuthHostsField'
 import { HTTP3ExecutionNote } from '../HTTP3ExecutionNote'
 import { HTTPQUICSettingsFields } from '../HTTPQUICSettingsFields'
 import { HTTPReplayPolicyFields } from '../HTTPReplayPolicyFields'
-import HttpRequestDefaultsEditor, { SocketCompatibilityPanel } from '../HttpRequestDefaultsEditor'
+import HttpRequestDefaultsEditor, { SocketCompatibilityPanel, type HttpRequestDefaultsOverrideLayer } from '../HttpRequestDefaultsEditor'
 import { http3PolicyIssues, quicPanelDisabledReason } from '../httpQUICModel'
 import {
   countHTTPDefaultHeaderErrors,
@@ -17,6 +17,7 @@ import {
 } from '../httpRequestDefaultsModel'
 import { getTlsMaxVersionHttp3Warning, type CanonicalRuntimeGroupId } from '../runtime-settings/canonicalRuntimeTaxonomy'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
+import { runtimeFieldEffectiveDefault } from '../runtime-settings/runtimeEffectiveDefaults'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import {
   BROWSER_CAPTURE_SCREENSHOTS_OPTIONS,
@@ -60,10 +61,16 @@ function pathValue(root: unknown, path: string): unknown {
     (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), root)
 }
 
-/** The value of one option card in a browser section (paths under browser.). */
-function browserCardValue(settings: BrowserSettings, path: string): boolean {
-  return Boolean(pathValue(settings, path.replace(/^browser\./, '')))
+/** One option card's value in a browser section (paths under browser.), else the engine default. */
+function browserCardInherited(settings: BrowserSettings, path: string): boolean {
+  const value = pathValue(settings, path.replace(/^browser\./, ''))
+  return Boolean(value ?? runtimeFieldEffectiveDefault(path))
 }
+
+/** Request defaults: the header rows and the typed request headers. */
+const HEADER_UNIT_PATHS = ['http.default_header_list', 'http.default_headers'] as const
+const REQUEST_DEFAULT_PATHS = [...HEADER_UNIT_PATHS, 'http.user_agent', 'http.accept_encoding', 'http.accept_language'] as const
+const NEW_USER_EACH_ITERATION_PATH = 'browser_emulation.cache.new_user_each_iteration'
 
 /** The browser section patch an option card writes (nested for review_policy). */
 function browserCardPatch(path: string, checked: boolean): Partial<BrowserSettings> {
@@ -107,8 +114,8 @@ export interface HttpTransportOverrideTabProps {
   /** Where the effective HTTP section and socket attributes come from. */
   httpOriginLabel: string
   webOriginLabel: string
-  /** This layer's badge label. */
-  layerLabel: string
+  /** The layer the effective value of these override paths comes from, in this mount's words. */
+  originLabelFor: (...paths: string[]) => string
   /** The panel list of this tab's other overrides. */
   children?: ReactNode
 }
@@ -118,7 +125,7 @@ export interface HttpTransportOverrideTabProps {
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser groups) the Playwright browser.
  */
-export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, layerLabel, children }: HttpTransportOverrideTabProps) {
+export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, originLabelFor, children }: HttpTransportOverrideTabProps) {
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, stringOverride, triInherited, field } = ctx
   const show = (id: HttpSubTabId) => subTabs.includes(id) && (id !== 'browser_emulation' || browserApplicable)
   const subHeading = (id: HttpSubTabId) => (
@@ -228,6 +235,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
     // Each iteration starts a new user, which already clears the cookie jar.
     disabled: path => path === 'http.clear_cookies_per_iteration' && Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
   }
+  const requestDefaultsLayer: HttpRequestDefaultsOverrideLayer = { renderField: field, stringOverride, inherited: inheritedHttp, resetPaths }
   // A Browser (Playwright) setting shows in the group the catalog files it under.
   const browserShown = (path: string) => !browserGroup || browserSettingGroup(path) === browserGroup
   const browserField: typeof field = (path, ...rest) => (browserShown(path) ? field(path, ...rest) : null)
@@ -246,11 +254,12 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
               actions={scriptActions}
               newUserEachIteration={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)}
               onChange={patchHTTPSettings}
-              onNewUserEachIterationChange={enabled => patchBrowserEmulation({ cache: { new_user_each_iteration: enabled } })}
-              originLabel={httpOriginLabel}
+              originLabel={originLabelFor(...REQUEST_DEFAULT_PATHS)}
+              headerOriginLabel={originLabelFor(...HEADER_UNIT_PATHS)}
               hideBooleanPolicyControls
               section="request"
               value={httpSettingsValue}
+              overrideLayer={requestDefaultsLayer}
             />
             <div className="scenario-browser-grid" aria-label="Trace context overrides">
               <HttpSoapSpecOverrideFields tab="request_defaults" ctx={httpSpecContext} />
@@ -265,11 +274,11 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
               actions={scriptActions}
               newUserEachIteration={Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration)}
               onChange={patchHTTPSettings}
-              onNewUserEachIterationChange={enabled => patchBrowserEmulation({ cache: { new_user_each_iteration: enabled } })}
-              originLabel={draft.http ? layerLabel : 'Inherited'}
+              originLabel={originLabelFor(...HEADER_UNIT_PATHS)}
               hideBooleanPolicyControls
               section="session"
               value={httpSettingsValue}
+              overrideLayer={requestDefaultsLayer}
             />
             <div className="scenario-browser-grid" aria-label="Cookie jar and cache overrides">
               <HttpSoapSpecOverrideFields tab="session_cache" ctx={httpSpecContext} />
@@ -281,8 +290,17 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   onChange={next => (next === undefined ? resetPaths(...HTTP_CACHE_PATHS) : patchHTTPSettings({ cache_enabled: next }))}
                 />
               ), false, () => resetPaths(...HTTP_CACHE_PATHS), [HTTP_CACHE_PATHS[1]])}
+              {field(NEW_USER_EACH_ITERATION_PATH, 'Simulate a new user each iteration', (
+                <TriStateOverrideSelect
+                  label="Simulate a new user each iteration"
+                  hint="Clear both learned cookies and simulated cache before the next iteration."
+                  value={boolOverride(NEW_USER_EACH_ITERATION_PATH)}
+                  inheritedValue={triInherited(NEW_USER_EACH_ITERATION_PATH, Boolean(inheritedBrowserEmulation.cache?.new_user_each_iteration), Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration))}
+                  onChange={next => (next === undefined ? resetPaths(NEW_USER_EACH_ITERATION_PATH) : patchBrowserEmulation({ cache: { new_user_each_iteration: next } }))}
+                />
+              ))}
             </div>
-            <div className="scenario-browser-grid"><HTTPReplayPolicyFields section="session" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} /></div>
+            <div className="scenario-browser-grid"><HTTPReplayPolicyFields section="session" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} renderField={field} /></div>
             </>
           </section>
         )}
@@ -290,7 +308,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
           <section className="http-transport-subsection" data-http-subtab-panel="timeouts">
             {subHeading('timeouts')}
             <div className="scenario-browser-grid">
-              <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
+              <HTTPReplayPolicyFields section="timeouts" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} renderField={field} />
               <p className="form-hint full-width">Timeouts are at least 1 ms; clearing a timeout (or entering 0) returns it to the inherited value.</p>
               <HttpSoapSpecOverrideFields tab="timeouts" ctx={httpSpecContext} />
             </div>
@@ -300,7 +318,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
           <section className="http-transport-subsection" data-http-subtab-panel="connection">
             {subHeading('connection')}
             <div className="scenario-browser-grid">
-              <HTTPReplayPolicyFields section="connection" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} />
+              <HTTPReplayPolicyFields section="connection" value={draft.http} inherited={inheritedHttp} onChange={patchHttp} renderField={field} />
               <HttpSoapSpecOverrideFields tab="connection" ctx={httpSpecContext} after={{
                 'http.version': (
                   <>
@@ -311,7 +329,8 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                     </div>
                     <HTTPQUICSettingsFields value={draft.http?.quic} inherited={inheritedHttp.quic} overrideLayer
                       disabledReason={quicPanelDisabledReason(effectiveHttp, effectiveWebRuntimeForHTTP3)}
-                      onChange={patch => patchQuic(patch as Record<string, unknown>)} />
+                      onChange={patch => patchQuic(patch as Record<string, unknown>)}
+                      renderField={(path, label, control) => field(path, label, control)} />
                   </>
                 ),
               }} />
@@ -456,16 +475,16 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                 )}
               </div>}
               {browserCards.length > 0 && (
-                <div className="scenario-option-grid">
-                  {browserCards.map(card => {
-                    const checked = browserCardValue(effectiveBrowser, card.path)
-                    return (
-                      <label key={card.path} className={`scenario-option-card ${checked ? 'selected' : ''}`} data-override-path={card.path}>
-                        <input type="checkbox" checked={checked} onChange={event => patchBrowserConfig(browserCardPatch(card.path, event.target.checked))} />
-                        <div><strong>{card.title}</strong><span>{card.hint}</span></div>
-                      </label>
-                    )
-                  })}
+                <div className="scenario-browser-grid">
+                  {browserCards.map(card => field(card.path, card.title, (
+                    <TriStateOverrideSelect
+                      label={card.title}
+                      hint={card.hint}
+                      value={boolOverride(card.path)}
+                      inheritedValue={triInherited(card.path, browserCardInherited(inheritedBrowser, card.path), browserCardInherited(effectiveBrowser, card.path))}
+                      onChange={next => (next === undefined ? resetPaths(card.path) : patchBrowserConfig(browserCardPatch(card.path, next)))}
+                    />
+                  )))}
                 </div>
               )}
             </>

@@ -4,6 +4,7 @@ import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './
 import { OverrideFieldPathsProvider, ScriptValueInheritText } from './inheritedScriptValue'
 import { INHERIT_SCRIPT_VALUE, useInheritsUnknownScriptValue } from './inheritedScriptValueState'
 import { isProjectSecretReference } from './protocolCredentialLeaves'
+import { effectiveRuntimeFieldLabel } from './effectiveRuntimeSummaryModel'
 import { formatOverrideEntryValue, parseTriStateSelectValue, REDACTED_SECRET, triStateSelectValue } from './scenarioOverrideValues'
 import { useValueBeforeTyping } from './useValueBeforeTyping'
 
@@ -85,6 +86,8 @@ export interface TriStateOverrideSelectProps {
   enabledLabel?: string
   disabledLabel?: string
   disabled?: boolean
+  /** What the setting does, under the select (an option card's description). */
+  hint?: ReactNode
 }
 
 /**
@@ -102,6 +105,7 @@ export function TriStateOverrideSelect({
   enabledLabel = 'Enabled',
   disabledLabel = 'Disabled',
   disabled,
+  hint,
 }: TriStateOverrideSelectProps) {
   // On a mount with no single script, Inherit resolves to each script's value.
   const scriptValueUnknown = useInheritsUnknownScriptValue(paths)
@@ -119,6 +123,7 @@ export function TriStateOverrideSelect({
         <option value="true">{enabledLabel}</option>
         <option value="false">{disabledLabel}</option>
       </select>
+      {hint && <small className="form-hint">{hint}</small>}
     </label>
   )
 }
@@ -300,21 +305,28 @@ export interface RuntimeOverridePanelListProps {
   onReset: (path: string) => void
 }
 
-/** Overridden fields of a panel that its own controls do not show, each with a reset action. */
+/**
+ * Overridden fields of a panel that its own controls do not show, each with a
+ * reset action, named by the field's label with its path beside it.
+ */
 export function RuntimeOverridePanelList({ entries, provenance, badgeLabel, onReset }: RuntimeOverridePanelListProps) {
   if (entries.length === 0) return null
   return (
     <div className="runtime-override-panel-list" data-testid="runtime-override-panel-list">
       <strong>Other overrides in this section</strong>
       <ul>
-        {entries.map(entry => (
-          <li key={entry.path} data-override-path={entry.path}>
-            <code>{entry.path}</code>
-            <span className="runtime-override-panel-value">{formatOverrideEntryValue(entry.path, entry.value)}</span>
-            <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
-            <ResetToInheritedButton fieldLabel={entry.path} onReset={() => onReset(entry.path)} />
-          </li>
-        ))}
+        {entries.map(entry => {
+          const label = effectiveRuntimeFieldLabel(entry.path)
+          return (
+            <li key={entry.path} data-override-path={entry.path}>
+              <span className="runtime-override-panel-label">{label}</span>
+              <code>{entry.path}</code>
+              <span className="runtime-override-panel-value">{formatOverrideEntryValue(entry.path, entry.value)}</span>
+              <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
+              <ResetToInheritedButton fieldLabel={label} onReset={() => onReset(entry.path)} />
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

@@ -296,14 +296,14 @@ describe('RuntimeSettingsGroupEditor', () => {
     const importedParameters = container.querySelector('[aria-label="Imported VM parameters"]')
     expect(importedParameters?.textContent).toContain('-Xss2m')
 
-    // Toggling the skip-parameter-evaluation checkbox emits a java_vuser override.
-    const skip = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input =>
-      input.closest('label')?.textContent?.includes('Skip automatic parameter evaluation'),
-    )
+    // Enabling skip-parameter-evaluation emits a java_vuser override of that leaf.
+    const skip = container.querySelector<HTMLSelectElement>('[data-override-path="java_vuser.skip_parameter_evaluation"] select')
     expect(skip).toBeTruthy()
-    act(() => skip!.click())
+    expect(skip!.value).toBe('')
+    act(() => setSelectValue(skip!, 'true'))
     expect(onChange).toHaveBeenCalledWith(0, expect.objectContaining({
       java_vuser: expect.objectContaining({ skip_parameter_evaluation: true }),
+      override_fields: ['java_vuser.skip_parameter_evaluation'],
     }))
   })
 
@@ -1393,25 +1393,24 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Error Handling')
-    const redact = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Redact script credentials in run evidence'),
-    ) as HTMLLabelElement
-    const checkbox = redact.querySelector('input[type="checkbox"]') as HTMLInputElement
-    // No layer sets the field, so it reads as the default OFF.
-    expect(checkbox.checked).toBe(false)
+    const redact = container.querySelector('[data-override-path="log.redact_run_evidence"]') as HTMLElement
+    const select = redact.querySelector('select') as HTMLSelectElement
+    // No layer sets the field, so it inherits the default OFF.
+    expect(select.value).toBe('')
+    expect(select.options[0].textContent).toBe('Inherit (Disabled)')
+    expect(redact.textContent).toContain('Redact script credentials in run evidence')
     // Only secret-store values are hidden unconditionally; script credentials follow the setting.
     expect(redact.textContent).toContain('Project secret-store values are always hidden.')
     expect(redact.textContent).toContain('When on, credentials written in the script')
     expect(redact.textContent).not.toMatch(/credentials (are )?always redacted/i)
-    expect(redact.className).not.toContain('selected')
 
-    act(() => checkbox.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => setSelectValue(select, 'true'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.log).toEqual({ redact_run_evidence: true })
     expect(last.override_fields).toEqual(['log.redact_run_evidence'])
   })
 
-  it('renders an inherited redact_run_evidence=false unchecked and can turn it back on', () => {
+  it('reads an inherited redact_run_evidence=false as Inherit (Disabled) and can turn it back on', () => {
     const onChange = vi.fn()
     act(() => {
       root.render(
@@ -1427,12 +1426,11 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     clickTab('Error Handling')
-    const checkbox = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Redact script credentials in run evidence'),
-    )?.querySelector('input[type="checkbox"]') as HTMLInputElement
-    expect(checkbox.checked).toBe(false)
+    const select = container.querySelector('[data-override-path="log.redact_run_evidence"] select') as HTMLSelectElement
+    expect(select.value).toBe('')
+    expect(select.options[0].textContent).toBe('Inherit (Disabled)')
 
-    act(() => checkbox.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => setSelectValue(select, 'true'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.log).toEqual({ redact_run_evidence: true })
     expect(last.override_fields).toEqual(['log.redact_run_evidence'])
@@ -1640,10 +1638,10 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     openRuntimeView(container, 'security_proxy_auth')
-    const reviewedJavaScript = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Allow reviewed JavaScript'),
-    )?.querySelector('input[type="checkbox"]') as HTMLInputElement
-    expect(reviewedJavaScript.checked).toBe(false)
+    const reviewedJavaScript = container.querySelector('[data-override-path="browser.review_policy.allow_reviewed_javascript"] select') as HTMLSelectElement
+    // The scenario row turns it off; the group inherits that.
+    expect(reviewedJavaScript.value).toBe('')
+    expect(reviewedJavaScript.options[0].textContent).toBe('Inherit (Disabled)')
     openRuntimeView(container, 'protocol_behavior_session')
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('Slow-motion step delay (ms)', 'input'), '55'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
@@ -1668,12 +1666,10 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
     openRuntimeView(container, 'errors_logging_diagnostics')
-    const checkbox = (text: string) => Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes(text),
-    )?.querySelector('input[type="checkbox"]') as HTMLInputElement
-    expect(checkbox('Page timings and Web Vitals').checked).toBe(false)
-    expect(checkbox('Interaction evidence').checked).toBe(true)
-    act(() => checkbox('Page timings and Web Vitals').click())
+    const select = (path: string) => container.querySelector(`[data-override-path="${path}"] select`) as HTMLSelectElement
+    expect(select('browser.capture_document_metrics').options[0].textContent).toBe('Inherit (Disabled)')
+    expect(select('browser.capture_interactions').options[0].textContent).toBe('Inherit (Enabled)')
+    act(() => setSelectValue(select('browser.capture_document_metrics'), 'true'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.browser_config).toEqual({ capture_document_metrics: true })
     expect(last.override_fields).toEqual(['browser.capture_document_metrics'])
@@ -1765,11 +1761,9 @@ describe('RuntimeSettingsGroupEditor', () => {
     })
 
     openRuntimeView(container, 'security_proxy_auth')
-    const reviewedJavaScript = Array.from(container.querySelectorAll('label')).find(label =>
-      (label.textContent || '').includes('Allow reviewed JavaScript'),
-    )?.querySelector('input[type="checkbox"]') as HTMLInputElement
-    expect(reviewedJavaScript.checked).toBe(false)
-    act(() => reviewedJavaScript.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const reviewedJavaScript = container.querySelector('[data-override-path="browser.review_policy.allow_reviewed_javascript"] select') as HTMLSelectElement
+    expect(reviewedJavaScript.options[0].textContent).toBe('Inherit (Disabled)')
+    act(() => setSelectValue(reviewedJavaScript, 'true'))
     expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[1].browser_config).toEqual({
       headless: false,
       review_policy: { allow_reviewed_javascript: true },
@@ -2195,10 +2189,9 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(continueSelect.value).toBe('')
     expect(continueSelect.options[0].textContent).toBe('Inherit (Enabled)')
 
-    const snapshotCheckbox = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(cb => cb.closest('label')?.textContent?.includes('Snapshot on error'))
-    expect(snapshotCheckbox).toBeTruthy()
-    act(() => snapshotCheckbox!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const snapshot = container.querySelector<HTMLSelectElement>('[data-override-path="error_handling.snapshot_on_error"] select')
+    expect(snapshot).toBeTruthy()
+    act(() => setSelectValue(snapshot!, 'true'))
 
     const written = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(written?.continue_on_error).toBeUndefined()
@@ -2324,13 +2317,14 @@ describe('RuntimeSettingsGroupEditor', () => {
       .find(cb => cb.closest('label')?.textContent?.includes('Fail if found'))
     const caseInsensitiveCheckbox = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
       .find(cb => cb.closest('label')?.textContent?.includes('Case insensitive'))
-    const autoDetectCheckbox = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(cb => cb.closest('label')?.textContent?.includes('Auto-detect formatting'))
+    const autoDetect = container.querySelector<HTMLSelectElement>('[data-override-path="web_runtime.data_formatting.auto_detect"] select')
 
     // Unset fail_if_found defaults to true (checked).
     expect(failIfFoundCheckbox?.checked).toBe(true)
     expect(caseInsensitiveCheckbox?.checked).toBe(true)
-    expect(autoDetectCheckbox?.checked).toBe(true)
+    // The script enables auto-detect; the group inherits it.
+    expect(autoDetect?.value).toBe('')
+    expect(autoDetect?.options[0].textContent).toBe('Inherit (Enabled)')
 
     act(() => failIfFoundCheckbox!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     const afterFailIfFound = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
@@ -2340,7 +2334,7 @@ describe('RuntimeSettingsGroupEditor', () => {
     const afterCaseInsensitive = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(afterCaseInsensitive?.web_runtime?.content_checks?.[0]?.case_insensitive).toBe(false)
 
-    act(() => autoDetectCheckbox!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => setSelectValue(autoDetect!, 'false'))
     const afterAutoDetect = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(afterAutoDetect?.web_runtime?.data_formatting?.auto_detect).toBe(false)
   })

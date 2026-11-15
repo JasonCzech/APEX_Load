@@ -74,11 +74,12 @@ import {
   ResetToInheritedButton,
   RuntimeOverrideField,
   RuntimeOverridePanelList,
+  TriStateOverrideSelect,
 } from './runtime-settings/ScenarioOverrideFields'
 import { provenanceLabel } from './runtime-settings/scenarioOverrideValues'
 import { InheritedScriptValueProvider } from './runtime-settings/inheritedScriptValue'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
-import { inheritLabel } from './runtimeFieldParsers'
+import { inheritLabel, parseIntegerInput } from './runtimeFieldParsers'
 import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
@@ -267,6 +268,12 @@ const PLAIN_BOOL_OVERRIDE_PATHS: ReadonlySet<string> = new Set([
 ])
 
 
+
+/** A section's value at a path under its root (java_vuser.use_xbootclasspath reads use_xbootclasspath). */
+function pathValueIn(section: object, path: string): unknown {
+  return path.split('.').slice(1).reduce<unknown>((node, key) =>
+    (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), section)
+}
 
 /** The tab (and HTTP sub-tab) whose controls render an override path, for its panel list. */
 const TAB_PATH_ROOTS: Partial<Record<RuntimeTabId, readonly string[]>> = {
@@ -738,20 +745,26 @@ export default function RuntimeSettingsGroupEditor({
     ...effectiveHttp,
     cache_enabled: effectiveBrowserEmulation.cache?.simulate_cache ?? effectiveHttp.cache_enabled,
   }
-  const httpOriginLabel = draft.http
-    ? groupBadgeLabel
-    : scenarioDefault?.http
-      ? scenarioBadgeLabel
-      : focusGroup.scriptConfig?.http && Object.keys(focusGroup.scriptConfig.http).length > 0
-        ? RUNTIME_FIELD_SOURCE_LABEL.script
-        : engineBadgeLabel
-  const webOriginLabel = draft.web_runtime?.additional_attributes
-    ? groupBadgeLabel
-    : scenarioDefault?.web_runtime?.additional_attributes
-      ? scenarioBadgeLabel
-      : focusGroup.scriptConfig?.web_runtime?.additional_attributes
-        ? RUNTIME_FIELD_SOURCE_LABEL.script
-        : engineBadgeLabel
+  // Where the effective value of some override paths comes from: the nearest
+  // layer that sets any of them, in this mount's words. The request-defaults
+  // chip and header preview name the layer of their own paths, so a group that
+  // overrides only a timeout does not label inherited headers as its own.
+  const originLabelFor = (...paths: string[]): string => {
+    const sources = new Set(paths.map(fieldSource))
+    const nearest = ([groupProvenance, 'scenario_default', 'script'] as RuntimeValueProvenance[]).find(provenance => sources.has(provenance)) ?? 'engine_default'
+    return badgeLabelFor(nearest) ?? RUNTIME_FIELD_SOURCE_LABEL.script
+  }
+  // The whole HTTP section's source: a layer's whole (v1) section is that
+  // layer's; a row that lists some of its fields leaves the rest inherited.
+  const httpSectionSource = runtimeSectionSource('http', summaryLayers)
+  const httpOriginLabel = httpSectionSource
+    ? httpSectionSource.whole
+      ? (httpSectionSource.layer === 0 ? groupBadgeLabel : scenarioBadgeLabel)
+      : RUNTIME_FIELD_SOURCE_LABEL.mixed
+    : focusGroup.scriptConfig?.http && Object.keys(focusGroup.scriptConfig.http).length > 0
+      ? RUNTIME_FIELD_SOURCE_LABEL.script
+      : engineBadgeLabel
+  const webOriginLabel = originLabelFor('web_runtime.additional_attributes')
 
   /** Canonical override paths behind each summary row. */
   const FIELD_PATHS: Record<RuntimeFieldKey, string[]> = {
@@ -1023,7 +1036,7 @@ export default function RuntimeSettingsGroupEditor({
           httpSettingsValue={httpSettingsValue}
           httpOriginLabel={httpOriginLabel}
           webOriginLabel={webOriginLabel}
-          layerLabel={groupBadgeLabel}
+          originLabelFor={originLabelFor}
         >
           {panelOverrides('http_transport', undefined, shown)}
         </HttpTransportOverrideTab>
@@ -1060,7 +1073,7 @@ export default function RuntimeSettingsGroupEditor({
           httpSettingsValue={httpSettingsValue}
           httpOriginLabel={httpOriginLabel}
           webOriginLabel={webOriginLabel}
-          layerLabel={groupBadgeLabel}
+          originLabelFor={originLabelFor}
         >
           {panelOverrides('http_transport', groupId, ['browser_emulation'])}
         </HttpTransportOverrideTab>
@@ -1092,11 +1105,20 @@ export default function RuntimeSettingsGroupEditor({
   const javaOverrideBanner = draft.java_vuser ? (
     <div className="runtime-override-active-banner">
       <span>Overriding the script's Java VUser settings for this group.</span>
-      <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
-        Clear override
+      <button type="button" className="link-button" aria-label="Reset Java VUser settings to inherited" onClick={() => clearField('java_vuser')}>
+        Reset to inherited
       </button>
     </div>
   ) : null
+  // A Java VUser on/off setting: Inherit, or this layer's Enabled / Disabled.
+  const javaBooleanField = (path: string, label: string) => field(path, label, (
+    <TriStateOverrideSelect
+      label={label}
+      value={boolOverride(path)}
+      inheritedValue={triInherited(path, Boolean(pathValueIn(inheritedJava, path)), Boolean(pathValueIn(effectiveJava, path)))}
+      onChange={next => (next === undefined ? resetPaths(path) : editSection('java_vuser', { [path.slice('java_vuser.'.length)]: next }))}
+    />
+  ))
   const javaSharingField = () => {
     inlinePaths.add('java_vuser.vusers_per_jvm')
     return field(
@@ -1245,7 +1267,9 @@ export default function RuntimeSettingsGroupEditor({
         heading: 'Web HTTP/HTML compatibility',
         render: () => (
           <>
-            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)} />
+            <WebHttpTab key={`web-http-${index}`} web={draft.web_runtime} inheritedWeb={inheritedWeb} setWeb={setWebRuntime} overridden={overridden} resetPath={path => resetPaths(path)}
+              // A list or map is one override unit: the field owns the paths under it.
+              renderField={(path, label, control, wide) => protocolField(path, label, control, wide, undefined, true)} />
             {panelOverrides('web_http')}
           </>
         ),
@@ -1264,6 +1288,9 @@ export default function RuntimeSettingsGroupEditor({
               importedVMParameters={focusGroup.importedJavaVMParameters}
               onChange={patchJavaVuser}
               listOverrideInherits
+              // A control that writes several paths resets them together.
+              renderField={(path, label, control, wide, _onReset, alsoPaths = []) => field(path, label, control, wide, () => resetPaths(path, ...alsoPaths), alsoPaths)}
+              renderBoolean={javaBooleanField}
               dedicatedClassLoaderNote="Each Java VUser keeps its own Actions instance and child loader for its full lifecycle when enabled, and its own JVM unless the group uses shared JVMs."
             />
             {javaSpecFields('protocol_behavior_session')}
@@ -1455,7 +1482,7 @@ export default function RuntimeSettingsGroupEditor({
       </div>
 
       {/* The callback interval keeps its compact row beside the groups (the run settings dialog edits it there); a group showing the WebSocket settings holds it. */}
-      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={inheritsUnknownScriptValue(['websocket.callback_interval_ms']) ? INHERIT_SCRIPT_VALUE : inheritLabel(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default)} onChange={event => editSection('websocket', { callback_interval_ms: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>}
+      {fieldApplicable('websocket') && !(view === WEBSOCKET_CALLBACK_GROUP && viewPanels.some(panel => panel.key === 'websocket')) && field('websocket.callback_interval_ms', catalogLabel('websocket.callback_interval_ms'), <label className="runtime-apply-row"><span>{catalogLabel('websocket.callback_interval_ms')}</span><input className="settings-input" type="number" min={0} max={60000} step={1} value={draft.websocket?.callback_interval_ms ?? ''} placeholder={inheritsUnknownScriptValue(['websocket.callback_interval_ms']) ? INHERIT_SCRIPT_VALUE : inheritLabel(inheritedOverride?.websocket?.callback_interval_ms ?? runtimeConfigField('config.websocket.callback_interval_ms')?.default)} onChange={event => editSection('websocket', { callback_interval_ms: parseIntegerInput(event.target.value, 0, 60000) })} /></label>)}
       {applyPanelAvailable && (
       <div className="runtime-apply-row">
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setApplyOpen(open => !open)} disabled={groups.length < 2}>

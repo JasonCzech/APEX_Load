@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import type { RuntimeSettingsOverride } from '../../types'
+import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { THINK_TIME_DISTRIBUTION_OPTIONS, THINK_TIME_TYPE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
@@ -48,7 +49,7 @@ export interface ThinkTimeOverrideTabProps {
 
 /** The scenario editor's Think time tab: the distribution, its bounds, the multiplier, the limit and Ignore. */
 export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftScope, children }: ThinkTimeOverrideTabProps) {
-  const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, field } = ctx
+  const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, triInherited, field } = ctx
   const effectiveThink = effective
   const inheritedThink = inherited
   // A distribution change normalizes the effective think time for that type
@@ -137,7 +138,7 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
             </select>
           </label>
         ))}
-        {effectiveThink.type === 'random_percentage' && <ThinkTimePercentageInputs value={effectiveThink} disabled={Boolean(effectiveThink.ignore)} onChange={patchThinkTime} />}
+        {effectiveThink.type === 'random_percentage' && <ThinkTimePercentageInputs value={draft.think_time} inherited={inheritedThink} disabled={Boolean(effectiveThink.ignore)} onChange={patchThinkTime} renderField={field} />}
         {thinkTimeUsesMean(effectiveThink.type) && field('think_time.mean_ms', catalogLabel('think_time.mean_ms'), (
           <label>
             <span>{catalogLabel('think_time.mean_ms')}</span>
@@ -183,16 +184,15 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
             <input className="settings-input" type="number" min={0} value={draft.think_time?.limit_ms ?? ''} onChange={event => patchThinkTime({ limit_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.limit_ms)} />
           </label>
         ))}
-      </div>
-      <div className="scenario-option-grid">
-        <label className={`scenario-option-card ${effectiveThink.ignore ? 'selected' : ''}`}>
-          <input
-            type="checkbox"
-            checked={Boolean(effectiveThink.ignore)}
-            onChange={event => patchThinkTime({ ignore: event.target.checked })}
+        {field('think_time.ignore', catalogLabel('think_time.ignore'), (
+          <TriStateOverrideSelect
+            label={catalogLabel('think_time.ignore')}
+            hint="Bypass scripted think times for this group."
+            value={boolOverride('think_time.ignore')}
+            inheritedValue={triInherited('think_time.ignore', Boolean(inheritedThink.ignore), Boolean(effectiveThink.ignore))}
+            onChange={next => (next === undefined ? resetPaths('think_time.ignore') : patchThinkTime({ ignore: next }))}
           />
-          <div><strong>Ignore think time</strong><span>Bypass scripted think times for this group.</span></div>
-        </label>
+        ))}
       </div>
       {children}
     </>

@@ -42,6 +42,16 @@ export interface JavaEnvSettingsFieldsProps {
    * Defaults to every control.
    */
   part?: 'all' | 'behavior' | 'sharing'
+  /**
+   * An override layer (the scenario editor): wraps each control with its
+   * provenance badge and reset action (paths under java_vuser.).
+   */
+  renderField?: (path: string, label: string, control: ReactNode, wide?: boolean, onReset?: () => void, alsoPaths?: string[]) => ReactNode
+  /**
+   * An override layer's on/off control for one Java VUser boolean (Inherit,
+   * Enabled, Disabled), rendered in place of its checkbox.
+   */
+  renderBoolean?: (path: string, label: string) => ReactNode
 }
 
 /**
@@ -59,7 +69,25 @@ export function JavaEnvSettingsFields({
   dedicatedClassLoaderNote,
   listOverrideInherits = false,
   part = 'all',
+  renderField,
+  renderBoolean,
 }: JavaEnvSettingsFieldsProps) {
+  const wrap = (key: string, label: string, control: ReactNode, alsoKeys: string[] = []) => (renderField
+    ? renderField(`java_vuser.${key}`, label, control, true, undefined, alsoKeys.map(also => `java_vuser.${also}`))
+    : control)
+  // A Java VUser on/off setting: the override layer's three-state control, else a checkbox.
+  const toggle = (key: 'use_xbootclasspath' | 'dedicated_class_loader' | 'skip_parameter_evaluation', label: string) => (renderBoolean
+    ? renderBoolean(`java_vuser.${key}`, label)
+    : (
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={value[key] ?? false}
+          onChange={event => patch({ [key]: event.target.checked })}
+        />
+        <span>{label}</span>
+      </label>
+    ))
   const patch = (next: Partial<JavaEnvSettingsValue>) => onChange({ ...value, ...next })
   const selection = value.jdk_selection || 'internal'
   const vmParameters = useMemo(
@@ -85,6 +113,8 @@ export function JavaEnvSettingsFields({
     <div className="java-env-settings-fields">
       {showBehavior && <div className="settings-sub-group">
         <h5>Virtual Machine</h5>
+        {wrap('jdk_selection', 'Java VM selection', (
+          <div>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection">
           <label className="checkbox-label">
             <input
@@ -117,10 +147,13 @@ export function JavaEnvSettingsFields({
             />
           </label>
         </div>
+          </div>
+        ), ['jdk_home'])}
         <div className="cell-muted">
           Specified homes are trusted runner-local paths. The runner derives only bin/java (or bin/java.exe), requires Java 17 or newer, and never falls back silently.
         </div>
 
+        {wrap('additional_vm_parameters', 'Additional VM parameters', (
         <div className="settings-field-block">
           <span className="settings-field-label">Additional VM Parameters</span>
           {/* Listing every candidate beats a single-select picker here: a
@@ -166,15 +199,9 @@ export function JavaEnvSettingsFields({
             </div>
           )}
         </div>
+        ))}
 
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={value.use_xbootclasspath ?? false}
-            onChange={event => patch({ use_xbootclasspath: event.target.checked })}
-          />
-          <span>Use -Xbootclasspath parameters</span>
-        </label>
+        {toggle('use_xbootclasspath', 'Use -Xbootclasspath parameters')}
         {value.use_xbootclasspath && (
           <div className="cell-muted" role="note">
             Java 9 and newer do not replay the legacy prepend behavior. APEX Load uses the configured ordinary classpath and records an explicit compatibility warning; it does not emit an Xboot flag.
@@ -184,14 +211,7 @@ export function JavaEnvSettingsFields({
 
       {showBehavior && <div className="settings-sub-group">
         <h5>Class Loading</h5>
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={value.dedicated_class_loader ?? false}
-            onChange={event => patch({ dedicated_class_loader: event.target.checked })}
-          />
-          <span>Load each Vuser using a dedicated class loader</span>
-        </label>
+        {toggle('dedicated_class_loader', 'Load each VUser using a dedicated class loader')}
         {dedicatedClassLoaderNote && <div className="cell-muted">{dedicatedClassLoaderNote}</div>}
       </div>}
 
@@ -272,14 +292,7 @@ export function JavaEnvSettingsFields({
 
       {showBehavior && <div className="settings-sub-group">
         <h5>Performance</h5>
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={value.skip_parameter_evaluation ?? false}
-            onChange={event => patch({ skip_parameter_evaluation: event.target.checked })}
-          />
-          <span>Skip automatic parameter evaluation</span>
-        </label>
+        {toggle('skip_parameter_evaluation', 'Skip automatic parameter evaluation')}
         <div className="cell-muted">
           Skips the automatic snapshot of data-source rows and named parameters that is otherwise injected before each Java action. Explicitly authored parameters are still delivered, and parameter rows are not advanced per invocation.
         </div>
@@ -287,6 +300,8 @@ export function JavaEnvSettingsFields({
 
       {showBehavior && <div className="settings-sub-group">
         <h5>Classpath</h5>
+        {wrap('classpath', 'Classpath', (
+          <div>
         <ExactStringListRows
           ariaLabel="Java Vuser classpath"
           values={value.classpath}
@@ -322,6 +337,8 @@ export function JavaEnvSettingsFields({
             Removing every entry inherits the script's classpath; an override cannot clear it to empty.
           </div>
         )}
+          </div>
+        ), ['classpath_assets'])}
       </div>}
     </div>
   )

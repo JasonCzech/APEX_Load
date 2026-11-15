@@ -30,7 +30,7 @@ function mount(ctx: HttpTransportOverrideTabProps['ctx'], props: Partial<HttpTra
       httpSettingsValue={{}}
       httpOriginLabel="Script default"
       webOriginLabel="Script default"
-      layerLabel="Group override"
+      originLabelFor={() => "Script default"}
       {...props}
     />,
   )

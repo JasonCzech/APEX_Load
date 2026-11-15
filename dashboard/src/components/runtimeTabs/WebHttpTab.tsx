@@ -6,6 +6,7 @@ import {
   type WebRuntimeConfig,
 } from '../../types/scripts'
 import NetworkProfileRows from './NetworkProfileRows'
+import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
@@ -53,6 +54,8 @@ export interface WebHttpTabProps {
   overridden?: (path: string) => boolean
   /** Returns one path to inherited. Without it the tab clears the value itself. */
   resetPath?: (path: string) => void
+  /** Wraps each control with its provenance badge and reset action (paths under web_runtime.). */
+  renderField?: (path: string, label: string, control: ReactNode, wide?: boolean) => ReactNode
 }
 
 /**
@@ -155,7 +158,9 @@ function looksLikeIp(value: string): boolean {
  * edits into the section and collapses an emptied section back to undefined so
  * an all-cleared tab does not emit a spurious override.
  */
-export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath }: WebHttpTabProps) {
+export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, resetPath, renderField }: WebHttpTabProps) {
+  const wrap = (path: string, label: string, control: ReactNode, wide?: boolean): ReactNode =>
+    (renderField ? renderField(`web_runtime.${path}`, label, control, wide) : control)
   // On a mount with no single script, an inheriting field resolves to each script's value.
   // A row below that states one leaf leaves the others unknown: each field follows its own path.
   const scriptValueUnknown = useInheritsUnknownScriptValue(['web_runtime'])
@@ -218,7 +223,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   return (
     <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={unknownAt}>
       <div className="scenario-browser-grid">
-        <label data-inherit-path="web_runtime.source_ips">
+        {wrap('source_ips', 'Source IPs', <label key="source_ips" data-inherit-path="web_runtime.source_ips">
           <span>Source IPs</span>
           <input
             className="settings-input"
@@ -241,8 +246,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ source_ips: [...inheritedSourceIps] })}
             onReset={reset('source_ips', () => patchWeb({ source_ips: undefined }))}
           />
-        </label>
-        <label data-inherit-path="web_runtime.additional_attributes">
+        </label>)}
+        {wrap('additional_attributes', 'Additional attributes', <label key="additional_attributes" data-inherit-path="web_runtime.additional_attributes">
           <span>Additional attributes</span>
           <textarea
             className="settings-input"
@@ -263,14 +268,14 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ additional_attributes: { ...inheritedAttributes } })}
             onReset={reset('additional_attributes', () => patchWeb({ additional_attributes: undefined }))}
           />
-        </label>
+        </label>)}
       </div>
 
       <div className="scenario-assignment-header">
         <div><h4>Download filters</h4></div>
       </div>
       <div className="scenario-browser-grid">
-        <label data-inherit-path="web_runtime.download_filters.mode">
+        {wrap('download_filters.mode', 'Filter mode', <label key="download_filters.mode" data-inherit-path="web_runtime.download_filters.mode">
           <span>Filter mode</span>
           <select
             className="settings-input"
@@ -280,8 +285,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             <option value="">{inheritLabel(inheritedWeb?.download_filters?.mode, DOWNLOAD_FILTER_MODE_OPTIONS)}</option>
             {DOWNLOAD_FILTER_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        </label>
-        <label data-inherit-path="web_runtime.download_filters.hosts">
+        </label>)}
+        {wrap('download_filters.hosts', 'Filter hosts', <label key="download_filters.hosts" data-inherit-path="web_runtime.download_filters.hosts">
           <span>Filter hosts</span>
           <input
             className="settings-input"
@@ -302,14 +307,14 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ download_filters: { ...web?.download_filters, hosts: [...inheritedHosts] } })}
             onReset={reset('download_filters.hosts', () => patchWeb({ download_filters: { ...web?.download_filters, hosts: undefined } }))}
           />
-        </label>
+        </label>)}
       </div>
 
       <div className="scenario-assignment-header">
         <div><h4>Network simulation</h4></div>
       </div>
       <div className="scenario-browser-grid">
-        <label data-inherit-path="web_runtime.network_simulation.mode">
+        {wrap('network_simulation.mode', 'Network simulation mode', <label key="network_simulation.mode" data-inherit-path="web_runtime.network_simulation.mode">
           <span>Mode</span>
           <select className="settings-input" value={web?.network_simulation?.mode || ''} onChange={event => {
             setModeChosen(Boolean(event.target.value))
@@ -318,45 +323,47 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             <option value="">{inheritLabel(inheritedWeb?.network_simulation?.mode, NETWORK_SIMULATION_MODE_OPTIONS)}</option>
             {NETWORK_SIMULATION_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        </label>
-        <label data-inherit-path="web_runtime.network_simulation.preset">
+        </label>)}
+        {wrap('network_simulation.preset', 'Preset', <label key="network_simulation.preset" data-inherit-path="web_runtime.network_simulation.preset">
           <span>Preset</span>
           <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, preset: event.target.value || undefined }, web?.network_simulation, modeChosen) })}>
             <option value="">{inheritLabel(inheritedWeb?.network_simulation?.preset, NETWORK_SIMULATION_PRESET_OPTIONS)}</option>
             {NETWORK_SIMULATION_PRESET_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        </label>
-        <label data-inherit-path="web_runtime.network_simulation.bandwidth_kbps"><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>
-        <label data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>
-        <label data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /></label>
-        <label data-inherit-path="web_runtime.network_simulation.packet_loss_pct"><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>
+        </label>)}
+        {wrap('network_simulation.bandwidth_kbps', 'Bandwidth (kbps)', <label key="network_simulation.bandwidth_kbps" data-inherit-path="web_runtime.network_simulation.bandwidth_kbps"><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>)}
+        {wrap('network_simulation.latency_ms', 'Latency (ms)', <label key="network_simulation.latency_ms" data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>)}
+        {wrap('network_simulation.jitter_ms', 'Jitter (ms)', <label key="network_simulation.jitter_ms" data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /></label>)}
+        {wrap('network_simulation.packet_loss_pct', 'Packet loss (%)', <label key="network_simulation.packet_loss_pct" data-inherit-path="web_runtime.network_simulation.packet_loss_pct"><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>)}
       </div>
 
       <div className="scenario-assignment-header">
         <div><h4>Streaming</h4></div>
       </div>
       <div className="scenario-browser-grid">
-        <label data-inherit-path="web_runtime.streaming.mode">
+        {wrap('streaming.mode', 'Streaming mode', <label key="streaming.mode" data-inherit-path="web_runtime.streaming.mode">
           <span>Mode</span>
           <select className="settings-input" value={web?.streaming?.mode || ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, mode: event.target.value || undefined } })}>
             <option value="">{inheritLabel(inheritedWeb?.streaming?.mode, STREAMING_MODE_OPTIONS)}</option>
             {STREAMING_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        </label>
-        <label data-inherit-path="web_runtime.streaming.buffer_size_seconds"><span>Buffer (seconds)</span><input className="settings-input" type="number" min={0} value={web?.streaming?.buffer_size_seconds ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, buffer_size_seconds: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.streaming?.buffer_size_seconds)} /></label>
-        <label data-inherit-path="web_runtime.streaming.fixed_bitrate_kbps"><span>Fixed bitrate (kbps)</span><input className="settings-input" type="number" min={0} value={web?.streaming?.fixed_bitrate_kbps ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, fixed_bitrate_kbps: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.streaming?.fixed_bitrate_kbps)} /></label>
-        <label data-inherit-path="web_runtime.streaming.bandwidth_estimation">
+        </label>)}
+        {wrap('streaming.buffer_size_seconds', 'Buffer (seconds)', <label key="streaming.buffer_size_seconds" data-inherit-path="web_runtime.streaming.buffer_size_seconds"><span>Buffer (seconds)</span><input className="settings-input" type="number" min={0} value={web?.streaming?.buffer_size_seconds ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, buffer_size_seconds: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.streaming?.buffer_size_seconds)} /></label>)}
+        {wrap('streaming.fixed_bitrate_kbps', 'Fixed bitrate (kbps)', <label key="streaming.fixed_bitrate_kbps" data-inherit-path="web_runtime.streaming.fixed_bitrate_kbps"><span>Fixed bitrate (kbps)</span><input className="settings-input" type="number" min={0} value={web?.streaming?.fixed_bitrate_kbps ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, fixed_bitrate_kbps: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.streaming?.fixed_bitrate_kbps)} /></label>)}
+        {wrap('streaming.bandwidth_estimation', 'Bandwidth estimation', <label key="streaming.bandwidth_estimation" data-inherit-path="web_runtime.streaming.bandwidth_estimation">
           <span>Bandwidth estimation</span>
           <select className="settings-input" value={web?.streaming?.bandwidth_estimation || ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, bandwidth_estimation: event.target.value || undefined } })}>
             <option value="">{inheritLabel(inheritedWeb?.streaming?.bandwidth_estimation, STREAMING_BANDWIDTH_ESTIMATION_OPTIONS)}</option>
             {STREAMING_BANDWIDTH_ESTIMATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        </label>
+        </label>)}
       </div>
 
       <div className="scenario-assignment-header">
         <div><h4>Content checks</h4></div>
       </div>
+      {wrap('content_checks', 'Content checks', (
+        <div className="runtime-override-unit">
       <InheritedUnitNote
         testId="web-content-checks"
         noun="content checks"
@@ -392,10 +399,14 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         </div>
       ))}
       <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchWeb({ content_checks: [...structuredClone(baseChecks), {}] })}>Add content check</button>
+        </div>
+      ), true)}
 
       <div className="scenario-assignment-header">
         <div><h4>Network profile mix</h4></div>
       </div>
+      {wrap('network_profiles', 'Network profile mix', (
+        <div className="runtime-override-unit">
       <InheritedUnitNote
         testId="web-network-profiles"
         noun="network profiles"
@@ -407,16 +418,28 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         onReset={reset('network_profiles', () => patchWeb({ network_profiles: undefined }))}
       />
       <NetworkProfileRows profiles={profiles} addFrom={baseProfiles} inherited={profileBaseSimulation(web?.network_simulation, inheritedWeb?.network_simulation, simulationLeafStated)} statedByThisLayer={simulationLeafStated} onChange={next => patchWeb({ network_profiles: next })} />
+        </div>
+      ), true)}
 
       <div className="scenario-assignment-header">
         <div><h4>Data formatting</h4></div>
       </div>
-      <div className="scenario-option-grid">
-        <label className={`scenario-option-card ${(web?.data_formatting?.auto_detect ?? inheritedWeb?.data_formatting?.auto_detect) ? 'selected' : ''}`}>
-          <input type="checkbox" checked={Boolean(web?.data_formatting?.auto_detect ?? inheritedWeb?.data_formatting?.auto_detect)} onChange={event => patchWeb({ data_formatting: { ...web?.data_formatting, auto_detect: event.target.checked } })} />
-          <div><strong>Auto-detect formatting</strong><span>Detect and decode response encodings automatically.</span></div>
-        </label>
+      <div className="scenario-browser-grid">
+        {wrap('data_formatting.auto_detect', 'Auto-detect formatting', (
+          <TriStateOverrideSelect
+            label="Auto-detect formatting"
+            hint="Detect and decode response encodings automatically."
+            value={web?.data_formatting?.auto_detect}
+            inheritedValue={Boolean(inheritedWeb?.data_formatting?.auto_detect)}
+            paths={renderField ? undefined : ['web_runtime.data_formatting.auto_detect']}
+            onChange={next => (next === undefined
+              ? reset('data_formatting.auto_detect', () => patchWeb({ data_formatting: { ...web?.data_formatting, auto_detect: undefined } }))()
+              : patchWeb({ data_formatting: { ...web?.data_formatting, auto_detect: next } }))}
+          />
+        ))}
       </div>
+      {wrap('data_formatting.chain', 'Data formatting transforms', (
+        <div className="runtime-override-unit">
       <InheritedUnitNote
         testId="web-transform-chain"
         noun="transforms"
@@ -447,6 +470,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         </div>
       ))}
       <button type="button" className="btn btn-sm btn-secondary" onClick={() => patchChain([...structuredClone(baseChain), {}])}>Add transform</button>
+        </div>
+      ), true)}
     </ScriptValueInheritText>
   )
 }

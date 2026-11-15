@@ -91,10 +91,12 @@ describe('HttpRequestDefaultsEditor', () => {
         expect(texts()).not.toContain(hidden)
       }
     }
-    // The new-user toggle has no three-state twin and stays.
+    // The override editor renders the new-user toggle three-state too.
     act(() => {
       root.render(<HttpRequestDefaultsEditor hideBooleanPolicyControls onChange={vi.fn()} section="session" value={{}} />)
     })
+    expect(container.textContent).not.toContain('Simulate a new user each iteration')
+    render({}, 'session')
     expect(container.textContent).toContain('Simulate a new user each iteration')
   })
 

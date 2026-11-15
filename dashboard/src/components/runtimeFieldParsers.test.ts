@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder, parseKeyValues, parseList } from './runtimeFieldParsers'
+import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder, parseIntegerInput, parseKeyValues, parseList } from './runtimeFieldParsers'
 
 describe('runtimeFieldParsers', () => {
   it('renders inherited values as placeholders in one format, falling back when unset', () => {
@@ -45,5 +45,13 @@ describe('runtimeFieldParsers', () => {
     expect(map).toEqual({ k: 'v', x: 'y' }) // 'bad-line' (no =) and '=novalue' (empty key) dropped
     expect(formatKeyValues({ k: 'v', x: 'y' })).toBe('k=v\nx=y')
     expect(formatKeyValues(undefined)).toBe('')
+  })
+
+  it('reads a whole-number field: empty is unset, fractions drop their decimals, and the value stays in range', () => {
+    expect(parseIntegerInput('')).toBeUndefined()
+    expect(parseIntegerInput('2.5')).toBe(2)
+    expect(parseIntegerInput('-3')).toBe(0)
+    expect(parseIntegerInput('2000000', 0, 1048576)).toBe(1048576)
+    expect(parseIntegerInput('0.4', 1)).toBe(1)
   })
 })

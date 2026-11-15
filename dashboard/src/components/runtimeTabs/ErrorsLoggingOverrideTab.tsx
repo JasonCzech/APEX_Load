@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../../types'
-import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder as inh, parseIntegerInput } from '../runtimeFieldParsers'
 import { MessageDetailFields } from '../MessageDetailFields'
 import PropertyAnalyticsFields from '../PropertyAnalyticsFields'
 import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from '../runEvidenceRedactionCopy'
@@ -14,6 +14,17 @@ import {
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
 } from '../runtime-settings/scenarioOverrideOptions'
+
+/** log.error_buffer_bytes: its validator's bound, and the ring buffer 0 (unset) uses. */
+const LOG_ERROR_BUFFER_MAX_BYTES = 1048576
+const LOG_ERROR_BUFFER_DEFAULT_BYTES = 102400
+
+/** The extended log options (one list leaf, log.extended_options). */
+const EXTENDED_LOG_TOGGLES: ReadonlyArray<{ value: string; label: string; hint: string }> = [
+  { value: 'parameter_substitution', label: 'Parameter substitution', hint: 'Log each parameter substitution.' },
+  { value: 'data_returned', label: 'Data returned', hint: 'Log the data returned by the server.' },
+  { value: 'advanced_trace', label: 'Advanced trace', hint: 'Capture DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts.' },
+]
 
 /** Continue on error is on unless a layer disables it; on a mount with no single script, a script may. */
 const CONTINUE_ON_ERROR_SCRIPT_INHERIT_LABEL = 'Inherit (on unless a script disables it)'
@@ -100,10 +111,21 @@ export default function ErrorsLoggingOverrideTab({
     writeRetryOn(next)
   }
 
+  // An on/off setting: Inherit, or this layer's Enabled / Disabled, with its badge and reset.
+  const boolField = (path: string, hint: string, inheritedValue: boolean, effectiveValue: boolean, write: (next: boolean) => void, label = catalogLabel(path)) => renderField(path, label, (
+    <TriStateOverrideSelect
+      label={label}
+      hint={hint}
+      value={boolOverride(path)}
+      inheritedValue={triInherited(path, inheritedValue, effectiveValue)}
+      onChange={next => (next === undefined ? resetPaths(path) : write(next))}
+    />
+  ))
+
   return (
     <>
-      {showMessageDetail && <MessageDetailFields value={draft.results?.message_detail ?? inheritedResults?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : setPath('results.message_detail', value))} />}
-      {showPropertyAnalytics && <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedResults?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : setPath('results.property_analytics', value))} />}
+      {showMessageDetail && renderField('results.message_detail', catalogLabel('results.message_detail'), <MessageDetailFields value={draft.results?.message_detail ?? inheritedResults?.message_detail} onChange={value => (value === undefined ? resetPaths('results.message_detail') : setPath('results.message_detail', value))} />, true)}
+      {showPropertyAnalytics && renderField('results.property_analytics', catalogLabel('results.property_analytics'), <PropertyAnalyticsFields value={draft.results?.property_analytics ?? inheritedResults?.property_analytics} onChange={value => (value === undefined ? resetPaths('results.property_analytics') : setPath('results.property_analytics', value))} />, true)}
       <div className="scenario-browser-grid">
         {renderField('error_handling.continue_on_error', catalogLabel('error_handling.continue_on_error'), (
           <TriStateOverrideSelect
@@ -124,11 +146,8 @@ export default function ErrorsLoggingOverrideTab({
           />
         ))}
       </div>
-      <div className="scenario-option-grid">
-        <label className={`scenario-option-card ${effectiveError.snapshot_on_error ? 'selected' : ''}`}>
-          <input type="checkbox" checked={effectiveError.snapshot_on_error ?? false} onChange={event => patchErrorHandling({ snapshot_on_error: event.target.checked })} />
-          <div><strong>Snapshot on error</strong><span>Capture diagnostics when a step fails.</span></div>
-        </label>
+      <div className="scenario-browser-grid">
+        {boolField('error_handling.snapshot_on_error', 'Capture diagnostics when a step fails.', Boolean(inheritedError.snapshot_on_error), Boolean(effectiveError.snapshot_on_error), next => patchErrorHandling({ snapshot_on_error: next }))}
       </div>
       <div className="scenario-browser-grid">
         {renderField('log.level', catalogLabel('log.level'), (
@@ -148,7 +167,7 @@ export default function ErrorsLoggingOverrideTab({
               type="number"
               min={0}
               value={draft.max_retries ?? ''}
-              onChange={event => patchErrorHandling({ max_retries: event.target.value === '' ? undefined : Number(event.target.value) })}
+              onChange={event => patchErrorHandling({ max_retries: parseIntegerInput(event.target.value) })}
               placeholder={inh(inheritedError.max_retries, 'Inherit (0)')}
             />
           </label>
@@ -161,7 +180,7 @@ export default function ErrorsLoggingOverrideTab({
               type="number"
               min={0}
               value={draft.retry_delay_ms ?? ''}
-              onChange={event => patchErrorHandling({ retry_delay_ms: event.target.value === '' ? undefined : Number(event.target.value) })}
+              onChange={event => patchErrorHandling({ retry_delay_ms: parseIntegerInput(event.target.value) })}
               placeholder={inh(inheritedError.retry_delay_ms)}
             />
           </label>
@@ -250,30 +269,40 @@ export default function ErrorsLoggingOverrideTab({
           </label>
         ))}
       </div>
-      <div className="scenario-option-grid">
-        <label><span>Error history buffer (bytes)</span><input type="number" min={0} max={1048576} value={effectiveLog.error_buffer_bytes ?? ''} placeholder="102400 by default" onChange={event => patchLog({ error_buffer_bytes: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
-        <label className={`scenario-option-card ${effectiveLog.on_error_only ? 'selected' : ''}`}>
-          <input type="checkbox" checked={Boolean(effectiveLog.on_error_only)} onChange={event => patchLog({ on_error_only: event.target.checked })} />
-          <div><strong>Extended logging on error only</strong><span>Use extended logging only when a step fails.</span></div>
-        </label>
-        {/* Defaults OFF: an absent value reads as unchecked. Governs run output only — the script keeps
-            its literal credential values either way. */}
-        <label className={`scenario-option-card ${effectiveLog.redact_run_evidence ? 'selected' : ''}`}>
-          <input type="checkbox" checked={Boolean(effectiveLog.redact_run_evidence)} onChange={event => patchLog({ redact_run_evidence: event.target.checked })} />
-          <div><strong>{RUN_EVIDENCE_REDACTION_LABEL}</strong><span>{RUN_EVIDENCE_REDACTION_NOTE}</span></div>
-        </label>
-        <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('parameter_substitution') ? 'selected' : ''}`}>
-          <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('parameter_substitution'))} onChange={event => toggleLogOption('parameter_substitution', event.target.checked)} />
-          <div><strong>Parameter substitution</strong><span>Log each parameter substitution.</span></div>
-        </label>
-        <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('data_returned') ? 'selected' : ''}`}>
-          <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('data_returned'))} onChange={event => toggleLogOption('data_returned', event.target.checked)} />
-          <div><strong>Data returned</strong><span>Log the data returned by the server.</span></div>
-        </label>
-        <label className={`scenario-option-card ${effectiveLog.extended_options?.includes('advanced_trace') ? 'selected' : ''}`}>
-          <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes('advanced_trace'))} onChange={event => toggleLogOption('advanced_trace', event.target.checked)} />
-          <div><strong>Advanced trace</strong><span>Capture DNS/connect/TLS/TTFB timings, socket reuse, TLS cipher/ALPN, compression ratios, and cookie counts.</span></div>
-        </label>
+      <div className="scenario-browser-grid">
+        {renderField('log.error_buffer_bytes', catalogLabel('log.error_buffer_bytes'), (
+          <label>
+            <span>{catalogLabel('log.error_buffer_bytes')}</span>
+            {/* This layer's own value; the inherited one is the placeholder, so
+                erasing it inherits again instead of refilling the field. */}
+            <input
+              className="settings-input"
+              type="number"
+              min={0}
+              max={LOG_ERROR_BUFFER_MAX_BYTES}
+              value={overridden('log.error_buffer_bytes') ? String(overrideValue('log.error_buffer_bytes') ?? '') : ''}
+              onChange={event => patchLog({ error_buffer_bytes: parseIntegerInput(event.target.value, 0, LOG_ERROR_BUFFER_MAX_BYTES) })}
+              placeholder={inh(inheritedLog.error_buffer_bytes, `Inherit (${LOG_ERROR_BUFFER_DEFAULT_BYTES})`)}
+            />
+          </label>
+        ))}
+        {boolField('log.on_error_only', 'Use extended logging only when a step fails.', Boolean(inheritedLog.on_error_only), Boolean(effectiveLog.on_error_only), next => patchLog({ on_error_only: next }))}
+        {/* Defaults off. Governs run output only: the script keeps its literal
+            credential values either way. */}
+        {boolField('log.redact_run_evidence', RUN_EVIDENCE_REDACTION_NOTE, Boolean(inheritedLog.redact_run_evidence), Boolean(effectiveLog.redact_run_evidence), next => patchLog({ redact_run_evidence: next }), RUN_EVIDENCE_REDACTION_LABEL)}
+        {/* The three options are one list leaf: a toggle writes the whole effective list. */}
+        {renderField('log.extended_options', catalogLabel('log.extended_options'), (
+          <fieldset className="runtime-override-checkbox-row" aria-label={catalogLabel('log.extended_options')}>
+            <legend>{catalogLabel('log.extended_options')}</legend>
+            {EXTENDED_LOG_TOGGLES.map(option => (
+              <label key={option.value} title={option.hint}>
+                <input type="checkbox" checked={Boolean(effectiveLog.extended_options?.includes(option.value))} onChange={event => toggleLogOption(option.value, event.target.checked)} />
+                <span>{option.label}</span>
+              </label>
+            ))}
+            <p className="form-hint">{EXTENDED_LOG_TOGGLES.map(option => `${option.label}: ${option.hint}`).join(' ')}</p>
+          </fieldset>
+        ), true)}
       </div>
       {children}
     </>

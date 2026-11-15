@@ -181,25 +181,24 @@ describe('CreateTestModal', () => {
 
     await clickRuntimeTab('Error Handling')
     const continueOnErrorSelect = container.querySelector('select[aria-label="Continue iteration on action error"]') as HTMLSelectElement | null
-    const snapshotOnErrorCheckbox = Array.from(container.querySelectorAll('input')).find(
-      input => input.getAttribute('type') === 'checkbox' && input.parentElement?.textContent?.includes('Snapshot on error'),
-    ) as HTMLInputElement | undefined
+    const snapshotOnErrorSelect = container.querySelector('[data-override-path="error_handling.snapshot_on_error"] select') as HTMLSelectElement | null
     expect(continueOnErrorSelect).toBeTruthy()
-    expect(snapshotOnErrorCheckbox).toBeTruthy()
-    if (!continueOnErrorSelect || !snapshotOnErrorCheckbox) return
+    expect(snapshotOnErrorSelect).toBeTruthy()
+    if (!continueOnErrorSelect || !snapshotOnErrorSelect) return
     // Continue-on-error is enabled for every scenario unless it is explicitly
     // disabled (a group's script may), so the field starts inheriting; choosing Disabled is
     // the explicit opt-out, which has to reach the payload as a literal false
     // rather than as silence.
     expect(continueOnErrorSelect.value).toBe('')
     expect(continueOnErrorSelect.selectedOptions[0]?.textContent).toBe('Inherit (on unless a script disables it)')
-    expect(snapshotOnErrorCheckbox.checked).toBe(false)
+    expect(snapshotOnErrorSelect.value).toBe('')
     await act(async () => {
       continueOnErrorSelect.value = 'false'
       continueOnErrorSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await act(async () => {
-      snapshotOnErrorCheckbox.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      snapshotOnErrorSelect.value = 'true'
+      snapshotOnErrorSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
     const submitButton = Array.from(container.querySelectorAll('button')).find(

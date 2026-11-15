@@ -11,6 +11,7 @@ import {
   SecretOverrideInput,
   TriStateOverrideSelect,
 } from './ScenarioOverrideFields'
+import { effectiveRuntimeFieldLabel } from './effectiveRuntimeSummaryModel'
 import { formatOverrideEntryValue, formatOverrideValue, REDACTED_SECRET } from './scenarioOverrideValues'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -162,7 +163,10 @@ describe('RuntimeOverridePanelList', () => {
     const onReset = vi.fn()
     render(<RuntimeOverridePanelList entries={[{ path: 'http.page_timeout_ms', value: 30000 }, { path: 'http.auth.password', value: REDACTED_SECRET }]} provenance="scenario_default" badgeLabel="Scenario default" onReset={onReset} />)
     expect(Array.from(container.querySelectorAll('.runtime-override-panel-value')).map(value => value.textContent)).toEqual(['30000', 'Stored secret'])
-    act(() => container.querySelector('button[aria-label="Reset http.auth.password to inherited"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    // Each entry is named by its field label, with the path beside it.
+    expect(Array.from(container.querySelectorAll('.runtime-override-panel-label')).map(label => label.textContent)).toEqual(['Whole-page timeout (ms)', effectiveRuntimeFieldLabel('http.auth.password')])
+    expect(Array.from(container.querySelectorAll('li code')).map(code => code.textContent)).toEqual(['http.page_timeout_ms', 'http.auth.password'])
+    act(() => container.querySelector(`button[aria-label="Reset ${effectiveRuntimeFieldLabel('http.auth.password')} to inherited"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onReset).toHaveBeenCalledWith('http.auth.password')
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type {
   HTTPConfig,
@@ -13,6 +13,9 @@ import {
 import { httpSequenceRequests } from './scriptActionHelpers'
 import { isRecordedStateHeader } from './credentialPreviewPolicy'
 import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
+import { ClearableTextOverrideInput } from './runtime-settings/ScenarioOverrideFields'
+import { inheritedPlaceholder } from './runtimeFieldParsers'
+import type { RuntimeOverrideFieldRenderer } from './runtimeTabs/runtimeOverrideTabContext'
 
 export type HTTPRuntimeActionType = 'cookie_clear' | 'cache_clear' | 'http_connections_close'
 
@@ -24,14 +27,44 @@ interface HttpRequestDefaultsEditorProps {
   onNewUserEachIterationChange?: (enabled: boolean) => void
   originLabel?: string
   /**
-   * Hide the two-state cookie jar, clear-cookies, HTTP cache and trace context
-   * controls. The scenario/group override editor sets it and renders its own
-   * three-state (Inherit / Enabled / Disabled) controls for those paths.
+   * Hide the two-state cookie jar, clear-cookies, HTTP cache, new-user and
+   * trace context controls. The scenario/group override editor sets it and
+   * renders its own three-state (Inherit / Enabled / Disabled) controls for
+   * those paths.
    */
   hideBooleanPolicyControls?: boolean
   section: 'request' | 'session'
   value: HTTPConfig
+  /**
+   * Where the default header rows come from, for the effective request
+   * preview (defaults to originLabel).
+   */
+  headerOriginLabel?: string
+  /**
+   * An override layer (the scenario editor): each control carries its
+   * provenance badge and reset action, and the typed request inputs show this
+   * layer's own value with the inherited one as the placeholder, so emptying
+   * one inherits again.
+   */
+  overrideLayer?: HttpRequestDefaultsOverrideLayer
 }
+
+export interface HttpRequestDefaultsOverrideLayer {
+  renderField: RuntimeOverrideFieldRenderer
+  /** This layer's string override ("" for an override with no value), or undefined while it inherits. */
+  stringOverride: (path: string) => string | undefined
+  /** The HTTP settings the layers below supply. */
+  inherited: HTTPConfig
+  resetPaths: (...paths: string[]) => void
+}
+
+/** The default header rows (cookies included) are one override unit: the ordered list and the compatibility map. */
+const HEADER_UNIT_PATHS = ['http.default_header_list', 'http.default_headers'] as const
+const TYPED_REQUEST_FIELDS: ReadonlyArray<{ key: 'user_agent' | 'accept_encoding' | 'accept_language'; label: string; placeholder: string; wide?: boolean }> = [
+  { key: 'user_agent', label: 'User-Agent', placeholder: 'Mozilla/5.0 …', wide: true },
+  { key: 'accept_encoding', label: 'Accept-Encoding', placeholder: 'gzip, deflate, br' },
+  { key: 'accept_language', label: 'Accept-Language', placeholder: 'en-US,en;q=0.9' },
+]
 
 interface HeaderFinding {
   level: 'error' | 'warning'
@@ -352,7 +385,13 @@ export default function HttpRequestDefaultsEditor({
   hideBooleanPolicyControls = false,
   section,
   value,
+  headerOriginLabel,
+  overrideLayer,
 }: HttpRequestDefaultsEditorProps) {
+  // On an override layer the header rows are one field: the badge and reset cover both paths.
+  const headerUnitField = (label: string, control: ReactNode): ReactNode => (overrideLayer
+    ? overrideLayer.renderField(HEADER_UNIT_PATHS[0], label, control, true, () => overrideLayer.resetPaths(...HEADER_UNIT_PATHS), [HEADER_UNIT_PATHS[1]])
+    : control)
   const suggestionId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const headerNameRefs = useRef<Array<HTMLInputElement | null>>([])
@@ -423,7 +462,7 @@ export default function HttpRequestDefaultsEditor({
   }
 
   const selectedAction = requestActions[Math.min(previewActionIndex, Math.max(0, requestActions.length - 1))]
-  const headerPreview = previewHeaders(value, selectedAction, originLabel || 'Script default')
+  const headerPreview = previewHeaders(value, selectedAction, headerOriginLabel || originLabel || 'Script default')
   const previewValidationErrors = [
     ...headers.flatMap(header => headerFindings(header, headers, value.version || '')),
     ...(selectedAction?.header_list || []).flatMap(header =>
@@ -467,7 +506,7 @@ export default function HttpRequestDefaultsEditor({
   if (section === 'session') {
     return (
       <div className="http-settings-stack">
-        <section className="http-settings-card" aria-labelledby="pinned-cookie-heading">
+        {headerUnitField('Pinned cookies', <section className="http-settings-card" aria-labelledby="pinned-cookie-heading">
           <div className="http-settings-card-heading">
             <div>
               <h5 id="pinned-cookie-heading">Pinned Cookies</h5>
@@ -524,7 +563,7 @@ export default function HttpRequestDefaultsEditor({
           {cookies.some(cookie => cookie.value && !cookie.value.includes('{{secret.')) && (
             <div className="http-setting-warning" role="note">Pinned cookie values are sensitive. Prefer a {'{{secret.*}}'} reference.</div>
           )}
-        </section>
+        </section>)}
 
         <section className="http-settings-card" aria-labelledby="session-policy-heading">
           <div className="http-settings-card-heading">
@@ -544,11 +583,11 @@ export default function HttpRequestDefaultsEditor({
               <input type="checkbox" checked={Boolean(value.cache_enabled)} onChange={event => onChange({ cache_enabled: event.target.checked })} />
               <div><strong>{runtimeConfigFieldLabel('http.cache_enabled')}</strong><span>Maintain a bounded per-VUser response cache.</span></div>
             </label>
-            </>)}
             <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`}>
               <input type="checkbox" checked={newUserEachIteration} onChange={event => onNewUserEachIterationChange?.(event.target.checked)} />
               <div><strong>Simulate a new user each iteration</strong><span>Clear both learned cookies and simulated cache before the next iteration.</span></div>
             </label>
+            </>)}
           </div>
         </section>
 
@@ -586,7 +625,7 @@ export default function HttpRequestDefaultsEditor({
         </div>
       )}
 
-      <section className="http-settings-card" aria-labelledby="default-header-heading">
+      {headerUnitField('Default request headers', <section className="http-settings-card" aria-labelledby="default-header-heading">
         <div className="http-settings-card-heading">
           <div><h5 id="default-header-heading">Default Request Headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
           <div className="http-settings-heading-actions">
@@ -658,14 +697,22 @@ export default function HttpRequestDefaultsEditor({
             })}
           </div>
         )}
-      </section>
+      </section>)}
 
       <section className="http-settings-card" aria-labelledby="typed-default-heading">
         <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed Request Behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
         <div className="form-grid">
-          <label className="full-width"><span>User-Agent</span><input value={value.user_agent || ''} onChange={event => onChange({ user_agent: event.target.value || undefined })} placeholder="Mozilla/5.0 …" /></label>
-          <label><span>Accept-Encoding</span><input value={value.accept_encoding || ''} onChange={event => onChange({ accept_encoding: event.target.value || undefined })} placeholder="gzip, deflate, br" /></label>
-          <label><span>Accept-Language</span><input value={value.accept_language || ''} onChange={event => onChange({ accept_language: event.target.value || undefined })} placeholder="en-US,en;q=0.9" /></label>
+          {TYPED_REQUEST_FIELDS.map(({ key, label, placeholder, wide }) => overrideLayer
+            ? overrideLayer.renderField(`http.${key}`, label, (
+              <ClearableTextOverrideInput
+                label={label}
+                value={overrideLayer.stringOverride(`http.${key}`)}
+                inheritsValue={Boolean(overrideLayer.inherited[key])}
+                inheritPlaceholder={inheritedPlaceholder(overrideLayer.inherited[key])}
+                onChange={next => onChange({ [key]: next })}
+              />
+            ), wide)
+            : <label key={key} className={wide ? 'full-width' : undefined}><span>{label}</span><input value={value[key] || ''} onChange={event => onChange({ [key]: event.target.value || undefined })} placeholder={placeholder} /></label>)}
           {!hideBooleanPolicyControls && (<>
           <label><span>Trace context</span><select value={value.traceparent === false ? 'false' : 'true'} onChange={event => onChange({ traceparent: event.target.value === 'true' })}><option value="true">Generate / propagate</option><option value="false">Disabled</option></select></label>
           <label><span>Generated trace sampling</span><select value={value.traceparent_sampled === false ? 'false' : 'true'} onChange={event => onChange({ traceparent_sampled: event.target.value === 'true' })}><option value="true">Sampled</option><option value="false">Not sampled</option></select></label>

@@ -647,16 +647,30 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     expect(fieldFor('base_url').getAttribute('data-provenance')).toBe('scenario_default')
   })
 
-  it('lists overridden fields a panel has no own control for, each with Reset to inherited', () => {
+  it('gives a sub-editor field its badge and reset in place, not in the panel list', () => {
     mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride({ http: { page_timeout_ms: 30000, request_timeout_ms: 5000 }, override_fields: ['http.page_timeout_ms', 'http.request_timeout_ms'] }) })
     clickTab('HTTP Transport')
     clickTab('Timeouts')
+    // The whole-page timeout lives in the shared replay-policy editor.
+    expect(badgeText('http.page_timeout_ms')).toBe('Group override')
+    expect(container.querySelector('[data-testid="runtime-override-panel-list"]')).toBeNull()
+    const reset = resetButton('http.page_timeout_ms')!
+    expect(reset.getAttribute('aria-label')).toBe('Reset Whole-page timeout (ms) to inherited')
+    click(reset)
+    expect(payload()).toEqual({ http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] })
+  })
+
+  it('lists overridden fields a panel has no own control for by their labels, each with Reset to inherited', () => {
+    // A v1 whole http section has no single control: the list keeps it resettable.
+    mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride({ http: { request_timeout_ms: 5000 } }) })
+    clickTab('Request Defaults')
     const list = container.querySelector('[data-testid="runtime-override-panel-list"]')
     expect(list).toBeTruthy()
-    // The page timeout lives in a sub-editor; the request timeout has its own field.
-    expect(Array.from(list!.querySelectorAll('li')).map(item => item.getAttribute('data-override-path'))).toEqual(['http.page_timeout_ms'])
-    click(list!.querySelector('button[aria-label="Reset http.page_timeout_ms to inherited"]')!)
-    expect(payload()).toEqual({ http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] })
+    const entry = list!.querySelector('li[data-override-path="http"]')!
+    expect(entry.querySelector('.runtime-override-panel-label')?.textContent).toBe(effectiveRuntimeFieldLabel('http'))
+    expect(entry.querySelector('code')?.textContent).toBe('http')
+    click(entry.querySelector(`button[aria-label="Reset ${effectiveRuntimeFieldLabel('http')} to inherited"]`)!)
+    expect(container.querySelector('[data-testid="runtime-override-panel-list"]')).toBeNull()
   })
 })
 
@@ -1174,8 +1188,9 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
     expect(control<HTMLInputElement>('Maximum action retries', 'input').value).toBe('0')
     expect(badgeText('error_handling.max_retries')).toBe('Group override')
     clickTab('Web/HTTP')
-    const autoDetect = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Auto-detect formatting'))?.querySelector('input') as HTMLInputElement
-    expect(autoDetect.checked).toBe(false)
+    const autoDetect = container.querySelector('[data-override-path="web_runtime.data_formatting.auto_detect"] select') as HTMLSelectElement
+    expect(autoDetect.value).toBe('false')
+    expect(badgeText('web_runtime.data_formatting.auto_detect')).toBe('Group override')
   })
 
   it('reads a saved 0 latency back as 0 over a non-zero script latency', () => {
@@ -1193,8 +1208,9 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
       initial: runtimeDraftFromOverride({ web_runtime: { source_ips: ['10.0.0.1'] } }),
     })
     clickTab('Web/HTTP')
-    const autoDetect = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Auto-detect formatting'))?.querySelector('input') as HTMLInputElement
-    expect(autoDetect.checked).toBe(true)
+    const autoDetect = container.querySelector('[data-override-path="web_runtime.data_formatting.auto_detect"] select') as HTMLSelectElement
+    expect(autoDetect.value).toBe('')
+    expect(autoDetect.options[0].textContent).toBe('Inherit (Enabled)')
   })
 
   it('removes the last inherited header as an explicit empty list, not a return to the script headers', () => {

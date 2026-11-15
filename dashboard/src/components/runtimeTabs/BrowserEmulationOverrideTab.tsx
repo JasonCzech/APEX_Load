@@ -5,11 +5,20 @@ import type { BrowserEmulationCatalog } from '../../types/scripts'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { BROWSER_EMULATION_MODE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
+import { runtimeFieldEffectiveDefault } from '../runtime-settings/runtimeEffectiveDefaults'
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import type { RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
 type HTTPSettings = NonNullable<ScenarioRuntimeSettingsDraft['http']>
 type BrowserEmulationSettings = NonNullable<ScenarioRuntimeSettingsDraft['browser_emulation']>
+
+/** The browser cache simulation switches (LoadRunner's Browser Emulation cache checkboxes). */
+const BROWSER_CACHE_SWITCHES: ReadonlyArray<{ key: 'cache_content_urls' | 'check_newer_versions' | 'download_non_html_resources' | 'simulate_prefetch'; label: string; needsCache: boolean }> = [
+  { key: 'cache_content_urls', label: 'Cache URLs requiring content (HTMLs)', needsCache: true },
+  { key: 'check_newer_versions', label: 'Check for newer versions of stored pages on every visit', needsCache: true },
+  { key: 'download_non_html_resources', label: 'Download non-HTML resources', needsCache: false },
+  { key: 'simulate_prefetch', label: 'Simulate prefetch and prerender', needsCache: false },
+]
 
 const BROWSER_IDENTITY_LEAVES = ['mode', 'browser_type', 'browser_version', 'platform', 'custom_user_agent'] as const
 type BrowserIdentityLeaf = (typeof BROWSER_IDENTITY_LEAVES)[number]
@@ -108,8 +117,8 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
       {draft.browser_emulation && (
         <div className="runtime-override-active-banner">
           <span>Overriding the script's browser emulation for this group.</span>
-          <button type="button" className="link-button" onClick={() => onClearOverride()}>
-            Clear override
+          <button type="button" className="link-button" aria-label="Reset browser emulation to inherited" onClick={() => onClearOverride()}>
+            Reset to inherited
           </button>
         </div>
       )}
@@ -279,41 +288,21 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
         Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.
         <button type="button" className="link-button" onClick={onOpenSessionCache}>Open Session &amp; Cache</button>
       </div>
-      <div className="scenario-browser-checkboxes" aria-label="Browser cache simulation">
-        <label>
-          <input
-            type="checkbox"
-            checked={effectiveBrowserEmulation.cache?.cache_content_urls || false}
-            disabled={!httpSettingsValue.cache_enabled}
-            onChange={event => patchBrowserEmulation({ cache: { cache_content_urls: event.target.checked } })}
-          />
-          <span>Cache URLs requiring content (HTMLs)</span>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={effectiveBrowserEmulation.cache?.check_newer_versions || false}
-            disabled={!httpSettingsValue.cache_enabled}
-            onChange={event => patchBrowserEmulation({ cache: { check_newer_versions: event.target.checked } })}
-          />
-          <span>Check for newer versions of stored pages on every visit</span>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={effectiveBrowserEmulation.cache?.download_non_html_resources || false}
-            onChange={event => patchBrowserEmulation({ cache: { download_non_html_resources: event.target.checked } })}
-          />
-          <span>Download non-HTML resources</span>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={effectiveBrowserEmulation.cache?.simulate_prefetch || false}
-            onChange={event => patchBrowserEmulation({ cache: { simulate_prefetch: event.target.checked } })}
-          />
-          <span>Simulate prefetch and prerender</span>
-        </label>
+      <div className="scenario-browser-grid" aria-label="Browser cache simulation">
+        {BROWSER_CACHE_SWITCHES.map(option => {
+          const path = `browser_emulation.cache.${option.key}`
+          const lower = (emulation: BrowserEmulationSettings) => Boolean(emulation.cache?.[option.key] ?? runtimeFieldEffectiveDefault(path))
+          return field(path, option.label, (
+            <TriStateOverrideSelect
+              label={option.label}
+              value={boolOverride(path)}
+              inheritedValue={triInherited(path, lower(inheritedBrowserEmulation), lower(effectiveBrowserEmulation))}
+              // The two storage options need the HTTP response cache (Session & cache).
+              disabled={option.needsCache && !httpSettingsValue.cache_enabled}
+              onChange={next => (next === undefined ? resetPaths(path) : patchBrowserEmulation({ cache: { [option.key]: next } }))}
+            />
+          ))
+        })}
       </div>
       <div className="scenario-browser-grid">
         {field('browser_emulation.cache.clear_cache_for_new_user', catalogLabel('browser_emulation.cache.clear_cache_for_new_user'), (
