@@ -25,6 +25,7 @@ import {
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
+import { withoutRedactionMasks } from './draftCredentialGuard'
 
 export function cloneAssignment(
   assignment?: GeneratorAssignmentSettings,
@@ -574,6 +575,70 @@ export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
   const masked = rows.filter(row => row.runtime && carriesRedactionMask(JSON.stringify(row.runtime))).map(row => row.name)
   if (masked.length === 0) return ''
   return `Stored credentials of ${masked.join(', ')} are kept from ${scenario.name}. If you change a group's script or name, re-enter its credentials before saving.`
+}
+
+/**
+ * A group without the masked stored credentials its row echoes. The server
+ * restores a mask only from the stored group with the same script and name
+ * (pkg/api runtime_mask.go existingGroupRef), so a group that no longer has
+ * that identity cannot keep them: they are cleared for the author to re-enter.
+ */
+export function scenarioGroupWithoutMaskedCredentials(group: ScenarioFormGroup): { group: ScenarioFormGroup, cleared: boolean } {
+  if (!group.runtimeSettings || !carriesRedactionMask(JSON.stringify(group.runtimeSettings))) return { group, cleared: false }
+  return { group: { ...group, runtimeSettings: withoutRedactionMasks(group.runtimeSettings) }, cleared: true }
+}
+
+/**
+ * Copy from scenario with "Keep my scripts": the copy's groups keep the
+ * author's script, name, initialization and role by position. A group's
+ * runtime row comes from the source group with the same script and name,
+ * the one the server restores its masked credentials from; with none, the
+ * row at its position is used without its masked credentials, so a group never
+ * carries one source group's settings with another's credentials.
+ * credentialsCleared names the groups whose masked credentials were cleared.
+ */
+export function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): { form: ScenarioFormState, credentialsCleared: string[] } {
+  const credentialsCleared: string[] = []
+  const groups = cloned.groups.map((clonedGroup, index) => {
+    const authoredGroup = current.groups[index]
+    if (!authoredGroup?.script_id) return clonedGroup
+    const merged: ScenarioFormGroup = {
+      ...clonedGroup,
+      name: authoredGroup.name,
+      script_id: authoredGroup.script_id,
+      initialization: authoredGroup.initialization,
+      role: authoredGroup.role,
+    }
+    const sameGroup = cloned.groups.find(group => group.script_id === authoredGroup.script_id && group.name === authoredGroup.name)
+    if (sameGroup) {
+      return { ...merged, runtimeSettings: sameGroup.runtimeSettings ? structuredClone(sameGroup.runtimeSettings) : undefined }
+    }
+    const { group, cleared } = scenarioGroupWithoutMaskedCredentials(merged)
+    if (cleared) credentialsCleared.push(group.name || `Group ${index + 1}`)
+    return group
+  })
+  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
+    if (authoredGroup.script_id) groups.push(authoredGroup)
+  }
+  return {
+    form: {
+      ...cloned,
+      name: current.name.trim() ? current.name : cloned.name,
+      groups: ensureScenarioGroups(groups),
+    },
+    credentialsCleared,
+  }
+}
+
+/** What a copy says about the groups whose masked credentials it cleared. */
+export function clearedCopiedCredentialNotice(groups: readonly string[]): string {
+  if (groups.length === 0) return ''
+  return `Stored credentials of ${groups.join(', ')} were cleared: ${groups.length === 1 ? 'that group keeps' : 'those groups keep'} your script and name, which no source group has. Re-enter them before saving.`
+}
+
+/** What Choose script says when it clears a group's masked credentials. */
+export function scriptChoiceClearedCredentialNotice(groupName: string, scriptName: string): string {
+  return `Stored credentials of ${groupName} were cleared: they stay with the script the group ran before, so they cannot carry over to ${scriptName}. Re-enter them before saving.`
 }
 
 /**

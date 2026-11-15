@@ -97,6 +97,10 @@ import {
   reseedScenarioGroups,
   runtimeSettingsFromForm,
   copiedMaskedCredentialNotice,
+  clearedCopiedCredentialNotice,
+  mergeCloneWithScriptSelections,
+  scenarioGroupWithoutMaskedCredentials,
+  scriptChoiceClearedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   seededScenarioRuntime,
   withAdaptedGoalBounds,
@@ -225,28 +229,6 @@ function runSettingsTabId(item: { tab: RunSettingsTab; section?: ScenarioSetting
   return item.section ? `scenario-settings-${item.section}-tab` : `scenario-run-settings-${item.tab}-tab`
 }
 
-
-function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): ScenarioFormState {
-  const groups = cloned.groups.map((clonedGroup, index) => {
-    const authoredGroup = current.groups[index]
-    if (!authoredGroup?.script_id) return clonedGroup
-    return {
-      ...clonedGroup,
-      name: authoredGroup.name,
-      script_id: authoredGroup.script_id,
-      initialization: authoredGroup.initialization,
-      role: authoredGroup.role,
-    }
-  })
-  for (const authoredGroup of current.groups.slice(cloned.groups.length)) {
-    if (authoredGroup.script_id) groups.push(authoredGroup)
-  }
-  return {
-    ...cloned,
-    name: current.name.trim() ? current.name : cloned.name,
-    groups: ensureScenarioGroups(groups),
-  }
-}
 
 type LoadStageType = 'ramp_up' | 'hold' | 'ramp_down'
 
@@ -2099,8 +2081,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineFormRef.current = ''
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = ''
+    const keptScripts = scriptChoice === 'keep' ? mergeCloneWithScriptSelections(form, clonedForm) : null
     setForm(current => scriptChoice === 'keep'
-      ? mergeCloneWithScriptSelections(current, clonedForm)
+      ? mergeCloneWithScriptSelections(current, clonedForm).form
       : { ...clonedForm, name: current.name.trim() ? current.name : clonedForm.name })
     setStageGroupIndex(0)
     setSelectedLoadModelTemplateId('')
@@ -2117,7 +2100,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidationError('')
     setModelFamilyChoice('')
     markWizardStepVisited('source')
-    setSavedNotice(copiedMaskedCredentialNotice(scenario))
+    setSavedNotice([copiedMaskedCredentialNotice(scenario), clearedCopiedCredentialNotice(keptScripts?.credentialsCleared ?? [])].filter(Boolean).join(' '))
     void loadScenarioRuns(scenario)
   }
 
@@ -2676,20 +2659,27 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       const targetGroup = formGroups[targetIndex]
       const previousScript = findScriptById(scripts, targetGroup.script_id)
       const previousScriptName = previousScript?.name || ''
+      const name = scenarioGroupNameAfterScriptSelection(
+        targetGroup.name,
+        targetIndex,
+        script.name,
+        previousScriptName,
+        formGroups.map(group => group.name),
+      )
+      // Masked stored credentials stay with the group's stored script and
+      // name; another script cannot carry them, so they are cleared and the
+      // author is told to re-enter them.
+      const credentials = script.id !== targetGroup.script_id ? scenarioGroupWithoutMaskedCredentials(targetGroup) : { group: targetGroup, cleared: false }
       updateScenarioGroup(targetIndex, {
         script_id: script.id,
         vusers: vusersForScriptGroup(targetGroup, script, previousScript),
-        name: scenarioGroupNameAfterScriptSelection(
-          targetGroup.name,
-          targetIndex,
-          script.name,
-          previousScriptName,
-          formGroups.map(group => group.name),
-        ),
+        name,
+        ...(credentials.cleared ? { runtimeSettings: credentials.group.runtimeSettings } : {}),
         ...(targetGroup.role === 'observer' && script.protocol !== 'browser'
           ? { role: 'load' as const }
           : {}),
       })
+      if (credentials.cleared) setSavedNotice(scriptChoiceClearedCredentialNotice(name || targetGroup.name || `Group ${targetIndex + 1}`, script.name || script.id))
       setScriptSelectionTargetIndex(null)
       window.setTimeout(() => {
         scriptGroupRefs.current[targetIndex]?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
