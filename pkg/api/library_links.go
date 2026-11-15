@@ -230,8 +230,11 @@ func canonicalLibraryScriptHashCopyWithProjection(script *dsl.Script, maskSecret
 	return copied
 }
 
+// hashLibraryScenario hashes the form a library export carries
+// (maskStoredScenarioPortable), so a scenario's local hash and its exported
+// content hash agree.
 func hashLibraryScenario(scenario *StoredScenario) string {
-	return hashLibraryScenarioWith(scenario, maskStoredScenario)
+	return hashLibraryScenarioWith(scenario, maskStoredScenarioPortable)
 }
 
 func hashLibraryScenarioWith(scenario *StoredScenario, mask func(*StoredScenario) *StoredScenario) string {
@@ -243,15 +246,16 @@ func hashLibraryScenarioWith(scenario *StoredScenario, mask func(*StoredScenario
 }
 
 // libraryScenarioHashMatches reports whether expected is the scenario's
-// library hash, or the hash it had under the earlier credential rule
-// (maskStoredScenarioUnderStoredRule), which a sync link recorded before an
-// upgrade still holds.
+// library hash, or a hash a sync link recorded before an upgrade still holds:
+// the form with project-secret references masked (maskStoredScenario), or the
+// earlier credential rule (maskStoredScenarioUnderStoredRule).
 func libraryScenarioHashMatches(scenario *StoredScenario, expected string) bool {
 	expected = strings.TrimSpace(expected)
 	if expected == "" {
 		return false
 	}
 	return hashLibraryScenario(scenario) == expected ||
+		hashLibraryScenarioWith(scenario, maskStoredScenario) == expected ||
 		hashLibraryScenarioWith(scenario, maskStoredScenarioUnderStoredRule) == expected
 }
 

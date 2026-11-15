@@ -650,11 +650,89 @@ func TestUpdateTestGroupRuntimeSettingsCredentialEdits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal changes: %v", err)
 	}
-	if strings.Contains(string(payload), "secret-a") || strings.Contains(string(payload), "ROTATED_TOKEN") {
-		t.Fatalf("audit change payload leaked credential material: %s", payload)
+	if strings.Contains(string(payload), "secret-a") || strings.Contains(string(payload), runtimeOverrideSecretPrefix) {
+		t.Fatalf("audit change payload leaked credential material or an internal name: %s", payload)
 	}
-	if masked := string(payload); !strings.Contains(masked, "REDACTED") {
-		t.Fatalf("audit change payload should carry masked credential markers: %s", masked)
+	// The sealed creation-time token stays masked; the project secret the
+	// token now binds is a name, so the audit says which one.
+	if masked := string(payload); !strings.Contains(masked, "REDACTED") || !strings.Contains(masked, "{{secret.ROTATED_TOKEN}}") {
+		t.Fatalf("audit change payload should mask the sealed token and name the bound secret: %s", masked)
+	}
+}
+
+// A credential edit in the Command Center is a swap of one project-secret
+// reference for another. The swap must advance the shared revision so a
+// second reader holding the earlier revision gets a conflict, and the audit
+// names both references.
+func TestUpdateTestGroupRuntimeSettingsSecretReferenceSwapAdvancesRevision(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-swap", "Swap Checkout"))
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Reference Swap Run",
+		Duration: "5m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: "script-swap",
+			VUsers:   2,
+			RuntimeSettings: &RuntimeSettingsOverride{
+				HTTP:     &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_A}}"}},
+				Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "{{secret.DSN_A}}"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	staleRevision := mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
+	result, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", staleRevision, &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_B}}"}},
+	}, []string{"http"})
+	if err != nil {
+		t.Fatalf("first swap: %v", err)
+	}
+	if result.Revision == staleRevision {
+		t.Fatal("a secret reference swap did not advance the revision")
+	}
+	payload, err := json.Marshal(result.Changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), "{{secret.TOKEN_A}}") || !strings.Contains(string(payload), "{{secret.TOKEN_B}}") {
+		t.Fatalf("audit should name both references: %s", payload)
+	}
+	_, err = server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", staleRevision, &RuntimeSettingsOverride{
+		HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "{{secret.TOKEN_C}}"}},
+	}, []string{"http"})
+	var conflict *testGroupSettingsRevisionConflictError
+	if err == nil || !errors.As(err, &conflict) {
+		t.Fatalf("stale reference swap = %v, want revision conflict", err)
+	}
+	current, _ := server.runner.GetTest(test.ID)
+	if token := current.Groups[0].RuntimeSettings.HTTP.Auth.Token; token != "{{secret.TOKEN_B}}" {
+		t.Fatalf("token = %q, want the first swap kept", token)
+	}
+
+	// The same holds for a protocol credential leaf.
+	revision := mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers")
+	swapped, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers", revision, &RuntimeSettingsOverride{
+		Database: &dsl.DatabaseConfig{Driver: "postgres", DSN: "{{secret.DSN_B}}"},
+	}, []string{"database"})
+	if err != nil {
+		t.Fatalf("database swap: %v", err)
+	}
+	if swapped.Revision == revision {
+		t.Fatal("a database reference swap did not advance the revision")
+	}
+
+	// The revision never carries a literal credential: rows that differ only
+	// in a literal hash alike.
+	first, err := testGroupEditableSettingsRevision(&RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "literal-one"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := testGroupEditableSettingsRevision(&RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "literal-two"}}}, nil)
+	if err != nil || first != second {
+		t.Fatalf("literal credentials entered the revision: %q vs %q (%v)", first, second, err)
 	}
 }
 

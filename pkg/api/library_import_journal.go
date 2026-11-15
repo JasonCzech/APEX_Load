@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/secretstore"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -140,14 +143,63 @@ func (j *libraryImportJournal) recordScenario(before, after *StoredScenario, rem
 	} else {
 		before = cloneStoredScenarioForRead(before)
 		compensate = func() error {
-			_, err := j.server.runner.UpdateScenarioIfUnchanged(before.ID, createScenarioRequestFromStored(before), after.UpdatedAt)
+			req, notes := j.server.libraryScenarioRollbackRequest(before, after)
+			_, err := j.server.runner.UpdateScenarioIfUnchanged(before.ID, req, after.UpdatedAt)
 			if err != nil {
 				return fmt.Errorf("rollback updated scenario %s: %w", after.ID, err)
+			}
+			for _, note := range notes {
+				slog.Warn("library import rollback could not restore a scenario credential; re-enter it", "scenario_id", before.ID, "detail", note)
 			}
 			return nil
 		}
 	}
 	j.recordItem(remoteID, projectID, kind, sourceInstanceID, sourceItemID, beforeLink, ownedAfterLink, compensate)
+}
+
+// libraryScenarioRollbackRequest is the write that restores before over after.
+// before keeps secret reference names (a claim copy masks only literals). A
+// controller-reserved reference whose sealed value the import retired cannot
+// be restored, so it is masked like a literal; every masked credential with no
+// saved value in after is then dropped from its row rather than stored empty
+// or refusing the rollback. The returned notes name what must be re-entered.
+func (s *Server) libraryScenarioRollbackRequest(before, after *StoredScenario) (CreateScenarioRequest, []string) {
+	req := createScenarioRequestFromStored(before)
+	if s != nil && s.runner != nil && s.runner.projectSecretStore != nil {
+		store := s.runner.projectSecretStore
+		projectID := normalizeProjectID(before.ProjectID)
+		ctx, cancel := context.WithTimeout(context.Background(), runtimeOverrideSecretProviderTimeout)
+		defer cancel()
+		exists := map[string]bool{}
+		retired := func(value string) string {
+			if !isReservedRuntimeOverrideSecretReference(value) {
+				return value
+			}
+			names := map[string]struct{}{}
+			if err := reservedRuntimeSecretNamesIn(names, value); err != nil {
+				return value
+			}
+			for name := range names {
+				found, seen := exists[name]
+				if !seen {
+					_, _, err := store.Get(ctx, projectID, name)
+					// Only a definite miss masks the reference; a provider
+					// error keeps it.
+					found = !errors.Is(err, secretstore.ErrNotFound)
+					exists[name] = found
+				}
+				if !found {
+					return scrub.Redacted
+				}
+			}
+			return value
+		}
+		rewriteRuntimeStringLeaves(req.RuntimeSettings, retired)
+		for i := range req.Groups {
+			rewriteRuntimeStringLeaves(req.Groups[i].RuntimeSettings, retired)
+		}
+	}
+	return req, dropUnresolvedRuntimeSentinels(&req, after)
 }
 
 func cloneStoredScenarioForRead(scenario *StoredScenario) *StoredScenario {

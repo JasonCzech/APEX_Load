@@ -429,7 +429,9 @@ func (s *Server) libraryScenarioBundleItem(id string) (LibraryBundleItem, error)
 	if !ok || scenario == nil {
 		return LibraryBundleItem{}, fmt.Errorf("scenario not found")
 	}
-	req := portableScenarioRequestFromStored(maskStoredScenario(scenario))
+	// Project-secret references travel (they are names, and the destination
+	// binds the same secrets); sealed values and literals stay masked.
+	req := portableScenarioRequestFromStored(maskStoredScenarioPortable(scenario))
 	return LibraryBundleItem{
 		Kind:             "scenario",
 		SourceInstanceID: s.controllerID,
@@ -922,8 +924,7 @@ func (s *Server) preflightLibraryImport(req LibraryImportRequest, remoteID strin
 					conflict(item, "existing sync link belongs to a different destination project")
 					continue
 				}
-				localHash := hashLibraryScenario(local)
-				if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
+				if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && !libraryScenarioHashMatches(local, item.ContentHash) {
 					conflict(item, "local and remote scenario changed since last sync")
 				}
 			}
@@ -1132,8 +1133,7 @@ func (s *Server) importLibraryScenarioReporting(item LibraryBundleItem, projectI
 			if normalizeProjectID(local.ProjectID) != projectID {
 				return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "existing sync link belongs to a different destination project"}
 			}
-			localHash := hashLibraryScenario(local)
-			if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && localHash != item.ContentHash {
+			if !libraryScenarioHashMatches(local, link.LocalContentHash) && item.ContentHash != link.RemoteContentHash && !libraryScenarioHashMatches(local, item.ContentHash) {
 				return "", "", &LibraryConflict{Kind: "scenario", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "local and remote scenario changed since last sync"}
 			}
 			prior = local

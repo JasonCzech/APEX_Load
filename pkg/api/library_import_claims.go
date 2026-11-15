@@ -225,7 +225,7 @@ func (h *libraryImportClaimHandle) prepare(item LibraryBundleItem, localItemID s
 		// still-fenced current asset, preserving values without persisting them
 		// in the recovery journal.
 		claim.BeforeScript = maskStoredScript(beforeScript)
-		claim.BeforeScenario = maskStoredScenario(cloneStoredScenarioForRead(beforeScenario))
+		claim.BeforeScenario = libraryImportClaimScenarioCopy(beforeScenario)
 		claim.BeforeResult = cloneExternalResultImport(beforeResult)
 		claim.ArchiveExpected = archiveExpected
 		claim.ArchiveExisted = archiveExisted
@@ -245,6 +245,15 @@ func (h *libraryImportClaimHandle) prepare(item LibraryBundleItem, localItemID s
 // one claim CAS before the first asset write. Direct imports know all local IDs
 // and intended hashes up front and have no before-images, so per-item rewrites
 // add quadratic serialization cost without adding a recovery boundary.
+// libraryImportClaimScenarioCopy is the scenario copy a claim keeps for
+// rollback: literal credentials are masked, and secret references (project
+// and controller-reserved) are kept, since they are names. A rollback then
+// restores a binding the import removed instead of finding a mask with no
+// saved value behind it (libraryScenarioRollbackRequest).
+func libraryImportClaimScenarioCopy(scenario *StoredScenario) *StoredScenario {
+	return maskStoredScenarioKeepingReferences(cloneStoredScenarioForRead(scenario))
+}
+
 func (h *libraryImportClaimHandle) prepareDirectCreates(items []LibraryBundleItem) error {
 	updates := make(map[string]func(*libraryImportClaim), len(items))
 	for _, item := range items {

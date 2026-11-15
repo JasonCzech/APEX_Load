@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 const reservedBrowserRef = "{{secret." + runtimeOverrideSecretPrefix + "G1_ABCDEF}}"
@@ -262,5 +264,66 @@ func TestAppiumCapabilityLeafPathsAreUnambiguous(t *testing.T) {
 	}
 	if !slices.Contains(executionPlanTypedCredentialPaths(input), `appium.capabilities["lt:options.accessKey"]`) {
 		t.Errorf("plan path for the flat key = %v", executionPlanTypedCredentialPaths(input))
+	}
+}
+
+// A library export keeps the project-secret references a scenario binds (they
+// are names, not secrets), so a fresh import binds the same secrets instead of
+// clearing the leaves. Controller-reserved references and literals stay
+// masked in the bundle.
+func TestLibraryExportKeepsProjectSecretReferences(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	script := httpScript("library-reference-script", "Library references")
+	script.ProjectID = storage.DefaultProjectID
+	server.runner.StoreScript(script)
+	created := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scenarios", map[string]any{
+		"name": "References", "duration": "1m",
+		"groups": []map[string]any{{
+			"name": "Shop", "script_id": "library-reference-script", "vusers": 1,
+			"runtime_settings": map[string]any{
+				"database": map[string]any{"driver": "postgres", "dsn": "{{secret.DSN}}"},
+				"kafka":    map[string]any{"sasl_mechanism": "plain", "sasl_username": "svc", "sasl_password": "{{secret.KAFKA_PW}}"},
+				"http":     map[string]any{"auth": map[string]any{"type": "bearer", "token": "{{secret.API_TOKEN}}"}},
+				"env":      map[string]any{"API_KEY": "literal-key-value"},
+			},
+		}},
+	}, "")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("scenario create: %d %s", created.Code, created.Body.String())
+	}
+	scenario := decodeScenarioResponse(t, created)
+	stored, _ := server.runner.GetScenario(scenario.ID)
+
+	item, err := server.libraryScenarioBundleItem(scenario.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := item.Scenario.Request.Groups[0].RuntimeSettings
+	if row.Database.DSN != "{{secret.DSN}}" || row.Kafka.SASLPassword != "{{secret.KAFKA_PW}}" || row.HTTP.Auth.Token != "{{secret.API_TOKEN}}" {
+		t.Fatalf("export dropped project references: database %+v kafka %+v auth %+v", row.Database, row.Kafka, row.HTTP.Auth)
+	}
+	payload, _ := json.Marshal(item.Scenario.Request)
+	if strings.Contains(string(payload), "literal-key-value") || strings.Contains(string(payload), runtimeOverrideSecretPrefix) {
+		t.Fatalf("export carried a literal or a sealed reference: %s", payload)
+	}
+	if item.ContentHash != hashLibraryScenario(stored) {
+		t.Fatal("export hash and local library hash disagree")
+	}
+	// A sync link recorded before references were kept still matches.
+	if !libraryScenarioHashMatches(stored, hashLibraryScenarioWith(stored, maskStoredScenario)) {
+		t.Fatal("a library hash taken with references masked no longer matches")
+	}
+
+	importedID, _, conflict := server.importLibraryScenario(LibraryBundleItem{
+		Kind: "scenario", SourceInstanceID: "elsewhere", SourceItemID: scenario.ID, ProjectID: storage.DefaultProjectID,
+		Scenario: item.Scenario, ContentHash: item.ContentHash,
+	}, storage.DefaultProjectID, "", nil)
+	if conflict != nil {
+		t.Fatalf("import: %+v", conflict)
+	}
+	imported, _ := server.runner.GetScenario(importedID)
+	got := imported.Scripts[0].RuntimeSettings
+	if got.Database.DSN != "{{secret.DSN}}" || got.Kafka.SASLPassword != "{{secret.KAFKA_PW}}" || got.HTTP.Auth.Token != "{{secret.API_TOKEN}}" {
+		t.Fatalf("import cleared project references: database %+v kafka %+v auth %+v", got.Database, got.Kafka, got.HTTP.Auth)
 	}
 }

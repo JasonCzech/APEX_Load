@@ -219,8 +219,10 @@ func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
 
 // maskRuntimeSettings returns a clone of the override with sensitive Env values
 // replaced by scrub.Redacted. The input is never mutated; a nil input returns nil.
-// Library export, sync-link and import-claim hashes, manifests and provenance
-// use this form, so it never changes for stored content.
+// Import-claim recovery hashes, manifests and provenance use this form, so it
+// never changes for stored content. Library export and sync-link hashes use
+// maskRuntimeSettingsPortable (this form with project-secret references kept)
+// and still accept a hash taken with this form.
 //
 // Its env keys are classified by legacySensitiveEnvKey, the rule stored rows
 // were written under: a literal a stored row keeps (CRED_ID) keeps its hash.
