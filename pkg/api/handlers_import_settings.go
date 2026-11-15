@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -183,26 +184,34 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
 		}
 	}
-	findings, err := importreview.RefreshDependencies(draft)
-	if err != nil {
+	// Every apply re-evaluates the draft it returns, with the project's
+	// secrets, so a new {{secret.*}} reference or proxy binding shows in the
+	// readiness and the replay preflight at once. The rotated attestation below
+	// then names that evaluated draft.
+	resolver := s.runner.secretResolverForProject(draft.ProjectID)
+	findings, requirements, readiness, report, err := evaluateRepairedScript(draft, resolver)
+	if errors.Is(err, errRepairTraversal) {
 		writeError(w, 422, "Cannot evaluate draft dependencies")
 		return
-	}
-	issues := dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
-	requirements := discoverSecretBindingRequirements(draft, 0)
-	readiness, err := importreview.EvaluateScript(draft, importreview.EvaluationInput{ValidationIssues: issues, UnresolvedBindings: len(requirements)})
-	var report map[string]any
-	if importSettingsSelectsTLS(req.Changes) && err == nil {
-		resolver := s.runner.secretResolverForProject(draft.ProjectID)
-		findings, requirements, readiness, report, err = evaluateRepairedScript(draft, resolver)
-		issues = dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
-		if err == nil {
-			attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
-		}
 	}
 	if err != nil {
 		writeError(w, 422, "Cannot evaluate draft readiness")
 		return
+	}
+	selectsTLS := importSettingsSelectsTLS(req.Changes)
+	if !selectsTLS {
+		// The evaluation writes a fidelity report, which launch admission reads
+		// as a promotion gate; a draft imported without one (HAR, OpenAPI) must
+		// not gain one that no later review edit refreshes. The TLS migration
+		// keeps stamping it, as the guided repair does.
+		dropAddedImportFidelityReport(draft, target)
+		if draft.Metadata == nil || draft.Metadata.Import == nil || draft.Metadata.Import.Preserved["fidelity_report"] == nil {
+			report = nil
+		}
+	}
+	issues := dsl.ValidateScriptIssuesWithPreservedImportCredentials(draft)
+	if selectsTLS || preservedReplayPreflight(target) != nil {
+		attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
 	}
 	var expiry *time.Time
 	if claim != nil {

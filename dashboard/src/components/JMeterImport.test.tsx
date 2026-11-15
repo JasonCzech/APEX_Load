@@ -28,6 +28,13 @@ vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
 
+const clientMocks = vi.hoisted(() => ({ request: vi.fn() }))
+vi.mock('../hooks/apiClient', async importOriginal => {
+  const original = await importOriginal<typeof import('../hooks/apiClient')>()
+  clientMocks.request.mockImplementation(original.request)
+  return { ...original, request: clientMocks.request }
+})
+
 vi.mock('./LinkedCodePane', () => ({
   default: ({ value, ariaLabel }: { value: string; ariaLabel?: string }) => (
     <pre aria-label={ariaLabel}>{value}</pre>
@@ -1821,3 +1828,93 @@ async function flushPromises() {
     await Promise.resolve()
   })
 }
+
+describe('JMeterImport runtime settings for each generated script', () => {
+  let container: HTMLDivElement
+  let root: Root
+  const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+  const button = (name: string | RegExp) => buttons().find(item => typeof name === 'string' ? item.textContent === name : name.test(item.textContent || ''))
+  const generated = (name: string) => ({ name, version: '1.0.0', protocol: 'http', config: { base_url: 'https://shop.example.test', http: { request_timeout_ms: 1000 } }, actions: [{ name: `${name} home`, type: 'request', method: 'GET', target: '/' }] })
+  const review = async (response: Record<string, unknown>) => {
+    apiMock.validateJMeterImport.mockResolvedValueOnce({
+      warnings: [], unsupported_elements: [], assumptions: [], review_sections: [], repair_suggestions: [], secret_binding_requirements: [],
+      stats: { thread_groups: 3, samplers: 3, converted_actions: 3, headers: 0, variables: 0, csv_sources: 0, assertions: 0, timers: 0, unsupported: 0 },
+      summary: { file_name: 'plan.jmx' },
+      ...response,
+    })
+    await act(async () => root.render(<JMeterImport projectId="project-1" onImported={vi.fn()} />))
+    await flushPromises()
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['<jmeterTestPlan />'], 'plan.jmx')] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('Validate Only')!.click())
+    await flushPromises()
+    const runtimeTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.includes('Runtime settings'))!
+    await act(async () => runtimeTab.click())
+  }
+  const heading = () => Array.from(container.querySelectorAll('.import-runtime-workspace h2, .import-runtime-workspace h3, .import-runtime-workspace h4')).map(item => item.textContent).find(text => text?.startsWith('Runtime settings')) || ''
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    apiMock.getJMeterSupportMatrix.mockResolvedValue({})
+  })
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.clearAllMocks()
+  })
+
+  it('edits the runtime settings of the selected script only and names it', async () => {
+    const original = clientMocks.request.getMockImplementation()
+    clientMocks.request.mockImplementation(async (endpoint: string, init?: RequestInit) => {
+      if (endpoint !== '/scripts/import/settings') return original?.(endpoint, init)
+      const { script, changes } = JSON.parse(String(init?.body))
+      const updated = structuredClone(script)
+      for (const change of changes) updated.config.http[change.path.split('.').at(-1)] = change.value
+      return { script: updated, validation_issues: [], findings: [], readiness: { replay_ready: true, promotion_ready: true }, secret_binding_requirements: [] }
+    })
+    apiMock.saveJMeterImport.mockResolvedValue({ count: 3, scripts: [] })
+    try {
+      const scripts = [generated('Browse'), generated('Search'), generated('Checkout')]
+      await review({ scripts, script: scripts[0] })
+      expect(heading()).toBe('Runtime settings for script 1 of 3: Browse')
+      await act(async () => button('Show next script')!.click())
+      expect(heading()).toBe('Runtime settings for script 2 of 3: Search')
+
+      await act(async () => button('Edit HTTP')!.click())
+      expect(button('Show previous script')!.disabled).toBe(true)
+      const timeout = container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(timeout, '4500')
+        timeout.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => button('Apply HTTP')!.click())
+      await flushPromises()
+      const posted = clientMocks.request.mock.calls.filter(call => call[0] === '/scripts/import/settings').map(call => JSON.parse(String(call[1]?.body)))
+      expect(posted.map(body => body.script.name)).toEqual(['Search'])
+
+      await act(async () => button(/^Save \d+ drafts?/)!.click())
+      await flushPromises()
+      expect(apiMock.saveJMeterImport).toHaveBeenCalledWith(expect.objectContaining({
+        scripts: [
+          expect.objectContaining({ name: 'Browse', config: expect.objectContaining({ http: { request_timeout_ms: 1000 } }) }),
+          expect.objectContaining({ name: 'Search', config: expect.objectContaining({ http: { request_timeout_ms: 4500 } }) }),
+          expect.objectContaining({ name: 'Checkout', config: expect.objectContaining({ http: { request_timeout_ms: 1000 } }) }),
+        ],
+      }))
+    } finally {
+      clientMocks.request.mockImplementation(original!)
+    }
+  })
+
+  it('says why a batch import does not edit runtime settings', async () => {
+    const scripts = [generated('Browse'), generated('Search')]
+    await review({ batch: { id: 'batch-1', revision: 'rev-1' }, scripts })
+    expect(container.textContent).toContain('A batch import keeps its generated scripts on the server, so runtime settings are not edited here.')
+    expect(heading()).toBe('Runtime settings for script 1 of 2: Browse')
+  })
+})

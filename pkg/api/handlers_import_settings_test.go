@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -310,6 +311,73 @@ func TestImportSettingsTLSRestampsFidelityAndPreflight(t *testing.T) {
 	assertRepairedFidelityReport(t, "settings response", result.FidelityReport, "promotable")
 	assertRepairedFidelityReport(t, "settings draft", result.Script.Metadata.Import.Preserved["fidelity_report"], "promotable")
 	if preflight := preservedReplayPreflight(result.Script); preflight == nil || !preflight.Valid {
+		t.Fatalf("preflight = %+v", preflight)
+	}
+}
+
+// A settings apply re-evaluates the draft it returns: a new {{secret.*}}
+// reference shows in the replay preflight at once, not only after a TLS
+// selection or at save, and the rotated draft can still be claimed.
+func TestImportSettingsRefreshesReplayPreflightForEveryApply(t *testing.T) {
+	server := newGuidedRepairArchiveServer(t, nil)
+	script := storedRepairScript("inline-secret-settings", "http")
+	id, _, err := server.registerImportCandidateSession(httptest.NewRequest("POST", "/", nil), enterpriseArchiveSaveProfile, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script.Metadata.Import.Preserved[importDraftAttestationMetadataKey] = importDraftProtectedTokenPrefix + id
+	if before := preservedReplayPreflight(script); before == nil || slices.Contains(before.RequiredSecrets, "SETTINGS_BEARER") {
+		t.Fatalf("preflight before = %+v", before)
+	}
+	apply := func(draft *dsl.Script, changes ...ImportSettingsChange) ImportSettingsResponse {
+		t.Helper()
+		payload, _ := json.Marshal(ImportSettingsRequest{Script: repairDisclosure(draft), Category: "HTTP", Changes: changes})
+		response := httptest.NewRecorder()
+		server.handleImportSettings(response, httptest.NewRequest("POST", "/api/v1/scripts/import/settings", bytes.NewReader(payload)))
+		if response.Code != 200 {
+			t.Fatalf("apply %d: %s", response.Code, response.Body.String())
+		}
+		var result ImportSettingsResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := apply(script, settingChange("config.http.auth.type", `"bearer"`), settingChange("config.http.auth.token", `"{{secret.SETTINGS_BEARER}}"`))
+	preflight := preservedReplayPreflight(result.Script)
+	if preflight == nil || !slices.Contains(preflight.RequiredSecrets, "SETTINGS_BEARER") || !slices.Contains(preflight.MissingSecrets, "SETTINGS_BEARER") {
+		t.Fatalf("preflight after a non-TLS apply = %+v", preflight)
+	}
+	if result.Readiness.ReplayReady {
+		t.Fatalf("readiness with a missing secret = %+v", result.Readiness)
+	}
+	// The rotated attestation names the returned draft: a second apply claims it.
+	apply(result.Script, settingChange("config.http.request_timeout_ms", "4500"))
+}
+
+// A draft imported without a fidelity report (HAR, say) gets none from a
+// settings apply, though the apply refreshes its replay preflight.
+func TestImportSettingsDoesNotAddAFidelityReport(t *testing.T) {
+	server := newGuidedRepairArchiveServer(t, nil)
+	script := settingsTestScript()
+	attachImportReplayPreflight(script, "har", buildReplayPreflight(script, nil, validateScript(script), nil))
+	payload, _ := json.Marshal(ImportSettingsRequest{Script: script, Category: "HTTP", Changes: []ImportSettingsChange{settingChange("config.http.auth.type", `"bearer"`), settingChange("config.http.auth.token", `"{{secret.HAR_BEARER}}"`)}})
+	response := httptest.NewRecorder()
+	server.handleImportSettings(response, httptest.NewRequest("POST", "/api/v1/scripts/import/settings", bytes.NewReader(payload)))
+	if response.Code != 200 {
+		t.Fatalf("apply %d: %s", response.Code, response.Body.String())
+	}
+	var result ImportSettingsResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.FidelityReport != nil || result.Script.Metadata.Import.Preserved["fidelity_report"] != nil {
+		t.Fatalf("fidelity report added: %v", result.FidelityReport)
+	}
+	if source := result.Script.Metadata.Import.Source; source != "har" {
+		t.Fatalf("import source = %q", source)
+	}
+	if preflight := preservedReplayPreflight(result.Script); preflight == nil || !slices.Contains(preflight.RequiredSecrets, "HAR_BEARER") {
 		t.Fatalf("preflight = %+v", preflight)
 	}
 }

@@ -60,7 +60,7 @@ func TestConfigCatalogNumericBoundsFollowSchemaTags(t *testing.T) {
 // A clear-only row is one validation refuses whenever it holds a value: the
 // catalog says so, and the claim is checked against the validator.
 func TestConfigCatalogClearOnlyRowsAreRejectedByValidation(t *testing.T) {
-	want := []string{"config.java_http.object_schema", "config.java_http.request_mapping", "config.kafka.properties"}
+	want := []string{"config.java_http.extractor_type", "config.java_http.object_schema", "config.java_http.request_mapping", "config.kafka.properties"}
 	var got []string
 	for _, entry := range ConfigCatalog() {
 		if entry.ClearOnly {
@@ -72,6 +72,7 @@ func TestConfigCatalogClearOnlyRowsAreRejectedByValidation(t *testing.T) {
 		t.Fatalf("clear-only rows = %v, want %v", got, want)
 	}
 	values := map[string]any{
+		"config.java_http.extractor_type":  "regex",
 		"config.java_http.object_schema":   "com.example.Order",
 		"config.java_http.request_mapping": map[string]string{"id": "order.id"},
 		"config.kafka.properties":          map[string]string{"linger.ms": "5"},

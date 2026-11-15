@@ -48,7 +48,8 @@ describe('runtime settings labels come from the generated config catalog', () =>
   })
 
   it('takes every offline import field type, option list, protocol list and tri-state from the catalog', () => {
-    const CATALOG_IMPORT_TYPES: Record<string, string> = { string: 'text', int: 'number', float: 'number', boolean: 'boolean', select: 'select', string_list: 'lines' }
+    // Map, list and object settings keep their catalog type: a key/value table or JSON editor.
+    const CATALOG_IMPORT_TYPES: Record<string, string> = { string: 'text', int: 'number', float: 'number', boolean: 'boolean', select: 'select', string_list: 'lines', key_value_map: 'key_value_map', object_list: 'object_list', object: 'object' }
     // The rows that narrow the catalog for the import editor.
     const SIGNED = ['config.pacing.seed', 'config.http.max_redirects', 'config.browser.geolocation.latitude', 'config.browser.geolocation.longitude']
     const drift: string[] = []

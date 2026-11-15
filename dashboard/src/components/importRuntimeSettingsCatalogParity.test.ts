@@ -6,6 +6,7 @@ import {
  IMPORT_RUNTIME_GROUP_ID_BY_LABEL,
  IMPORT_CLEAR_ONLY_PATHS,
  IMPORT_NARROWED_SELECT_PATHS,
+ IMPORT_REVIEW_ONLY_PATHS,
  importRuntimeFields,
  mergeImportRuntimeFields,
  resolveCanonicalRuntimeGroup,
@@ -18,7 +19,7 @@ import {
 // import narrowing table in pkg/api/handlers_import_settings.go) so the
 // fallback cannot drift from what the import POST accepts.
 
-type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean }
+type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; clearOnly: boolean }
 
 const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  path: field.path,
@@ -28,15 +29,19 @@ const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  protocols: [...field.protocols],
  scopes: [...field.scopes],
  secret: Boolean(field.secret),
+ clearOnly: Boolean(field.clear_only),
 }))
 const byPath = new Map(catalog.map(entry => [entry.path, entry]))
 const httpOrSoapImport = catalog.filter(entry => entry.scopes.includes('import') && entry.protocols.some(protocol => ['*', 'http', 'soap'].includes(protocol)))
-const editableScalar = (entry: CatalogEntry) => !entry.secret && !['key_value_map', 'object_list', 'object'].includes(entry.type)
+const STRUCTURED_TYPES = ['key_value_map', 'object_list', 'object']
+const nonSecret = (entry: CatalogEntry) => !entry.secret
 // The remaining protocol families the import editor covers. A catalog secret
 // field is offered too, as a Credentials reference.
 const PROTOCOL_FAMILIES = ['kafka', 'jms', 'eventhubs', 'grpc', 'websocket', 'database', 'network', 'appium', 'java_http', 'java_vuser', 'sap_gui', 'browser']
 const protocolImport = catalog.filter(entry => entry.scopes.includes('import') && entry.protocols.some(protocol => PROTOCOL_FAMILIES.some(family => protocol === family || (family === 'jms' && protocol.startsWith('jms')))))
-const editableField = (entry: CatalogEntry) => !['key_value_map', 'object_list', 'object'].includes(entry.type)
+const scalarField = (entry: CatalogEntry) => !STRUCTURED_TYPES.includes(entry.type)
+const structuredImport = catalog.filter(entry => entry.scopes.includes('import') && STRUCTURED_TYPES.includes(entry.type))
+const catalogClearOnly = catalog.filter(entry => entry.clearOnly && entry.scopes.includes('import')).map(entry => entry.path).sort()
 // The selects the import POST narrows below the catalog (importNarrowedSelectOptions).
 const narrowedTable = importSettingsHandlerSource.match(/var importNarrowedSelectOptions = map\[string\]\[\]string\{([\s\S]*?)\n\}/)?.[1] ?? ''
 const serverNarrowedOptions = new Map(Array.from(narrowedTable.matchAll(/"(config\.[a-z_.]+)": \{([^}]*)\}/g), match => [match[1], Array.from(match[2].matchAll(/"([^"]*)"/g), option => option[1])]))
@@ -81,13 +86,13 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
 
  it('offers every editable import-scope HTTP and SOAP catalog field', () => {
   const offered = new Set(importRuntimeFields.map(field => field.path))
-  expect(httpOrSoapImport.filter(editableScalar).map(entry => entry.path).filter(path => !offered.has(path))).toEqual([])
+  expect(httpOrSoapImport.filter(nonSecret).map(entry => entry.path).filter(path => !offered.has(path))).toEqual([])
  })
 
  it('offers every editable import-scope field of the remaining protocol families, secrets as Credentials references', () => {
   const offered = new Map(importRuntimeFields.map(field => [field.path, field]))
-  expect(protocolImport.filter(editableField).map(entry => entry.path).filter(path => !offered.has(path))).toEqual([])
-  const secretFields = [...httpOrSoapImport, ...protocolImport].filter(entry => entry.secret && editableField(entry))
+  expect(protocolImport.map(entry => entry.path).filter(path => !offered.has(path))).toEqual([])
+  const secretFields = [...httpOrSoapImport, ...protocolImport].filter(entry => entry.secret && scalarField(entry))
   expect(secretFields.length).toBeGreaterThan(10)
   expect(secretFields.filter(entry => !offered.get(entry.path)?.credentialReference).map(entry => entry.path)).toEqual([])
   // Only a catalog secret (or the proxy username, which the import refuses as
@@ -96,15 +101,35 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
  })
 
  it('offers settings that validation always rejects only as clear-only, offline and after the served list merges', () => {
-  expect(validationRejectedPaths).toContain('config.java_http.object_schema')
-  const editableRejected = validationRejectedPaths.filter(path => protocolImport.some(entry => entry.path === path && editableField(entry)))
-  expect(editableRejected).toEqual(['config.java_http.object_schema'])
-  expect([...IMPORT_CLEAR_ONLY_PATHS].sort()).toEqual(editableRejected)
-  const served = protocolImport.filter(editableField).map(entry => ({ path: entry.path, type: entry.type, group: entry.group, options: entry.options, protocols: entry.protocols, secret: entry.secret }))
-  for (const fields of [importRuntimeFields, mergeImportRuntimeFields(served), mergeImportRuntimeFields(served, [])]) {
+  expect(validationRejectedPaths).toEqual(['config.java_http.extractor_type', 'config.java_http.object_schema', 'config.java_http.request_mapping'])
+  // Every setting java_http validation refuses is an import-scope clear-only catalog row.
+  expect(validationRejectedPaths.filter(path => !catalogClearOnly.includes(path))).toEqual([])
+  expect([...IMPORT_CLEAR_ONLY_PATHS].sort()).toEqual(catalogClearOnly)
+  const served = protocolImport.map(entry => ({ path: entry.path, type: entry.type, group: entry.group, options: entry.options, protocols: entry.protocols, secret: entry.secret, clear_only: entry.clearOnly }))
+  const servedWithoutFlag = served.map(field => ({ ...field, clear_only: undefined }))
+  for (const fields of [importRuntimeFields, mergeImportRuntimeFields(served), mergeImportRuntimeFields(served, []), mergeImportRuntimeFields(servedWithoutFlag, [])]) {
    const offered = new Map(fields.map(field => [field.path, field]))
-   expect(editableRejected.filter(path => offered.get(path)?.clearOnly !== true)).toEqual([])
-   expect(fields.filter(field => field.clearOnly).map(field => field.path).sort()).toEqual(editableRejected)
+   expect(catalogClearOnly.filter(path => offered.get(path)?.clearOnly !== true)).toEqual([])
+   expect(fields.filter(field => field.clearOnly).map(field => field.path).sort()).toEqual(catalogClearOnly)
+  }
+ })
+
+ it('lists every import-scope map, list and object setting, editable unless named review-only', () => {
+  expect(structuredImport.length).toBeGreaterThan(15)
+  const reviewOnly = [...IMPORT_REVIEW_ONLY_PATHS].sort()
+  // The review-only list names import-scope structured settings only, so a stale entry fails.
+  expect(reviewOnly.filter(path => !structuredImport.some(entry => entry.path === path))).toEqual([])
+  const served = structuredImport.map(entry => ({ path: entry.path, type: entry.type, group: entry.group, protocols: entry.protocols, clear_only: entry.clearOnly }))
+  for (const fields of [importRuntimeFields, mergeImportRuntimeFields(served, [])]) {
+   const offered = new Map(fields.map(field => [field.path, field]))
+   const problems = structuredImport.flatMap(entry => {
+    const field = offered.get(entry.path)
+    if (!field) return [`${entry.path}: no row`]
+    if (field.type !== entry.type) return [`${entry.path}: ${field.type} for ${entry.type}`]
+    if (Boolean(field.readOnly) !== IMPORT_REVIEW_ONLY_PATHS.has(entry.path)) return [`${entry.path}: readOnly ${Boolean(field.readOnly)}`]
+    return field.groupId === entry.group ? [] : [`${entry.path}: ${field.groupId} != ${entry.group}`]
+   })
+   expect(problems).toEqual([])
   }
  })
 
@@ -162,6 +187,9 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
    boolean: ['boolean'],
    select: ['select'],
    string_list: ['lines'],
+   key_value_map: ['key_value_map'],
+   object_list: ['object_list'],
+   object: ['object'],
   }
   const mismatches = importRuntimeFields
    .filter(field => byPath.has(field.path))
@@ -186,7 +214,8 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   // A served string keeps the offline select of DSL-validated values.
   expect(merged.find(field => field.path === 'config.web_runtime.streaming.mode')).toMatchObject({ type: 'select', options: ['adaptive', 'fixed'] })
   expect(merged.find(field => field.path === 'config.kafka.oauth.mode')).toMatchObject({ type: 'select', options: ['client_credentials'] })
-  expect(merged.find(field => field.path === 'config.soap.namespaces')).toBeUndefined()
+  // A served map keeps its key/value editor whatever type spelling arrives.
+  expect(merged.find(field => field.path === 'config.soap.namespaces')).toMatchObject({ type: 'key_value_map', category: 'SOAP' })
  })
 })
 

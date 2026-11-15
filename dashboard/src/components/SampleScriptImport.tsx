@@ -940,11 +940,14 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     _selectedIds: string[],
     importDraftExpiresAt?: string,
     refreshedRequirements?: SampleImportResult['secret_binding_requirements'],
+    serverPreflight?: ReplayPreflight,
   ) => {
     if (!result) return
     advanceReviewGeneration()
     resetSaveTask()
-    const preflight = buildLocalReplayPreflight(parameterizedScript)
+    // A settings apply returns the server's re-evaluated preflight (project
+    // secrets included); other edits rebuild the local one.
+    const preflight = serverPreflight ?? buildLocalReplayPreflight(parameterizedScript)
     convertTask.setValue({
       ...replaceImportResultScript(result, attachReplayPreflight(parameterizedScript, preflight), preflight),
       ...(refreshedRequirements ? { secret_binding_requirements: refreshedRequirements } : {}),
@@ -1375,7 +1378,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             onTransportApplied={savedResult ? undefined : (updated, importDraftExpiresAt) => handleParameterizationApplied(updated, [], [], importDraftExpiresAt)}
             transportDiagnostics={result.diagnostics}
             onSettingsBusyChange={setSettingsEditing}
-            onSettingsApplied={updated => handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [])}
+            onSettingsApplied={updated => handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [], updated.script.metadata?.import?.preserved?.replay_preflight as ReplayPreflight | undefined)}
             settingsDisabled={Boolean(savedResult)}
             secretBindingRequirements={result.secret_binding_requirements}
             onSecretBindingsApply={handleSecretBindingsApply}

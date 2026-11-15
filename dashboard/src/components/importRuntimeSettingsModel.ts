@@ -1,4 +1,5 @@
 import {
+ RUNTIME_CONFIG_FIELDS,
  RUNTIME_CONFIG_GROUPS,
  runtimeConfigField,
  runtimeConfigFieldDisplayLabel,
@@ -99,6 +100,8 @@ export type ImportRuntimeField = {
   * with a remove action and offers no entry (IMPORT_CLEAR_ONLY_PATHS).
   */
  clearOnly?: boolean
+ /** Listed for review only; the setting is edited in Author after import (IMPORT_REVIEW_ONLY_PATHS). */
+ readOnly?: boolean
 }
 
 export type RemoteImportRuntimeField = {
@@ -114,6 +117,7 @@ export type RemoteImportRuntimeField = {
  protocols?: string[]
  secret?: boolean
  tri_state?: boolean
+ clear_only?: boolean
 }
 
 export type RemoteImportRuntimeFieldsEnvelope = {
@@ -337,7 +341,11 @@ function importFieldLabel(path: string, fallback?: string): string {
 // signed (declared per row) any number.
 const CATALOG_IMPORT_TYPES: Readonly<Record<string, string>> = {
  string: 'text', int: 'number', float: 'number', boolean: 'boolean', select: 'select', string_list: 'lines',
+ key_value_map: 'key_value_map', object_list: 'object_list', object: 'object',
 }
+
+/** Catalog types the import review edits as a whole value: a key/value table or JSON. */
+export const STRUCTURED_IMPORT_TYPES: ReadonlySet<string> = new Set(['key_value_map', 'object_list', 'object'])
 
 /** The protocols a catalog row applies to, with the versioned HTTP spellings; undefined for a universal row. */
 function catalogImportProtocols(protocols: readonly string[]): string[] | undefined {
@@ -363,6 +371,7 @@ function withCanonicalMetadata(raw: {
  secret?: boolean
  triState?: boolean
  credentialReference?: boolean
+ readOnly?: boolean
  group?: CanonicalRuntimeGroup
  subgroup?: string
 }): ImportRuntimeField {
@@ -708,6 +717,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.accept' },
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.body_encoding' },
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.object_schema' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.extractor_type' },
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.preserve_binary_result' },
  // Java VUser (the runner command, harness, working directory, process cap
  // and enablement are operator-owned and not import settings)
@@ -788,13 +798,54 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.start_url' },
 ]
 
-// Settings DSL validation rejects whenever they hold a value
-// (pkg/dsl/catalog_java_http_validation.go: "is not supported by embedded
-// java_http"). The served catalog still lists them in import scope, so they
-// stay clear-only after a merge: a stored value can be removed, not typed.
-export const IMPORT_CLEAR_ONLY_PATHS: ReadonlySet<string> = new Set([
- 'config.java_http.object_schema',
+// Settings DSL validation rejects whenever they hold a value (the catalog's
+// clear_only rows, such as "is not supported by embedded java_http"). They
+// stay clear-only offline and after a merge: a stored value can be removed,
+// not typed.
+export const IMPORT_CLEAR_ONLY_PATHS: ReadonlySet<string> = new Set(
+ RUNTIME_CONFIG_FIELDS.filter(field => field.clear_only && field.scopes.includes('import')).map(field => field.path),
+)
+
+// Structured settings the import review lists for inspection only; they are
+// edited in Author after import. Run blocks stay script-authored, and these
+// lists nest schedules, exports, certificates or identities that a one-field
+// editor would handle badly. Every other structured setting is editable: a
+// key/value map in a key/value table, a list or object as JSON.
+export const IMPORT_REVIEW_ONLY_PATHS: ReadonlySet<string> = new Set([
+ 'config.run_logic.blocks',
+ 'config.pacing.rate_stages',
+ 'config.web_runtime.data_formatting.chain',
+ 'config.results.property_analytics',
+ 'config.results.csv_exports',
+ 'config.observability.external_metrics',
+ 'config.native_services.live_tables',
+ 'config.java_vuser.classpath_assets',
+ 'config.browser.client_certificates',
+ 'config.browser.session.identities',
 ])
+
+// The review category of a structured setting, as the import POST files it
+// (defaultImportCategoryForCatalogMeta in pkg/api/handlers_import_settings.go).
+const STRUCTURED_CATEGORY_PREFIXES: Array<[string, string]> = [
+ ['config.soap.', 'SOAP'], ['config.web_runtime.', 'HTTP'], ['config.http.', 'HTTP'], ['config.run_logic.', 'Run logic'],
+ ['config.pacing.', 'Pacing'], ['config.results.', 'Diagnostics'], ['config.observability.', 'Diagnostics'],
+ ['config.browser.', 'Browser'], ['config.kafka.', 'Kafka'], ['config.jms.', 'JMS'], ['config.grpc.', 'gRPC'],
+ ['config.appium.', 'Appium'], ['config.java_vuser.', 'Java VUser'], ['config.java_http.', 'Java HTTP'],
+ ['config.native_services.', 'Native services'],
+]
+
+const GROUP_LABEL_BY_ID = Object.fromEntries(RUNTIME_CONFIG_GROUPS.map(group => [group.id, group.label])) as Record<CanonicalRuntimeGroupId, CanonicalRuntimeGroup>
+
+// Every import-scope map, list and object setting of the catalog, so none is
+// left without a row: editable, clear-only or review-only.
+const STRUCTURED_FIELDS: OfflineImportRuntimeField[] = RUNTIME_CONFIG_FIELDS
+ .filter(field => field.scopes.includes('import') && STRUCTURED_IMPORT_TYPES.has(field.type))
+ .map(field => ({
+  category: STRUCTURED_CATEGORY_PREFIXES.find(([prefix]) => field.path.startsWith(prefix))?.[1] ?? GROUP_LABEL_BY_ID[field.group],
+  group: GROUP_LABEL_BY_ID[field.group],
+  path: field.path,
+  readOnly: IMPORT_REVIEW_ONLY_PATHS.has(field.path) || undefined,
+ }))
 
 function buildStaticCatalog(): ImportRuntimeField[] {
  const byPath = new Map<string, ImportRuntimeField>()
@@ -803,7 +854,7 @@ function buildStaticCatalog(): ImportRuntimeField[] {
   const existing = byPath.get(normalized.path)
   byPath.set(normalized.path, existing ? { ...existing, ...normalized } : normalized)
  }
- for (const entry of PROTOCOL_FIELDS) {
+ for (const entry of [...PROTOCOL_FIELDS, ...STRUCTURED_FIELDS]) {
   const normalized = withCanonicalMetadata(entry)
   if (!runtimeSettingEffects[normalized.path]) {
    runtimeSettingEffects[normalized.path] = `Configures ${normalized.label.toLowerCase()} (${normalized.path.replace(/^config\./, '')}) during replay.`
@@ -835,6 +886,10 @@ function normalizeRemoteFieldType(type?: string): string {
   case 'string_list':
   case 'lines':
    return 'lines'
+  case 'key_value_map':
+  case 'object_list':
+  case 'object':
+   return type
   default:
    return 'text'
  }
@@ -864,7 +919,6 @@ export function mergeImportRuntimeFields(
   // resubmits unchanged, and the import POST takes a new value only as a
   // Credentials reference ({{secret.*}}), so it is offered as one.
   if (!remote?.path) continue
-  if (remote.type && ['key_value_map', 'object_list', 'object'].includes(remote.type)) continue
   const existing = byPath.get(remote.path)
   const remoteOptions = selectableOptions(remote.options)
   if (existing) {
@@ -884,7 +938,7 @@ export function mergeImportRuntimeFields(
     protocols: existing.protocols || remote.protocols,
     triState: existing.triState ?? remote.tri_state,
     credentialReference: existing.credentialReference || remote.secret || undefined,
-    clearOnly: existing.clearOnly || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
+    clearOnly: existing.clearOnly || remote.clear_only || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
    })
    continue
   }
@@ -907,7 +961,8 @@ export function mergeImportRuntimeFields(
    protocols: remote.protocols,
    triState: remote.tri_state,
    credentialReference: remote.secret || undefined,
-   clearOnly: IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
+   clearOnly: remote.clear_only || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
+   readOnly: IMPORT_REVIEW_ONLY_PATHS.has(remote.path) || undefined,
   })
  }
  return [...byPath.values()]
@@ -1193,6 +1248,8 @@ export function runtimeSettingRows(
  const current = activeFields.filter(f => {
   if (known.has(f.path)) return false
   const isConfigured = readSetting(script, f.path) !== undefined
+  // A review-only setting has nothing to show until the draft holds a value.
+  if (f.readOnly && !isConfigured) return false
   return (isConfigured || defaults.includes(f.category)) && settingIsRelevant(script, f.path, isConfigured)
  })
  groups['Additional APEX settings'] = current.map(f => ({
@@ -1203,7 +1260,7 @@ export function runtimeSettingRows(
   label: f.label,
   path: f.path,
   imported: 'No source mapping reported',
-  note: draftRuntimeSettingNote(f.path, f.label),
+  note: f.readOnly ? `${draftRuntimeSettingNote(f.path, f.label)} Listed for review only: edit it in Author after import.` : draftRuntimeSettingNote(f.path, f.label),
   field: f,
  }))
  for (const rows of Object.values(groups)) for (const row of rows) {
@@ -1277,6 +1334,11 @@ const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string) => boolean]> 
  ['config.observability.trace_carrier', protocol => protocol === 'kafka' || protocol === 'eventhubs' || protocol.startsWith('jms')],
 ]
 
+function browserSessionIdentityCount(script: ScriptDefinition): number {
+ const identities = readSetting(script, 'config.browser.session.identities')
+ return Array.isArray(identities) ? identities.length : 0
+}
+
 export function settingIsRelevant(script: ScriptDefinition, path: string, isConfigured = false): boolean {
  if (path.startsWith('config.soap.') && script.protocol !== 'soap') return false
  const nativeReplayPolicies = ['http_errors_as_warnings', 'fail_noncritical_resources', 'resource_timeout_as_warning', 'legacy_html_checks', 'dns_cache', 'challenge_delay_ms']
@@ -1287,6 +1349,9 @@ export function settingIsRelevant(script: ScriptDefinition, path: string, isConf
   if (section && !section[1](script.protocol || '')) return false
   // The catalog names the protocols a setting applies to.
   if (script.protocol && catalogFieldAppliesTo(path, script.protocol) === false) return false
+  // Any session setting needs 1 or more identities (pkg/dsl/browser_session.go),
+  // which the review lists but does not edit, so without them it is a dead end.
+  if (path.startsWith('config.browser.session.') && path !== 'config.browser.session.identities' && !browserSessionIdentityCount(script)) return false
  }
  // Runtime spellings: stored "TPS" is tps pacing, "Normal" is gaussian think time,
  // " Gamma " is the gamma arrival process (as Author and the engine read it).

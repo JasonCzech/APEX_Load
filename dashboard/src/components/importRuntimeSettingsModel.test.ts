@@ -328,7 +328,7 @@ describe('importRuntimeSettingsModel', () => {
   expect(merged.find(field => field.path === 'config.database.driver')?.options).toEqual(['sqlite', 'postgres'])
  })
 
- it('merges remote fields from GET /api/v1/scripts/import/settings/fields, offering secrets as Credentials references and skipping non-scalars', async () => {
+ it('merges remote fields from GET /api/v1/scripts/import/settings/fields, offering secrets as Credentials references and keeping map settings', async () => {
   const merged = mergeImportRuntimeFields([
    {
     path: 'config.http.tls.min_version',
@@ -375,7 +375,9 @@ describe('importRuntimeSettingsModel', () => {
   expect(merged.find(field => field.path === 'config.http.auth.password')).toMatchObject({ type: 'text', credentialReference: true })
   expect(merged.find(field => field.path === 'config.http.custom_future_secret')).toMatchObject({ type: 'text', credentialReference: true })
   expect(merged.find(field => field.path === 'config.http.custom_future_secret')).not.toHaveProperty('secret')
-  expect(merged.find(field => field.path === 'config.soap.namespaces')).toBeUndefined()
+  // A map setting is listed and edited as a key/value table, never dropped.
+  expect(merged.find(field => field.path === 'config.soap.namespaces')).toMatchObject({ type: 'key_value_map', category: 'SOAP' })
+  expect(merged.find(field => field.path === 'config.soap.namespaces')?.readOnly).toBeUndefined()
   const futureField = merged.find(field => field.path === 'config.http.custom_future_timeout_ms')
   expect(futureField).toMatchObject({
    category: 'HTTP',

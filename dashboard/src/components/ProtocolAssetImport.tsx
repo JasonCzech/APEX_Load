@@ -2992,7 +2992,10 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               if (!result) return
               advanceReviewGeneration()
               const scripts = generatedScripts.length ? generatedScripts.map((entry, index) => index === selectedScriptIndex ? updated.script : entry) : [updated.script]
-              commitReviewMutation({ ...result, script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: updated.import_draft_expires_at } as ProtocolImportResult, 'Settings applied. Run replay validation again before saving normally.')
+              // The apply re-evaluates the draft: a single-script review shows
+              // the result-level preflight first, so it takes the refreshed one.
+              const refreshedPreflight = updated.script.metadata?.import?.preserved?.replay_preflight as OpenAPIImportResult['preflight'] | undefined
+              commitReviewMutation({ ...result, ...(refreshedPreflight && scripts.length <= 1 ? { preflight: refreshedPreflight } : {}), script: scripts[0], scripts, secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, selectedScriptIndex, updated.script, (updated.secret_binding_requirements || []).map(requirement => ({ ...requirement, script_index: selectedScriptIndex }))), import_draft_expires_at: updated.import_draft_expires_at } as ProtocolImportResult, 'Settings applied. Run replay validation again before saving normally.')
             }}
             settingsDisabled={asyncAPISelectedScriptSaved || Boolean(savedResult && !asyncAPIMultiScript)}
             sharedValues={asyncAPISelectedScriptSaved ? undefined : result.shared_values}
