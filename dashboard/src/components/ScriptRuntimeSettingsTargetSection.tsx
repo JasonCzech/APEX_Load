@@ -59,7 +59,9 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
               <ImportedScheduleMetadata config={script.config} />
             </div>
           )}
+          <div data-catalog-path="config.native_services.live_tables">
           <NativeServicesEditor declarations={script.config.native_services?.live_tables} onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })} />
+          </div>
           <div className="form-grid">
             <label>
               <span>Protocol</span>
@@ -81,7 +83,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
               <input value={script.version} onChange={e => updateField('version', e.target.value)} placeholder="1.0.0" />
             </label>
             {capabilities.requiresBaseURL && (
-              <label>
+              <label data-catalog-path="config.base_url">
                 <span>{baseUrlFieldLabel(script.protocol)}</span>
                 <input data-author-field="base_url" required={requiresScriptBaseURL(script.protocol)} value={script.config.base_url} onChange={e => updateField('config.base_url', e.target.value)} placeholder={isGrpcScript ? 'dns:///api.example.com:443' : isWebSocketScript ? 'wss://api.example.com' : 'https://api.example.com'} />
               </label>

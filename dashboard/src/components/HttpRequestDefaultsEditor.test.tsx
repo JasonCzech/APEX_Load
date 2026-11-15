@@ -77,17 +77,40 @@ describe('HttpRequestDefaultsEditor', () => {
     return { onAddRuntimeAction, onChange }
   }
 
-  it('hides the two-state cookie, cache and trace context controls only when asked', () => {
+  it('offers Default on the cookie, cache and trace controls, which returns them to unset', () => {
+    const select = (path: string) => container.querySelector<HTMLSelectElement>(`[data-catalog-path="${path}"] select`)!
+    let { onChange } = render({ cookies_enabled: false, clear_cookies_per_iteration: true, cache_enabled: true }, 'session')
+    for (const key of ['cookies_enabled', 'clear_cookies_per_iteration', 'cache_enabled'] as const) {
+      act(() => changeSelect(select(`config.http.${key}`), ''))
+      expect(onChange).toHaveBeenLastCalledWith({ [key]: undefined })
+    }
+    render({}, 'session')
+    // Unset reads as Default with the engine default it stands for.
+    expect(select('config.http.cookies_enabled').value).toBe('')
+    expect(select('config.http.cookies_enabled').selectedOptions[0].textContent).toBe('Default (enabled)')
+    expect(select('config.http.cache_enabled').selectedOptions[0].textContent).toBe('Default (disabled)')
+    ;({ onChange } = render({ traceparent: false, traceparent_sampled: false }, 'request'))
+    for (const key of ['traceparent', 'traceparent_sampled'] as const) {
+      expect(select(`config.http.${key}`).value).toBe('false')
+      act(() => changeSelect(select(`config.http.${key}`), ''))
+      expect(onChange).toHaveBeenLastCalledWith({ [key]: undefined })
+    }
+    render({}, 'request')
+    expect(select('config.http.traceparent').selectedOptions[0].textContent).toBe('Default (generate / propagate)')
+    expect(select('config.http.traceparent_sampled').selectedOptions[0].textContent).toBe('Default (sampled)')
+  })
+
+  it('hides the cookie, cache and trace context controls only when asked', () => {
     const texts = () => Array.from(container.querySelectorAll('label')).map(label => (label.querySelector('strong, span')?.textContent || '').trim())
     render({}, 'session')
     expect(texts()).toEqual(expect.arrayContaining(['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache']))
     render({}, 'request')
-    expect(texts()).toEqual(expect.arrayContaining(['Trace context', 'Generated trace sampling']))
+    expect(texts()).toEqual(expect.arrayContaining(['Propagate W3C traceparent header', 'Mark synthesized traceparent as sampled']))
     for (const section of ['session', 'request'] as const) {
       act(() => {
         root.render(<HttpRequestDefaultsEditor hideBooleanPolicyControls onChange={vi.fn()} section={section} value={{}} />)
       })
-      for (const hidden of ['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache', 'Trace context', 'Generated trace sampling']) {
+      for (const hidden of ['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache', 'Propagate W3C traceparent header', 'Mark synthesized traceparent as sampled']) {
         expect(texts()).not.toContain(hidden)
       }
     }

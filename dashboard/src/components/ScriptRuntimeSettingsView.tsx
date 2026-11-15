@@ -8,7 +8,7 @@ import { RuntimeContextSummary, type DebugRuntimeContext } from './RuntimeContex
 import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
 import {
   RuntimeSettingsEditor,
-  catalogFieldsForProtocol,
+  catalogFieldsForScript,
   getCanonicalGroupForSection,
   getCanonicalGroupPanelPointers,
   getCanonicalGroupPanels,
@@ -21,7 +21,7 @@ import {
 } from './runtime-settings'
 import { CanonicalGroupFilterContext } from './runtime-settings/canonicalGroupFilter'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
-import { RUNTIME_SEARCH_TERMS, RUNTIME_WORKSPACE_CATEGORIES, runtimeTimingIssues } from './runtimeWorkspaceModel'
+import { RUNTIME_SEARCH_TERMS, RUNTIME_WORKSPACE_CATEGORIES, runtimeTimingIssueEntries } from './runtimeWorkspaceModel'
 import {
   HTTP_TRANSPORT_PANEL_HEADINGS,
   HTTP_TRANSPORT_TAB_OPTIONS,
@@ -207,7 +207,11 @@ export function ScriptRuntimeSettingsView({
   // section list below them.
   const [search, setSearch] = useState('')
   const [modifiedOnly, setModifiedOnly] = useState(false)
-  const timingIssues = runtimeTimingIssues(script.config)
+  // The Script Editor's settings edit the saved script, so the view is in
+  // author mode unless a caller names another; debugContext only feeds the
+  // Current Debug options preview.
+  const mode: RuntimeSettingsSurfaceMode = editorMode ?? 'author'
+  const timingIssues = runtimeTimingIssueEntries(script.config)
   const ignoredSoapOnHttpNotice = hasIgnoredSoapConfigOnHttpScript(script.protocol, script.config)
   const webSocketSteps = scriptUsesWebSocketSteps(script)
   const capabilities = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps })
@@ -286,7 +290,9 @@ export function ScriptRuntimeSettingsView({
         : transactionRules.length > 0))
   // A section matches the search by its own name, group and keywords, or by
   // the on-screen (catalog) label of a setting it holds.
-  const searchCatalogFields = catalogFieldsForProtocol(script.protocol, editorMode ?? (debugContext ? 'debug' : 'author'))
+  // An HTTP script edits WebSocket settings only once it has WebSocket steps,
+  // so search (the rail's and the section filter's) offers them only then.
+  const searchCatalogFields = catalogFieldsForScript(script.protocol, mode, { webSocketSteps })
   const categoryMatchesSearch = (category: typeof RUNTIME_WORKSPACE_CATEGORIES[number]) => {
     if (runtimeSearchMatches(search, category.label, category.group, category.fields.join(' '), RUNTIME_SEARCH_TERMS[category.id] || '')) return true
     return searchCatalogFields.some(field => {
@@ -317,13 +323,17 @@ export function ScriptRuntimeSettingsView({
     const group = getCanonicalRuntimeGroup(groupId)
     const groupPanels = getCanonicalGroupPanels(groupId, script.protocol, { webSocketSteps })
     const applicable = groupPanels.filter(panel => panel.section !== 'imported_source' || hasImportedRuntimeFiles || hasPreservedRunOrder)
-    const pointers = getCanonicalGroupPanelPointers(groupId, script.protocol, editorMode ?? (debugContext ? 'debug' : 'author'), { webSocketSteps })
+    const pointers = getCanonicalGroupPanelPointers(groupId, script.protocol, mode, { webSocketSteps })
     const panels = applicable.filter(panel => sectionShown(panel.section))
     const sections = [...new Set(panels.map(panel => panel.section))]
     const httpTabs = panels.filter(panel => panel.section === 'http' && panel.httpTransportTab).map(panel => panel.httpTransportTab!)
     const sectionIsActive = (section: RuntimeSettingsSectionId) => sections.includes(section)
     // One sub-section heading per panel; a group with one panel needs none.
     const headed = applicable.length > 1
+    // Each timing issue shows in the sub-section whose fields it is about, and
+    // the heading counts only this group's issues.
+    const sectionTimingIssues = (section: RuntimeSettingsSectionId) => timingIssues.filter(issue => issue.section === section)
+    const groupTimingIssueCount = sections.reduce((count, section) => count + sectionTimingIssues(section).length, 0)
     const subsection = (section: RuntimeSettingsSectionId, body: ReactNode) => (
       <section key={section} className="runtime-group-subsection" data-runtime-section={section} aria-labelledby={headed && section !== 'http' ? `runtime-subsection-${section}` : undefined}>
         {headed && section !== 'http' && (
@@ -331,6 +341,11 @@ export function ScriptRuntimeSettingsView({
             {section === 'jms' ? formatScriptProtocolLabel(script.protocol) : RUNTIME_SUBSECTION_HEADINGS[section]}
             {sectionStatus(section) && <span className="repository-status-pill runtime-subsection-status" data-testid={`runtime-subsection-status-${section}`}>{sectionStatus(section)}</span>}
           </h4>
+        )}
+        {sectionTimingIssues(section).length > 0 && (
+          <ul className="runtime-timing-issues" role="alert" data-testid={`runtime-timing-issues-${section}`}>
+            {sectionTimingIssues(section).map(issue => <li key={issue.message}>{issue.message}</li>)}
+          </ul>
         )}
         {body}
       </section>
@@ -396,12 +411,11 @@ export function ScriptRuntimeSettingsView({
       }
     }
     const evidenceFields = [...new Set(sections.flatMap(section => RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === section)?.fields ?? []))]
-    const timingGroup = groupId === 'think_time' || groupId === 'run_logic_pacing'
     return (
       <div className="runtime-settings-detail" role="region" aria-labelledby="runtime-settings-active-heading" data-active-canonical-group={groupId}>
         <h3 id="runtime-settings-active-heading" className="runtime-active-heading">
           {group.label}
-          {timingGroup && timingIssues.length > 0 && <span className="runtime-settings-heading-issues">{` · ${timingIssues.length} timing issues`}</span>}
+          {groupTimingIssueCount > 0 && <span className="runtime-settings-heading-issues">{` · ${groupTimingIssueCount} timing ${groupTimingIssueCount === 1 ? 'issue' : 'issues'}`}</span>}
         </h3>
         {applicable.length === 0 && pointers.length === 0 && (
           <p className="runtime-settings-empty" role="status" data-testid="runtime-settings-group-empty">
@@ -451,7 +465,6 @@ export function ScriptRuntimeSettingsView({
       Read-only diagnostic: config.soap is present on this HTTP script, but SOAP envelope, WS-Security, and fault settings are ignored when script.protocol is http.
     </div>
   )}
-  {timingIssues.length > 0 && <ul className="runtime-timing-issues" role="alert">{timingIssues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
   <div className="runtime-settings-grid runtime-settings-grid-grouped">
     {renderGroupBody(groupId)}
   </div>
@@ -460,7 +473,8 @@ export function ScriptRuntimeSettingsView({
 
   return (
     <RuntimeSettingsEditor
-      mode={editorMode ?? (debugContext ? 'debug' : 'author')}
+      mode={editorMode ?? 'author'}
+      catalogFields={searchCatalogFields}
       search={search}
       onSearchChange={setSearch}
       protocol={script.protocol}

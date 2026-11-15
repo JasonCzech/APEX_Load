@@ -11,6 +11,7 @@ import { type ScriptConfig } from '../types/scripts'
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { buildEffectiveRuntimeSummary, effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { ARRIVAL_BURSTINESS_HELP } from './runtime-settings/scenarioOverrideOptions'
 
 // The scenario/group override surface: canonical 7-group rail, the override
 // fields Phase 3 adds (base URL, SOAP, TLS max version, auth domain/hosts,
@@ -664,6 +665,8 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     setSelect(control<HTMLSelectElement>('Arrival process', 'select'), 'gamma')
     // Gamma arrivals fail validation without a burstiness above 0.
     expect(payload()).toEqual({ pacing: { arrival_process: 'gamma', burstiness: 1 }, override_fields: ['pacing.arrival_process', 'pacing.burstiness'] })
+    // The same help as Author: the engine reads burstiness as the gamma shape, so below 1 is burstier.
+    expect(container.querySelector('input[aria-label="Arrival burstiness"]')?.closest('label')?.querySelector('small')?.textContent).toBe(ARRIVAL_BURSTINESS_HELP)
     setInput(control<HTMLInputElement>('Arrival PRNG seed', 'input'), '0')
     click(button('Add rate stage'))
     expect(payload()?.pacing).toEqual({ arrival_process: 'gamma', burstiness: 1, seed: 0, rate_stages: [{ duration_seconds: 30, target_tps: 5 }] })

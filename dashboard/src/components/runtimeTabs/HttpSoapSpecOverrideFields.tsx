@@ -6,6 +6,7 @@ import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } 
 import { editorRuntimeFieldLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import {
   httpSoapSharedControlPaths,
+  httpSoapSpecDefaultOn,
   requireHttpSoapOverrideFieldSpec,
   type HttpSoapOverrideFieldSpec,
   type HttpSoapOverrideTab,
@@ -100,9 +101,10 @@ function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; la
       )
     }
     case 'tri': {
-      const inheritedOn = spec.defaultOn ? inherited !== false : Boolean(inherited)
+      const defaultOn = httpSoapSpecDefaultOn(path)
+      const inheritedOn = defaultOn ? inherited !== false : Boolean(inherited)
       const effective = ctx.effectiveAt(path)
-      const effectiveOn = spec.defaultOn ? effective !== false : Boolean(effective)
+      const effectiveOn = defaultOn ? effective !== false : Boolean(effective)
       return (
         <div data-http-soap-spec={path}>
           <TriStateOverrideSelect label={label} value={ctx.boolOverride(path)}

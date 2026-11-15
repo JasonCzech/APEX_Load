@@ -12,7 +12,7 @@ import {
 } from './httpRequestDefaultsModel'
 import { httpSequenceRequests } from './scriptActionHelpers'
 import { isRecordedStateHeader } from './credentialPreviewPolicy'
-import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
+import { TriStateField } from './RuntimeConfigFieldControls'
 
 export type HTTPRuntimeActionType = 'cookie_clear' | 'cache_clear' | 'http_connections_close'
 
@@ -597,22 +597,19 @@ export default function HttpRequestDefaultsEditor({
           <div className="http-settings-card-heading">
             <div><h5 id="session-policy-heading">Cookie Jar & Cache Lifecycle</h5><p>Control state learned from responses independently from pinned cookies.</p></div>
           </div>
+          {/* Tri-state: Default leaves the key unset, so the engine default applies. */}
+          {!hideBooleanPolicyControls && (
+            <div className="form-grid" data-testid="http-cookie-cache-policy">
+              <TriStateField path="config.http.cookies_enabled" value={value.cookies_enabled} onChange={next => onChange({ cookies_enabled: next })}
+                hint={<small className="form-hint">Store and send cookies learned from server responses.</small>} />
+              <TriStateField path="config.http.clear_cookies_per_iteration" value={value.clear_cookies_per_iteration} disabled={newUserEachIteration} onChange={next => onChange({ clear_cookies_per_iteration: next })}
+                hint={<small className="form-hint">Start each iteration without response-created cookie state.</small>} />
+              <TriStateField path="config.http.cache_enabled" value={value.cache_enabled} onChange={next => onChange({ cache_enabled: next })}
+                hint={<small className="form-hint">Maintain a bounded per-VUser response cache.</small>} />
+            </div>
+          )}
           <div className="scenario-option-grid">
-            {!hideBooleanPolicyControls && (<>
-            <label className={`scenario-option-card ${value.cookies_enabled !== false ? 'selected' : ''}`}>
-              <input type="checkbox" checked={value.cookies_enabled !== false} onChange={event => onChange({ cookies_enabled: event.target.checked })} />
-              <div><strong>{runtimeConfigFieldLabel('http.cookies_enabled')}</strong><span>Store and send cookies learned from server responses.</span></div>
-            </label>
-            <label className={`scenario-option-card ${value.clear_cookies_per_iteration ? 'selected' : ''}`}>
-              <input type="checkbox" checked={Boolean(value.clear_cookies_per_iteration)} disabled={newUserEachIteration} onChange={event => onChange({ clear_cookies_per_iteration: event.target.checked })} />
-              <div><strong>{runtimeConfigFieldLabel('http.clear_cookies_per_iteration')}</strong><span>Start each iteration without response-created cookie state.</span></div>
-            </label>
-            <label className={`scenario-option-card ${value.cache_enabled ? 'selected' : ''}`}>
-              <input type="checkbox" checked={Boolean(value.cache_enabled)} onChange={event => onChange({ cache_enabled: event.target.checked })} />
-              <div><strong>{runtimeConfigFieldLabel('http.cache_enabled')}</strong><span>Maintain a bounded per-VUser response cache.</span></div>
-            </label>
-            </>)}
-            <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`}>
+            <label className={`scenario-option-card ${newUserEachIteration ? 'selected' : ''}`} data-catalog-path="config.browser_emulation.cache.new_user_each_iteration">
               <input type="checkbox" checked={newUserEachIteration} onChange={event => onNewUserEachIterationChange?.(event.target.checked)} />
               <div><strong>Simulate a new user each iteration</strong><span>Clear both learned cookies and simulated cache before the next iteration.</span></div>
             </label>
@@ -653,7 +650,7 @@ export default function HttpRequestDefaultsEditor({
         </div>
       )}
 
-      <section className="http-settings-card" aria-labelledby="default-header-heading">
+      <section className="http-settings-card" aria-labelledby="default-header-heading" data-catalog-path="config.http.default_header_list">
         <div className="http-settings-card-heading">
           <div><h5 id="default-header-heading">Default Request Headers</h5><p>Applied to every authored HTTP request. Action-level headers override matching names.</p></div>
           <div className="http-settings-heading-actions">
@@ -688,9 +685,9 @@ export default function HttpRequestDefaultsEditor({
         )}
         <datalist id={suggestionId}>{COMMON_HEADERS.map(name => <option value={name} key={name}>{name}</option>)}</datalist>
         {headers.length === 0 ? (
-          <div className="http-settings-empty">No custom defaults. Typed browser identity and tracing settings still apply.</div>
+          <div className="http-settings-empty" data-catalog-path="config.http.default_headers">No custom defaults. Typed browser identity and tracing settings still apply.</div>
         ) : (
-          <div className="http-header-grid" role="table" aria-label="Default HTTP headers">
+          <div className="http-header-grid" role="table" aria-label="Default HTTP headers" data-catalog-path="config.http.default_headers">
             <div className="http-header-grid-head" role="row">
               <span role="columnheader">Enabled</span><span role="columnheader">Name</span><span role="columnheader">Value</span><span role="columnheader">Insert</span><span role="columnheader">Actions</span>
             </div>
@@ -730,12 +727,12 @@ export default function HttpRequestDefaultsEditor({
       <section className="http-settings-card" aria-labelledby="typed-default-heading">
         <div className="http-settings-card-heading"><div><h5 id="typed-default-heading">Typed Request Behavior</h5><p>Use dedicated controls for browser identity and trace generation; custom rows above remain authoritative.</p></div></div>
         <div className="form-grid">
-          <label className="full-width"><span>User-Agent</span><input value={value.user_agent || ''} onChange={event => onChange({ user_agent: event.target.value || undefined })} placeholder="Mozilla/5.0 …" /></label>
-          <label><span>Accept-Encoding</span><input value={value.accept_encoding || ''} onChange={event => onChange({ accept_encoding: event.target.value || undefined })} placeholder="gzip, deflate, br" /></label>
-          <label><span>Accept-Language</span><input value={value.accept_language || ''} onChange={event => onChange({ accept_language: event.target.value || undefined })} placeholder="en-US,en;q=0.9" /></label>
+          <label className="full-width" data-catalog-path="config.http.user_agent"><span>User-Agent</span><input value={value.user_agent || ''} onChange={event => onChange({ user_agent: event.target.value || undefined })} placeholder="Mozilla/5.0 …" /></label>
+          <label data-catalog-path="config.http.accept_encoding"><span>Accept-Encoding</span><input value={value.accept_encoding || ''} onChange={event => onChange({ accept_encoding: event.target.value || undefined })} placeholder="gzip, deflate, br" /></label>
+          <label data-catalog-path="config.http.accept_language"><span>Accept-Language</span><input value={value.accept_language || ''} onChange={event => onChange({ accept_language: event.target.value || undefined })} placeholder="en-US,en;q=0.9" /></label>
           {!hideBooleanPolicyControls && (<>
-          <label><span>Trace context</span><select value={value.traceparent === false ? 'false' : 'true'} onChange={event => onChange({ traceparent: event.target.value === 'true' })}><option value="true">Generate / propagate</option><option value="false">Disabled</option></select></label>
-          <label><span>Generated trace sampling</span><select value={value.traceparent_sampled === false ? 'false' : 'true'} onChange={event => onChange({ traceparent_sampled: event.target.value === 'true' })}><option value="true">Sampled</option><option value="false">Not sampled</option></select></label>
+          <TriStateField label="Trace context" path="config.http.traceparent" value={value.traceparent} enabledLabel="Generate / propagate" onChange={next => onChange({ traceparent: next })} />
+          <TriStateField label="Generated trace sampling" path="config.http.traceparent_sampled" value={value.traceparent_sampled} enabledLabel="Sampled" disabledLabel="Not sampled" onChange={next => onChange({ traceparent_sampled: next })} />
           </>)}
         </div>
       </section>

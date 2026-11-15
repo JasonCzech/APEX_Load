@@ -33,6 +33,8 @@ import {
   summarizeRuntimeSettingsReview,
   syncSOAPEnvelopeNamespace,
   transitionScriptProtocol,
+  isUntouchedProtocolSeed,
+  SCRIPT_PROTOCOL_OPTIONS,
 } from './scriptEditorRuntimeSettingsModel'
 
 function runtimeConfig(): ScriptConfig {
@@ -590,5 +592,47 @@ describe('run block and list helpers', () => {
     expect(scriptHasLLMActions({
       actions: [{ name: 'loop', type: 'control_loop', target: '', control: { steps: [{ name: 'c', type: 'http_request', target: '/', params: { llm_dialect: 'openai' } }] } }],
     } as Parameters<typeof scriptHasLLMActions>[0])).toBe(true)
+  })
+})
+
+describe('transitionScriptProtocol on a new draft', () => {
+  const draft = (): ScriptDefinition => ({ name: 'New draft', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] })
+
+  it('replaces the previous choice: its untouched first step and protocol block go', () => {
+    const websocket = transitionScriptProtocol(draft(), 'websocket').script
+    expect(isUntouchedProtocolSeed(websocket)).toBe(true)
+    const grpc = transitionScriptProtocol(websocket, 'grpc').script
+    expect(grpc.actions.map(action => action.name)).toEqual(['Unary_Call'])
+    expect(grpc.config.websocket).toBeUndefined()
+    expect(grpc.config.grpc).toBeTruthy()
+
+    const http = transitionScriptProtocol(transitionScriptProtocol(draft(), 'soap').script, 'http').script
+    expect(http.config.soap).toBeUndefined()
+    expect(http.actions).toEqual([])
+  })
+
+  it('keeps a step or block the author changed', () => {
+    const websocket = transitionScriptProtocol(draft(), 'websocket').script
+    const edited = { ...websocket, actions: [{ ...websocket.actions[0], target: 'wss://changed.test' }], config: { ...websocket.config, websocket: { ...websocket.config.websocket, origin: 'https://o.test' } } }
+    expect(isUntouchedProtocolSeed(edited)).toBe(false)
+    const grpc = transitionScriptProtocol(edited, 'grpc').script
+    expect(grpc.actions.map(action => action.target)).toEqual(['wss://changed.test'])
+    expect(grpc.config.websocket?.origin).toBe('https://o.test')
+  })
+
+  it('keeps settings of the WebSocket block it re-enters', () => {
+    const script = { ...draft(), config: { base_url: '', websocket: { callback_interval_ms: 250 } } }
+    expect(transitionScriptProtocol(script, 'websocket').script.config.websocket?.callback_interval_ms).toBe(250)
+  })
+
+  it('gives a Kafka draft its defaults and first step', () => {
+    const kafka = transitionScriptProtocol(draft(), 'kafka')
+    expect(kafka.script.config.kafka).toMatchObject({ acks: 'all', mock: true })
+    expect(kafka.script.actions.map(action => action.type)).toEqual(['kafka_produce'])
+    expect(kafka.selectedFirstAction).toBe(true)
+  })
+
+  it('offers only protocols the engine can run', () => {
+    expect(SCRIPT_PROTOCOL_OPTIONS.map(option => option.value)).not.toContain('https')
   })
 })

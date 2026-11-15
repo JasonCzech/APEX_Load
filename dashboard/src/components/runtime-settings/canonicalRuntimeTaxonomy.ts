@@ -379,14 +379,22 @@ const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3'
  * Config subtrees a mode's editor has no control for. Search never offers
  * them there, so a pill never points at a panel without the setting (the
  * Author view shows the browser observer session only as a read-only summary
- * and has no HAR SLA or HAR directory control; those are set in the script
- * source or a scenario override).
+ * and has no HAR directory control; those are set in the script source or a
+ * scenario override).
  */
 const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly string[]>> = {
   author: [
     'browser.session',
-    'browser.har_sla_threshold_ms',
     'browser.har_artifact_dir',
+    // Imported JMeter and sampler schedule metadata is preserved for scenario
+    // conversion and shown only as a read-only notice when present.
+    'jmeter',
+    'sampler_schedules',
+    // The script-level value has no effect (only an action's think time reads
+    // it); a stored one shows a notice with a clear action.
+    'think_time.force',
+    // The script protocol (jms-solace, jms-ibmmq, ...) names the JMS provider.
+    'jms.provider',
   ],
 }
 
@@ -460,9 +468,28 @@ export function catalogFieldsForProtocol(
   mode: RuntimeSettingsEditorMode,
 ): readonly CanonicalCatalogFieldRef[] {
   const catalogProtocol = catalogProtocolName(protocol)
+  // A clear-only setting (validation rejects any value) has no entry control
+  // in Author: a stored value shows with a remove action, so search does not
+  // offer it as a setting to edit.
   return RUNTIME_CONFIG_FIELDS.filter(field =>
     field.scopes.includes(mode) && (field.protocols.includes('*') || field.protocols.includes(catalogProtocol))
+    && !(mode === 'author' && field.clear_only)
     && runtimePathHasPanel(field.path, mode))
+}
+
+/**
+ * The catalog rows a script's settings view offers in search: those of
+ * catalogFieldsForProtocol, less the WebSocket settings of a script that
+ * shows no WebSocket section (an HTTP script without WebSocket steps).
+ */
+export function catalogFieldsForScript(
+  protocol: string | undefined,
+  mode: RuntimeSettingsEditorMode,
+  context: { webSocketSteps?: boolean } = {},
+): readonly CanonicalCatalogFieldRef[] {
+  const fields = catalogFieldsForProtocol(protocol, mode)
+  if (normalizeRuntimeProtocol(protocol) === 'websocket' || context.webSocketSteps) return fields
+  return fields.filter(field => !field.path.startsWith('config.websocket.'))
 }
 
 export function isHttpLikeRuntimeProtocol(protocol?: string): boolean {

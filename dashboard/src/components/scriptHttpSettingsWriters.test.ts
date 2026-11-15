@@ -12,7 +12,8 @@ describe('scriptHTTPSettingsWriters', () => {
     const update = vi.fn()
     expect(scriptHTTPSettingsWriters(script({ http: { cache_enabled: false }, browser_emulation: { cache: { simulate_cache: true } } }), update).httpSettingsValue.cache_enabled).toBe(true)
     expect(scriptHTTPSettingsWriters(script({ http: { cache_enabled: true } }), update).httpSettingsValue.cache_enabled).toBe(true)
-    expect(scriptHTTPSettingsWriters(script({}), update).httpSettingsValue.cache_enabled).toBe(false)
+    // Neither block sets it: unset, so the control shows the engine default.
+    expect(scriptHTTPSettingsWriters(script({}), update).httpSettingsValue.cache_enabled).toBeUndefined()
   })
 
   it('turns the cache off in both blocks and drops the cache options that need it', () => {

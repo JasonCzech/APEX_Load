@@ -46,7 +46,7 @@ describe('HTTP and SOAP override field specs parity with pkg/dsl/config_catalog.
       const field = catalogOverrideFields.find(candidate => candidate.path === spec.path)!
       if (!(KINDS_FOR_TYPE[field.type] ?? []).includes(spec.kind)) problems.push(`${spec.path}: ${spec.kind} for a ${field.type}`)
       if (Boolean(field.secret) !== (spec.kind === 'secret')) problems.push(`${spec.path}: secret ${String(field.secret)} but kind ${spec.kind}`)
-      if (spec.kind === 'tri' && Boolean(spec.defaultOn) !== (field.default === true)) problems.push(`${spec.path}: defaultOn ${String(spec.defaultOn)}, catalog default ${String(field.default)}`)
+      // A tri-state's engine default is the catalog's (httpSoapSpecDefaultOn), so nothing here can drift from it.
       if (field.max !== undefined && spec.max !== undefined && spec.max !== field.max) problems.push(`${spec.path}: max ${spec.max}, catalog ${field.max}`)
       if (field.min !== undefined && spec.min !== undefined && spec.min < field.min) problems.push(`${spec.path}: min ${spec.min} below catalog ${field.min}`)
     }

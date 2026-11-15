@@ -227,10 +227,14 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
         .map(field => getRuntimeFieldLocation(field.path, protocol))
         .filter((location): location is NonNullable<typeof location> => location !== null)
       if (rendered.length === 0) continue
+      // The group is the page: it shows every panel holding its settings (a
+      // Kafka script's Target & identity shows Script configuration and Kafka).
       const destination = getCanonicalGroupDestination(group.id, protocol)
-      const opensOne = rendered.some(location => location.section === destination.section
-        && (location.section !== 'http' || location.httpTransportTab === destination.httpTransportTab))
-      expect(opensOne, `${group.id} -> ${destination.section}${destination.httpTransportTab ? `/${destination.httpTransportTab}` : ''}`).toBe(true)
+      const panels = getCanonicalGroupPanels(group.id, protocol)
+      expect(panels.some(panel => panel.section === destination.section), `${group.id}: destination ${destination.section} is one of its panels`).toBe(true)
+      const opensOne = rendered.some(location => panels.some(panel => panel.section === location.section
+        && (location.section !== 'http' || panel.httpTransportTab === location.httpTransportTab)))
+      expect(opensOne, `${group.id} -> ${panels.map(panel => panel.section).join(', ')}`).toBe(true)
     }
   })
 

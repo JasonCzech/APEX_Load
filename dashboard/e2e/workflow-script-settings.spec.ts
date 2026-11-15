@@ -63,7 +63,9 @@ test('runtime evidence uses the imported source treatment and keeps checkbox con
   await expect(evidence.locator('.runtime-evidence-row-details').first()).toBeVisible()
   await expect(evidence.locator('.runtime-evidence-row-details details')).toHaveCount(0)
   await expect(evidence).not.toContainText('Check protocol applicability')
-  const cookieToggle = runtime.locator('.scenario-option-card').filter({ hasText: 'Enable cookie jar' })
+  // The cookie jar and cache are tri-state selects; the new-user switch keeps the checkbox card.
+  await expect(runtime.locator('[data-catalog-path="config.http.cookies_enabled"] select')).toBeVisible()
+  const cookieToggle = runtime.locator('.scenario-option-card').filter({ hasText: 'Simulate a new user each iteration' })
   const checkAlignment = async () => {
     const metrics = await cookieToggle.evaluate(label => {
       const checkbox = label.querySelector('input[type="checkbox"]')!

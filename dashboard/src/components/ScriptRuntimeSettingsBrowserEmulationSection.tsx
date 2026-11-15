@@ -44,7 +44,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
           <div className="settings-sub-group">
             <h5>Browser Selection</h5>
             <div className="form-grid">
-              <div className="runtime-checkbox-list full-width" role="radiogroup" aria-label="Browser selection mode">
+              <div className="runtime-checkbox-list full-width" role="radiogroup" aria-label="Browser selection mode" data-catalog-path="config.browser_emulation.mode">
                 <label className="checkbox-label">
                   <input
                     type="radio"
@@ -64,7 +64,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                   <span>Custom browser</span>
                 </label>
               </div>
-              <label>
+              <label data-catalog-path="config.browser_emulation.browser_type">
                 <span>Browser</span>
                 <select
                   value={browserEmulation?.browser_type || ''}
@@ -87,7 +87,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                   ))}
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.browser_emulation.browser_version">
                 <span>Version</span>
                 <select
                   value={browserEmulation?.browser_version || ''}
@@ -101,7 +101,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                   ))}
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.browser_emulation.platform">
                 <span>Platform</span>
                 <select
                   value={browserEmulation?.platform || ''}
@@ -117,7 +117,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                   ))}
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.browser_emulation.language">
                 <span>Language</span>
                 <select
                   value={browserEmulation?.language || ''}
@@ -130,7 +130,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                   ))}
                 </select>
               </label>
-              <label className="full-width">
+              <label data-catalog-path="config.browser_emulation.custom_user_agent" className="full-width">
                 <span>Custom User-Agent</span>
                 <input
                   value={browserEmulation?.custom_user_agent || ''}
@@ -151,7 +151,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                 </span>
               )}
             </div>
-            <div className="http-cache-canonical-note" role="note">
+            <div className="http-cache-canonical-note" role="note" data-catalog-path="config.browser_emulation.cache.simulate_cache">
               <span>Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.</span>
               <button type="button" className="link-button" onClick={() => {
                 selectRuntimeSettingsSection('http')
@@ -159,7 +159,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
               }}>Open Session &amp; Cache</button>
             </div>
             <div className="runtime-checkbox-list" aria-label="Browser cache simulation">
-              <label className="checkbox-label checkbox-label-indented">
+              <label data-catalog-path="config.browser_emulation.cache.cache_content_urls" className="checkbox-label checkbox-label-indented">
                 <input
                   type="checkbox"
                   checked={browserEmulationCache?.cache_content_urls || false}
@@ -168,7 +168,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                 />
                 <span>Cache URLs requiring content (HTMLs)</span>
               </label>
-              <label className="checkbox-label checkbox-label-indented">
+              <label data-catalog-path="config.browser_emulation.cache.check_newer_versions" className="checkbox-label checkbox-label-indented">
                 <input
                   type="checkbox"
                   checked={browserEmulationCache?.check_newer_versions || false}
@@ -177,7 +177,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                 />
                 <span>Check for newer versions of stored pages on every visit</span>
               </label>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.browser_emulation.cache.download_non_html_resources" className="checkbox-label">
                 <input
                   type="checkbox"
                   checked={browserEmulationCache?.download_non_html_resources || false}
@@ -185,7 +185,7 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
                 />
                 <span>Download non-HTML resources</span>
               </label>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.browser_emulation.cache.simulate_prefetch" className="checkbox-label">
                 <input
                   type="checkbox"
                   checked={browserEmulationCache?.simulate_prefetch || false}

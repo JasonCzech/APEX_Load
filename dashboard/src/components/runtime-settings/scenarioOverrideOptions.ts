@@ -180,6 +180,12 @@ export const MAX_THINK_TIME_PERCENT = 10000
 /** pkg/dsl validate: pacing.burstiness above 0 and at most 1000 for gamma arrivals. */
 export const MAX_ARRIVAL_BURSTINESS = 1000
 
+/**
+ * What burstiness does: the engine uses it as the gamma shape k, so the gap
+ * variance is 1/k of a Poisson process's (pkg/engine/arrival_process.go).
+ */
+export const ARRIVAL_BURSTINESS_HELP = '1.0 matches Poisson; values below 1 make arrivals burstier, values above 1 make them more regular.'
+
 /** The select options by DSL config path, for the catalog parity test. */
 export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly OverrideOption[]>> = {
   'config.think_time.type': THINK_TIME_TYPE_OPTIONS,

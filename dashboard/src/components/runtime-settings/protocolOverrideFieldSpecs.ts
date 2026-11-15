@@ -1,5 +1,5 @@
 import type { RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
-import { runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 
 // The override fields the scenario and group runtime editor offers for the
 // native protocol sections, the complete websocket section and the Java Env
@@ -159,34 +159,6 @@ export type ProtocolOverrideSpecSection = RuntimeProtocolSectionKey | 'websocket
 
 /** Help shown under jms.message_vpn: only the sidecar adapter receives it (pkg/protocol/jms). */
 export const JMS_MESSAGE_VPN_HELP = 'Used only with the sidecar adapter (properties.adapter=sidecar). The built-in AMQP adapter selects the VPN from the broker URL port or TLS SNI.'
-
-/**
- * The accepted range of each number field: the `maximum` of its DSL jsonschema tag
- * (docs/dsl.schema.json; protocolOverrideFieldSpecs.parity.test.ts keeps them in
- * step) and the validator-only minimums (pkg/dsl/catalog_eventhubs_validation.go:
- * a set tail poll interval is 10000-300000). Every number field is a whole number
- * no lower than 0; 0 is the explicit "engine default" for the fields that have one.
- */
-export const PROTOCOL_OVERRIDE_NUMBER_BOUNDS: Readonly<Record<string, { min?: number; max?: number }>> = {
-  'kafka.partitions': { max: 1000000 },
-  'kafka.timeout_ms': { max: 3600000 },
-  'kafka.max_message_bytes': { max: 67108864 },
-  'kafka.schema_id': { max: 2147483647 },
-  'jms.timeout_ms': { max: 3600000 },
-  'eventhubs.processor_max_partitions': { max: 32 },
-  'eventhubs.owner_level': { max: 9007199254740991 },
-  'eventhubs.tail_poll_interval_ms': { min: 10000, max: 300000 },
-  'eventhubs.timeout_ms': { max: 3600000 },
-  'grpc.max_recv_msg_size': { max: 8388608 },
-  'grpc.timeout_ms': { max: 3600000 },
-  'database.query_timeout_ms': { max: 3600000 },
-  'websocket.callback_interval_ms': { max: 60000 },
-  'websocket.read_timeout_ms': { max: 3600000 },
-  'websocket.write_timeout_ms': { max: 3600000 },
-  'websocket.max_message_size': { max: 16777216 },
-  'java_vuser.startup_timeout_ms': { max: 3600000 },
-  'java_vuser.action_timeout_ms': { max: 3600000 },
-}
 
 /** The out-of-range message for a typed number, or undefined when it is accepted (0 always is). */
 export function protocolOverrideNumberIssue(path: string, value: unknown): string | undefined {
@@ -483,3 +455,30 @@ export const PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS: Readonly<Record<string, 
   'eventhubs.connection_string': 'eventhubs.connection_string_secret',
   'eventhubs.connection_string_secret': 'eventhubs.connection_string',
 }
+
+/**
+ * Minimums only the validator states (pkg/dsl/catalog_eventhubs_validation.go:
+ * a set tail poll interval is 10000-300000); 0 stays the explicit engine default.
+ */
+const VALIDATOR_ONLY_NUMBER_MINIMUMS: Readonly<Record<string, number>> = {
+  'eventhubs.tail_poll_interval_ms': 10000,
+}
+
+/**
+ * The accepted range of each number field, read from the generated catalog
+ * (its max is the DSL jsonschema `maximum`; protocolOverrideFieldSpecs.parity.test.ts
+ * keeps them in step) plus the validator-only minimums. Every number field is
+ * a whole number no lower than 0; 0 is the explicit "engine default" for the
+ * fields that have one.
+ */
+export const PROTOCOL_OVERRIDE_NUMBER_BOUNDS: Readonly<Record<string, { min?: number; max?: number }>> = Object.fromEntries(
+  Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat()
+    .filter(spec => spec.kind === 'number')
+    .flatMap(spec => {
+      const field = runtimeConfigField(spec.path)
+      const min = VALIDATOR_ONLY_NUMBER_MINIMUMS[spec.path]
+      const max = field?.max
+      if (min === undefined && max === undefined) return []
+      return [[spec.path, { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max: field?.exclusive_max ? max - 1 : max } : {}) }]]
+    }),
+)

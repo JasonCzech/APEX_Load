@@ -2420,6 +2420,11 @@ describe('RuntimeSettingsGroupEditor', () => {
 
     render(last)
     clickTab('Error Handling')
+    // The compact callback row beside the groups shows its provenance and a reset, like the tab control.
+    const compact = container.querySelector('.runtime-apply-row [data-override-path="websocket.callback_interval_ms"]')
+    expect(compact).toBeTruthy()
+    expect(compact?.querySelector('.repository-status-pill')?.textContent).toBe('Scenario default')
+    expect(compact?.querySelector('button[aria-label="Reset Callback dispatch interval (ms) to inherited"]')).toBeTruthy()
     act(() => setSelectValue(findLabeledControl<HTMLSelectElement>('Continue iteration on action error', 'select'), 'false'))
     last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1] as ScenarioRuntimeSettingsDraft
     // The scripts' retries, delays and the rest of each section keep applying.

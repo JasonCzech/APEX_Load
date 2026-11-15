@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CANONICAL_RUNTIME_GROUPS,
   CANONICAL_RUNTIME_GROUP_IDS,
+  catalogFieldsForProtocol,
   getCanonicalGroupDestination,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForPath,
@@ -18,6 +19,7 @@ import {
   runtimePathInMode,
 } from './canonicalRuntimeTaxonomy'
 import { canonicalGroupMatchesSearch, canonicalGroupSearchFieldMatches } from './canonicalRuntimeGroupSearch'
+import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 
 describe('canonicalRuntimeTaxonomy', () => {
   it('defines the canonical 7-group taxonomy in exact order with sentence-case labels', () => {
@@ -367,9 +369,20 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(runtimePathInMode('script.name', 'scenario')).toBe(true)
   })
 
+  it('does not offer clear-only settings to edit in Author search, while import still lists them', () => {
+    const clearOnly = RUNTIME_CONFIG_FIELDS.filter(field => field.clear_only).map(field => field.path)
+    expect(clearOnly).toEqual(expect.arrayContaining(['config.java_http.object_schema', 'config.kafka.properties']))
+    for (const protocol of ['java_http', 'kafka']) {
+      expect(catalogFieldsForProtocol(protocol, 'author').filter(field => clearOnly.includes(field.path)).map(field => field.path)).toEqual([])
+      expect(catalogFieldsForProtocol(protocol, 'import').some(field => clearOnly.includes(field.path))).toBe(true)
+    }
+  })
+
   it('never offers a search hit on a field the mode does not edit', () => {
     const think = getCanonicalRuntimeGroup('think_time')
-    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'author')).toEqual(['think_time.force'])
+    // Author has no control for the script-level force (runs ignore it; a stored
+    // one shows a notice), so its search does not offer it either.
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'author')).toEqual([])
     expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'scenario')).toEqual([])
     expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'debug')).toEqual([])
     expect(canonicalGroupMatchesSearch(think, 'think_time.force', undefined, 'scenario')).toBe(false)

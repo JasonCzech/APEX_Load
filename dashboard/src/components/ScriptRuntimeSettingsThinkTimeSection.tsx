@@ -103,10 +103,10 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
       </button>
       {runtimeSectionIsActive('think') && (
         <div className="section-body">
-          <label className="checkbox-label"><input type="checkbox" aria-label="Enable think time" checked={!script.config.think_time?.ignore && thinkTimeType !== 'none'} onChange={event => updateField('config.think_time', { ...script.config.think_time, ignore: !event.target.checked, type: thinkTimeType === 'none' ? 'fixed' : thinkTimeType })} />Enable think time</label>
+          <label className="checkbox-label" data-catalog-path="config.think_time.ignore"><input type="checkbox" aria-label="Enable think time" checked={!script.config.think_time?.ignore && thinkTimeType !== 'none'} onChange={event => updateField('config.think_time', { ...script.config.think_time, ignore: !event.target.checked, type: thinkTimeType === 'none' ? 'fixed' : thinkTimeType })} />Enable think time</label>
           <p>{effectiveThinkTimeLabel(script.config)}. Think time occurs between actions; iteration pacing controls when the next iteration begins.</p>
           <fieldset disabled={script.config.think_time?.ignore || thinkTimeType === 'none'}><legend className="sr-only">Think time settings</legend><div className="form-grid">
-            <label>
+            <label data-catalog-path="config.think_time.type">
               <span>{runtimeConfigFieldDisplayLabel('config.think_time.type')}</span>
               <select value={thinkTimeType}
                 onChange={e => updateField(
@@ -123,14 +123,14 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
             </label>
             {thinkTimeType === 'random_percentage' && <ThinkTimePercentageInputs value={script.config.think_time} onChange={updateThinkTime} />}
             {(thinkTimeUsesMean(thinkTimeType) || thinkTimeType === 'exponential') && (
-              <label>
+              <label data-catalog-path="config.think_time.mean_ms">
                 <span>Mean (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.think_time?.mean_ms}
                   onChangeMs={value => updateThinkTime({ mean_ms: value ?? 0 })} />
               </label>
             )}
             {thinkTimeUsesStdDeviation(thinkTimeType) && (
-              <label>
+              <label data-catalog-path="config.think_time.std_ms">
                 <span>Std Dev (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.think_time?.std_ms}
                   onChangeMs={value => updateThinkTime({ std_ms: value ?? 0 })} />
@@ -138,12 +138,12 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
             )}
             {(thinkTimeUsesBounds(thinkTimeType) || thinkTimeType === 'exponential') && (
               <>
-                <label>
+                <label data-catalog-path="config.think_time.min_ms">
                   <span>Min (s)</span>
                   <SecondsFromMillisecondsInput valueMs={script.config.think_time?.min_ms}
                     onChangeMs={value => updateThinkTime({ min_ms: value ?? 0 })} />
                 </label>
-                <label>
+                <label data-catalog-path="config.think_time.max_ms">
                   <span>{thinkTimeType === 'exponential' ? 'Cap base (s)' : 'Max (s)'}</span>
                   <SecondsFromMillisecondsInput valueMs={script.config.think_time?.max_ms}
                     onChangeMs={value => updateThinkTime({ max_ms: value ?? 0 })} />
@@ -161,7 +161,7 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
               value={script.config.think_time?.multiplier}
               onValueChange={multiplier => updateThinkTime({ multiplier })}
             />
-            <label>
+            <label data-catalog-path="config.think_time.limit_ms">
               <span>{runtimeConfigFieldDisplayLabel('config.think_time.limit_ms', { unit: 's' })}</span>
               <SecondsFromMillisecondsInput valueMs={script.config.think_time?.limit_ms} placeholder="0 = no limit"
                 onChangeMs={value => updateThinkTime({ limit_ms: value ?? 0 })} />
@@ -169,7 +169,7 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
             {script.config.think_time?.force && (
               // The engine reads force only from an action's think_time; the
               // script-level policy drops it, so it is not offered as a control.
-              <p className="full-width" role="note" data-testid="script-think-time-force-notice">
+              <p className="full-width" role="note" data-testid="script-think-time-force-notice" data-catalog-path="config.think_time.force">
                 Force exact think time is set on the script, where runs ignore it: it applies only to an action&apos;s own think time.{' '}
                 <button
                   type="button"

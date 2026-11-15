@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
-import { CANONICAL_RUNTIME_GROUP_IDS, catalogFieldsForProtocol, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { CANONICAL_RUNTIME_GROUP_IDS, catalogFieldsForProtocol, catalogFieldsForScript, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { isGoverningRuntimeControl } from './runtime-settings/focusRuntimeSettingControl'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -509,8 +510,66 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(misplaced).toEqual([])
   })
 
+  // Every setting Author search offers opens a group that renders its control
+  // (data-catalog-path, so the hit can take focus) or, while the current mode
+  // hides it, the mode control that reveals it. A setting with no Author
+  // control is not offered (PATHS_WITHOUT_PANEL, clear-only rows).
+  const sweepConfigs: Record<string, Partial<ScriptConfig>> = {
+    ...placementConfigs,
+    'jms-ibmmq': { jms: {} } as Partial<ScriptConfig>,
+    'jms-servicebus': { jms: {} } as Partial<ScriptConfig>,
+  }
+  it.each(Object.keys(sweepConfigs))('lands every %s Author search hit on a control in the group search opens', protocol => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol, config: { base_url: 'https://x.test', ...sweepConfigs[protocol] } as ScriptConfig }} />)
+    })
+    const renderedIn = new Map<string, string[]>()
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      act(() => {
+        pill(groupId)?.click()
+      })
+      renderedIn.set(groupId, Array.from(container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]')).map(element => element.getAttribute('data-catalog-path')!.replace(/^config\./, '')))
+    }
+    const deadEnds = catalogFieldsForScript(protocol, 'author').filter(field => {
+      const target = field.path.replace(/^config\./, '')
+      return !(renderedIn.get(field.group) ?? []).some(path => path === target || path.startsWith(`${target}.`) || target.startsWith(`${path}.`) || isGoverningRuntimeControl(path, target))
+    }).map(field => `${field.path}@${field.group}`)
+    expect(deadEnds).toEqual([])
+  })
+
+  it('focuses the mode control when a search hit is a setting the current mode hides', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, config: { base_url: 'https://x.test', think_time: { type: 'fixed', mean_ms: 1000 } } }} />)
+    })
+    typeRailSearch(runtimeConfigField('config.think_time.std_ms')!.label!)
+    expect(visibleGroupIds()).toEqual(['think_time'])
+    act(() => {
+      pill('think_time')?.click()
+    })
+    expect(container.querySelector('[data-catalog-path="config.think_time.std_ms"]')).toBeNull()
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-catalog-path]')?.getAttribute('data-catalog-path')).toBe('config.think_time.type')
+  })
+
+  it('offers an HTTP script WebSocket settings in search only once it has WebSocket steps', () => {
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+    typeRailSearch(runtimeConfigField('config.websocket.callback_interval_ms')!.label!)
+    expect(visibleGroupIds()).toEqual([])
+  })
+
+  it('does not offer the imported JMeter metadata Author only shows as a notice', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'kafka', config: { base_url: '', kafka: { brokers: ['b:9092'] } } as ScriptConfig }} />)
+    })
+    for (const path of ['config.jmeter.profile', 'config.jmeter.timezone', 'config.sampler_schedules']) {
+      typeRailSearch(runtimeConfigField(path)!.label!)
+      expect(visibleGroupIds(), path).toEqual([])
+    }
+  })
+
   // A browser setting the Author view has no control for (the observer
-  // session, shown only as a read-only summary, and the HAR SLA) is edited in
+  // session, shown only as a read-only summary, and the HAR directory) is edited in
   // the script source: search never offers it, so a hit always lands on a
   // rendered control.
   it('offers in search only the browser settings the Author view renders, each in its catalog group', () => {
@@ -531,7 +590,7 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
       .filter(field => !rendered.has(`${field.path}@${field.group}`))
       .map(field => field.path)
     expect(deadEnds).toEqual([])
-    for (const path of ['config.browser.session.strategy', 'config.browser.har_sla_threshold_ms']) {
+    for (const path of ['config.browser.session.strategy', 'config.browser.har_artifact_dir']) {
       typeRailSearch(runtimeConfigField(path)!.label!)
       expect(visibleGroupIds(), path).toEqual([])
     }

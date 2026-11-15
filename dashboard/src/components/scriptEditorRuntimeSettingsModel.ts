@@ -23,6 +23,7 @@ import {
   containerChildSteps,
   debugContainerKind,
 } from './scriptEditorWorkbench'
+import { createKafkaDraft } from './scriptDraftFactories'
 import { formatMillisecondsAsSecondsLabel } from './runtimeTiming'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
@@ -38,8 +39,9 @@ import {
 } from './scriptEditorUtils'
 
 export const SCRIPT_PROTOCOL_OPTIONS = [
+  // No 'https' choice: the engine registers no https protocol (TLS comes from
+  // the base URL's scheme), so an https script could not run.
   { value: 'http', label: 'HTTP API' },
-  { value: 'https', label: 'HTTPS API' },
   { value: 'java_http', label: 'Java over HTTP' },
   { value: 'soap', label: 'Web services (SOAP)' },
   { value: 'websocket', label: 'WebSocket' },
@@ -680,6 +682,52 @@ export interface ScriptProtocolTransition {
  * and false values survive a round trip.
  */
 export function transitionScriptProtocol(script: ScriptDefinition, protocol: string): ScriptProtocolTransition {
+  let base = script
+  if (script.protocol !== protocol) {
+    // Switching again on a new draft replaces what the previous switch
+    // seeded: its untouched first action and its untouched protocol block.
+    const seeded = seededProtocolState(script.protocol)
+    base = structuredClone(script)
+    if (isUntouchedProtocolSeed(script)) base.actions = []
+    const previousBlock = protocolConfigBlock(script.protocol)
+    if (previousBlock && previousBlock !== protocolConfigBlock(protocol)
+      && JSON.stringify(base.config?.[previousBlock]) === JSON.stringify(seeded.config[previousBlock])) {
+      delete base.config[previousBlock]
+    }
+  }
+  return applyProtocolDefaults(base, protocol)
+}
+
+/** The config block a protocol's runtime defaults live in. */
+function protocolConfigBlock(protocol: string | undefined): keyof ScriptDefinition['config'] | undefined {
+  const normalized = (protocol || '').trim().toLowerCase()
+  if (jmsProviderForProtocol(normalized)) return 'jms'
+  switch (normalized) {
+    case 'soap': case 'java_http': case 'eventhubs': case 'websocket': case 'grpc':
+    case 'database': case 'network': case 'appium': case 'kafka':
+      return normalized
+    default:
+      return undefined
+  }
+}
+
+/** What a switch to a protocol seeds into a script with no actions and no block of its own. */
+function seededProtocolState(protocol: string | undefined): ScriptDefinition {
+  return applyProtocolDefaults({ name: '', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] }, protocol || 'http').script
+}
+
+/**
+ * Whether a script's only step is the one a protocol switch seeded, still as
+ * seeded: a new draft keeps its protocol choice open until the author edits
+ * or adds a step.
+ */
+export function isUntouchedProtocolSeed(script: Pick<ScriptDefinition, 'protocol' | 'actions' | 'init' | 'teardown'>): boolean {
+  if ((script.init?.length || 0) > 0 || (script.teardown?.length || 0) > 0 || script.actions.length !== 1) return false
+  const seed = seededProtocolState(script.protocol).actions
+  return seed.length === 1 && JSON.stringify(seed[0]) === JSON.stringify(script.actions[0])
+}
+
+function applyProtocolDefaults(script: ScriptDefinition, protocol: string): ScriptProtocolTransition {
   const next = structuredClone(script)
   let selectedFirstAction = false
   next.protocol = protocol
@@ -763,7 +811,9 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
   }
 
   if (protocol === 'websocket') {
+    // The block the script already carries (callback interval included) is kept.
     next.config.websocket = {
+      ...next.config.websocket,
       read_timeout_ms: next.config.websocket?.read_timeout_ms ?? 30000,
       write_timeout_ms: next.config.websocket?.write_timeout_ms ?? 10000,
       max_message_size: next.config.websocket?.max_message_size ?? 1048576,
@@ -774,6 +824,17 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
     }
     if (next.actions.length === 0) {
       next.actions = [{ ...structuredClone(EMPTY_WEBSOCKET_ACTION), name: 'Connect_WebSocket' }]
+      selectedFirstAction = true
+    }
+  }
+
+  if (protocol === 'kafka') {
+    // The same defaults and first step as a new Kafka draft, over the block the
+    // script already carries.
+    const draft = createKafkaDraft()
+    next.config.kafka = { ...draft.config.kafka, ...next.config.kafka }
+    if (next.actions.length === 0) {
+      next.actions = [structuredClone(draft.actions[0])]
       selectedFirstAction = true
     }
   }

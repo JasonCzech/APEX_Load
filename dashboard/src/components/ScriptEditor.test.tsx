@@ -8797,6 +8797,22 @@ describe('ScriptEditor', () => {
     expect(Array.from(protocolSelect?.options || []).some(option => option.value === 'jms-servicebus')).toBe(true)
   })
 
+  it('keeps protocol selection open after the first pick while the seeded step is untouched', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor />)
+    })
+    const protocolSelect = () => container.querySelector('[aria-label="Runtime Settings"]')?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
+    for (const protocol of ['websocket', 'grpc']) {
+      expect(protocolSelect(), protocol).not.toBeNull()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(protocolSelect()!, protocol)
+        protocolSelect()!.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    expect(protocolSelect()?.value).toBe('grpc')
+    expect(Array.from(protocolSelect()?.options || []).map(option => option.value)).not.toContain('https')
+  })
+
   it('keeps the protocol selector aligned with newer blank script protocols', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={{ ...initialScript, actions: [], protocol: 'kafka' }} />)
@@ -10678,11 +10694,15 @@ describe('ScriptEditor', () => {
     }
     expect(browserToggleRows().map(row => row.textContent)).toEqual([
       'Run browser headless',
-      'Enable browser cache',
-      'Cache HTML content URLs',
       'Revalidate cached pages every visit',
       'New browser context each iteration',
+      'Simulate a new user on each iteration',
+      'Clear cache when simulating a new user',
     ])
+    // The two cache switches default to on, so they are Default / Enabled / Disabled selects.
+    for (const path of ['config.browser.cache_enabled', 'config.browser.cache_content_urls']) {
+      expect(container.querySelector<HTMLSelectElement>(`[data-catalog-path="${path}"] select`)?.selectedOptions[0].textContent, path).toBe('Default (enabled)')
+    }
     await openGroup('errors_logging_diagnostics')
     expect(browserToggleRows().map(row => row.textContent)).toEqual([
       'Collect web vitals client metrics',

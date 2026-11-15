@@ -85,7 +85,7 @@ export function JavaEnvSettingsFields({
     <div className="java-env-settings-fields">
       {showBehavior && <div className="settings-sub-group">
         <h5>Virtual Machine</h5>
-        <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection">
+        <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection" data-catalog-path="config.java_vuser.jdk_selection">
           <label className="checkbox-label">
             <input
               type="radio"
@@ -106,7 +106,7 @@ export function JavaEnvSettingsFields({
           </label>
         </div>
         <div className="form-grid">
-          <label className="full-width">
+          <label className="full-width" data-catalog-path="config.java_vuser.jdk_home">
             <span>JDK Home</span>
             <input
               aria-label="JDK Home"
@@ -121,7 +121,7 @@ export function JavaEnvSettingsFields({
           Specified homes are trusted runner-local paths. The runner derives only bin/java (or bin/java.exe), requires Java 17 or newer, and never falls back silently.
         </div>
 
-        <div className="settings-field-block">
+        <div className="settings-field-block" data-catalog-path="config.java_vuser.additional_vm_parameters">
           <span className="settings-field-label">Additional VM Parameters</span>
           {/* Listing every candidate beats a single-select picker here: a
               LoadRunner script routinely imports a dozen tokens, and the user
@@ -167,7 +167,7 @@ export function JavaEnvSettingsFields({
           )}
         </div>
 
-        <label className="checkbox-label">
+        <label className="checkbox-label" data-catalog-path="config.java_vuser.use_xbootclasspath">
           <input
             type="checkbox"
             checked={value.use_xbootclasspath ?? false}
@@ -184,7 +184,7 @@ export function JavaEnvSettingsFields({
 
       {showBehavior && <div className="settings-sub-group">
         <h5>Class Loading</h5>
-        <label className="checkbox-label">
+        <label className="checkbox-label" data-catalog-path="config.java_vuser.dedicated_class_loader">
           <input
             type="checkbox"
             checked={value.dedicated_class_loader ?? false}
@@ -272,7 +272,7 @@ export function JavaEnvSettingsFields({
 
       {showBehavior && <div className="settings-sub-group">
         <h5>Performance</h5>
-        <label className="checkbox-label">
+        <label className="checkbox-label" data-catalog-path="config.java_vuser.skip_parameter_evaluation">
           <input
             type="checkbox"
             checked={value.skip_parameter_evaluation ?? false}
@@ -285,7 +285,7 @@ export function JavaEnvSettingsFields({
         </div>
       </div>}
 
-      {showBehavior && <div className="settings-sub-group">
+      {showBehavior && <div className="settings-sub-group" data-catalog-path="config.java_vuser.classpath">
         <h5>Classpath</h5>
         <ExactStringListRows
           ariaLabel="Java Vuser classpath"
@@ -295,7 +295,7 @@ export function JavaEnvSettingsFields({
           reorderable
           onChange={values => patch({ classpath: values })}
         />
-        <div className="cell-muted">
+        <div className="cell-muted" data-catalog-path="config.java_vuser.classpath_assets">
           Paths must already exist on every assigned runner and load in listed order, unless a JAR is attached below. Imported LoadRunner classpath entries are prepopulated here; the script's own classes go in apexload-script-classes.jar, compiled from its source in the import review.
         </div>
         {classpathAssets.length > 0 && (

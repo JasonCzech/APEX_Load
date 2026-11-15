@@ -10,13 +10,18 @@ type ScriptHTTPSettings = NonNullable<ScriptDefinition['config']['http']>
 export function scriptHTTPSettingsWriters(script: ScriptDefinition, updateField: (path: string, value: unknown) => void) {
   const httpSettingsValue = {
     ...(script.config.http || {}),
-    cache_enabled: script.config.browser_emulation?.cache?.simulate_cache ?? script.config.http?.cache_enabled ?? false,
+    // Unset (neither path stored) stays undefined, so the cache control can
+    // show and return to the engine default.
+    cache_enabled: script.config.browser_emulation?.cache?.simulate_cache ?? script.config.http?.cache_enabled,
   }
   const updateBrowserEmulationCache = (patch: Record<string, unknown>) => {
-    updateField('config.browser_emulation', {
-      ...(script.config.browser_emulation || {}),
-      cache: { ...(script.config.browser_emulation?.cache || {}), ...patch },
-    })
+    const cache = Object.fromEntries(
+      Object.entries({ ...(script.config.browser_emulation?.cache || {}), ...patch }).filter(([, value]) => value !== undefined),
+    )
+    const next: Record<string, unknown> = { ...(script.config.browser_emulation || {}) }
+    if (Object.keys(cache).length > 0) next.cache = cache
+    else delete next.cache
+    updateField('config.browser_emulation', Object.keys(next).length > 0 ? next : undefined)
   }
   const updateHTTPSettings = (patch: Partial<ScriptHTTPSettings>) => {
     updateField('config.http', { ...script.config.http, ...patch })
@@ -24,7 +29,8 @@ export function scriptHTTPSettingsWriters(script: ScriptDefinition, updateField:
       updateBrowserEmulationCache(patch.cache_enabled
         ? { simulate_cache: true }
         : {
-            simulate_cache: false,
+            // Default (unset) leaves both cache switches unset; Disabled pins off.
+            simulate_cache: patch.cache_enabled === undefined ? undefined : false,
             cache_content_urls: undefined,
             check_newer_versions: undefined,
           })

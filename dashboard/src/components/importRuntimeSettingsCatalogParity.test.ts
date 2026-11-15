@@ -19,7 +19,7 @@ import {
 // import narrowing table in pkg/api/handlers_import_settings.go) so the
 // fallback cannot drift from what the import POST accepts.
 
-type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; clearOnly: boolean; triState: boolean; defaultTrue: boolean }
+type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; sealed?: string; clearOnly: boolean; triState: boolean; defaultTrue: boolean }
 
 const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  path: field.path,
@@ -29,6 +29,7 @@ const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  protocols: [...field.protocols],
  scopes: [...field.scopes],
  secret: Boolean(field.secret),
+ sealed: field.sealed,
  clearOnly: Boolean(field.clear_only),
  triState: Boolean(field.tri_state),
  defaultTrue: field.default === true,
@@ -98,10 +99,13 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   const secretFields = [...httpOrSoapImport, ...protocolImport].filter(entry => entry.secret && scalarField(entry))
   expect(secretFields.length).toBeGreaterThan(10)
   expect(secretFields.filter(entry => !offered.get(entry.path)?.credentialReference).map(entry => entry.path)).toEqual([])
-  // Only a catalog secret (or a proxy username, which the import's masking
-  // refuses as a typed literal) takes a reference; every other field accepts
-  // typed values.
-  expect(importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path).sort()).toEqual(['config.browser.proxy.username', 'config.http.proxy.username'])
+  // Only a catalog secret, or an identity the override lifecycle always seals
+  // (catalog sealed "always": the proxy and browser HTTP usernames, which the
+  // import's masking refuses as typed literals), takes a reference; every other
+  // field accepts typed values. Both come from the catalog, none is hard-coded.
+  const sealedIdentities = importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path).sort()
+  expect(sealedIdentities).toEqual(['config.browser.http_credentials.username', 'config.browser.proxy.username', 'config.http.proxy.username'])
+  for (const path of sealedIdentities) expect(byPath.get(path)?.sealed, path).toBe('always')
  })
 
  it('offers settings that validation always rejects only as clear-only, offline and after the served list merges', () => {

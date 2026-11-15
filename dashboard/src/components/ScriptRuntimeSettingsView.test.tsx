@@ -1414,7 +1414,7 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     expect(checkbox().checked).toBe(true)
   })
 
-  it('shows engine default 4 for Max Idle Connections and valid SQLite / logical secret placeholders', () => {
+  it('shows the engine default 4 as the Max Idle Connections placeholder and valid SQLite / logical secret placeholders', () => {
     const httpScript: ScriptDefinition = {
       name: 'HTTP connection defaults',
       version: '1.0.0',
@@ -1441,7 +1441,9 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     })
     const maxIdleInput = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'))
       .find(input => input.closest('label')?.textContent?.includes('Maximum idle connections'))
-    expect(maxIdleInput?.value).toBe('4')
+    // Unset stays empty; the placeholder names the engine default.
+    expect(maxIdleInput?.value).toBe('')
+    expect(maxIdleInput?.placeholder).toBe('Default: 4')
 
     const dbScript: ScriptDefinition = {
       name: 'Database placeholders',
