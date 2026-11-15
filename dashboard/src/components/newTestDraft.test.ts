@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearNewTestDraft, readNewTestDraft, saveNewTestDraft, type NewTestDraft } from './newTestDraft'
+import { clearNewTestDraft, NewTestDraftCredentialError, readNewTestDraft, saveNewTestDraft, type NewTestDraft } from './newTestDraft'
 import { scenarioIdentity, targetOrigin } from './newTestPresentation'
 
 export function draftFixture(): NewTestDraft {
@@ -21,6 +21,19 @@ describe('New Test draft storage and presentation', () => {
   it.each(['{broken', 'null', '{"version":1}', JSON.stringify({ ...draftFixture(), runDefaultOverrides: {} }), JSON.stringify({ ...draftFixture(), groupRunOverrides: { one: { vusers: [] } } })])('ignores malformed stored data %s', value => {
     window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', value)
     expect(readNewTestDraft('project', 'app')).toBeNull()
+  })
+  it('refuses typed credentials in run overrides and keeps references and masked values', () => {
+    const typed = { ...draftFixture(), groupRunOverrides: { one: { vusers: 20, runtime_settings: { kafka: { sasl_mechanism: 'plain', sasl_username: 'u', sasl_password: 'hunter2' } } } } } as NewTestDraft
+    expect(() => saveNewTestDraft(typed)).toThrow(NewTestDraftCredentialError)
+    expect(() => saveNewTestDraft(typed)).toThrow('kafka.sasl_password (group “one”)')
+    const defaults = { ...draftFixture(), runDefaultOverrides: { runtime_settings: { http: { default_headers: { 'X-Api-Key': 'hunter2' } } } } } as NewTestDraft
+    expect(() => saveNewTestDraft(defaults)).toThrow('http.default_headers.X-Api-Key (run defaults)')
+    expect(JSON.stringify(Object.values(window.sessionStorage))).not.toContain('hunter2')
+    for (const password of ['{{secret.KAFKA}}', '[REDACTED]']) {
+      const kept = { ...draftFixture(), groupRunOverrides: { one: { runtime_settings: { kafka: { sasl_password: password } } } } } as NewTestDraft
+      expect(() => saveNewTestDraft(kept), password).not.toThrow()
+      expect(readNewTestDraft('project', 'app')).toEqual(kept)
+    }
   })
   it('reports storage failures instead of claiming a draft was saved', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage blocked') })

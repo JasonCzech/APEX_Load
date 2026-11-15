@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
+  isBaseURLApplicable,
   JAVA_VUSER_OVERRIDE_FIELDS,
   RUNTIME_OVERRIDE_SCHEMA,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
@@ -12,6 +13,7 @@ import {
   formatBrowserEmulation,
   formatEffectiveRuntimeField,
   formatErrorHandling,
+  formatReviewErrorHandling,
   formatHTTP,
   formatHTTPVersion,
   formatJavaVuserSummary,
@@ -21,6 +23,8 @@ import {
   isFieldOverridden,
   isPartialRuntimeDraft,
   isRuntimeDraftEmpty,
+  isHTTPFamilyProtocol,
+  isExchangeCaptureApplicable,
   isRuntimeFieldApplicable,
   legacyRuntimeOverrideFields,
   legacyRuntimeOverridePayload,
@@ -31,10 +35,12 @@ import {
   partialRuntimeOverrideFromDraft,
   resetOverrideField,
   resolveRuntimeFieldSource,
+  prepareRuntimeRows,
   resolveRuntimeRowsValue,
   runtimeBrowserSettings,
   resolveRuntimeOverrideFields,
   runtimeDraftFromOverride,
+  formatReviewTiming,
   runtimeOverrideFromScriptConfig,
   setOverrideField,
   effectiveRuntimeSection,
@@ -44,6 +50,7 @@ import {
   runtimeSectionSource,
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 
@@ -68,13 +75,63 @@ describe('runtimeSettingsModel', () => {
     expect(isRuntimeFieldApplicable('java_vuser', undefined)).toBe(false)
   })
 
-  it('applies browser_emulation to HTTP-transport protocols only', () => {
+  it('applies browser_emulation to HTTP-transport protocols and the browser\'s new-user cache rows', () => {
     expect(isRuntimeFieldApplicable('browser_emulation', 'http')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'soap')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'java_http')).toBe(true)
-    expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(false)
+    // The browser adapter reads the new-user cache rows (backend parity).
+    expect(isRuntimeFieldApplicable('browser_emulation', 'browser')).toBe(true)
     expect(isRuntimeFieldApplicable('browser_emulation', 'grpc')).toBe(false)
     expect(isRuntimeFieldApplicable('browser_emulation', undefined)).toBe(false)
+  })
+
+  it('treats the versioned HTTP aliases as HTTP groups', () => {
+    for (const protocol of ['http/1.1', 'http/2', 'HTTP/3']) {
+      for (const field of ['http', 'results', 'web_runtime', 'browser_emulation'] as const) {
+        expect(isRuntimeFieldApplicable(field, protocol)).toBe(true)
+      }
+      expect(isRuntimeFieldApplicable('browser', protocol)).toBe(false)
+      expect(isRuntimeFieldApplicable('browser_config', protocol)).toBe(false)
+    }
+  })
+
+  it('applies property analytics to every protocol and exchange capture to the HTTP family', () => {
+    for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', 'http']) {
+      expect(isRuntimeFieldApplicable('results', protocol)).toBe(true)
+    }
+    for (const protocol of ['http', 'http/2', 'soap', 'java_http']) {
+      expect(isExchangeCaptureApplicable(protocol)).toBe(true)
+    }
+    for (const protocol of ['grpc', 'kafka', 'websocket', 'browser', undefined]) {
+      expect(isExchangeCaptureApplicable(protocol)).toBe(false)
+    }
+  })
+
+  // The engine (dsl.MessageDetailCaptureSupported) runs sampled capture for
+  // the catalog row's protocols only: no engine protocol is registered under
+  // the legacy https, web and web_http spellings, so they are not offered it.
+  it('offers exchange capture for exactly the protocols the catalog row and the engine accept', () => {
+    expect(runtimeConfigField('config.results.message_detail.mode')?.protocols).toEqual(['http', 'soap', 'java_http'])
+    const accepted = ['http', 'http/1.1', 'http/2', 'http/3', 'HTTP', 'soap', 'java_http', 'https', 'web', 'web_http', 'websocket', 'grpc', 'browser', 'kafka', 'jms-solace', 'eventhubs', 'database', 'network', 'appium', 'java_vuser']
+      .filter(protocol => isExchangeCaptureApplicable(protocol))
+    expect(accepted).toEqual(['http', 'http/1.1', 'http/2', 'http/3', 'HTTP', 'soap', 'java_http'])
+  })
+
+  it('applies WebSocket settings to WebSocket scripts and HTTP scripts with ws_* steps', () => {
+    expect(isRuntimeFieldApplicable('websocket', 'websocket')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'http')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'http/2')).toBe(true)
+    expect(isRuntimeFieldApplicable('websocket', 'soap')).toBe(false)
+    expect(isRuntimeFieldApplicable('websocket', 'grpc')).toBe(false)
+  })
+
+  it('shares one HTTP-family predicate with the engine (http aliases, soap, java_http)', () => {
+    for (const protocol of ['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http', ' HTTP ']) {
+      expect(isHTTPFamilyProtocol(protocol)).toBe(true)
+    }
+    for (const protocol of ['', 'browser', 'websocket', 'grpc', 'java_vuser', 'jms-solace']) {
+      expect(isHTTPFamilyProtocol(protocol)).toBe(false)
+    }
   })
 
   it('formats and round-trips a browser emulation override', () => {
@@ -131,11 +188,13 @@ describe('runtimeSettingsModel', () => {
     const script = { pacing: { type: 'fixed_delay', delay_ms: 500 }, error_handling: { continue_on_error: true }, think_time: { type: 'fixed', mean_ms: 750 } } as Row
     const group = { pacing: { delay_ms: 0 }, error_handling: {} } as unknown as Row
     expect(formatEffectiveRuntimeField('pacing', group, undefined, script)).toEqual({ value: 'None', source: 'group' })
-    expect(formatEffectiveRuntimeField('error_handling', group, undefined, script)).toEqual({ value: 'Stop on error', source: 'group' })
+    // The group's {} clears retries and snapshot, but states no continue-on-error:
+    // test creation resolves the script's true, so the row never claims stop-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', group, undefined, script)).toEqual({ value: 'Continue on error', source: 'group' })
     // A scenario v1 layer carrying the section wins over the script below it.
     expect(formatEffectiveRuntimeField('pacing', undefined, group, script)).toEqual({ value: 'None', source: 'scenario' })
     // A field the layer does not carry still falls through.
-    expect(formatEffectiveRuntimeField('think_time', group, undefined, script)).toEqual({ value: 'fixed · 750ms', source: 'script' })
+    expect(formatEffectiveRuntimeField('think_time', group, undefined, script)).toEqual({ value: 'Fixed · 750 ms', source: 'script' })
   })
 
   it('formats a partial group\'s listed leaves over the inherited section in the Summary', () => {
@@ -143,12 +202,12 @@ describe('runtimeSettingsModel', () => {
     const group = { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } as Row
     const scenario = { http: { version: '2', proxy_mode: 'custom' } } as Row
     const http = formatEffectiveRuntimeField('http', group, scenario)
-    expect(http.value).toContain('5000ms timeout')
+    expect(http.value).toContain('5000 ms (5 s) timeout')
     expect(http.value).toContain('proxy')
     expect(http.source).toBe('mixed')
     // A group listing the whole section still owns it.
     const whole = formatEffectiveRuntimeField('http', { http: { request_timeout_ms: 5000 }, override_fields: ['http'] } as Row, scenario)
-    expect(whole).toEqual({ value: '5000ms timeout', source: 'group' })
+    expect(whole).toEqual({ value: '5000 ms (5 s) timeout', source: 'group' })
     // A compact leaf reads its canonical path.
     expect(formatEffectiveRuntimeField('iterations', { run_logic: { iterations: 5 }, override_fields: ['run_logic.iterations'] } as Row, { iterations: 2 } as Row).source).toBe('group')
     const retries = formatEffectiveRuntimeField('error_handling', { error_handling: { max_retries: 3 }, override_fields: ['error_handling.max_retries'] } as Row, { error_handling: { continue_on_error: true } } as Row)
@@ -204,21 +263,51 @@ describe('runtimeSettingsModel', () => {
 
   it('formats pacing variants', () => {
     expect(formatPacing({ type: 'none' })).toBe('None')
-    expect(formatPacing({ type: 'fixed_delay', delay_ms: 250 })).toBe('Fixed delay · 0.25 seconds')
-    expect(formatPacing({ type: 'fixed_interval', interval_ms: 1000 })).toBe('Fixed interval · 1 second')
-    expect(formatPacing({ type: 'random_delay', min_delay_ms: 100, max_delay_ms: 300 })).toBe('Random delay · 0.1–0.3 seconds')
-    expect(formatPacing({ type: 'random_interval', min_interval_ms: 500, max_interval_ms: 900 })).toBe('Random interval · 0.5–0.9 seconds')
+    expect(formatPacing({ type: 'fixed_delay', delay_ms: 250 })).toBe('Fixed delay · 250 ms')
+    expect(formatPacing({ type: 'fixed_interval', interval_ms: 1000 })).toBe('Fixed interval · 1000 ms (1 s)')
+    expect(formatPacing({ type: 'random_delay', min_delay_ms: 100, max_delay_ms: 300 })).toBe('Random delay · 100–300 ms')
+    expect(formatPacing({ type: 'random_interval', min_interval_ms: 500, max_interval_ms: 900 })).toBe('Random interval · 500–900 ms')
     expect(formatPacing({ type: 'tps', tps: 50 })).toBe('Target TPS · 50')
     expect(formatPacing(undefined)).toBeNull()
   })
 
+  it('reviews a partial think time row that leaves the type to the script as the script setting', () => {
+    const partial = runtimeDraftFromOverride({ think_time: { mean_ms: 1500 }, override_fields: ['think_time.mean_ms'] } as PartialRuntimeSettingsOverride)
+    expect(formatReviewTiming('think_time', [partial], 'inherits script')).toBe('script think time with overridden fields')
+    const typed = runtimeDraftFromOverride({ think_time: { type: 'fixed', mean_ms: 1500 }, override_fields: ['think_time.type', 'think_time.mean_ms'] } as PartialRuntimeSettingsOverride)
+    expect(formatReviewTiming('think_time', [typed], 'inherits script')).toBe('Fixed · 1500 ms (1.5 s)')
+    expect(formatReviewTiming('think_time', [undefined], 'inherits script')).toBe('inherits script')
+  })
+
   it('formats think time, auto-transactions, and error handling', () => {
-    expect(formatThinkTime({ type: 'fixed', mean_ms: 500 })).toBe('fixed · 500ms')
+    expect(formatThinkTime({ type: 'fixed', mean_ms: 500 })).toBe('Fixed · 500 ms')
+    expect(formatThinkTime({ type: 'gaussian', mean_ms: 3000 })).toBe('Gaussian · 3000 ms (3 s)')
     expect(formatThinkTime({ type: 'recorded', mean_ms: 0, multiplier: 1 })).toBe('Replay recorded think time')
     expect(formatThinkTime({ type: 'fixed', mean_ms: 500, ignore: true })).toBe('Disabled')
-    expect(formatAutoTransactions('per_action')).toBe('per action')
+  })
+
+  it('formats think time as the engine samples it: the uniform range, an exponential distribution, no delay for an empty type', () => {
+    expect(formatThinkTime({ type: 'uniform', min_ms: 2000, max_ms: 5000 })).toBe('Uniform · 2000–5000 ms (2–5 s)')
+    expect(formatThinkTime({ type: 'gaussian', distribution: 'exponential', mean_ms: 3000 })).toBe('Exponential · 3000 ms (3 s)')
+    // The engine derives an exponential mean from the bounds when none is set.
+    expect(formatThinkTime({ type: 'exponential', min_ms: 1000, max_ms: 3000 })).toBe('Exponential · 2000 ms (2 s)')
+    expect(formatThinkTime({ type: 'normal', mean_ms: 800 })).toBe('Gaussian · 800 ms')
+    expect(formatThinkTime({ type: '' })).toBe('None')
+    expect(formatThinkTime({ type: 'none', mean_ms: 3000 })).toBe('None')
+    // Values without a type are described: the engine samples no delay with them.
+    expect(formatThinkTime({ type: '', mean_ms: 3000 })).toBe('None (no type set) · Mean delay 3000 ms (3 s)')
+    expect(formatThinkTime({ min_ms: 1000, max_ms: 3000, limit_ms: 5000 } as Parameters<typeof formatThinkTime>[0])).toBe('None (no type set) · Minimum delay 1000 ms (1 s), Maximum delay 3000 ms (3 s), Delay cap 5000 ms (5 s)')
+    expect(formatAutoTransactions('per_action')).toBe('Per action')
     expect(formatErrorHandling({ continue_on_error: true, snapshot_on_error: false })).toBe('Continue on error · No snapshot')
     expect(formatErrorHandling(undefined)).toBeNull()
+    // Every field reads in the summary, an explicit zero included.
+    expect(formatErrorHandling({ retry_delay_ms: 2000, retry_backoff: 'exponential', retry_on: ['5xx', 'timeout'] })).toBe('Retry delay 2000 ms (2 s) · Exponential backoff · Retry on 5xx, timeout')
+    // The backoff names the editor's option label, sentence case even as the only part.
+    expect(formatErrorHandling({ retry_backoff: 'retry_after' })).toBe('Server Retry-After backoff')
+    expect(formatErrorHandling({ retry_backoff: 'fixed' })).toBe('Fixed backoff')
+    expect(formatErrorHandling({ retry_backoff: 'some_new_mode' })).toBe('Some new mode backoff')
+    expect(formatErrorHandling({ honor_retry_after: true, retry_after_max_ms: 30000 })).toBe('Honor Retry-After, capped at 30000 ms (30 s)')
+    expect(formatErrorHandling({ fail_transaction_on_error_message: true, max_retries: 0 })).toBe('Fail transaction on error message · No retries')
   })
 
   it('formats HTTP version selection as auto-negotiated or exact', () => {
@@ -227,7 +316,7 @@ describe('runtimeSettingsModel', () => {
     expect(formatHTTPVersion('1.1')).toBe('HTTP/1.1 required')
     expect(formatHTTPVersion('2')).toBe('HTTP/2 required (no fallback)')
     expect(formatHTTPVersion('1.0')).toBe('Unsupported HTTP version 1.0')
-    expect(formatHTTP({ version: '2', request_timeout_ms: 5000 })).toBe('HTTP/2 required (no fallback) · 5000ms timeout')
+    expect(formatHTTP({ version: '2', request_timeout_ms: 5000 })).toBe('HTTP/2 required (no fallback) · 5000 ms (5 s) timeout')
   })
 
   it('formats the effective field value with the resolved source', () => {
@@ -237,7 +326,7 @@ describe('runtimeSettingsModel', () => {
     // group wins
     expect(formatEffectiveRuntimeField('pacing', group, scenario)).toEqual({ value: 'Target TPS · 100', source: 'group' })
     // falls back to scenario default
-    expect(formatEffectiveRuntimeField('log_level', group, scenario)).toEqual({ value: 'standard', source: 'scenario' })
+    expect(formatEffectiveRuntimeField('log_level', group, scenario)).toEqual({ value: 'Standard', source: 'scenario' })
     // when no group/scenario/script/engine layer carries the field, a descriptive
     // engine-default label is shown — never a blank placeholder.
     expect(formatEffectiveRuntimeField('think_time', group, scenario)).toEqual({ value: 'None', source: 'engine' })
@@ -259,8 +348,8 @@ describe('runtimeSettingsModel', () => {
     })
 
     expect(formatEffectiveRuntimeField('iterations', group, undefined, scriptDefault)).toEqual({ value: '5', source: 'group' })
-    expect(formatEffectiveRuntimeField('auto_transactions', group, undefined, scriptDefault)).toEqual({ value: 'per action', source: 'group' })
-    expect(formatEffectiveRuntimeField('log_level', group, undefined, scriptDefault)).toEqual({ value: 'extended', source: 'group' })
+    expect(formatEffectiveRuntimeField('auto_transactions', group, undefined, scriptDefault)).toEqual({ value: 'Per action', source: 'group' })
+    expect(formatEffectiveRuntimeField('log_level', group, undefined, scriptDefault)).toEqual({ value: 'Extended', source: 'group' })
   })
 
   it('resolves the script-config layer to the actual value below group/scenario', () => {
@@ -273,11 +362,11 @@ describe('runtimeSettingsModel', () => {
     })
 
     // No group, no scenario → the script's actual config value is shown (not a placeholder).
-    expect(formatEffectiveRuntimeField('pacing', undefined, undefined, scriptDefault)).toEqual({ value: 'Fixed delay · 0.5 seconds', source: 'script' })
-    expect(formatEffectiveRuntimeField('think_time', undefined, undefined, scriptDefault)).toEqual({ value: 'fixed · 750ms', source: 'script' })
+    expect(formatEffectiveRuntimeField('pacing', undefined, undefined, scriptDefault)).toEqual({ value: 'Fixed delay · 500 ms', source: 'script' })
+    expect(formatEffectiveRuntimeField('think_time', undefined, undefined, scriptDefault)).toEqual({ value: 'Fixed · 750 ms', source: 'script' })
     expect(formatEffectiveRuntimeField('iterations', undefined, undefined, scriptDefault)).toEqual({ value: '12', source: 'script' })
-    expect(formatEffectiveRuntimeField('auto_transactions', undefined, undefined, scriptDefault)).toEqual({ value: 'per action', source: 'script' })
-    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, scriptDefault)).toEqual({ value: 'extended', source: 'script' })
+    expect(formatEffectiveRuntimeField('auto_transactions', undefined, undefined, scriptDefault)).toEqual({ value: 'Per action', source: 'script' })
+    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, scriptDefault)).toEqual({ value: 'Extended', source: 'script' })
 
     // Group/scenario still win over the script layer.
     const group = { pacing: { type: 'tps' as const, tps: 40 } }
@@ -297,9 +386,26 @@ describe('runtimeSettingsModel', () => {
     // Engine config value shows when group/scenario/script are absent, attributed to 'engine'.
     expect(formatEffectiveRuntimeField('http', undefined, undefined, undefined, engineDefault)).toEqual({ value: expect.stringContaining('TLS 1.2'), source: 'engine' })
     expect(formatEffectiveRuntimeField('pacing', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'None', source: 'engine' })
-    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'standard', source: 'engine' })
-    // error_handling has no concrete engine value (omitempty) → descriptive fallback.
-    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Stop on error', source: 'engine' })
+    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Standard', source: 'engine' })
+    // error_handling: no layer states continue-on-error, so the scenario's
+    // enabled-by-default policy applies, never the engine's stop-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Continue on error', source: 'scenario' })
+  })
+
+  it('resolves the error handling row\'s continue-on-error the way test creation does', () => {
+    type Row = Parameters<typeof formatEffectiveRuntimeField>[1]
+    const eh = (row: unknown) => row as Row
+    // Script disables it and nothing overrides it.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, eh({ error_handling: { continue_on_error: false } }))).toEqual({ value: 'Stop on error', source: 'script' })
+    // The scenario default disables it.
+    expect(formatEffectiveRuntimeField('error_handling', undefined, eh({ error_handling: { continue_on_error: false } }), undefined)).toEqual({ value: 'Stop on error', source: 'scenario' })
+    // The group disables it over a script that enables it.
+    expect(formatEffectiveRuntimeField('error_handling', eh({ error_handling: { continue_on_error: false } }), undefined, eh({ error_handling: { continue_on_error: true } }))).toEqual({ value: 'Stop on error', source: 'group' })
+    // A v1 row with retries only states nothing about continue-on-error.
+    expect(formatEffectiveRuntimeField('error_handling', eh({ error_handling: { max_retries: 3 } }), undefined, undefined)).toEqual({ value: 'Continue on error · 3 retries', source: 'group' })
+    // A partial row that carries false without listing the path is ignored.
+    const partial = eh({ error_handling: { continue_on_error: false, max_retries: 2 }, override_fields: ['error_handling.max_retries'] })
+    expect(formatEffectiveRuntimeField('error_handling', partial, undefined, undefined).value).toBe('Continue on error · 2 retries')
   })
 
   it('projects a script config into the override shape (browser + run_logic mapping)', () => {
@@ -346,13 +452,13 @@ describe('runtimeSettingsModel', () => {
 
   it('formats redact_run_evidence as a tri-state so an explicit false is never an empty layer', () => {
     // Absent means "engine default (on)" — nothing was overridden, so nothing is summarized.
-    expect(formatLog({ level: 'extended' })).toBe('extended')
+    expect(formatLog({ level: 'extended' })).toBe('Extended')
     expect(formatLog({})).toBeNull()
     // Explicit true AND explicit false both format. A truthiness guard would make a
     // log layer whose only content is `redact_run_evidence: false` format to null.
     expect(formatLog({ redact_run_evidence: true })).toBe('redact run evidence')
     expect(formatLog({ redact_run_evidence: false })).toBe('no run-evidence redaction')
-    expect(formatLog({ level: 'extended', redact_run_evidence: false })).toBe('extended · no run-evidence redaction')
+    expect(formatLog({ level: 'extended', redact_run_evidence: false })).toBe('Extended · no run-evidence redaction')
   })
 
   it('attributes an explicit redact_run_evidence=false to the layer that set it', () => {
@@ -744,6 +850,20 @@ describe('partial runtime overrides (override_fields)', () => {
     expect(overlayRuntimeOverrideSection(inherited, { log_level: '', auto_transactions: '', http: { version: '2' } }, 'http')).toEqual({ version: '2' })
   })
 
+  it('keeps the inherited run-evidence redaction under a whole log section that leaves it unset', () => {
+    const scriptLog = { level: 'standard', redact_run_evidence: true }
+    const v1Row = { log_level: '', auto_transactions: '', log: { level: 'extended' } }
+    expect(overlayRuntimeOverrideSection(scriptLog, v1Row, 'log')).toEqual({ level: 'extended', redact_run_evidence: true })
+    expect(overlayRuntimeOverrideSection(scriptLog, { log: { level: 'extended' }, override_fields: ['log'] }, 'log')).toEqual({ level: 'extended', redact_run_evidence: true })
+    const script = { base_url: '', log: scriptLog }
+    expect(effectiveRuntimeValue('log.redact_run_evidence', { group: v1Row, script })).toEqual({ value: true, provenance: 'script' })
+    expect(resolveRuntimeRowsValue('log.redact_run_evidence', [v1Row, { log: { redact_run_evidence: true }, override_fields: ['log.redact_run_evidence'] }])).toEqual({ index: 1, value: true })
+    // An explicit false still turns it off, and a v1 section still replaces the other fields whole.
+    expect(overlayRuntimeOverrideSection(scriptLog, { log_level: '', auto_transactions: '', log: { redact_run_evidence: false } }, 'log')).toEqual({ redact_run_evidence: false })
+    expect(effectiveRuntimeValue('log.redact_run_evidence', { group: { log_level: '', auto_transactions: '', log: { redact_run_evidence: false } }, script })).toEqual({ value: false, provenance: 'group_override' })
+    expect(effectiveRuntimeValue('log.level', { group: { log_level: '', auto_transactions: '', log: { redact_run_evidence: false } }, script })).toEqual({ value: undefined, provenance: 'group_override' })
+  })
+
   it('carries SOAP and override_fields through the draft and the v1 payload', () => {
     const stored = { soap: { version: '1.2' } }
     const draft = runtimeDraftFromOverride(stored)
@@ -1019,5 +1139,76 @@ describe('native protocol sections (Phase 4)', () => {
     const stored = runtimeDraftFromOverride({ java_vuser: { action_timeout_ms: 9000 } })!
     expect(upgradeRuntimeDraftToPartial(stored).override_fields).toEqual(['java_vuser.action_timeout_ms'])
     expect(overrideFromRuntimeDraft(stored)).toEqual({ java_vuser: { action_timeout_ms: 9000 } })
+  })
+})
+
+describe('isBaseURLApplicable', () => {
+  it('follows the config.base_url catalog protocols (pkg/dsl protoBaseURL)', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const catalog = readFileSync(new URL('../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
+    const listed = /\bprotoBaseURL\s*=\s*\[\]string\{([^}]*)\}/.exec(catalog)?.[1] ?? ''
+    const goProtocols = Array.from(listed.matchAll(/"([^"]+)"/g), match => match[1])
+    expect(goProtocols.length).toBeGreaterThan(0)
+    expect(/Path:\s*"config\.base_url",[^}]*?Protocols:\s*protoBaseURL,/.test(catalog)).toBe(true)
+    for (const protocol of goProtocols) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
+    for (const protocol of ['HTTP/2', 'https', 'web', 'web_http', '']) expect(isBaseURLApplicable(protocol), protocol).toBe(true)
+    for (const protocol of ['kafka', 'jms-solace', 'eventhubs', 'database', 'network', 'appium', 'java_vuser']) expect(isBaseURLApplicable(protocol), protocol).toBe(false)
+  })
+})
+
+describe('formatReviewErrorHandling', () => {
+  it('names a retry-only scenario override instead of reading as inherited', () => {
+    expect(formatReviewErrorHandling([{ error_handling: { retry_delay_ms: 500 }, override_fields: ['error_handling.retry_delay_ms'] } as never])).toBe('Retry delay 500 ms')
+    expect(formatReviewErrorHandling([undefined])).toBe('inherits script')
+    expect(formatReviewErrorHandling([{ error_handling: {} } as never])).toBe('overridden, with the engine defaults')
+  })
+})
+
+describe('work on large override rows', () => {
+  // A partial row listing n paths, half default headers and half env keys: the two map sections
+  // that grow with a row.
+  function largeRow(n: number) {
+    let draft = upgradeRuntimeDraftToPartial(undefined)
+    for (let index = 0; index < n / 2; index++) {
+      draft = setOverrideField(draft, `http.default_headers.X-H${index}`, 'v')
+      draft = setOverrideField(draft, `env.K_${index}`, 'v')
+    }
+    return draft
+  }
+
+  // structuredClone calls for one edit, one read of every path through prepared rows, and one
+  // effective-section read over two layers.
+  function clonesFor(n: number) {
+    const row = largeRow(n)
+    const paths = runtimeOverrideFieldPaths(row)
+    expect(paths).toHaveLength(n)
+    const spy = vi.spyOn(globalThis, 'structuredClone')
+    try {
+      setOverrideField(row, 'pacing.delay_ms', 5)
+      const edit = spy.mock.calls.length
+      spy.mockClear()
+      const prepared = prepareRuntimeRows([row, row])
+      for (const path of paths) resolveRuntimeRowsValue(path, prepared)
+      const readAll = spy.mock.calls.length
+      spy.mockClear()
+      effectiveRuntimeSection('http', [row, row])
+      return { edit, readAll, section: spy.mock.calls.length }
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  it('bounds the clones an edit and a full read do for a 400-path row and keeps them linear', () => {
+    const at400 = clonesFor(400)
+    // About one clone per two paths for an edit and one per path for each full read today;
+    // a per-keystroke pass that doubles them, or a read that clones per path per path, fails.
+    expect(at400.edit).toBeLessThanOrEqual(300)
+    expect(at400.readAll).toBeLessThanOrEqual(600)
+    expect(at400.section).toBeLessThanOrEqual(600)
+    const at200 = clonesFor(200)
+    expect(at400.edit).toBeLessThanOrEqual(2.2 * at200.edit)
+    expect(at400.readAll).toBeLessThanOrEqual(2.2 * at200.readAll)
+    expect(at400.section).toBeLessThanOrEqual(2.2 * at200.section)
   })
 })

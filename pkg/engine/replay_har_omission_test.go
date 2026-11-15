@@ -46,7 +46,7 @@ func TestReplayRetainsCaptureOmissionsAfterTeardown(t *testing.T) {
 			p := &replayOmissionProtocol{counts: tc.counts, panics: tc.panics}
 			p.execute = func(*protocol.Action) (*protocol.Result, error) { return &protocol.Result{Success: !tc.failed}, nil }
 			name := "omission-" + strings.ReplaceAll(t.Name(), "/", "-")
-			protocol.Register(name, func() protocol.Protocol { return p })
+			registerTestProtocol(name, func() protocol.Protocol { return p })
 			report, err := ReplayScript(context.Background(), &dsl.Script{Name: "omissions", Protocol: name, Actions: []dsl.Action{{Name: "step", Type: "noop"}}}, ReplayOptions{})
 			if err != nil {
 				t.Fatal(err)

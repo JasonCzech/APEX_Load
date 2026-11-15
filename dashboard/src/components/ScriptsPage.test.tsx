@@ -2564,7 +2564,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).toContain('Blank & assisted editors')
     expect(container.textContent).toContain('Web services (SOAP)')
     expect(container.textContent).toContain('Java over HTTP')
-    expect(container.textContent).toContain('embedded or sidecar helper execution')
+    expect(container.textContent).toContain('embedded helper execution')
 
     const soapButton = container.querySelector<HTMLButtonElement>('button[aria-label="Open Web services (SOAP)"]')
     expect(soapButton).toBeTruthy()

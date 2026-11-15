@@ -18,15 +18,17 @@ let latest: ScriptDefinition | null = null
 
 function Harness({ initial, section, tab = 'timeouts' }: { initial: ScriptDefinition; section: RuntimeSettingsSectionId; tab?: HTTPTransportTabId }) {
   const [script, setScript] = useState(initial)
+  const [activeSection, setActiveSection] = useState(section)
+  const [activeTab, setActiveTab] = useState(tab)
   latest = script
   return (
     <ScriptRuntimeSettingsView
-      activeHTTPTransportTab={tab}
-      activeSection={section}
+      activeHTTPTransportTab={activeTab}
+      activeSection={activeSection}
       canEditProtocol={false}
       onSave={vi.fn()}
-      onSelectHTTPTransportTab={vi.fn()}
-      onSelectSection={vi.fn()}
+      onSelectHTTPTransportTab={setActiveTab}
+      onSelectSection={setActiveSection}
       onUpdateScript={updater => setScript(prev => updater(prev))}
       saveDisabled={false}
       saving={false}
@@ -92,6 +94,8 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
       config: { base_url: 'https://soap.example.test', soap: { version: '1.1', ws_security: { username_token: { username: 'svc', password: 'imported-wsse-pass' } } } },
       actions: [],
     }, 'soap')
+    // WS-Security is the SOAP section's part of Security, proxy & auth.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!.click())
     const input = container.querySelector<HTMLInputElement>('input[aria-label="WS-Security password"]')!
     expect(input.type).toBe('text')
     expect(input.value).toBe('imported-wsse-pass')
@@ -206,8 +210,9 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     })
     render(llmScript, 'pacing')
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
-    expect(Array.from(modeSelect.options).map(opt => opt.value)).not.toContain('quota')
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing mode'))!
+    // The quota-only mode is offered where the LLM quota applies, but editing the quota does not pick it.
+    expect(Array.from(modeSelect.options).map(opt => opt.value)).toContain('quota')
     typeInto(container.querySelector<HTMLInputElement>('input[aria-label="Quota TPM"]')!, '60000')
     // Editing the quota no longer switches pacing to the unpaced quota mode.
     expect(latest?.config.pacing).toEqual({ type: 'none', quota: { tpm: 60000 } })
@@ -228,12 +233,15 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
   it('hides the quota editor on a plain HTTP script without a quota', () => {
     render(httpScript({ pacing: { type: 'none' } }), 'pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
+    const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing mode'))!
+    expect(Array.from(modeSelect.options).map(opt => opt.value)).not.toContain('quota')
   })
 
   it('explains the legacy quota mode as unpaced', () => {
     render(httpScript({ pacing: { type: 'quota' } }), 'pacing')
     const modeSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Pacing Mode'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Pacing mode'))!
     expect(modeSelect.value).toBe('quota')
     expect(container.querySelector('[data-testid="pacing-quota-mode-notice"]')?.textContent).toContain('does not pace iterations')
   })
@@ -376,7 +384,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
   it('selects Open arrival-rate for a mixed-case stored workload model', () => {
     render(httpScript({ run_logic: { workload_model: 'Open' }, pacing: { type: 'tps', tps: 10 } }), 'runlogic')
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(sel => sel.closest('label')?.textContent?.includes('Workload Model'))!
+      .find(sel => sel.closest('label')?.textContent?.includes('Workload arrival model'))!
     expect(select.value).toBe('open')
     expect(container.querySelector('input[aria-label="Arrival target"]')).not.toBeNull()
   })
@@ -400,7 +408,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
 
   it('describes an empty max response bytes as the engine bound, not unlimited', () => {
     render(httpScript({}), 'log')
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Max response bytes"]')!
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Maximum logged response bytes"]')!
     expect(input.placeholder).not.toMatch(/unlimited/i)
     expect(input.closest('label')?.textContent).toContain('4 MiB response-evidence bound')
   })

@@ -35,7 +35,7 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   // Debug against sandbox rows made from the script, with no JSON.
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options/ }).click()
-  const options = page.getByRole('region', { name: 'Session Overrides' })
+  const options = page.getByRole('region', { name: 'Debug options' })
   await options.getByRole('button', { name: 'Create tables from this script', exact: true }).click()
   await expect(options.getByRole('region', { name: 'Sandbox table jobs' })).toBeVisible()
   const newRow = options.getByLabel('id, new row', { exact: true })

@@ -149,6 +149,7 @@ type oasSchema struct {
 	Format               string               `yaml:"format,omitempty"`
 	Description          string               `yaml:"description,omitempty"`
 	Deprecated           bool                 `yaml:"deprecated,omitempty"`
+	ReadOnly             bool                 `yaml:"readOnly,omitempty"`
 	Properties           map[string]oasSchema `yaml:"properties,omitempty"`
 	Items                *oasSchema           `yaml:"items,omitempty"`
 	AdditionalProperties any                  `yaml:"additionalProperties,omitempty"`
@@ -1296,6 +1297,19 @@ func brunoOpenAPIComponentSchemas() map[string]oasSchema {
 					Type:                 "object",
 					Description:          "Native candidate ID to the IDs of that candidate's parameterization suggestions to apply, such as a trace or message ID generated each iteration.",
 					AdditionalProperties: &oasSchema{Type: "array", Items: &oasSchema{Type: "string"}},
+				},
+				"runtime_settings": {
+					Type:        "object",
+					Description: "Native candidate ID to the runtime setting changes reviewed for that request (config paths and values, as POST /api/v1/scripts/import/settings takes them). Each path appears once; the commit applies them to the saved script and refuses any the settings endpoint would refuse.",
+					AdditionalProperties: &oasSchema{Type: "array", Items: &oasSchema{
+						Type:                 "object",
+						AdditionalProperties: boolPointer(false),
+						Properties: map[string]oasSchema{
+							"path":  {Type: "string"},
+							"value": {Description: "The new value; null clears the setting."},
+						},
+						Required: []string{"path", "value"},
+					}},
 				},
 			},
 			Required: []string{"project_id", "import_session_id", "mode"},

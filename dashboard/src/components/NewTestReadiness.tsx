@@ -15,7 +15,7 @@ const groupLabel = (group: ReviewedGroup) => group.name || group.script_name || 
 
 // Where to turn page timings on for groups whose browser settings come from each level.
 const PAGE_TIMING_ADVICE: Record<BrowserSettingsSource, string> = {
-  script: "in the script's Runtime Settings › Browser",
+  script: "in the script's Runtime settings › Errors, logging & diagnostics",
   scenario: "in the scenario's runtime defaults, whose browser settings replace the scripts'",
   group: "in the group's runtime settings, whose browser settings replace the script's",
 }

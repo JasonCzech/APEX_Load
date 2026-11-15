@@ -350,3 +350,40 @@ func TestPartialGroupMergeKeepsV1RootAliasPrecedence(t *testing.T) {
 		})
 	}
 }
+
+// A SOAP copy that leaves the WS-Security credentials to the target lists the
+// token leaves the source sets, plus those a target layer sets (so the copy
+// still clears them); a leaf no layer sets (nonce, created) is not written
+// into the target row.
+func TestApplyToGroupsSOAPTokenListsOnlyLeavesSomeLayerSets(t *testing.T) {
+	source := &RuntimeSettingsOverride{SOAP: &dsl.SOAPConfig{Version: "1.2", WSSecurity: &dsl.SOAPWSSecurityConfig{
+		UsernameToken: &dsl.SOAPUsernameTokenConfig{Username: "src-user", Password: "src-pass", PasswordType: "text"},
+	}}}
+	const nonce, created, passwordType = "soap.ws_security.username_token.nonce", "soap.ws_security.username_token.created", "soap.ws_security.username_token.password_type"
+	next := keepTargetSOAPCredentials(replaceRuntimeFields(nil, source, []string{"soap"}), nil)
+	if slices.Contains(next.OverrideFields, nonce) || slices.Contains(next.OverrideFields, created) {
+		t.Fatalf("override_fields = %v, want no nonce/created leaf the source does not set", next.OverrideFields)
+	}
+	if !slices.Contains(next.OverrideFields, passwordType) {
+		t.Fatalf("override_fields = %v, want the copied password_type", next.OverrideFields)
+	}
+	if payload, _ := json.Marshal(next); strings.Contains(string(payload), `"nonce"`) || strings.Contains(string(payload), `"created"`) {
+		t.Fatalf("target row = %s, want no nonce/created", payload)
+	}
+
+	// A target whose script sends a nonce: the copy still clears it.
+	targetScript := soapScriptForSOAPApply("soap-target", "tgt-pass")
+	targetScript.Config.SOAP.WSSecurity.UsernameToken.Nonce = true
+	inherited := runtimeSettingsFromScriptConfig(targetScript.Config)
+	cleared := keepTargetSOAPCredentials(replaceRuntimeFields(nil, source, []string{"soap"}), nil, inherited)
+	if !slices.Contains(cleared.OverrideFields, nonce) || slices.Contains(cleared.OverrideFields, created) {
+		t.Fatalf("override_fields = %v, want nonce listed (cleared) and created not", cleared.OverrideFields)
+	}
+	if err := applyRuntimeOverrides(targetScript, cleared); err != nil {
+		t.Fatal(err)
+	}
+	token := targetScript.Config.SOAP.WSSecurity.UsernameToken
+	if token.Nonce || token.PasswordType != "text" || token.Username != "soap-target-user" || token.Password != "tgt-pass" {
+		t.Fatalf("target token = %+v, want the copy (nonce cleared) with the target's own credentials", token)
+	}
+}

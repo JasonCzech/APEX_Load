@@ -1,8 +1,9 @@
-//go:generate go run ../../cmd/dslschema -schema ../../docs/dsl.schema.json -reference ../../docs/DSL_ACTION_REFERENCE.md
+//go:generate go run ../../cmd/dslschema -schema ../../docs/dsl.schema.json -reference ../../docs/DSL_ACTION_REFERENCE.md -catalog-ts ../../dashboard/src/types/generated/runtimeConfigCatalog.ts
 
 package dsl
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -179,6 +180,46 @@ func ProtocolFamily(protocol string) string {
 		return "jms"
 	}
 	return trimmed
+}
+
+// IsHTTPFamilyProtocol reports whether a script protocol runs on the HTTP
+// replay adapter family the config catalog's HTTP rows target (protoHTTPFamily:
+// http, soap, java_http), accepting the versioned aliases (http/1.1, http/2,
+// http/3) and any letter case or surrounding space. The engine's per-iteration
+// HTTP state resets and the runtime override applicability predicates share it
+// so a setting the catalog offers is the setting the engine applies.
+func IsHTTPFamilyProtocol(protocol string) bool {
+	family := ProtocolFamily(strings.ToLower(strings.TrimSpace(protocol)))
+	for _, member := range protoHTTPFamily {
+		if family == member {
+			return true
+		}
+	}
+	return false
+}
+
+// MessageDetailCaptureSupported reports whether a script protocol can run
+// sampled or adaptive exchange capture (config.results.message_detail): the
+// HTTP replay family the catalog row lists. Validation, the engine and the
+// runtime override applicability check all call it, so the editors offer the
+// capture modes exactly where a run accepts them.
+func MessageDetailCaptureSupported(protocol string) bool {
+	return IsHTTPFamilyProtocol(protocol)
+}
+
+// LegacyProtocolSpellingWarning is the advisory for a script whose protocol
+// is a legacy HTTP spelling (https, web, web_http) that no engine protocol is
+// registered under: the run fails at start with "unknown protocol". TLS comes
+// from the base URL's scheme, so such a script runs as http. Empty otherwise.
+func LegacyProtocolSpellingWarning(script *Script) string {
+	if script == nil {
+		return ""
+	}
+	switch name := strings.ToLower(strings.TrimSpace(script.Protocol)); name {
+	case "https", "web", "web_http":
+		return fmt.Sprintf("script protocol %q is not a runnable protocol, so a run fails at start; change the protocol to http (TLS follows the base URL's https scheme)", name)
+	}
+	return ""
 }
 
 var (

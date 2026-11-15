@@ -1,6 +1,10 @@
 package dsl
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestBrowserDocumentRuntimeFeatureIsExplicit(t *testing.T) {
 	yes, no := true, false
@@ -118,5 +122,58 @@ func TestBrowserHARCaptureRuntimeFeatureAndPolicyPrecedence(t *testing.T) {
 		if gotCombined[i] != wantCombined[i] {
 			t.Fatalf("combined features[%d] = %q, want %q (%v)", i, gotCombined[i], wantCombined[i], gotCombined)
 		}
+	}
+}
+
+func TestBrowserHARSLAThresholdWarningFlagsOnSLABreachWithoutThreshold(t *testing.T) {
+	script := &Script{Protocol: "browser"}
+	script.Config.Browser.HARCapture = "on_sla_breach"
+	if BrowserHARSLAThresholdWarning(script) == "" {
+		t.Fatal("on_sla_breach with no threshold keeps no HAR but has no warning")
+	}
+	script.Config.Browser.HARSLAThresholdMs = 2500
+	if got := BrowserHARSLAThresholdWarning(script); got != "" {
+		t.Fatalf("threshold set, warning %q", got)
+	}
+	script.Config.Browser.HARSLAThresholdMs = 0
+	script.Config.Browser.HARCapturePolicy = "on_error"
+	if got := BrowserHARSLAThresholdWarning(script); got != "" {
+		t.Fatalf("policy on_error overrides har_capture, warning %q", got)
+	}
+	script.Config.Browser.HARCapturePolicy = "on_sla_breach"
+	script.Protocol = "http"
+	if got := BrowserHARSLAThresholdWarning(script); got != "" {
+		t.Fatalf("non-browser script, warning %q", got)
+	}
+}
+
+func TestLegacyProtocolSpellingWarningNamesUnrunnableHTTPSpellings(t *testing.T) {
+	for _, name := range []string{"https", "HTTPS", " web ", "web_http"} {
+		if LegacyProtocolSpellingWarning(&Script{Protocol: name}) == "" {
+			t.Errorf("%q: no warning for a protocol no engine runs", name)
+		}
+	}
+	for _, name := range []string{"http", "http/2", "soap", "browser", ""} {
+		if got := LegacyProtocolSpellingWarning(&Script{Protocol: name}); got != "" {
+			t.Errorf("%q: warning %q", name, got)
+		}
+	}
+}
+
+// The exchange capture capability the engine, validation and the override
+// editors share is the catalog row's protocol list (which the dashboard reads).
+func TestMessageDetailCaptureSupportedIsTheCatalogRowProtocols(t *testing.T) {
+	row, ok := ConfigFieldForPath("config.results.message_detail.mode")
+	if !ok {
+		t.Fatal("catalog row missing")
+	}
+	for _, name := range []string{"http", "http/1.1", "http/2", "http/3", "HTTP", "soap", "java_http", "https", "web", "web_http", "websocket", "grpc", "browser", "kafka", "jms-solace", "eventhubs", "database", "network", "appium", "java_vuser"} {
+		want := slices.Contains(row.Protocols, ProtocolFamily(strings.ToLower(name)))
+		if got := MessageDetailCaptureSupported(name); got != want {
+			t.Errorf("%s: capability %v, catalog row %v", name, got, want)
+		}
+	}
+	if MessageDetailCaptureSupported("https") || MessageDetailCaptureSupported("web_http") {
+		t.Error("legacy spellings no engine protocol runs are offered exchange capture")
 	}
 }

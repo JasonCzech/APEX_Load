@@ -513,7 +513,7 @@ export default function ScriptCreateOptions({
       id: 'java-http',
       type: 'JAVA',
       name: 'Java over HTTP',
-      description: 'Create a first-class Java-over-HTTP draft with the java_serialized_object_base64 codec and choose embedded or sidecar helper execution on the HTTP transport.',
+      description: 'Create a first-class Java-over-HTTP draft with the java_serialized_object_base64 codec and embedded helper execution on the HTTP transport.',
       onSelect: onStartJavaHttpScript,
     },
     {

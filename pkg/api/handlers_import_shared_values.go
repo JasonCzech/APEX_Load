@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +26,16 @@ type importSharedValuesApplyRequest struct {
 	// instead: a data pool column ({{data.alias.column}}) or a value generated
 	// each iteration. Keyed by candidate ID, like Values.
 	Bindings map[string]sharedvalue.Binding `json:"bindings,omitempty"`
+	// ImportSessionID names the protected import candidate of a single-script
+	// draft that carries no draft capability. The apply replaces that
+	// candidate with one holding the same values, so the protected commit,
+	// which uses the candidate rather than the submitted draft, keeps them.
+	ImportSessionID string `json:"import_session_id,omitempty"`
+	// ImportSessionIDs is the multi-script form of ImportSessionID: one entry
+	// per script, by position, "" for a script without a protected candidate.
+	// Each named candidate is replaced with one holding the same values; the
+	// response's import_session_ids reports the replacements by position.
+	ImportSessionIDs []string `json:"import_session_ids,omitempty"`
 }
 
 // handleApplyImportSharedValues handles
@@ -56,6 +68,10 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusBadRequest, "scripts must not contain a null entry")
 			return
 		}
+	}
+	if len(req.ImportSessionIDs) > 0 && (len(req.ImportSessionIDs) != len(scripts) || strings.TrimSpace(req.ImportSessionID) != "") {
+		writeError(w, http.StatusBadRequest, "import_session_ids must contain one entry per script and cannot be combined with import_session_id")
+		return
 	}
 	if len(req.Values) == 0 && len(req.Bindings) == 0 {
 		writeError(w, http.StatusBadRequest, "values or bindings is required")
@@ -208,6 +224,17 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 		warnings = append(warnings, validateScript(projected)...)
 	}
 
+	// Decide before rotation clears the claims: only a draft that arrived
+	// without a capability names a separate protected candidate.
+	sessionIDs := req.ImportSessionIDs
+	if len(sessionIDs) == 0 && len(scripts) == 1 && strings.TrimSpace(req.ImportSessionID) != "" {
+		sessionIDs = []string{req.ImportSessionID}
+	}
+	replaceSessions := make([]bool, len(sessionIDs))
+	for index, id := range sessionIDs {
+		replaceSessions[index] = claims[index] == nil && strings.TrimSpace(id) != ""
+	}
+
 	expiresAt, replacementsReady, rotateErr := s.completeImportDraftMutations(r, claims, applyTargets)
 	if rotateErr != nil && replacementsReady {
 		warnings = append(warnings, "Replacement import-draft capabilities were issued, but cleanup of one or more previous capabilities is still pending.")
@@ -254,6 +281,43 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 	if haveExpiry {
 		response["import_draft_expires_at"] = expiries
 	}
+	if len(sessionIDs) > 0 {
+		replaced := make([]string, len(sessionIDs))
+		sourcesNotKept := []int{}
+		var earliest time.Time
+		for index, id := range sessionIDs {
+			if !replaceSessions[index] {
+				continue
+			}
+			newID, expires, err := s.replaceProtectedImportCandidateSession(r, scripts[index], id, func(candidate *dsl.Script) (*dsl.Script, error) {
+				return applySharedValuesToProtectedCandidate(safeScripts, index, candidate, req.Values, req.Bindings)
+			})
+			if err != nil {
+				// The draft stays saveable through the legacy path; the client
+				// drops the session it sent, and the uploaded source is not kept.
+				slog.Warn("shared values could not replace the protected import candidate", "script_index", index, "error", err)
+				sourcesNotKept = append(sourcesNotKept, index)
+				continue
+			}
+			replaced[index] = newID
+			if !expires.IsZero() && (earliest.IsZero() || expires.Before(earliest)) {
+				earliest = expires
+			}
+		}
+		if len(req.ImportSessionIDs) > 0 {
+			response["import_session_ids"] = replaced
+		} else if replaced[0] != "" {
+			response["import_session_id"] = replaced[0]
+		}
+		if !earliest.IsZero() {
+			response["expires_at"] = earliest
+		}
+		if len(sourcesNotKept) > 0 {
+			// By script position: the scripts whose uploaded source will not
+			// be kept with the saved script.
+			response["import_sources_not_kept"] = sourcesNotKept
+		}
+	}
 
 	projectID := ""
 	name := ""
@@ -269,6 +333,55 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 	})
 
 	writeScriptImportResponse(w, http.StatusOK, response)
+}
+
+// applySharedValuesToProtectedCandidate applies the operator's values and
+// bindings to the protected candidate of the draft at index among siblings
+// (the whole draft before the apply). Collection-wide candidates are
+// re-derived from the draft with the protected candidate in that script's
+// place, so an ID it does not share fails the replacement instead of being
+// silently skipped.
+func applySharedValuesToProtectedCandidate(siblings []*dsl.Script, index int, candidate *dsl.Script, values map[string]string, bindings map[string]sharedvalue.Binding) (*dsl.Script, error) {
+	if index < 0 || index >= len(siblings) {
+		return nil, errors.New("protected candidate is outside the draft")
+	}
+	scripts := make([]*dsl.Script, len(siblings))
+	for position, sibling := range siblings {
+		if position == index {
+			scripts[position] = candidate
+			continue
+		}
+		scripts[position] = cloneScriptDefinition(sibling)
+		if scripts[position] == nil {
+			return nil, errors.New("failed to project the draft for the protected candidate")
+		}
+	}
+	projected := make([]*dsl.Script, len(scripts))
+	for position, script := range scripts {
+		projected[position] = cloneScriptDefinition(script)
+	}
+	trusted := trustedSharedValueCandidates(projected)
+	known := make(map[string]struct{}, len(trusted))
+	for _, entry := range trusted {
+		known[entry.ID] = struct{}{}
+	}
+	for id := range values {
+		if _, ok := known[id]; !ok {
+			return nil, errors.New("shared value is not present in the protected candidate")
+		}
+	}
+	for id := range bindings {
+		if _, ok := known[id]; !ok {
+			return nil, errors.New("input binding is not present in the protected candidate")
+		}
+	}
+	if _, err := sharedvalue.Apply(scripts, trusted, values); err != nil {
+		return nil, err
+	}
+	if err := applyImportInputBindings(scripts, trusted, values, bindings); err != nil {
+		return nil, err
+	}
+	return candidate, nil
 }
 
 // applyImportInputBindings binds each input the source left unset that the

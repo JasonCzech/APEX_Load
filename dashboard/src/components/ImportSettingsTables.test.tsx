@@ -9,8 +9,11 @@ import { importRuntimeFields, runtimeSettingRows } from './importRuntimeSettings
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
 import ImportParameterInventory from './ImportParameterInventory'
 import { ImportSettingsProvider, formatSettingValue, useImportSettings, type SettingsResult } from './ImportSettingsContext'
+import { HTTP_VERSION_OPTIONS } from './httpVersionModel'
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request: mocks.request }))
+// The settings POSTs, leaving out the served field list requests the Runtime tab makes.
+const settingsCalls = () => mocks.request.mock.calls.filter(([endpoint]) => endpoint === '/scripts/import/settings')
 const script = (): ScriptDefinition => ({ name: 'Draft', version: '1.0', protocol: 'http', config: { base_url: 'https://example.test', http: { request_timeout_ms: 3000, keep_alive: false } }, actions: [], parameters: [{ name: 'region', type: 'list', values: ['west'] }] })
 
 it('explains each editable runtime setting instead of reusing a generic note', () => {
@@ -124,6 +127,9 @@ it('hides empty statuses and places details after current draft values', () => {
   expect(container.textContent).toContain('Disabled')
   expect(formatSettingValue(0)).toBe('0')
   expect(formatSettingValue(undefined)).toBe('Default / not set')
+  // With its path, an unset setting names the default it runs with.
+  expect(formatSettingValue(undefined, 'config.http.request_timeout_ms')).toBe('Default (60000)')
+  expect(formatSettingValue(undefined, 'config.base_url')).toBe('Default')
  } finally { act(() => root.unmount()) }
 })
 it('shows source values and preserved settings without duplicating mapped destination fields', () => {
@@ -168,8 +174,10 @@ it('retains invalid category edits, applies one atomic request, and supports can
  const inputValue = (label: string, value: string) => { const input = container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) }
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={onApplied} onBusyChange={onBusyChange}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('3000 ms (3 s)')
   await act(async () => button('Edit HTTP').click())
   await act(async () => inputValue('HTTP: Request timeout (ms)', '2000'))
+  expect(container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')?.parentElement?.querySelector('[data-unit-hint]')?.textContent).toBe('2 s')
   mocks.request.mockRejectedValueOnce(new ApiError('Invalid setting', 422, { field_errors: { 'config.http.request_timeout_ms': 'Timeout is invalid' } }))
   await act(async () => button('Apply HTTP').click())
   expect(container.textContent).toContain('Timeout is invalid')
@@ -178,11 +186,11 @@ it('retains invalid category edits, applies one atomic request, and supports can
   mocks.request.mockResolvedValueOnce({ script: { ...draft, config: { http: { request_timeout_ms: 2000 } } }, findings: [], readiness: {}, secret_binding_requirements: [] })
   await act(async () => button('Apply HTTP').click())
   expect(onApplied).toHaveBeenCalledOnce()
-  expect(JSON.parse(mocks.request.mock.calls[mocks.request.mock.calls.length - 1][1].body).changes).toEqual([{ path: 'config.http.request_timeout_ms', value: 2000 }])
+  expect(JSON.parse(settingsCalls()[settingsCalls().length - 1][1].body).changes).toEqual([{ path: 'config.http.request_timeout_ms', value: 2000 }])
   expect(onBusyChange).toHaveBeenLastCalledWith(false)
   await act(async () => button('Edit HTTP').click())
   await act(async () => button('Cancel').click())
-  expect(mocks.request).toHaveBeenCalledTimes(2)
+  expect(settingsCalls()).toHaveLength(2)
  } finally { await act(async () => root.unmount()); container.remove(); mocks.request.mockReset() }
 })
 it('consolidates source mappings, shows safe quoted CSV samples, and keeps list values editable', async () => {
@@ -339,7 +347,7 @@ it('initializes percentage controls and clears obsolete milliseconds when changi
   expect(container.querySelector('[aria-label="Think time: Mean delay (ms)"]')).toBeNull()
   mocks.request.mockResolvedValueOnce({ script: draft })
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Apply Think time')!.click())
-  expect(JSON.parse(mocks.request.mock.calls[0][1].body).changes).toEqual(expect.arrayContaining([
+  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual(expect.arrayContaining([
    { path: 'config.think_time.min_percent', value: 50 }, { path: 'config.think_time.max_percent', value: 150 }, { path: 'config.think_time.mean_ms', value: null },
   ]))
  } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
@@ -737,7 +745,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
    button => button.textContent?.replace(/\d+$/, '').trim(),
   )
   expect(groupButtons).toEqual([
-   'All groups',
+   'All sections',
    'Target & identity',
    'Run logic & pacing',
    'Think time',
@@ -749,25 +757,72 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
 
   await selectCanonicalGroup('Security, proxy & auth')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('WS-Security username')
-  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('PAC URL (bounded evaluator)')
+  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('PAC URL')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Proxy bypass hosts (NO_PROXY)')
 
   await selectCanonicalGroup('Protocol behavior & session')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('SOAP protocol version')
-  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP Fault')
+  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Fail action on SOAP fault')
   const editSoap = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit SOAP')!
   await act(async () => editSoap.click())
-  const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP Fault"]')!
+  const soapFaultSelect = container.querySelector<HTMLSelectElement>('[aria-label="SOAP: Fail action on SOAP fault"]')!
   expect(soapFaultSelect).not.toBeNull()
-  expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default', 'Enabled', 'Disabled'])
+  // An unset fault policy runs disabled (the runtime default), and the empty option says so.
+  expect(Array.from(soapFaultSelect.options).map(option => option.textContent)).toEqual(['Default (Disabled)', 'Enabled', 'Disabled'])
 
   await selectCanonicalGroup('Transport & connections')
   const editHttp = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')!
   await act(async () => editHttp.click())
   const httpVersionSelect = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: HTTP version"]')!
   expect(Array.from(httpVersionSelect.options).map(option => option.value)).toEqual(['', '1.1', '2', 'auto+h3', '3'])
+  // The values read as Author and the override editor name them, not as raw tokens.
+  expect(Array.from(httpVersionSelect.options).slice(1).map(option => option.textContent)).toEqual(HTTP_VERSION_OPTIONS.slice(1).map(option => option.label))
+  expect(container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')?.placeholder).toBe('Default (60000)')
   expect(container.querySelector('[aria-label="HTTP: QUIC handshake timeout (ms)"]')).not.toBeNull()
  } finally {
   await act(async () => root.unmount())
  }
+})
+
+function ApplyProbe() {
+ const context = useImportSettings()!
+ const editor = context.editors.HTTP
+ return <>
+  <button onClick={() => { context.begin('HTTP'); context.change('HTTP', { path: 'config.http.request_timeout_ms', value: 42 }) }}>Stage HTTP</button>
+  <button onClick={() => { void context.apply('HTTP'); void context.apply('HTTP') }}>Submit HTTP twice</button>
+  <output data-testid="changes">{JSON.stringify(editor?.changes ?? null)}</output>
+  <output data-testid="error">{editor?.errors.category ?? ''}</output>
+ </>
+}
+const renderApplyProbe = async (onApplied: (result: SettingsResult) => void) => {
+ const container = document.createElement('div'); const root = createRoot(container)
+ await act(async () => root.render(<ImportSettingsProvider script={script()} disabled={false} onApplied={onApplied} onBusyChange={vi.fn()}><ApplyProbe /></ImportSettingsProvider>))
+ const click = async (name: string) => act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === name)!.click())
+ const text = (id: string) => container.querySelector(`[data-testid="${id}"]`)?.textContent
+ return { root, click, text }
+}
+it('sends one settings request while an apply is in flight', async () => {
+ let resolve!: (result: SettingsResult) => void
+ mocks.request.mockImplementation(() => new Promise<SettingsResult>(done => { resolve = done }))
+ const onApplied = vi.fn()
+ const { root, click } = await renderApplyProbe(onApplied)
+ try {
+  await click('Stage HTTP')
+  await click('Submit HTTP twice')
+  expect(mocks.request).toHaveBeenCalledTimes(1)
+  await act(async () => resolve({ script: script() } as SettingsResult))
+  expect(onApplied).toHaveBeenCalledOnce()
+ } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
+})
+it('shows a rejection without field errors as the category alert and keeps the edits', async () => {
+ mocks.request.mockRejectedValueOnce(new Error('Controller unavailable'))
+ const onApplied = vi.fn()
+ const { root, click, text } = await renderApplyProbe(onApplied)
+ try {
+  await click('Stage HTTP')
+  await click('Submit HTTP twice')
+  expect(text('error')).toBe('Controller unavailable')
+  expect(JSON.parse(text('changes') || 'null')).toEqual({ 'config.http.request_timeout_ms': { path: 'config.http.request_timeout_ms', value: 42 } })
+  expect(onApplied).not.toHaveBeenCalled()
+ } finally { await act(async () => root.unmount()); mocks.request.mockReset() }
 })

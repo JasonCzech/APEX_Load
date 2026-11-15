@@ -34,6 +34,9 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
+// DefaultCallTimeout bounds an RPC when the script sets no grpc.timeout_ms.
+const DefaultCallTimeout = defaultCallTimeout
+
 const (
 	defaultCallTimeout               = 30 * time.Second
 	maxGRPCMethodCacheEntries        = 256

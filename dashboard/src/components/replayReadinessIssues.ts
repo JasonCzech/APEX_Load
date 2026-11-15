@@ -214,7 +214,7 @@ export function headerIssueText(message: string): { title: string; description: 
   if (defaultHeader) {
     return {
       title: `Default header "${unquoteName(defaultHeader[1])}": ${headerProblem(defaultHeader[2])}`,
-      description: 'Every request sends the script\'s default headers. Correct or remove this one in Runtime Settings › Request Defaults.',
+      description: 'Every request sends the script\'s default headers. Correct or remove this one in Runtime settings › Protocol behavior & session.',
     }
   }
   const header = HEADER_MESSAGE.exec(message.trim())
@@ -223,7 +223,7 @@ export function headerIssueText(message: string): { title: string; description: 
     return {
       title: `Header "${unquoteName(name)}": ${headerProblem(problem)}`,
       description: list === 'effective_headers'
-        ? 'The request sends this header with the script\'s default headers, exactly as written. Correct or remove it in Runtime Settings › Request Defaults or in this request\'s headers.'
+        ? 'The request sends this header with the script\'s default headers, exactly as written. Correct or remove it in Runtime settings › Protocol behavior & session or in this request\'s headers.'
         : 'Replay sends headers exactly as written. Correct or remove it in this request\'s headers.',
     }
   }

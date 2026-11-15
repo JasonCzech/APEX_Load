@@ -388,7 +388,7 @@ The original audit is broader than this deterministic local regression baseline.
 
 Whole-profile browser runs use `scripts/run-e2e.sh` with per-file isolated controllers, SQLite databases, archive directories, import-asset directories, and protected-session stores across both `dev-admin` and `local-auth` profiles (see the [browser workflow isolation review](../archive/qa-reviews/INTEGRATION_AND_CODEBASE_REVIEWS_2026-10.md#roadmap-e2e-isolation-2026-10-20--validation)). Live Playwright spec and unit-test file totals are generated in [DASHBOARD.md](DASHBOARD.md), and latest verified execution receipts are recorded in [execution-status.json](execution-status.json) rather than pinned as static counts here.
 
-The `npm run bundle:check` gate enforces startup-shell, route, per-asset, and aggregate JavaScript/CSS budgets and passes on current `main` (re-verified with the chunk-strategy updates in PR #303, `853616bd0`). CI continues to run `bundle:check` after browser execution so workflow JUnit XML, screenshots, and traces are uploaded even if a candidate change exceeds a bundle ceiling.
+The `npm run bundle:check` gate enforces startup-shell, route, per-asset, and aggregate JavaScript/CSS budgets. Each recalibration is recorded with its measured build in `dashboard/scripts/check-bundle-budget.mjs`, and `dashboard/src/routeStaticImports.test.ts` keeps CodeMirror and Three.js off the guarded routes' static imports between builds. CI runs `bundle:check` after browser execution on the `dev-admin` leg whenever the job was not cancelled: the check performs its own production build, so a failing workflow step no longer skips it, and the evidence upload after it still runs on every outcome.
 
 ## 3. Recording and replay suite
 

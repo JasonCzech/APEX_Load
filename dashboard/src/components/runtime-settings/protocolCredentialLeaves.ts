@@ -1,5 +1,7 @@
 import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
-import { isSensitiveCredentialPreviewHeader, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
+import { REDACTED_SECRET as REDACTED } from './scenarioOverrideValues'
+import { isCredentialLocatorName, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
+import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
 
 // Client mirror of the native protocol credential leaves
 // (pkg/api/runtime_protocol_sections.go runtimeProtocolCredentialLeaves): which
@@ -35,32 +37,32 @@ export interface ProtocolCredentialLeaf {
   capability?: boolean
 }
 
-const REDACTED = '[REDACTED]'
 const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}$/
 const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}/g
 const RESERVED_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
-/** sensitiveEnvValue's anchored scheme/key-ID prefixes and unanchored connection-string markers. */
-const CREDENTIAL_SHAPED_PREFIX = /^(?:(?:bearer|basic|apikey)\s|(?:AKIA|ASIA)[A-Z0-9]{12,})/i
+/** sensitiveEnvValue's anchored scheme prefixes and unanchored connection-string markers. */
+const CREDENTIAL_SHAPED_PREFIX = /^(?:bearer|basic|apikey)\s/i
 const CREDENTIAL_SHAPED_SUBSTRING = /(?:sharedaccesskey|accountkey|sig)=/i
+/** The AWS access key id rule is case-sensitive and length-only, as on the server. */
+const AWS_ACCESS_KEY_ID = /^(?:AKIA|ASIA).{12,}/
 
 /** True when a trimmed value starts with a scheme/key-ID prefix or carries a secret assignment marker. */
 export function hasCredentialShapedText(value: string): boolean {
   const trimmed = value.trim()
-  return Boolean(trimmed) && (CREDENTIAL_SHAPED_PREFIX.test(trimmed) || CREDENTIAL_SHAPED_SUBSTRING.test(trimmed))
+  return Boolean(trimmed) && (CREDENTIAL_SHAPED_PREFIX.test(trimmed) || CREDENTIAL_SHAPED_SUBSTRING.test(trimmed) || AWS_ACCESS_KEY_ID.test(trimmed))
 }
 /** A credential-named assignment inside free text (JAAS password="x", DSN password=x). */
 const CREDENTIAL_ASSIGNMENT = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&,"']+))/g
-/** Legacy env-key DSN markers (legacySensitiveEnvKey). */
-const DSN_KEY_MARKERS = ['database_url', 'db_url', 'jdbc_url', 'redis_url', 'cache_url', 'broker_url', 'amqp_url', 'dsn', 'connection_string']
-const CAPABILITY_CREDENTIAL_TAILS = new Set(['key', 'accesskey', 'apikey', 'token', 'accesstoken', 'authtoken', 'secret', 'password', 'passwd', 'pwd'])
+const CAPABILITY_CREDENTIAL_TAILS = new Set(['key', 'accesskey', 'apikey', 'token', 'accesstoken', 'authtoken', 'secret', 'password', 'passwd', 'pwd', 'unlockkey'])
 
 function decodeSafely(value: string): string {
   try { return decodeURIComponent(value.replace(/\+/g, '%20')) } catch { return value }
 }
 
+/** engine.NormalizeLogicalSecretName: dots and hyphens are underscore aliases. */
 function normalizedSecretName(name: string): string {
-  return name.trim().toUpperCase()
+  return name.trim().toUpperCase().replace(/[.-]/g, '_')
 }
 
 /** One exact {{secret.NAME}} reference to a project credential (never a controller-reserved one). */
@@ -88,11 +90,9 @@ export function isSchemedProjectSecretReference(value: string): boolean {
   return Boolean(schemed && isProjectSecretReference(schemed[2]))
 }
 
-/** sensitiveEnvKey: a credential name, or a DSN/connection-string style name. */
+/** sensitiveEnvKey: a credential name, a readable one (API_TKN), or a DSN/connection-string style name. */
 export function isSensitiveSettingName(name: string): boolean {
-  if (isSensitiveCredentialPreviewName(name)) return true
-  const normalized = name.trim().toLowerCase().replace(/[-. ]/g, '_')
-  return DSN_KEY_MARKERS.some(marker => normalized === marker || normalized.endsWith(`_${marker}`))
+  return isRuntimeSensitiveEnvKey(name)
 }
 
 /** credentialCapabilityKey: an Appium capability whose final segment names a credential (browserstack.key). */
@@ -126,9 +126,29 @@ export function urlCarriesTypedCredential(raw: string): boolean {
     const name = decodeSafely(pair.slice(0, separator))
     const paramValue = decodeSafely(pair.slice(separator + 1))
     if (!paramValue || isProjectSecretReference(paramValue)) continue
-    if (isSensitiveCredentialPreviewName(name) || /^(sig|key|code|access_token|api_key)$/i.test(name)) return true
+    // The server's query-name rule (sensitiveEnvValue, cliSensitiveQueryKey):
+    // a credential name, sig or a *signature name. A bare key= or code= is
+    // not one by name.
+    if (isRuntimeSensitiveName(name) || /^sig$|signature$/i.test(name.trim())) return true
   }
   return false
+}
+
+/** urlWithoutReferenceParams: the URL with each query/fragment pair whose whole value is a project reference set aside. */
+function withoutReferenceParams(value: string): string {
+  return value.replace(/([?&#;])[^=&#;?]*=(\{\{\s*secret\.[^}]*\}\})(?=$|[&;#])/g, (pair, separator: string, reference: string) =>
+    isProjectSecretReference(reference) ? separator : pair)
+}
+
+/**
+ * runtimeURLSecretBearing: a native protocol URL is credential material when
+ * its userinfo or credential query values are typed, or when a signature
+ * (sig=) or other credential shape sits outside its reference pairs.
+ */
+export function protocolURLSecretBearing(value: string): boolean {
+  if (urlCarriesTypedCredential(value)) return true
+  const literal = withoutReferenceParams(value).replace(new RegExp(ANY_REFERENCE.source, 'g'), '')
+  return isCredentialShapedValue(literal)
 }
 
 /** executionPlanCookieOfReferences: every cookie pair's value is a project reference. */
@@ -141,15 +161,16 @@ export function isCookieOfProjectReferences(value: string): boolean {
 }
 
 /**
- * executionPlanHeaderNeedsReference: a header (or gRPC metadata) value that must
- * be a project reference and is not. A Cookie passes when every pair's value is
- * one; a credential-named or credential-shaped header when it is one (an
- * Authorization scheme followed by one counts).
+ * runtimeHeaderCarriesTypedCredential: a header (or gRPC metadata) value that
+ * holds credential material other than project references. A Cookie passes
+ * when it is one reference or every pair's value is one; a credential-named
+ * (server name rule, any letter case) or credential-shaped header when it is
+ * one (an Authorization scheme followed by one counts).
  */
 export function headerNeedsReference(name: string, value: string): boolean {
   if (!value.trim()) return false
-  if (/^cookie$/i.test(name.trim())) return !isCookieOfProjectReferences(value)
-  if (isSensitiveCredentialPreviewHeader(name) || hasCredentialShapedText(value)) return !isSchemedProjectSecretReference(value)
+  if (/^cookie$/i.test(name.trim())) return !isProjectSecretReference(value) && !isCookieOfProjectReferences(value)
+  if (isRuntimeSensitiveHeader(name) || isCredentialShapedValue(value) || hasReservedSecretReference(value)) return !isSchemedProjectSecretReference(value)
   return false
 }
 
@@ -176,7 +197,50 @@ export function textCarriesCredential(text: string): boolean {
   for (const match of text.matchAll(CREDENTIAL_ASSIGNMENT)) {
     const value = match[2] ?? match[3] ?? match[4] ?? ''
     if (!value || isProjectSecretReference(value)) continue
-    if (isSensitiveCredentialPreviewName(match[1])) return true
+    if (isRuntimeSensitiveName(match[1])) return true
+  }
+  return nestedCredentialPair(text)
+}
+
+/** pkg/credential.PasswordLikeName: a value under such a name is a secret however short. */
+function passwordLikeName(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  if (normalized === 'pw') return true
+  if (['password', 'passwd', 'passcode', 'passphrase', 'secret'].some(word => normalized.includes(word))) return true
+  return ['pwd', 'pass', 'pin', 'otp'].some(word => normalized.endsWith(word))
+}
+
+/** importSettingTrimToken: quotes and punctuation, then unbalanced braces, off the ends. */
+function trimToken(token: string): string {
+  const strip = (value: string) => value.replace(/^["'(),;[\]]+|["'(),;[\]]+$/g, '')
+  let out = strip(token)
+  let open = (out.match(/\{/g) ?? []).length
+  let closing = (out.match(/\}/g) ?? []).length
+  while (closing > open && out.endsWith('}')) { out = out.slice(0, -1); closing -= 1 }
+  while (open > closing && out.startsWith('{')) { out = out.slice(1); open -= 1 }
+  return strip(out)
+}
+
+const NAME_CHAR = /[A-Za-z0-9_.-]/
+
+/**
+ * importSettingNestedCredentialPairs: a name=value pair an unquoted
+ * assignment value would otherwise swallow (next=https://h/c?token=..., a=b?sig=...).
+ */
+function nestedCredentialPair(text: string): boolean {
+  for (const segment of text.split(/[?#&;,"'\s]+/)) {
+    for (let index = 0; index < segment.length; index += 1) {
+      if (segment[index] !== '=') continue
+      let start = index
+      while (start > 0 && NAME_CHAR.test(segment[start - 1])) start -= 1
+      const name = segment.slice(start, index)
+      const sig = name.toLowerCase() === 'sig'
+      if (!name || (!sig && !isSensitiveCredentialPreviewName(name))) continue
+      const value = trimToken(segment.slice(index + 1)).trim()
+      if (!value || EXACT_REFERENCE.test(value)) continue
+      if (!sig && isCredentialLocatorName(name)) continue
+      if (value.length >= 4 || passwordLikeName(name)) return true
+    }
   }
   return false
 }
@@ -196,12 +260,17 @@ export function freeTextSecretBearing(key: string, value: string, capability = f
  * secret name or one exact {{secret.NAME}} reference, never a reserved name.
  * The engine reads anything else as the credential text itself.
  */
-export function secretNameFieldIssue(value: string): string | undefined {
+export function secretNameFieldIssue(value: string, path?: string): string | undefined {
   const trimmed = value.trim()
   if (!trimmed) return undefined
   const exact = EXACT_REFERENCE.exec(trimmed)
   const name = exact ? exact[1] : trimmed
   if (!exact && (trimmed.includes('{{') || !LOGICAL_SECRET_NAME.test(trimmed))) {
+    if (path === 'jms.tls.ca_cert_secret') {
+      // A script may give a CA file path or inline PEM here; an override
+      // takes only a project secret name (pkg/api runtimeSecretNameFieldIssue).
+      return 'Name a project secret (NAME or {{secret.NAME}}), not a CA certificate path or PEM; store the CA certificate as a project secret and name it here.'
+    }
     return 'Name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store.'
   }
   if (normalizedSecretName(name).startsWith(RESERVED_PREFIX)) {
@@ -220,12 +289,11 @@ export function protocolLeafSecretBearing(leaf: ProtocolCredentialLeaf): boolean
     case 'identity':
       return Boolean(leaf.active) || isCredentialShapedValue(value)
     case 'url':
-      if (urlCarriesTypedCredential(value)) return true
-      return !hasAnySecretReference(value) && isCredentialShapedValue(value)
+      return protocolURLSecretBearing(value)
     case 'free_text':
       return freeTextSecretBearing(leaf.key ?? '', value, leaf.capability)
     case 'header':
-      return isSensitiveCredentialPreviewHeader(leaf.key ?? '') || isCredentialShapedValue(value)
+      return isRuntimeSensitiveHeader(leaf.key ?? '') || isCredentialShapedValue(value)
     default:
       return false
   }
@@ -349,14 +417,54 @@ export function protocolCredentialLeaves(
  * which Apply to groups never copies between groups.
  */
 export function protocolCredentialFieldPaths(row: RuntimeProtocolOverrideSections | undefined | null, section: RuntimeProtocolSectionKey): string[] {
+  return credentialFieldPathsOf(protocolCredentialLeaves(row, [section]))
+}
+
+/**
+ * runtimeCredentialCarrierGroups: the leaves that together carry one
+ * credential. A copy withholds a group as a unit, so a target whose own
+ * credential sits in a sibling field (a secret name where the source has an
+ * inline password) keeps it, and a target username is never paired with the
+ * source's password.
+ */
+export const CREDENTIAL_CARRIER_GROUPS: readonly (readonly string[])[] = [
+  ['kafka.sasl_username', 'kafka.sasl_password', 'kafka.sasl_password_secret'],
+  ['kafka.oauth.client_secret', 'kafka.oauth.client_secret_ref'],
+  ['database.dsn', 'database.dsn_secret'],
+  ['eventhubs.connection_string', 'eventhubs.connection_string_secret'],
+  ['jms.username', 'jms.password'],
+  ['network.username', 'network.password'],
+  ['http.auth.username', 'http.auth.password', 'http.auth.token'],
+  ['http.proxy.username', 'http.proxy.password'],
+  ['browser.http_credentials.username', 'browser.http_credentials.password'],
+  ['browser.proxy.username', 'browser.proxy.password'],
+]
+
+/**
+ * runtimeCredentialFieldPathsOf: the override_fields paths of the credential
+ * leaves, widened to whole carrier groups (withRuntimeCredentialCarrierGroups).
+ */
+export function credentialFieldPathsOf(leaves: readonly ProtocolCredentialLeaf[]): string[] {
   const paths: string[] = []
-  for (const leaf of protocolCredentialLeaves(row, [section])) {
+  for (const leaf of leaves) {
     if (!leaf.value.trim()) continue
     // A masked echo ([REDACTED], or a URL with masked userinfo) stands for a stored credential.
     let credential = protocolLeafSecretBearing(leaf) || hasReservedSecretReference(leaf.value) || leaf.value.includes(REDACTED)
     if (leaf.kind === 'secret_name' && secretNameFieldIssue(leaf.value)) credential = true
     if (leaf.kind === 'identity' && !leaf.active) credential = isCredentialShapedValue(leaf.value) || hasReservedSecretReference(leaf.value)
     if (credential && !paths.includes(leaf.fieldPath)) paths.push(leaf.fieldPath)
+  }
+  const byPath = new Map(leaves.map(leaf => [leaf.fieldPath, leaf]))
+  for (const group of CREDENTIAL_CARRIER_GROUPS) {
+    const triggered = group.some(member => {
+      if (paths.includes(member)) return true
+      const leaf = byPath.get(member)
+      return Boolean(leaf && leaf.kind !== 'identity' && leaf.value.trim())
+    })
+    if (!triggered) continue
+    for (const member of group) {
+      if (byPath.has(member) && !paths.includes(member)) paths.push(member)
+    }
   }
   return paths
 }
@@ -394,9 +502,7 @@ export function protocolPlanTypedCredentialPaths(row: RuntimeProtocolOverrideSec
         typed = !isProjectSecretReference(value)
         break
       case 'url':
-        typed = urlCarriesTypedCredential(value)
-          || (isCredentialShapedValue(value) && !hasAnySecretReference(value))
-          || hasReservedSecretReference(value)
+        typed = protocolURLSecretBearing(value) || hasReservedSecretReference(value)
         break
       case 'secret_name':
         typed = secretNameFieldIssue(value) !== undefined

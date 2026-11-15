@@ -37,6 +37,21 @@ func validateBrowserConfigIssues(script *Script) []string {
 			issues = append(issues, fmt.Sprintf("config.browser.engine %q is incompatible with device_profile %q (requires %s)", trimmedEngine, trimmedDeviceProfile, profile.BrowserFamily))
 		}
 	}
+	if value := browser.CaptureScreenshots; value != "" {
+		if _, ok := browserprotocol.NormalizeScreenshotCapture(value); !ok {
+			issues = append(issues, fmt.Sprintf("config.browser.capture_screenshots %q must be off, on_error or per_action", value))
+		}
+	}
+	// har_capture_policy is a legacy alias of har_capture that overrides it;
+	// any other value would silently turn HAR capture off.
+	for _, har := range []struct{ path, value string }{
+		{"config.browser.har_capture", browser.HARCapture},
+		{"config.browser.har_capture_policy", browser.HARCapturePolicy},
+	} {
+		if har.value != "" && !browserprotocol.ValidHARCaptureMode(har.value) {
+			issues = append(issues, fmt.Sprintf("%s %q must be one of %s", har.path, har.value, strings.Join(browserprotocol.HARCaptureModes, ", ")))
+		}
+	}
 	if browser.Orientation != "" && !isAllowedValue(browser.Orientation, "portrait", "landscape") {
 		issues = append(issues, "config.browser.orientation must be portrait or landscape")
 	}
@@ -161,7 +176,9 @@ func validateBrowserProxyConfigIssues(proxy BrowserProxyConfig) []string {
 		issues = append(issues, "config.browser.proxy.server is required when proxy is set")
 		return issues
 	}
-	if !validBrowserProxyServerConfig(proxy.Server) {
+	// A server that is one whole {{secret.NAME}} reference (how a run seals
+	// one carrying a credential) is checked once resolved, at launch.
+	if !browserStorageStateSecretPattern.MatchString(strings.TrimSpace(proxy.Server)) && !validBrowserProxyServerConfig(proxy.Server) {
 		issues = append(issues, "config.browser.proxy.server must be an HTTP, HTTPS, SOCKS, or host:port proxy")
 	}
 	if strings.TrimSpace(proxy.Password) != "" && strings.TrimSpace(proxy.Username) == "" {

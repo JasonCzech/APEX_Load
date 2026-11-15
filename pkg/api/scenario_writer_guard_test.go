@@ -46,7 +46,7 @@ var scenarioAuthoredWriterCallers = map[string]string{
 	"Server.handleDeleteScenario":                  "guarded writer: optional If-Match, strict policy",
 	"Server.handleUpdateScenario":                  "ordinary PUT: conditioned, or an audited legacy save the strict policy refuses",
 	"Server.handleCreateScenario":                  "creates a new scenario; no prior authored state",
-	"Server.importLibraryScenario":                 "library import and remote pull replace an imported copy under its updated_at CAS; the copy is owned by its source library, outside the strict-policy model",
+	"Server.importLibraryScenarioReporting":        "library import and remote pull replace an imported copy under its updated_at CAS; the copy is owned by its source library, outside the strict-policy model",
 	"libraryImportJournal.recordScenario":          "import rollback restores the pre-import scenario under its updated_at CAS",
 	"Server.deleteProjectDurably":                  "project deletion removes every scenario of the project; no authoring session survives it",
 	"Server.clearProjectBrunoImportSessions":       "Bruno object-store cleanup named DeleteProject; touches no scenario state",

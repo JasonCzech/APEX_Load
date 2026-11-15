@@ -1948,6 +1948,45 @@ describe('EnterpriseArchiveImport', () => {
     }
   })
 
+  it('blocks replay on an imported database driver the build cannot run', async () => {
+    const script = { name: 'Orders', version: '1.0.0', protocol: 'database', config: { base_url: '', database: { driver: 'odbc', dsn: 'DSN=orders' } }, actions: [{ name: 'Query', type: 'db_query', target: 'SELECT 1' }] }
+    apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce(executableEnterpriseResult(script, { warnings: ['config.database.driver "odbc" is not included in this build; choose postgres or sqlite before replay.'] }))
+    await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
+    await flushPromises()
+    await addArchiveFiles(container, [new File(['zip'], 'orders.zip', { type: 'application/zip' })])
+    await clickImportAction(container, 'Validate Only')
+    await flushPromises()
+
+    expect(importReadinessCounts(container).line).toBe('1 blocks replay · 0 warnings · 0 review notes')
+    expect(Array.from(container.querySelectorAll('.lr-issue-row')).map(row => [row.querySelector('.lr-issue-row-title')?.textContent, row.querySelector('.import-issue-severity-tag')?.textContent])).toEqual([['Choose a supported database driver', 'Blocker']])
+    expect(container.textContent).toContain('Imported — repairs needed before replay.')
+    expect(container.textContent).toContain('resolve blockers first')
+  })
+
+  it('holds a database import routed review only by its driver until the driver is one this build runs', async () => {
+    const detected = { canonical_source_protocol: 'database', apexload_protocol: 'database', import_mode: 'review_only', confidence: 'high', review_reason: 'database_driver_not_in_build' }
+    for (const [driver, gated] of [['odbc', true], ['postgres', false]] as const) {
+      const script = { name: 'Orders', version: '1.0.0', protocol: 'database', config: { base_url: '', database: { driver, dsn: 'DSN=orders' } }, actions: [{ name: 'Query', type: 'db_query', target: 'SELECT 1' }] }
+      apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce(executableEnterpriseResult(script, { detected_protocol: detected }))
+      await act(async () => root.render(<EnterpriseArchiveImport key={driver} projectId="project-1" />))
+      await flushPromises()
+      await addArchiveFiles(container, [new File(['zip'], `orders-${driver}.zip`, { type: 'application/zip' })])
+      await clickImportAction(container, 'Validate Only')
+      await flushPromises()
+
+      const gatedSave = findButton(container, 'Save draft — change the database driver first')
+      expect(Boolean(gatedSave), driver).toBe(gated)
+      if (gated) {
+        expect(gatedSave!.disabled).toBe(true)
+        expect(container.textContent).toContain('This build runs only postgres and sqlite database drivers.')
+        expect(container.textContent).not.toContain('Generate the required protocol review artifact')
+      } else {
+        expect(container.textContent).not.toContain('Execution blocked')
+        expect(findButton(container, 'Save review artifact instead')).toBeFalsy()
+      }
+    }
+  })
+
   it('lists an archive fidelity sentence as a warning that blocks neither replay, the save nor the queue', async () => {
     // The converter's sentence for a response contributor after the last
     // request. The server holds promotion and load-test launch for it; a
@@ -2032,7 +2071,7 @@ describe('EnterpriseArchiveImport', () => {
         await flushPromises()
         await addArchiveFiles(container, [new File(['zip'], 'stale.zip', { type: 'application/zip' })])
         await clickImportAction(container, 'Validate Only')
-        await settle(() => fetchMock.mock.calls.length === 1 && !container.textContent?.includes('Checking repair requirements'))
+        await settle(() => fetchMock.mock.calls.filter(([input]) => !String(input).includes('/scripts/import/settings/fields')).length === 1 && !container.textContent?.includes('Checking repair requirements'))
         expect({ cause, line: importReadinessCounts(container).line }).toEqual({ cause, line: '0 block replay · 0 warnings · 0 review notes' })
         expect(container.querySelectorAll('.lr-issue-row')).toHaveLength(0)
         expect(container.textContent).toContain('Imported — ready for review. Target replay is not verified.')

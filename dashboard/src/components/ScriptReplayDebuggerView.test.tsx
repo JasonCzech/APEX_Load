@@ -635,7 +635,7 @@ describe('ScriptReplayDebuggerView', () => {
     const runConfigRow = (label: string) => [...host.querySelectorAll('table[aria-label="Effective run configuration"] tr')].find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
 
     async function openRunConfiguration() {
-      const tab = buttonByText('Run Configuration')
+      const tab = buttonByText('Run configuration')
       expect(tab).toBeTruthy()
       await act(async () => { tab!.click() })
     }
@@ -656,13 +656,34 @@ describe('ScriptReplayDebuggerView', () => {
       })
     }
 
+    it('opens the session runtime overrides from their own toolbar entry, focused and counted', async () => {
+      await act(async () => { root.render(<Harness detailHost={portalHost} report={null} session={null} />) })
+      const entry = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-overrides-entry"]')
+      expect(entry?.textContent).toBe('Session overrides (0)')
+      await act(async () => { entry!.click() })
+      await vi.waitFor(() => expect(host.querySelector('[data-testid="debug-session-runtime-overrides"]')).toBeTruthy())
+      // Focus lands in the runtime overrides, not on the run options above them.
+      await vi.waitFor(() => expect(document.activeElement?.closest('[data-testid="debug-session-runtime-overrides"]')).toBeTruthy())
+      // One name for the popover (Debug options) and one for the runtime overrides inside it (Session overrides).
+      const popover = host.querySelector('[role="region"][aria-label="Debug options"]')
+      expect(popover?.querySelector('.debugger-settings-head strong')?.textContent).toBe('Debug options')
+      expect(popover?.textContent).not.toContain('Session Overrides')
+      expect(popover?.textContent).not.toMatch(/session runtime overrides/i)
+      expect(popover?.querySelector('[aria-label="Session overrides"] .debugger-settings-head strong')?.textContent).toBe('Session overrides')
+      const resetAll = Array.from(popover!.querySelectorAll('button')).find(button => button.textContent === 'Reset all debug options')
+      expect(resetAll?.title).toContain('including the session overrides')
+      expect(Array.from(popover!.querySelectorAll('button')).some(button => button.textContent?.trim() === 'Clear session overrides')).toBe(true)
+      await typeBaseURL('https://staging.example.test')
+      expect(host.querySelector('[data-testid="debug-runtime-overrides-entry"]')?.textContent).toBe('Session overrides (1)')
+    })
+
     it('shows the engine defaults for unset HTTP settings and marks pacing as skipped', async () => {
       await act(async () => { root.render(<Harness detailHost={portalHost} report={null} session={null} />) })
       await openRunConfiguration()
-      expect(runConfigRow('Timeouts')).toBe('Request 60000 ms · Connect 30000 ms · TLS 10000 ms')
-      expect(runConfigRow('Connections & redirects')).toBe('Keep-alive on · Max redirects 10 · Max conns/host 100')
+      expect(runConfigRow('Timeouts')).toBe('Request timeout: 60000 ms (60 s) · Connect timeout: 30000 ms (30 s) · TLS handshake timeout: 10000 ms (10 s)')
+      expect(runConfigRow('Connections & redirects')).toBe('Keep connections alive: on · Maximum redirects: 10 · Maximum connections per host: 100')
       expect(runConfigRow('Pacing')).toBe('Skipped in single-VUser debug replay')
-      expect(runConfigRow('Session runtime overrides')).toBe('None')
+      expect(runConfigRow('Session overrides')).toBe('None')
     })
 
     it('keeps session overrides out of the script and shows them in the run configuration', async () => {
@@ -676,11 +697,13 @@ describe('ScriptReplayDebuggerView', () => {
       expect(options.runtimeOverrides?.override_fields).toEqual(['base_url'])
       expect(script).toEqual(before)
       expect(buttonByText(/^Debug options/)?.textContent).toBe('Debug options (1)')
-      expect(host.querySelector('.debug-session-summary')?.textContent).toContain('1 session runtime override')
+      expect(host.querySelector('.debug-session-summary')?.textContent).toContain('1 session override')
       await openRunConfiguration()
-      expect(runConfigRow('Session runtime overrides')).toBe('1 setting: base_url')
+      expect(runConfigRow('Session overrides')).toBe('1 setting')
+      expect(runConfigRow('Source')).toBe('Script settings + 1 session override')
+      await vi.waitFor(() => expect(host.querySelector('[data-session-override-path="base_url"] td')?.textContent).toBe('https://staging.example.test (session override)'))
       expect(runConfigRow('Base URL (relative targets)')).toContain('https://staging.example.test (session override)')
-      const reset = buttonByText('Reset session options')
+      const reset = buttonByText('Reset all debug options')
       expect(reset).toBeTruthy()
       await act(async () => { reset!.click() })
       expect(options.runtimeOverrides).toBeUndefined()
@@ -695,6 +718,8 @@ describe('ScriptReplayDebuggerView', () => {
       const button = buttonByText('Promote session overrides to script')
       expect(button).toBeTruthy()
       await act(async () => { button!.click() })
+      expect(promote).not.toHaveBeenCalled()
+      await act(async () => { buttonByText('Promote 1 setting')!.click() })
       expect(promote).toHaveBeenCalledTimes(1)
       const update = promote.mock.calls[0][0]
       expect(update(SAMPLE_SCRIPT.config)).toEqual({ base_url: 'https://staging.example.test' })

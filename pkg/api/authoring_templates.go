@@ -218,7 +218,7 @@ func authoringTemplateCatalog() []AuthoringTemplate {
 						Engine:             "chromium",
 						Headless:           boolPtr(true),
 						ClientMetrics:      boolPtr(true),
-						CaptureScreenshots: "on_failure",
+						CaptureScreenshots: "on_error",
 					},
 					ThinkTime: dsl.ThinkTimeConfig{Type: "recorded"},
 					RunLogic:  dsl.RunLogicConfig{Iterations: 1, AutoTransactions: "per_action"},

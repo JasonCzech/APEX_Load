@@ -5,6 +5,8 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ExecutionPlansPanel from './ExecutionPlansPanel'
+import { allRuntimePanelLabels, findInRuntimeGroups, runtimeLabelVariants, runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
+import { planEntryServerCredentialRefusal } from './executionPlanRuntimeSecrets'
 import { ApiError } from '../hooks/apiClient'
 import { ExecutionPlan } from '../types'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
@@ -1020,6 +1022,31 @@ describe('ExecutionPlansPanel', () => {
     expect(document.getElementById(runNow?.getAttribute('aria-describedby') || '')?.textContent).toBe('A run of this plan is in progress; Run now is available when it ends.')
   })
 
+  it('flags a plan entry saved without the schema marker whose native sections its runs ignore', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({
+      execution_plans: [
+        plan({
+          revision: 2,
+          entries: [
+            { order: 0, scenario_id: 's1', scenario_name: 'Orders', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } } },
+            { order: 1, scenario_id: 's2', scenario_name: 'Orders (current)', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } }, runtime_overrides_schema: 1 },
+          ],
+        }),
+      ],
+      count: 1,
+    })
+
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+
+    const legacy = container.querySelector('[data-testid="plan-entry-0-legacy-ignored-badge"]')
+    expect(legacy?.textContent).toBe('Settings not applied')
+    expect(legacy?.getAttribute('title')).toContain('kafka')
+    expect(container.querySelector('[data-testid="plan-entry-1-legacy-ignored-badge"]')).toBeNull()
+  })
+
   it('preserves entry runtime_overrides across edit and save and renders a read-only indicator badge', async () => {
     const runtimeOverrides = {
       log_level: 'extended',
@@ -1047,6 +1074,8 @@ describe('ExecutionPlansPanel', () => {
 
     expect(container.querySelector('[data-testid="plan-entry-0-runtime-overrides-badge"]')?.textContent).toBe('Runtime overrides')
     expect(container.querySelector('[data-testid="plan-entry-1-runtime-overrides-badge"]')).toBeNull()
+    // A row with no native section is not flagged.
+    expect(container.querySelector('[data-testid="plan-entry-0-legacy-ignored-badge"]')).toBeNull()
 
     await act(async () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit')?.click()
@@ -1088,14 +1117,55 @@ describe('ExecutionPlansPanel', () => {
       await act(async () => button.click())
       await flush()
     }
+    /** An input by its label, in the canonical group that shows it. */
     function inputLabelled(dialog: HTMLElement, label: string) {
-      return Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === label)?.querySelector('input') ?? null
+      const names = runtimeLabelVariants(label)
+      return findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(candidate => names.includes(candidate.querySelector('span')?.textContent ?? ''))?.querySelector('input')) ?? null
+    }
+    /** Types into a labelled input, found (in its canonical group) before the edit. */
+    async function typeLabelled(dialog: HTMLElement, label: string, value: string) {
+      const input = inputLabelled(dialog, label)
+      await act(async () => setValue(input, value))
     }
     async function savePlan() {
       await clickIn(document, 'Save')
       return plansApiMock.updateExecutionPlan.mock.calls[0][1] as { entries: ExecutionPlan['entries'] }
     }
     afterEach(() => vi.restoreAllMocks())
+
+    it('sends back the schema each stored row was saved under so the server can refuse rewriting a newer row', async () => {
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 } }, runtime_overrides_schema: 2 },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { http: { request_timeout_ms: 6000 } }, runtime_overrides_schema: 1 },
+        { order: 2, scenario_id: 's3', enabled: true, runtime_overrides: { http: { request_timeout_ms: 7000 } } },
+      ])
+      const saved = await savePlan()
+      expect(saved.entries[0].runtime_overrides_schema).toBe(2)
+      expect(saved.entries[1].runtime_overrides_schema).toBe(1)
+      expect(saved.entries[2].runtime_overrides_schema).toBeUndefined()
+    })
+
+    it('says when a legacy row holds native protocol settings its runs ignore', async () => {
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } } },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } }, runtime_overrides_schema: 1 },
+      ])
+      const legacy = await openEntryRuntime(1)
+      expect(legacy.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')?.textContent)
+        .toBe('This entry was saved before plan runs applied kafka, so its runs ignore that setting. Save the plan to apply it.')
+      await clickIn(legacy, 'Cancel')
+      const current = await openEntryRuntime(2)
+      expect(current.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')).toBeNull()
+    })
+
+    it('says a legacy partial row naming a native protocol setting is refused at run', async () => {
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' }, override_fields: ['kafka.client_id'] } },
+      ])
+      const legacy = await openEntryRuntime(1)
+      expect(legacy.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')?.textContent)
+        .toBe('This entry was saved before plan runs applied kafka.client_id, so plan runs refuse it while it sets that setting. Save the plan to apply it.')
+    })
 
     it('edits one entry as a partial row and keeps every other entry exactly as saved', async () => {
       const partial = { log: { level: 'extended' }, http: { request_timeout_ms: 5000 }, override_fields: ['log.level', 'http.request_timeout_ms'] }
@@ -1106,7 +1176,11 @@ describe('ExecutionPlansPanel', () => {
       ])
       const dialog = await openEntryRuntime(1)
       expect(dialog.textContent).toContain("layer over the scenario's runtime defaults")
-      await clickIn(dialog, 'Clear Log level override')
+      expect(dialog.textContent).toContain("With no field set, the entry has no override")
+      // A scenario group's own overrides win over the entry's (the run merges the entry into its root row).
+      expect(dialog.textContent).toContain("group's own overrides still take precedence for that group")
+      expect(dialog.textContent).not.toMatch(/\breplace/i)
+      await clickIn(dialog, 'Reset VUser log level to inherited')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
@@ -1125,6 +1199,29 @@ describe('ExecutionPlansPanel', () => {
       expect(saved.entries[0].runtime_overrides).toEqual(v1)
     })
 
+    it('keeps stored Kafka and gRPC sections through a sibling edit, in v1 and partial rows', async () => {
+      const kafka = { topic: 'orders', acks: 'leader' }
+      const grpc = { metadata: { 'x-trace': '1' } }
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { kafka: structuredClone(kafka), grpc: structuredClone(grpc), pacing: { type: 'fixed_delay', delay_ms: 5 } } },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { kafka: { topic: 'orders' }, grpc: structuredClone(grpc), http: { request_timeout_ms: 5000 }, override_fields: ['kafka.topic', 'grpc.metadata.x-trace', 'http.request_timeout_ms'] } },
+      ])
+      let dialog = await openEntryRuntime(1)
+      await clickIn(dialog, 'Reset Pacing to inherited')
+      await clickIn(dialog, 'Apply to entry')
+      dialog = await openEntryRuntime(2)
+      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      await clickIn(dialog, 'Apply to entry')
+      const saved = await savePlan()
+      // A v1 row's untouched sections stay whole; a partial row keeps its listed leaves.
+      const v1 = saved.entries[0].runtime_overrides
+      expect(v1?.kafka).toEqual(kafka)
+      expect(v1?.grpc).toEqual(grpc)
+      expect(v1?.override_fields).toEqual(expect.arrayContaining(['kafka', 'grpc']))
+      expect(v1?.pacing).toBeUndefined()
+      expect(saved.entries[1].runtime_overrides).toEqual({ kafka: { topic: 'orders' }, grpc, override_fields: ['kafka.topic', 'grpc.metadata.x-trace'] })
+    })
+
     it('keeps a stored Kafka override when a sibling override is cleared', async () => {
       const partial = { kafka: { client_id: 'orders' }, log: { level: 'extended' }, override_fields: ['kafka.client_id', 'log.level'] }
       const v1 = { kafka: { client_id: 'orders' }, log_level: 'extended' }
@@ -1134,7 +1231,7 @@ describe('ExecutionPlansPanel', () => {
       ])
       for (const entry of [1, 2]) {
         const dialog = await openEntryRuntime(entry)
-        await clickIn(dialog, 'Clear Log level override')
+        await clickIn(dialog, 'Reset VUser log level to inherited')
         await clickIn(dialog, 'Apply to entry')
       }
       const saved = await savePlan()
@@ -1146,11 +1243,11 @@ describe('ExecutionPlansPanel', () => {
       const v1 = { kafka: { client_id: 'orders' }, log_level: 'extended' }
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: structuredClone(v1) }])
       const dialog = await openEntryRuntime(1)
-      const kafka = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Kafka')
+      const kafka = runtimePanelButton(dialog, 'Kafka')
       await act(async () => kafka!.click())
       await flush()
-      await act(async () => setValue(inputLabelled(dialog, 'Kafka client ID'), 'changed'))
-      await act(async () => setValue(inputLabelled(dialog, 'Kafka client ID'), 'orders'))
+      await typeLabelled(dialog, 'Kafka client ID', 'changed')
+      await typeLabelled(dialog, 'Kafka client ID', 'orders')
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual(v1)
@@ -1166,38 +1263,87 @@ describe('ExecutionPlansPanel', () => {
       expect(dialog.querySelector('.runtime-source-badge.source-scenario')?.textContent).toBe('Scenario default')
     })
 
+    it('asks before Escape, the backdrop, Close or Cancel drop an entry edit, and closes an untouched entry at once', async () => {
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
+      const pressEscape = async () => {
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+        await flush()
+      }
+      let dialog = await openEntryRuntime(1)
+      expect(dialog.querySelector('[data-testid="runtime-dialog-staging-note"]')?.textContent).toBe('Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.')
+      const asked = confirmActionMock.mock.calls.length
+      await pressEscape()
+      expect(confirmActionMock.mock.calls.length).toBe(asked)
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
+
+      dialog = await openEntryRuntime(1)
+      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      confirmActionMock.mockResolvedValue(false)
+      await pressEscape()
+      await act(async () => { (dialog.parentElement as HTMLElement).click() })
+      await flush()
+      await clickIn(dialog, 'Close')
+      await clickIn(dialog, 'Cancel')
+      expect(confirmActionMock.mock.calls.length).toBe(asked + 4)
+      expect(String(confirmActionMock.mock.calls[asked][0])).toContain('Discard')
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).not.toBeNull()
+      // The edit is still in the dialog: Apply hands it to the entry.
+      await clickIn(dialog, 'Apply to entry')
+      confirmActionMock.mockResolvedValue(true)
+      expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).toBeNull()
+    })
+
     it('removes the overrides when every field is reset and Cancel discards edits', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
       let dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Clear HTTP transport override')
+      await clickIn(dialog, 'Reset HTTP transport to inherited')
       await clickIn(dialog, 'Cancel')
       expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).not.toBeNull()
       dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Clear HTTP transport override')
+      await clickIn(dialog, 'Reset HTTP transport to inherited')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).toBeNull()
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toBeUndefined()
     })
 
-    it('round-trips a SOAP credential reference and refuses a typed SOAP password', async () => {
+    it('round-trips a SOAP credential reference and refuses a masked SOAP password', async () => {
       const soap = { version: '1.2', ws_security: { username_token: { username: 'svc', password: '{{secret.SOAP_PASSWORD}}' } } }
       await openEditor([
         { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { soap: structuredClone(soap), pacing: { type: 'fixed_delay', delay_ms: 5 } } },
-        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: 'hunter2' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } } },
+        // A plan read returns a legacy row's typed password as the mask.
+        { order: 1, scenario_id: 's2', scenario_name: 'Checkout', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } } },
       ])
+      // The masked entry is flagged in the list before anything is opened.
+      expect(document.querySelector('[data-testid="entry-1-masked-credential-badge"]')).toBeNull()
+      expect(document.querySelector('[data-testid="entry-2-masked-credential-badge"]')?.textContent).toBe('Masked credential')
       let dialog = await openEntryRuntime(1)
-      await clickIn(dialog, 'Clear Pacing override')
+      await clickIn(dialog, 'Reset Pacing to inherited')
       await clickIn(dialog, 'Apply to entry')
       dialog = await openEntryRuntime(2)
-      await clickIn(dialog, 'Clear Pacing override')
+      // The dialog says what to replace as soon as it opens.
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('soap.ws_security.username_token.password still hold the [REDACTED] placeholder')
+      await clickIn(dialog, 'Reset Pacing to inherited')
       await clickIn(dialog, 'Apply to entry')
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       await clickIn(dialog, 'Cancel')
+      // The server refuses a row that still holds the placeholder
+      // (validateExecutionPlanRuntimeOverrideRedactions), so Save is blocked
+      // before any request and names the entry to open.
+      await clickIn(document, 'Save')
+      expect(plansApiMock.updateExecutionPlan).not.toHaveBeenCalled()
+      const editor = document.querySelector('[aria-labelledby="execution-plan-editor-title"]')
+      expect(editor, 'the editor stays open after a refused save').not.toBeNull()
+      const alert = editor?.querySelector('[role="alert"]')?.textContent ?? ''
+      expect(alert).toContain('Entry 2 (Checkout)')
+      expect(alert).toContain('soap.ws_security.username_token.password still hold the [REDACTED] placeholder')
+      // Without the masked entry the plan saves, the reference round-tripped.
+      const remove = document.querySelector<HTMLButtonElement>('[aria-label="Remove entry 2"]')
+      await act(async () => remove!.click())
+      await flush()
       const saved = await savePlan()
+      expect(saved.entries).toHaveLength(1)
       expect(saved.entries[0].runtime_overrides).toEqual({ soap, override_fields: ['soap'] })
-      // The refused edit was not applied; the stored row is kept as it was.
-      expect(saved.entries[1].runtime_overrides).toEqual({ soap: { ws_security: { username_token: { username: 'svc', password: 'hunter2' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } })
     })
 
     it('shows the SOAP tab so a typed SOAP password can be replaced with a reference', async () => {
@@ -1205,7 +1351,7 @@ describe('ExecutionPlansPanel', () => {
         { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: 'hunter2' } } } } },
       ])
       const dialog = await openEntryRuntime(1)
-      const soapTab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'SOAP')
+      const soapTab = runtimePanelButton(dialog, 'SOAP WS-Security')
       expect(soapTab).toBeDefined()
       await act(async () => soapTab!.click())
       await flush()
@@ -1219,25 +1365,23 @@ describe('ExecutionPlansPanel', () => {
       expect(saved.entries[0].runtime_overrides?.soap?.ws_security?.username_token).toEqual({ username: 'svc', password: '{{secret.SOAP_PASSWORD}}' })
     })
 
+    /** Opens the canonical group that shows an HTTP panel (Authentication and Proxy: Security, proxy & auth). */
     async function openHttpSubTab(dialog: HTMLElement, label: string) {
-      for (const tabLabel of ['HTTP Transport', label]) {
-        const tab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === tabLabel)
-        if (!tab) throw new Error(`${tabLabel} tab not found`)
-        await act(async () => tab.click())
-        await flush()
-      }
+      const tab = runtimePanelButton(dialog, label)
+      await act(async () => tab.click())
+      await flush()
     }
 
     it.each([
-      ['Authentication', 'Auth password', 'hunter2'],
-      ['Authentication', 'Auth token', 'eyJhbGciOi.typed'],
+      ['Authentication', 'Authentication password', 'hunter2'],
+      ['Authentication', 'Bearer token', 'eyJhbGciOi.typed'],
       ['Proxy', 'Proxy password', 'hunter2'],
-      ['Proxy', 'Proxy URL', 'http://ops:hunter2@proxy.example.test:8080'],
+      ['Proxy', 'Proxy server URL', 'http://ops:hunter2@proxy.example.test:8080'],
     ])('refuses a typed %s credential (%s) and never sends it to the plan API', async (subTab, label, typed) => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, subTab)
-      await act(async () => setValue(inputLabelled(dialog, label), typed))
+      await typeLabelled(dialog, label, typed)
       await clickIn(dialog, 'Apply to entry')
       const alert = dialog.querySelector('[role="alert"]')?.textContent ?? ''
       expect(alert).toContain('{{secret.NAME}}')
@@ -1253,33 +1397,142 @@ describe('ExecutionPlansPanel', () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, 'Authentication')
-      await act(async () => setValue(inputLabelled(dialog, 'Auth password'), '{{secret.API_PASSWORD}}'))
+      await typeLabelled(dialog, 'Authentication password', '{{secret.API_PASSWORD}}')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual({ http: { auth: { password: '{{secret.API_PASSWORD}}' } }, override_fields: ['http.auth.password'] })
     })
 
+    // A JWT is a shape only the server refuses; its 400 names the field, and
+    // the entry editor shows the reason beside that field.
+    it('shows a server credential refusal beside the refused field', async () => {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzdmMifQ.c2lnbmF0dXJlLXZhbHVlLXNlcnZlcg'
+      await openEditor([{ order: 0, scenario_id: 's1', scenario_name: 'Checkout', enabled: true, runtime_overrides: { http: { auth: { username: jwt } }, override_fields: ['http.auth.username'] } }])
+      plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError('entry 1 (Checkout): runtime_overrides http.auth.username must be a {{secret.NAME}} reference to a project credential; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans', 400))
+      await clickIn(document, 'Save')
+      expect(plansApiMock.updateExecutionPlan).toHaveBeenCalledTimes(1)
+      const dialog = await openEntryRuntime(1)
+      await openHttpSubTab(dialog, 'Authentication')
+      const field = dialog.querySelector('[data-override-path="http.auth.username"]')
+      expect(field?.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
+      expect(dialog.querySelector('[data-override-path="http.auth.password"] [role="alert"]')).toBeNull()
+      // Editing the row clears the stale refusal.
+      await typeLabelled(dialog, 'Authentication username', '{{secret.API_USER}}')
+      expect(dialog.querySelector('[data-override-path="http.auth.username"] [role="alert"]')).toBeNull()
+    })
+
+    it('maps a plan save refusal to its entry and fields', () => {
+      expect(planEntryServerCredentialRefusal('entry 2 (Checkout (EU)): runtime_overrides env.BUILD_SHA, http.auth.username must be {{secret.NAME}} references to project credentials; typed ...'))
+        .toEqual({ entryIndex: 1, paths: ['env.BUILD_SHA', 'http.auth.username'] })
+      expect(planEntryServerCredentialRefusal('entry 1 (Checkout): runtime_overrides http.auth.password must be a {{secret.NAME}} reference to a project credential; typed ...'))
+        .toEqual({ entryIndex: 0, paths: ['http.auth.password'] })
+      expect(planEntryServerCredentialRefusal('entry 1 (Checkout): runtime_overrides exceeds the 65536-byte limit')).toBeNull()
+    })
+
+    it('takes entry credentials as readable references and flags a typed one before Apply', async () => {
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
+      let dialog = await openEntryRuntime(1)
+      expect(dialog.textContent).toContain('must be {{secret.NAME}} references to project secrets')
+      await openHttpSubTab(dialog, 'Proxy')
+      const proxyPassword = inputLabelled(dialog, 'Proxy password')!
+      expect(proxyPassword.type).toBe('text')
+      expect(proxyPassword.placeholder).toBe('{{secret.NAME}}')
+      await typeLabelled(dialog, 'Proxy password', 'hunter2')
+      expect(dialog.querySelector('[data-override-path="http.proxy.password"] [role="alert"]')?.textContent).toContain('{{secret.NAME}}')
+      await typeLabelled(dialog, 'Proxy password', '{{secret.PROXY_PASSWORD}}')
+      expect(dialog.querySelector('[data-override-path="http.proxy.password"] [role="alert"]')).toBeNull()
+      await clickIn(dialog, 'Apply to entry')
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
+      // Reopened, the stored reference reads as text.
+      dialog = await openEntryRuntime(1)
+      await openHttpSubTab(dialog, 'Proxy')
+      const reopened = inputLabelled(dialog, 'Proxy password')!
+      expect(reopened.type).toBe('text')
+      expect(reopened.value).toBe('{{secret.PROXY_PASSWORD}}')
+    })
+
+    it('lists each refused field with a Remove action, also an environment variable and a browser credential with no control', async () => {
+      const row = {
+        env: { API_TOKEN: '[REDACTED]', REGION: 'east' },
+        browser_config: { http_credentials: { username: 'svc', password: '[REDACTED]' } },
+        pacing: { type: 'fixed_delay', delay_ms: 5 },
+      }
+      await openEditor([{ order: 0, scenario_id: 's1', scenario_name: 'Checkout', enabled: true, runtime_overrides: structuredClone(row) as never }])
+      const dialog = await openEntryRuntime(1)
+      // The Summary names the entry's environment variables, never their values.
+      const envRow = dialog.querySelector('[data-testid="runtime-summary-row-env"]')
+      expect(envRow?.textContent).toContain('API_TOKEN, REGION')
+      expect(envRow?.textContent).not.toContain('east')
+      const refused = () => Array.from(dialog.querySelectorAll('[data-testid="plan-entry-runtime-refused-fields"] [data-refused-path]')).map(item => item.getAttribute('data-refused-path'))
+      expect(refused()).toEqual(['browser_config.http_credentials.password', 'env.API_TOKEN'])
+      for (const path of ['env.API_TOKEN', 'browser_config.http_credentials.password']) {
+        const remove = dialog.querySelector<HTMLButtonElement>(`[data-refused-path="${path}"] button`)
+        if (!remove) throw new Error(`no Remove action for ${path}`)
+        await act(async () => remove.click())
+        await flush()
+      }
+      expect(refused()).toEqual([])
+      await clickIn(dialog, 'Apply to entry')
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
+      const saved = await savePlan()
+      expect(plansApiMock.updateExecutionPlan).toHaveBeenCalledTimes(1)
+      const stored = saved.entries[0].runtime_overrides as Record<string, unknown>
+      expect(JSON.stringify(stored)).not.toContain('[REDACTED]')
+      expect(stored.pacing).toEqual({ type: 'fixed_delay', delay_ms: 5 })
+      expect(stored.env).toEqual({ REGION: 'east' })
+      expect((stored.browser_config as { http_credentials?: { username?: string } } | undefined)?.http_credentials?.username).toBe('svc')
+    })
+
+    it('opens and lists a refused field after Apply is refused, and its Remove action clears it', async () => {
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
+      const dialog = await openEntryRuntime(1)
+      expect(dialog.querySelector('[data-testid="plan-entry-runtime-refused-fields"]')).toBeNull()
+      await openHttpSubTab(dialog, 'Authentication')
+      await typeLabelled(dialog, 'Bearer token', 'tok-literal')
+      await act(async () => dialog.querySelector<HTMLButtonElement>('[data-testid="runtime-editor-summary-entry"]')!.click())
+      await clickIn(dialog, 'Apply to entry')
+      expect(dialog.querySelector('[data-refused-path="http.auth.token"]')).not.toBeNull()
+      // The editor opens the refused field's group and focuses the field.
+      expect(dialog.querySelector('[data-runtime-view]')?.getAttribute('data-runtime-view')).toBe('security_proxy_auth')
+      expect((document.activeElement as HTMLInputElement | null)?.getAttribute('aria-label')).toBe('Bearer token')
+      await clickIn(dialog, 'Remove Bearer token override')
+      expect(dialog.querySelector('[data-testid="plan-entry-runtime-refused-fields"]')).toBeNull()
+      await clickIn(dialog, 'Apply to entry')
+      const saved = await savePlan()
+      expect(saved.entries[0].runtime_overrides).toBeUndefined()
+    })
+
+    it('opens the overridden settings of an entry from its pill by keyboard', async () => {
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
+      const pill = document.querySelector<HTMLElement>('[data-testid="entry-1-runtime-overrides-badge"]')!
+      expect(pill.tagName).toBe('SUMMARY')
+      expect(pill.parentElement?.tagName).toBe('DETAILS')
+      expect(pill.parentElement?.querySelector('ul')?.textContent).toContain('http.request_timeout_ms')
+    })
+
     it('refuses a controller-reserved credential reference for the HTTP proxy password', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
       await openHttpSubTab(dialog, 'Proxy')
-      await act(async () => setValue(inputLabelled(dialog, 'Proxy password'), '{{secret.APEX_RUNTIME_OVERRIDE_X}}'))
+      await typeLabelled(dialog, 'Proxy password', '{{secret.APEX_RUNTIME_OVERRIDE_X}}')
+      // The field flags the value as it is typed; Apply names the field.
+      expect(dialog.querySelector('[data-override-path="http.proxy.password"] [role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       await clickIn(dialog, 'Apply to entry')
-      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('http.proxy.password')
+      expect(dialog.querySelector('.pp-error[role="alert"]')?.textContent).toContain('Proxy password')
     })
 
     it('offers the native protocol tabs and refuses a typed Kafka SASL password', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
-      const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).map(candidate => (candidate.textContent || '').trim())
+      const tabs = allRuntimePanelLabels(dialog)
       expect(tabs).toEqual(expect.arrayContaining(['Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
-      const kafka = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Kafka')
+      const kafka = runtimePanelButton(dialog, 'Kafka')
       await act(async () => kafka!.click())
       await flush()
-      await act(async () => setValue(inputLabelled(dialog, 'SASL password'), 'hunter2'))
+      await typeLabelled(dialog, 'SASL password', 'hunter2')
       await clickIn(dialog, 'Apply to entry')
-      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('kafka.sasl_password')
+      expect(dialog.querySelector('.pp-error[role="alert"]')?.textContent).toContain('SASL password')
       await clickIn(dialog, 'Cancel')
       const saved = await savePlan()
       expect(JSON.stringify(saved)).not.toContain('hunter2')
@@ -1288,11 +1541,11 @@ describe('ExecutionPlansPanel', () => {
     it('offers the WebSocket section, since an entry row applies to every group of its scenario', async () => {
       await openEditor([{ order: 0, scenario_id: 's1', enabled: true }])
       const dialog = await openEntryRuntime(1)
-      const tab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(candidate => (candidate.textContent || '').trim() === 'Error Handling')
+      const tab = runtimePanelButton(dialog, 'Error Handling')
       if (!tab) throw new Error('Error Handling tab not found')
       await act(async () => tab.click())
       await flush()
-      const label = Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'WebSocket callback interval (ms)')
+      const label = findInRuntimeGroups(dialog, () => Array.from(dialog.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'Callback dispatch interval (ms)'))
       await act(async () => setValue(label?.querySelector('input') ?? null, '250'))
       await clickIn(dialog, 'Apply to entry')
       const saved = await savePlan()

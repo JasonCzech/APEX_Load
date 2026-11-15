@@ -4,6 +4,7 @@ import type {
   RuntimeSettingsOverride,
   ScenarioRuntimeSettingsDraft,
   StoredScenario,
+  StoredScript,
 } from '../types'
 import type { ScenarioFormGroup, ScenarioFormState } from '../types/scenarioAuthoring'
 import { DEFAULT_GROUP_VUSERS, type ScenarioSeed } from './scenarioWizardUtils'
@@ -14,7 +15,9 @@ import {
   overrideFieldValue,
   overrideFromRuntimeDraft,
   partialRuntimeOverrideFromDraft,
+  prepareRuntimeOverrideReader,
   resetOverrideField,
+  resolveRuntimeRowsValue,
   runtimeDraftFromOverride,
   runtimeDraftOwnsIterations,
   runtimeOverrideFieldPaths,
@@ -173,7 +176,7 @@ export function scenarioGroupWithRuntimeSettings(
 ): ScenarioFormGroup {
   let runtimeSettings = next
   if (runtimeSettings && isPartialRuntimeDraft(runtimeSettings) && group.iterations !== undefined
-    && runtimeSettings.run_logic !== undefined && !isFieldOverridden(runtimeSettings, 'run_logic.iterations')) {
+    && runtimeSettings.run_logic !== undefined && !isFieldOverridden(runtimeSettings, 'run_logic.iterations')) { // runtime-row-v1-write: presence of the listed section, paired with isFieldOverridden
     runtimeSettings = setOverrideField(runtimeSettings, 'run_logic.iterations', group.iterations)
   }
   return {
@@ -198,16 +201,6 @@ const ERROR_HANDLING_KEYS = [
 ] as const
 
 /**
- * An error-handling default as authored: undefined inherits the effective
- * scenario default (true for continue_on_error, undefined for snapshot_on_error).
- */
-export function scenarioErrorHandlingFlag(form: ScenarioFormState, flag: ScenarioErrorHandlingFlag): boolean | undefined {
-  const value = form.runtime_settings?.error_handling?.[flag]
-  if (flag === 'continue_on_error') return value ?? true
-  return value
-}
-
-/**
  * Sets an error-handling default (undefined clears it back to inherit). Only
  * that flag is listed in override_fields, so toggling it never replaces the
  * scripts' retry and snapshot settings with a one-field section.
@@ -217,6 +210,37 @@ export function withScenarioErrorHandlingFlag(form: ScenarioFormState, flag: Sce
   const path = `error_handling.${flag}`
   const next = value === undefined ? resetOverrideField(draft, path) : setOverrideField(draft, path, value)
   return { ...form, runtime_settings: overrideFromRuntimeDraft(next) }
+}
+
+/**
+ * The scenario default an error-handling select shows, read through the shared row resolver: ''
+ * when the scenario row does not set it (each script's own setting applies), else 'true' or
+ * 'false'. A whole error_handling section (v1, or listed whole in override_fields) applies whole, so a snapshot flag it omits runs as false;
+ * an omitted continue-on-error stays on, as the scenario policy says.
+ */
+export function scenarioErrorHandlingSelectValue(row: RuntimeSettingsOverride | undefined, flag: ScenarioErrorHandlingFlag): '' | 'true' | 'false' {
+  const { index, value } = resolveRuntimeRowsValue(`error_handling.${flag}`, [row])
+  if (index < 0) return ''
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  // The row supplies the path without a value: a v1 section, or a partial row listing the whole
+  // section (a v1 row upgraded by a toggle), applies whole, so the snapshot flag runs false.
+  return flag === 'snapshot_on_error' ? 'false' : ''
+}
+
+/** JSON.stringify([first, ...rest]) for a first entry already serialized as firstJson. */
+export function jsonArrayAfter(firstJson: string, rest: readonly unknown[]): string {
+  return `[${[firstJson, ...rest.map(value => JSON.stringify(value) ?? 'null')].join(',')}]`
+}
+
+/**
+ * The identity of the scripts a scenario's groups use, body included: load-model validation goes
+ * stale when it changes. Groups without a listed script contribute null.
+ */
+export function scenarioConstituentScriptsFingerprint(scriptIds: ReadonlyArray<string | null | undefined>, scripts: readonly StoredScript[]): string {
+  return JSON.stringify(scriptIds.map(scriptId => {
+    const script = scriptId ? scripts.find(candidate => candidate.id === scriptId) : undefined
+    return script ? [script.id, script.version, script.protocol, script.authoring_health, script.script] : null
+  }))
 }
 
 const GOAL_BOUNDS = ['target_average_tps', 'min_vusers', 'max_vusers', 'p95_latency_ms', 'max_error_pct'] as const
@@ -256,9 +280,11 @@ export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefin
   // keeps that section's meaning; one written into a row without one would
   // create a flags-only section.
   const base = seed.runtime_settings ?? current
+  // runtime-row-v1-write-begin: whether the v1 merge below may run, decided on v1 section presence
   const seedsFlag = (seed.continue_on_error !== undefined || seed.snapshot_on_error !== undefined) && base?.error_handling == null
   const carriesFlag = Boolean(seed.runtime_settings && seed.runtime_settings.error_handling == null
     && ERROR_HANDLING_KEYS.some(key => current?.error_handling?.[key] !== undefined))
+  // runtime-row-v1-write-end
   // A partial row stays partial, and such a flag is written as its own path.
   if (partialCurrent || partialSeed || seedsFlag || carriesFlag) return seededPartialScenarioRuntime(current, seed)
   const runtime: RuntimeSettingsOverride = structuredClone(seed.runtime_settings ?? current ?? {})
@@ -293,6 +319,61 @@ export function seededScenarioRuntime(current: RuntimeSettingsOverride | undefin
 
 const ERROR_FLAG_KEYS = ['continue_on_error', 'snapshot_on_error'] as const
 
+const SEED_SECTION_LABELS: Readonly<Record<string, string>> = {
+  base_url: 'Base URL',
+  http: 'HTTP',
+  env: 'Environment variables',
+  pacing: 'Pacing',
+  think_time: 'Think time',
+  log: 'Logging',
+  run_logic: 'Run logic',
+  error_handling: 'Error handling',
+  browser: 'Browser',
+  browser_config: 'Browser',
+  redaction_rules: 'Redaction rules',
+}
+
+function seedSectionLabel(path: string) {
+  const section = path.split('.')[0]
+  const label = SEED_SECTION_LABELS[section] ?? section.replace(/_/g, ' ')
+  return label.charAt(0).toUpperCase() + label.slice(1)
+}
+
+// The leaves a row's override paths hold, keyed by full path, so a v1 section and the same
+// values carried as single paths compare equal.
+function runtimeRowLeaves(row: RuntimeSettingsOverride | undefined): Map<string, string> {
+  const reader = prepareRuntimeOverrideReader(row as PartialRuntimeSettingsOverride | undefined)
+  const leaves = new Map<string, string>()
+  const visit = (path: string, value: unknown) => {
+    if (value === undefined || value === null) return
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      for (const [key, child] of Object.entries(value)) visit(`${path}.${key}`, child)
+      return
+    }
+    leaves.set(path, JSON.stringify(value))
+  }
+  for (const path of reader.fields) visit(path, reader.value(path))
+  return leaves
+}
+
+/**
+ * The authored scenario runtime sections (labels, in authored order) a seed's runtime_settings
+ * replaces: a template is a complete runtime profile, so only the carried settings
+ * (seededScenarioRuntime) survive. Empty when the seed has no runtime_settings, so nothing
+ * authored is replaced.
+ */
+export function scenarioRuntimeSectionsReplacedBySeed(current: RuntimeSettingsOverride | undefined, seed: ScenarioSeedRuntime): string[] {
+  if (!seed.runtime_settings || !current) return []
+  const after = runtimeRowLeaves(seededScenarioRuntime(current, seed))
+  const labels: string[] = []
+  for (const [path, value] of runtimeRowLeaves(current)) {
+    if (after.get(path) === value) continue
+    const label = seedSectionLabel(path)
+    if (!labels.includes(label)) labels.push(label)
+  }
+  return labels
+}
+
 /**
  * A v1 seed row whose error_handling holds only the two flags (the chaos starter template as
  * older APIs serve it) is converted to the partial row that lists them as their own paths: as a
@@ -301,8 +382,10 @@ const ERROR_FLAG_KEYS = ['continue_on_error', 'snapshot_on_error'] as const
  */
 function withFlagOnlyErrorHandlingAsPaths(seed: ScenarioSeedRuntime): ScenarioSeedRuntime {
   const row = seed.runtime_settings
+  // runtime-row-v1-write-begin: only a v1 row (partial rows return first) is read by section
   if (!row || isPartialRuntimeDraft(row as PartialRuntimeSettingsOverride) || !row.error_handling) return seed
   const set = Object.entries(row.error_handling).filter(([, value]) => value !== undefined && value !== null)
+  // runtime-row-v1-write-end
   if (set.length === 0 || set.some(([key]) => !(ERROR_FLAG_KEYS as readonly string[]).includes(key))) return seed
   const rest = structuredClone(row)
   delete rest.error_handling
@@ -363,7 +446,9 @@ function seededPartialScenarioRuntime(current: RuntimeSettingsOverride | undefin
 // carryAuthoredRuntime keeps the current iterations, log level, auto
 // transactions, error-handling flags and browser settings that a seed's
 // runtime_settings leaves unset (a template never resets a continue-on-error
-// opt-out or a scenario's device profile), where runtime authors them.
+// opt-out or a scenario's device profile), where runtime authors them. Only the
+// v1 branch of seededScenarioRuntime calls it.
+// runtime-row-v1-write-begin
 function carryAuthoredRuntime(runtime: RuntimeSettingsOverride, current: RuntimeSettingsOverride) {
   const iterations = current.run_logic?.iterations ?? current.iterations
   if (iterations !== undefined && runtime.run_logic?.iterations === undefined && runtime.iterations === undefined) {
@@ -394,6 +479,7 @@ function carryAuthoredRuntime(runtime: RuntimeSettingsOverride, current: Runtime
     else if (current.browser !== undefined) runtime.browser = structuredClone(current.browser)
   }
 }
+// runtime-row-v1-write-end
 
 export function assignmentFromForm(form: ScenarioFormState): GeneratorAssignmentSettings {
   const preserved = cloneAssignment(form.assignment)
@@ -429,8 +515,10 @@ function scenarioGroupRuntimeDraftFromStored(
     if (group.iterations === undefined || isFieldOverridden(runtimeDraft, 'run_logic.iterations')) return runtimeDraft
     return setOverrideField(runtimeDraft, 'run_logic.iterations', group.iterations)
   }
+  // runtime-row-v1-write-begin: a v1 row (partial rows return above) owns iterations by section presence
   const runtimeOwnsIterations = group.runtime_settings?.run_logic !== undefined
     || group.runtime_settings?.iterations !== undefined
+  // runtime-row-v1-write-end
 
   if (runtimeOwnsIterations || group.iterations === undefined) return runtimeDraft
   return {
@@ -467,14 +555,60 @@ export function booleanSelectValue(value?: boolean): '' | 'true' | 'false' {
   return value ? 'true' : 'false'
 }
 
+function carriesRedactionMask(value: string): boolean {
+  const upper = value.toUpperCase()
+  return upper.includes('[REDACTED]') || upper.includes('%5BREDACTED%5D')
+}
+
+// What Copy from scenario does with the source's masked credentials, for the
+// builder's notice; empty when nothing was masked. Saving the copy sends the
+// source's id, so the server keeps each group's stored credentials when the
+// group keeps its script and name, and refuses the save naming any it cannot.
+export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
+  const rows = [
+    { name: 'Scenario defaults', runtime: scenario.runtime_settings },
+    ...[...(scenario.scripts || [])]
+      .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
+      .map((group, index) => ({ name: group.name || `Group ${index + 1}`, runtime: group.runtime_settings })),
+  ]
+  const masked = rows.filter(row => row.runtime && carriesRedactionMask(JSON.stringify(row.runtime))).map(row => row.name)
+  if (masked.length === 0) return ''
+  return `Stored credentials of ${masked.join(', ')} are kept from ${scenario.name}. If you change a group's script or name, re-enter its credentials before saving.`
+}
+
+/**
+ * The stored runtime rows the server cannot use, by owner: each
+ * runtime_settings_issues entry starts with "scenario " (the scenario-wide
+ * row) or "group[N] " (the Nth group in order).
+ */
+export function storedRuntimeRowIssues(issues: readonly string[] | undefined): { scenario?: string; groups: Map<number, string> } {
+  const result: { scenario?: string; groups: Map<number, string> } = { groups: new Map() }
+  for (const issue of issues || []) {
+    const group = /^group\[(\d+)\] /.exec(issue)
+    if (group) {
+      const index = Number(group[1])
+      result.groups.set(index, result.groups.has(index) ? `${result.groups.get(index)}; ${issue}` : issue)
+    } else if (issue.startsWith('scenario ')) {
+      result.scenario = result.scenario ? `${result.scenario}; ${issue}` : issue
+    }
+  }
+  return result
+}
+
 export function scenarioFormStateFromStoredScenario(
   scenario: StoredScenario,
   fallbackScriptId: string,
   cloneDraft = false,
 ): ScenarioFormState {
+  const rowIssues = storedRuntimeRowIssues(scenario.runtime_settings_issues)
   const groups = [...(scenario.scripts || [])]
     .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
-    .map(group => scenarioFormGroupFromStored(group, fallbackScriptId))
+    .map((group, index) => {
+      const formGroup = scenarioFormGroupFromStored(group, fallbackScriptId)
+      const issue = rowIssues.groups.get(index)
+      return issue ? { ...formGroup, storedRuntimeIssue: issue } : formGroup
+    })
+  const rootRuntime = scenario.runtime_settings
 
   return {
     name: cloneDraft ? `${scenario.name} (Copy)` : scenario.name,
@@ -497,7 +631,7 @@ export function scenarioFormStateFromStoredScenario(
     joint_evidence: scenario.joint_evidence ? structuredClone(scenario.joint_evidence) : undefined,
     telemetry_acceptance_policy_id: scenario.telemetry_acceptance_policy_id || undefined,
     telemetry_budget_policy_id: scenario.telemetry_budget_policy_id || undefined,
-    runtime_settings: scenario.runtime_settings ? structuredClone(scenario.runtime_settings) : undefined,
+    runtime_settings: rootRuntime ? structuredClone(rootRuntime) : undefined,
     assignment: cloneAssignment(scenario.assignment),
     data_pools: scenario.data_pools?.map(binding => cloneDraft ? {
       pool_id: binding.pool_id,
@@ -509,5 +643,9 @@ export function scenarioFormStateFromStoredScenario(
       selection_strategy: binding.selection_strategy,
       ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}),
     } : { ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only', ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) }),
+    // A copy keeps the source's masked credentials; its save names the source
+    // so the server restores them.
+    ...(cloneDraft && scenario.id ? { source_scenario_id: scenario.id } : {}),
+    ...(rowIssues.scenario ? { stored_runtime_issue: rowIssues.scenario } : {}),
   }
 }

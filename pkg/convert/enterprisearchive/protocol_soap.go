@@ -72,40 +72,15 @@ func isSOAPFunction(fn ParsedFunction) bool {
 			return true
 		}
 	}
-	contentType := strings.ToLower(strings.TrimSpace(firstHeaderValue(fn.Headers, "Content-Type")))
-	if strings.Contains(contentType, "application/soap+xml") {
-		return true
-	}
-	body := strings.ToLower(strings.TrimSpace(fn.Body))
-	if strings.Contains(body, ":envelope") || strings.Contains(body, "<envelope") {
-		return true
-	}
-	if strings.Contains(contentType, "text/xml") && body != "" {
-		return strings.Contains(body, "soap") || strings.Contains(body, "<envelope")
-	}
-	return false
+	return convertutil.IsSOAPMessage(fn.Headers, fn.Body)
 }
 
 func detectSOAPVersion(fn ParsedFunction) string {
-	contentType := strings.ToLower(strings.TrimSpace(firstHeaderValue(fn.Headers, "Content-Type")))
-	if strings.Contains(contentType, "application/soap+xml") {
-		return "1.2"
-	}
-	body := strings.ToLower(strings.TrimSpace(fn.Body))
-	if strings.Contains(body, "http://www.w3.org/2003/05/soap-envelope") {
-		return "1.2"
+	if version := convertutil.SOAPMessageVersion(fn.Headers, fn.Body); version != "" {
+		return version
 	}
 	if isSOAPFunction(fn) {
 		return "1.1"
-	}
-	return ""
-}
-
-func firstHeaderValue(headers map[string]string, key string) string {
-	for headerKey, value := range headers {
-		if strings.EqualFold(headerKey, key) {
-			return value
-		}
 	}
 	return ""
 }
@@ -140,7 +115,7 @@ func applySOAPImportHints(action *dsl.Action, fn ParsedFunction) {
 	}
 	soapAction := strings.TrimSpace(firstNonEmptyArg(fn, "SOAPAction"))
 	if soapAction == "" {
-		soapAction = strings.TrimSpace(firstHeaderValue(action.Headers, "SOAPAction"))
+		soapAction = strings.TrimSpace(convertutil.HeaderValue(action.Headers, "SOAPAction"))
 	}
 	soapMethod := strings.TrimSpace(firstNonEmptyArg(fn, "SOAPMethod"))
 	service, binding, operation := splitSourceSOAPMethod(soapMethod)
@@ -188,7 +163,7 @@ func applySOAPImportHints(action *dsl.Action, fn ParsedFunction) {
 	if action.Headers == nil {
 		action.Headers = make(map[string]string)
 	}
-	if contentType := firstHeaderValue(action.Headers, "Content-Type"); contentType == "" {
+	if contentType := convertutil.HeaderValue(action.Headers, "Content-Type"); contentType == "" {
 		ct := "text/xml"
 		if detectSOAPVersion(fn) == "1.2" {
 			ct = "application/soap+xml"

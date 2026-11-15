@@ -203,13 +203,13 @@ func TestPartialOverridePartialRunLogicSiblingDoesNotClaimIterations(t *testing.
 	}
 
 	// An unlisted open workload model does not make the group open-model.
-	if runtimeOverrideDeclaresOpenModel(&RuntimeSettingsOverride{
+	if effectiveGroupWorkloadModel(nil, &RuntimeSettingsOverride{
 		RunLogic:       &dsl.RunLogicConfig{WorkloadModel: "open"},
 		OverrideFields: []string{"run_logic.iterations"},
-	}) {
+	}) == "open" {
 		t.Fatalf("unlisted workload_model=open counted as open model")
 	}
-	if !runtimeOverrideDeclaresOpenModel(&RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}) {
+	if effectiveGroupWorkloadModel(nil, &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}) != "open" {
 		t.Fatalf("legacy workload_model=open not counted as open model")
 	}
 }

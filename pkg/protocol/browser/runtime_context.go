@@ -57,6 +57,7 @@ type browserNetworkTask struct {
 func (b *Browser) openBrowserContext(ctx context.Context) error {
 	b.mu.Lock()
 	b.resourceLimit, b.harUnavailableReason, b.harUnavailableReported = "", "", false
+	b.screenshotWithheld, b.screenshotWithheldReported = false, false
 	b.mu.Unlock()
 	admission, cancel := context.WithTimeout(context.Background(), runtimeHARCloseWait)
 	err := browserEvidenceBudget.admitBrowserContext(admission, b)

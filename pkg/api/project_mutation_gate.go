@@ -84,6 +84,46 @@ func (c *projectMutationCoordinator) acquire(projectID string, exclusive bool) f
 	}
 }
 
+// tryAcquireExclusive takes projectID's gate exclusively only when no
+// mutation of the project holds it, so a caller that may already hold the
+// shared gate (or must not stall behind a project deletion) never waits.
+func (c *projectMutationCoordinator) tryAcquireExclusive(projectID string) (func(), bool) {
+	projectID = normalizeProjectID(projectID)
+	if projectID == "" {
+		return func() {}, true
+	}
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[string]*projectMutationLock)
+	}
+	entry := c.entries[projectID]
+	if entry == nil {
+		entry = &projectMutationLock{}
+		c.entries[projectID] = entry
+	}
+	entry.refs++
+	c.mu.Unlock()
+	drop := func() {
+		c.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && c.entries[projectID] == entry {
+			delete(c.entries, projectID)
+		}
+		c.mu.Unlock()
+	}
+	if !entry.mu.TryLock() {
+		drop()
+		return nil, false
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			entry.mu.Unlock()
+			drop()
+		})
+	}, true
+}
+
 func (c *projectMutationCoordinator) configureDurableLease(store any) {
 	if c == nil {
 		return

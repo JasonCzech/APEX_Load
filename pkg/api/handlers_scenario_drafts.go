@@ -121,7 +121,9 @@ func (s *Server) handleGetScenarioDraft(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to read the scenario draft: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, ScenarioDraftResponse{ScenarioDraftSummary: s.scenarioDraftSummary(draft), Document: json.RawMessage(draft.Document)})
+	// A draft stored before drafts refused typed credentials keeps them out of
+	// the read: project viewers can open drafts.
+	writeJSON(w, http.StatusOK, ScenarioDraftResponse{ScenarioDraftSummary: s.scenarioDraftSummary(draft), Document: json.RawMessage(withholdScenarioDraftCredentials(draft.Document))})
 }
 
 // scenarioDraftFromRequest validates a save and returns the draft to store.
@@ -144,7 +146,7 @@ func (s *Server) scenarioDraftFromRequest(r *http.Request, projectID string, req
 	if err := json.Unmarshal(document, &parsed); err != nil {
 		return nil, "document must be a JSON object"
 	}
-	if problem := scenarioDraftInlineCredential(parsed); problem != "" {
+	if problem := scenarioDraftCredentialProblem(parsed, strings.TrimSpace(req.ScenarioID) != ""); problem != "" {
 		return nil, problem
 	}
 	scenarioID := strings.TrimSpace(req.ScenarioID)
@@ -311,6 +313,14 @@ func scenarioDraftInlineCredential(value any) string {
 				if isString && (strings.HasPrefix(strings.ToLower(text), "http://") || strings.HasPrefix(strings.ToLower(text), "https://")) {
 					if parsed, err := url.Parse(text); err == nil && (parsed.User != nil || parsed.RawQuery != "") {
 						return "remove credentials and query values from runtime URLs before saving a draft"
+					}
+				} else if isString && strings.Contains(text, "://") {
+					// A broker, database or socket URL (kafka://, amqp://,
+					// postgres://) with a typed password.
+					if parsed, err := url.Parse(strings.TrimSpace(text)); err == nil && parsed.User != nil {
+						if password, set := parsed.User.Password(); set && password != "" && !scenarioDraftSecretReference.MatchString(password) {
+							return "remove credentials from runtime URLs before saving a draft"
+						}
 					}
 				}
 				switch child.(type) {

@@ -13,6 +13,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { brunoInputBindingComplete, suggestedInputSecretName, unusedSecretName, type BrunoInputBinding } from './brunoReviewState'
 import ImportInputSupply, { type SupplyMode } from './ImportInputSupply'
 import { reachLabel, sharedValueNameError } from './sharedImportValueUtils'
+import { type ReplacedImportSessions } from './protectedImportSession'
 import './SharedImportValues.css'
 
 interface Props {
@@ -48,11 +49,24 @@ interface Props {
   previousInputs?: Record<string, ImportPreviousInput>
   projectId?: string
   secretReloadGeneration?: number
+  /**
+   * The protected import session of a single credential-free draft. The apply
+   * replaces it with a session holding the same values and reports the new one
+   * through onApplied; without a replacement the caller must drop it.
+   */
+  importSessionId?: string
+  /**
+   * The protected import sessions of a multi-script draft, by script position
+   * ('' for a script without one). The apply replaces each with a session
+   * holding the same values and reports them through onApplied.
+   */
+  importSessionIds?: readonly string[]
   onApplied?: (
     scripts: ScriptDefinition[],
     diffs: SharedValueDiff[],
     refreshed?: SharedValues,
     importDraftExpiresAt?: (string | null)[],
+    replacedSession?: ReplacedImportSessions,
   ) => void
 }
 
@@ -162,6 +176,8 @@ export default function SharedImportValues({
   previousInputs,
   projectId: projectIdProp,
   secretReloadGeneration = 0,
+  importSessionId,
+  importSessionIds,
   onApplied,
 }: Props) {
   const headingId = useId()
@@ -176,6 +192,8 @@ export default function SharedImportValues({
   const [projectSecrets, setProjectSecrets] = useState<string[]>([])
   const [applying, setApplying] = useState(false)
   const [appliedCount, setAppliedCount] = useState(0)
+  // Scripts whose protected session the last apply could not replace.
+  const [sourcesNotKept, setSourcesNotKept] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const [error, setError] = useState('')
@@ -402,6 +420,7 @@ export default function SharedImportValues({
     setApplying(true)
     onApplyingChangeRef.current?.(true)
     setError('')
+    setSourcesNotKept([])
     try {
       const payload: Record<string, string> = {}
       for (const id of selectedIds) payload[id] = values[id]
@@ -410,15 +429,25 @@ export default function SharedImportValues({
         scripts,
         values: payload,
         ...(boundIds.length > 0 ? { bindings: boundPayload } : {}),
+        ...(importSessionId && scripts.length === 1 ? { import_session_id: importSessionId } : {}),
+        ...(scripts.length > 1 && importSessionIds?.length === scripts.length && importSessionIds.some(id => id)
+          ? { import_session_ids: [...importSessionIds] }
+          : {}),
       })
       if (!mountedRef.current) return
       setAppliedCount(response.applied_count ?? selectedIds.length + boundIds.length)
-      onApplied?.(
+      setSourcesNotKept((response.import_sources_not_kept ?? [])
+        .filter(index => index >= 0 && index < scripts.length)
+        .map(index => scripts[index]?.name?.trim() || `Script ${index + 1}`))
+      const applied: Parameters<NonNullable<Props['onApplied']>> = [
         response.scripts ?? [],
         response.diffs ?? [],
         response.shared_values,
         response.import_draft_expires_at,
-      )
+      ]
+      if (response.import_session_ids?.some(id => id)) applied.push({ import_session_ids: response.import_session_ids, expires_at: response.expires_at })
+      else if (response.import_session_id) applied.push({ import_session_id: response.import_session_id, expires_at: response.expires_at })
+      onApplied?.(...applied)
     } catch (caught) {
       if (!mountedRef.current) return
       setError(getErrorMessage(caught, 'Applying collection values failed.'))
@@ -447,6 +476,11 @@ export default function SharedImportValues({
       </div>
 
       {error && <p className="shared-values-error" role="alert">{error}</p>}
+      {sourcesNotKept.length > 0 && (
+        <p className="shared-values-warning" role="alert" data-testid="shared-values-sources-not-kept">
+          The uploaded source of {sourcesNotKept.join(', ')} will not be kept: its protected import session could not be updated with these values. The script itself still saves; inspect the source again to keep it.
+        </p>
+      )}
       {(sharedValues.warnings ?? []).map(warning => (
         <p className="shared-values-warning" key={warning} role="status">{warning}</p>
       ))}

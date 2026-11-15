@@ -19,7 +19,7 @@ test('debugger uses explicit isolated live-table seeds and resets them for every
   await page.reload()
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options/ }).click()
-  const options = page.getByRole('region', { name: 'Session Overrides' })
+  const options = page.getByRole('region', { name: 'Debug options' })
   const input = options.getByLabel('Sandbox seeds (JSON)')
   await input.fill('{')
   await expect(options.getByText('Enter sandbox seeds as a JSON array.', { exact: true }).last()).toBeVisible()

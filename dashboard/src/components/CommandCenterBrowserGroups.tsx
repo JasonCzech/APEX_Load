@@ -141,7 +141,7 @@ export default function CommandCenterBrowserGroups({ testId, groups, metrics, ra
             : vitals.state === 'ready'
               // The summary's presence means page timing capture is on.
               ? 'Page timings are captured, but no page load has been measured yet.'
-              : <>For p75 by group, turn on page timings and Web Vitals in the browser script&apos;s or scenario group&apos;s Runtime Settings › Browser.</>}
+              : <>For p75 by group, turn on page timings and Web Vitals in the browser script&apos;s or scenario group&apos;s Runtime settings › Errors, logging &amp; diagnostics.</>}
         </p>
       ) : (
         <p>{vitals.state === 'invalid' || vitals.state === 'unsupported'

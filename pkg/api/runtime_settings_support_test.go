@@ -278,3 +278,31 @@ func TestNativeHTTPCompatibilitySupportScope(t *testing.T) {
 		t.Fatal(count)
 	}
 }
+
+func TestSupportMatrixSourceEntriesTargetSOAPAndJavaHTTPWhenTheirSettingsExecuteThere(t *testing.T) {
+	byID := map[string]RuntimeSettingsSupportEntry{}
+	for _, entry := range runtimeSettingsSupportMatrix() {
+		byID[entry.ID] = entry
+	}
+	for _, id := range []string{
+		"source_web_think_time", "source_web_pacing", "source_web_logging", "source_web_continue_on_error",
+		"source_web_tls", "source_web_proxy", "source_web_authentication", "source_web_request_headers", "source_web_http_transport",
+	} {
+		entry, ok := byID[id]
+		if !ok {
+			t.Fatalf("support entry %s is missing", id)
+		}
+		if !containsString(entry.Protocols, "soap") || !containsString(entry.Protocols, "java_http") {
+			t.Errorf("%s protocols = %v, want soap and java_http: its settings execute for those scripts", id, entry.Protocols)
+		}
+	}
+	for _, id := range []string{"source_web_browser_device_emulation", "source_web_browser_download_resources_all", "source_web_sapgui_runtime"} {
+		entry, ok := byID[id]
+		if !ok {
+			t.Fatalf("support entry %s is missing", id)
+		}
+		if containsString(entry.Protocols, "soap") || containsString(entry.Protocols, "java_http") {
+			t.Errorf("%s protocols = %v; its settings never run for SOAP or Java-over-HTTP", id, entry.Protocols)
+		}
+	}
+}

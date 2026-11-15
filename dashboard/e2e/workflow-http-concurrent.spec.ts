@@ -131,7 +131,7 @@ function timestampNanos(value: string): bigint {
 async function runGroup(page: Page, target: Awaited<ReturnType<typeof groupTarget>>, groupName: string, info: TestInfo, paused: boolean) {
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: 'Debug options (0)', exact: true }).click()
-  const options = page.getByRole('region', { name: 'Session Overrides' })
+  const options = page.getByRole('region', { name: 'Debug options' })
   await options.getByRole('checkbox', { name: 'Break on failure', exact: true }).uncheck()
   await options.getByRole('combobox', { name: 'Evidence capture', exact: true }).selectOption('diagnostic')
   await options.getByRole('button', { name: 'Done', exact: true }).click()

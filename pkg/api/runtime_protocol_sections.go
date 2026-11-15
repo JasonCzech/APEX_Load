@@ -30,7 +30,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/scrub"
@@ -176,16 +179,6 @@ func presentRuntimeProtocolSections(o *RuntimeSettingsOverride) []string {
 	return keys
 }
 
-// clearUnrequestedRuntimeProtocolSections drops every section not requested
-// (projectRuntimeFields).
-func clearUnrequestedRuntimeProtocolSections(o *RuntimeSettingsOverride, requested map[string]bool) {
-	for _, key := range runtimeProtocolOverrideSections {
-		if !requested[key] {
-			runtimeProtocolOverrideField(o, key).Set(reflect.Zero(runtimeProtocolOverrideField(o, key).Type()))
-		}
-	}
-}
-
 // runtimeProtocolFieldApplies reports whether a native protocol section key
 // applies to a group running protocol; ok is false for other keys.
 func runtimeProtocolFieldApplies(field, protocol string) (applies, ok bool) {
@@ -203,7 +196,14 @@ const (
 	// runtimeCredentialSecret is always secret material (catalog Secret).
 	runtimeCredentialSecret runtimeCredentialKind = iota
 	// runtimeCredentialIdentity is a username: secret only beside an active
-	// credential (or when credential-shaped), as http.auth.username.
+	// credential (or when credential-shaped), as http.auth.username. Whether
+	// the credential is active is read from the override row alone, never
+	// from the script it is applied to: a username alone is an identity, not
+	// a secret, so a row that lists only the username (its password staying
+	// in the script) keeps it readable, and a row that also carries the
+	// password or mechanism seals it with that credential. An execution plan
+	// entry keeps a plain username literal whatever the row's shape
+	// (protectPlanEntryRuntimeOverrideSecrets).
 	runtimeCredentialIdentity
 	// runtimeCredentialURL is a URL whose userinfo or credential query and
 	// fragment values are secret, as http.proxy.url.
@@ -237,8 +237,8 @@ type runtimeCredentialLeaf struct {
 	set       func(string)
 	// remove deletes a map entry; nil for struct fields and list elements.
 	remove func()
-	// inAnyList marks a string inside a capability array, where the engine
-	// does not resolve {{secret.*}} references.
+	// inAnyList marks a string inside a capability array, where a typed
+	// credential is refused (see protectRuntimeProtocolSecrets).
 	inAnyList bool
 	// capability marks an Appium capability value, whose credential-named
 	// keys include device-cloud spellings (browserstack.key) that the env
@@ -246,7 +246,32 @@ type runtimeCredentialLeaf struct {
 	capability bool
 }
 
+// runtimeCatalogSecretPaths is the set of override paths whose config
+// catalog field is flagged Secret (config.<section>.<leaf> is the override's
+// <section>.<leaf>; the script's browser section is browser_config).
+var runtimeCatalogSecretPaths = sync.OnceValue(func() map[string]bool {
+	paths := make(map[string]bool)
+	for _, entry := range dsl.ConfigCatalog() {
+		rest, ok := strings.CutPrefix(entry.Path, "config.")
+		if !entry.Secret || !ok {
+			continue
+		}
+		if tail, isBrowser := strings.CutPrefix(rest, "browser."); isBrowser {
+			rest = "browser_config." + tail
+		}
+		paths[rest] = true
+	}
+	return paths
+})
+
+// stringLeaf binds one string field of a protocol section. A leaf whose
+// catalog field is flagged Secret is a secret whatever kind the caller
+// names, so the catalog flag alone makes seal, mask, reconcile and the plan
+// rule treat it as a credential.
 func stringLeaf(path string, kind runtimeCredentialKind, value *string, location ...any) runtimeCredentialLeaf {
+	if runtimeCatalogSecretPaths()[path] {
+		kind = runtimeCredentialSecret
+	}
 	return runtimeCredentialLeaf{
 		path:      path,
 		fieldPath: path,
@@ -285,26 +310,37 @@ func stringMapLeaves(prefix string, kind runtimeCredentialKind, values map[strin
 // capability name and the nested spelling it joins to never share a path and
 // therefore never share a derived runtime secret or a reconcile match.
 func anyMapLeafPath(path, key string) string {
+	return path + anyMapLeafSegment(key)
+}
+
+// anyMapLeafSegment is the path text anyMapLeafPath appends for key.
+func anyMapLeafSegment(key string) string {
 	if strings.ContainsAny(key, `.[]"\`) {
-		return path + "[" + strconv.Quote(key) + "]"
+		return "[" + strconv.Quote(key) + "]"
 	}
-	return path + "." + key
+	return "." + key
 }
 
 // anyMapLeaves walks a map[string]any (Appium capabilities, which nest
 // vendor option objects) and returns every string it holds. fieldPath is the
 // top-level key, the finest path override_fields can address.
+//
+// The walk is linear in the nesting depth: one path buffer and one location
+// stack are shared by every level and copied only when a string is emitted,
+// so a deeply nested stored row costs no more than its size to mask.
 func anyMapLeaves(prefix string, values map[string]any, location ...any) []runtimeCredentialLeaf {
 	var leaves []runtimeCredentialLeaf
-	var walk func(path, fieldPath string, key string, node any, location []any, set func(any), remove func(), inList bool)
-	walk = func(path, fieldPath string, key string, node any, location []any, set func(any), remove func(), inList bool) {
+	path := []byte(prefix)
+	stack := slices.Clone(location)
+	var walk func(fieldPath string, key string, node any, set func(any), remove func(), inList bool)
+	walk = func(fieldPath string, key string, node any, set func(any), remove func(), inList bool) {
 		switch typed := node.(type) {
 		case string:
 			current := typed
 			leaves = append(leaves, runtimeCredentialLeaf{
-				path:      path,
+				path:      string(path),
 				fieldPath: fieldPath,
-				location:  location,
+				location:  slices.Clone(stack),
 				kind:      runtimeCredentialFreeText,
 				key:       key,
 				get:       func() string { return current },
@@ -324,16 +360,26 @@ func anyMapLeaves(prefix string, values map[string]any, location ...any) []runti
 			sort.Strings(keys)
 			for _, childKey := range keys {
 				mapKey := childKey
-				walk(anyMapLeafPath(path, mapKey), fieldPath, mapKey, typed[mapKey], append(slices.Clone(location), executionPlanMapKey(mapKey)),
+				pathLen := len(path)
+				path = append(path, anyMapLeafSegment(mapKey)...)
+				stack = append(stack, executionPlanMapKey(mapKey))
+				walk(fieldPath, mapKey, typed[mapKey],
 					func(next any) { typed[mapKey] = next },
 					func() { delete(typed, mapKey) }, inList)
+				path = path[:pathLen]
+				stack = stack[:len(stack)-1]
 			}
 		case []any:
 			for index := range typed {
 				position := index
-				walk(path+"."+strconv.Itoa(position), fieldPath, key, typed[position], append(slices.Clone(location), position),
+				pathLen := len(path)
+				path = append(append(path, '.'), strconv.Itoa(position)...)
+				stack = append(stack, position)
+				walk(fieldPath, key, typed[position],
 					func(next any) { typed[position] = next },
 					nil, true)
+				path = path[:pathLen]
+				stack = stack[:len(stack)-1]
 			}
 		}
 	}
@@ -344,9 +390,14 @@ func anyMapLeaves(prefix string, values map[string]any, location ...any) []runti
 	sort.Strings(keys)
 	for _, key := range keys {
 		mapKey := key
-		walk(anyMapLeafPath(prefix, mapKey), prefix+"."+mapKey, mapKey, values[mapKey], append(slices.Clone(location), executionPlanMapKey(mapKey)),
+		pathLen := len(path)
+		path = append(path, anyMapLeafSegment(mapKey)...)
+		stack = append(stack, executionPlanMapKey(mapKey))
+		walk(prefix+"."+mapKey, mapKey, values[mapKey],
 			func(next any) { values[mapKey] = next },
 			func() { delete(values, mapKey) }, false)
+		path = path[:pathLen]
+		stack = stack[:len(stack)-1]
 	}
 	return leaves
 }
@@ -437,44 +488,98 @@ func runtimeProtocolCredentialLeaves(o *RuntimeSettingsOverride, keys ...string)
 // secret material; literal credential material beside a reference is.
 // capability selects the Appium capability key rule.
 func runtimeFreeTextSecretBearing(key, value string, capability bool) bool {
+	return runtimeFreeTextSecretBearingUnder(runtimeCredentialRuleCurrent, key, value, capability)
+}
+
+// runtimeFreeTextSecretBearingUnder is runtimeFreeTextSecretBearing with the
+// key classified by rule.
+func runtimeFreeTextSecretBearingUnder(rule runtimeCredentialRule, key, value string, capability bool) bool {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return false
 	}
-	sensitiveKey := sensitiveEnvKey(key) || (capability && credentialCapabilityKey(key))
+	sensitiveKey := rule.freeTextKey(key) || (capability && rule.capabilityKey(key))
 	if runtimeOverrideExactSecretPattern.MatchString(trimmed) {
 		return sensitiveKey
 	}
 	if runtimeOverrideAnySecretPattern.MatchString(value) {
 		return importSettingTextCarriesCredential(value)
 	}
-	return sensitiveKey || sensitiveEnvValue(value) || importSettingTextCarriesCredential(value)
+	return sensitiveKey || rule.envValue(value) || importSettingTextCarriesCredential(value)
+}
+
+// bareSessionAuthNameParts are credential-vocabulary words that, in a
+// property key or metadata name, name a session or auth setting (session_id,
+// session.timeout.ms, Solace_JMS_Authentication_Scheme, x-session-affinity,
+// x-auth-request-email) rather than credential material. A name made of
+// one of them plus a credential noun (session_token, auth_token, sessionToken)
+// is still a credential name.
+var bareSessionAuthNameParts = map[string]struct{}{
+	"session": {}, "sessionid": {}, "sid": {}, "auth": {}, "authentication": {},
+}
+
+// runtimeSettingNameCarriesCredential applies rule (a credential name rule) to
+// a free-text property key or metadata name, narrowed for such names: a
+// credential locator name (credential.NonCredentialName) is not one, and the
+// bare session and auth words count only beside a credential noun.
+func runtimeSettingNameCarriesCredential(name string, rule func(string) bool) bool {
+	if credential.NonCredentialName(name) || !rule(name) {
+		return false
+	}
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
+	})
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if _, bare := bareSessionAuthNameParts[credential.NormalizeName(part)]; !bare {
+			kept = append(kept, part)
+		}
+	}
+	if len(kept) == len(parts) {
+		return true
+	}
+	return len(kept) > 0 && rule(strings.Join(kept, "_"))
+}
+
+// runtimeMetadataNameCarriesCredential is the gRPC metadata form: the listed
+// credential header names (x-session-id among them) keep their rule, the rest
+// are narrowed.
+func runtimeMetadataNameCarriesCredential(name string) bool {
+	return credential.ListedSensitiveHeader(name) || runtimeSettingNameCarriesCredential(name, scrub.Policy{}.SensitiveHeader)
 }
 
 // credentialCapabilityTails are the final name parts of the Appium
 // capabilities device clouds read credentials from: BrowserStack's legacy
 // browserstack.key, Sauce/LambdaTest accessKey, TestObject's
-// testobject_api_key, and token, secret and password forms.
+// testobject_api_key, token, secret and password forms, and the Appium device
+// unlock secret (appium:unlockKey).
 var credentialCapabilityTails = map[string]bool{
 	"key": true, "accesskey": true, "apikey": true, "token": true, "accesstoken": true,
 	"authtoken": true, "secret": true, "password": true, "passwd": true, "pwd": true,
+	"unlockkey": true,
 }
 
 // credentialCapabilityKey reports a capability name whose final dotted or
 // colon segment (or that segment's last _/- part) names a credential. The
 // mirror is cmd/apexctl cliCredentialCapabilityKey.
 func credentialCapabilityKey(key string) bool {
+	return credentialCapabilityTail(key) != ""
+}
+
+// credentialCapabilityTail returns the credentialCapabilityTails entry a
+// capability name ends in, or "" when it names no credential.
+func credentialCapabilityTail(key string) string {
 	name := strings.ToLower(strings.TrimSpace(key))
 	if index := strings.LastIndexAny(name, ".:"); index >= 0 {
 		name = name[index+1:]
 	}
 	if credentialCapabilityTails[name] {
-		return true
+		return name
 	}
-	if index := strings.LastIndexAny(name, "_-"); index >= 0 {
-		return credentialCapabilityTails[name[index+1:]]
+	if index := strings.LastIndexAny(name, "_-"); index >= 0 && credentialCapabilityTails[name[index+1:]] {
+		return name[index+1:]
 	}
-	return false
+	return ""
 }
 
 // runtimeURLSecretBearing reports a URL with userinfo or a credential query
@@ -483,15 +588,31 @@ func credentialCapabilityKey(key string) bool {
 // {{secret.NAME}} reference (the documented device-cloud form
 // https://{{secret.USER}}:{{secret.KEY}}@hub/...) holds no secret material,
 // the same rule the execution-plan check applies; literal material beside a
-// reference, or a reserved reference, is still secret-bearing.
+// reference, or a reserved reference, is still secret-bearing. A literal
+// signature stays secret-bearing when another pair is a reference
+// (?sv=..&sig=LITERAL&st={{secret.X}}): reference pairs are set aside before
+// the signature check, not the whole URL.
 func runtimeURLSecretBearing(value string) bool {
-	if maskURLSecrets(value) != value {
+	return runtimeURLSecretBearingUnder(runtimeCredentialRuleCurrent, value)
+}
+
+// runtimeURLSecretBearingUnder is runtimeURLSecretBearing with query names
+// classified by rule. The stored rule keeps a URL that also carries a
+// reference as it was written, as before a literal signature beside one was
+// told apart.
+func runtimeURLSecretBearingUnder(rule runtimeCredentialRule, value string) bool {
+	if rule.maskURL(value) != value {
 		return executionPlanURLCarriesTypedCredential(value)
 	}
 	if runtimeOverrideAnySecretPattern.MatchString(value) {
-		return false
+		if rule == runtimeCredentialRuleStored {
+			return false
+		}
+		literal := runtimeOverrideSecretReferencePattern.ReplaceAllString(urlWithoutReferenceParams(value), "")
+		literal = runtimeOverrideAnySecretPattern.ReplaceAllString(literal, "")
+		return rule.envValue(literal)
 	}
-	return sensitiveEnvValue(value)
+	return rule.envValue(value)
 }
 
 // textHasReservedRuntimeSecretReference reports a controller-reserved
@@ -518,14 +639,23 @@ func runtimeSecretNameFieldIssue(path, value string) error {
 		return nil
 	}
 	name := trimmed
+	notAName := func() error {
+		if path == "jms.tls.ca_cert_secret" {
+			// A script may give a CA file path or inline PEM here; an
+			// override takes only a project secret name, since a typed
+			// value would be used as given on every generator.
+			return fmt.Errorf("runtime override %s accepts only a project secret name (NAME or {{secret.NAME}}), not a CA certificate path or PEM; store the CA certificate as a project secret and name it here", path)
+		}
+		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
+	}
 	if match := runtimeOverrideExactSecretPattern.FindStringSubmatch(trimmed); len(match) == 2 {
 		name = match[1]
 	} else if strings.Contains(trimmed, "{{") || !engine.ValidLogicalSecretName(trimmed) {
-		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
+		return notAName()
 	}
 	normalized, err := engine.NormalizeLogicalSecretName(name)
 	if err != nil {
-		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
+		return notAName()
 	}
 	if strings.HasPrefix(normalized, runtimeOverrideSecretPrefix) {
 		return fmt.Errorf("runtime override %s cannot name a reserved internal secret; use a configured project secret with a non-reserved name", path)
@@ -536,6 +666,12 @@ func runtimeSecretNameFieldIssue(path, value string) error {
 // runtimeCredentialLeafSecretBearing reports whether the leaf's current value
 // is credential material that the controller turns into a runtime secret.
 func runtimeCredentialLeafSecretBearing(leaf runtimeCredentialLeaf) bool {
+	return runtimeCredentialLeafSecretBearingUnder(runtimeCredentialRuleCurrent, leaf)
+}
+
+// runtimeCredentialLeafSecretBearingUnder is runtimeCredentialLeafSecretBearing
+// with names and URLs classified by rule.
+func runtimeCredentialLeafSecretBearingUnder(rule runtimeCredentialRule, leaf runtimeCredentialLeaf) bool {
 	value := leaf.get()
 	if strings.TrimSpace(value) == "" {
 		return false
@@ -544,21 +680,27 @@ func runtimeCredentialLeafSecretBearing(leaf runtimeCredentialLeaf) bool {
 	case runtimeCredentialSecret:
 		return true
 	case runtimeCredentialIdentity:
-		return leaf.active || sensitiveEnvValue(value)
+		return leaf.active || rule.envValue(value)
 	case runtimeCredentialURL:
-		return runtimeURLSecretBearing(value)
+		return runtimeURLSecretBearingUnder(rule, value)
 	case runtimeCredentialFreeText:
-		return runtimeFreeTextSecretBearing(leaf.key, value, leaf.capability)
+		return runtimeFreeTextSecretBearingUnder(rule, leaf.key, value, leaf.capability)
 	case runtimeCredentialHeader:
-		return scrub.Policy{}.SensitiveHeader(leaf.key) || sensitiveEnvValue(value)
+		if strings.HasPrefix(leaf.path, "grpc.metadata.") {
+			return rule.metadataKey(leaf.key) || rule.envValue(value)
+		}
+		return rule.header(leaf.key) || rule.envValue(value)
 	}
 	return false
 }
 
 // protectRuntimeProtocolSecrets moves every secret-bearing leaf into a
 // controller-owned reference through protect (the caller's closure, which
-// records the value) and refuses literals in secret-name fields.
-func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, protect func(path, value string, sensitive bool) (string, error)) error {
+// records the value) and refuses literals in secret-name fields. rule
+// classifies the leaves (runtimeCredentialRuleStored for stored-row repair).
+// literalIdentities keeps a plain (not credential-shaped) username literal,
+// as for an execution plan entry (protectPlanEntryRuntimeOverrideSecrets).
+func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCredentialRule, literalIdentities bool, protect func(path, value string, sensitive bool) (string, error)) error {
 	for _, leaf := range runtimeProtocolCredentialLeaves(o) {
 		value := leaf.get()
 		if leaf.kind == runtimeCredentialSecretName {
@@ -568,13 +710,35 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, protect func(path
 			continue
 		}
 		if leaf.fieldPath == "kafka.brokers" && maskedRuntimeBroker(value) {
-			return fmt.Errorf("runtime override %s is a masked credential broker that no longer matches a saved broker because the broker list changed; re-enter the credential brokers", leaf.path)
+			return fmt.Errorf("runtime override %s: the broker list changed, so the saved broker credentials can no longer be matched; re-enter the broker addresses that include credentials", leaf.path)
 		}
-		sensitive := runtimeCredentialLeafSecretBearing(leaf)
+		sensitive := runtimeCredentialLeafSecretBearingUnder(rule, leaf)
+		if leaf.kind == runtimeCredentialIdentity && literalIdentities {
+			sensitive = rule.envValue(value)
+		}
+		if leaf.kind == runtimeCredentialHeader {
+			// The plan write rule's header classifier: an Authorization
+			// scheme followed by one project reference is stored verbatim.
+			// A gRPC metadata name is first read by the narrowed metadata
+			// rule (a bare session or auth word is not a credential name).
+			typed := runtimeHeaderCarriesTypedCredentialUnder(rule, leaf.key, value)
+			if strings.HasPrefix(leaf.path, "grpc.metadata.") {
+				typed = typed && sensitive
+			}
+			sensitive = typed
+		}
 		if sensitive && leaf.inAnyList && !runtimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(value)) {
-			// The engine resolves references in capability maps, not in
-			// capability lists, so a protected value there would never run.
-			return fmt.Errorf("runtime override %s holds a credential inside a list; move it to a named capability", leaf.path)
+			// A list element has no stable name to restore a masked echo
+			// by once the list is edited, so a typed credential there is
+			// refused. An exact {{secret.NAME}} reference in a list is kept
+			// and resolved by the engine.
+			return fmt.Errorf("runtime override %s: a typed credential is not supported inside a list; use an exact {{secret.NAME}} reference to a project credential", leaf.path)
+		}
+		if sensitive && leaf.path == "kafka.oauth.token_url" && rule == runtimeCredentialRuleCurrent {
+			// Sealing the whole endpoint would leave a value the token
+			// endpoint validation cannot read as an HTTPS URL. Stored rows
+			// (the stored rule) keep sealing and stay masked.
+			return fmt.Errorf("runtime override %s carries a credential %s; remove it from the URL and set kafka.oauth.client_secret or kafka.oauth.client_secret_ref instead", leaf.path, runtimeURLCredentialPlace(value))
 		}
 		next, err := protect(leaf.path, value, sensitive)
 		if err != nil {
@@ -587,10 +751,49 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, protect func(path
 	return nil
 }
 
+// runtimeURLCredentialPlace names where a credential URL carries its typed
+// credential (user info, query, or both) for a refusal message.
+func runtimeURLCredentialPlace(raw string) string {
+	value := strings.TrimSpace(raw)
+	rest := value
+	userinfo := false
+	if match := executionPlanAuthorityPattern.FindStringSubmatchIndex(value); match != nil {
+		userinfo = executionPlanURLCarriesTypedCredential(value[:match[3]+1] + "host")
+		rest = value[:match[2]] + value[match[3]+1:]
+	}
+	beforeFragment, fragment, hasFragment := strings.Cut(rest, "#")
+	query := executionPlanURLCarriesTypedCredential(beforeFragment)
+	inFragment := false
+	if hasFragment {
+		base, _, _ := strings.Cut(beforeFragment, "?")
+		inFragment = executionPlanURLCarriesTypedCredential(base + "#" + fragment)
+	}
+	if !query && !inFragment && executionPlanURLCarriesTypedCredential(rest) {
+		query = true
+	}
+	var places []string
+	for _, place := range []struct {
+		name    string
+		carries bool
+	}{{"user info", userinfo}, {"query", query}, {"fragment", inFragment}} {
+		if place.carries {
+			places = append(places, place.name)
+		}
+	}
+	switch len(places) {
+	case 0:
+		return "in its text"
+	case 1:
+		return "in its " + places[0]
+	default:
+		return "in its " + strings.Join(places[:len(places)-1], ", ") + " and " + places[len(places)-1]
+	}
+}
+
 // maskedRuntimeBroker reports whether a kafka broker is (or carries) the
 // editor's redaction sentinel.
 func maskedRuntimeBroker(broker string) bool {
-	return strings.Contains(broker, scrub.Redacted) || isMaskedURLUserinfo(broker)
+	return containsRedactionSentinel(broker) || isMaskedURLUserinfo(broker)
 }
 
 // maskRuntimeProtocolSecrets redacts the secret-bearing leaves of a cloned
@@ -599,7 +802,7 @@ func maskedRuntimeBroker(broker string) bool {
 // showReferences (the editor projection) a leaf that is one exact project
 // secret reference stays readable, so a reopened scenario shows which secret
 // it binds; the hash form masks it, as for http.
-func maskRuntimeProtocolSecrets(o *RuntimeSettingsOverride, showReferences bool) {
+func maskRuntimeProtocolSecrets(o *RuntimeSettingsOverride, showReferences bool, rule runtimeCredentialRule) {
 	for _, leaf := range runtimeProtocolCredentialLeaves(o) {
 		value := leaf.get()
 		if value == "" {
@@ -610,9 +813,9 @@ func maskRuntimeProtocolSecrets(o *RuntimeSettingsOverride, showReferences bool)
 		}
 		switch leaf.kind {
 		case runtimeCredentialURL:
-			if masked := maskURLSecrets(value); masked != value {
+			if masked := rule.maskURL(value); masked != value {
 				leaf.set(masked)
-			} else if runtimeURLSecretBearing(value) || textHasReservedRuntimeSecretReference(value) {
+			} else if runtimeURLSecretBearingUnder(rule, value) || textHasReservedRuntimeSecretReference(value) {
 				// A credential the URL masker does not place (a SAS sig=
 				// value) redacts the whole URL.
 				leaf.set(scrub.Redacted)
@@ -622,7 +825,7 @@ func maskRuntimeProtocolSecrets(o *RuntimeSettingsOverride, showReferences bool)
 				leaf.set(scrub.Redacted)
 			}
 		default:
-			if runtimeCredentialLeafSecretBearing(leaf) || textHasReservedRuntimeSecretReference(value) {
+			if runtimeCredentialLeafSecretBearingUnder(rule, leaf) || textHasReservedRuntimeSecretReference(value) {
 				leaf.set(scrub.Redacted)
 			}
 		}
@@ -641,14 +844,27 @@ func maskRuntimeProtocolSecrets(o *RuntimeSettingsOverride, showReferences bool)
 // held a credential broker the sentinel is kept so protect refuses the save
 // (the user re-enters the credential brokers) rather than restoring a deleted
 // broker or dropping a kept one.
+//
+// A header leaf (gRPC metadata and other header maps) whose exact path has no
+// prior falls back to a unique case-insensitive match of the key, as for http
+// default headers. Every other sentinel that finds no prior value is recorded
+// in report (brokers keep the positional rule above).
 func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
+	reconcileRuntimeProtocolSecretsReporting(incoming, prior, nil)
+}
+
+func reconcileRuntimeProtocolSecretsReporting(incoming, prior *RuntimeSettingsOverride, report *runtimeReconcileReport) {
 	if incoming == nil {
 		return
 	}
 	priorLeaves := map[string]runtimeCredentialLeaf{}
+	priorHeaderLeaves := []runtimeCredentialLeaf{}
 	priorCredentialBroker := false
 	for _, leaf := range runtimeProtocolCredentialLeaves(prior) {
 		priorLeaves[leaf.path] = leaf
+		if leaf.kind == runtimeCredentialHeader {
+			priorHeaderLeaves = append(priorHeaderLeaves, leaf)
+		}
 		if leaf.fieldPath == "kafka.brokers" && (runtimeCredentialLeafSecretBearing(leaf) || textHasReservedRuntimeSecretReference(leaf.get())) {
 			priorCredentialBroker = true
 		}
@@ -667,6 +883,9 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 	for _, leaf := range runtimeProtocolCredentialLeaves(incoming) {
 		value := leaf.get()
 		priorLeaf, hasPrior := priorLeaves[leaf.path]
+		if !hasPrior && leaf.kind == runtimeCredentialHeader {
+			priorLeaf, hasPrior = uniqueCaseInsensitiveHeaderLeaf(priorHeaderLeaves, leaf)
+		}
 		priorValue := ""
 		if hasPrior {
 			priorValue = priorLeaf.get()
@@ -677,16 +896,15 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 			hasPrior, priorValue = false, ""
 		}
 		switch leaf.kind {
-		case runtimeCredentialSecret, runtimeCredentialIdentity:
-			if value == scrub.Redacted {
+		case runtimeCredentialSecret, runtimeCredentialIdentity, runtimeCredentialSecretName:
+			if isRedactionSentinel(value) {
 				leaf.set(priorValue)
-			}
-		case runtimeCredentialSecretName:
-			if value == scrub.Redacted {
-				leaf.set(priorValue)
+				if priorValue == "" {
+					report.unmatched(leaf.path)
+				}
 			}
 		case runtimeCredentialURL:
-			if !strings.Contains(value, scrub.Redacted) && !isMaskedURLUserinfo(value) {
+			if !containsRedactionSentinel(value) && !isMaskedURLUserinfo(value) {
 				continue
 			}
 			if isBroker && !hasPrior {
@@ -698,18 +916,23 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 				droppedBroker = true
 				continue
 			}
-			leaf.set(reconcileMaskedURL(value, priorValue))
+			reconciled, resolved := reconcileMaskedURLChecked(value, priorValue)
+			leaf.set(reconciled)
+			if !resolved {
+				report.unmatched(leaf.path)
+			}
 		case runtimeCredentialFreeText, runtimeCredentialHeader:
 			priorSecret := hasPrior && (runtimeCredentialLeafSecretBearing(priorLeaf) || textHasReservedRuntimeSecretReference(priorValue))
 			switch {
-			case value == scrub.Redacted && priorSecret:
+			case isRedactionSentinel(value) && priorSecret:
 				leaf.set(priorValue)
-			case value == scrub.Redacted:
+			case isRedactionSentinel(value):
 				if leaf.remove != nil {
 					leaf.remove()
 				} else {
 					leaf.set("")
 				}
+				report.unmatched(leaf.path)
 			case value == "" && priorSecret && leaf.remove != nil:
 				leaf.remove()
 			}
@@ -720,12 +943,38 @@ func reconcileRuntimeProtocolSecrets(incoming, prior *RuntimeSettingsOverride) {
 	}
 }
 
+// uniqueCaseInsensitiveHeaderLeaf finds the one prior header leaf in the same
+// map whose key matches leaf's key ignoring case. Two candidates are
+// ambiguous and match nothing.
+func uniqueCaseInsensitiveHeaderLeaf(prior []runtimeCredentialLeaf, leaf runtimeCredentialLeaf) (runtimeCredentialLeaf, bool) {
+	mapPath := strings.TrimSuffix(leaf.path, "."+leaf.key)
+	var match runtimeCredentialLeaf
+	found := false
+	for _, candidate := range prior {
+		if strings.TrimSuffix(candidate.path, "."+candidate.key) != mapPath || !strings.EqualFold(strings.TrimSpace(candidate.key), strings.TrimSpace(leaf.key)) {
+			continue
+		}
+		if found {
+			return runtimeCredentialLeaf{}, false
+		}
+		match, found = candidate, true
+	}
+	return match, found
+}
+
 // runtimeProtocolCredentialFieldPaths lists the override_fields paths of the
 // secret-bearing leaves (and secret-name fields) a section of o holds, which
 // apply-to-groups never copies between groups.
 func runtimeProtocolCredentialFieldPaths(o *RuntimeSettingsOverride, section string) []string {
+	return runtimeCredentialFieldPathsOf(runtimeProtocolCredentialLeaves(o, section))
+}
+
+// runtimeCredentialFieldPathsOf classifies leaves as
+// runtimeProtocolCredentialFieldPaths does, then widens the result to whole
+// credential carrier groups (runtimeCredentialCarrierGroups).
+func runtimeCredentialFieldPathsOf(leaves []runtimeCredentialLeaf) []string {
 	var paths []string
-	for _, leaf := range runtimeProtocolCredentialLeaves(o, section) {
+	for _, leaf := range leaves {
 		value := leaf.get()
 		if strings.TrimSpace(value) == "" {
 			continue
@@ -747,7 +996,7 @@ func runtimeProtocolCredentialFieldPaths(o *RuntimeSettingsOverride, section str
 			paths = append(paths, leaf.fieldPath)
 		}
 	}
-	return paths
+	return withRuntimeCredentialCarrierGroups(paths, leaves)
 }
 
 // runtimeConfigPathHasValue reports whether cfg holds a non-zero value at a
@@ -780,17 +1029,21 @@ func keepTargetProtocolCredentials(next, prior *RuntimeSettingsOverride, section
 		return next
 	}
 	paths := runtimeProtocolCredentialFieldPaths(next, section)
-	if len(paths) == 0 {
-		return next
-	}
 	nextCfg := overrideToScriptConfig(next)
 	priorFields := resolveEffectiveOverrideFields(prior)
 	priorCfg := overrideToScriptConfig(prior)
 	priorOwns := runtimeProtocolSectionPresent(prior, section)
+	priorCovers := func(path string) bool { return priorOwns && overrideFieldsCoverPath(priorFields, path) }
+	// A credential the source leaves empty is kept too, so the copy does not
+	// clear the target's own (runtimeEmptySourceCredentialKeepPaths).
+	kept := runtimeEmptySourceCredentialKeepPaths(section, paths, nextCfg, priorCovers, priorCfg, runtimeInheritedConfigs(inheritedTargets))
+	if len(paths) == 0 && len(kept) == 0 {
+		return next
+	}
 	var empty dsl.ScriptConfig
 	inherited := map[string]bool{}
-	for _, path := range paths {
-		if priorOwns && overrideFieldsCoverPath(priorFields, path) && runtimeConfigPathHasValue(priorCfg, path) {
+	for _, path := range append(slices.Clone(paths), kept...) {
+		if priorCovers(path) && runtimeConfigPathHasValue(priorCfg, path) {
 			_ = applyConfigOverrideField(&nextCfg, &priorCfg, path)
 			continue
 		}
@@ -980,8 +1233,9 @@ func executionPlanProtocolCredentials(overrides *RuntimeSettingsOverride, add fu
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialURL:
-			typedSignature := sensitiveEnvValue(value) && !runtimeOverrideAnySecretPattern.MatchString(value)
-			if executionPlanURLCarriesTypedCredential(value) || typedSignature || textHasReservedRuntimeSecretReference(value) {
+			// The run-side rule (runtimeURLSecretBearing), so a URL the plan
+			// stores is one test creation accepts.
+			if runtimeURLSecretBearing(value) || textHasReservedRuntimeSecretReference(value) {
 				// Mask component-wise only where the URL masker places the
 				// credential; otherwise redact the whole value.
 				add(leaf.path, value, maskURLSecrets(value) != value, leaf.location...)
@@ -991,7 +1245,7 @@ func executionPlanProtocolCredentials(overrides *RuntimeSettingsOverride, add fu
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialHeader:
-			if executionPlanHeaderNeedsReference(leaf.key, value) || textHasReservedRuntimeSecretReference(value) {
+			if (runtimeCredentialLeafSecretBearing(leaf) && runtimeHeaderCarriesTypedCredential(leaf.key, value)) || textHasReservedRuntimeSecretReference(value) {
 				add(leaf.path, value, false, leaf.location...)
 			}
 		case runtimeCredentialFreeText:

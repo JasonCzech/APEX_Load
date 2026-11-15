@@ -1,44 +1,35 @@
-import fieldSchema from '../../../pkg/api/import_settings_fields.json'
+import {
+ RUNTIME_CONFIG_FIELDS,
+ RUNTIME_CONFIG_GROUPS,
+ runtimeConfigField,
+ runtimeConfigFieldDisplayLabel,
+ runtimeConfigLabelWithUnit,
+ type RuntimeConfigGroupId,
+ type RuntimeConfigGroupLabel,
+} from '../types/generated/runtimeConfigCatalog'
 import { useEffect, useState } from 'react'
 import { request } from '../hooks/apiClient'
 import type { ScriptDefinition } from '../types/scripts'
 import { getImportSummary } from './scriptEditorImportModel'
 import { readImportedRuntimeFiles, readImportedRuntimeSettingDispositions } from './scriptEditorRuntimeSettingsModel'
 import { draftRuntimeSettingNote, runtimeSettingEffects } from './importRuntimeSettingNotes'
+import { protocolsAreAllSoap, soapInactiveNote } from './runtime-settings/soapInactiveSettings'
 import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { canonicalPacingType } from './runtimeWorkspaceModel'
+import { isExchangeCaptureApplicable, isWebSocketSettingsProtocol, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { canonicalThinkTimeType } from './thinkTimeConfig'
+import { RUN_EVIDENCE_REDACTION_EFFECT, RUN_EVIDENCE_REDACTION_LABEL } from './runEvidenceRedactionCopy'
 
-export const CANONICAL_RUNTIME_GROUPS = [
- 'Target & identity',
- 'Run logic & pacing',
- 'Think time',
- 'Transport & connections',
- 'Security, proxy & auth',
- 'Protocol behavior & session',
- 'Errors, logging & diagnostics',
-] as const
+// The canonical group labels and ids, generated from pkg/dsl/config_catalog.go.
+export const IMPORT_RUNTIME_GROUP_LABELS: readonly RuntimeConfigGroupLabel[] = RUNTIME_CONFIG_GROUPS.map(group => group.label)
 
-export type CanonicalRuntimeGroup = (typeof CANONICAL_RUNTIME_GROUPS)[number]
+export type CanonicalRuntimeGroup = RuntimeConfigGroupLabel
 
-export type CanonicalRuntimeGroupId =
- | 'target_identity'
- | 'run_logic_pacing'
- | 'think_time'
- | 'transport_connections'
- | 'security_proxy_auth'
- | 'protocol_behavior_session'
- | 'errors_logging_diagnostics'
+export type CanonicalRuntimeGroupId = RuntimeConfigGroupId
 
-export const CANONICAL_RUNTIME_GROUP_IDS: Record<CanonicalRuntimeGroup, CanonicalRuntimeGroupId> = {
- 'Target & identity': 'target_identity',
- 'Run logic & pacing': 'run_logic_pacing',
- 'Think time': 'think_time',
- 'Transport & connections': 'transport_connections',
- 'Security, proxy & auth': 'security_proxy_auth',
- 'Protocol behavior & session': 'protocol_behavior_session',
- 'Errors, logging & diagnostics': 'errors_logging_diagnostics',
-}
+export const IMPORT_RUNTIME_GROUP_ID_BY_LABEL = Object.fromEntries(
+ RUNTIME_CONFIG_GROUPS.map(group => [group.label, group.id]),
+) as Record<CanonicalRuntimeGroup, CanonicalRuntimeGroupId>
 
 // Where a setting's draft value comes from: every row, rows edited in this
 // review, rows with source evidence from the importer, and rows left at the
@@ -111,6 +102,8 @@ export type ImportRuntimeField = {
   * with a remove action and offers no entry (IMPORT_CLEAR_ONLY_PATHS).
   */
  clearOnly?: boolean
+ /** Listed for review only; the setting is edited in Author after import (IMPORT_REVIEW_ONLY_PATHS). */
+ readOnly?: boolean
 }
 
 export type RemoteImportRuntimeField = {
@@ -121,10 +114,14 @@ export type RemoteImportRuntimeField = {
  path: string
  label?: string
  type?: string
+ unit?: string
  options?: string[]
  protocols?: string[]
  secret?: boolean
+ /** How the override lifecycle seals a typed value; "always" means a new value must be a Credentials reference. */
+ sealed?: 'always' | 'conditional'
  tri_state?: boolean
+ clear_only?: boolean
 }
 
 export type RemoteImportRuntimeFieldsEnvelope = {
@@ -134,16 +131,29 @@ export type RemoteImportRuntimeFieldsEnvelope = {
 
 type Field = ImportRuntimeField
 
-const HTTP_FAMILY_PROTOCOLS = ['http', 'http/1.1', 'http/2', 'http/3', 'browser', 'soap', 'java_http']
+// Versioned HTTP spellings a script carries are HTTP-family scripts, as the
+// catalog filter treats them (dsl.ProtocolFamily).
+const VERSIONED_HTTP_PROTOCOLS = ['http/1.1', 'http/2', 'http/3']
+
+// The HTTP family the catalog names (protoHTTPFamily), with the versioned HTTP
+// spellings. A browser script is not one: it has its own browser settings.
+export const HTTP_FAMILY_PROTOCOLS: readonly string[] = ['http', ...VERSIONED_HTTP_PROTOCOLS, 'soap', 'java_http']
+
+/** WebSocket settings apply: a WebSocket script, or an HTTP script with ws_* steps. */
+function webSocketSettingsApply(script: ScriptDefinition): boolean {
+ const protocol = (script.protocol || '').trim().toLowerCase()
+ if (protocol === 'websocket') return true
+ return isWebSocketSettingsProtocol(protocol) && scriptUsesWebSocketSteps(script)
+}
 
 const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.base_url': 'Sets the base target origin prepended to relative request URLs during replay.',
- 'config.run_logic.workload_model': 'Selects how virtual users or arrival rates are scheduled across the run.',
- 'config.run_logic.max_in_flight': 'Caps concurrent in-flight virtual users when using open arrival-rate scheduling.',
+ 'config.run_logic.workload_model': 'Selects how VUsers or arrival rates are scheduled across the run.',
+ 'config.run_logic.max_in_flight': 'Caps how many open-model iterations run at once when using arrival-rate scheduling; arrivals beyond it are shed.',
  'config.run_logic.auto_transactions': 'Wraps each top-level action in an automatic transaction for per-action SLA tracking.',
  'config.run_logic.termination_mode': 'Chooses whether the run duration or the iteration count stops execution.',
- 'config.run_logic.block_scheduling': 'Runs top-level run logic blocks in sequence, in random order, or by percentage weight.',
- 'config.run_logic.action_sequence': 'Orders the lifecycle sections each VUser executes.',
+ 'config.run_logic.block_scheduling': 'Preserved from the source script; it does not change execution order (run logic blocks set the order). On Java VUser scripts a value other than sequential turns off shared-JVM pooling.',
+ 'config.run_logic.action_sequence': 'Preserved from the source script; it does not change execution order. On Java VUser scripts a non-empty sequence turns off shared-JVM pooling.',
  'config.pacing.arrival_process': 'Selects the inter-arrival distribution used when pacing to a target TPS.',
  'config.pacing.burstiness': 'Sets the gamma shape parameter that controls how bursty gamma arrivals are.',
  'config.pacing.seed': 'Seeds random pacing and arrival sampling so runs repeat the same schedule.',
@@ -208,7 +218,7 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.browser_emulation.cache.new_user_each_iteration': 'Resets emulated browser session state and cookies at the start of each iteration.',
  'config.browser_emulation.cache.simulate_prefetch': 'Fetches HTML prefetch, preload, and prerender resource hints during replay.',
  'config.web_runtime.network_simulation.mode': 'Selects maximum throughput (no throttling), a preset profile, or custom network throttling parameters.',
- 'config.web_runtime.network_simulation.preset': 'Applies a named network bandwidth and latency profile per virtual user.',
+ 'config.web_runtime.network_simulation.preset': 'Applies a named network bandwidth and latency profile per VUser.',
  'config.web_runtime.network_simulation.bandwidth_kbps': 'Throttles combined upstream and downstream per-VUser bandwidth to this rate.',
  'config.web_runtime.network_simulation.latency_ms': 'Adds artificial network round-trip latency to every HTTP connection.',
  'config.web_runtime.network_simulation.jitter_ms': 'Adds randomized latency jitter in milliseconds to simulated network delays.',
@@ -222,19 +232,19 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.error_handling.retry_backoff': 'Selects fixed, exponential, or Retry-After delay progression between action retries.',
  'config.error_handling.honor_retry_after': 'Honors HTTP 429 and 503 Retry-After response headers when scheduling retries.',
  'config.error_handling.retry_after_max_ms': 'Caps the maximum delay waited when honoring an HTTP Retry-After header.',
- 'config.log.redact_run_evidence': 'Redacts sensitive headers, cookies, and tokens from retained run evidence.',
+ 'config.log.redact_run_evidence': RUN_EVIDENCE_REDACTION_EFFECT,
 }
 
 Object.assign(runtimeSettingEffects, ADDITIONAL_SETTING_EFFECTS)
 
 export function resolveCanonicalRuntimeGroup(categoryOrGroup: string, path?: string): CanonicalRuntimeGroup {
- if ((CANONICAL_RUNTIME_GROUPS as readonly string[]).includes(categoryOrGroup)) {
+ if ((IMPORT_RUNTIME_GROUP_LABELS as readonly string[]).includes(categoryOrGroup)) {
   return categoryOrGroup as CanonicalRuntimeGroup
  }
- if (categoryOrGroup in CANONICAL_RUNTIME_GROUP_IDS) {
+ if (categoryOrGroup in IMPORT_RUNTIME_GROUP_ID_BY_LABEL) {
   return categoryOrGroup as CanonicalRuntimeGroup
  }
- const byGroupId = Object.entries(CANONICAL_RUNTIME_GROUP_IDS).find(([, id]) => id === categoryOrGroup)?.[0] as CanonicalRuntimeGroup | undefined
+ const byGroupId = Object.entries(IMPORT_RUNTIME_GROUP_ID_BY_LABEL).find(([, id]) => id === categoryOrGroup)?.[0] as CanonicalRuntimeGroup | undefined
  if (byGroupId) return byGroupId
  if (path) {
   const byPath = canonicalRuntimeGroupForPath(path)
@@ -268,6 +278,7 @@ const TRANSPORT_HTTP_PATHS = new Set([
  'config.http.ip_version',
  'config.http.dns_cache',
  'config.http.receive_buffer_bytes',
+ 'config.http.max_redirects',
 ])
 const DIAGNOSTIC_HTTP_PATHS = new Set([
  'config.http.http_errors_as_warnings',
@@ -293,7 +304,7 @@ const IDENTITY_PATHS = new Set([
 function canonicalRuntimeGroupForPath(path: string): CanonicalRuntimeGroup | undefined {
  const id = getCanonicalGroupForPath(path)
  if (!id) return undefined
- return Object.entries(CANONICAL_RUNTIME_GROUP_IDS).find(([, groupId]) => groupId === id)?.[0] as CanonicalRuntimeGroup | undefined
+ return Object.entries(IMPORT_RUNTIME_GROUP_ID_BY_LABEL).find(([, groupId]) => groupId === id)?.[0] as CanonicalRuntimeGroup | undefined
 }
 
 export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string): string {
@@ -312,6 +323,7 @@ export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string)
    'config.http.tls_timeout_ms',
    'config.http.idle_timeout_ms',
    'config.http.page_timeout_ms',
+   'config.http.challenge_delay_ms',
   ].includes(path)
  ) {
   return 'Timeouts'
@@ -320,7 +332,7 @@ export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string)
  if (path.startsWith('config.web_runtime.network_simulation.') || path === 'config.web_runtime.source_ips') return 'Network simulation & source IPs'
  if (path.startsWith('config.http.tls.')) return 'TLS'
  if (path === 'config.http.proxy_mode' || path.startsWith('config.http.proxy.')) return 'Proxy'
- if (path.startsWith('config.http.auth.') || path === 'config.http.challenge_delay_ms') return 'HTTP authentication'
+ if (path.startsWith('config.http.auth.')) return 'HTTP authentication'
  if (path.startsWith('config.soap.ws_security.')) return 'SOAP WS-Security'
  if (path.startsWith('config.soap.')) return 'SOAP envelope & faults'
  if (DIAGNOSTIC_HTTP_PATHS.has(path)) return 'HTTP error policies & tracing'
@@ -332,15 +344,59 @@ export function resolveRuntimeSubgroup(path?: string, fallbackCategory?: string)
  return fallbackCategory || 'Protocol behavior & session'
 }
 
+// The import review lists a field under its subgroup, so it shows the
+// catalog's short label (pkg/dsl/config_catalog.go) with the unit.
+function importFieldLabel(path: string, fallback?: string): string {
+ return runtimeConfigFieldDisplayLabel(path, { short: true }) ?? fallback ?? path.replace(/^config\./, '').replace(/[._]/g, ' ')
+}
+
+// The import editor type of a catalog type: number is a non-negative number,
+// signed (declared per row) any number.
+const CATALOG_IMPORT_TYPES: Readonly<Record<string, string>> = {
+ string: 'text', int: 'number', float: 'number', boolean: 'boolean', select: 'select', string_list: 'lines',
+ key_value_map: 'key_value_map', object_list: 'object_list', object: 'object',
+}
+
+/** Catalog types the import review edits as a whole value: a key/value table or JSON. */
+export const STRUCTURED_IMPORT_TYPES: ReadonlySet<string> = new Set(['key_value_map', 'object_list', 'object'])
+
+/** The protocols a catalog row applies to, with the versioned HTTP spellings; undefined for a universal row. */
+function catalogImportProtocols(protocols: readonly string[]): string[] | undefined {
+ if (protocols.includes('*')) return undefined
+ return protocols.includes('http') ? [...protocols, ...VERSIONED_HTTP_PROTOCOLS] : [...protocols]
+}
+
+/** Whether the catalog row for path applies to protocol; undefined for a path the catalog lacks. */
+function catalogFieldAppliesTo(path: string, protocol: string): boolean | undefined {
+ const field = runtimeConfigField(path)
+ if (!field) return undefined
+ const protocols = catalogImportProtocols(field.protocols)
+ return !protocols || protocols.includes(protocol) || (protocol.startsWith('jms') && protocols.some(candidate => candidate.startsWith('jms')))
+}
+
+/**
+ * The import POST refuses a typed literal for a catalog secret and for a
+ * proxy username (pkg/scriptdisclosure masks every <...>.proxy.username, so a
+ * changed one reads as a new typed credential). Other always-sealed identities
+ * (the browser HTTP credentials username) take a typed value at import: the
+ * catalog's sealed marker is the override lifecycle's rule, not the import's.
+ */
+function importNeedsCredentialReference(field: { path?: string; secret?: boolean; type?: string }): boolean {
+ if (field.type === 'object_list' || field.type === 'key_value_map' || field.type === 'object') return false
+ return Boolean(field.secret) || /\.proxy\.username$/.test(field.path ?? '')
+}
+
 function withCanonicalMetadata(raw: {
  category: string
  path: string
- label: string
- type: string
+ label?: string
+ type?: string
  options?: string[]
  protocols?: string[]
  secret?: boolean
  triState?: boolean
+ credentialReference?: boolean
+ readOnly?: boolean
  group?: CanonicalRuntimeGroup
  subgroup?: string
 }): ImportRuntimeField {
@@ -348,184 +404,201 @@ function withCanonicalMetadata(raw: {
  const category = raw.category === 'Proxy' ? 'HTTP' : raw.category
  const group = raw.group || resolveCanonicalRuntimeGroup(category, raw.path)
  const subgroup = raw.subgroup || resolveRuntimeSubgroup(raw.path, category)
+ // A row states only what the import editor narrows (a signed number, a
+ // shorter option list); the type, options, protocols, tri-state and secret
+ // marker come from the generated catalog.
+ const catalog = runtimeConfigField(raw.path)
+ const catalogOptions = catalog?.options?.filter(option => option.trim() !== '')
  return {
   ...raw,
+  type: raw.type ?? (catalog ? CATALOG_IMPORT_TYPES[catalog.type] ?? 'text' : 'text'),
+  options: raw.options ?? (catalogOptions?.length ? catalogOptions : undefined),
+  protocols: raw.protocols ?? (catalog ? catalogImportProtocols(catalog.protocols) : undefined),
+  triState: raw.triState ?? (catalog?.tri_state || undefined),
+  secret: raw.secret ?? (catalog?.secret || undefined),
+  // A catalog secret, or a proxy username the import masks, takes a new
+  // value only as a Credentials reference.
+  credentialReference: raw.credentialReference ?? (catalog && importNeedsCredentialReference(catalog) ? true : undefined),
+  label: importFieldLabel(raw.path, raw.label),
   category,
   group,
-  groupId: CANONICAL_RUNTIME_GROUP_IDS[group],
+  groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[group],
   subgroup,
  }
 }
 
-const EXPANDED_HTTP_AND_SOAP_FIELDS: Array<Omit<ImportRuntimeField, 'group' | 'groupId' | 'subgroup'> & { group?: CanonicalRuntimeGroup; subgroup?: string }> = [
+/** An offline field row; its label, and unless it narrows them its type and options, come from the catalog. */
+type OfflineImportRuntimeField = Omit<ImportRuntimeField, 'label' | 'groupId' | 'subgroup' | 'type'> & { label?: string; subgroup?: string; type?: string }
+
+const EXPANDED_HTTP_AND_SOAP_FIELDS: Array<Omit<OfflineImportRuntimeField, 'group'> & { group?: CanonicalRuntimeGroup }> = [
  // 1. Target & identity
- { category: 'Target & identity', path: 'config.base_url', label: 'Base URL', type: 'text' },
+ { category: 'Target & identity', path: 'config.base_url' },
 
  // 2. Run logic & pacing
- { category: 'Run logic', path: 'config.run_logic.iterations', label: 'Iterations per VUser', type: 'number' },
- { category: 'Run logic', path: 'config.run_logic.global_iterations', label: 'Shared iterations', type: 'number' },
- { category: 'Run logic', path: 'config.run_logic.max_transactions', label: 'Transaction limit', type: 'number' },
- { category: 'Run logic', path: 'config.run_logic.workload_model', label: 'Workload model', type: 'select', options: ['closed', 'open'] },
- { category: 'Run logic', path: 'config.run_logic.max_in_flight', label: 'Maximum in-flight VUsers', type: 'number' },
- { category: 'Run logic', path: 'config.run_logic.auto_transactions', label: 'Automatic action transactions', type: 'select', options: ['none', 'per_action', 'per_iteration'] },
- { category: 'Run logic', path: 'config.run_logic.termination_mode', label: 'Default termination policy', type: 'select', options: ['duration', 'iterations'] },
- { category: 'Run logic', path: 'config.run_logic.block_scheduling', label: 'Action block scheduling', type: 'select', options: ['sequential', 'random', 'percentage'] },
- { category: 'Run logic', path: 'config.run_logic.action_sequence', label: 'Lifecycle section sequence', type: 'lines' },
- { category: 'Pacing', path: 'config.pacing.type', label: 'Mode', type: 'select', options: ['none', 'fixed_delay', 'random_delay', 'fixed_interval', 'random_interval', 'tps', 'quota'] },
- { category: 'Pacing', path: 'config.pacing.delay_ms', label: 'Delay (ms)', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.min_delay_ms', label: 'Minimum delay (ms)', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.max_delay_ms', label: 'Maximum delay (ms)', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.interval_ms', label: 'Interval (ms)', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.min_interval_ms', label: 'Minimum interval (ms)', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.max_interval_ms', label: 'Maximum interval (ms)', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.tps', label: 'Target TPS', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.arrival_process', label: 'Arrival process', type: 'select', options: ['uniform', 'poisson', 'gamma'] },
- { category: 'Pacing', path: 'config.pacing.burstiness', label: 'Gamma burstiness shape', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.seed', label: 'Arrival random seed', type: 'signed' },
- { category: 'Pacing', path: 'config.pacing.quota.tpm', label: 'Tokens per minute budget', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.quota.rpm', label: 'Requests per minute budget', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.quota.estimated_tokens_per_request', label: 'Estimated tokens per request', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.quota.burst_tokens', label: 'Token bucket burst capacity', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.quota.adaptive_aimd', label: 'Adaptive rate probing (AIMD)', type: 'boolean' },
- { category: 'Pacing', path: 'config.pacing.quota.default_tokens', label: 'Fallback tokens per request', type: 'number' },
- { category: 'Pacing', path: 'config.pacing.quota.headroom_ratio', label: 'Quota headroom ratio', type: 'number' },
+ { category: 'Run logic', path: 'config.run_logic.iterations' },
+ { category: 'Run logic', path: 'config.run_logic.global_iterations' },
+ { category: 'Run logic', path: 'config.run_logic.max_transactions' },
+ { category: 'Run logic', path: 'config.run_logic.workload_model' },
+ { category: 'Run logic', path: 'config.run_logic.max_in_flight' },
+ { category: 'Run logic', path: 'config.run_logic.auto_transactions' },
+ { category: 'Run logic', path: 'config.run_logic.termination_mode' },
+ { category: 'Run logic', path: 'config.run_logic.block_scheduling' },
+ { category: 'Run logic', path: 'config.run_logic.action_sequence' },
+ { category: 'Pacing', path: 'config.pacing.type' },
+ { category: 'Pacing', path: 'config.pacing.delay_ms' },
+ { category: 'Pacing', path: 'config.pacing.min_delay_ms' },
+ { category: 'Pacing', path: 'config.pacing.max_delay_ms' },
+ { category: 'Pacing', path: 'config.pacing.interval_ms' },
+ { category: 'Pacing', path: 'config.pacing.min_interval_ms' },
+ { category: 'Pacing', path: 'config.pacing.max_interval_ms' },
+ { category: 'Pacing', path: 'config.pacing.tps' },
+ { category: 'Pacing', path: 'config.pacing.arrival_process' },
+ { category: 'Pacing', path: 'config.pacing.burstiness' },
+ { category: 'Pacing', path: 'config.pacing.seed', type: 'signed' },
+ { category: 'Pacing', path: 'config.pacing.quota.tpm' },
+ { category: 'Pacing', path: 'config.pacing.quota.rpm' },
+ { category: 'Pacing', path: 'config.pacing.quota.estimated_tokens_per_request' },
+ { category: 'Pacing', path: 'config.pacing.quota.burst_tokens' },
+ { category: 'Pacing', path: 'config.pacing.quota.adaptive_aimd' },
+ { category: 'Pacing', path: 'config.pacing.quota.default_tokens' },
+ { category: 'Pacing', path: 'config.pacing.quota.headroom_ratio' },
 
  // 3. Think time
- { category: 'Think time', path: 'config.think_time.ignore', label: 'Ignore think time', type: 'boolean' },
- { category: 'Think time', path: 'config.think_time.type', label: 'Mode', type: 'select', options: ['none', 'fixed', 'recorded', 'random_percentage', 'gaussian', 'normal', 'uniform', 'exponential'] },
- { category: 'Think time', path: 'config.think_time.distribution', label: 'Distribution override', type: 'select', options: ['uniform', 'exponential'] },
- { category: 'Think time', path: 'config.think_time.mean_ms', label: 'Mean delay (ms)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.std_ms', label: 'Standard deviation (ms)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.min_ms', label: 'Minimum delay (ms)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.max_ms', label: 'Maximum delay (ms)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.min_percent', label: 'Minimum recorded delay (%)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.max_percent', label: 'Maximum recorded delay (%)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.multiplier', label: 'Multiplier', type: 'number' },
- { category: 'Think time', path: 'config.think_time.limit_ms', label: 'Delay cap (ms)', type: 'number' },
- { category: 'Think time', path: 'config.think_time.force', label: 'Force exact think time (script level, no effect)', type: 'boolean' },
+ { category: 'Think time', path: 'config.think_time.ignore' },
+ { category: 'Think time', path: 'config.think_time.type' },
+ { category: 'Think time', path: 'config.think_time.distribution' },
+ { category: 'Think time', path: 'config.think_time.mean_ms' },
+ { category: 'Think time', path: 'config.think_time.std_ms' },
+ { category: 'Think time', path: 'config.think_time.min_ms' },
+ { category: 'Think time', path: 'config.think_time.max_ms' },
+ { category: 'Think time', path: 'config.think_time.min_percent' },
+ { category: 'Think time', path: 'config.think_time.max_percent' },
+ { category: 'Think time', path: 'config.think_time.multiplier' },
+ { category: 'Think time', path: 'config.think_time.limit_ms' },
+ { category: 'Think time', path: 'config.think_time.force' },
 
  // 4. Transport & connections
- { category: 'HTTP', path: 'config.http.version', label: 'HTTP version', type: 'select', options: ['1.1', '2', 'auto+h3', '3'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.quic.handshake_timeout_ms', label: 'QUIC handshake timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.quic.max_idle_timeout_ms', label: 'QUIC max idle timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.quic.keep_alive_ms', label: 'QUIC keep-alive ping interval (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.quic.broken_ttl_ms', label: 'QUIC fallback cooldown (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.quic.alt_svc_cache', label: 'Cache Alt-Svc HTTP/3 announcements', type: 'select', options: ['per_vuser', 'per_iteration'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.connect_timeout_ms', label: 'Connect timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.request_timeout_ms', label: 'Request timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.tls_timeout_ms', label: 'TLS handshake timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.idle_timeout_ms', label: 'Keep-alive idle timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.page_timeout_ms', label: 'Whole-page timeout (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.challenge_delay_ms', label: 'Digest authentication delay (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.max_conns_per_host', label: 'Connections per host', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.max_idle_conns', label: 'Maximum idle connections', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.keep_alive', label: 'Keep connections alive', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.max_redirects', label: 'Maximum redirects', type: 'signed', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.ip_version', label: 'IP family', type: 'select', options: ['auto', 'ipv4', 'ipv6'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.dns_cache', label: 'Per-VUser DNS cache', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.receive_buffer_bytes', label: 'Response read buffer (bytes)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
+ { category: 'HTTP', path: 'config.http.version' },
+ { category: 'HTTP', path: 'config.http.quic.handshake_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.quic.max_idle_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.quic.keep_alive_ms' },
+ { category: 'HTTP', path: 'config.http.quic.broken_ttl_ms' },
+ { category: 'HTTP', path: 'config.http.quic.alt_svc_cache' },
+ { category: 'HTTP', path: 'config.http.connect_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.request_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.tls_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.idle_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.page_timeout_ms' },
+ { category: 'HTTP', path: 'config.http.challenge_delay_ms' },
+ { category: 'HTTP', path: 'config.http.max_conns_per_host' },
+ { category: 'HTTP', path: 'config.http.max_idle_conns' },
+ { category: 'HTTP', path: 'config.http.keep_alive' },
+ { category: 'HTTP', path: 'config.http.max_redirects', type: 'signed' },
+ { category: 'HTTP', path: 'config.http.ip_version' },
+ { category: 'HTTP', path: 'config.http.dns_cache' },
+ { category: 'HTTP', path: 'config.http.receive_buffer_bytes' },
 
  // 5. Security, proxy & auth
- { category: 'HTTP', path: 'config.http.tls.min_version', label: 'Minimum TLS version', type: 'select', options: ['1.2', '1.3'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.tls.max_version', label: 'Maximum TLS version', type: 'select', options: ['1.2', '1.3'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.tls.insecure_skip_verify', label: 'Skip TLS certificate verification', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.tls.client_cert_file', label: 'Client certificate file (mTLS)', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.tls.client_key_file', label: 'Client private key file (mTLS)', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.tls.ca_cert_file', label: 'Custom CA certificate bundle', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.proxy_mode', label: 'Proxy mode', type: 'select', options: ['none', 'system', 'custom', 'pac'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.proxy.url', label: 'Proxy URL', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.proxy.pac_url', label: 'PAC URL (bounded evaluator)', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.proxy.username', label: 'Proxy username', type: 'text', credentialReference: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.proxy.password', label: 'Proxy password', type: 'text', credentialReference: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.proxy.no_proxy', label: 'Proxy bypass hosts (NO_PROXY)', type: 'lines', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.auth.type', label: 'HTTP authentication scheme', type: 'select', options: ['basic', 'bearer', 'digest', 'ntlm', 'negotiate', 'negotiate_any'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.auth.username', label: 'HTTP auth username', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.auth.password', label: 'HTTP auth password', type: 'text', credentialReference: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.auth.token', label: 'Bearer token', type: 'text', credentialReference: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.auth.domain', label: 'NTLM / Windows domain', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.auth.hosts', label: 'Authenticated hosts', type: 'lines', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'SOAP', path: 'config.soap.ws_security.username_token.username', label: 'WS-Security username', type: 'text', protocols: ['soap'] },
- { category: 'SOAP', path: 'config.soap.ws_security.username_token.password', label: 'WS-Security password', type: 'text', credentialReference: true, protocols: ['soap'] },
- { category: 'SOAP', path: 'config.soap.ws_security.username_token.password_type', label: 'WS-Security password type', type: 'select', options: ['text', 'digest'], protocols: ['soap'] },
- { category: 'SOAP', path: 'config.soap.ws_security.username_token.nonce', label: 'Include WS-Security nonce', type: 'boolean', protocols: ['soap'] },
- { category: 'SOAP', path: 'config.soap.ws_security.username_token.created', label: 'Include WS-Security created timestamp', type: 'boolean', protocols: ['soap'] },
- { category: 'SOAP', path: 'config.soap.ws_security.timestamp.ttl_seconds', label: 'WS-Security timestamp TTL (s)', type: 'number', protocols: ['soap'] },
+ { category: 'HTTP', path: 'config.http.tls.min_version', options: ['1.2', '1.3'] },
+ { category: 'HTTP', path: 'config.http.tls.max_version', options: ['1.2', '1.3'] },
+ { category: 'HTTP', path: 'config.http.tls.insecure_skip_verify' },
+ { category: 'HTTP', path: 'config.http.tls.client_cert_file' },
+ { category: 'HTTP', path: 'config.http.tls.client_key_file' },
+ { category: 'HTTP', path: 'config.http.tls.ca_cert_file' },
+ { category: 'HTTP', path: 'config.http.proxy_mode' },
+ { category: 'HTTP', path: 'config.http.proxy.url' },
+ { category: 'HTTP', path: 'config.http.proxy.pac_url' },
+ { category: 'HTTP', path: 'config.http.proxy.username' },
+ { category: 'HTTP', path: 'config.http.proxy.password' },
+ { category: 'HTTP', path: 'config.http.proxy.no_proxy' },
+ { category: 'HTTP', path: 'config.http.auth.type' },
+ { category: 'HTTP', path: 'config.http.auth.username' },
+ { category: 'HTTP', path: 'config.http.auth.password' },
+ { category: 'HTTP', path: 'config.http.auth.token' },
+ { category: 'HTTP', path: 'config.http.auth.domain' },
+ { category: 'HTTP', path: 'config.http.auth.hosts' },
+ { category: 'SOAP', path: 'config.soap.ws_security.username_token.username' },
+ { category: 'SOAP', path: 'config.soap.ws_security.username_token.password' },
+ { category: 'SOAP', path: 'config.soap.ws_security.username_token.password_type' },
+ { category: 'SOAP', path: 'config.soap.ws_security.username_token.nonce' },
+ { category: 'SOAP', path: 'config.soap.ws_security.username_token.created' },
+ { category: 'SOAP', path: 'config.soap.ws_security.timestamp.ttl_seconds' },
 
  // 6. Protocol behavior & session
- { category: 'SOAP', path: 'config.soap.version', label: 'SOAP protocol version', type: 'select', options: ['1.1', '1.2'], protocols: ['soap'] },
- { category: 'SOAP', path: 'config.soap.fault_handling.fail_on_fault', label: 'Fail action on SOAP Fault', type: 'boolean', triState: true, protocols: ['soap'] },
- { category: 'HTTP', path: 'config.http.user_agent', label: 'Default User-Agent header', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.accept_language', label: 'Accept language', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.accept_encoding', label: 'Accept encoding', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.traceparent', label: 'Propagate W3C traceparent header', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.traceparent_sampled', label: 'Set traceparent sampled flag', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.cookies_enabled', label: 'Enable per-VUser cookie jar', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.clear_cookies_per_iteration', label: 'Clear cookies each iteration', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.cache_enabled', label: 'Enable HTTP response cache', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.cache_max_unused_iterations', label: 'Unused iterations before cache eviction', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.cache_excluded_mime_types', label: 'Do not cache MIME types', type: 'lines', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.max_meta_refresh', label: 'Meta-refresh limit per URL', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.content_check_error_limit', label: 'Content-check error match limit', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.http_errors_as_warnings', label: 'HTTP errors as warnings', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.fail_noncritical_resources', label: 'Fail on non-critical resource errors', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.resource_timeout_as_warning', label: 'Resource timeouts as warnings', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.legacy_html_checks', label: 'Legacy HTML checks', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.html_parse_mode', label: 'Discover HTML resources in', type: 'select', options: ['html', 'text', 'any'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.html_excluded_mime_types', label: 'Do not discover resources in MIME types', type: 'lines', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.http.aura_recorded_failures', label: 'Salesforce Aura recorded failure policy', type: 'select', options: ['require_success', 'accept_recorded'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.mode', label: 'Browser emulation mode', type: 'select', options: ['specific', 'custom'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.browser_type', label: 'Browser type', type: 'select', options: ['chrome', 'edge', 'firefox', 'safari', 'ie'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.browser_version', label: 'Browser version', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.platform', label: 'Platform', type: 'select', options: ['windows', 'macos', 'linux', 'android', 'ios'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.language', label: 'Language', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.custom_user_agent', label: 'User agent', type: 'text', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.clear_cache_for_new_user', label: 'Clear cache for a new user', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.simulate_cache', label: 'Simulate browser cache', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.cache_content_urls', label: 'Cache URLs requiring content (HTML)', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.check_newer_versions', label: 'Check for newer versions every visit', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.download_non_html_resources', label: 'Download non-HTML embedded resources', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.new_user_each_iteration', label: 'Simulate a new user on each iteration', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Browser emulation', path: 'config.browser_emulation.cache.simulate_prefetch', label: 'Simulate browser prefetch and prerender', type: 'boolean', triState: true, protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.network_simulation.mode', label: 'Network simulation mode', type: 'select', options: ['max', 'preset', 'custom'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.network_simulation.preset', label: 'Network simulation preset', type: 'select', options: ['56k', 'dsl', 't1', '10mbps'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.network_simulation.bandwidth_kbps', label: 'Simulated shared bandwidth (kbps)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.network_simulation.latency_ms', label: 'Simulated network latency (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.network_simulation.jitter_ms', label: 'Simulated jitter (ms)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.network_simulation.packet_loss_pct', label: 'Simulated packet loss (%)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.streaming.mode', label: 'Media streaming mode', type: 'select', options: ['adaptive', 'fixed'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.streaming.buffer_size_seconds', label: 'Streaming buffer duration (s)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.streaming.fixed_bitrate_kbps', label: 'Fixed streaming bitrate (kbps)', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.streaming.bandwidth_estimation', label: 'Streaming bandwidth estimation', type: 'select', options: ['rolling', 'instant'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.data_formatting.auto_detect', label: 'Auto-detect data formatting', type: 'boolean', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.download_filters.mode', label: 'Resource download filter mode', type: 'select', options: ['none', 'allow_list', 'block_list'], protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.download_filters.hosts', label: 'Filtered resource hosts', type: 'lines', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'HTTP', path: 'config.web_runtime.source_ips', label: 'Local source IP pool', type: 'lines', protocols: HTTP_FAMILY_PROTOCOLS },
+ { category: 'SOAP', path: 'config.soap.version' },
+ { category: 'SOAP', path: 'config.soap.fault_handling.fail_on_fault' },
+ { category: 'HTTP', path: 'config.http.user_agent' },
+ { category: 'HTTP', path: 'config.http.accept_language' },
+ { category: 'HTTP', path: 'config.http.accept_encoding' },
+ { category: 'HTTP', path: 'config.http.traceparent' },
+ { category: 'HTTP', path: 'config.http.traceparent_sampled' },
+ { category: 'HTTP', path: 'config.http.cookies_enabled' },
+ { category: 'HTTP', path: 'config.http.clear_cookies_per_iteration' },
+ { category: 'HTTP', path: 'config.http.cache_enabled' },
+ { category: 'HTTP', path: 'config.http.cache_max_unused_iterations' },
+ { category: 'HTTP', path: 'config.http.cache_excluded_mime_types' },
+ { category: 'HTTP', path: 'config.http.max_meta_refresh' },
+ { category: 'HTTP', path: 'config.http.content_check_error_limit' },
+ { category: 'HTTP', path: 'config.http.http_errors_as_warnings' },
+ { category: 'HTTP', path: 'config.http.fail_noncritical_resources' },
+ { category: 'HTTP', path: 'config.http.resource_timeout_as_warning' },
+ { category: 'HTTP', path: 'config.http.legacy_html_checks' },
+ { category: 'HTTP', path: 'config.http.html_parse_mode' },
+ { category: 'HTTP', path: 'config.http.html_excluded_mime_types' },
+ { category: 'HTTP', path: 'config.http.aura_recorded_failures' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.mode' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.browser_type' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.browser_version' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.platform' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.language' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.custom_user_agent' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.clear_cache_for_new_user' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.simulate_cache' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.cache_content_urls' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.check_newer_versions' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.download_non_html_resources' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.new_user_each_iteration' },
+ { category: 'Browser emulation', path: 'config.browser_emulation.cache.simulate_prefetch' },
+ { category: 'HTTP', path: 'config.web_runtime.network_simulation.mode' },
+ { category: 'HTTP', path: 'config.web_runtime.network_simulation.preset' },
+ { category: 'HTTP', path: 'config.web_runtime.network_simulation.bandwidth_kbps' },
+ { category: 'HTTP', path: 'config.web_runtime.network_simulation.latency_ms' },
+ { category: 'HTTP', path: 'config.web_runtime.network_simulation.jitter_ms' },
+ { category: 'HTTP', path: 'config.web_runtime.network_simulation.packet_loss_pct' },
+ { category: 'HTTP', path: 'config.web_runtime.streaming.mode' },
+ { category: 'HTTP', path: 'config.web_runtime.streaming.buffer_size_seconds' },
+ { category: 'HTTP', path: 'config.web_runtime.streaming.fixed_bitrate_kbps' },
+ { category: 'HTTP', path: 'config.web_runtime.streaming.bandwidth_estimation' },
+ { category: 'HTTP', path: 'config.web_runtime.data_formatting.auto_detect' },
+ { category: 'HTTP', path: 'config.web_runtime.download_filters.mode' },
+ { category: 'HTTP', path: 'config.web_runtime.download_filters.hosts' },
+ { category: 'HTTP', path: 'config.web_runtime.source_ips' },
 
  // 7. Errors, logging & diagnostics
- { category: 'Error handling', path: 'config.error_handling.continue_on_error', label: 'Continue on error', type: 'boolean' },
- { category: 'Error handling', path: 'config.error_handling.snapshot_on_error', label: 'Capture snapshot on error', type: 'boolean' },
- { category: 'Error handling', path: 'config.error_handling.fail_transaction_on_error_message', label: 'Fail open transactions on error message', type: 'boolean' },
- { category: 'Error handling', path: 'config.error_handling.max_retries', label: 'Maximum retries', type: 'number' },
- { category: 'Error handling', path: 'config.error_handling.retry_delay_ms', label: 'Retry delay (ms)', type: 'number' },
- { category: 'Error handling', path: 'config.error_handling.retry_on', label: 'Retryable failure conditions', type: 'lines' },
- { category: 'Error handling', path: 'config.error_handling.retry_backoff', label: 'Retry backoff strategy', type: 'select', options: ['fixed', 'exponential', 'retry_after'] },
- { category: 'Error handling', path: 'config.error_handling.honor_retry_after', label: 'Honor HTTP Retry-After header', type: 'boolean' },
- { category: 'Error handling', path: 'config.error_handling.retry_after_max_ms', label: 'Maximum Retry-After delay (ms)', type: 'number' },
- { category: 'Logging', path: 'config.log.level', label: 'Log level', type: 'select', options: ['disabled', 'standard', 'extended'] },
- { category: 'Logging', path: 'config.log.error_buffer_bytes', label: 'Error history buffer (bytes)', type: 'number' },
- { category: 'Logging', path: 'config.log.max_response_bytes', label: 'Response-log limit (bytes; 0 uses engine bound)', type: 'number' },
- { category: 'Logging', path: 'config.log.on_error_only', label: 'Log on error only', type: 'boolean' },
- { category: 'Logging', path: 'config.log.redact_run_evidence', label: 'Redact sensitive values in run evidence', type: 'boolean' },
- { category: 'Logging', path: 'config.log.extended_options', label: 'Extended log options', type: 'lines', options: ['parameter_substitution', 'data_returned', 'advanced_trace'] },
- { category: 'Diagnostics', path: 'config.results.message_detail.mode', label: 'Exchange capture', type: 'select', options: ['off', 'errors', 'sampled', 'adaptive'] },
- { category: 'Diagnostics', path: 'config.results.message_detail.sample_rate', label: 'Capture sample rate', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.message_detail.include_resources', label: 'Include fetched resources', type: 'boolean' },
- { category: 'Diagnostics', path: 'config.results.message_detail.max_items', label: 'Retained exchange limit', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.message_detail.max_item_bytes', label: 'Bytes per exchange', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.message_detail.max_total_bytes', label: 'Total capture bytes', type: 'number' },
- { category: 'Diagnostics', path: 'config.results.protocol_mix.max_fallback_ratio', label: 'Maximum HTTP/3 TCP fallback ratio', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Diagnostics', path: 'config.results.protocol_mix.max_quic_failure_ratio', label: 'Maximum QUIC failure ratio', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
- { category: 'Diagnostics', path: 'config.results.protocol_mix.min_samples', label: 'Minimum protocol mix samples', type: 'number', protocols: HTTP_FAMILY_PROTOCOLS },
+ { category: 'Error handling', path: 'config.error_handling.continue_on_error' },
+ { category: 'Error handling', path: 'config.error_handling.snapshot_on_error' },
+ { category: 'Error handling', path: 'config.error_handling.fail_transaction_on_error_message' },
+ { category: 'Error handling', path: 'config.error_handling.max_retries' },
+ { category: 'Error handling', path: 'config.error_handling.retry_delay_ms' },
+ { category: 'Error handling', path: 'config.error_handling.retry_on' },
+ { category: 'Error handling', path: 'config.error_handling.retry_backoff' },
+ { category: 'Error handling', path: 'config.error_handling.honor_retry_after' },
+ { category: 'Error handling', path: 'config.error_handling.retry_after_max_ms' },
+ { category: 'Logging', path: 'config.log.level' },
+ { category: 'Logging', path: 'config.log.error_buffer_bytes' },
+ { category: 'Logging', path: 'config.log.max_response_bytes' },
+ { category: 'Logging', path: 'config.log.on_error_only' },
+ { category: 'Logging', path: 'config.log.redact_run_evidence', label: RUN_EVIDENCE_REDACTION_LABEL },
+ { category: 'Logging', path: 'config.log.extended_options' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.mode' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.sample_rate' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.include_resources' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.max_items' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.max_item_bytes' },
+ { category: 'Diagnostics', path: 'config.results.message_detail.max_total_bytes' },
+ { category: 'Diagnostics', path: 'config.results.protocol_mix.max_fallback_ratio' },
+ { category: 'Diagnostics', path: 'config.results.protocol_mix.max_quic_failure_ratio' },
+ { category: 'Diagnostics', path: 'config.results.protocol_mix.min_samples' },
 ]
 
 // The editable import-scope fields of the remaining protocol families
@@ -533,240 +606,282 @@ const EXPANDED_HTTP_AND_SOAP_FIELDS: Array<Omit<ImportRuntimeField, 'group' | 'g
 // stand in for the served list until it arrives; the parity test checks them
 // against the catalog. A catalog secret field takes a Credentials reference
 // only when a new value is typed; the imported value stays as it is.
-const PROTOCOL_FIELDS: Array<Omit<ImportRuntimeField, 'groupId' | 'subgroup'>> = [
+const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  // Kafka
- { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.brokers', label: 'Brokers (one per line)', type: 'lines', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.mock', label: 'Mock broker', type: 'boolean', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.auto_offset_reset', label: 'Offset reset', type: 'select', options: ['earliest', 'latest'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.serialization', label: 'Serialization', type: 'select', options: ['json_schema', 'avro'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.schema_registry_url', label: 'Schema registry URL', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.schema_id', label: 'Schema ID', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.subject', label: 'Subject', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.profile', label: 'Kafka broker profile', type: 'select', options: ['eventhubs'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.client_id', label: 'Kafka client ID', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.topic', label: 'Default Kafka topic', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.consumer_group', label: 'Consumer group ID', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.consumer_transactions', label: 'Transactional consumer-producer commits', type: 'boolean', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.isolation_level', label: 'Consumer transaction isolation level', type: 'select', options: ['read_uncommitted', 'read_committed'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.acks', label: 'Producer acknowledgement level', type: 'select', options: ['none', 'leader', 'all'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.idempotence', label: 'Idempotent producer mode', type: 'select', options: ['enabled', 'disabled'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.transactional_id', label: 'Producer transactional ID', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.compression', label: 'Record batch compression', type: 'select', options: ['none', 'gzip', 'snappy', 'lz4', 'zstd'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.partition_strategy', label: 'Partition routing strategy', type: 'select', options: ['key-hash', 'round-robin', 'explicit'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.partitions', label: 'Mock topic partition count', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.timeout_ms', label: 'Kafka operation timeout (ms)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.max_message_bytes', label: 'Maximum record size (bytes)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.retries', label: 'Producer delivery retries', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.linger_ms', label: 'Producer batch linger delay (ms)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.batch_bytes', label: 'Producer batch size (bytes)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.buffer_bytes', label: 'Producer memory buffer (bytes)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.admission_timeout_ms', label: 'Buffer admission timeout (ms)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.delivery_timeout_ms', label: 'End-to-end delivery timeout (ms)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.request_timeout_ms', label: 'Broker request timeout (ms)', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.max_in_flight_requests', label: 'Maximum in-flight requests per connection', type: 'number', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.security_protocol', label: 'Kafka security protocol', type: 'select', options: ['plaintext', 'ssl', 'sasl_plaintext', 'sasl_ssl'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_mechanism', label: 'SASL authentication mechanism', type: 'select', options: ['plain', 'scram-sha-256', 'scram-sha-512', 'oauthbearer'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_username', label: 'SASL username', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password', label: 'SASL password', type: 'text', credentialReference: true, protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password_secret', label: 'SASL password secret name', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth_scope', label: 'Managed identity OAuth scope', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.mode', label: 'Kafka OAuth mode', type: 'select', options: ['client_credentials'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.token_url', label: 'OAuth token endpoint URL', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_id', label: 'OAuth client ID', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret', label: 'OAuth client secret', type: 'text', credentialReference: true, protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret_ref', label: 'OAuth client secret name', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.scope', label: 'OAuth token scope', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.authentication_method', label: 'OAuth token authentication method', type: 'select', options: ['client_secret_basic', 'client_secret_post', 'kafka_3_3_1_basic'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.min_version', label: 'Kafka minimum TLS version', type: 'select', options: ['1.2', '1.3'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.max_version', label: 'Kafka maximum TLS version', type: 'select', options: ['1.2', '1.3'], protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.insecure_skip_verify', label: 'Skip Kafka TLS certificate verification', type: 'boolean', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.client_cert_file', label: 'Kafka client certificate file', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.client_key_file', label: 'Kafka client private key file', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.ca_cert_file', label: 'Kafka CA certificate file', type: 'text', protocols: ['kafka'] },
- { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.schema', label: 'Inline schema definition', type: 'text', protocols: ['kafka'] },
+ { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.brokers' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.mock' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.auto_offset_reset' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.serialization' },
+ { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.schema_registry_url' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.schema_id' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.subject' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.profile' },
+ { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.client_id' },
+ { category: 'Kafka', group: 'Target & identity', path: 'config.kafka.topic' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.consumer_group' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.consumer_transactions' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.isolation_level' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.acks' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.idempotence' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.transactional_id' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.compression' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.partition_strategy' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.partitions' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.timeout_ms' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.max_message_bytes' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.retries' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.linger_ms' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.batch_bytes' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.buffer_bytes' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.admission_timeout_ms' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.delivery_timeout_ms' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.request_timeout_ms' },
+ { category: 'Kafka', group: 'Transport & connections', path: 'config.kafka.producer.max_in_flight_requests' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.security_protocol' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_mechanism' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_username' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.sasl_password_secret' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth_scope' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.mode', type: 'select', options: ['client_credentials'] },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.token_url' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_id' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.client_secret_ref' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.scope' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.oauth.authentication_method' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.min_version' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.max_version' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.insecure_skip_verify' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.client_cert_file' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.client_key_file' },
+ { category: 'Kafka', group: 'Security, proxy & auth', path: 'config.kafka.tls.ca_cert_file' },
+ { category: 'Kafka', group: 'Protocol behavior & session', path: 'config.kafka.schema' },
  // Diagnostics
- { category: 'Diagnostics', group: 'Errors, logging & diagnostics', path: 'config.observability.trace_carrier', label: 'Messaging trace context carrier', type: 'select', options: ['none', 'w3c'], protocols: ['kafka', 'jms', 'eventhubs'] },
+ { category: 'Diagnostics', group: 'Errors, logging & diagnostics', path: 'config.observability.trace_carrier' },
  // JMS
- { category: 'JMS', group: 'Target & identity', path: 'config.jms.broker_url', label: 'Broker URL', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.destination_type', label: 'Destination type', type: 'select', options: ['queue', 'topic'], protocols: ['jms'] },
- { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.subscription', label: 'Subscription', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Transport & connections', path: 'config.jms.timeout_ms', label: 'Timeout (ms)', type: 'number', protocols: ['jms'] },
- { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.mock', label: 'Mock broker', type: 'boolean', protocols: ['jms'] },
- { category: 'JMS', group: 'Target & identity', path: 'config.jms.provider', label: 'JMS broker provider', type: 'select', options: ['solace', 'servicebus', 'ibmmq'], protocols: ['jms'] },
- { category: 'JMS', group: 'Target & identity', path: 'config.jms.message_vpn', label: 'Solace message VPN', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.username', label: 'JMS broker username', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.password', label: 'JMS broker password', type: 'text', credentialReference: true, protocols: ['jms'] },
- { category: 'JMS', group: 'Target & identity', path: 'config.jms.client_id', label: 'JMS durable client ID', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Target & identity', path: 'config.jms.destination', label: 'Default JMS destination', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.reply_to', label: 'Default JMSReplyTo destination', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.acknowledgement', label: 'Session acknowledgement mode', type: 'select', options: ['auto', 'dups_ok', 'client', 'transacted'], protocols: ['jms'] },
- { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.delivery_mode', label: 'Message delivery mode', type: 'select', options: ['persistent', 'non_persistent'], protocols: ['jms'] },
- { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.tls.ca_cert_secret', label: 'JMS CA certificate secret', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.tls.trust_store_ref', label: 'JMS trust store reference', type: 'text', protocols: ['jms'] },
- { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.tls.insecure_skip_verify', label: 'Skip JMS TLS certificate verification', type: 'boolean', protocols: ['jms'] },
+ { category: 'JMS', group: 'Target & identity', path: 'config.jms.broker_url' },
+ { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.destination_type' },
+ { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.subscription' },
+ { category: 'JMS', group: 'Transport & connections', path: 'config.jms.timeout_ms' },
+ { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.mock' },
+ { category: 'JMS', group: 'Target & identity', path: 'config.jms.provider' },
+ { category: 'JMS', group: 'Target & identity', path: 'config.jms.message_vpn' },
+ { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.username' },
+ { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.password' },
+ { category: 'JMS', group: 'Target & identity', path: 'config.jms.client_id' },
+ { category: 'JMS', group: 'Target & identity', path: 'config.jms.destination' },
+ { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.reply_to' },
+ { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.acknowledgement' },
+ { category: 'JMS', group: 'Protocol behavior & session', path: 'config.jms.delivery_mode' },
+ { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.tls.ca_cert_secret' },
+ { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.tls.trust_store_ref' },
+ { category: 'JMS', group: 'Security, proxy & auth', path: 'config.jms.tls.insecure_skip_verify' },
  // Event Hubs
- { category: 'Event Hubs', group: 'Target & identity', path: 'config.eventhubs.namespace', label: 'Event Hubs namespace', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Target & identity', path: 'config.eventhubs.event_hub', label: 'Event Hub name', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.auth_type', label: 'Event Hubs authentication mode', type: 'select', options: ['connection_string', 'aad'], protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string', label: 'Event Hubs SAS connection string', type: 'text', credentialReference: true, protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string_secret', label: 'Connection string secret name', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.consumer_group', label: 'Event Hubs consumer group', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.consumer_mode', label: 'Consumer execution mode', type: 'select', options: ['observer', 'processor', 'exclusive'], protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.checkpoint_container_url', label: 'Checkpoint Blob container URL', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Transport & connections', path: 'config.eventhubs.processor_max_partitions', label: 'Maximum processor partitions', type: 'number', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.owner_level', label: 'Exclusive consumer owner level', type: 'number', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Errors, logging & diagnostics', path: 'config.eventhubs.observe_partition_tail', label: 'Observe partition tail lag', type: 'boolean', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Errors, logging & diagnostics', path: 'config.eventhubs.tail_poll_interval_ms', label: 'Partition tail poll interval (ms)', type: 'number', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.partition_key', label: 'Default partition routing key', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.partition_id', label: 'Default explicit partition ID', type: 'text', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.start_position', label: 'Observer start position', type: 'select', options: ['latest', 'earliest'], protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Transport & connections', path: 'config.eventhubs.timeout_ms', label: 'Event Hubs operation timeout (ms)', type: 'number', protocols: ['eventhubs'] },
- { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.mock', label: 'Use in-memory mock Event Hub', type: 'boolean', protocols: ['eventhubs'] },
+ { category: 'Event Hubs', group: 'Target & identity', path: 'config.eventhubs.namespace' },
+ { category: 'Event Hubs', group: 'Target & identity', path: 'config.eventhubs.event_hub' },
+ { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.auth_type' },
+ { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string' },
+ { category: 'Event Hubs', group: 'Security, proxy & auth', path: 'config.eventhubs.connection_string_secret' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.consumer_group' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.consumer_mode' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.checkpoint_container_url' },
+ { category: 'Event Hubs', group: 'Transport & connections', path: 'config.eventhubs.processor_max_partitions' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.owner_level' },
+ { category: 'Event Hubs', group: 'Errors, logging & diagnostics', path: 'config.eventhubs.observe_partition_tail' },
+ { category: 'Event Hubs', group: 'Errors, logging & diagnostics', path: 'config.eventhubs.tail_poll_interval_ms' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.partition_key' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.partition_id' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.start_position' },
+ { category: 'Event Hubs', group: 'Transport & connections', path: 'config.eventhubs.timeout_ms' },
+ { category: 'Event Hubs', group: 'Protocol behavior & session', path: 'config.eventhubs.mock' },
  // gRPC
- { category: 'gRPC', group: 'Protocol behavior & session', path: 'config.grpc.proto_files', label: 'Protobuf descriptor files', type: 'lines', protocols: ['grpc'] },
- { category: 'gRPC', group: 'Protocol behavior & session', path: 'config.grpc.use_reflection', label: 'Use gRPC server reflection', type: 'boolean', protocols: ['grpc'] },
- { category: 'gRPC', group: 'Security, proxy & auth', path: 'config.grpc.plain_text', label: 'Use plaintext h2c connection', type: 'boolean', protocols: ['grpc'] },
- { category: 'gRPC', group: 'Transport & connections', path: 'config.grpc.max_recv_msg_size', label: 'Maximum receive message size (bytes)', type: 'number', protocols: ['grpc'] },
- { category: 'gRPC', group: 'Transport & connections', path: 'config.grpc.timeout_ms', label: 'Default RPC timeout (ms)', type: 'number', protocols: ['grpc'] },
- { category: 'gRPC', group: 'Target & identity', path: 'config.grpc.authority', label: 'HTTP/2 :authority override', type: 'text', protocols: ['grpc'] },
+ { category: 'gRPC', group: 'Protocol behavior & session', path: 'config.grpc.proto_files' },
+ { category: 'gRPC', group: 'Protocol behavior & session', path: 'config.grpc.use_reflection' },
+ { category: 'gRPC', group: 'Security, proxy & auth', path: 'config.grpc.plain_text' },
+ { category: 'gRPC', group: 'Transport & connections', path: 'config.grpc.max_recv_msg_size' },
+ { category: 'gRPC', group: 'Transport & connections', path: 'config.grpc.timeout_ms' },
+ { category: 'gRPC', group: 'Target & identity', path: 'config.grpc.authority' },
  // WebSocket
- { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.callback_interval_ms', label: 'Callback dispatch interval (ms)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.read_timeout_ms', label: 'WebSocket read timeout (ms)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.write_timeout_ms', label: 'WebSocket write timeout (ms)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.max_message_size', label: 'Maximum WebSocket message size (bytes)', type: 'number', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.subprotocol', label: 'WebSocket subprotocol', type: 'text', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Target & identity', path: 'config.websocket.origin', label: 'WebSocket Origin header', type: 'text', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.compression', label: 'Enable per-message deflate compression', type: 'boolean', protocols: ['websocket'] },
- { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.reconnect', label: 'Reconnect on unexpected close', type: 'boolean', protocols: ['websocket'] },
+ { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.callback_interval_ms' },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.read_timeout_ms' },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.write_timeout_ms' },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.max_message_size' },
+ { category: 'WebSocket', group: 'Protocol behavior & session', path: 'config.websocket.subprotocol' },
+ { category: 'WebSocket', group: 'Target & identity', path: 'config.websocket.origin' },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.compression' },
+ { category: 'WebSocket', group: 'Transport & connections', path: 'config.websocket.reconnect' },
  // Database
- { category: 'Database', group: 'Target & identity', path: 'config.database.driver', label: 'Database driver', type: 'select', options: ['sqlite', 'postgres'], protocols: ['database'] },
- { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn', label: 'Database connection string (DSN)', type: 'text', credentialReference: true, protocols: ['database'] },
- { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn_secret', label: 'DSN project secret name', type: 'text', protocols: ['database'] },
- { category: 'Database', group: 'Transport & connections', path: 'config.database.max_open_conns', label: 'Maximum open database connections', type: 'number', protocols: ['database'] },
- { category: 'Database', group: 'Transport & connections', path: 'config.database.max_idle_conns', label: 'Maximum idle database connections', type: 'number', protocols: ['database'] },
- { category: 'Database', group: 'Transport & connections', path: 'config.database.conn_max_lifetime_ms', label: 'Connection maximum lifetime (ms)', type: 'number', protocols: ['database'] },
- { category: 'Database', group: 'Transport & connections', path: 'config.database.query_timeout_ms', label: 'Query execution timeout (ms)', type: 'number', protocols: ['database'] },
- { category: 'Database', group: 'Protocol behavior & session', path: 'config.database.max_rows', label: 'Maximum rows fetched per query', type: 'number', protocols: ['database'] },
- { category: 'Database', group: 'Protocol behavior & session', path: 'config.database.read_only', label: 'Read-only session mode', type: 'boolean', protocols: ['database'] },
- { category: 'Database', group: 'Protocol behavior & session', path: 'config.database.rollback_on_teardown', label: 'Rollback uncommitted transactions on teardown', type: 'boolean', protocols: ['database'] },
+ { category: 'Database', group: 'Target & identity', path: 'config.database.driver', options: ['sqlite', 'postgres'] },
+ { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn' },
+ { category: 'Database', group: 'Security, proxy & auth', path: 'config.database.dsn_secret' },
+ { category: 'Database', group: 'Transport & connections', path: 'config.database.max_open_conns' },
+ { category: 'Database', group: 'Transport & connections', path: 'config.database.max_idle_conns' },
+ { category: 'Database', group: 'Transport & connections', path: 'config.database.conn_max_lifetime_ms' },
+ { category: 'Database', group: 'Transport & connections', path: 'config.database.query_timeout_ms' },
+ { category: 'Database', group: 'Protocol behavior & session', path: 'config.database.max_rows' },
+ { category: 'Database', group: 'Protocol behavior & session', path: 'config.database.read_only' },
+ { category: 'Database', group: 'Protocol behavior & session', path: 'config.database.rollback_on_teardown' },
  // Network
- { category: 'Network', group: 'Target & identity', path: 'config.network.subprotocol', label: 'Network subprotocol', type: 'select', options: ['dns', 'tcp', 'udp', 'ftp', 'smtp', 'pop3', 'imap', 'ldap'], protocols: ['network'] },
- { category: 'Network', group: 'Target & identity', path: 'config.network.host', label: 'Target host', type: 'text', protocols: ['network'] },
- { category: 'Network', group: 'Target & identity', path: 'config.network.port', label: 'Target port', type: 'number', protocols: ['network'] },
- { category: 'Network', group: 'Target & identity', path: 'config.network.address', label: 'Target host:port address', type: 'text', protocols: ['network'] },
- { category: 'Network', group: 'Transport & connections', path: 'config.network.timeout_ms', label: 'Network operation timeout (ms)', type: 'number', protocols: ['network'] },
- { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.tls', label: 'Enable TLS encryption', type: 'boolean', protocols: ['network'] },
- { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.username', label: 'Network username or bind DN', type: 'text', protocols: ['network'] },
- { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.password', label: 'Network password', type: 'text', credentialReference: true, protocols: ['network'] },
- { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.from', label: 'SMTP sender address', type: 'text', protocols: ['network'] },
- { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.to', label: 'SMTP recipient addresses', type: 'lines', protocols: ['network'] },
- { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.base_dn', label: 'LDAP base DN', type: 'text', protocols: ['network'] },
+ { category: 'Network', group: 'Target & identity', path: 'config.network.subprotocol' },
+ { category: 'Network', group: 'Target & identity', path: 'config.network.host' },
+ { category: 'Network', group: 'Target & identity', path: 'config.network.port' },
+ { category: 'Network', group: 'Target & identity', path: 'config.network.address' },
+ { category: 'Network', group: 'Transport & connections', path: 'config.network.timeout_ms' },
+ { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.tls' },
+ { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.username' },
+ { category: 'Network', group: 'Security, proxy & auth', path: 'config.network.password' },
+ { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.from' },
+ { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.to' },
+ { category: 'Network', group: 'Protocol behavior & session', path: 'config.network.base_dn' },
  // Appium
- { category: 'Appium', group: 'Target & identity', path: 'config.appium.server_url', label: 'Appium WebDriver server URL', type: 'text', protocols: ['appium'] },
- { category: 'Appium', group: 'Transport & connections', path: 'config.appium.session_timeout_ms', label: 'Session provisioning timeout (ms)', type: 'number', protocols: ['appium'] },
- { category: 'Appium', group: 'Transport & connections', path: 'config.appium.element_timeout_ms', label: 'Element wait timeout (ms)', type: 'number', protocols: ['appium'] },
+ { category: 'Appium', group: 'Target & identity', path: 'config.appium.server_url' },
+ { category: 'Appium', group: 'Transport & connections', path: 'config.appium.session_timeout_ms' },
+ { category: 'Appium', group: 'Transport & connections', path: 'config.appium.element_timeout_ms' },
  // Java HTTP
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.codec', label: 'Java payload codec', type: 'select', options: ['java_serialized_object_base64'], protocols: ['java_http'] },
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.helper_mode', label: 'Java serializer helper mode', type: 'select', options: ['embedded'], protocols: ['java_http'] },
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.content_type', label: 'Default Content-Type header', type: 'text', protocols: ['java_http'] },
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.accept', label: 'Default Accept header', type: 'text', protocols: ['java_http'] },
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.body_encoding', label: 'Request body encoding', type: 'select', options: ['base64'], protocols: ['java_http'] },
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.object_schema', label: 'Java object class or schema', type: 'text', protocols: ['java_http'] },
- { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.preserve_binary_result', label: 'Preserve binary response payload', type: 'boolean', protocols: ['java_http'] },
- // Java VUser
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.enabled', label: 'Enable Java VUser execution', type: 'boolean', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.runner_command', label: 'Runner command', type: 'text', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.harness_jar', label: 'Harness JAR path', type: 'text', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.classpath', label: 'JVM classpath entries', type: 'lines', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.work_dir', label: 'Working directory', type: 'text', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.max_processes', label: 'Maximum JVM processes', type: 'number', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.startup_timeout_ms', label: 'JVM startup timeout (ms)', type: 'number', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.action_timeout_ms', label: 'Java action timeout (ms)', type: 'number', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.jdk_selection', label: 'JDK selection mode', type: 'select', options: ['internal', 'specified'], protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.jdk_home', label: 'Specified JDK home path', type: 'text', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.additional_vm_parameters', label: 'Additional JVM arguments', type: 'lines', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.use_xbootclasspath', label: 'Prepend classpath to -Xbootclasspath', type: 'boolean', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.dedicated_class_loader', label: 'Use dedicated class loader per VUser', type: 'boolean', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.skip_parameter_evaluation', label: 'Skip automatic parameter evaluation', type: 'boolean', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.param_left_brace', label: 'Parameter left delimiter', type: 'text', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.param_right_brace', label: 'Parameter right delimiter', type: 'text', protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.jvm_sharing', label: 'JVM sharing mode', type: 'select', options: ['dedicated', 'shared', 'threads'], protocols: ['java_vuser'] },
- { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.vusers_per_jvm', label: 'VUsers per shared JVM', type: 'number', protocols: ['java_vuser'] },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.codec' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.helper_mode' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.content_type' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.accept' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.body_encoding' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.object_schema' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.extractor_type' },
+ { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.preserve_binary_result' },
+ // Java VUser (the runner command, harness, working directory, process cap
+ // and enablement are operator-owned and not import settings)
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.classpath' },
+ { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.startup_timeout_ms' },
+ { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.action_timeout_ms' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.jdk_selection' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.jdk_home' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.additional_vm_parameters' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.use_xbootclasspath' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.dedicated_class_loader' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.skip_parameter_evaluation' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.param_left_brace' },
+ { category: 'Java VUser', group: 'Protocol behavior & session', path: 'config.java_vuser.param_right_brace' },
+ { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.jvm_sharing' },
+ { category: 'Java VUser', group: 'Transport & connections', path: 'config.java_vuser.vusers_per_jvm' },
+ // SAP GUI
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.connection_string' },
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.client' },
+ { category: 'SAP GUI', group: 'Target & identity', path: 'config.sapgui.language' },
+ { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.username' },
+ { category: 'SAP GUI', group: 'Security, proxy & auth', path: 'config.sapgui.password' },
+ { category: 'SAP GUI', group: 'Protocol behavior & session', path: 'config.sapgui.auto_logon' },
+ { category: 'SAP GUI', group: 'Protocol behavior & session', path: 'config.sapgui.session_behavior' },
+ { category: 'SAP GUI', group: 'Transport & connections', path: 'config.sapgui.sync_timeout_ms' },
  // Browser
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.system_language', label: 'Emulated system language', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.available_screen_width', label: 'Available screen width', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.available_screen_height', label: 'Available screen height', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.engine', label: 'Browser engine', type: 'select', options: ['chromium', 'webkit'], protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.headless', label: 'Run browser headless', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.slow_mo_ms', label: 'Slow-motion step delay (ms)', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.user_agent', label: 'Browser User-Agent override', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.locale', label: 'Browser locale', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.timezone', label: 'Browser timezone', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.device_profile', label: 'Emulated device profile', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.touch_mode', label: 'Enable touch input emulation', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.orientation', label: 'Screen orientation', type: 'select', options: ['portrait', 'landscape'], protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.viewport.width', label: 'Viewport width', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.viewport.height', label: 'Viewport height', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.geolocation.latitude', label: 'Geolocation latitude', type: 'signed', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.geolocation.longitude', label: 'Geolocation longitude', type: 'signed', protocols: ['browser'] },
- { category: 'Browser', group: 'Target & identity', path: 'config.browser.geolocation.accuracy', label: 'Geolocation accuracy', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Transport & connections', path: 'config.browser.quic', label: 'Browser QUIC policy', type: 'select', options: ['auto', 'off'], protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.traceparent', label: 'Inject browser W3C traceparent', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.client_metrics', label: 'Collect web vitals client metrics', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_document_metrics', label: 'Capture document navigation metrics', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_interactions', label: 'Capture interaction evidence', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.experience_canary', label: 'Enable experience canary diagnostics', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.ept_calibration', label: 'Enable Salesforce EPT calibration', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_capture', label: 'HAR network capture mode', type: 'select', options: ['off', 'on_error', 'on_sla_breach', 'manual', 'always'], protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_capture_policy', label: 'HAR payload retention policy', type: 'select', options: ['headers_only', 'redacted', 'full'], protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_sla_threshold_ms', label: 'HAR SLA breach threshold (ms)', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_screenshots', label: 'Screenshot capture policy', type: 'select', options: ['off', 'on_error', 'always'], protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.cache_enabled', label: 'Enable browser cache', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.cache_content_urls', label: 'Cache HTML content URLs', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.check_newer_versions', label: 'Revalidate cached pages every visit', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.new_user_per_iteration', label: 'New browser context each iteration', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.download_resources', label: 'Sub-resource download policy', type: 'select', options: ['all', 'recorded', 'none'], protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.storage_state', label: 'Pre-authenticated storage state secret', type: 'text', credentialReference: true, protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.username', label: 'Browser HTTP auth username', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.password', label: 'Browser HTTP auth password', type: 'text', credentialReference: true, protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.origin', label: 'Browser HTTP auth origin', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.send', label: 'Browser HTTP auth send mode', type: 'select', options: ['unauthorized', 'always'], protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.server', label: 'Browser proxy server URL', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.bypass', label: 'Browser proxy bypass list', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username', label: 'Browser proxy username', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.password', label: 'Browser proxy password', type: 'text', credentialReference: true, protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_reviewed_javascript', label: 'Allow reviewed custom JavaScript', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_review_required', label: 'Allow review-gated browser steps', type: 'boolean', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.strategy', label: 'Observer session sign-in strategy', type: 'select', options: ['storage_state_pool', 'salesforce_jwt', 'login_steps'], protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.preflight_url', label: 'Session preflight check URL', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Run logic & pacing', path: 'config.browser.session.start_gap_ms', label: 'Observer sign-in start gap (ms)', type: 'number', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.login_url', label: 'Salesforce JWT login URL', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.client_id', label: 'Salesforce connected app client ID', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.private_key', label: 'Salesforce JWT private key secret', type: 'text', credentialReference: true, protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.audience', label: 'Salesforce JWT audience URL', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.start_url', label: 'Salesforce frontdoor landing path', type: 'text', protocols: ['browser'] },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.system_language' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.available_screen_width' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.available_screen_height' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.engine' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.headless' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.slow_mo_ms' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.user_agent' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.locale' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.timezone' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.device_profile' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.touch_mode' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.orientation' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.viewport.width' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.viewport.height' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.geolocation.latitude', type: 'signed' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.geolocation.longitude', type: 'signed' },
+ { category: 'Browser', group: 'Target & identity', path: 'config.browser.geolocation.accuracy' },
+ { category: 'Browser', group: 'Transport & connections', path: 'config.browser.quic' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.traceparent' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.client_metrics' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_document_metrics' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_interactions' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.experience_canary' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.ept_calibration' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_capture' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.har_sla_threshold_ms' },
+ { category: 'Browser', group: 'Errors, logging & diagnostics', path: 'config.browser.capture_screenshots' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.cache_enabled' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.cache_content_urls' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.check_newer_versions' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.new_user_per_iteration' },
+ { category: 'Browser', group: 'Protocol behavior & session', path: 'config.browser.download_resources' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.storage_state' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.username' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.password' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.origin' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.send' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.server' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.bypass' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.password' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_reviewed_javascript' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_review_required' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.strategy' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.preflight_url' },
+ { category: 'Browser', group: 'Run logic & pacing', path: 'config.browser.session.start_gap_ms' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.login_url' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.client_id' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.private_key' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.audience' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.session.jwt.start_url' },
 ]
 
-// Settings DSL validation rejects whenever they hold a value
-// (pkg/dsl/catalog_java_http_validation.go: "is not supported by embedded
-// java_http"). The served catalog still lists them in import scope, so they
-// stay clear-only after a merge: a stored value can be removed, not typed.
-export const IMPORT_CLEAR_ONLY_PATHS: ReadonlySet<string> = new Set([
- 'config.java_http.object_schema',
+// Settings DSL validation rejects whenever they hold a value (the catalog's
+// clear_only rows, such as "is not supported by embedded java_http"). They
+// stay clear-only offline and after a merge: a stored value can be removed,
+// not typed.
+export const IMPORT_CLEAR_ONLY_PATHS: ReadonlySet<string> = new Set(
+ RUNTIME_CONFIG_FIELDS.filter(field => field.clear_only && field.scopes.includes('import')).map(field => field.path),
+)
+
+// Structured settings the import review lists for inspection only; they are
+// edited in Author after import. Run blocks stay script-authored, and these
+// lists nest schedules, exports, certificates or identities that a one-field
+// editor would handle badly. Every other structured setting is editable: a
+// key/value map in a key/value table, a list or object as JSON.
+export const IMPORT_REVIEW_ONLY_PATHS: ReadonlySet<string> = new Set([
+ 'config.run_logic.blocks',
+ 'config.pacing.rate_stages',
+ 'config.web_runtime.data_formatting.chain',
+ 'config.results.property_analytics',
+ 'config.results.csv_exports',
+ 'config.observability.external_metrics',
+ 'config.native_services.live_tables',
+ 'config.java_vuser.classpath_assets',
+ 'config.browser.client_certificates',
+ 'config.browser.session.identities',
 ])
+
+// The review category of a structured setting, as the import POST files it
+// (defaultImportCategoryForCatalogMeta in pkg/api/handlers_import_settings.go).
+const STRUCTURED_CATEGORY_PREFIXES: Array<[string, string]> = [
+ ['config.soap.', 'SOAP'], ['config.web_runtime.', 'HTTP'], ['config.http.', 'HTTP'], ['config.run_logic.', 'Run logic'],
+ ['config.pacing.', 'Pacing'], ['config.results.', 'Diagnostics'], ['config.observability.', 'Diagnostics'],
+ ['config.browser.', 'Browser'], ['config.kafka.', 'Kafka'], ['config.jms.', 'JMS'], ['config.grpc.', 'gRPC'],
+ ['config.appium.', 'Appium'], ['config.java_vuser.', 'Java VUser'], ['config.java_http.', 'Java HTTP'],
+ ['config.native_services.', 'Native services'],
+]
+
+const GROUP_LABEL_BY_ID = Object.fromEntries(RUNTIME_CONFIG_GROUPS.map(group => [group.id, group.label])) as Record<CanonicalRuntimeGroupId, CanonicalRuntimeGroup>
+
+// Every import-scope map, list and object setting of the catalog, so none is
+// left without a row: editable, clear-only or review-only.
+const STRUCTURED_FIELDS: OfflineImportRuntimeField[] = RUNTIME_CONFIG_FIELDS
+ .filter(field => field.scopes.includes('import') && STRUCTURED_IMPORT_TYPES.has(field.type))
+ .map(field => ({
+  category: STRUCTURED_CATEGORY_PREFIXES.find(([prefix]) => field.path.startsWith(prefix))?.[1] ?? GROUP_LABEL_BY_ID[field.group],
+  group: GROUP_LABEL_BY_ID[field.group],
+  path: field.path,
+  readOnly: IMPORT_REVIEW_ONLY_PATHS.has(field.path) || undefined,
+ }))
 
 function buildStaticCatalog(): ImportRuntimeField[] {
  const byPath = new Map<string, ImportRuntimeField>()
- for (const entry of fieldSchema as Array<{ category: string; path: string; label: string; type: string; options?: string[] }>) {
-  const normalized = withCanonicalMetadata(entry)
-  byPath.set(normalized.path, normalized)
- }
  for (const entry of EXPANDED_HTTP_AND_SOAP_FIELDS) {
   const normalized = withCanonicalMetadata(entry)
   const existing = byPath.get(normalized.path)
   byPath.set(normalized.path, existing ? { ...existing, ...normalized } : normalized)
  }
- for (const entry of PROTOCOL_FIELDS) {
+ for (const entry of [...PROTOCOL_FIELDS, ...STRUCTURED_FIELDS]) {
   const normalized = withCanonicalMetadata(entry)
   if (!runtimeSettingEffects[normalized.path]) {
    runtimeSettingEffects[normalized.path] = `Configures ${normalized.label.toLowerCase()} (${normalized.path.replace(/^config\./, '')}) during replay.`
@@ -783,8 +898,6 @@ function buildStaticCatalog(): ImportRuntimeField[] {
 
 export const importRuntimeFields: Field[] = buildStaticCatalog()
 
-let registeredRemoteFields: RemoteImportRuntimeField[] | null = null
-
 function normalizeRemoteFieldType(type?: string): string {
  switch (type) {
   case 'int':
@@ -800,6 +913,10 @@ function normalizeRemoteFieldType(type?: string): string {
   case 'string_list':
   case 'lines':
    return 'lines'
+  case 'key_value_map':
+  case 'object_list':
+  case 'object':
+   return type
   default:
    return 'text'
  }
@@ -829,7 +946,6 @@ export function mergeImportRuntimeFields(
   // resubmits unchanged, and the import POST takes a new value only as a
   // Credentials reference ({{secret.*}}), so it is offered as one.
   if (!remote?.path) continue
-  if (remote.type && ['key_value_map', 'object_list', 'object'].includes(remote.type)) continue
   const existing = byPath.get(remote.path)
   const remoteOptions = selectableOptions(remote.options)
   if (existing) {
@@ -838,32 +954,48 @@ export function mergeImportRuntimeFields(
    // to the versions the guided migration supports, and the database driver to
    // the drivers the runtime registers (pkg/protocol/database: pgx and sqlite).
    const keepRestrictedOptions = IMPORT_NARROWED_SELECT_PATHS.has(remote.path)
-   const mergedOptions = keepRestrictedOptions || !remoteOptions?.length ? existing.options : remoteOptions
    const remoteGroup = remote.group || remote.group_id
    const resolvedGroup = remoteGroup ? resolveCanonicalRuntimeGroup(remoteGroup, remote.path) : existing.group
+   // The served category and type are the ones the POST validates against,
+   // so they replace the offline ones. A setting the generated catalog names
+   // keeps that catalog's label (the server's own source), so every surface
+   // names it alike; otherwise the served label wins. Two offline narrowings stay:
+   // a select of the values DSL validation accepts for a setting served as
+   // free text, and the offline editor of a setting served as another
+   // structured type (a map is also an object).
+   const servedType = remote.type ? normalizeRemoteFieldType(remote.type) : existing.type
+   const keepsOfflineType = (servedType === 'text' && existing.type === 'select' && !!existing.options?.length)
+    || (STRUCTURED_IMPORT_TYPES.has(servedType) && STRUCTURED_IMPORT_TYPES.has(existing.type))
+   const type = keepsOfflineType ? existing.type : servedType
+   const mergedOptions = type !== existing.type
+    ? remoteOptions
+    : keepRestrictedOptions || !remoteOptions?.length ? existing.options : remoteOptions
    byPath.set(remote.path, {
     ...existing,
+    category: remote.category ? (remote.category === 'Proxy' ? 'HTTP' : remote.category) : existing.category,
+    label: importFieldLabel(remote.path, remote.label ? runtimeConfigLabelWithUnit(remote.label, remote.unit) : existing.label),
+    type,
     group: resolvedGroup,
-    groupId: CANONICAL_RUNTIME_GROUP_IDS[resolvedGroup],
+    groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolvedGroup],
     options: mergedOptions,
     protocols: existing.protocols || remote.protocols,
     triState: existing.triState ?? remote.tri_state,
-    credentialReference: existing.credentialReference || remote.secret || undefined,
-    clearOnly: existing.clearOnly || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
+    credentialReference: existing.credentialReference || importNeedsCredentialReference(remote) || undefined,
+    clearOnly: existing.clearOnly || remote.clear_only || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
    })
    continue
   }
   const rawCategory = remote.category === 'Proxy' ? 'HTTP' : remote.category || remote.group || 'HTTP'
   const group = resolveCanonicalRuntimeGroup(remote.group || remote.group_id || rawCategory, remote.path)
   const subgroup = remote.subgroup || resolveRuntimeSubgroup(remote.path, rawCategory)
-  const label = remote.label || remote.path.replace(/^config\./, '').replace(/[._]/g, ' ')
+  const label = importFieldLabel(remote.path, remote.label ? runtimeConfigLabelWithUnit(remote.label, remote.unit) : remote.label)
   if (!runtimeSettingEffects[remote.path]) {
    runtimeSettingEffects[remote.path] = `Configures ${label.toLowerCase()} (${remote.path.replace(/^config\./, '')}) during replay.`
   }
   byPath.set(remote.path, {
    category: rawCategory,
    group,
-   groupId: CANONICAL_RUNTIME_GROUP_IDS[group],
+   groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[group],
    subgroup,
    path: remote.path,
    label,
@@ -871,24 +1003,12 @@ export function mergeImportRuntimeFields(
    options: remoteOptions,
    protocols: remote.protocols,
    triState: remote.tri_state,
-   credentialReference: remote.secret || undefined,
-   clearOnly: IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
+   credentialReference: importNeedsCredentialReference(remote) || undefined,
+   clearOnly: remote.clear_only || IMPORT_CLEAR_ONLY_PATHS.has(remote.path) || undefined,
+   readOnly: IMPORT_REVIEW_ONLY_PATHS.has(remote.path) || undefined,
   })
  }
  return [...byPath.values()]
-}
-
-export function registerRemoteImportRuntimeFields(remoteFields: RemoteImportRuntimeField[]): ImportRuntimeField[] {
- registeredRemoteFields = remoteFields
- return getActiveImportRuntimeFields()
-}
-
-export function resetRegisteredImportRuntimeFields(): void {
- registeredRemoteFields = null
-}
-
-export function getActiveImportRuntimeFields(): ImportRuntimeField[] {
- return mergeImportRuntimeFields(registeredRemoteFields, importRuntimeFields)
 }
 
 const remoteFieldsResponse = (remote: unknown): RemoteImportRuntimeField[] | null => Array.isArray(remote)
@@ -899,23 +1019,9 @@ const remoteFieldsResponse = (remote: unknown): RemoteImportRuntimeField[] | nul
 
 const importFieldsEndpoint = (protocol?: string) => `/scripts/import/settings/fields${protocol ? `?protocol=${encodeURIComponent(protocol)}` : ''}`
 
-export async function fetchImportRuntimeFields(
- fetcher: (endpoint: string) => Promise<RemoteImportRuntimeField[] | RemoteImportRuntimeFieldsEnvelope> = endpoint =>
-  request<RemoteImportRuntimeField[] | RemoteImportRuntimeFieldsEnvelope>(endpoint),
-): Promise<ImportRuntimeField[]> {
- try {
-  const remoteFields = remoteFieldsResponse(await fetcher(importFieldsEndpoint()))
-  if (remoteFields) {
-   return registerRemoteImportRuntimeFields(remoteFields)
-  }
- } catch {
-  // Fall back to the static client-side catalog when offline or unmocked.
- }
- return getActiveImportRuntimeFields()
-}
-
-// One request per protocol per page load. A failed or malformed response
-// resolves to null, and the parity-tested offline catalog stays in use.
+// One successful request per protocol per page load. A failed or malformed
+// response resolves to null and is not kept, so the next review retries; the
+// parity-tested offline catalog stays in use meanwhile.
 const protocolFieldRequests = new Map<string, Promise<RemoteImportRuntimeField[] | null>>()
 
 export function loadImportRuntimeFieldsForProtocol(
@@ -925,10 +1031,15 @@ export function loadImportRuntimeFieldsForProtocol(
  const key = protocol.trim().toLowerCase()
  let pending = protocolFieldRequests.get(key)
  if (!pending) {
-  pending = Promise.resolve()
+  const attempt = Promise.resolve()
    .then(() => fetcher(importFieldsEndpoint(key)))
    .then(remoteFieldsResponse, () => null)
-  protocolFieldRequests.set(key, pending)
+   .then(fields => {
+    if (!fields && protocolFieldRequests.get(key) === attempt) protocolFieldRequests.delete(key)
+    return fields
+   })
+  pending = attempt
+  protocolFieldRequests.set(key, attempt)
  }
  return pending
 }
@@ -1061,7 +1172,7 @@ export function runtimeSettingRows(
  script: ScriptDefinition,
  customFields?: RemoteImportRuntimeField[],
 ): Record<string, RuntimeSettingRow[]> {
- const activeFields = customFields ? mergeImportRuntimeFields(customFields, importRuntimeFields) : getActiveImportRuntimeFields()
+ const activeFields = customFields ? mergeImportRuntimeFields(customFields, importRuntimeFields) : importRuntimeFields
  const metadata = script.metadata?.import
  const parity = getImportSummary(metadata).runtimeSettingsParity
  const sourceFiles = readImportedRuntimeFiles(metadata)
@@ -1169,10 +1280,12 @@ export function runtimeSettingRows(
   'Error handling',
   'Logging',
   'Diagnostics',
-  ...(isHttpFamily ? ['HTTP', 'Browser emulation'] : []),
+  // A browser script lists the shared HTTP rows it honors (settingIsRelevant
+  // keeps only the catalog's browser rows of these categories).
+  ...(isHttpFamily || script.protocol === 'browser' ? ['HTTP', 'Browser emulation'] : []),
   ...(script.protocol === 'soap' ? ['SOAP'] : []),
   ...(script.protocol === 'browser' ? ['Browser'] : []),
-  ...(script.protocol === 'websocket' ? ['WebSocket'] : []),
+  ...(webSocketSettingsApply(script) ? ['WebSocket'] : []),
   ...(script.protocol === 'kafka' ? ['Kafka'] : []),
   ...(script.protocol?.startsWith('jms') ? ['JMS'] : []),
   ...(PROTOCOL_CATEGORIES[script.protocol] ? [PROTOCOL_CATEGORIES[script.protocol]] : []),
@@ -1180,6 +1293,8 @@ export function runtimeSettingRows(
  const current = activeFields.filter(f => {
   if (known.has(f.path)) return false
   const isConfigured = readSetting(script, f.path) !== undefined
+  // A review-only setting has nothing to show until the draft holds a value.
+  if (f.readOnly && !isConfigured) return false
   return (isConfigured || defaults.includes(f.category)) && settingIsRelevant(script, f.path, isConfigured)
  })
  groups['Additional APEX settings'] = current.map(f => ({
@@ -1190,12 +1305,16 @@ export function runtimeSettingRows(
   label: f.label,
   path: f.path,
   imported: 'No source mapping reported',
-  note: draftRuntimeSettingNote(f.path, f.label),
+  note: f.readOnly ? `${draftRuntimeSettingNote(f.path, f.label)} Listed for review only: edit it in Author after import.` : draftRuntimeSettingNote(f.path, f.label),
   field: f,
  }))
+ const soapScript = protocolsAreAllSoap([script.protocol])
  for (const rows of Object.values(groups)) for (const row of rows) {
   const override = row.path ? browserEmulationOverrideNote(script, row.path) : undefined
   if (override) row.note = `${row.note}\n${override}`
+  // SOAP requests are POST XML: GET/HTML cache and resource settings do not act on them.
+  const soapInactive = soapScript && row.path ? soapInactiveNote(row.path) : undefined
+  if (soapInactive) row.note = `${row.note}\n${soapInactive}.`
  }
  return groups
 }
@@ -1236,6 +1355,7 @@ const PROTOCOL_CATEGORIES: Record<string, string> = {
  appium: 'Appium',
  java_http: 'Java HTTP',
  java_vuser: 'Java VUser',
+ sap_gui: 'SAP GUI',
  browser: 'Browser',
 }
 
@@ -1247,9 +1367,10 @@ export function preferredRuntimeCategory(protocol?: string): string {
 
 // Protocol-specific sections an unconfigured setting is offered for. A
 // configured value is always shown, whatever the protocol.
-const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string) => boolean]> = [
+const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string, script: ScriptDefinition) => boolean]> = [
  ['config.browser.', protocol => protocol === 'browser'],
- ['config.websocket.', protocol => protocol === 'websocket'],
+ ['config.websocket.', (_protocol, script) => webSocketSettingsApply(script)],
+ ['config.results.message_detail.', protocol => isExchangeCaptureApplicable(protocol)],
  ['config.kafka.', protocol => protocol === 'kafka'],
  ['config.jms.', protocol => protocol.startsWith('jms')],
  ['config.eventhubs.', protocol => protocol === 'eventhubs'],
@@ -1259,17 +1380,62 @@ const PROTOCOL_SECTION_PREFIXES: Array<[string, (protocol: string) => boolean]> 
  ['config.appium.', protocol => protocol === 'appium'],
  ['config.java_http.', protocol => protocol === 'java_http'],
  ['config.java_vuser.', protocol => protocol === 'java_vuser'],
+ ['config.sapgui.', protocol => protocol === 'sap_gui'],
  ['config.observability.trace_carrier', protocol => protocol === 'kafka' || protocol === 'eventhubs' || protocol.startsWith('jms')],
 ]
 
+/**
+ * Run-logic fields kept from the source that do not drive execution: the
+ * engine orders iterations from run_logic.blocks. Only Java VUser scripts act
+ * on them (a non-sequential schedule or a sequence turns off shared-JVM
+ * pooling), so they stay editable there and read-only elsewhere.
+ */
+export const IMPORT_PRESERVED_RUN_LOGIC_PATHS: ReadonlySet<string> = new Set([
+ 'config.run_logic.block_scheduling',
+ 'config.run_logic.action_sequence',
+])
+
+export function importSettingIsPreservedOnly(script: ScriptDefinition, path: string): boolean {
+ return IMPORT_PRESERVED_RUN_LOGIC_PATHS.has(path) && (script.protocol || '').trim().toLowerCase() !== 'java_vuser'
+}
+
+/**
+ * The options a setting offers for this script: exchange capture's sampled and
+ * adaptive modes run for HTTP-family scripts only, so other protocols get off
+ * and errors (a configured value stays listed so the review shows it).
+ */
+export function settingOptionsForScript(script: ScriptDefinition, path: string, options?: readonly string[]): string[] | undefined {
+ if (!options) return undefined
+ if (path !== 'config.results.message_detail.mode' || isExchangeCaptureApplicable(script.protocol)) return [...options]
+ const configured = String(readSetting(script, path) ?? '').trim().toLowerCase()
+ return options.filter(option => option === 'off' || option === 'errors' || option === configured)
+}
+
+function browserSessionIdentityCount(script: ScriptDefinition): number {
+ const identities = readSetting(script, 'config.browser.session.identities')
+ return Array.isArray(identities) ? identities.length : 0
+}
+
 export function settingIsRelevant(script: ScriptDefinition, path: string, isConfigured = false): boolean {
  if (path.startsWith('config.soap.') && script.protocol !== 'soap') return false
+ // The browser adapter also honors http_errors_as_warnings (a page load
+ // answered with an error status proceeds), so it is offered there too.
+ if (path === 'config.http.http_errors_as_warnings' && script.protocol === 'browser') return true
  const nativeReplayPolicies = ['http_errors_as_warnings', 'fail_noncritical_resources', 'resource_timeout_as_warning', 'legacy_html_checks', 'dns_cache', 'challenge_delay_ms']
  if (nativeReplayPolicies.some(key => path === `config.http.${key}`) && !['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol)) return false
  if (!isConfigured) {
-  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol)) return false
+  // A browser script reads only the shared rows the catalog lists for it (HTTP
+  // errors as warnings, the new-user cache pair, download filters and network
+  // simulation); its proxy, TLS, credentials and timeouts are config.browser's.
+  const browserSharedRow = script.protocol === 'browser' && catalogFieldAppliesTo(path, 'browser') === true
+  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol) && !browserSharedRow) return false
   const section = PROTOCOL_SECTION_PREFIXES.find(([prefix]) => path.startsWith(prefix))
-  if (section && !section[1](script.protocol || '')) return false
+  if (section && !section[1](script.protocol || '', script)) return false
+  // The catalog names the protocols a setting applies to.
+  if (script.protocol && catalogFieldAppliesTo(path, script.protocol) === false) return false
+  // Any session setting needs 1 or more identities (pkg/dsl/browser_session.go),
+  // which the review lists but does not edit, so without them it is a dead end.
+  if (path.startsWith('config.browser.session.') && path !== 'config.browser.session.identities' && !browserSessionIdentityCount(script)) return false
  }
  // Runtime spellings: stored "TPS" is tps pacing, "Normal" is gaussian think time,
  // " Gamma " is the gamma arrival process (as Author and the engine read it).

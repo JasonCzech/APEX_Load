@@ -1,5 +1,7 @@
+import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
+import MillisecondsInput from './MillisecondsInput'
 import {
   CheckboxField,
   CredentialField,
@@ -11,11 +13,11 @@ import {
 } from './RuntimeConfigFieldControls'
 import { KAFKA_OAUTH_MODE, kafkaRuntimeSummary, patchConfigBlock, type AuthorKafkaConfig } from './protocolRuntimeOptions'
 import type { RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
-import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_ENGINE_DEFAULTS, isKafkaEventHubsProfile } from './runtime-settings/protocolOverrideFieldSpecs'
+import { KAFKA_EVENTHUBS_PROFILE_DEFAULTS, isKafkaEventHubsProfile, protocolOverrideSpecDefault } from './runtime-settings/protocolOverrideFieldSpecs'
 
 // What pkg/protocol/kafka/kafka.go runs with when the script leaves a value unset.
-const ENGINE_TIMEOUT_MS = Number(PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['kafka.timeout_ms'])
-const ENGINE_MOCK_PARTITIONS = String(PROTOCOL_OVERRIDE_ENGINE_DEFAULTS['kafka.partitions'])
+const ENGINE_TIMEOUT_MS = Number(protocolOverrideSpecDefault('kafka.timeout_ms'))
+const ENGINE_MOCK_PARTITIONS = String(protocolOverrideSpecDefault('kafka.partitions'))
 
 const PRODUCER_FIELDS: { key: keyof NonNullable<AuthorKafkaConfig['producer']>; label: string }[] = [
   { key: 'retries', label: 'Delivery retries' },
@@ -45,31 +47,29 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
 
   return (
     <div className={`settings-section ${active ? 'open' : ''}`}>
-      <button type="button" className="section-toggle" onClick={() => onSelectSection('kafka')}>
+      <button type="button" className="section-toggle" aria-expanded={active} onClick={() => onSelectSection('kafka')}>
         <RuntimeSectionIcon section="kafka" />
         <span className="section-label">Kafka runtime</span>
         <span className="section-summary">{kafkaRuntimeSummary(kafka)}</span>
-        <span className="chevron">{active ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{active ? '▾' : '▸'}</span>
       </button>
       {active && (
         <div className="section-body" data-testid="kafka-runtime-section">
-          <div className="settings-sub-group" data-canonical-group="target_identity">
-            <h5>Target &amp; identity</h5>
+          <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
               <LineListField label="Bootstrap brokers" path="config.kafka.brokers" value={kafka.brokers} onChange={value => set('brokers', value)} placeholder={'broker-1.example.test:9092\nbroker-2.example.test:9092'} />
-              <TextField label="Kafka client ID" path="config.kafka.client_id" value={kafka.client_id} onChange={value => set('client_id', value)} placeholder="apexload-producer" />
+              <TextField label="Client ID" path="config.kafka.client_id" value={kafka.client_id} onChange={value => set('client_id', value)} placeholder="apexload-producer" />
               <TextField label="Default topic" path="config.kafka.topic" value={kafka.topic} onChange={value => set('topic', value)} placeholder="orders" />
               <TextField label="Schema Registry URL" path="config.kafka.schema_registry_url" value={kafka.schema_registry_url} onChange={value => set('schema_registry_url', value)} placeholder="https://registry.example.test" />
             </div>
-          </div>
+          </CanonicalSubGroup>
 
-          <div className="settings-sub-group" data-canonical-group="transport_connections">
-            <h5>Transport &amp; connections</h5>
+          <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label data-catalog-path="config.kafka.timeout_ms"><span>Operation timeout (s)</span>
-                <SecondsFromMillisecondsInput aria-label="Kafka operation timeout" valueMs={kafka.timeout_ms} fallbackMs={ENGINE_TIMEOUT_MS}
+              <label data-catalog-path="config.kafka.timeout_ms"><span>Operation timeout (ms)</span>
+                <MillisecondsInput aria-label="Kafka operation timeout" valueMs={kafka.timeout_ms} fallbackMs={ENGINE_TIMEOUT_MS}
                   onChangeMs={value => set('timeout_ms', value || undefined)} /></label>
-              <IntegerField label="Max record size (bytes)" path="config.kafka.max_message_bytes" value={kafka.max_message_bytes} min={0} max={67108864} placeholder="1048576" onChange={value => set('max_message_bytes', value)} />
+              <IntegerField label="Max record size (bytes)" path="config.kafka.max_message_bytes" value={kafka.max_message_bytes} min={0} max={67108864} placeholder={eventHubsProfile ? String(KAFKA_EVENTHUBS_PROFILE_DEFAULTS.max_message_bytes) : 'Client maximum'} onChange={value => set('max_message_bytes', value)} />
               <SelectField label="Batch compression" path="config.kafka.compression" value={kafka.compression} defaultValue="none" onChange={value => set('compression', value)} />
             </div>
             <h5>Producer batching</h5>
@@ -79,10 +79,9 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
                   onChange={value => set(`producer.${field.key}`, value)} />
               ))}
             </div>
-          </div>
+          </CanonicalSubGroup>
 
-          <div className="settings-sub-group" data-canonical-group="security_proxy_auth">
-            <h5>Security, proxy &amp; auth</h5>
+          <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
             <div className="form-grid">
               <SelectField label="Security protocol" path="config.kafka.security_protocol" value={kafka.security_protocol} defaultValue={eventHubsProfile ? KAFKA_EVENTHUBS_PROFILE_DEFAULTS.security_protocol : 'plaintext'} onChange={value => set('security_protocol', value)} />
               <SelectField label="SASL mechanism" path="config.kafka.sasl_mechanism" value={kafka.sasl_mechanism} defaultValue={eventHubsProfile ? KAFKA_EVENTHUBS_PROFILE_DEFAULTS.sasl_mechanism : undefined} onChange={value => set('sasl_mechanism', value)} />
@@ -115,12 +114,11 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
               <TextField label="CA certificate file" path="config.kafka.tls.ca_cert_file" value={kafka.tls?.ca_cert_file} onChange={value => set('tls.ca_cert_file', value)} placeholder="certs/kafka-ca.pem" />
               <TextField label="Client certificate file" path="config.kafka.tls.client_cert_file" value={kafka.tls?.client_cert_file} onChange={value => set('tls.client_cert_file', value)} />
               <TextField label="Client private key file" path="config.kafka.tls.client_key_file" value={kafka.tls?.client_key_file} onChange={value => set('tls.client_key_file', value)} />
-              <CheckboxField label="Skip broker TLS verification (test brokers only)" path="config.kafka.tls.insecure_skip_verify" checked={Boolean(kafka.tls?.insecure_skip_verify)} onChange={value => set('tls.insecure_skip_verify', value || undefined)} />
+              <CheckboxField label="Skip broker TLS verification" caution="Test brokers only: the broker certificate is not checked." path="config.kafka.tls.insecure_skip_verify" checked={Boolean(kafka.tls?.insecure_skip_verify)} onChange={value => set('tls.insecure_skip_verify', value || undefined)} />
             </div>
-          </div>
+          </CanonicalSubGroup>
 
-          <div className="settings-sub-group" data-canonical-group="protocol_behavior_session">
-            <h5>Protocol behavior &amp; session</h5>
+          <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
             <div className="form-grid">
               <SelectField label="Broker profile" path="config.kafka.profile" value={kafka.profile} onChange={value => set('profile', value)} />
               <SelectField label="Producer acks" path="config.kafka.acks" value={kafka.acks} defaultValue="all" onChange={value => set('acks', value)} />
@@ -139,18 +137,19 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
             </div>
             <div className="runtime-checkbox-list">
               <CheckboxField label="Transactional consumer-producer commits" path="config.kafka.consumer_transactions" checked={Boolean(kafka.consumer_transactions)} onChange={value => set('consumer_transactions', value || undefined)} />
-              <CheckboxField label="Use in-memory mock broker for replay" path="config.kafka.mock" checked={Boolean(kafka.mock)} onChange={value => set('mock', value || undefined)} />
+              <CheckboxField label={runtimeConfigFieldDisplayLabel('config.kafka.mock') ?? 'config.kafka.mock'} path="config.kafka.mock" checked={Boolean(kafka.mock)} onChange={value => set('mock', value || undefined)} />
             </div>
             {kafka.properties && Object.keys(kafka.properties).length > 0 && (
-              <div className="parameter-empty-state" role="status" data-catalog-path="config.kafka.properties" data-testid="kafka-preserved-properties">
-                <strong>Preserved client properties</strong> ({Object.keys(kafka.properties).join(', ')}) are not executable: validation rejects them. Move each one to its typed setting above, then remove them.
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => set('properties', undefined)}>Remove preserved properties</button>
+              <div className="parameter-empty-state" data-catalog-path="config.kafka.properties" data-testid="kafka-preserved-properties">
+                {/* The status announces the notice; its action stays outside it. */}
+                <span role="status"><strong>Preserved client properties</strong> ({Object.keys(kafka.properties).join(', ')}) are not executable: validation rejects them. Move each one to its typed setting above, then remove them.</span>
+                {' '}<button type="button" className="btn btn-sm btn-ghost" onClick={() => set('properties', undefined)}>Remove preserved properties</button>
               </div>
             )}
-          </div>
-          <div className="parameter-empty-state" style={{ marginTop: 12 }}>
+          </CanonicalSubGroup>
+          <CanonicalSubGroup group="target_identity" className="parameter-empty-state runtime-protocol-build-note">
             Kafka real execution requires a build that includes the Kafka adapter (-tags kafka_real); use mock replay for local shakeout.
-          </div>
+          </CanonicalSubGroup>
         </div>
       )}
     </div>

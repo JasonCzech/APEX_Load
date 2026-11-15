@@ -1,0 +1,41 @@
+/* Debug options: the session runtime overrides panel. Its fields sit in the
+   two-column .replay-options-grid; notes, the default-headers block and the
+   list of other overrides take a whole row, and the header add row and the
+   Clear / Promote actions lay out as wrapping rows. */
+.debug-session-override-fields > p,
+.debug-session-override-fields > .full-width,
+.debug-session-override-fields > .debug-session-header-overrides,
+.debug-session-override-fields > .runtime-override-panel-list {
+  grid-column: 1 / -1;
+}
+.debug-session-override-fields > p {
+  margin: 0;
+}
+.debug-session-header-overrides {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.debug-session-header-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.debug-session-header-add input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.debug-session-overrides-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.debug-session-promote-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}

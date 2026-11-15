@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useId, useState } from 'react'
 
-import { isSensitiveCredentialPreviewHeader } from '../credentialPreviewPolicy'
 import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
+import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
+import { useTypingRecord } from '../runtime-settings/useValueBeforeTyping'
+import { credentialShownAsText, SECRET_REFERENCE_PLACEHOLDER, useCredentialReferencesOnly } from '../runtime-settings/credentialEntryMode'
 import { type ProtocolOverrideFieldSpec } from '../runtime-settings/protocolOverrideFieldSpecs'
 
 const NOT_PARSED = Symbol('not parsed')
@@ -18,6 +20,11 @@ function parseCapability(text: string, type: 'text' | 'number' | 'json'): unknow
   const trimmed = text.trim()
   if (type === 'number') return trimmed !== '' && Number.isFinite(Number(trimmed)) ? Number(trimmed) : NOT_PARSED
   try { return JSON.parse(trimmed) } catch { return NOT_PARSED }
+}
+
+/** What to enter instead of text that does not parse as the capability's type. */
+function capabilityParseError(type: 'text' | 'number' | 'json'): string {
+  return type === 'number' ? 'Enter a number.' : 'Enter valid JSON.'
 }
 
 /** The type an existing capability value keeps while it is edited. */
@@ -42,7 +49,7 @@ function credentialKey(spec: ProtocolOverrideFieldSpec, key: string): boolean {
   if (!name) return false
   switch (spec.credentialKeys) {
     case 'setting': return isSensitiveSettingName(name)
-    case 'header': return isSensitiveCredentialPreviewHeader(name)
+    case 'header': return isRuntimeSensitiveHeader(name)
     case 'capability': return isSensitiveSettingName(name) || isCredentialCapabilityKey(name)
     default: return false
   }
@@ -51,12 +58,34 @@ function credentialKey(spec: ProtocolOverrideFieldSpec, key: string): boolean {
 const hasKey = (record: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(record, key)
 
 /**
- * One map value input. A capability keeps the type it has (a string stays a
- * string, a number a number); while a typed value does not parse yet ("12."),
- * the text is kept locally and nothing is written.
+ * Maps whose keys the run reads in any letter case as one name (gRPC metadata
+ * names), where an execution plan refuses case-variant keys
+ * (executionPlanCaseInsensitiveMaps). Other map keys are case-sensitive.
  */
-function MapValueInput({ label, value, capability, secret, readOnly, owned, onValue, onInherit }: {
+const CASE_INSENSITIVE_MAP_PATHS = new Set(['grpc.metadata'])
+
+/** Groups of keys that differ only in letter case, each in key order. */
+function caseVariantKeyGroups(keys: string[]): string[][] {
+  const groups = new Map<string, string[]>()
+  for (const key of keys) {
+    const folded = key.toLowerCase()
+    groups.set(folded, [...(groups.get(folded) ?? []), key])
+  }
+  return [...groups.values()].filter(group => group.length > 1)
+}
+
+/**
+ * One map value input. A capability keeps the type it has (a string stays a
+ * string, a number a number). Text that parses but would not show as typed
+ * ("1." of 1.5) is written and kept as typed until the field is left. Text
+ * that does not parse ("abc" for a number, an unfinished JSON object) writes
+ * nothing; it stays in the field with an inline error, also after the field
+ * is left, until it is corrected or the stored value changes.
+ */
+function MapValueInput({ label, path, value, capability, secret, readOnly, owned, onValue, onInherit }: {
   label: string
+  /** The key's override path: what it held before typing survives the input unmounting. */
+  path: string
   value: unknown
   capability: boolean
   /** A credential-named key: the value is typed hidden. */
@@ -69,55 +98,89 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
   /** Returns the key to inheriting from the layers below. */
   onInherit: () => void
 }) {
-  const [pending, setPending] = useState<string | null>(null)
+  // Text the field shows instead of the stored value: an entry that does not
+  // parse (invalid, shown while the stored value is still the one it was
+  // typed over), or one that parses but would not show as typed (a trailing
+  // "1." of a number being typed, shown while it stands for the stored value).
+  const [draft, setDraft] = useState<{ text: string, invalid: boolean, over: string } | null>(null)
+  const errorId = useId()
   const masked = value === REDACTED_SECRET
   const type = capability ? capabilityType(value) : 'text'
+  const storedText = masked ? '' : capabilityText(value)
+  const shownDraft = draft && (draft.invalid
+    ? draft.over === storedText
+    : capabilityText(parseCapability(draft.text, type)) === storedText) ? draft : null
+  const error = shownDraft?.invalid ? capabilityParseError(type) : ''
   // Erasing typed text over a masked value returns the key to what it was
   // before the typing began, however many characters were typed first: the
   // mask when this layer stored it (the server keeps the stored value), or
   // inheriting when it came from a layer below. Writing the mask at this layer
   // for an inherited value would list a key with no prior value here, which the
   // server reconciles as a removal of the inherited credential.
-  const typedRef = useRef<string | undefined>(undefined)
-  const beforeRef = useRef<'mask' | 'inherit' | undefined>(undefined)
+  const record = useTypingRecord(path)
   const restoreFor = (text: string): 'mask' | 'inherit' | undefined => {
-    const typedHere = typedRef.current !== undefined && value === typedRef.current
-    if (!typedHere) beforeRef.current = masked ? (owned ? 'mask' : 'inherit') : undefined
-    typedRef.current = text === '' ? undefined : text
-    return text === '' ? beforeRef.current : undefined
+    const typedHere = record.typed !== undefined && value === record.typed
+    if (!typedHere) record.before = masked ? (owned ? 'mask' : 'inherit') : undefined
+    record.typed = text === '' ? undefined : text
+    return text === '' ? record.before as 'mask' | 'inherit' | undefined : undefined
   }
+  // A credential value that is one {{secret.NAME}} reference names a secret
+  // and is shown as text; on a reference-only mount every credential value is.
+  const referencesOnly = useCredentialReferencesOnly()
+  const hidden = secret && !credentialShownAsText(value, referencesOnly)
   return (
+    <>
     <input
       className="settings-input"
-      type={secret ? 'password' : 'text'}
+      type={hidden ? 'password' : 'text'}
       autoComplete="off"
       spellCheck={secret ? false : undefined}
       readOnly={readOnly}
       aria-label={label}
-      aria-invalid={pending !== null ? true : undefined}
-      value={pending ?? (masked ? '' : capabilityText(value))}
-      placeholder={masked ? 'Stored secret (unchanged)' : undefined}
-      onBlur={() => setPending(null)}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error ? errorId : undefined}
+      value={shownDraft?.text ?? storedText}
+      placeholder={masked ? 'Stored secret (unchanged)' : secret && referencesOnly ? SECRET_REFERENCE_PLACEHOLDER : undefined}
+      onBlur={() => setDraft(current => (current?.invalid ? current : null))}
       onChange={event => {
         if (readOnly) return
         const text = event.target.value
         const restore = restoreFor(text)
         if (restore) {
-          setPending(null)
+          setDraft(null)
           if (restore === 'mask') onValue(REDACTED_SECRET)
           else onInherit()
           return
         }
         const parsed = parseCapability(text, type)
         if (parsed === NOT_PARSED) {
-          setPending(text)
+          setDraft({ text, invalid: true, over: storedText })
           return
         }
-        setPending(null)
+        setDraft(capabilityText(parsed) === text ? null : { text, invalid: false, over: storedText })
         onValue(parsed)
       }}
     />
+    {error && <small id={errorId} className="form-error" role="alert">{error}</small>}
+    </>
   )
+}
+
+/**
+ * Why a new key cannot be added: this layer already sets it (adding would
+ * replace its value, a stored credential included; edit the row instead), or,
+ * for a header-named map, another key is the same name in another letter
+ * case. Adding a key only a lower layer supplies is how it is overridden, and
+ * adding a key this layer removed lists it again, so both are allowed.
+ */
+function newKeyIssue(spec: ProtocolOverrideFieldSpec, key: string, effective: Record<string, unknown>, owned: (key: string) => boolean): string {
+  if (!key) return ''
+  if (hasKey(effective, key) && owned(key)) return `${key} is already set for this layer. Edit its value above.`
+  if (spec.credentialKeys === 'header') {
+    const variant = Object.keys(effective).find(other => other !== key && other.toLowerCase() === key.toLowerCase())
+    if (variant) return `${key} is the same name as ${variant} in any letter case. Edit ${variant} instead.`
+  }
+  return ''
 }
 
 interface MapOverrideEditorProps {
@@ -152,25 +215,41 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
   // Inherited keys this layer removed: listed with no value, so absent from the effective map.
   const removed = Object.keys(inherited).filter(key => !hasKey(effective, key) && overridden(keyPath(key)))
   const resetButton = (key: string) => (
-    <button type="button" className="link-button" aria-label={`Reset ${spec.label} ${key} to inherited`} onClick={() => resetPath(keyPath(key))}>
+    <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${spec.label} ${key} to inherited`} onClick={() => resetPath(keyPath(key))}>
       Reset to inherited
     </button>
   )
   const newParsed = capability ? parseCapability(newValue, newType) : newValue
+  const newValueErrorId = useId()
+  const newKeyErrorId = useId()
+  const newValueError = newParsed === NOT_PARSED && newValue.trim() !== '' ? capabilityParseError(newType) : ''
+  const newKeyError = newKeyIssue(spec, newKey.trim(), effective, key => overridden(keyPath(key)))
+  const caseVariants = caseVariantKeyGroups(entries.map(([key]) => key))
+  const caseInsensitive = CASE_INSENSITIVE_MAP_PATHS.has(spec.path)
+  const referencesOnly = useCredentialReferencesOnly()
+  const newValueSecret = credentialKey(spec, newKey)
   return (
     <div className="runtime-override-kv-table" role="group" aria-label={spec.label}>
       <span>{spec.label}</span>
       {removeOnly && (
         <p className="form-hint">
-          {spec.removeOnlyNote ?? 'Generic properties are not executable, so none can be added or edited here. Use the typed fields instead; this list only removes properties a lower layer supplies.'}
+          {spec.removeOnlyNote ?? 'These properties come from the script or a scenario default and do not run as written. To set a client setting, use its typed field above; here you can remove an inherited property for this layer.'}
         </p>
       )}
       {entries.length === 0 && removed.length === 0 && <p className="form-hint">No entries.</p>}
+      {caseVariants.map(group => (
+        <p key={group.join('\u0000')} className="form-hint runtime-override-kv-warning" role="status" data-testid="map-override-case-variant-warning">
+          {caseInsensitive
+            ? `${group.join(', ')} are one name in any letter case, so an execution plan refuses them. Keep one.`
+            : `${group.join(', ')} differ only in letter case. They are kept as separate keys.`}
+        </p>
+      ))}
       {entries.map(([key, value]) => (
         <div key={key} className="runtime-override-kv-row" data-override-path={keyPath(key)}>
           <code>{key}</code>
           <MapValueInput
             label={`${spec.label} ${key} value`}
+            path={keyPath(key)}
             value={value}
             capability={capability}
             secret={credentialKey(spec, key)}
@@ -193,14 +272,23 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         </div>
       ))}
       {!removeOnly && <div className="runtime-override-kv-row">
-        <input className="settings-input" aria-label={`New ${spec.label} key`} placeholder="Key" value={newKey} onChange={event => setNewKey(event.target.value)} />
         <input
           className="settings-input"
-          type={credentialKey(spec, newKey) ? 'password' : 'text'}
+          aria-label={`New ${spec.label} key`}
+          aria-invalid={newKeyError ? true : undefined}
+          aria-describedby={newKeyError ? newKeyErrorId : undefined}
+          placeholder="Key"
+          value={newKey}
+          onChange={event => setNewKey(event.target.value)}
+        />
+        <input
+          className="settings-input"
+          type={newValueSecret && !credentialShownAsText(newValue, referencesOnly) ? 'password' : 'text'}
           autoComplete="off"
           aria-label={`New ${spec.label} value`}
           aria-invalid={newParsed === NOT_PARSED ? true : undefined}
-          placeholder={newType === 'json' ? 'JSON value' : 'Value'}
+          aria-describedby={newValueError ? newValueErrorId : undefined}
+          placeholder={newType === 'json' ? 'JSON value' : newValueSecret && referencesOnly ? SECRET_REFERENCE_PLACEHOLDER : 'Value'}
           value={newValue}
           onChange={event => setNewValue(event.target.value)}
         />
@@ -213,7 +301,8 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         <button
           type="button"
           className="btn btn-sm btn-secondary"
-          disabled={!newKey.trim() || newParsed === NOT_PARSED}
+          aria-label={`Add ${spec.label} entry`}
+          disabled={!newKey.trim() || newParsed === NOT_PARSED || Boolean(newKeyError)}
           onClick={() => {
             setPath(keyPath(newKey.trim()), newParsed)
             setNewKey('')
@@ -223,6 +312,8 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         >
           Add entry
         </button>
+        {newKeyError && <small id={newKeyErrorId} className="form-error" role="alert">{newKeyError}</small>}
+        {newValueError && <small id={newValueErrorId} className="form-error" role="alert">{newValueError}</small>}
       </div>}
     </div>
   )

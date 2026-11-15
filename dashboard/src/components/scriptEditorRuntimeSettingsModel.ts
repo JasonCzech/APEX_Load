@@ -8,13 +8,13 @@ import type {
 import type {
   BrowserEmulationCatalog,
   BrowserEmulationConfig,
-  ContentCheckConfig,
   DFETransform,
   RunLogicBlock,
   RunLogicChild,
   ScriptActionDefinition,
   ScriptConfig,
   ScriptDefinition,
+  SOAPConfig,
 } from '../types/scripts'
 import { jmsConfigForProtocol, jmsProviderForProtocol } from './scriptEditorHelpers'
 import {
@@ -23,7 +23,9 @@ import {
   containerChildSteps,
   debugContainerKind,
 } from './scriptEditorWorkbench'
+import { createKafkaDraft } from './scriptDraftFactories'
 import { formatMillisecondsAsSecondsLabel } from './runtimeTiming'
+import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
   EMPTY_ACTION,
   EMPTY_BROWSER_ACTION,
@@ -34,11 +36,12 @@ import {
   EMPTY_NETWORK_ACTION,
   EMPTY_SOAP_ACTION,
   EMPTY_WEBSOCKET_ACTION,
-} from './scriptEditorUtils'
+} from './scriptActionTemplates'
 
 export const SCRIPT_PROTOCOL_OPTIONS = [
+  // No 'https' choice: the engine registers no https protocol (TLS comes from
+  // the base URL's scheme), so an https script could not run.
   { value: 'http', label: 'HTTP API' },
-  { value: 'https', label: 'HTTPS API' },
   { value: 'java_http', label: 'Java over HTTP' },
   { value: 'soap', label: 'Web services (SOAP)' },
   { value: 'websocket', label: 'WebSocket' },
@@ -81,17 +84,32 @@ export const RUNTIME_SETTINGS_SECTION_IDS = [
 export type RuntimeSettingsSectionId = typeof RUNTIME_SETTINGS_SECTION_IDS[number]
 
 export const HTTP_TRANSPORT_TAB_OPTIONS = [
-  { id: 'request_defaults', label: 'Request Defaults' },
-  { id: 'session_cache', label: 'Session & Cache' },
+  { id: 'request_defaults', label: 'Request defaults' },
+  { id: 'session_cache', label: 'Session & cache' },
   { id: 'connection', label: 'Connection' },
   { id: 'timeouts', label: 'Timeouts' },
   { id: 'tls', label: 'TLS / SSL' },
   { id: 'proxy', label: 'Proxy' },
   { id: 'authentication', label: 'Authentication' },
-  { id: 'browser', label: 'Browser Emulation' },
+  { id: 'browser', label: 'Browser (Playwright)' },
 ] as const
 
 export type HTTPTransportTabId = typeof HTTP_TRANSPORT_TAB_OPTIONS[number]['id']
+
+/**
+ * The heading of each HTTP transport panel where a canonical group shows it
+ * as a sub-section beside the group's other settings.
+ */
+export const HTTP_TRANSPORT_PANEL_HEADINGS: Readonly<Record<HTTPTransportTabId, string>> = {
+  request_defaults: 'HTTP request defaults',
+  session_cache: 'HTTP session and cache',
+  connection: 'HTTP connection',
+  timeouts: 'HTTP timeouts',
+  tls: 'HTTP TLS',
+  proxy: 'HTTP proxy',
+  authentication: 'HTTP authentication',
+  browser: 'Browser (Playwright)',
+}
 
 export interface RuntimeProtocolCapabilities {
   appium: boolean
@@ -110,6 +128,14 @@ export interface RuntimeProtocolCapabilities {
   requiresBaseURL: boolean
   soap: boolean
   webSocket: boolean
+  /** WebSocket runtime settings apply: a WebSocket script, or an HTTP script
+   *  whose ws_* steps run on config.websocket. */
+  webSocketSettings: boolean
+}
+
+export interface RuntimeProtocolContext {
+  /** The script has ws_* steps (see scriptUsesWebSocketSteps). */
+  webSocketSteps?: boolean
 }
 
 export interface ScriptRuntimeSummary {
@@ -128,7 +154,7 @@ export interface RuntimeReviewSummary {
   warnings: string[]
 }
 
-export function getRuntimeProtocolCapabilities(protocol: string): RuntimeProtocolCapabilities {
+export function getRuntimeProtocolCapabilities(protocol: string, context: RuntimeProtocolContext = {}): RuntimeProtocolCapabilities {
   const normalized = protocol.trim().toLowerCase()
   const browser = normalized === 'browser'
   const http = normalized === 'http' || normalized === 'http/1.1' || normalized === 'http/2' || normalized === 'http/3'
@@ -161,16 +187,17 @@ export function getRuntimeProtocolCapabilities(protocol: string): RuntimeProtoco
     requiresBaseURL: !jms && !kafka && !database && !network && !javaVuser && !appium,
     soap,
     webSocket: normalized === 'websocket',
+    webSocketSettings: normalized === 'websocket' || (http && Boolean(context.webSocketSteps)),
   }
 }
 
-export function runtimeSettingsSectionIsAvailable(section: RuntimeSettingsSectionId, protocol: string): boolean {
-  const capability = getRuntimeProtocolCapabilities(protocol)
+export function runtimeSettingsSectionIsAvailable(section: RuntimeSettingsSectionId, protocol: string, context: RuntimeProtocolContext = {}): boolean {
+  const capability = getRuntimeProtocolCapabilities(protocol, context)
   switch (section) {
     case 'jms': return capability.jms
     case 'kafka': return capability.kafka
     case 'eventhubs': return capability.eventHubs
-    case 'websocket': return capability.webSocket
+    case 'websocket': return capability.webSocketSettings
     case 'grpc': return capability.grpc
     case 'database': return capability.database
     case 'network': return capability.network
@@ -226,9 +253,13 @@ export const FALLBACK_BROWSER_EMULATION_CATALOG: BrowserEmulationCatalog = {
 // The 'browser' sub-tab edits config.browser.* (Playwright runtime) and is
 // shown only for browser-protocol scripts; HTTP-transport scripts use the
 // top-level Browser Emulation section instead so no field has two editors.
+// A browser script gets only the Playwright tab: the browser takes its proxy,
+// credentials, certificates and timeouts from config.browser and never reads
+// the HTTP transport panels. The shared settings it does honor (HTTP errors as
+// warnings, the new-user cache rows) render inside the Playwright tab.
 export function httpTransportTabIsAvailable(tab: HTTPTransportTabId, protocol: string): boolean {
-  if (tab === 'browser') return getRuntimeProtocolCapabilities(protocol).browser
-  return true
+  const browser = getRuntimeProtocolCapabilities(protocol).browser
+  return tab === 'browser' ? browser : !browser
 }
 
 export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig | null): string {
@@ -240,9 +271,31 @@ export function formatBrowserEmulationSummary(emulation?: BrowserEmulationConfig
   return emulation.platform ? `${label} · ${emulation.platform}` : label
 }
 
+/**
+ * Whether a stored script protocol is a legacy HTTP spelling (https, web,
+ * web_http) no engine protocol is registered under: the run fails at start,
+ * and the script runs once its protocol is http (TLS follows the base URL).
+ */
+export function isUnrunnableLegacyHTTPProtocol(protocol?: string): boolean {
+  const normalized = (protocol || '').trim().toLowerCase()
+  return normalized === 'https' || normalized === 'web' || normalized === 'web_http'
+}
+
 export function formatScriptProtocolLabel(protocol: string): string {
-  if (protocol.trim().toLowerCase() === 'java_vuser') return 'Java Vuser'
+  if (protocol.trim().toLowerCase() === 'java_vuser') return 'Java VUser'
   return SCRIPT_PROTOCOL_OPTIONS.find(option => option.value === protocol)?.label || protocol.toUpperCase()
+}
+
+/**
+ * The on-screen name of config.base_url for a protocol: a gRPC script's target,
+ * a WebSocket script's URL, else the catalog's "Base URL". Author and the
+ * override editors both call it, so one script's field reads alike on each.
+ */
+export function baseUrlFieldLabel(protocol?: string): string {
+  const normalized = (protocol || '').trim().toLowerCase()
+  if (normalized === 'grpc') return 'gRPC target'
+  if (normalized === 'websocket') return 'WebSocket URL'
+  return 'Base URL'
 }
 
 export {
@@ -252,13 +305,13 @@ export {
 } from './runtimeTiming'
 
 export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config'>): ScriptRuntimeSummary {
-  const httpProxyMode = script.config.http?.proxy_mode || 'none'
+  const httpProxyMode = effectiveHttpProxyMode(script.config)
   const httpProxySummary = httpProxyMode === 'system'
     ? 'System proxy'
     : httpProxyMode === 'pac' ? 'PAC script' : httpProxyMode === 'custom' && script.config.http?.proxy?.url
       ? 'Proxy configured'
       : 'Default'
-  const thinkTimeDist = (script.config.think_time as { distribution?: string } | undefined)?.distribution
+  const thinkTimeDist = script.config.think_time?.distribution
   const effectiveThinkType =
     script.config.think_time?.type === 'exponential' || thinkTimeDist === 'exponential'
       ? 'exponential'
@@ -321,71 +374,6 @@ export function parseLineList(value: string): string[] {
 // a non-empty line; trimming here would silently change a property value.
 export function parseExactLineList(value: string): string[] {
   return value.split(/\r?\n/).filter(line => line.length > 0)
-}
-
-export function formatContentChecks(value?: ContentCheckConfig[]): string {
-  return (value || [])
-    .map(check => {
-      const base = `${check.text || ''}|${check.scope || 'any_response'}|${check.fail_if_found === false ? 'false' : 'true'}`
-      const leftBoundary = check.left_boundary || ''
-      const rightBoundary = check.right_boundary || ''
-      if (check.case_insensitive !== undefined) {
-        return `${base}|${leftBoundary}|${rightBoundary}|${check.case_insensitive ? 'true' : 'false'}`
-      }
-      if (leftBoundary || rightBoundary) {
-        return `${base}|${leftBoundary}|${rightBoundary}`
-      }
-      return base
-    })
-    .join('\n')
-}
-
-export function parseContentChecks(value: string, existing?: ContentCheckConfig[]): ContentCheckConfig[] {
-  const lines = value
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-  const consumed = new Set<number>()
-
-  return lines.map((line, index) => {
-    const parts = line.split('|').map(part => part.trim())
-    const [text = '', scope = '', failIfFound = ''] = parts
-    const parsed: ContentCheckConfig = {
-      text,
-      scope: scope || 'any_response',
-      fail_if_found: failIfFound ? failIfFound !== 'false' : true,
-    }
-    if (parts.length >= 5) {
-      if (parts[3]) parsed.left_boundary = parts[3]
-      if (parts[4]) parsed.right_boundary = parts[4]
-      if (parts.length >= 6 && parts[5] !== '') {
-        parsed.case_insensitive = parts[5] !== 'false'
-      }
-      return parsed
-    }
-    if (parts.length === 4) {
-      if (parts[3] === 'true' || parts[3] === 'false') {
-        parsed.case_insensitive = parts[3] === 'true'
-      } else if (parts[3]) {
-        parsed.left_boundary = parts[3]
-      }
-      return parsed
-    }
-    if (existing && existing.length > 0) {
-      let matchedIndex = existing.findIndex((item, idx) => !consumed.has(idx) && (item.text || '') === text)
-      if (matchedIndex === -1 && existing.length === lines.length && !consumed.has(index)) {
-        matchedIndex = index
-      }
-      if (matchedIndex !== -1) {
-        consumed.add(matchedIndex)
-        const prior = existing[matchedIndex]
-        if (prior.left_boundary) parsed.left_boundary = prior.left_boundary
-        if (prior.right_boundary) parsed.right_boundary = prior.right_boundary
-        if (prior.case_insensitive !== undefined) parsed.case_insensitive = prior.case_insensitive
-      }
-    }
-    return parsed
-  })
 }
 
 export function formatDFEChain(value?: DFETransform[]): string {
@@ -646,6 +634,52 @@ export function scriptRuntimeConfigIsDirty(current: ScriptConfig, baseline: Scri
   return JSON.stringify(current) !== JSON.stringify(baseline)
 }
 
+type SOAPWSSecurity = NonNullable<SOAPConfig['ws_security']>
+type SOAPUsernameToken = NonNullable<SOAPWSSecurity['username_token']>
+
+/** A token with no username, no password and only default flags emits no header; it only fails validation. */
+function soapUsernameTokenIsEmpty(token: SOAPUsernameToken): boolean {
+  return !token.username && !token.password && !token.nonce && !token.created &&
+    (!token.password_type || token.password_type === 'text')
+}
+
+function pruneSOAPWSSecurity(ws: SOAPWSSecurity): SOAPWSSecurity | undefined {
+  const next: SOAPWSSecurity = { ...ws }
+  if (next.username_token && soapUsernameTokenIsEmpty(next.username_token)) delete next.username_token
+  return Object.keys(next).length === 0 ? undefined : next
+}
+
+/**
+ * Sets one username_token leaf of config.soap.ws_security. A token emptied back
+ * to its defaults is dropped (validation requires a username and password on any
+ * token), and so is a ws_security block left with nothing in it.
+ */
+export function patchSOAPWSSecurity(
+  ws: SOAPConfig['ws_security'],
+  path: `username_token.${keyof SOAPUsernameToken}`,
+  value: string | boolean,
+): SOAPConfig['ws_security'] {
+  const key = path.slice('username_token.'.length) as keyof SOAPUsernameToken
+  const token = { ...(ws?.username_token || {}), [key]: value } as SOAPUsernameToken
+  return pruneSOAPWSSecurity({ ...(ws || {}), username_token: token })
+}
+
+/** The timestamp block's presence is the on/off switch: the runtime sends a wsu:Timestamp whenever it exists. */
+export function setSOAPTimestampEnabled(ws: SOAPConfig['ws_security'], enabled: boolean): SOAPConfig['ws_security'] {
+  if (enabled) return { ...(ws || {}), timestamp: ws?.timestamp || {} }
+  const next = { ...(ws || {}) }
+  delete next.timestamp
+  return pruneSOAPWSSecurity(next)
+}
+
+/** Sets the timestamp TTL; an empty or non-positive TTL keeps the timestamp on with the 300 s runtime default. */
+export function setSOAPTimestampTTL(ws: SOAPConfig['ws_security'], ttlSeconds: number | undefined): SOAPConfig['ws_security'] {
+  const timestamp: NonNullable<SOAPWSSecurity['timestamp']> = { ...(ws?.timestamp || {}) }
+  if (ttlSeconds === undefined || !Number.isFinite(ttlSeconds) || ttlSeconds <= 0) delete timestamp.ttl_seconds
+  else timestamp.ttl_seconds = Math.trunc(ttlSeconds)
+  return { ...(ws || {}), timestamp }
+}
+
 export interface ScriptProtocolTransition {
   script: ScriptDefinition
   selectedFirstAction: boolean
@@ -658,6 +692,52 @@ export interface ScriptProtocolTransition {
  * and false values survive a round trip.
  */
 export function transitionScriptProtocol(script: ScriptDefinition, protocol: string): ScriptProtocolTransition {
+  let base = script
+  if (script.protocol !== protocol) {
+    // Switching again on a new draft replaces what the previous switch
+    // seeded: its untouched first action and its untouched protocol block.
+    const seeded = seededProtocolState(script.protocol)
+    base = structuredClone(script)
+    if (isUntouchedProtocolSeed(script)) base.actions = []
+    const previousBlock = protocolConfigBlock(script.protocol)
+    if (previousBlock && previousBlock !== protocolConfigBlock(protocol)
+      && JSON.stringify(base.config?.[previousBlock]) === JSON.stringify(seeded.config[previousBlock])) {
+      delete base.config[previousBlock]
+    }
+  }
+  return applyProtocolDefaults(base, protocol)
+}
+
+/** The config block a protocol's runtime defaults live in. */
+function protocolConfigBlock(protocol: string | undefined): keyof ScriptDefinition['config'] | undefined {
+  const normalized = (protocol || '').trim().toLowerCase()
+  if (jmsProviderForProtocol(normalized)) return 'jms'
+  switch (normalized) {
+    case 'soap': case 'java_http': case 'eventhubs': case 'websocket': case 'grpc':
+    case 'database': case 'network': case 'appium': case 'kafka':
+      return normalized
+    default:
+      return undefined
+  }
+}
+
+/** What a switch to a protocol seeds into a script with no actions and no block of its own. */
+function seededProtocolState(protocol: string | undefined): ScriptDefinition {
+  return applyProtocolDefaults({ name: '', version: '1.0.0', protocol: 'http', config: { base_url: '' }, actions: [] }, protocol || 'http').script
+}
+
+/**
+ * Whether a script's only step is the one a protocol switch seeded, still as
+ * seeded: a new draft keeps its protocol choice open until the author edits
+ * or adds a step.
+ */
+export function isUntouchedProtocolSeed(script: Pick<ScriptDefinition, 'protocol' | 'actions' | 'init' | 'teardown'>): boolean {
+  if ((script.init?.length || 0) > 0 || (script.teardown?.length || 0) > 0 || script.actions.length !== 1) return false
+  const seed = seededProtocolState(script.protocol).actions
+  return seed.length === 1 && JSON.stringify(seed[0]) === JSON.stringify(script.actions[0])
+}
+
+function applyProtocolDefaults(script: ScriptDefinition, protocol: string): ScriptProtocolTransition {
   const next = structuredClone(script)
   let selectedFirstAction = false
   next.protocol = protocol
@@ -665,17 +745,19 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
 
   if (protocol === 'soap') {
     const existingSoap = next.config.soap
+    // The API always serializes soap: { fault_handling: {} }, so presence of the
+    // block says nothing. A script switching to soap gets the explicit true new
+    // SOAP drafts get; a script already soap keeps an omitted value (runtime default).
+    const stampFailOnFault = script.protocol !== 'soap' && existingSoap?.fault_handling?.fail_on_fault === undefined
     next.config.soap = {
       version: existingSoap?.version || '1.1',
       namespaces: Object.keys(existingSoap?.namespaces || {}).length > 0
         ? existingSoap?.namespaces
         : { soapenv: defaultSOAPEnvelopeNamespace(existingSoap?.version || '1.1') },
       ws_security: existingSoap?.ws_security,
-      fault_handling: existingSoap
-        ? (existingSoap.fault_handling?.fail_on_fault !== undefined
-          ? { ...existingSoap.fault_handling, fail_on_fault: existingSoap.fault_handling.fail_on_fault }
-          : existingSoap.fault_handling)
-        : { fail_on_fault: true },
+      fault_handling: stampFailOnFault
+        ? { ...(existingSoap?.fault_handling || {}), fail_on_fault: true }
+        : existingSoap?.fault_handling,
     }
     if (next.actions.length === 0) {
       next.actions = [{ ...structuredClone(EMPTY_SOAP_ACTION), name: 'SOAP_Request' }]
@@ -693,7 +775,9 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
       object_schema: next.config.java_http?.object_schema,
       request_mapping: next.config.java_http?.request_mapping,
       response_mapping: next.config.java_http?.response_mapping,
-      extractor_type: next.config.java_http?.extractor_type || 'opaque',
+      // Embedded java_http rejects any extractor_type: never seed one; a stored
+      // value is carried so the editor's unsupported-value notice explains it.
+      ...(next.config.java_http?.extractor_type ? { extractor_type: next.config.java_http.extractor_type } : {}),
       preserve_binary_result: next.config.java_http?.preserve_binary_result ?? true,
     }
     if (next.actions.length === 0) {
@@ -737,7 +821,9 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
   }
 
   if (protocol === 'websocket') {
+    // The block the script already carries (callback interval included) is kept.
     next.config.websocket = {
+      ...next.config.websocket,
       read_timeout_ms: next.config.websocket?.read_timeout_ms ?? 30000,
       write_timeout_ms: next.config.websocket?.write_timeout_ms ?? 10000,
       max_message_size: next.config.websocket?.max_message_size ?? 1048576,
@@ -752,12 +838,25 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
     }
   }
 
+  if (protocol === 'kafka') {
+    // The same defaults and first step as a new Kafka draft, over the block the
+    // script already carries.
+    const draft = createKafkaDraft()
+    next.config.kafka = { ...draft.config.kafka, ...next.config.kafka }
+    if (next.actions.length === 0) {
+      next.actions = [structuredClone(draft.actions[0])]
+      selectedFirstAction = true
+    }
+  }
+
   if (protocol === 'grpc') {
+    // The block the script already carries (proto files included) is kept; an
+    // unset receive limit stays unset so the adapter's 8 MiB default applies.
     next.config.grpc = {
+      ...next.config.grpc,
       use_reflection: next.config.grpc?.use_reflection ?? true,
       plain_text: next.config.grpc?.plain_text ?? false,
       timeout_ms: next.config.grpc?.timeout_ms ?? 30000,
-      max_recv_msg_size: next.config.grpc?.max_recv_msg_size ?? 4194304,
       metadata: next.config.grpc?.metadata || {},
       authority: next.config.grpc?.authority || '',
     }

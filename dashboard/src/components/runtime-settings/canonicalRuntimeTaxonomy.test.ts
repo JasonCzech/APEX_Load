@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CANONICAL_RUNTIME_GROUPS,
   CANONICAL_RUNTIME_GROUP_IDS,
+  catalogFieldsForProtocol,
   getCanonicalGroupDestination,
   getCanonicalGroupDestinationForPaths,
   getCanonicalGroupForPath,
@@ -14,7 +15,11 @@ import {
   hasReadOnlyScheduleCompatibility,
   isCanonicalGroupSupportedForProtocol,
   isTlsMaxVersionIncompatibleWithHttp3,
+  runtimePathHasPanel,
+  runtimePathInMode,
 } from './canonicalRuntimeTaxonomy'
+import { canonicalGroupMatchesSearch, canonicalGroupSearchFieldMatches } from './canonicalRuntimeGroupSearch'
+import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 
 describe('canonicalRuntimeTaxonomy', () => {
   it('defines the canonical 7-group taxonomy in exact order with sentence-case labels', () => {
@@ -41,7 +46,7 @@ describe('canonicalRuntimeTaxonomy', () => {
   it('includes all required config paths across the 7 canonical groups', () => {
     const targetIdentity = getCanonicalRuntimeGroup('target_identity')
     expect(targetIdentity.configPaths).toEqual(
-      expect.arrayContaining(['base_url', 'http.user_agent', 'http.accept_language', 'browser_emulation.custom_user_agent']),
+      expect.arrayContaining(['base_url', 'native_services', 'jmeter', 'sampler_schedules']),
     )
 
     const runLogicPacing = getCanonicalRuntimeGroup('run_logic_pacing')
@@ -52,7 +57,6 @@ describe('canonicalRuntimeTaxonomy', () => {
         'pacing.quota',
         'pacing.arrival_process',
         'pacing.rate_stages',
-        'sampler_schedules',
       ]),
     )
 
@@ -74,6 +78,8 @@ describe('canonicalRuntimeTaxonomy', () => {
         'http.page_timeout_ms',
         'http.max_conns_per_host',
         'http.max_idle_conns',
+        'http.max_redirects',
+        'http.challenge_delay_ms',
         'http.keep_alive',
         'http.dns_cache',
         'http.receive_buffer_bytes',
@@ -89,7 +95,6 @@ describe('canonicalRuntimeTaxonomy', () => {
         'http.auth.type',
         'http.auth.domain',
         'http.auth.hosts',
-        'http.challenge_delay_ms',
         'soap.ws_security',
       ]),
     )
@@ -102,9 +107,12 @@ describe('canonicalRuntimeTaxonomy', () => {
         'soap.version',
         'soap.namespaces',
         'soap.fault_handling',
-        'http.max_redirects',
-        'native_services',
-        'jmeter',
+        'http.user_agent',
+        'http.accept_language',
+        'http.traceparent',
+        'http.http_errors_as_warnings',
+        'browser_emulation',
+        'web_runtime.network_simulation',
       ]),
     )
 
@@ -133,16 +141,31 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getCanonicalRuntimeGroupsForProtocol('soap', 'import')).toHaveLength(7)
     expect(getCanonicalRuntimeGroupsForProtocol('browser', 'debug')).toHaveLength(7)
 
-    const databaseGroups = getCanonicalRuntimeGroupsForProtocol('database', 'author').map(g => g.id)
-    expect(databaseGroups).toEqual([
+    // A native protocol gets the security and session pills only when the
+    // catalog places some of its own settings there (database DSN and TLS,
+    // row limits); WebSocket has no security settings of its own.
+    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'database')).toBe(true)
+    expect(isCanonicalGroupSupportedForProtocol('protocol_behavior_session', 'database')).toBe(true)
+    expect(getCanonicalGroupDestination('security_proxy_auth', 'database')).toEqual({ section: 'database' })
+    expect(getCanonicalGroupDestination('protocol_behavior_session', 'database')).toEqual({ section: 'database' })
+    const websocketGroups = getCanonicalRuntimeGroupsForProtocol('websocket', 'author').map(g => g.id)
+    expect(websocketGroups).toEqual([
       'target_identity',
       'run_logic_pacing',
       'think_time',
       'transport_connections',
+      'protocol_behavior_session',
       'errors_logging_diagnostics',
     ])
-    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'database')).toBe(false)
-    expect(isCanonicalGroupSupportedForProtocol('protocol_behavior_session', 'database')).toBe(false)
+    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'websocket')).toBe(false)
+    // A protocol with no runtime section of its own has nowhere to open them.
+    expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', 'sap_gui')).toBe(false)
+    // The debugger offers no session overrides for a native protocol's own
+    // section, so those pills would open an empty panel there.
+    for (const protocol of ['kafka', 'jms', 'database']) {
+      expect(isCanonicalGroupSupportedForProtocol('security_proxy_auth', protocol, 'debug')).toBe(false)
+      expect(isCanonicalGroupSupportedForProtocol('protocol_behavior_session', protocol, 'debug')).toBe(false)
+    }
   })
 
   it('maps sections, HTTP transport sub-tabs, and config paths to canonical groups', () => {
@@ -180,6 +203,11 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getCanonicalGroupDestination('security_proxy_auth', 'soap')).toEqual({
       section: 'soap',
     })
+    // A browser script's proxy, transport and session settings are its
+    // Playwright tab's, never the HTTP transport panels.
+    for (const group of ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'] as const) {
+      expect(getCanonicalGroupDestination(group, 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
+    }
 
     expect(getCanonicalGroupForPath('config.base_url')).toBe('target_identity')
     expect(getCanonicalGroupForPath('config.run_logic.termination_mode')).toBe('run_logic_pacing')
@@ -252,6 +280,14 @@ describe('canonicalRuntimeTaxonomy', () => {
     ).toBe(false)
   })
 
+  it('locates WebSocket settings on an HTTP script only when it runs ws_* steps', () => {
+    expect(getRuntimeFieldLocation('config.websocket.reconnect.enabled', 'http')).toBeNull()
+    expect(getRuntimeFieldLocation('config.websocket.reconnect.enabled', 'http', { webSocketSteps: true })).toEqual({ section: 'websocket' })
+    expect(getRuntimeFieldLocation('config.websocket.reconnect.enabled', 'websocket')).toEqual({ section: 'websocket' })
+    expect(getCanonicalGroupDestinationForPaths('transport_connections', 'http', ['config.websocket.reconnect.enabled'], { webSocketSteps: true }))
+      .toEqual({ section: 'websocket' })
+  })
+
   it('locates fields whose panel is outside their group default panel', () => {
     expect(getRuntimeFieldLocation('config.http.max_redirects', 'http')).toEqual({ section: 'http', httpTransportTab: 'connection' })
     expect(getRuntimeFieldLocation('config.http.challenge_delay_ms', 'http')).toEqual({ section: 'http', httpTransportTab: 'timeouts' })
@@ -265,25 +301,45 @@ describe('canonicalRuntimeTaxonomy', () => {
     // config.browser stays on the browser tab, apart from config.http.
     expect(getRuntimeFieldLocation('config.browser.headless', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
     expect(getRuntimeFieldLocation('config.browser.headless', 'http')).toBeNull()
+    // A browser script has no HTTP transport panels; the shared rows it
+    // honors render on its Playwright tab.
+    expect(getRuntimeFieldLocation('config.http.proxy.url', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.tls.insecure_skip_verify', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.request_timeout_ms', 'browser')).toBeNull()
+    expect(getRuntimeFieldLocation('config.http.http_errors_as_warnings', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
+    expect(getRuntimeFieldLocation('config.browser_emulation.cache.new_user_each_iteration', 'browser')).toEqual({ section: 'http', httpTransportTab: 'browser' })
     // Hidden sections and panel-less paths have no location.
     expect(getRuntimeFieldLocation('config.browser_emulation.mode', 'browser')).toBeNull()
     expect(getRuntimeFieldLocation('config.soap.version', 'http')).toBeNull()
     expect(getRuntimeFieldLocation('config.observability.trace_carrier', 'http')).toBeNull()
   })
 
-  it('gives every offline HTTP/SOAP config path a panel except the panel-less result and observability settings', () => {
-    const panelLess = new Set([
-      'results.csv_exports',
-      'results.protocol_mix',
-      'results.protocol_mix.max_fallback_ratio',
-      'results.protocol_mix.max_quic_failure_ratio',
-      'results.protocol_mix.min_samples',
-      'observability.external_metrics',
-      'observability.trace_carrier',
-    ])
+  it('gives every offline HTTP/SOAP config path a panel except the messaging trace carrier', () => {
+    // The trace carrier is a messaging setting: HTTP and SOAP scripts never read it.
+    const notForSoap = new Set(['observability.trace_carrier'])
     const missing = CANONICAL_RUNTIME_GROUPS.flatMap(group => group.configPaths)
-      .filter(path => !panelLess.has(path) && getRuntimeFieldLocation(path, 'soap') === null)
+      .filter(path => !notForSoap.has(path) && getRuntimeFieldLocation(path, 'soap') === null)
     expect(missing).toEqual([])
+  })
+
+  it('locates result diagnostics and observability on Error handling for the protocols the catalog lists', () => {
+    for (const path of ['config.results.protocol_mix.max_fallback_ratio', 'config.results.protocol_mix.min_samples', 'config.results.protocol_mix']) {
+      expect(getRuntimeFieldLocation(path, 'http/3'), path).toEqual({ section: 'errors' })
+      expect(getRuntimeFieldLocation(path, 'java_http'), path).toEqual({ section: 'errors' })
+      expect(getRuntimeFieldLocation(path, 'kafka'), path).toBeNull()
+    }
+    for (const protocol of ['kafka', 'jms-solace', 'jms-ibmmq', 'jms-servicebus', 'eventhubs']) {
+      expect(getRuntimeFieldLocation('config.observability.trace_carrier', protocol), protocol).toEqual({ section: 'errors' })
+    }
+    expect(getRuntimeFieldLocation('config.observability.trace_carrier', 'soap')).toBeNull()
+    expect(getRuntimeFieldLocation('config.observability.external_metrics', 'kafka')).toEqual({ section: 'errors' })
+    expect(getRuntimeFieldLocation('config.results.csv_exports', 'http')).toEqual({ section: 'errors' })
+    expect(runtimePathHasPanel('config.results.protocol_mix.min_samples', 'author')).toBe(true)
+    expect(runtimePathHasPanel('config.observability.external_metrics', 'author')).toBe(true)
+    for (const path of ['config.browser.geolocation.latitude', 'config.browser.traceparent', 'config.browser.experience_canary', 'config.browser.ept_calibration']) {
+      expect(runtimePathHasPanel(path, 'author'), path).toBe(true)
+    }
+    expect(runtimePathHasPanel('config.browser.session.strategy', 'author')).toBe(false)
   })
 
   it('routes a pill to the panel of its focused fields only when the default panel holds none of them', () => {
@@ -296,5 +352,50 @@ describe('canonicalRuntimeTaxonomy', () => {
     // No panel for the protocol: fall back to the group default.
     expect(getCanonicalGroupDestinationForPaths('target_identity', 'browser', ['config.browser_emulation.mode'])).toEqual({ section: 'script_config' })
     expect(getCanonicalGroupDestinationForPaths('errors_logging_diagnostics', 'http', ['config.observability.trace_carrier'])).toEqual({ section: 'errors' })
+  })
+
+  it('decides per field from the catalog scopes which modes offer a setting', () => {
+    // think_time.force is an import and Author setting only (catalog scopes).
+    expect(runtimePathInMode('config.think_time.force', 'author')).toBe(true)
+    expect(runtimePathInMode('think_time.force', 'import')).toBe(true)
+    expect(runtimePathInMode('think_time.force', 'scenario')).toBe(false)
+    expect(runtimePathInMode('think_time.force', 'debug')).toBe(false)
+    expect(runtimePathHasPanel('think_time.force', 'scenario')).toBe(false)
+    // Its siblings stay offered everywhere; a struct follows its fields, a map key its map.
+    expect(runtimePathInMode('think_time.type', 'scenario')).toBe(true)
+    expect(runtimePathInMode('http.tls', 'debug')).toBe(true)
+    expect(runtimePathInMode('http.default_headers.X-Trace', 'scenario')).toBe(true)
+    expect(runtimePathInMode('sampler_schedules', 'scenario')).toBe(false)
+    expect(runtimePathInMode('script.name', 'scenario')).toBe(true)
+  })
+
+  it('does not offer clear-only settings to edit in Author search, while import still lists them', () => {
+    const clearOnly = RUNTIME_CONFIG_FIELDS.filter(field => field.clear_only).map(field => field.path)
+    expect(clearOnly).toEqual(expect.arrayContaining(['config.java_http.object_schema', 'config.kafka.properties']))
+    for (const protocol of ['java_http', 'kafka']) {
+      expect(catalogFieldsForProtocol(protocol, 'author').filter(field => clearOnly.includes(field.path)).map(field => field.path)).toEqual([])
+      expect(catalogFieldsForProtocol(protocol, 'import').some(field => clearOnly.includes(field.path))).toBe(true)
+    }
+  })
+
+  it('never offers a search hit on a field the mode does not edit', () => {
+    const think = getCanonicalRuntimeGroup('think_time')
+    // Author has no control for the script-level force (runs ignore it; a stored
+    // one shows a notice), so its search does not offer it either.
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'author')).toEqual([])
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'scenario')).toEqual([])
+    expect(canonicalGroupSearchFieldMatches(think, 'force', undefined, 'debug')).toEqual([])
+    expect(canonicalGroupMatchesSearch(think, 'think_time.force', undefined, 'scenario')).toBe(false)
+  })
+})
+
+describe('provenance vocabulary', () => {
+  it('names every value source with the same five words on every surface', async () => {
+    const { RUNTIME_VALUE_PROVENANCE_LABELS: badges } = await import('./canonicalRuntimeTaxonomy')
+    const { RUNTIME_FIELD_SOURCE_LABEL: summary } = await import('../runtimeSettingsModel')
+    const words = ['Session override', 'Group override', 'Scenario default', 'Script value', 'Engine default']
+    expect(Object.values(badges).sort()).toEqual([...words].sort())
+    // The summary rows add only the aggregate word for a partly overridden section.
+    expect(Object.values(summary).filter(label => !words.includes(label))).toEqual(['Partly overridden'])
   })
 })

@@ -16,6 +16,41 @@ vi.mock('../hooks/apiClient', async importOriginal => ({
 const postCalls = () => mocks.request.mock.calls.filter(call => call[0] === '/scripts/import/settings')
 
 describe('ImportSettingsContext out-of-catalog (imported) select handling', () => {
+  it('labels an imported database driver the build cannot run with the shared not-supported wording', async () => {
+    const draft: ScriptDefinition = {
+      name: 'Imported ODBC draft',
+      version: '1.0',
+      protocol: 'database',
+      config: { base_url: '', database: { driver: 'odbc', dsn: '{{secret.database_dsn}}' } },
+      actions: [],
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    try {
+      await act(async () => {
+        root.render(
+          <ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}>
+            <ImportRuntimeSettingsTable script={draft} />
+          </ImportSettingsProvider>,
+        )
+      })
+      const editButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent === 'Edit Database')!
+      expect(editButton).toBeTruthy()
+      await act(async () => editButton.click())
+      const driverSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Database: Database driver"]')!
+      expect(driverSelect).toBeTruthy()
+      expect(driverSelect.value).toBe('odbc')
+      const labels = Array.from(driverSelect.options).map(option => option.textContent)
+      expect(labels).toContain('odbc (stored value, not supported here)')
+      expect(labels).not.toContain('odbc (imported)')
+    } finally {
+      await act(async () => root.unmount())
+      container.remove()
+    }
+  })
+
   it('keeps an out-of-catalog (imported) option selectable and drops it from staged changes when re-selected', async () => {
     const draft: ScriptDefinition = {
       name: 'Legacy HTTP version draft',
@@ -167,6 +202,49 @@ describe('ImportSettingsContext out-of-catalog (imported) select handling', () =
       expect(requestBody.changes).toEqual([{ path: 'config.base_url', value: 'https://new.example.test' }])
       expect(onApplied).toHaveBeenCalledOnce()
     } finally {
+      await act(async () => root.unmount())
+      container.remove()
+      mocks.request.mockReset()
+    }
+  })
+})
+
+describe('ImportRuntimeSettingsTable pending edits', () => {
+  it('copies only the draft settings, not its steps, to show a pending edit', async () => {
+    const draft: ScriptDefinition = {
+      name: 'Large draft',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://old.example.test' },
+      actions: Array.from({ length: 50 }, (_, index) => ({ name: `Step ${index}`, type: 'GET', target: `/item/${index}` })),
+    }
+    const clone = vi.spyOn(globalThis, 'structuredClone')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    try {
+      await act(async () => {
+        root.render(
+          <ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}>
+            <ImportRuntimeSettingsTable script={draft} />
+          </ImportSettingsProvider>,
+        )
+      })
+      const targetGroupButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button'))
+        .find(button => button.textContent?.startsWith('Target & identity'))!
+      await act(async () => targetGroupButton.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!.click())
+      const baseUrlInput = container.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(baseUrlInput, 'https://new.example.test')
+        baseUrlInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!.value).toBe('https://new.example.test')
+      expect(clone).toHaveBeenCalled()
+      expect(clone.mock.calls.filter(([value]) => value === draft || (value as { actions?: unknown })?.actions === draft.actions)).toEqual([])
+      expect(draft.config.base_url).toBe('https://old.example.test')
+    } finally {
+      clone.mockRestore()
       await act(async () => root.unmount())
       container.remove()
       mocks.request.mockReset()

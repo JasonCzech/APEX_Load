@@ -19,6 +19,14 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// DefaultMaxRows caps the rows a query reads when the script sets no
+// database.max_rows; DefaultQueryTimeout bounds a query without
+// database.query_timeout_ms.
+const (
+	DefaultMaxRows      = defaultDatabaseMaxRows
+	DefaultQueryTimeout = 30 * time.Second
+)
+
 const (
 	defaultDatabaseMaxRows         = 100
 	hardDatabaseMaxRows            = 1_000
@@ -74,35 +82,19 @@ func (d *Database) SetRuntimeAuthoredTextRedactor(redactor protocol.TextRedactor
 	d.redactionMu.Unlock()
 }
 
-// redactAuthoredText scrubs script-authored REQUEST content: redactText with
-// config.log.redact_run_evidence on; otherwise only the engine's exact runtime
-// matcher and project rules.
-func (d *Database) redactAuthoredText(value string) string {
-	if !d.retainAuthoredEvidence {
-		return d.redactText(value)
-	}
-	if value == "" {
-		return ""
-	}
+// authoredEvidence is the shared authored-request rule for this adapter:
+// redactText with config.log.redact_run_evidence on; otherwise only the
+// engine's exact runtime matcher and project rules.
+func (d *Database) authoredEvidence() protocol.AuthoredEvidenceRedactor {
 	d.redactionMu.RLock()
-	redactor := d.authoredRedactor
+	authored := d.authoredRedactor
 	d.redactionMu.RUnlock()
-	if redactor != nil {
-		return redactor(value)
-	}
-	return value
+	return protocol.AuthoredEvidenceRedactor{Retain: d.retainAuthoredEvidence, Full: d.redactText, Authored: authored}
 }
 
-// redactAuthoredNamedValue masks an authored value under a sensitive NAME: always
-// with the setting on, otherwise only when it carries an exact platform value.
-func (d *Database) redactAuthoredNamedValue(value string) string {
-	if !d.retainAuthoredEvidence {
-		return scrub.Redacted
-	}
-	if scrubbed := d.redactAuthoredText(value); scrubbed != value {
-		return scrub.Redacted
-	}
-	return value
+// redactAuthoredText scrubs one script-authored REQUEST string.
+func (d *Database) redactAuthoredText(value string) string {
+	return d.authoredEvidence().Text(value)
 }
 
 func (d *Database) SetRuntimeTextRedactor(redactor protocol.TextRedactor) {
@@ -176,7 +168,7 @@ func (d *Database) Init(ctx context.Context, config map[string]any) error {
 	if err := protocol.ValidateTargetDSN(d.driver, d.dsn, protocol.TargetPolicyHosts(config)); err != nil {
 		return err
 	}
-	queryTimeout, err := protocol.BoundedMilliseconds(config["database_query_timeout_ms"], 30*time.Second, dsl.MaxConfiguredProtocolTimeout)
+	queryTimeout, err := protocol.BoundedMilliseconds(config["database_query_timeout_ms"], DefaultQueryTimeout, dsl.MaxConfiguredProtocolTimeout)
 	if err != nil {
 		return fmt.Errorf("database query_timeout_ms %w", err)
 	}
@@ -321,8 +313,8 @@ func (d *Database) Execute(ctx context.Context, action *protocol.Action) (*proto
 			rawTarget = sqlText(action)
 		}
 		copied.RedactedTarget = d.redactAuthoredText(rawTarget)
-		copied.RedactedHeaders = d.redactHeaders(action)
-		copied.RedactedParams = d.redactParamsMap(action.RedactedParams, action.Params)
+		copied.RedactedHeaders = d.authoredEvidence().Headers(action)
+		copied.RedactedParams = d.authoredEvidence().Params(action.RedactedParams, action.Params)
 		evidenceAction = &copied
 	}
 	result.ProtocolEvidence = protocol.BuildProtocolEvidence(evidenceAction, &evidenceResult)
@@ -803,8 +795,12 @@ func normalizeDriver(driver string) string {
 
 func validateDatabaseDriver(driver string) error {
 	switch driver {
-	case "sqlite", "sqlite3", "postgres", "mysql", "odbc", "oracle":
+	case "sqlite", "sqlite3", "postgres":
 		return nil
+	case "mysql", "odbc", "oracle":
+		// Stored and imported scripts may carry these names, but the build
+		// links only pgx and sqlite; say so instead of failing in sql.Open.
+		return errors.New(dsl.UnsupportedDatabaseDriverMessage(driver))
 	default:
 		return fmt.Errorf("unsupported database driver: %s", driver)
 	}
@@ -1153,103 +1149,6 @@ func decodeDatabasePayload(body string) (map[string]any, error) {
 	return payload, nil
 }
 
-func (d *Database) redactHeaders(action *protocol.Action) map[string]string {
-	if action == nil || (len(action.Headers) == 0 && len(action.RedactedHeaders) == 0) {
-		return nil
-	}
-	out := make(map[string]string, len(action.Headers)+len(action.RedactedHeaders))
-	policy := scrub.Policy{}
-	for key, value := range action.Headers {
-		if policy.SensitiveHeader(key) {
-			out[key] = d.redactAuthoredNamedValue(value)
-		} else {
-			out[key] = d.redactAuthoredText(value)
-		}
-	}
-	for key, value := range action.RedactedHeaders {
-		if policy.SensitiveHeader(key) {
-			out[key] = d.redactAuthoredNamedValue(value)
-		} else {
-			out[key] = d.redactAuthoredText(value)
-		}
-	}
-	return out
-}
-
-func (d *Database) redactParamsMap(redacted, raw map[string]any) map[string]any {
-	src := raw
-	if len(redacted) > 0 {
-		src = redacted
-	}
-	if len(src) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(src))
-	for k, v := range src {
-		if scrub.SensitiveName(k) {
-			if text, ok := v.(string); ok {
-				out[k] = d.redactAuthoredNamedValue(text)
-				continue
-			}
-			if !d.retainAuthoredEvidence {
-				out[k] = scrub.Redacted
-				continue
-			}
-		}
-		out[k] = d.redactParamValue(v, 0)
-	}
-	return out
-}
-
-func (d *Database) redactParamValue(v any, depth int) any {
-	if v == nil {
-		return nil
-	}
-	if depth > 8 {
-		return scrub.Redacted
-	}
-	switch typed := v.(type) {
-	case string:
-		return d.redactAuthoredText(typed)
-	case []string:
-		cp := make([]string, len(typed))
-		for i, item := range typed {
-			cp[i] = d.redactAuthoredText(item)
-		}
-		return cp
-	case []any:
-		cp := make([]any, len(typed))
-		for i, item := range typed {
-			cp[i] = d.redactParamValue(item, depth+1)
-		}
-		return cp
-	case map[string]string:
-		cp := make(map[string]string, len(typed))
-		for k, item := range typed {
-			if scrub.SensitiveName(k) {
-				cp[k] = d.redactAuthoredNamedValue(item)
-			} else {
-				cp[k] = d.redactAuthoredText(item)
-			}
-		}
-		return cp
-	case map[string]any:
-		cp := make(map[string]any, len(typed))
-		for k, item := range typed {
-			if text, ok := item.(string); ok && scrub.SensitiveName(k) {
-				cp[k] = d.redactAuthoredNamedValue(text)
-			} else if scrub.SensitiveName(k) && !d.retainAuthoredEvidence {
-				cp[k] = scrub.Redacted
-			} else {
-				cp[k] = d.redactParamValue(item, depth+1)
-			}
-		}
-		return cp
-	default:
-		return v
-	}
-}
-
 func (d *Database) databaseSnapshot(action *protocol.Action, result *protocol.Result) *protocol.ErrorSnapshot {
 	if action == nil || result == nil {
 		return nil
@@ -1282,7 +1181,7 @@ func (d *Database) databaseSnapshot(action *protocol.Action, result *protocol.Re
 	return &protocol.ErrorSnapshot{
 		RequestMethod:  action.Type,
 		RequestURL:     d.redactAuthoredText(requestURL),
-		RequestHeaders: d.redactHeaders(action),
+		RequestHeaders: d.authoredEvidence().Headers(action),
 		RequestBody:    d.redactAuthoredText(requestBody),
 		ResponseStatus: result.StatusCode,
 		ResponseBody:   d.redactText(result.ResponseBody),

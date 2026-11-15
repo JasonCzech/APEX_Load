@@ -230,12 +230,33 @@ func canonicalLibraryScriptHashCopyWithProjection(script *dsl.Script, maskSecret
 	return copied
 }
 
+// hashLibraryScenario hashes the form a library export carries
+// (maskStoredScenarioPortable), so a scenario's local hash and its exported
+// content hash agree.
 func hashLibraryScenario(scenario *StoredScenario) string {
+	return hashLibraryScenarioWith(scenario, maskStoredScenarioPortable)
+}
+
+func hashLibraryScenarioWith(scenario *StoredScenario, mask func(*StoredScenario) *StoredScenario) string {
 	if scenario == nil {
 		return hashCanonical(nil)
 	}
-	req := portableScenarioRequestFromStored(maskStoredScenario(scenario))
+	req := portableScenarioRequestFromStored(mask(scenario))
 	return hashCanonical(req)
+}
+
+// libraryScenarioHashMatches reports whether expected is the scenario's
+// library hash, or a hash a sync link recorded before an upgrade still holds:
+// the form with project-secret references masked (maskStoredScenario), or the
+// earlier credential rule (maskStoredScenarioUnderStoredRule).
+func libraryScenarioHashMatches(scenario *StoredScenario, expected string) bool {
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return false
+	}
+	return hashLibraryScenario(scenario) == expected ||
+		hashLibraryScenarioWith(scenario, maskStoredScenario) == expected ||
+		hashLibraryScenarioWith(scenario, maskStoredScenarioUnderStoredRule) == expected
 }
 
 func hashLibraryResult(test *ManagedTest) string {
@@ -394,6 +415,20 @@ func (s *Server) annotateRemoteCatalogItem(remoteID string, projectID string, it
 			remoteChanged = false
 		}
 	}
+	var localScenario *StoredScenario
+	if normalizeLibraryKind(item.Kind) == "scenario" {
+		if stored, ok := s.runner.GetScenario(link.LocalItemID); ok && stored != nil {
+			localScenario = stored
+		}
+		// A remote hash recorded under an earlier credential rule and the
+		// remote's current hash of the same content both match the local
+		// scenario: the content did not change.
+		if remoteChanged && localScenario != nil &&
+			libraryScenarioHashMatches(localScenario, item.ContentHash) &&
+			libraryScenarioHashMatches(localScenario, link.RemoteContentHash) {
+			remoteChanged = false
+		}
+	}
 	if remoteChanged {
 		item.SyncStatus = "stale"
 	}
@@ -402,6 +437,9 @@ func (s *Server) annotateRemoteCatalogItem(remoteID string, projectID string, it
 		!s.localLibraryItemHashMatches(item.Kind, link.LocalItemID, link.LocalContentHash) {
 		localMatchesRemote := localHash == item.ContentHash
 		if localScript != nil && libraryScriptHashMatches(localScript, item.ContentHash) {
+			localMatchesRemote = true
+		}
+		if localScenario != nil && libraryScenarioHashMatches(localScenario, item.ContentHash) {
 			localMatchesRemote = true
 		}
 		if localMatchesRemote {
@@ -421,6 +459,10 @@ func (s *Server) localLibraryItemHashMatches(kind, id, expected string) bool {
 	if normalizeLibraryKind(kind) == "script" {
 		script, ok := s.runner.GetScript(id)
 		return ok && script != nil && libraryScriptHashMatches(script.Script, expected)
+	}
+	if normalizeLibraryKind(kind) == "scenario" {
+		scenario, ok := s.runner.GetScenario(id)
+		return ok && scenario != nil && libraryScenarioHashMatches(scenario, expected)
 	}
 	hash, err := s.localLibraryItemHash(kind, id)
 	return err == nil && hash == strings.TrimSpace(expected)

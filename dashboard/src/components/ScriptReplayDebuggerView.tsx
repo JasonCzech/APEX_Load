@@ -6,7 +6,7 @@ import { scriptDataUsage } from './scriptDataUsageModel'
 import { liveTableSandboxError } from './liveTableSandboxModel'
 import TooltipButton from './ux/TooltipButton'
 import PanelToggle from './ux/PanelToggle'
-import { executionLabel, eventLocation, type DebugRunRecord } from './debuggerExperience'
+import { executionLabel, eventLocation, isDebugHttpLikeProtocol, type DebugRunRecord } from './debuggerExperience'
 import { DebugProfiles, DebugVariableWatches, DebugRunHistory, DebugBreakpointControls } from './DebuggerSessionTools'
 import { DebugWaterfallPanel } from './DebugWaterfallPanel'
 import { replayFrameForEvent } from './waterfall/replaySourceFrame'
@@ -25,7 +25,7 @@ import type { StepPosition } from './referenceScopeModel'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
 import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
-import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
+import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
 import type * as React from 'react'
@@ -78,6 +78,7 @@ import type {
 } from './scriptEditorState'
 import type { useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
+import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_OFF_SUMMARY } from './runEvidenceRedactionCopy'
 
 // The Request/Response inspector and its header, correlation and network
 // tables load with the first selected step, keeping them out of the
@@ -85,6 +86,7 @@ import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 const RequestResponseInspector = lazy(() => import('./RequestResponseInspector'))
 // The session runtime overrides editor loads when Debug options first opens.
 const DebugSessionOverridesPanel = lazy(() => import('./DebugSessionOverridesPanel'))
+const DebugSessionOverrideRunRows = lazy(() => import('./DebugSessionOverrideRunRows'))
 
 const DEBUG_LOG_LEVELS: ScriptDebugLogLevel[] = ['error', 'warn', 'info', 'debug', 'trace']
 const DEBUG_LOG_VIRTUALIZE_THRESHOLD = 100
@@ -426,7 +428,18 @@ export function ScriptReplayDebuggerView({
     replayEditableActionsKey === currentEditableActionsKey
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
 
-  useEffect(() => { if (debuggerSettingsOpen) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus() }, [debuggerSettingsOpen, debuggerSettingsRef])
+  // The runtime overrides have their own toolbar entry: it opens the session
+  // popover on them (brought into view, their search focused) instead of on
+  // the run options above them.
+  const [runtimeOverridesFocusPending, setRuntimeOverridesFocusPending] = useState(false)
+  const runtimeOverridesFocusRef = useRef(false)
+  const requestRuntimeOverridesFocus = (requested: boolean) => {
+    runtimeOverridesFocusRef.current = requested
+    setRuntimeOverridesFocusPending(requested)
+  }
+  // Opening the popover focuses its first option, unless the Runtime overrides
+  // entry opened it: the panel then takes focus itself (it may still be loading).
+  useEffect(() => { if (debuggerSettingsOpen && !runtimeOverridesFocusRef.current) debuggerSettingsRef.current?.querySelector<HTMLInputElement>('input')?.focus() }, [debuggerSettingsOpen, debuggerSettingsRef])
   const variablesError = sessionVariablesError(replayOptions.variablesText)
   const runIdError = debugRunIdError(replayOptions.runId)
   const optionsError = variablesError || runIdError || liveTableSandboxError(replayOptions.liveTableSeedsText)
@@ -469,7 +482,7 @@ export function ScriptReplayDebuggerView({
   const statusText = executionLabel(replaying, browserReplaySession, replayReport, startPending)
   // Shown beside Debug options, except while a run is live and the step controls need the room; the button's tooltip always carries it.
   const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides)
-  const debugOptionsSummary = `1 virtual user · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${sessionOverrides ? ` · ${sessionOverrides} session runtime ${sessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
+  const debugOptionsSummary = `1 VUser · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${sessionOverrides ? ` · ${sessionOverrides} session ${sessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
   const engineDefaults = useEngineConfigDefaults()
   // What the shown run applied: the recorded run's session overrides, else the next run's.
   const runConfigLayers = { session: runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides, script: script.config, engine: engineDefaults }
@@ -589,6 +602,20 @@ export function ScriptReplayDebuggerView({
               >
                 Checks &amp; readiness
               </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                aria-controls="debug-session-options"
+                data-testid="debug-runtime-overrides-entry"
+                title="Temporary runtime settings for the next debug run, by settings section"
+                onClick={() => {
+                  setDebuggerReadinessOpen(false)
+                  requestRuntimeOverridesFocus(true)
+                  setDebuggerSettingsOpen(true)
+                }}
+              >
+                Session overrides ({sessionOverrides})
+              </button>
               {(replaying || replayReport) ? (
                 <div className={`debugger-live-strip ${debuggerStatusState}`}>
                   <span className="replay-live-badge">{replaying ? (startPending ? 'Starting' : isReplayPaused ? 'Paused' : browserReplaySession?.status === 'stopped' ? 'Stopping' : 'Running') : replayReport?.stopped ? 'Stopped' : replayReport?.success ? 'Passed' : 'Failed'}</span>
@@ -633,16 +660,16 @@ export function ScriptReplayDebuggerView({
               {readinessPopover}
             </div>
             {debuggerSettingsOpen && (
-              <div id="debug-session-options" role="region" aria-label="Session Overrides" className="debugger-settings-popover" ref={debuggerSettingsRef}>
+              <div id="debug-session-options" role="region" aria-label="Debug options" className="debugger-settings-popover" ref={debuggerSettingsRef}>
                 <div className="debugger-settings-head">
-                  <strong>Session Overrides</strong>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS })}>Reset session options</button>
+                  <strong>Debug options</strong>
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={replaying} onClick={() => setReplayOptions({ ...DEFAULT_REPLAY_OPTIONS })} title="Resets every debug option, including the session overrides below.">Reset all debug options</button>
                   <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setDebuggerSettingsOpen(false); controller.debuggerSettingsBtnRef.current?.focus() }}>Done</button>
                 </div>
-                <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved Runtime Settings.</p>
+                <p className="replay-panel-subtitle">Temporary settings for this debugger session. They do not change saved runtime settings.</p>
                 <DebugProfiles options={replayOptions} disabled={replaying} onChange={setReplayOptions} />
                 <fieldset className="replay-options-grid" disabled={replaying}>
-                  {(['browser', 'http', 'soap', 'java_http'].includes(script.protocol) || script.protocol.startsWith('http/')) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
+                  {(script.protocol === 'browser' || isDebugHttpLikeProtocol(script.protocol)) && <fieldset className="replay-options-grid debug-har-options"><legend>HAR capture</legend>
                     <label><span>Retain bodies</span><select value={replayOptions.harBodies || 'none'} onChange={e => setReplayOptions(prev => ({ ...prev, harBodies: e.target.value as 'none' | 'request' | 'response' | 'both' }))}>
                       <option value="none">None</option><option value="request">Request only</option><option value="response">Response only</option><option value="both">Request and response</option>
                     </select></label>
@@ -657,10 +684,10 @@ export function ScriptReplayDebuggerView({
                     </select></label>
                     <p>Applies to the next run. Text bodies are redacted; binary, oversized, or incomplete bodies are omitted. Only observed redirect hops and measured timing phases can be retained. Existing evidence limits still apply.</p>
                   </fieldset>}
-                  <label><span>Evidence capture</span><select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}><option value="diagnostic">Diagnostic — bounded detailed capture</option><option value="errors">Failures only</option><option value="script">Use saved Runtime Settings (custom)</option></select></label>
-                  <p>HTTP/SOAP diagnostic capture: up to 100 messages, 64 KiB per message, 4 MiB total, subject to server retention limits. Browser capture uses per-action screenshots. Other protocols retain their native evidence. Secrets and credentials are redacted automatically; non-credential runtime values and response evidence can still appear in debugger sessions and exports unless run evidence redaction is enabled.</p>
+                  <label><span>Evidence capture</span><select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}><option value="diagnostic">Diagnostic — bounded detailed capture</option><option value="errors">Failures only</option><option value="script">Use saved runtime settings (custom)</option></select></label>
+                  <p>HTTP/SOAP diagnostic capture: up to 100 messages, 64 KiB per message, 4 MiB total, subject to server retention limits. Browser capture uses per-action screenshots. Other protocols retain their native evidence. {DEBUGGER_REDACTION_NOTE}</p>
                   <label>
-                    <span>Debugger Group</span>
+                    <span>Debugger group</span>
                     <input
                       value={replayOptions.groupName}
                       onChange={e => setReplayOptions(prev => ({ ...prev, groupName: e.target.value }))}
@@ -723,10 +750,10 @@ export function ScriptReplayDebuggerView({
                     {runIdError && <small id="debug-run-id-error" role="alert" style={{ color: 'var(--danger-text)', display: 'block', marginTop: '4px' }}>{runIdError}</small>}
                   </label>
                   <div className="full-width replay-variables-field">
-                    <span>Session Variables JSON</span>
+                    <span>Session variables JSON</span>
                     <div className="replay-variables-editor" style={{ border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', marginTop: '6px' }}>
                       <textarea
-                        aria-label="Session Variables JSON"
+                        aria-label="Session variables JSON"
                         aria-invalid={Boolean(variablesError)}
                         aria-describedby={variablesError ? 'debug-variables-error' : undefined}
                         value={replayOptions.variablesText}
@@ -738,8 +765,8 @@ export function ScriptReplayDebuggerView({
                   </div>
                   <LiveTableSandboxEditor value={replayOptions.liveTableSeedsText} usage={dataUsage} onChange={liveTableSeedsText => setReplayOptions(prev => ({ ...prev, liveTableSeedsText }))} />
                 </fieldset>
-                <LazyLoadBoundary title="Session runtime overrides could not be loaded.">
-                  <Suspense fallback={<p className="replay-panel-subtitle">Loading session runtime overrides…</p>}>
+                <LazyLoadBoundary title="Session overrides could not be loaded.">
+                  <Suspense fallback={<p className="replay-panel-subtitle">Loading session overrides…</p>}>
                     {/* Its notice, unsent header and group belong to one script in one project. */}
                     <DebugSessionOverridesPanel
                       key={`${projectId || ''}:${scriptId || 'draft'}`}
@@ -752,6 +779,8 @@ export function ScriptReplayDebuggerView({
                       engineDefaults={engineDefaults}
                       onPromote={promoteToScript}
                       promoteDisabledReason={promoteSessionOverridesBlockedReason}
+                      focusRequested={runtimeOverridesFocusPending}
+                      onFocusHandled={() => requestRuntimeOverridesFocus(false)}
                     />
                   </Suspense>
                 </LazyLoadBoundary>
@@ -908,7 +937,7 @@ export function ScriptReplayDebuggerView({
                   <div className="debugger-center-tabs">
                     <TabList className="debugger-center-tablist ux-underline-tabs" role="tablist" aria-label="Debug detail views" onKeyDown={handleTabKey}>
                       <button type="button" role="tab" aria-selected={debuggerTab !== 'run-config'} className={debuggerTab !== 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={debuggerTab !== 'run-config' ? 0 : -1}>{replaying ? 'Live Variables' : 'Variables'}</button>
-                      <button type="button" role="tab" aria-selected={debuggerTab === 'run-config'} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run Configuration</button>
+                      <button type="button" role="tab" aria-selected={debuggerTab === 'run-config'} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run configuration</button>
                     </TabList>
                     <PanelToggle
                       className="debugger-pane-close"
@@ -924,7 +953,7 @@ export function ScriptReplayDebuggerView({
                     {debuggerTab === 'run-config' ? (
                       <div className="debugger-run-config-body debug-effective-settings" data-table-pagination="off">
                         <div className="debug-effective-settings-header">
-                          <strong>Effective run configuration · {runRecord?.draft ? 'Unsaved draft' : 'Script settings'}</strong>
+                          <strong>Effective run configuration · {debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</strong>
                         </div>
                         <div className="debug-watch-table-scroll">
                           <table className="debug-effective-settings-table" aria-label="Effective run configuration" data-table-pagination="off">
@@ -937,12 +966,17 @@ export function ScriptReplayDebuggerView({
                             <tbody>
                               <tr>
                                 <th scope="row">Source</th>
-                                <td>{runRecord?.draft ? 'Unsaved draft' : 'Script settings'}</td>
+                                <td>{debugRunSourceLabel(Boolean(runRecord?.draft), runConfigLayers.session)}</td>
                               </tr>
                               <tr>
-                                <th scope="row">Session runtime overrides</th>
+                                <th scope="row">Session overrides</th>
                                 <td>{debugSessionOverridesLabel(runConfigLayers.session)}</td>
                               </tr>
+                              <LazyLoadBoundary title="Session override values could not be loaded." tableRowColSpan={2}>
+                                <Suspense fallback={null}>
+                                  <DebugSessionOverrideRunRows session={runConfigLayers.session} />
+                                </Suspense>
+                              </LazyLoadBoundary>
                               <tr>
                                 <th scope="row">Protocol</th>
                                 <td>{script.protocol || 'http'}</td>
@@ -992,8 +1026,8 @@ export function ScriptReplayDebuggerView({
                                 <td>{(runRecord ? runRecord.options.networkTrace : replayOptions.networkTrace) !== false ? 'On' : 'Off'}</td>
                               </tr>
                               <tr>
-                                <th scope="row">Redact run evidence</th>
-                                <td>{script.config.log?.redact_run_evidence ? 'On' : 'Off (secrets and credentials always redacted)'}</td>
+                                <th scope="row">{RUN_EVIDENCE_REDACTION_LABEL}</th>
+                                <td>{script.config.log?.redact_run_evidence ? 'On' : RUN_EVIDENCE_REDACTION_OFF_SUMMARY}</td>
                               </tr>
                               <tr>
                                 <th scope="row">Debugger group</th>
@@ -1003,7 +1037,7 @@ export function ScriptReplayDebuggerView({
                                 <th scope="row">Run identity</th>
                                 <td>{(runRecord?.options.runId || replayOptions.runId || '').trim() || 'debug-<session id>'}</td>
                               </tr>
-                              {(['http', 'soap', 'java_http'].includes(script.protocol) || script.protocol.startsWith('http/')) && (() => {
+                              {isDebugHttpLikeProtocol(script.protocol) && (() => {
                                 const http = debugHttpRunConfiguration(runConfigLayers)
                                 return <>
                                   <tr>

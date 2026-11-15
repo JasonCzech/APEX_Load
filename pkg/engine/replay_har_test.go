@@ -193,7 +193,7 @@ func (noopDebugController) BeforeAction(context.Context, ReplayDebugAction) erro
 func TestReplayDebugNetworkTraceExplicitDisableOverridesScriptConfig(t *testing.T) {
 	var inspected *networkTraceConfigInspectProtocol
 	const protoName = "trace-config-inspect"
-	protocol.Register(protoName, func() protocol.Protocol {
+	registerTestProtocol(protoName, func() protocol.Protocol {
 		inspected = &networkTraceConfigInspectProtocol{}
 		return inspected
 	})

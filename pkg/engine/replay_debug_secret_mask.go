@@ -4,6 +4,8 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // Unredacted debugger replay shows runtime values as the protocol saw them,
@@ -217,7 +219,8 @@ func (vu *VUser) maskDebugSecrets(action ReplayDebugAction) ReplayDebugAction {
 // whose values embed a secret-store value in a spelling the bare-value matcher
 // cannot derive (Basic pairs, SASL payloads, URL userinfo composites).
 // debugMaskedRuntimeCredentialScopePrefixes name the runtime-minted scopes: the
-// token an http_oauth2_token action fetched ("oauth:<save_as>"). Both are
+// token an http_oauth2_token action fetched ("oauth:<save_as>") and the values
+// derived from a secret-store input (runtimeCredentialSecretDerivedPrefix). All are
 // platform secrets the unredacted debugger never shows. Values observed under a
 // sensitive name in a response ("extraction:observed") stay visible (10/30
 // decision), and script-sourced scopes are never masked here. Secrets a
@@ -231,6 +234,7 @@ var debugMaskedRuntimeCredentialScopes = []string{
 
 var debugMaskedRuntimeCredentialScopePrefixes = []string{
 	"oauth:",
+	runtimeCredentialSecretDerivedPrefix,
 }
 
 func isDebugMaskedRuntimeCredentialScope(name string) bool {
@@ -284,6 +288,7 @@ func (vu *VUser) extendDebugSecretMask(scopes map[string][]string) error {
 	}
 	vu.debugSecretMask = mask
 	vu.attachDebugSecretMaskRegistry()
+	vu.debugSecretMaskProbe.Store(vu.debugSecretMask)
 	return nil
 }
 
@@ -310,5 +315,26 @@ func (vu *VUser) attachDebugSecretMaskRegistry() {
 	}
 	if attached := attachDynamicSecretRegistry(base, reg); attached != nil && !attached.publicationUnavailable() {
 		vu.debugSecretMask = attached
+		vu.debugSecretMaskProbe.Store(attached)
 	}
+}
+
+// bindPlatformValueProbe gives the protocol a probe that tests values against
+// the debugger mask, which holds platform-managed values only, so a script
+// literal is recognised as one whatever config.log.redact_run_evidence says.
+// It is bound in the unredacted debugger only; every other mode keeps the
+// protocol's default (the authored evidence redactor).
+func (vu *VUser) bindPlatformValueProbe() {
+	if vu == nil || !vu.unredactedDebug || vu.Proto == nil {
+		return
+	}
+	setter, ok := vu.Proto.(protocol.RuntimePlatformValueProbeSetter)
+	if !ok {
+		return
+	}
+	vu.debugSecretMaskProbe.Store(vu.debugSecretMask)
+	setter.SetRuntimePlatformValueProbe(func(value string) bool {
+		mask := vu.debugSecretMaskProbe.Load()
+		return value != "" && mask != nil && maskDebugSecretText(value, mask) != value
+	})
 }

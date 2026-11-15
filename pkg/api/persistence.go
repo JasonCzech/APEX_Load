@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -262,7 +263,19 @@ func (tr *TestRunner) reloadStoredScenariosApplied() (bool, error) {
 			return false, fmt.Errorf("load scenario %s data pools: %w", scenario.ID, loadErr)
 		}
 		if repairErr := tr.repairLegacyStoredScenarioRuntime(full, scripts, bindings); repairErr != nil {
-			return false, fmt.Errorf("protect stored scenario %s runtime: %w", scenario.ID, repairErr)
+			// A row this build cannot protect (an override path it does not
+			// know, for example) is a property of that scenario, as on
+			// startup: it loads as stored, with its issues listed, and the
+			// rest of the library still reloads. Store failures stay fatal.
+			var rowErr *storedRuntimeRowError
+			if !errors.As(repairErr, &rowErr) {
+				return false, fmt.Errorf("protect stored scenario %s runtime: %w", scenario.ID, repairErr)
+			}
+			if tr.storedRuntimeIssueLog.changed("protect", scenario.ID, storedScenarioRowFingerprint(full, repairErr.Error())) {
+				slog.Warn("stored scenario runtime settings cannot be protected; the scenario loads as stored", "scenario_id", scenario.ID, "error", repairErr)
+			}
+		} else {
+			tr.storedRuntimeIssueLog.changed("protect", scenario.ID, "")
 		}
 		schedules, loadErr := tr.scenarioStore.ListScenarioSchedules(scenario.ID)
 		if loadErr != nil {
@@ -362,6 +375,12 @@ func (tr *TestRunner) refreshSchedulerContentForHASweep() error {
 	return fmt.Errorf("scheduler content changed continuously while it was being refreshed; retry next sweep")
 }
 
+// repairLegacyStoredScenarioRuntime rewrites a stored row's bare [REDACTED]
+// sentinels into their deferred references on reload. A row that still holds
+// a literal credential is left as stored: reload has no provisioning context,
+// and a reference to a secret that was never written would lose the value.
+// Reads mask the literal, and the scenario's next save seals it through the
+// normal save path (provision the secret, then store the reference).
 func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenario, scripts []storage.ScenarioScript, bindings []storage.ScenarioDataPoolBinding) error {
 	if tr == nil || scenario == nil {
 		return nil
@@ -370,14 +389,15 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 	protectedRoot, rootValues, rootChanged, err := protectStoredRuntimeOverrideSecrets(
 		scenario.ID, -1, nil, decodeStoredRuntimeSettings(scenario.RuntimeSettings),
 	)
+	rootHasLiterals := len(rootValues) > 0
 	for name := range rootValues {
 		rootValues[name] = ""
 		delete(rootValues, name)
 	}
 	if err != nil {
-		return err
+		return &storedRuntimeRowError{owner: "scenario", err: err}
 	}
-	if rootChanged {
+	if rootChanged && !rootHasLiterals {
 		scenario.RuntimeSettings = runtimeSettingsForStorage(protectedRoot)
 		changed = true
 	}
@@ -385,14 +405,15 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 		protected, values, groupChanged, protectErr := protectStoredRuntimeOverrideSecrets(
 			scenario.ID, index, nil, decodeStoredRuntimeSettings(scripts[index].RuntimeSettings),
 		)
+		groupHasLiterals := len(values) > 0
 		for name := range values {
 			values[name] = ""
 			delete(values, name)
 		}
 		if protectErr != nil {
-			return fmt.Errorf("group[%d]: %w", index, protectErr)
+			return &storedRuntimeRowError{owner: fmt.Sprintf("group[%d]", index), err: protectErr}
 		}
-		if groupChanged {
+		if groupChanged && !groupHasLiterals {
 			scripts[index].RuntimeSettings = runtimeSettingsForStorage(protected)
 			changed = true
 		}
@@ -418,6 +439,57 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 	}
 	return nil
 }
+
+// storedRuntimeIssueLog remembers, per scenario, what was last logged about
+// its unusable stored runtime rows. Every reload rebuilds every scenario, so
+// without it an HA follower would log the same row on each sweep.
+type storedRuntimeIssueLog struct {
+	mu     sync.Mutex
+	logged map[string]string
+}
+
+// changed records fingerprint as the current state of kind for scenarioID
+// and reports whether it differs from what was recorded before (so the
+// caller logs it). An empty fingerprint means the row is usable again: it is
+// forgotten, and a later problem logs again.
+func (l *storedRuntimeIssueLog) changed(kind, scenarioID, fingerprint string) bool {
+	key := kind + "\x00" + scenarioID
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if fingerprint == "" {
+		delete(l.logged, key)
+		return false
+	}
+	if l.logged[key] == fingerprint {
+		return false
+	}
+	if l.logged == nil {
+		l.logged = map[string]string{}
+	}
+	l.logged[key] = fingerprint
+	return true
+}
+
+// storedScenarioRowFingerprint identifies one stored version of a scenario
+// together with what is wrong with it, so a saved change logs again.
+func storedScenarioRowFingerprint(scenario *storage.Scenario, details ...string) string {
+	parts := make([]string, 0, len(details)+1)
+	if scenario != nil {
+		parts = append(parts, scenario.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	}
+	parts = append(parts, details...)
+	return strings.Join(parts, "\x00")
+}
+
+// storedRuntimeRowError is a stored runtime settings row that cannot be
+// protected on load (as opposed to a store failure while repairing it).
+type storedRuntimeRowError struct {
+	owner string
+	err   error
+}
+
+func (e *storedRuntimeRowError) Error() string { return e.owner + ": " + e.err.Error() }
+func (e *storedRuntimeRowError) Unwrap() error { return e.err }
 
 func (tr *TestRunner) buildStoredScenario(scenario *storage.Scenario, scripts []storage.ScenarioScript) *StoredScenario {
 	if scenario == nil {
@@ -446,16 +518,30 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 	}
 	refs := make([]ScenarioScriptRef, 0, len(scripts))
 	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
-	for _, script := range scripts {
+	rootRuntime, rootUnreadable, rootDecodeErr := decodeStoredRuntimeSettingsChecked(scenario.RuntimeSettings)
+	var runtimeIssues []string
+	rootIssue := storedRuntimeSettingsIssue("scenario", rootRuntime, rootDecodeErr)
+	if rootIssue != "" {
+		runtimeIssues = append(runtimeIssues, rootIssue)
+	}
+	rootUnreadable = unusableStoredRuntimeRow(scenario.RuntimeSettings, rootUnreadable, rootIssue)
+	for index, script := range scripts {
+		groupRuntime, groupUnreadable, groupDecodeErr := decodeStoredRuntimeSettingsChecked(script.RuntimeSettings)
+		groupIssue := storedRuntimeSettingsIssue(fmt.Sprintf("group[%d]", index), groupRuntime, groupDecodeErr)
+		if groupIssue != "" {
+			runtimeIssues = append(runtimeIssues, groupIssue)
+		}
+		groupUnreadable = unusableStoredRuntimeRow(script.RuntimeSettings, groupUnreadable, groupIssue)
 		ref := ScenarioScriptRef{
 			Order: script.Order, Name: script.Name, ScriptID: script.ScriptID, Role: script.Role,
 			VUsers: script.VUsers, RampUp: script.RampUp, RampDown: script.RampDown,
 			StartOffset: script.StartOffset,
 			Stages:      cloneLoadStages(script.Stages), Iterations: script.Iterations,
 			Initialization:               script.Initialization,
-			RuntimeSettings:              decodeStoredRuntimeSettings(script.RuntimeSettings),
+			RuntimeSettings:              groupRuntime,
 			Assignment:                   decodeStoredGeneratorAssignment(script.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(script.TransactionResponseTimeSLAMs),
+			unreadableRuntimeSettings:    groupUnreadable,
 		}
 		if stored, ok := tr.scripts[script.ScriptID]; ok {
 			ref.ScriptName = stored.Name
@@ -465,6 +551,15 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 			}
 		}
 		refs = append(refs, ref)
+	}
+	issueFingerprint := ""
+	if len(runtimeIssues) > 0 {
+		issueFingerprint = storedScenarioRowFingerprint(scenario, runtimeIssues...)
+	}
+	if tr.storedRuntimeIssueLog.changed("issues", scenario.ID, issueFingerprint) {
+		for _, issue := range runtimeIssues {
+			slog.Warn("stored scenario runtime settings cannot be used; the scenario cannot run until they are saved again", "scenario_id", scenario.ID, "issue", issue)
+		}
 	}
 	derivedProjectID := ""
 	if singleProject {
@@ -485,7 +580,7 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		Assignment:                  decodeStoredGeneratorAssignment(scenario.Assignment),
 		GoalConfig:                  decodeStoredGoalConfig(scenario.GoalConfig),
 		TrafficProfile:              decodeStoredTrafficProfile(scenario.TrafficProfile),
-		RuntimeSettings:             decodeStoredRuntimeSettings(scenario.RuntimeSettings),
+		RuntimeSettings:             rootRuntime,
 		JointEvidence:               decodeStoredJointEvidence(scenario.JointEvidence),
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
@@ -496,6 +591,8 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		CreatedAt:                   scenario.CreatedAt,
 		UpdatedAt:                   scenario.UpdatedAt,
 		ScriptCount:                 len(refs),
+		RuntimeSettingsIssues:       runtimeIssues,
+		unreadableRuntimeSettings:   rootUnreadable,
 	}
 }
 
@@ -1118,7 +1215,6 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		StartDelay:               record.StartDelay,
 		GoalConfig:               decodeStoredGoalConfig(record.GoalConfig),
 		TrafficProfile:           decodeStoredTrafficProfile(record.TrafficProfile),
-		RuntimeSettings:          decodeStoredRuntimeSettings(record.RuntimeSettings),
 		ELKCapture:               decodeStoredELKCapture(record.ELKCapture),
 		DynatraceCapture:         decodeStoredDynatraceCapture(record.DynatraceCapture),
 		MonitorBindings:          cloneMonitorBindings(record.MonitorBindings),
@@ -1152,6 +1248,13 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		Error:                    record.Error,
 		pinnedSecrets:            &runPinnedSecretState{},
 	}
+	runtimeSettings, unreadable, decodeErr := decodeStoredRuntimeSettingsChecked(record.RuntimeSettings)
+	managedTest.RuntimeSettings = runtimeSettings
+	if decodeErr != nil {
+		managedTest.storedRuntimeSettingsError = decodeErr.Error()
+		managedTest.unreadableRuntimeSettings = unreadable
+		slog.Warn("stored test runtime settings could not be read; the run cannot be restored for execution", "test_id", record.ID, "error", decodeErr)
+	}
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID
 	managedTest.TelemetryBudgetPolicyID = record.TelemetryBudgetPolicyID
@@ -1172,6 +1275,9 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	}
 	if len(test.Groups) == 0 {
 		return fmt.Errorf("stored test has no groups")
+	}
+	if test.storedRuntimeSettingsError != "" {
+		return fmt.Errorf("stored test runtime settings could not be read: %s", test.storedRuntimeSettingsError)
 	}
 
 	// Legacy rows may contain plaintext runtime overrides even when they already
@@ -1269,10 +1375,21 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 			InitStrategy:                 group.Initialization,
 			runtimeSecretScope:           test.ID,
+			literalRuntimeIdentities:     test.ExecutionPlan != nil,
+			iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
 		})
 	}
+	// The recompile enforces project feature gates the way creation does, so
+	// it needs the project's real quota snapshot (read before the lock).
+	tr.mu.RLock()
+	projectStore := tr.projectStore
+	tr.mu.RUnlock()
+	var projectQuotas []projectQuotaSnapshot
+	if quota, ok := loadProjectQuotaEvidence(projectStore, test.ProjectID, testAssignedPoolID(test)).quotaFor(test); ok {
+		projectQuotas = []projectQuotaSnapshot{quota}
+	}
 	tr.mu.Lock()
-	groups, specs, totalVUsers, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(entries, test.RuntimeSettings, nil, test.ScenarioMode)
+	groups, specs, totalVUsers, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(entries, test.RuntimeSettings, nil, test.ScenarioMode, projectQuotas...)
 	tr.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("recompile legacy stored groups: %w", err)
@@ -1406,7 +1523,9 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 		}
 		// A restore classifies env keys by the rule the row was stored under,
 		// like the repair before it, so a literal it kept stays a literal.
-		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsWithOptions(test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true)
+		// A plan entry's run kept its plain usernames literal at compile
+		// (protectPlanEntryRuntimeOverrideSecrets), so its restore does too.
+		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsSealingIdentities(test.ID, test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true, test.ExecutionPlan != nil)
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credentials: %w", index, err)
 		}
@@ -1418,7 +1537,7 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 			return nil, fmt.Errorf("group[%d]: %w", index, errLegacyRuntimeSecretSnapshot)
 		}
 		group.runtimeSecretValues = cloneRuntimeSecretValues(referencedRuntimeSecrets)
-		redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, runtimeSecretValueList(referencedRuntimeSecrets))
+		redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(group.script, referencedRuntimeSecrets)))
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credential redaction: %w", index, err)
 		}
@@ -1668,7 +1787,7 @@ func storedScenarioToStorage(stored *StoredScenario) *storage.Scenario {
 		Assignment:                  generatorAssignmentForStorage(stored.Assignment),
 		GoalConfig:                  goalConfigForStorage(stored.GoalConfig),
 		TrafficProfile:              trafficProfileForStorage(stored.TrafficProfile),
-		RuntimeSettings:             runtimeSettingsForStorage(stored.RuntimeSettings),
+		RuntimeSettings:             storedRuntimeSettingsForRewrite(stored.RuntimeSettings, stored.unreadableRuntimeSettings),
 		JointEvidence:               jointEvidenceForStorage(stored.JointEvidence),
 		TelemetryAcceptancePolicyID: stored.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     stored.TelemetryBudgetPolicyID,
@@ -1696,7 +1815,7 @@ func storedScenarioRefsToStorage(stored *StoredScenario) []storage.ScenarioScrip
 			Stages:                       cloneLoadStages(ref.Stages),
 			Iterations:                   ref.Iterations,
 			Initialization:               ref.Initialization,
-			RuntimeSettings:              runtimeSettingsForStorage(ref.RuntimeSettings),
+			RuntimeSettings:              storedRuntimeSettingsForRewrite(ref.RuntimeSettings, ref.unreadableRuntimeSettings),
 			Assignment:                   generatorAssignmentForStorage(ref.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(ref.TransactionResponseTimeSLAMs),
 		})
@@ -2078,7 +2197,7 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		Groups:                         encodeStoredGroups(test.Groups),
 		GoalConfig:                     test.GoalConfig,
 		TrafficProfile:                 trafficProfileForStorage(test.TrafficProfile),
-		RuntimeSettings:                test.RuntimeSettings,
+		RuntimeSettings:                storedRuntimeSettingsForRewrite(test.RuntimeSettings, test.unreadableRuntimeSettings),
 		ELKCapture:                     elkCaptureForStorage(test.ELKCapture),
 		DynatraceCapture:               dynatraceCaptureForStorage(test.DynatraceCapture),
 		MonitorBindings:                cloneMonitorBindings(test.MonitorBindings),
@@ -2291,6 +2410,7 @@ func storedGroupsForLockedMarshal(groups []TestGroup) any {
 			TestGroup:                 group,
 			RuntimeScript:             group.script,
 			BaseScript:                group.baseScript,
+			ScriptRuntime:             group.scriptRuntime,
 			SharedDataSources:         group.sharedDataSources,
 			RedactionRules:            group.redactionRules,
 		})

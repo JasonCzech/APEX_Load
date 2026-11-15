@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS } from '../../types/generated/runtimeConfigCatalog'
 import {
   HTTP_TRANSPORT_TAB_OPTIONS,
   SCRIPT_PROTOCOL_OPTIONS,
@@ -8,30 +9,26 @@ import {
 import {
   CANONICAL_RUNTIME_GROUPS,
   CANONICAL_RUNTIME_GROUP_IDS,
+  catalogFieldsForProtocol,
   getCanonicalGroupDestination,
   getCanonicalGroupForPath,
   getCanonicalGroupForSection,
-  getCanonicalGroupsForProtocol,
+  getCanonicalGroupPanelPointers,
+  getCanonicalGroupPanels,
   getCanonicalRuntimeGroupsForProtocol,
   getNativeTransportSectionForProtocol,
   getRuntimeFieldLocation,
   getTlsMaxVersionHttp3Warning,
   isCanonicalGroupSupportedForProtocol,
+  isSharedRuntimePanel,
   isLocationInCanonicalGroup,
   isTlsMaxVersionIncompatibleWithHttp3,
-  mapLegacySectionToCanonicalGroup,
+  RUNTIME_PANEL_ORDER,
+  RUNTIME_PANEL_SUB_GROUPS,
+  BROWSER_TAB_SUB_GROUPS,
+  runtimePathHasPanel,
   type CanonicalCatalogFieldRef,
 } from './canonicalRuntimeTaxonomy'
-
-const GO_GROUP_CONSTANTS: Record<string, string> = {
-  ConfigGroupTargetIdentity: 'target_identity',
-  ConfigGroupRunLogicPacing: 'run_logic_pacing',
-  ConfigGroupThinkTime: 'think_time',
-  ConfigGroupTransportConnections: 'transport_connections',
-  ConfigGroupSecurityProxyAuth: 'security_proxy_auth',
-  ConfigGroupProtocolBehaviorSession: 'protocol_behavior_session',
-  ConfigGroupErrorsLoggingDiagnostics: 'errors_logging_diagnostics',
-}
 
 // Roots the offline taxonomy must resolve without the backend catalog: the
 // HTTP & SOAP surface plus the protocol-neutral blocks. Native protocol blocks,
@@ -54,20 +51,9 @@ const OFFLINE_ROOTS = [
   'observability',
 ]
 
-// The Go catalog is read at run time, so the dashboard build needs no copy of it.
+// The catalog generated from pkg/dsl/config_catalog.go.
 async function loadGoCatalog(): Promise<CanonicalCatalogFieldRef[]> {
-  // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-  const { readFileSync } = await import('node:fs')
-  const source = readFileSync(new URL('../../../../pkg/dsl/config_catalog.go', import.meta.url), 'utf8') as string
-  const fields: CanonicalCatalogFieldRef[] = []
-  for (const match of source.matchAll(/Path:\s*"([^"]+)",\s*\n\s*Group:\s*(\w+),/g)) {
-    const group = GO_GROUP_CONSTANTS[match[2]]
-    if (!group) throw new Error(`unknown Go config group constant ${match[2]} for ${match[1]}`)
-    fields.push({ path: match[1], group })
-  }
-  // Guard the regex: every Path: entry in the catalog must have been read.
-  expect(fields.length).toBe((source.match(/\bPath:\s*"/g) || []).length)
-  return fields
+  return RUNTIME_CONFIG_FIELDS.map(field => ({ path: field.path, group: field.group }))
 }
 
 function rootOf(path: string): string {
@@ -75,6 +61,11 @@ function rootOf(path: string): string {
 }
 
 describe('canonicalRuntimeTaxonomy parity with pkg/dsl/config_catalog.go', () => {
+  it('lists the catalog groups in catalog order with the catalog labels', () => {
+    expect(CANONICAL_RUNTIME_GROUP_IDS).toEqual(RUNTIME_CONFIG_GROUPS.map(group => group.id))
+    expect(CANONICAL_RUNTIME_GROUPS.map(group => [group.id, group.label])).toEqual(RUNTIME_CONFIG_GROUPS.map(group => [group.id, group.label]))
+  })
+
   it('resolves every HTTP/SOAP and shared catalog path to the backend group offline', async () => {
     const catalog = await loadGoCatalog()
     expect(catalog.length).toBeGreaterThan(300)
@@ -121,28 +112,91 @@ describe('canonicalRuntimeTaxonomy parity with pkg/dsl/config_catalog.go', () =>
   })
 })
 
+// Plan 5.2 places each of these where the panels render them: request
+// defaults and HTTP outcome policies are protocol behavior, redirects and the
+// challenge delay are transport, and the script metadata blocks are target.
+const PLAN_GROUPS: Record<string, string> = {
+  'config.http.user_agent': 'protocol_behavior_session',
+  'config.http.accept_language': 'protocol_behavior_session',
+  'config.http.traceparent': 'protocol_behavior_session',
+  'config.http.traceparent_sampled': 'protocol_behavior_session',
+  'config.http.http_errors_as_warnings': 'protocol_behavior_session',
+  'config.http.content_check_error_limit': 'protocol_behavior_session',
+  'config.http.max_redirects': 'transport_connections',
+  'config.http.challenge_delay_ms': 'transport_connections',
+  'config.http.dns_cache': 'transport_connections',
+  'config.http.receive_buffer_bytes': 'transport_connections',
+  'config.web_runtime.content_checks': 'protocol_behavior_session',
+  'config.web_runtime.source_ips': 'protocol_behavior_session',
+  'config.browser_emulation.browser_type': 'protocol_behavior_session',
+  'config.native_services.live_tables': 'target_identity',
+  'config.sampler_schedules': 'target_identity',
+}
+
+describe('canonicalRuntimeTaxonomy panel placement parity with the catalog', () => {
+  it('assigns the plan 5.2 groups', () => {
+    for (const [path, group] of Object.entries(PLAN_GROUPS)) {
+      expect(RUNTIME_CONFIG_FIELDS.find(field => field.path === path)?.group, path).toBe(group)
+    }
+  })
+
+  it('renders every catalog field on a panel of its catalog group, or on a panel shared by several groups', () => {
+    const mismatches: string[] = []
+    let placed = 0
+    for (const field of RUNTIME_CONFIG_FIELDS) {
+      const protocols = field.protocols.includes('*') ? ['http'] : field.protocols
+      for (const protocol of protocols) {
+        const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })
+        if (!location) continue // no panel renders the field for this protocol (Bruno, SAP GUI, CSV exports)
+        placed++
+        if (isSharedRuntimePanel(location)) continue
+        if (!isLocationInCanonicalGroup(field.group, location.section, location.httpTransportTab)) {
+          mismatches.push(`${field.path} (${protocol}): catalog ${field.group}, panel ${location.section}${location.httpTransportTab ? `/${location.httpTransportTab}` : ''} (${getCanonicalGroupForSection(location.section, location.httpTransportTab)})`)
+        }
+      }
+    }
+    expect(placed).toBeGreaterThan(300)
+    expect(mismatches).toEqual([])
+  })
+
+  it.each(['kafka', 'jms', 'eventhubs', 'grpc', 'database', 'network', 'appium', 'java_http', 'websocket'])('places every %s field on its own section, so a jump to one opens that section', section => {
+    const fields = RUNTIME_CONFIG_FIELDS.filter(field => field.path.startsWith(`config.${section}.`))
+    expect(fields.length).toBeGreaterThan(0)
+    const misplaced = fields.flatMap(field => field.protocols.filter(protocol => protocol !== '*').flatMap(protocol => {
+      const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })
+      // A database driver and a network target render on Script configuration beside the base URL.
+      return location && (location.section === section || location.section === 'script_config') ? [] : [`${field.path} (${protocol}): ${location?.section ?? 'no panel'}`]
+    }))
+    expect(misplaced).toEqual([])
+  })
+
+  it('opens a group pill on a panel holding the group fields without a pin', () => {
+    for (const path of ['config.http.max_redirects', 'config.http.challenge_delay_ms', 'config.http.dns_cache', 'config.http.user_agent', 'config.http.traceparent']) {
+      const group = getCanonicalGroupForPath(path)!
+      const location = getRuntimeFieldLocation(path, 'http')!
+      expect(getCanonicalGroupForSection(location.section, location.httpTransportTab), path).toBe(group)
+    }
+  })
+})
+
 describe('canonicalRuntimeTaxonomy path resolution', () => {
   it('matches whole dot segments so http.tls does not capture http.tls_timeout_ms', () => {
     expect(getCanonicalGroupForPath('config.http.tls_timeout_ms')).toBe('transport_connections')
     expect(getCanonicalGroupForPath('config.http.tls.max_version')).toBe('security_proxy_auth')
     expect(getCanonicalGroupForPath('config.http.tls')).toBe('security_proxy_auth')
-    expect(getCanonicalGroupForPath('config.http.challenge_delay_ms')).toBe('security_proxy_auth')
-    expect(getCanonicalGroupForPath('config.http.user_agent')).toBe('target_identity')
-    expect(getCanonicalGroupForPath('config.http.accept_language')).toBe('target_identity')
-    expect(getCanonicalGroupForPath('config.http.max_redirects')).toBe('protocol_behavior_session')
-    expect(getCanonicalGroupForPath('config.sampler_schedules')).toBe('run_logic_pacing')
-    expect(getCanonicalGroupForPath('config.web_runtime.network_simulation.latency_ms')).toBe('transport_connections')
+    expect(getCanonicalGroupForPath('config.http.challenge_delay_ms')).toBe('transport_connections')
+    expect(getCanonicalGroupForPath('config.http.user_agent')).toBe('protocol_behavior_session')
+    expect(getCanonicalGroupForPath('config.http.accept_language')).toBe('protocol_behavior_session')
+    expect(getCanonicalGroupForPath('config.http.traceparent')).toBe('protocol_behavior_session')
+    expect(getCanonicalGroupForPath('config.http.max_redirects')).toBe('transport_connections')
+    expect(getCanonicalGroupForPath('config.sampler_schedules')).toBe('target_identity')
+    expect(getCanonicalGroupForPath('config.web_runtime.network_simulation.latency_ms')).toBe('protocol_behavior_session')
     expect(getCanonicalGroupForPath('config.http.default_headers.X-Trace')).toBe('protocol_behavior_session')
     expect(getCanonicalGroupForPath('config.soap.ws_security.username_token.password')).toBe('security_proxy_auth')
     expect(getCanonicalGroupForPath('config.browser.user_agent')).toBeNull()
     // A catalog ancestor entry must not capture a sibling that only shares its text prefix.
     expect(getCanonicalGroupForPath('config.http.tls_timeout_ms', [{ path: 'config.http.tls', group: 'security_proxy_auth' }])).toBe('transport_connections')
     expect(getCanonicalGroupForPath('config.http.proxy_mode', [{ path: 'config.http.proxy', group: 'transport_connections' }])).toBe('security_proxy_auth')
-  })
-
-  it('exports the plan 6.2 primitive names', () => {
-    expect(getCanonicalGroupsForProtocol).toBe(getCanonicalRuntimeGroupsForProtocol)
-    expect(mapLegacySectionToCanonicalGroup('soap')).toBe(getCanonicalGroupForSection('soap'))
   })
 })
 
@@ -166,6 +220,34 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
     }
   })
 
+  it.each(protocols)('opens a %s pill on a panel that renders one of its group fields, when the protocol has any', protocol => {
+    // Browser scripts keep HTTP transport hidden; their pills land on the HTTP
+    // panels that point to the Browser settings instead.
+    if (protocol === 'browser') return
+    const fields = catalogFieldsForProtocol(protocol, 'author')
+    for (const group of getCanonicalRuntimeGroupsForProtocol(protocol, 'author')) {
+      const rendered = fields
+        .filter(field => field.group === group.id)
+        .map(field => getRuntimeFieldLocation(field.path, protocol))
+        .filter((location): location is NonNullable<typeof location> => location !== null)
+      if (rendered.length === 0) continue
+      // The group is the page: it shows every panel holding its settings (a
+      // Kafka script's Target & identity shows Script configuration and Kafka).
+      const destination = getCanonicalGroupDestination(group.id, protocol)
+      const panels = getCanonicalGroupPanels(group.id, protocol)
+      expect(panels.some(panel => panel.section === destination.section), `${group.id}: destination ${destination.section} is one of its panels`).toBe(true)
+      const opensOne = rendered.some(location => panels.some(panel => panel.section === location.section
+        && (location.section !== 'http' || panel.httpTransportTab === location.httpTransportTab)))
+      expect(opensOne, `${group.id} -> ${panels.map(panel => panel.section).join(', ')}`).toBe(true)
+    }
+  })
+
+  it.each(['jms-solace', 'jms-ibmmq', 'jms-servicebus'])('routes Target & identity to the JMS section, which holds the broker URL and destination, for %s', protocol => {
+    expect(getCanonicalGroupDestination('target_identity', protocol)).toEqual({ section: 'jms' })
+    expect(getRuntimeFieldLocation('config.jms.broker_url', protocol)).toEqual({ section: 'jms' })
+    expect(isLocationInCanonicalGroup('target_identity', 'jms')).toBe(true)
+  })
+
   it.each(['jms-solace', 'jms-ibmmq', 'jms-servicebus'])('routes Transport & connections to the JMS section for %s', protocol => {
     expect(getNativeTransportSectionForProtocol(protocol)).toBe('jms')
     expect(getCanonicalGroupDestination('transport_connections', protocol)).toEqual({ section: 'jms' })
@@ -179,9 +261,12 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
       'run_logic_pacing',
       'think_time',
       'transport_connections',
+      'security_proxy_auth',
+      'protocol_behavior_session',
       'errors_logging_diagnostics',
     ])
     expect(getCanonicalGroupDestination('transport_connections', 'kafka')).toEqual({ section: 'kafka' })
+    expect(getCanonicalGroupDestination('security_proxy_auth', 'kafka')).toEqual({ section: 'kafka' })
     expect(getCanonicalGroupForSection('kafka')).toBe('transport_connections')
     expect(isLocationInCanonicalGroup('transport_connections', 'kafka')).toBe(true)
     expect(getRuntimeFieldLocation('config.kafka.sasl_mechanism', 'kafka')).toEqual({ section: 'kafka' })
@@ -189,9 +274,14 @@ describe('canonicalRuntimeTaxonomy navigation parity with section availability',
   })
 
   it('places every HTTP transport tab in exactly one group', () => {
-    for (const tab of HTTP_TRANSPORT_TAB_OPTIONS) {
+    for (const tab of HTTP_TRANSPORT_TAB_OPTIONS.filter(option => option.id !== 'browser')) {
       const owners = CANONICAL_RUNTIME_GROUP_IDS.filter(groupId => isLocationInCanonicalGroup(groupId, 'http', tab.id))
       expect(owners, tab.id).toHaveLength(1)
+    }
+    // The Playwright tab is shared: a browser script's transport, security and
+    // session pills all land on it.
+    for (const groupId of ['transport_connections', 'security_proxy_auth', 'protocol_behavior_session'] as const) {
+      expect(isLocationInCanonicalGroup(groupId, 'http', 'browser'), groupId).toBe(true)
     }
     // The SOAP section is shared by Security (WS-Security) and Protocol behavior (envelope).
     expect(isLocationInCanonicalGroup('security_proxy_auth', 'soap')).toBe(true)
@@ -213,5 +303,70 @@ describe('HTTP/3 TLS max version warning', () => {
     expect(isTlsMaxVersionIncompatibleWithHttp3('2', '1.2', 'http/3')).toBe(false)
     expect(isTlsMaxVersionIncompatibleWithHttp3('HTTP/3', '1.2', 'http')).toBe(true)
     expect(isTlsMaxVersionIncompatibleWithHttp3('existing-auto', '1.2', 'http/3')).toBe(false)
+  })
+})
+
+describe('canonical groups as the Author navigation', () => {
+  const protocols = [...SCRIPT_PROTOCOL_OPTIONS.map(option => option.value as string), 'http/2', 'java_vuser']
+
+  it('files every catalog field an Author panel renders in a group that shows that panel', () => {
+    const missing: string[] = []
+    // A field the Author view has no control for (browser session settings)
+    // is set in the script source; search never offers it.
+    for (const field of RUNTIME_CONFIG_FIELDS.filter(candidate => candidate.scopes.includes('author') && runtimePathHasPanel(candidate.path, 'author'))) {
+      const fieldProtocols = field.protocols.includes('*') ? ['http'] : field.protocols
+      for (const protocol of fieldProtocols) {
+        const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })
+        if (!location) continue // no Author panel renders the field for this protocol
+        const same = (panel: { section: string; httpTransportTab?: string }) => panel.section === location.section && (location.section !== 'http' || panel.httpTransportTab === location.httpTransportTab)
+        // Shown in the group, or pointed to from it (a browser script's
+        // Playwright tab spans several groups and is kept whole).
+        const shown = getCanonicalGroupPanels(field.group, protocol, { webSocketSteps: true }).some(same)
+          || getCanonicalGroupPanelPointers(field.group, protocol, 'author', { webSocketSteps: true }).some(same)
+        if (!shown) missing.push(`${field.path} (${protocol}): ${field.group} does not show ${location.section}${location.httpTransportTab ? `/${location.httpTransportTab}` : ''}`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('lists for each sub-grouped panel exactly the groups its catalog fields are filed in', () => {
+    const problems: string[] = []
+    for (const [section, groups] of Object.entries(RUNTIME_PANEL_SUB_GROUPS)) {
+      const catalogGroups = new Set(RUNTIME_CONFIG_FIELDS
+        .filter(field => field.scopes.includes('author'))
+        .filter(field => field.protocols.some(protocol => getRuntimeFieldLocation(field.path, protocol === '*' ? 'http' : protocol, { webSocketSteps: true })?.section === section))
+        .map(field => field.group))
+      const declared = new Set(groups)
+      for (const group of catalogGroups) if (!declared.has(group)) problems.push(`${section}: catalog files a field in ${group}`)
+      for (const group of declared) if (!catalogGroups.has(group)) problems.push(`${section}: declares ${group} with no catalog field there`)
+    }
+    expect(problems).toEqual([])
+  })
+
+  it.each(protocols)('shows every Author panel of a %s script in at least one group, and every group in the panel order', protocol => {
+    const shown = CANONICAL_RUNTIME_GROUP_IDS.flatMap(groupId => getCanonicalGroupPanels(groupId, protocol, { webSocketSteps: true }))
+    const available = RUNTIME_PANEL_ORDER.filter(panel => runtimeSettingsSectionIsAvailable(panel.section, protocol, { webSocketSteps: true })
+      && (!panel.httpTransportTab || httpTransportTabIsAvailable(panel.httpTransportTab, protocol)))
+    for (const panel of available) {
+      expect(shown.some(candidate => candidate.section === panel.section && candidate.httpTransportTab === panel.httpTransportTab), `${panel.section}${panel.httpTransportTab ? `/${panel.httpTransportTab}` : ''}`).toBe(true)
+    }
+  })
+
+  it('splits the HTTP transport tabs over their groups and the protocol sections over theirs', () => {
+    const tabs = (groupId: Parameters<typeof getCanonicalGroupPanels>[0]) => getCanonicalGroupPanels(groupId, 'http').filter(panel => panel.section === 'http').map(panel => panel.httpTransportTab)
+    expect(tabs('transport_connections')).toEqual(['connection', 'timeouts'])
+    expect(tabs('security_proxy_auth')).toEqual(['tls', 'proxy', 'authentication'])
+    expect(tabs('protocol_behavior_session')).toEqual(['request_defaults', 'session_cache'])
+    expect(getCanonicalGroupPanels('security_proxy_auth', 'kafka').map(panel => panel.section)).toEqual(['kafka'])
+    expect(getCanonicalGroupPanels('security_proxy_auth', 'soap').map(panel => panel.section)).toEqual(['http', 'http', 'http', 'soap'])
+    expect(getCanonicalGroupPanels('target_identity', 'jms-solace').map(panel => panel.section)).toEqual(['script_config', 'imported_source', 'jms'])
+    expect(getCanonicalGroupPanels('security_proxy_auth', 'websocket')).toEqual([])
+    // A browser script's Playwright tab lays its settings out in the five
+    // groups the catalog files them under, so no group points elsewhere.
+    for (const groupId of BROWSER_TAB_SUB_GROUPS) {
+      expect(getCanonicalGroupPanels(groupId, 'browser'), groupId).toContainEqual({ section: 'http', httpTransportTab: 'browser' })
+      expect(getCanonicalGroupPanelPointers(groupId, 'browser', 'author'), groupId).toEqual([])
+    }
+    expect(getCanonicalGroupPanels('think_time', 'browser')).not.toContainEqual({ section: 'http', httpTransportTab: 'browser' })
   })
 })

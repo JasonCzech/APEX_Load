@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
 
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+
 import {
   parseLines,
   parseOptionalInteger,
@@ -14,6 +16,11 @@ import {
  * pkg/dsl/config_catalog.go path it edits) so parity tests can check what the
  * view renders against the catalog.
  */
+
+/** The catalog label (with unit) of the path a control edits, so every surface names it alike; the caller's label covers paths the catalog lacks. */
+function fieldLabel(path: string, fallback: string): string {
+  return runtimeConfigFieldDisplayLabel(path) ?? fallback
+}
 
 interface FieldShellProps {
   label: string
@@ -33,7 +40,7 @@ function FieldShell({ label, path, fullWidth, hint, children }: FieldShellProps)
   )
 }
 
-export function TextField({ label, path, value, onChange, placeholder, fullWidth }: {
+export function TextField({ label: callerLabel, path, value, onChange, placeholder, fullWidth }: {
   label: string
   path: string
   value: string | undefined
@@ -41,6 +48,7 @@ export function TextField({ label, path, value, onChange, placeholder, fullWidth
   placeholder?: string
   fullWidth?: boolean
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <FieldShell label={label} path={path} fullWidth={fullWidth}>
       <input value={value || ''} placeholder={placeholder} onChange={event => onChange(event.target.value)} />
@@ -54,7 +62,7 @@ export function TextField({ label, path, value, onChange, placeholder, fullWidth
  * reference is labelled as a reference to the named project secret: the
  * secret's value never reaches this view.
  */
-export function CredentialField({ label, path, value, onChange, placeholder, fullWidth }: {
+export function CredentialField({ label: callerLabel, path, value, onChange, placeholder, fullWidth }: {
   label: string
   path: string
   value: string | undefined
@@ -62,6 +70,7 @@ export function CredentialField({ label, path, value, onChange, placeholder, ful
   placeholder?: string
   fullWidth?: boolean
 }) {
+  const label = fieldLabel(path, callerLabel)
   const references = secretReferenceNames(value)
   return (
     <FieldShell
@@ -88,13 +97,14 @@ export function CredentialField({ label, path, value, onChange, placeholder, ful
 }
 
 /** A field whose value is the logical name of a project secret (dsn_secret, sasl_password_secret, ...). */
-export function SecretNameField({ label, path, value, onChange, placeholder }: {
+export function SecretNameField({ label: callerLabel, path, value, onChange, placeholder }: {
   label: string
   path: string
   value: string | undefined
   onChange: (value: string) => void
   placeholder?: string
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <FieldShell
       label={label}
@@ -113,7 +123,7 @@ export function SecretNameField({ label, path, value, onChange, placeholder }: {
   )
 }
 
-export function SelectField({ label, path, value, defaultValue, unsetLabel, onChange }: {
+export function SelectField({ label: callerLabel, path, value, defaultValue, unsetLabel, keepUnsetChoice = false, onChange }: {
   label: string
   path: ProtocolRuntimeSelectPath
   value: string | undefined
@@ -124,36 +134,83 @@ export function SelectField({ label, path, value, defaultValue, unsetLabel, onCh
    * shows this blank choice instead of a value the script does not store.
    */
   unsetLabel?: string
+  /**
+   * Keeps the unsetLabel choice listed after a value is chosen, so a field
+   * whose unset state means something (auto-detect) can return to it; it then
+   * writes "".
+   */
+  keepUnsetChoice?: boolean
   onChange: (value: string) => void
 }) {
+  const label = fieldLabel(path, callerLabel)
   const options = selectOptionsWithStored(path, value)
   const unset = value === undefined || value === ''
   return (
     <FieldShell label={label} path={path}>
       <select aria-label={label} value={unset && unsetLabel ? '' : value ?? defaultValue ?? ''} onChange={event => onChange(event.target.value)}>
-        {unset && unsetLabel && <option value="">{unsetLabel}</option>}
+        {(unset || keepUnsetChoice) && unsetLabel && <option value="">{unsetLabel}</option>}
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </FieldShell>
   )
 }
 
-export function CheckboxField({ label, path, checked, onChange }: {
+/** A checkbox; `caution` keeps a context warning (e.g. test-only use) beside the catalog label. */
+export function CheckboxField({ label: callerLabel, path, checked, onChange, caution }: {
   label: string
   path: string
   checked: boolean
   onChange: (checked: boolean) => void
+  caution?: string
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <label className="checkbox-label" data-catalog-path={path}>
       <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
       <span>{label}</span>
+      {caution && <small className="form-hint" data-testid="runtime-field-caution">{caution}</small>}
     </label>
   )
 }
 
+/**
+ * A catalog tri-state boolean: Default (the catalog's engine default, which
+ * leaves the key unset), Enabled or Disabled. Choosing Default writes
+ * undefined, so an explicit value can always be cleared.
+ */
+export function TriStateField({ label: callerLabel, path, value, onChange, enabledLabel = 'Enabled', disabledLabel = 'Disabled', hint, disabled }: {
+  label?: string
+  path: string
+  value: boolean | null | undefined
+  onChange: (value: boolean | undefined) => void
+  enabledLabel?: string
+  disabledLabel?: string
+  hint?: ReactNode
+  disabled?: boolean
+}) {
+  const label = fieldLabel(path, callerLabel ?? path)
+  const engineDefault = runtimeConfigField(path)?.default
+  const defaultLabel = typeof engineDefault === 'boolean'
+    ? `Default (${(engineDefault ? enabledLabel : disabledLabel).toLowerCase()})`
+    : 'Default'
+  return (
+    <FieldShell label={label} path={path} hint={hint}>
+      <select
+        aria-label={label}
+        disabled={disabled}
+        value={value === undefined || value === null ? '' : String(value)}
+        onChange={event => onChange(event.target.value === '' ? undefined : event.target.value === 'true')}
+      >
+        <option value="">{defaultLabel}</option>
+        <option value="true">{enabledLabel}</option>
+        <option value="false">{disabledLabel}</option>
+      </select>
+    </FieldShell>
+  )
+}
+
 /** An optional whole number: empty means unset (the backend default applies). */
-export function IntegerField({ label, path, value, onChange, placeholder, min, max }: {
+export function IntegerField({ label: callerLabel, path, value, onChange, placeholder, min, max }: {
   label: string
   path: string
   value: number | null | undefined
@@ -162,6 +219,7 @@ export function IntegerField({ label, path, value, onChange, placeholder, min, m
   min?: number
   max?: number
 }) {
+  const label = fieldLabel(path, callerLabel)
   return (
     <FieldShell label={label} path={path}>
       <input
@@ -183,7 +241,7 @@ export function IntegerField({ label, path, value, onChange, placeholder, min, m
  * the stored list, so pressing Enter at the end of a line keeps the new line
  * instead of the re-render dropping it.
  */
-export function LineListField({ label, path, value, onChange, placeholder, rows = 3 }: {
+export function LineListField({ label: callerLabel, path, value, onChange, placeholder, rows = 3 }: {
   label: string
   path: string
   value: string[] | undefined
@@ -191,6 +249,7 @@ export function LineListField({ label, path, value, onChange, placeholder, rows 
   placeholder?: string
   rows?: number
 }) {
+  const label = fieldLabel(path, callerLabel)
   const stored = (value || []).join('\n')
   const [draft, setDraft] = useState<string | null>(null)
   const shown = draft !== null && parseLines(draft).join('\n') === stored ? draft : stored
@@ -220,7 +279,7 @@ export function LineListField({ label, path, value, onChange, placeholder, rows 
  * key reaches the backend. Values stay readable; a {{secret.NAME}} value is
  * labelled as a project secret reference.
  */
-export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder, valuePlaceholder, addLabel }: {
+export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder, valuePlaceholder, addLabel, hint }: {
   label: string
   path: string
   value: Record<string, string> | undefined
@@ -228,6 +287,8 @@ export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder,
   keyPlaceholder: string
   valuePlaceholder: string
   addLabel: string
+  /** One line under the heading saying what a key and a value are. */
+  hint?: string
 }) {
   const stored = value || {}
   // Rows keep the order the author sees. A JS object lists integer-like keys
@@ -260,6 +321,7 @@ export function KeyValueMapField({ label, path, value, onChange, keyPlaceholder,
   return (
     <div className="settings-sub-group full-width" data-catalog-path={path} role="group" aria-label={label}>
       <h5>{label}</h5>
+      {hint && <small className="field-hint">{hint}</small>}
       {entries.length === 0 && <div className="cell-muted">No entries defined.</div>}
       {entries.map(([key, entryValue], index) => {
         const draft = keyDraft?.key === key ? keyDraft.text : null
@@ -345,9 +407,10 @@ export function UnsupportedStoredValue({ label, path, value, reason, onClear }: 
   onClear: () => void
 }) {
   return (
-    <div className="parameter-empty-state full-width" role="status" data-unsupported-stored-value={path}>
-      <strong>{label}</strong> is set to <code>{value}</code>. {reason}
-      <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>Remove {label.toLowerCase()}</button>
+    <div className="parameter-empty-state full-width" data-unsupported-stored-value={path}>
+      {/* The status announces the notice; its action stays outside it. */}
+      <span role="status"><strong>{label}</strong> is set to <code>{value}</code>. {reason}</span>
+      {' '}<button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>Remove {label.toLowerCase()}</button>
     </div>
   )
 }

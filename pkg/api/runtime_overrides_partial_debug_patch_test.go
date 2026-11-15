@@ -57,8 +57,9 @@ func TestPartialOverrideDebugStartHonorsCompactIterationsInPartialOverride(t *te
 		t.Fatalf("status = %d, want 200 body=%s", resp.Code, resp.Body.String())
 	}
 	session := waitForScriptDebugStatus(t, server.scriptDebug, sessionID, ScriptDebugCompleted)
-	if session.LogLevel != "debug" {
-		t.Fatalf("session.LogLevel = %q, want debug from the listed path", session.LogLevel)
+	// log.level is the VUser log level; the debugger keeps its own default.
+	if session.LogLevel != "info" {
+		t.Fatalf("session.LogLevel = %q, want the debugger default info (log.level is the VUser log level)", session.LogLevel)
 	}
 	if executed != 3 {
 		t.Fatalf("executed actions = %d, want 3 from the compact iterations alias", executed)

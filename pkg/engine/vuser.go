@@ -41,6 +41,9 @@ type VUser struct {
 	unredactedDebug   bool
 	// debugSecretMask hides secret-store values from unredacted debug output.
 	debugSecretMask *RedactionConfig
+	// debugSecretMaskProbe publishes debugSecretMask to the protocol's
+	// platform-value probe, which can run off the VUser goroutine.
+	debugSecretMaskProbe atomic.Pointer[RedactionConfig]
 	// debugSecretMaskValues is the cumulative value set behind debugSecretMask.
 	debugSecretMaskValues map[string]struct{}
 	debugRetryEvidence    *ReplayActionEvent
@@ -92,14 +95,16 @@ type VUser struct {
 	// best-effort script-sourced contribution to be abandoned for this VUser, so
 	// the warning is surfaced once instead of on every rebuild.
 	scriptSourcedRedactionDropped bool
-	SnapshotStore                 *SnapshotStore
-	PauseControl                  PauseController
-	IterationRateLimiter          *TokenBucket
-	ThroughputCap                 *GroupThroughputCap // spaces iteration starts to the group's TPS target
-	Rendezvous                    *RendezvousCoordinator
-	DistributedRendezvous         *rendezvous.Aggregator
-	rendezvousRounds              map[string]uint64
-	ExecutionGoals                *ExecutionGoalLimiter
+	// redactionNotices is the run's shared drop record (nil outside a run).
+	redactionNotices      *scriptSourcedRedactionNotices
+	SnapshotStore         *SnapshotStore
+	PauseControl          PauseController
+	IterationRateLimiter  *TokenBucket
+	ThroughputCap         *GroupThroughputCap // spaces iteration starts to the group's TPS target
+	Rendezvous            *RendezvousCoordinator
+	DistributedRendezvous *rendezvous.Aggregator
+	rendezvousRounds      map[string]uint64
+	ExecutionGoals        *ExecutionGoalLimiter
 	// HardStopCtx, when set, is cancelled only on hard stops (duration
 	// timeout, explicit stop/abort) — not when ExecutionGoals exhausts a
 	// shared goal. An iteration that already claimed a goal reservation runs
@@ -850,11 +855,11 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 	if result != nil {
 		vu.noteSourceTransactionResult(action, result.Success)
 	}
-	if result != nil && result.Success && (lc.logCfg.OnErrorOnly || lc.logCfg.Level == "extended") {
+	if result != nil && result.Success && (lc.logCfg.OnErrorOnly || lc.logCfg.Level == logLevelExtended) {
 		logger.Info(phase+" action ok", actionLogAttrs(action.Name, resolved, result, lc.logCfg, false, vu.RedactionConfig)...)
 	}
 	if result != nil && !result.Success {
-		if lc.logCfg.OnErrorOnly || lc.logCfg.Level == "extended" {
+		if lc.logCfg.OnErrorOnly || lc.logCfg.Level == logLevelExtended {
 			logger.Error(phase+" action unsuccessful", "action", action.Name, "status", result.StatusCode, "error", result.ErrorMessage)
 		} else {
 			logger.Warn(phase+" action unsuccessful", "action", action.Name, "error", result.ErrorMessage)

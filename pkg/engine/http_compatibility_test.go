@@ -38,7 +38,7 @@ func TestIterationNotificationLoadAndReplayLifecycle(t *testing.T) {
 				if fail {
 					script.Protocol = "iteration-notification-failure"
 				}
-				protocol.Register(script.Protocol, func() protocol.Protocol { return p })
+				registerTestProtocol(script.Protocol, func() protocol.Protocol { return p })
 				report, err := ReplayScript(context.Background(), script, ReplayOptions{IgnoreThinkTime: true})
 				if err != nil || report.Success == fail {
 					t.Fatalf("report=%+v err=%v", report, err)

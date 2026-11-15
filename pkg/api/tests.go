@@ -1057,6 +1057,7 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned.ELKCapture = cloneELKCaptureConfig(test.ELKCapture)
 	cloned.DynatraceCapture = cloneDynatraceCaptureConfig(test.DynatraceCapture)
 	cloned.MonitorBindings = cloneMonitorBindings(test.MonitorBindings)
+	cloned.ScriptSourcedRedactionDroppedGroups = append([]string(nil), test.ScriptSourcedRedactionDroppedGroups...)
 	cloned.TraceContext = cloneRunTraceContext(test.TraceContext)
 	cloned.JointEvidence = test.JointEvidence.Clone()
 	cloned.AnalysisPolicySelections = cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)
@@ -1597,28 +1598,47 @@ func (tr *TestRunner) DeleteTestDurable(id string) (bool, error) {
 	if tr == nil || !tr.isExecutionLeader() {
 		return false, errNotExecutionLeader
 	}
+	deleted, removed, err := tr.deleteTestDurable(id)
+	if deleted && len(removed.names) > 0 {
+		// Retire the governed runtime credentials only this run referenced,
+		// holding the project's gate exclusively so a run created from the
+		// same scenario cannot persist a reference in between.
+		tr.retireRuntimeOverrideSecretsFenced(removed.projectID, removed.names, "test", removed.id, systemTestCreationActor("controller:test-delete"), "test_deleted", nil)
+	}
+	return deleted, err
+}
+
+// deletedTestRuntimeSecrets names a deleted run and the governed runtime
+// credentials it referenced.
+type deletedTestRuntimeSecrets struct {
+	id, projectID string
+	names         map[string]struct{}
+}
+
+func (tr *TestRunner) deleteTestDurable(id string) (bool, deletedTestRuntimeSecrets, error) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	id = tr.resolveRefKeyLocked(id)
 	test, ok := tr.tests[id]
 	if !ok {
-		return false, nil
+		return false, deletedTestRuntimeSecrets{}, nil
 	}
 	if managedTestDeletionBlocked(test) {
-		return false, nil // Can't delete active tests
+		return false, deletedTestRuntimeSecrets{}, nil // Can't delete active tests
 	}
 	result, err := tr.deleteStoredTest(id)
 	if err != nil {
-		return false, err
+		return false, deletedTestRuntimeSecrets{}, err
 	}
 	switch result {
 	case storage.LeaseFencedDeleteMissing, storage.LeaseFencedDeleteActive:
-		return false, nil
+		return false, deletedTestRuntimeSecrets{}, nil
 	case storage.LeaseFencedDeleteDeleted:
 		// Continue with replica-local index cleanup below.
 	default:
-		return false, fmt.Errorf("unexpected durable test delete result %q", result)
+		return false, deletedTestRuntimeSecrets{}, fmt.Errorf("unexpected durable test delete result %q", result)
 	}
+	removed := deletedTestRuntimeSecrets{id: test.ID, projectID: test.ProjectID, names: managedTestRuntimeSecretNames(test)}
 	deleteGroupMetricsHistoryCache(id)
 	if tr.storedHistoryCache != nil {
 		tr.storedHistoryCache.deleteTest(id)
@@ -1630,7 +1650,7 @@ func (tr *TestRunner) DeleteTestDurable(id string) (bool, error) {
 	tr.phaseLogs.Delete(id)
 	delete(tr.archives, id)
 	tr.archiveReadCaches().forgetRunArchiveCache(id)
-	return true, nil
+	return true, removed, nil
 }
 
 func managedTestDeletionBlocked(test *ManagedTest) bool {

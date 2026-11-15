@@ -42,6 +42,43 @@ func TestTopLevelSubcommandsDocumentedInUsageAndReadme(t *testing.T) {
 	}
 }
 
+// A v1 runtime override (no override_fields) replaces most sections whole but
+// merges web_runtime, java_vuser, the compact browser block and env; the help
+// and the CI guide must say so, and must not promise more than apexctl does.
+func TestRuntimeOverridesHelpAndCIGuideDescribeBothShapes(t *testing.T) {
+	usage := strings.Join(strings.Fields(capturePrintUsage(t)), " ")
+	start := strings.Index(usage, "--runtime-overrides JSON")
+	end := strings.Index(usage, "--runtime-overrides-file PATH")
+	if start < 0 || end < start {
+		t.Fatal("apexctl run help has no --runtime-overrides entry")
+	}
+	usage = usage[start:end]
+	for _, phrase := range []string{
+		"web_runtime, java_vuser, the compact browser block and env merge the values given",
+		"credentials apexctl recognizes are scrubbed from its output",
+		"docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows",
+	} {
+		if !strings.Contains(usage, phrase) {
+			t.Errorf("apexctl run help must say %q", phrase)
+		}
+	}
+	for _, overclaim := range []string{"never printed", "GitHub OIDC"} {
+		if strings.Contains(usage, overclaim) {
+			t.Errorf("apexctl run help must not say %q", overclaim)
+		}
+	}
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "CICD_INTEGRATION.md"))
+	if err != nil {
+		t.Fatalf("read CICD_INTEGRATION.md: %v", err)
+	}
+	text := string(guide)
+	for _, phrase := range []string{"### Per-run runtime overrides", "--runtime-overrides", "override_fields", "{{secret.NAME}}", "`apexctl ci run` does not take runtime overrides", "RUNTIME_SETTINGS_PARITY.md#runtime-override-rows"} {
+		if !strings.Contains(text, phrase) {
+			t.Errorf("CICD_INTEGRATION.md must mention %q", phrase)
+		}
+	}
+}
+
 func collectTopLevelSubcommands(t *testing.T) []string {
 	t.Helper()
 
@@ -203,4 +240,35 @@ func readmeMentionsSubcommand(readme string, cmd string) bool {
 		}
 	}
 	return false
+}
+
+// The runtime settings reference records apexctl's deliberate scope limits;
+// the refusals the CLI prints must point where that record says.
+func TestRuntimeSettingsReferenceRecordsApexctlScopeDecisions(t *testing.T) {
+	reference, err := os.ReadFile(filepath.Join("..", "..", "docs", "RUNTIME_SETTINGS_PARITY.md"))
+	if err != nil {
+		t.Fatalf("read RUNTIME_SETTINGS_PARITY.md: %v", err)
+	}
+	text := strings.Join(strings.Fields(string(reference)), " ")
+	for _, phrase := range []string{
+		"## Scope Decisions",
+		"### apexctl runtime overrides need the controller",
+		"a local run refuses the flags",
+		"`apexctl ci run`, in either execution mode, takes no runtime overrides",
+		"### apexctl console text is shape-scrubbed in both modes",
+		"secret-store values are always hidden",
+		"### Run logic blocks are edited in the script",
+		"### New Test run defaults are quick-edit cards",
+	} {
+		if !strings.Contains(text, phrase) {
+			t.Errorf("RUNTIME_SETTINGS_PARITY.md must say %q", phrase)
+		}
+	}
+	local := parseRunArgs([]string{"--script", "s.json", "--runtime-overrides", `{}`})
+	if local.err == nil || !strings.Contains(local.err.Error(), "--runtime-overrides requires --api") {
+		t.Errorf("a local run must refuse --runtime-overrides, got %v", local.err)
+	}
+	if _, err := parseCIArgs([]string{"--execution-mode", "local", "--publish-check=false", "--script-path", "s.json", "--runtime-overrides", `{}`}); err == nil || !strings.Contains(err.Error(), "apexctl run --api") {
+		t.Errorf("apexctl ci run must refuse --runtime-overrides naming apexctl run --api, got %v", err)
+	}
 }

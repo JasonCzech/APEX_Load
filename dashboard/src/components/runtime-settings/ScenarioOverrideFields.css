@@ -1,10 +1,20 @@
 /* Scenario and group override editor: per-field provenance and reset, and the
    panel list of overrides a panel's own controls do not show. */
+/* A wide field (a map, list, textarea or broker list) takes a whole row of
+   the auto-fit field grid instead of one narrow column. */
+.scenario-browser-grid-wide {
+  grid-column: 1 / -1;
+}
 .runtime-override-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+.runtime-override-field-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger-text);
 }
 .runtime-override-field-meta {
   display: flex;
@@ -19,6 +29,35 @@
 .runtime-override-reset,
 .runtime-override-secret-clear {
   font-size: 12px;
+}
+/* Per-field actions (Reset to inherited, Clear stored secret, Override with
+   no value, the summary's Clear) are tap targets: at least 24 px tall, 44 px
+   on touch screens, and as wide as their text, not the field. The global
+   .link-button stays unpadded for links inside running text. */
+.runtime-override-reset,
+.runtime-override-secret-clear,
+.runtime-override-summary .link-button {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 24px;
+  padding: 2px 4px;
+  margin-inline-start: -4px;
+}
+@media (pointer: coarse) {
+  .runtime-override-reset,
+  .runtime-override-secret-clear,
+  .runtime-override-summary .link-button {
+    min-height: 44px;
+  }
+}
+.runtime-override-secret-reference {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.runtime-override-run-secret-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .runtime-override-panel-list {
   margin-top: 12px;
@@ -40,6 +79,9 @@
   align-items: center;
   gap: 8px;
 }
+.runtime-override-panel-label {
+  font-weight: 600;
+}
 .runtime-override-panel-value {
   color: var(--text-secondary);
   overflow-wrap: anywhere;
@@ -58,6 +100,13 @@
   flex: 1 1 160px;
   min-width: 0;
 }
+.runtime-override-kv-removed code {
+  color: var(--text-muted);
+}
+.runtime-override-kv-warning {
+  margin: 0;
+  color: var(--warning-text);
+}
 .runtime-override-kv-row .form-error {
   flex: 1 0 100%;
   margin: 0;
@@ -73,4 +122,79 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* A canonical group shows its panels as headed sub-sections; a protocol's
+   sub-section heads its catalog subgroups (Consumer, TLS, OAuth) with real
+   headings, not label-sized text. Fields align on their bottom edge, so a
+   long label that wraps does not push its input out of the row. */
+.runtime-override-subsection + .runtime-override-subsection {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.runtime-override-subsection > .runtime-group-subsection-heading,
+.runtime-override-subsection .http-transport-subsection > .runtime-group-subsection-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+.runtime-override-subsection .http-transport-subsection + .http-transport-subsection {
+  margin-top: 16px;
+}
+.runtime-protocol-override-group .runtime-protocol-override-subheading {
+  margin: 12px 0 6px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+.runtime-override-subsection .scenario-browser-grid {
+  align-items: end;
+}
+.runtime-override-secret-restore {
+  font-size: 12px;
+}
+.runtime-override-stored-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Says the layer overrides a whole section (Java VUser, browser emulation),
+   with the action that clears it. */
+.runtime-override-active-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--warning-rgb), 0.08);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+/* The group view takes focus when a rail pill opens it; a pointer click
+   needs no ring around the whole view. */
+.runtime-override-group-view:focus:not(:focus-visible) {
+  outline: none;
+}
+/* A Web/HTTP list field with its inherited note beside the label, not inside it. */
+.runtime-inherited-unit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.runtime-inherited-unit-field .form-hint {
+  margin: 0;
+}
+/* An entry that cannot be stored as typed (a capability that is not a number
+   or valid JSON, a key this layer already sets) is marked beside its error. */
+.runtime-override-kv-row .settings-input[aria-invalid='true'] {
+  border-color: var(--danger);
 }

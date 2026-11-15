@@ -78,7 +78,7 @@ export interface ReplayOptionsState {
    * runtime_overrides and applied by the controller to a clone of the script.
    * They never touch script.config; see debugSessionOverrides.ts for the
    * precedence against the Debug options above. Not part of
-   * DEFAULT_REPLAY_OPTIONS, so Reset session options clears them.
+   * DEFAULT_REPLAY_OPTIONS, so Reset all debug options clears them.
    */
   runtimeOverrides?: ScenarioRuntimeSettingsDraft
 }

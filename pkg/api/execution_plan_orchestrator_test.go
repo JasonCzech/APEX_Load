@@ -103,7 +103,7 @@ func TestBuildPlanEntryCreateRequest(t *testing.T) {
 		ScenarioID:       "scn-1",
 		ScenarioName:     "Checkout",
 		TimeslotID:       &entryTS,
-		RuntimeOverrides: json.RawMessage(`{"iterations":2}`),
+		RuntimeOverrides: json.RawMessage(`{"think_time":{"type":"recorded","multiplier":2},"override_fields":["think_time.multiplier"]}`),
 		DataPools: []storage.ScenarioDataPoolBinding{
 			{ID: "b1", PoolID: "pool-9", Alias: "users"},
 		},
@@ -123,8 +123,11 @@ func TestBuildPlanEntryCreateRequest(t *testing.T) {
 	if len(req.DataPools) != 1 || req.DataPools[0].PoolID != "pool-9" {
 		t.Fatalf("data pools not mapped: %+v", req.DataPools)
 	}
-	if req.RuntimeSettings == nil {
-		t.Fatalf("runtime overrides not parsed")
+	if req.RuntimeSettings == nil || req.RuntimeSettings.ThinkTime == nil || req.RuntimeSettings.ThinkTime.Multiplier != 2 {
+		t.Fatalf("runtime overrides not parsed: %+v", req.RuntimeSettings)
+	}
+	if fields := req.RuntimeSettings.OverrideFields; len(fields) != 1 || fields[0] != "think_time.multiplier" {
+		t.Fatalf("override_fields = %v, want [think_time.multiplier]", fields)
 	}
 
 	// Falls back to the plan-level timeslot when the entry has none.

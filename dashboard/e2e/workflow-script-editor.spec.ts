@@ -252,7 +252,7 @@ test('authored script goals survive an unrelated editor save and canonical reope
   await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   const workbench = page.getByRole('region', { name: 'Author center workbench' })
-  await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+  await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
   const baseURL = workbench.getByRole('textbox', { name: 'Base URL' })
   await expect(baseURL).toHaveValue('http://127.0.0.1:1')
   await baseURL.fill('http://127.0.0.1:2')
@@ -279,7 +279,7 @@ test('authored script goals survive an unrelated editor save and canonical reope
   })
   try {
     await page.reload()
-    await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+    await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
     await expect(baseURL).toHaveValue('http://127.0.0.1:2')
     await workbench.getByRole('tab', { name: 'DSL' }).click()
     await expect.poll(() => {
@@ -335,7 +335,7 @@ test('two editors preserve stale drafts and require explicit revision review bef
     await expect(staleName).toHaveValue('Revision fixture')
     await firstName.fill('First editor saved')
     const workbench = page.getByRole('region', { name: 'Author center workbench' })
-    await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+    await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
     await workbench.getByRole('textbox', { name: 'Base URL' }).fill('http://127.0.0.1:2')
     const saved = mutation(page, 'PUT', `/api/v1/scripts/${id}`)
     await page.getByRole('button', { name: 'Save script', exact: true }).click()
@@ -659,7 +659,7 @@ test('reapply preserves own JSON header keys and explicit deletions across a rea
   await page.reload()
   const reopened = (await json(await request.get(`/api/v1/scripts/${id}?view=authoring`))).script as ScriptDefinition
   expect(reopened.config.http!.default_headers).toEqual(expectedHeaders)
-  await workbench.getByRole('tab', { name: 'Runtime Settings' }).click()
+  await workbench.getByRole('tab', { name: 'Runtime settings' }).click()
   await expect(workbench.getByRole('textbox', { name: 'Base URL' })).toHaveValue('http://127.0.0.1:2')
   await expect(page.getByRole('button', { name: 'Save script', exact: true })).toBeDisabled()
 })

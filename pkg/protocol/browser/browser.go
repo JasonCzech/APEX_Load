@@ -227,6 +227,10 @@ type Browser struct {
 	admissionRetryAt            time.Time
 	admissionRefusalLogged      bool
 	networkTasksDroppedReported int64
+	// screenshotWithheld is set when a screenshot was dropped because the
+	// run holds secret-store material; reported once per context.
+	screenshotWithheld         bool
+	screenshotWithheldReported bool
 
 	// salesforceJWT signs each new context in (session_jwt.go), or is nil.
 	salesforceJWT *salesforceJWTSession
@@ -352,6 +356,21 @@ func (b *Browser) hasRuntimeSecretMaterial() bool {
 	active := b.runtimeSecretsActive
 	b.mu.Unlock()
 	return active != nil && active()
+}
+
+// withholdsScreenshot reports whether screenshots are dropped: outside debug
+// disclosure, any secret-store material in the run (a project secret, or a
+// typed credential a run or debug override sealed as one) makes screenshot
+// retention fail closed, since pixels cannot be scrubbed. A withheld
+// screenshot is recorded so the context reports why, once.
+func (b *Browser) withholdsScreenshot() bool {
+	if b.debugDisclosureEnabled() || !b.hasRuntimeSecretMaterial() {
+		return false
+	}
+	b.mu.Lock()
+	b.screenshotWithheld = true
+	b.mu.Unlock()
+	return true
 }
 
 // SetRuntimeSecretRegistrar installs a callback so runtime-minted browser

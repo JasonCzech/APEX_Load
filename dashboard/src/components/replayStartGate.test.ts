@@ -135,7 +135,7 @@ describe('replayStartGate', () => {
   })
 
   it('lists blockers before waiting on malformed debug options, which wait under their own cause', () => {
-    const optionsError = 'Session Variables JSON is invalid.'
+    const optionsError = 'Session variables JSON is invalid.'
     expect(replayStartGate({ ...ready, optionsError })).toEqual({ kind: 'waiting', cause: 'options', reason: optionsError })
     const blockers = replayBlockers(replayReadinessIssues(preflight({ issues: [tls(0)] })), [])
     const gate = replayStartGate({ ...ready, optionsError, blockers })

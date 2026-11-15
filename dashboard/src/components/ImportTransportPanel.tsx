@@ -10,7 +10,13 @@ type Props = {
   diagnostics?: ReadonlyArray<{ code?: string; location?: string }>
   disabled?: boolean
   onApplyingChange?: (applying: boolean) => void
-  onApplied: (script: ScriptDefinition, importDraftExpiresAt?: string) => void
+  /**
+   * The protected import session of a credential-free draft. The apply
+   * replaces it with a session holding the same edits and reports the new one
+   * through onApplied; without a replacement the caller must drop it.
+   */
+  importSessionId?: string
+  onApplied: (script: ScriptDefinition, importDraftExpiresAt?: string, replacedSession?: { import_session_id: string; expires_at?: string }) => void
 }
 
 const KEEP = '__keep__'
@@ -25,7 +31,7 @@ const GATE_LABELS: Record<string, string> = {
  * nested ones included, after a preview. The server records provenance and
  * re-secures the draft.
  */
-export function ImportTransportPanel({ script, diagnostics, disabled = false, onApplyingChange, onApplied }: Props) {
+export function ImportTransportPanel({ script, diagnostics, disabled = false, onApplyingChange, importSessionId, onApplied }: Props) {
   const api = useApi()
   const rows = useMemo(() => transportRows(script, advertisedOriginsFrom(diagnostics)), [script, diagnostics])
   const [staged, setStaged] = useState<Record<string, string>>({})
@@ -52,10 +58,15 @@ export function ImportTransportPanel({ script, diagnostics, disabled = false, on
     onApplyingChange?.(true)
     setError('')
     try {
-      const response = await api.applyImportTransport({ script, edits: preview.map(({ path, origin, from, to }) => ({ path, origin, from, to })) })
+      const response = await api.applyImportTransport({
+        script,
+        edits: preview.map(({ path, origin, from, to }) => ({ path, origin, from, to })),
+        ...(importSessionId ? { import_session_id: importSessionId } : {}),
+      })
       setStaged({})
       setAnnouncement(`Applied HTTP version choices to ${response.changes.length} request${response.changes.length === 1 ? '' : 's'}.`)
-      onApplied(response.script, response.import_draft_expires_at)
+      if (response.import_session_id) onApplied(response.script, response.import_draft_expires_at, { import_session_id: response.import_session_id, expires_at: response.expires_at })
+      else onApplied(response.script, response.import_draft_expires_at)
     } catch (err) {
       setError(getErrorMessage(err, 'The HTTP version choice could not be applied.'))
     } finally {

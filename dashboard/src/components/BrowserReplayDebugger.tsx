@@ -11,6 +11,7 @@ import {
   type ScriptDebugAction,
 } from '../types'
 import { formatConsoleEntries, formatNetworkEntries } from './scriptEditorUtils'
+import { browserEvidenceWarningMessages } from './browserEvidenceWarnings'
 import RepairSuggestionList from './RepairSuggestionList'
 import { useModalDialog } from '../hooks/useModalDialog'
 
@@ -212,6 +213,7 @@ export default function BrowserReplayDebugger({
   )
   const selectedHTML = selectedEvent?.html || selectedEvent?.snapshot?.html
   const htmlError = typeof selectedEvent?.protocol_evidence?.html_capture_error === 'string' ? selectedEvent.protocol_evidence.html_capture_error : undefined
+  const evidenceWarnings = browserEvidenceWarningMessages(selectedEvent?.protocol_evidence)
   const selectedClientMetrics = eventClientMetrics(selectedEvent)
   const suggestedLocator = suggestedLocatorForEvent(selectedEvent)
   const assertionFailure = selectedEvent?.protocol_evidence?.assertion_failure as { expected?: unknown; actual?: unknown; type?: unknown } | undefined
@@ -291,7 +293,7 @@ export default function BrowserReplayDebugger({
           <h4>{mainVariant ? 'Browser Replay Cockpit' : 'Browser Debugger'}</h4>
           <p>{pageURL || sessionId || 'Waiting for the first browser event'}</p>
           {mainVariant && runtimeChips.length > 0 && (
-            <details><summary>Replay runtime</summary><div className="browser-debugger-runtime-chips" aria-label="Replay Runtime">
+            <details><summary>Replay runtime</summary><div className="browser-debugger-runtime-chips" aria-label="Replay runtime">
               {runtimeChips.map(chip => <span key={chip}>{chip}</span>)}
             </div></details>
           )}
@@ -447,6 +449,7 @@ export default function BrowserReplayDebugger({
             {selectedEvent ? (
               <div className="browser-debugger-detail-grid">
                 {htmlError && <p role="status">HTML capture failed: {htmlError}</p>}
+                {evidenceWarnings.map(message => <p role="status" key={message}>{message}</p>)}
                 {Boolean(selectedEvent.protocol_evidence_omitted_count) && <p role="status">{selectedEvent.protocol_evidence_omitted_count} protocol evidence {selectedEvent.protocol_evidence_omitted_count === 1 ? 'item was' : 'items were'} omitted or shortened by retention limits.</p>}
                 <ReplayExtractions event={selectedEvent} />
                 <div className="browser-debugger-detail-item">

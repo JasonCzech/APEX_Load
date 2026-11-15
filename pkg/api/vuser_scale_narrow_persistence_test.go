@@ -222,8 +222,16 @@ func TestStoredGroupsForLockedMarshalMatchesEncodeStoredGroups(t *testing.T) {
 			baseScript:        &dsl.Script{ID: "script-0", Name: "base", Protocol: "http"},
 			sharedDataSources: []dsl.DataSource{{Name: "users"}},
 			redactionRules:    []engine.RedactionRule{{Name: "token"}},
+			scriptRuntime: newGroupScriptRuntime(&dsl.Script{
+				ID: "script-1", Name: "checkout", Protocol: "http", Version: "3",
+				UpdatedAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
+				Config:    dsl.ScriptConfig{BaseURL: "https://shop.example.com"},
+			}),
 		},
 		{Name: "browsers", VUsers: 2},
+	}
+	if groups[0].scriptRuntime == nil {
+		t.Fatal("fixture script runtime was not recorded")
 	}
 
 	want, err := json.Marshal(encodeStoredGroups(groups))
@@ -236,6 +244,9 @@ func TestStoredGroupsForLockedMarshalMatchesEncodeStoredGroups(t *testing.T) {
 	}
 	if !bytes.Equal(want, got) {
 		t.Fatalf("narrow group payload diverged from the full-row encoding\n full: %s\nnarrow: %s", want, got)
+	}
+	if !bytes.Contains(got, []byte(`"script_runtime":`)) {
+		t.Fatalf("narrow group payload dropped the recorded script runtime: %s", got)
 	}
 
 	if empty, err := json.Marshal(storedGroupsForLockedMarshal(nil)); err != nil || string(empty) != "[]" {

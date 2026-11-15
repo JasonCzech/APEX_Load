@@ -565,6 +565,10 @@ message AssignmentAck {
   // Exact source descriptor staged before CommitWork. Absent for legacy work.
   BrowserAuthoredDefinition browser_authored_definition = 8;
   uint32 browser_document_proof_version = 9;
+  // Groups whose config.log.redact_run_evidence is on but whose script
+  // credential values exceed the generator's redaction matcher limit, so they
+  // will not be redacted from this run's evidence. Value-free: group names only.
+  repeated string script_sourced_redaction_dropped_groups = 10;
 }
 
 // JavaVMOutcome is value-free: a mode, a stable reason code and counts.

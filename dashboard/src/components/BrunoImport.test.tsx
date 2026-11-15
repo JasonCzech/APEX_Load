@@ -34,6 +34,14 @@ vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
 
+// The runtime settings review loads the served field list and applies edits
+// through the shared import settings endpoint.
+const settingsRequest = vi.hoisted(() => vi.fn())
+vi.mock('../hooks/apiClient', async importOriginal => ({
+  ...await importOriginal<typeof import('../hooks/apiClient')>(),
+  request: settingsRequest,
+}))
+
 describe('nativeReviewGuidance', () => {
   it.each([
     ['bruno_form_template_review_required', 'Form body template encoding differs'],
@@ -2773,6 +2781,68 @@ describe('BrunoImport', () => {
     const mappings = container.querySelector<HTMLTableElement>('.bruno-source-mapping-table')
     expect(mappings?.textContent).toContain('CTA/folder.yml')
     expect(mappings?.textContent).not.toContain('folder-sha')
+  })
+
+  it('edits a request’s runtime settings in the shared review table and saves them with that request', async () => {
+    settingsRequest.mockRejectedValue(new Error('served field list unavailable'))
+    const inspection = nativeInspectionFixture()
+    inspection.result.scripts[1].diagnostics = []
+    await renderAndInspect(inspection, 'folder-1')
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    const runtime = container.querySelector<HTMLElement>('#bruno-inspection-panel-runtime')!
+    const groupNav = runtime.querySelector('.import-canonical-group-nav')
+    expect(groupNav).not.toBeNull()
+    const targetGroup = Array.from(groupNav!.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.startsWith('Target & identity'))!
+    await act(async () => targetGroup.click())
+    await act(async () => Array.from(runtime.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!.click())
+    // An unapplied edit blocks saving.
+    expect(saveDraftButton()?.disabled).toBe(true)
+    await act(async () => setInput(runtime.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!, 'https://orders.example.test'))
+    const edited = { ...inspection.result.scripts[0].script, config: { ...inspection.result.scripts[0].script.config, base_url: 'https://orders.example.test' } }
+    settingsRequest.mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/scripts/import/settings') return { script: edited, findings: [], readiness: {}, secret_binding_requirements: [] }
+      throw new Error('served field list unavailable')
+    })
+    await act(async () => {
+      Array.from(runtime.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Target & identity')!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const applyCall = settingsRequest.mock.calls.find(([endpoint]) => endpoint === '/scripts/import/settings')!
+    expect(JSON.parse(applyCall[1].body).changes).toEqual([{ path: 'config.base_url', value: 'https://orders.example.test' }])
+    // The evidence shows the request as the applied edit leaves it.
+    expect(runtime.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')).toBeNull()
+    expect(runtime.textContent).toContain('https://orders.example.test')
+    expect(saveDraftButton()?.disabled).toBe(false)
+    await act(async () => {
+      saveDraftButton()?.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const payload = apiMock.commitBrunoImport.mock.calls[0][0]
+    // Only the edited request carries the change; the commit applies it server side.
+    expect(payload.runtime_settings).toEqual({ 'candidate-1': [{ path: 'config.base_url', value: 'https://orders.example.test' }] })
+  })
+
+  it('keeps an unapplied runtime settings edit when another review tab is opened and back', async () => {
+    settingsRequest.mockRejectedValue(new Error('served field list unavailable'))
+    const inspection = nativeInspectionFixture()
+    inspection.result.scripts[1].diagnostics = []
+    await renderAndInspect(inspection, 'folder-1')
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    const runtime = container.querySelector<HTMLElement>('#bruno-inspection-panel-runtime')!
+    const targetGroup = Array.from(runtime.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button'))
+      .find(button => button.textContent?.startsWith('Target & identity'))!
+    await act(async () => targetGroup.click())
+    await act(async () => Array.from(runtime.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!.click())
+    await act(async () => setInput(runtime.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!, 'https://orders.example.test'))
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-dsl')?.click())
+    // Away from the tab the edit still blocks saving.
+    expect(saveDraftButton()?.disabled).toBe(true)
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    expect(container.querySelector<HTMLInputElement>('#bruno-inspection-panel-runtime input[aria-label="Target & identity: Base URL"]')?.value).toBe('https://orders.example.test')
+    expect(saveDraftButton()?.disabled).toBe(true)
   })
 
   it('says when the requests’ own tests expect an error response', async () => {

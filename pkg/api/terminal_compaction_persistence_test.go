@@ -153,3 +153,103 @@ func TestCompatibilitySaveFencesMissingOrReplacedTerminalRuntimeSnapshot(t *test
 		})
 	}
 }
+
+func TestFinishedRunGroupRuntimeSettingsViewReadsTheDurableScripts(t *testing.T) {
+	createdAt := time.Date(2026, time.August, 4, 12, 0, 0, 0, time.UTC)
+	endedAt := createdAt.Add(time.Minute)
+	runtimeScript := &dsl.Script{ID: "runtime-script", Name: "runtime"}
+	runtimeScript.Config.BaseURL = "https://compiled.example.test"
+	baseScript := &dsl.Script{ID: "base-script", Name: "base"}
+	baseScript.Config.BaseURL = "https://script.example.test"
+	seed := &ManagedTest{
+		ID:        "terminal-runtime-view",
+		Name:      "terminal runtime view",
+		Status:    "COMPLETE",
+		ProjectID: storage.DefaultProjectID,
+		CreatedAt: createdAt,
+		EndedAt:   &endedAt,
+		Groups: []TestGroup{{
+			Name:            "Buyers",
+			ScriptID:        "runtime-script",
+			RuntimeSettings: &RuntimeSettingsOverride{BaseURL: "https://compiled.example.test"},
+			script:          runtimeScript,
+			baseScript:      baseScript,
+		}},
+	}
+	record := buildManagedTestRecord(seed)
+	store := &terminalRuntimeCompatibilityStore{
+		metricsStoreSpy: &metricsStoreSpy{listedTests: []*storage.TestRecord{record}},
+		record:          record,
+	}
+	runner := NewTestRunner(2, NewHub(), store)
+	if canonical := runner.tests[seed.ID]; canonical == nil || canonical.Groups[0].script != nil {
+		t.Fatalf("terminal run was not compacted: %#v", canonical)
+	}
+
+	view, err := runner.GetTestGroupRuntimeSettingsView(seed.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
+	if view.Editable {
+		t.Fatal("a finished run must be read-only")
+	}
+	if view.EffectiveSettings == nil || view.EffectiveSettings.BaseURL != "https://compiled.example.test" {
+		t.Fatalf("effective settings = %#v, want the compiled script's base URL", view.EffectiveSettings)
+	}
+	if view.ScriptSettings == nil || view.ScriptSettings.BaseURL != "https://script.example.test" {
+		t.Fatalf("script settings = %#v, want the base script's base URL", view.ScriptSettings)
+	}
+	// The read never puts the discarded runtime material back into memory.
+	if group := runner.tests[seed.ID].Groups[0]; group.script != nil || group.baseScript != nil {
+		t.Fatalf("view rehydrated the compacted group: %#v", group)
+	}
+}
+
+func TestFinishedRunGroupParametersViewReadsTheDurableScript(t *testing.T) {
+	createdAt := time.Date(2026, time.August, 4, 12, 0, 0, 0, time.UTC)
+	endedAt := createdAt.Add(time.Minute)
+	runtimeScript := &dsl.Script{ID: "runtime-script", Name: "runtime"}
+	runtimeScript.Parameters = []dsl.Parameter{{Name: "OrderPrefix", Type: "list", Values: []string{"A", "B"}, Update: "each_iteration", Selection: "sequential"}}
+	runtimeScript.DataSources = []dsl.DataSource{{Name: "orders", Type: "csv", InlineData: "id\n1\n2\n", FirstRowHeader: true, Strategy: "sequential"}}
+	seed := &ManagedTest{
+		ID:        "terminal-parameters-view",
+		Name:      "terminal parameters view",
+		Status:    "COMPLETE",
+		ProjectID: storage.DefaultProjectID,
+		CreatedAt: createdAt,
+		EndedAt:   &endedAt,
+		Groups: []TestGroup{{
+			Name:       "Buyers",
+			ScriptID:   "runtime-script",
+			script:     runtimeScript,
+			baseScript: runtimeScript,
+		}},
+	}
+	record := buildManagedTestRecord(seed)
+	store := &terminalRuntimeCompatibilityStore{
+		metricsStoreSpy: &metricsStoreSpy{listedTests: []*storage.TestRecord{record}},
+		record:          record,
+	}
+	runner := NewTestRunner(2, NewHub(), store)
+	if canonical := runner.tests[seed.ID]; canonical == nil || canonical.Groups[0].script != nil {
+		t.Fatalf("terminal run was not compacted: %#v", canonical)
+	}
+
+	view, err := runner.GetTestGroupParametersView(seed.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupParametersView: %v", err)
+	}
+	if view.Editable {
+		t.Fatal("a finished run must be read-only")
+	}
+	if len(view.Parameters) != 1 || view.Parameters[0].Name != "OrderPrefix" {
+		t.Fatalf("parameters = %#v, want the compiled script's OrderPrefix", view.Parameters)
+	}
+	if len(view.DataSources) != 1 || view.DataSources[0].Name != "orders" {
+		t.Fatalf("data sources = %#v, want the compiled script's orders source", view.DataSources)
+	}
+	// The read never puts the discarded runtime material back into memory.
+	if group := runner.tests[seed.ID].Groups[0]; group.script != nil || group.baseScript != nil {
+		t.Fatalf("view rehydrated the compacted group: %#v", group)
+	}
+}

@@ -16,11 +16,11 @@ var restoreServerOwnedImportSecurityMetadata = importreview.RestoreServerOwnedIm
 
 var cloneImportSecurityMetadata = importreview.CloneImportSecurityMetadata
 
-// validatePreservedImportCredentialEdits permits ordinary edits to keep only
-// credential values already present in the durable imported script. A client
-// may return either the exact raw value it received at import time or the
-// disclosure-safe stored-script projection. Introducing a new literal requires
-// a trusted import commit/session or an explicit runtime binding.
+// validatePreservedImportCredentialEdits is the retained-credential edit
+// policy for a credential-preserving import. It is permissive: nothing sourced
+// from an imported script is a secret (standing product decision), so an edit
+// may keep, change or introduce credential literals and the call always
+// returns nil. It stays a seam for the save and import paths that call it.
 var validatePreservedImportCredentialEdits = importreview.ValidatePreservedImportCredentialEdits
 
 var hasNewProjectedCredential = importreview.HasNewProjectedCredential

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -16,17 +17,23 @@ import (
 // The catalog's scenario scope must advertise exactly the paths a scenario
 // group's runtime_settings override_fields accepts. The controller-managed HAR
 // directory still parses (stored rows keep loading) but new writes refuse it
-// and runs ignore it, so it is not scenario-scoped.
+// and runs ignore it, so it is not scenario-scoped; the script-level
+// think_time.force parses too but has no runtime effect, so no override
+// surface offers it. A debug session sends the same RuntimeSettingsOverride,
+// so the debug scope follows the same rule.
 func TestConfigCatalogScenarioScopeMatchesRuntimeOverridePaths(t *testing.T) {
 	for _, entry := range dsl.ConfigCatalog() {
 		_, err := normalizeOneRuntimeOverrideField(entry.Path)
-		scenario := slices.Contains(entry.Scopes, dsl.ConfigScopeScenario)
 		managed := overrideFieldsNameManagedHARArtifactDir([]string{entry.Path})
-		if scenario && (err != nil || managed) {
-			t.Errorf("%s: scenario-scoped but override_fields rejects it: %v", entry.Path, err)
-		}
-		if !scenario && err == nil && len(entry.Scopes) > 0 && !managed {
-			t.Errorf("%s: override_fields accepts it but the catalog omits the scenario scope", entry.Path)
+		noOp := entry.Path == "config.think_time.force"
+		for _, scope := range []string{dsl.ConfigScopeScenario, dsl.ConfigScopeDebug} {
+			scoped := slices.Contains(entry.Scopes, scope)
+			if scoped && (err != nil || managed || noOp) {
+				t.Errorf("%s: %s-scoped but override_fields rejects or ignores it: %v", entry.Path, scope, err)
+			}
+			if !scoped && err == nil && len(entry.Scopes) > 0 && !managed && !noOp {
+				t.Errorf("%s: override_fields accepts it but the catalog omits the %s scope", entry.Path, scope)
+			}
 		}
 	}
 }
@@ -47,15 +54,15 @@ func TestImportSettingsKeepsTLSContractNarrowing(t *testing.T) {
 			t.Fatalf("listed TLS options %v, want [1.2 1.3]", f.Options)
 		}
 	}
-	// The import contract may narrow catalog choices but never invent one.
-	for _, f := range importSettingFields {
-		meta, ok := dsl.ConfigFieldForPath(f.Path)
-		if !ok || len(f.Options) == 0 || len(meta.Options) == 0 {
-			continue
+	// The import narrowing may drop catalog choices but never invent one.
+	for path, options := range importNarrowedSelectOptions {
+		meta, ok := dsl.ConfigFieldForPath(path)
+		if !ok {
+			t.Fatalf("%s: narrowed select is not in the catalog", path)
 		}
-		for _, option := range f.Options {
+		for _, option := range options {
 			if !slices.Contains(meta.Options, option) {
-				t.Errorf("%s: import option %q is not a catalog option %v", f.Path, option, meta.Options)
+				t.Errorf("%s: import option %q is not a catalog option %v", path, option, meta.Options)
 			}
 		}
 	}
@@ -71,7 +78,7 @@ func TestImportSettingsRejectsCredentialsInWidenedPaths(t *testing.T) {
 		{"database DSN password", "config.database.dsn_secret", `"postgres://user:Hunter2Plain@db.test/app"`},
 		{"mysql DSN userinfo", "config.database.dsn_secret", `"app:Hunter2Plain@tcp(db.test:3306)/orders"`},
 		{"connection string key", "config.kafka.properties", `{"conn":"Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=send;SharedAccessKey=AbCdEfGh1234"}`},
-		// Contract (import_settings_fields.json) paths get the same guard.
+		// Long-standing import paths get the same guard.
 		{"contract PAC token", "config.http.proxy.pac_url", `"https://pac.test/p.pac?token=Hunter2Plain"`},
 		{"contract PAC userinfo", "config.http.proxy.pac_url", `"https://u:Hunter2Plain@pac.test/p.pac"`},
 		{"contract broker userinfo", "config.kafka.brokers", `["u:Hunter2Plain@k.test:9092"]`},
@@ -141,7 +148,7 @@ func TestImportSettingsRejectsSourceOwnedJMeterFields(t *testing.T) {
 		settingChange("config.jmeter.context_confirmed", `true`),
 		settingChange("config.sampler_schedules", `[]`),
 	} {
-		if draft, errs := applyImportSettings(script, "all", []ImportSettingsChange{change}); draft != nil || errs[change.Path] != "This field is not editable in this category" {
+		if draft, errs := applyImportSettings(script, "all", []ImportSettingsChange{change}); draft != nil || errs[change.Path] != "This setting cannot be changed during import" {
 			t.Errorf("%s: source-owned edit accepted: errs=%v", change.Path, errs)
 		}
 	}
@@ -396,9 +403,9 @@ func TestImportSettingsImportedCredentialHeaderKeepsMapEditable(t *testing.T) {
 // empty selection is still accepted as unset, so an imported field that was
 // never set resubmits cleanly.
 func TestImportSettingsSelectEmptyIsUnsetNotAnOption(t *testing.T) {
-	for _, f := range importSettingFields {
+	for _, f := range widenedImportSettingFields("") {
 		if slices.Contains(f.Options, "") {
-			t.Errorf("%s: contract options list \"\" (duplicate blank option in the editor)", f.Path)
+			t.Errorf("%s: served options list \"\" (duplicate blank option in the editor)", f.Path)
 		}
 	}
 	for _, path := range []string{"config.http.version", "config.http.html_parse_mode", "config.http.proxy_mode", "config.web_runtime.network_simulation.mode"} {
@@ -743,8 +750,8 @@ func TestImportSettingsEditKeepsImportedLiteralMaskPlaceholder(t *testing.T) {
 		})
 	}
 
-	// A placeholder sent over a leaf the safe projection withholds writes the
-	// mask over the hidden value, even when the imported value carried one.
+	// A placeholder sent over a leaf a projection withholds writes the mask
+	// over the hidden value, even when the imported value carried one.
 	path := []string{"config", "http", "proxy", "url"}
 	tree := map[string]any{"config": map[string]any{"http": map[string]any{"proxy": map[string]any{"url": "http://svc:hidden@proxy.example.test/[REDACTED]"}}}}
 	withheld := map[string]any{"config": map[string]any{"http": map[string]any{"proxy": map[string]any{"url": "http://svc:[REDACTED]@proxy.example.test/[REDACTED]"}}}}
@@ -759,6 +766,23 @@ func TestImportSettingsEditKeepsImportedLiteralMaskPlaceholder(t *testing.T) {
 	}
 	if !importSettingOverwritesProtectedValue(next, prior, path, tree, visible) {
 		t.Fatal("edit adding a mask placeholder accepted")
+	}
+}
+
+// The placeholder lock reads the masking placeholder itself: on a config
+// string and on a list element it is refused as a protected value, not only by
+// the later credential checks.
+func TestImportSettingsRefusesAddedMaskPlaceholderAsProtectedValue(t *testing.T) {
+	for _, tc := range []struct{ name, path, value string }{
+		{"config string", "config.base_url", `"https://h.example.test/[REDACTED]"`},
+		{"list element", "config.http.cache_excluded_mime_types", `["text/xml","[REDACTED]"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft, errs := applyImportSettings(settingsTestScript(), "all", []ImportSettingsChange{settingChange(tc.path, tc.value)})
+			if draft != nil || errs[tc.path] != "Protected values must be managed in Credentials" {
+				t.Fatalf("placeholder edit: draft=%v errs=%v, want the protected-value refusal", draft != nil, errs)
+			}
+		})
 	}
 }
 
@@ -790,6 +814,127 @@ func TestImportSettingsResendMaskedURLNeedsEveryUnaccountedPart(t *testing.T) {
 		draft, errs := applyImportSettings(source, "all", []ImportSettingsChange{settingChange(tc.path, encode(tc.imported))})
 		if refused := draft == nil || len(errs) != 0; refused != tc.refused {
 			t.Errorf("%s: resend %q over %q refused=%v, want %v (%v)", tc.path, tc.imported, tc.draft, refused, tc.refused, errs)
+		}
+	}
+}
+
+// importedCallbackHeaders is a draft with extraActions requests and n imported
+// default headers that each carry the same access token, plus the header map
+// with every host changed and the token kept.
+func importedCallbackHeaders(t *testing.T, n, extraActions int) (*dsl.Script, map[string]string) {
+	t.Helper()
+	script := settingsTestScript()
+	for i := 0; i < extraActions; i++ {
+		script.Actions = append(script.Actions, dsl.Action{Name: fmt.Sprintf("request-%d", i), Type: "http_request", Method: "GET", Target: fmt.Sprintf("/item/%d", i), Headers: map[string]string{"X-Trace": "abcdefghijklmnopqrstuvwxyz0123456789"}})
+	}
+	const token = "access_token=Recorded1234567890abcdef"
+	script.Config.HTTP.DefaultHeaders = map[string]string{}
+	changed := map[string]string{}
+	for i := 0; i < n; i++ {
+		key := fmt.Sprintf("x-callback-%d", i)
+		script.Config.HTTP.DefaultHeaders[key] = fmt.Sprintf("https://h%d.test/p?%s", i, token)
+		changed[key] = fmt.Sprintf("https://g%d.test/p?%s", i, token)
+	}
+	return script, changed
+}
+
+func headerChange(t *testing.T, headers map[string]string) []ImportSettingsChange {
+	t.Helper()
+	raw, err := json.Marshal(headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []ImportSettingsChange{settingChange("config.http.default_headers", string(raw))}
+}
+
+// The credential post-check probes each candidate leaf against the masking
+// projections. Its cost is bounded per request: a script's actions do not
+// enter the probes, a hand-built request with very many credential-bearing
+// leaves is refused quickly instead of holding a core, and a cancelled
+// request stops.
+func TestImportSettingsCredentialPostCheckWorkIsBounded(t *testing.T) {
+	small, changed := importedCallbackHeaders(t, 20, 2000)
+	start := time.Now()
+	if draft, errs := applyImportSettings(small, "all", headerChange(t, changed)); draft == nil || len(errs) != 0 {
+		t.Fatalf("kept imported token rejected: %v", errs)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("20 header probes on a 2000-action script took %v", elapsed)
+	}
+	raw, _ := json.Marshal(small)
+	var tree map[string]any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	base, ok := importSettingProbeBase(tree, []string{"config", "http", "default_headers", "x-callback-1"}, nil)
+	if !ok || strings.Contains(string(base), "request-1999") || !strings.Contains(string(base), "x-callback-1") {
+		t.Fatalf("probe base carries the script's actions (%d bytes)", len(base))
+	}
+	typed, changed := importedCallbackHeaders(t, 20, 0)
+	changed["x-callback-3"] = "https://g3.test/p?access_token=TypedNew0987654321fedcba"
+	if draft, errs := applyImportSettings(typed, "all", headerChange(t, changed)); draft != nil || errs["config.http.default_headers"] != "Use Credentials for sensitive values" {
+		t.Fatalf("newly typed token accepted: draft=%v errs=%v", draft != nil, errs)
+	}
+
+	large, changed := importedCallbackHeaders(t, 1000, 2000)
+	start = time.Now()
+	draft, errs := applyImportSettings(large, "all", headerChange(t, changed))
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("1000 credential-bearing header changes took %v", elapsed)
+	}
+	if draft != nil || !strings.Contains(errs["config.http.default_headers"], "Too many credential-bearing values") {
+		t.Fatalf("oversized post-check = draft %v errs %v, want the bounded refusal", draft != nil, errs)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled, changed := importedCallbackHeaders(t, 20, 0)
+	if draft, errs := applyImportSettingsWithContext(ctx, cancelled, "all", headerChange(t, changed)); draft != nil || errs["category"] == "" {
+		t.Fatalf("cancelled request still applied: draft=%v errs=%v", draft != nil, errs)
+	}
+}
+
+// The probe byte cap charges a probe its whole section, so it must not refuse
+// a one-field apply on a script whose config section alone exceeds the cap.
+func TestImportSettingsOneFieldApplyOnLargeConfigIsChecked(t *testing.T) {
+	pad := strings.Repeat("plain text ", 5800)
+	padded := func() (*dsl.Script, map[string]string) {
+		script, changed := importedCallbackHeaders(t, 1, 0)
+		for i := 0; i < 40; i++ {
+			key := fmt.Sprintf("x-pad-%d", i)
+			script.Config.HTTP.DefaultHeaders[key] = pad
+			changed[key] = pad
+		}
+		return script, changed
+	}
+	script, changed := padded()
+	if draft, errs := applyImportSettings(script, "all", headerChange(t, changed)); draft == nil || len(errs) != 0 {
+		t.Fatalf("one kept imported token on a large config rejected: %v", errs)
+	}
+	typed, changed := padded()
+	changed["x-callback-0"] = "https://g0.test/p?access_token=TypedNew0987654321fedcba"
+	if draft, errs := applyImportSettings(typed, "all", headerChange(t, changed)); draft != nil || errs["config.http.default_headers"] != "Use Credentials for sensitive values" {
+		t.Fatalf("newly typed token on a large config = draft %v errs %v, want the credential refusal", draft != nil, errs)
+	}
+}
+
+// The browser proxy username, like the HTTP one, is hidden by the import's
+// masking projection, so the editor offers it as a Credentials reference: a
+// typed username is refused, a reference is accepted, and the imported
+// username resubmits unchanged.
+func TestImportSettingsBrowserProxyUsernameTakesOnlyAReference(t *testing.T) {
+	imported := func() *dsl.Script {
+		script := settingsTestScript()
+		script.Protocol = "browser"
+		script.Config.Browser.Proxy = dsl.BrowserProxyConfig{Server: "http://proxy.example.test:8080", Username: "svc"}
+		return script
+	}
+	if _, errs := applyImportSettings(imported(), "all", []ImportSettingsChange{settingChange("config.browser.proxy.username", `"alice"`)}); errs["config.browser.proxy.username"] != "Use Credentials for sensitive values" {
+		t.Fatalf("typed browser proxy username accepted: %v", errs)
+	}
+	for _, value := range []string{`"{{secret.PU}}"`, `"svc"`} {
+		if draft, errs := applyImportSettings(imported(), "all", []ImportSettingsChange{settingChange("config.browser.proxy.username", value)}); draft == nil || len(errs) != 0 {
+			t.Fatalf("browser proxy username %s rejected: %v", value, errs)
 		}
 	}
 }

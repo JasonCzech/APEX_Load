@@ -606,7 +606,7 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 		return d.Report.Manifest != nil && d.Report.Manifest.Continuity != nil && len(d.Report.Manifest.Continuity.Failovers) > 0
 	},
 	"browser": func(d *runArchiveHTMLReportData) bool {
-		return d.Report.Overview.Browser != nil || len(d.Report.AuraActions) > 0 || len(d.Report.BrowserVersionSkews) > 0 || len(d.Report.BrowserIterations) > 0 ||
+		return d.Report.Overview.Browser != nil || len(d.Report.AuraActions) > 0 || len(d.Report.BrowserVersionSkews) > 0 || len(d.Report.BrowserEvidenceWithheld) > 0 || len(d.Report.BrowserIterations) > 0 ||
 			len(d.Report.SalesforceEPT) > 0 || len(d.Report.AuraParity) > 0
 	},
 	"web2_migration": func(d *runArchiveHTMLReportData) bool { return d.Report.Web2Migration != nil },
@@ -1338,6 +1338,13 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 				}
 				*lines = append(*lines, "")
 			}
+			if len(d.Report.BrowserEvidenceWithheld) > 0 {
+				*lines = append(*lines, "Browser evidence withheld:")
+				for _, row := range d.Report.BrowserEvidenceWithheld {
+					*lines = append(*lines, fmt.Sprintf("  %s %s session(s).", row.Message, formatPDFInt(row.Sessions)))
+				}
+				*lines = append(*lines, "")
+			}
 			if len(d.Report.BrowserVersionSkews) > 0 {
 				*lines = append(*lines, "Browser version mismatches (the launched browser's major version differs):")
 				for _, skew := range d.Report.BrowserVersionSkews {
@@ -1399,6 +1406,11 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			for _, row := range d.Report.SalesforceEPT {
 				value := fmt.Sprintf("samples=%s;avg_ept_ms=%s;avg_step_ms=%s;avg_difference_ms=%s", formatCSVInt(row.Samples), formatCSVFloat(row.AvgEPTMs), formatCSVFloat(row.AvgStepMs), formatCSVFloat(row.AvgDifferenceMs))
 				if err := write("browser", "salesforce_ept", row.Step, value); err != nil {
+					return err
+				}
+			}
+			for _, row := range d.Report.BrowserEvidenceWithheld {
+				if err := write("browser", "browser_evidence_withheld", row.Code, "sessions="+formatCSVInt(row.Sessions)); err != nil {
 					return err
 				}
 			}

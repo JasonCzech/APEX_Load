@@ -53,6 +53,8 @@ export function ScenarioNameMeta({ scenario, duplicateName = false, children }: 
     {duplicateName && scenario.ref_key && <span className="script-health-token script-version-token" title="Reference">{scenario.ref_key}</span>}
     {hosts && <span className="script-health-token" title={`Specific hosts: ${hosts}`}>Specific Hosts</span>}
     {browser && <span className="script-health-token" title={`Browser: ${browser}`}>Browser</span>}
+    {/* Rows a newer build wrote, or that cannot be decoded: runs are refused until the runtime settings are saved again. */}
+    {(scenario.runtime_settings_issues?.length ?? 0) > 0 && <span className="script-health-token warning" data-testid="scenario-runtime-settings-issues" title={`${(scenario.runtime_settings_issues ?? []).join('\n')}\nOpen the scenario and choose Discard stored runtime settings for each row (or set new runtime settings for it), then save. A save that leaves a row untouched keeps it as stored.`}>Runtime settings need repair</span>}
   </div>
 }
 

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -178,4 +180,107 @@ func TestCreateTestSnapshotsRunLogicGoalsAfterRuntimeOverrides(t *testing.T) {
 			t.Fatal("two shards accepted for a run with a shared transaction goal")
 		}
 	})
+}
+
+// A row stored before the managed-directory rule named the HAR directory
+// leaf. Re-saving the scenario with that row unchanged succeeds and stores it
+// without the leaf; the row's other paths keep applying.
+func TestStoreScenarioResavesAStoredRowNamingTheManagedHARArtifactDir(t *testing.T) {
+	server, records := newRuntimeOverrideTestServer(t)
+	managed := configureManagedHARDir(t, server.runner)
+	server.runner.StoreScript(managedHARDirBrowserScript("har-resave"))
+	request := func(row *RuntimeSettingsOverride) CreateScenarioRequest {
+		return CreateScenarioRequest{Name: "resave", Duration: "1m", ScenarioMode: "vuser_driven",
+			Groups: []CreateGroupEntry{{Name: "A", ScriptID: "har-resave", VUsers: 1, RuntimeSettings: row}}}
+	}
+	scenario, err := server.runner.StoreScenario(request(&RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Locale: "fr-FR"}, OverrideFields: []string{"browser.locale"}}))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	for name, legacy := range map[string]map[string]any{
+		"leaf beside another path": {"browser_config": map[string]any{"locale": "fr-FR", "har_artifact_dir": "/elsewhere"}, "override_fields": []any{"browser.locale", "browser_config.har_artifact_dir"}},
+		"leaf alone":               {"browser_config": map[string]any{"har_artifact_dir": "/elsewhere"}, "override_fields": []any{"browser.har_artifact_dir"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			overwriteStoredGroupRuntime(t, records, scenario.ID, legacy)
+			if err := server.runner.reloadStoredScenarios(); err != nil {
+				t.Fatalf("reload: %v", err)
+			}
+			loaded, _ := server.runner.GetScenario(scenario.ID)
+			if !overrideFieldsNameManagedHARArtifactDir(loaded.Scripts[0].RuntimeSettings.OverrideFields) {
+				t.Fatalf("precondition: the loaded row does not name the leaf: %+v", loaded.Scripts[0].RuntimeSettings)
+			}
+			if _, _, err := server.runner.UpdateScenario(scenario.ID, request(loaded.Scripts[0].RuntimeSettings)); err != nil {
+				t.Fatalf("re-saving the stored row unchanged = %v, want it accepted", err)
+			}
+			saved, _ := server.runner.GetScenario(scenario.ID)
+			row := saved.Scripts[0].RuntimeSettings
+			if row != nil && (overrideFieldsNameManagedHARArtifactDir(row.OverrideFields) || (row.BrowserConfig != nil && row.BrowserConfig.HARArtifactDir != "")) {
+				t.Fatalf("stored row = %+v, want the managed leaf dropped", row)
+			}
+			if _, ok := legacy["browser_config"].(map[string]any)["locale"]; ok && (row == nil || row.BrowserConfig == nil || row.BrowserConfig.Locale != "fr-FR" || len(row.OverrideFields) != 1) {
+				t.Fatalf("stored row = %+v, want browser.locale kept", row)
+			}
+			test, err := server.runner.CreateTest(CreateTestRequest{ScenarioID: scenario.ID})
+			if err != nil {
+				t.Fatalf("CreateTest: %v", err)
+			}
+			if got := test.Groups[0].script.Config.Browser.HARArtifactDir; got != managed {
+				t.Fatalf("har_artifact_dir = %q, want %q", got, managed)
+			}
+		})
+	}
+}
+
+// Apply to groups stores the copied browser section as a scenario save would:
+// without the source script's HAR directory, so the scenario re-saves as is.
+func TestApplyScenarioRuntimeToGroupsDropsTheManagedHARArtifactDir(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	configureManagedHARDir(t, server.runner)
+	source := managedHARDirBrowserScript("har-src")
+	// A credential in the copied section makes the copy list its leaves.
+	source.Config.Browser.HTTPCredentials = dsl.BrowserHTTPCredentials{Username: "src-user", Password: "src-pw-77"}
+	source.Config.Browser.Locale = "fr-FR"
+	server.runner.StoreScript(source)
+	server.runner.StoreScript(managedHARDirBrowserScript("har-tgt"))
+	request := CreateScenarioRequest{Name: "apply", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "Source", ScriptID: "har-src", VUsers: 1}, {Name: "Target", ScriptID: "har-tgt", VUsers: 1}}}
+	scenario, err := server.runner.StoreScenario(request)
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	if _, ok, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{SourceGroup: 0, TargetGroups: []int{1}, Fields: []string{"browser_config"}}); err != nil || !ok {
+		t.Fatalf("ApplyScenarioRuntimeToGroups: ok=%v err=%v", ok, err)
+	}
+	applied, _ := server.runner.GetScenario(scenario.ID)
+	row := applied.Scripts[1].RuntimeSettings
+	if payload := rowJSONForApply(t, row); strings.Contains(payload, "har_artifact_dir") || strings.Contains(payload, "/script/chosen") {
+		t.Fatalf("target row carries the HAR directory: %s", payload)
+	}
+	if effective := effectiveGroupConfigForApply(t, server, scenario.ID, 1); effective.Browser.Locale != "fr-FR" {
+		t.Fatalf("browser settings not copied: %+v", effective.Browser)
+	}
+	request.Groups[1].RuntimeSettings = row
+	if _, _, err := server.runner.UpdateScenario(scenario.ID, request); err != nil {
+		t.Fatalf("re-saving the copied row = %v", err)
+	}
+}
+
+// Debug and replay sessions write HAR files to the controller-managed
+// directory as runs do; the script's own value is ignored.
+func TestReplayAndDebugPreparationPinsTheManagedHARArtifactDir(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	managed := configureManagedHARDir(t, server.runner)
+	script := managedHARDirBrowserScript("har-debug")
+	recorder := httptest.NewRecorder()
+	prepared, ok := server.prepareReplayOrDebugExecution(context.Background(), recorder, replayExecutionPrepOptions{ScriptID: script.ID, Script: script})
+	if !ok {
+		t.Fatalf("prepareReplayOrDebugExecution refused: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if got := prepared.Script.Config.Browser.HARArtifactDir; got != managed {
+		t.Fatalf("har_artifact_dir = %q, want the managed directory %q", got, managed)
+	}
+	if script.Config.Browser.HARArtifactDir != "/script/chosen" {
+		t.Fatalf("the caller's script was changed: %q", script.Config.Browser.HARArtifactDir)
+	}
 }

@@ -825,17 +825,25 @@ func isBrowserCapacityGroup(group TestGroup) bool {
 	return strings.TrimSpace(group.script.Config.Browser.Engine) != "" || strings.TrimSpace(group.script.Config.Browser.DeviceProfile) != ""
 }
 
+// browserDeviceProfileForCapacity resolves the device a browser group runs
+// with the way execution does: the scenario-root and group rows merge, then
+// apply onto the script, so a browser_config section (v1 or partial) wins over
+// the compact browser alias exactly as applyRuntimeOverrides decides.
 func browserDeviceProfileForCapacity(group TestGroup, runtimeSettings *RuntimeSettingsOverride) string {
-	if group.RuntimeSettings != nil && group.RuntimeSettings.Browser != nil && strings.TrimSpace(group.RuntimeSettings.Browser.DeviceProfile) != "" {
-		return strings.TrimSpace(group.RuntimeSettings.Browser.DeviceProfile)
+	merged := mergeRuntimeSettings(runtimeSettings, group.RuntimeSettings)
+	if group.script != nil {
+		return strings.TrimSpace(capacityPartialOverrideScript(group.script, merged).Config.Browser.DeviceProfile)
 	}
-	if runtimeSettings != nil && runtimeSettings.Browser != nil && strings.TrimSpace(runtimeSettings.Browser.DeviceProfile) != "" {
-		return strings.TrimSpace(runtimeSettings.Browser.DeviceProfile)
-	}
-	if group.script == nil {
+	if merged == nil {
 		return ""
 	}
-	return strings.TrimSpace(group.script.Config.Browser.DeviceProfile)
+	if merged.BrowserConfig != nil {
+		return strings.TrimSpace(merged.BrowserConfig.DeviceProfile)
+	}
+	if merged.Browser != nil {
+		return strings.TrimSpace(merged.Browser.DeviceProfile)
+	}
+	return ""
 }
 
 const (

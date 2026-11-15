@@ -293,7 +293,7 @@ func TestRunShakeoutInitializesParametersAndRedactsLiteralAndManagedSecrets(t *t
 	)
 
 	protoName := "shakeout_redaction_test_proto"
-	protocol.Register(protoName, func() protocol.Protocol {
+	registerTestProtocol(protoName, func() protocol.Protocol {
 		return &shakeoutEchoFailureProto{}
 	})
 
@@ -427,7 +427,7 @@ func TestPreflightBrowserSessionBindsRuntimeSecretRegistrarAndPreservesDynamicRe
 	}
 
 	protoName := "preflight_redaction_bind_test_proto"
-	protocol.Register(protoName, func() protocol.Protocol {
+	registerTestProtocol(protoName, func() protocol.Protocol {
 		return &preflightRedactionBindTestProto{minted: mintedSID}
 	})
 	group := GroupConfig{

@@ -257,7 +257,6 @@
   "websocket.max_message_size": "number",
   "websocket.origin": "string",
   "websocket.read_timeout_ms": "number",
-  "websocket.reconnect": "bool",
   "websocket.subprotocol": "string",
   "websocket.write_timeout_ms": "number"
 }

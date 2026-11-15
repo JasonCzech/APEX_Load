@@ -148,6 +148,10 @@ func validateRuntimeSecretProvisioningAttempt(store *SQLiteStore, attempt *Runti
 		if attempt.CommitFingerprint == "" {
 			return errors.New("scenario runtime secret provisioning attempts require a commit fingerprint")
 		}
+	case "scenario_retirement":
+		// A follower's deferred retirement of credentials a scenario change
+		// stopped referencing; the leader retires them (RefKey names the
+		// scenario).
 	default:
 		return errors.New("runtime secret provisioning attempt resource type is invalid")
 	}

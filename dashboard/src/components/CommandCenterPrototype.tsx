@@ -1729,6 +1729,11 @@ export default function CommandCenterPrototype({
         {discoveryError && <span role="alert">Run list is stale. <button type="button" className="btn btn-secondary" onClick={() => setDiscoveryRetry(value => value + 1)}>Retry active runs</button></span>}
       </nav>}
       {liveMode && <CommandLoadObservation test={displayTest} />}
+      {(displayTest.script_sourced_redaction_dropped_groups?.length ?? 0) > 0 && (
+        <p className="command-stream-note" role="status" data-testid="command-redaction-dropped">
+          Run-evidence redaction of script values was not applied for {displayTest.script_sourced_redaction_dropped_groups!.map(group => `"${group}"`).join(', ')}: the script&apos;s credential values exceed the redaction matcher limit, so they may appear in logs, snapshots and reports. Secret-store values remain redacted.
+        </p>
+      )}
       {liveMode && displayTest.live_metrics?.goal_status?.live_table_note && <p className="command-stream-note">{displayTest.live_metrics.goal_status.live_table_note}</p>}
       {liveMode && liveStreamState !== 'connected' && <p className="command-stream-note" role="status">Live stream: {liveStreamState}. Run status is polled separately; live values may be stale until the stream reconnects.</p>}
       <RunControlShelf
@@ -2466,7 +2471,7 @@ function OpsCockpitView({
             {testGroups.map(group => (
               <li key={group.name}>
                 <button type="button" className="btn btn-sm btn-secondary" aria-label={`${group.name} runtime settings`} onClick={() => onOpenPlannedGroupSettings(group.name)}>
-                  {group.name} · Runtime Settings
+                  {group.name} · Runtime settings
                 </button>
               </li>
             ))}
@@ -4663,7 +4668,7 @@ function GroupLoadTable({
             role="menuitem"
             onClick={() => selectGroupMenuItem('runtime-settings')}
           >
-            Runtime Settings
+            Runtime settings
           </button>
           <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
             Parameters

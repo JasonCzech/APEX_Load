@@ -1,12 +1,29 @@
-import type { EnterpriseArchiveFidelityReport, EnterpriseArchiveImportResult } from '../types/scriptImports'
+import type { DetectedSourceProtocol, EnterpriseArchiveFidelityReport, EnterpriseArchiveImportResult } from '../types/scriptImports'
 import type { ReplayPreflight, ScriptDefinition } from '../types/scripts'
 import { draftImportFindings, type ImportReadiness } from './importReviewIssues'
+import { unsupportedDatabaseDriverIssue } from './protocolRuntimeOptions'
 import { requirementsPreserveDestinationValues } from './secretBindingUtils'
 import { withoutInactiveProxySecretNames } from './scriptSecretReferenceModel'
 
 // The archive review's unsaved-work guard. An editor opened from the review
 // keeps it when it returns there, since the review stays open behind it.
 export const ENTERPRISE_ARCHIVE_REVIEW_GUARD_ID = 'enterprise-archive-import'
+
+// pkg/convert/enterprisearchive DetectedReviewReasonDatabaseDriver: a
+// database import routed review_only only because its driver is not linked
+// in this build (decision 4).
+const DATABASE_DRIVER_REVIEW_REASON = 'database_driver_not_in_build'
+
+/**
+ * The detected routing as the live draft has it. A database import held
+ * review_only by its driver is executable again once the draft's driver is
+ * changed to postgres or sqlite; every other routing is returned as is.
+ */
+export function withEffectiveImportMode<T extends DetectedSourceProtocol | null | undefined>(detected: T, script: ScriptDefinition | null | undefined): T {
+  if (!detected || detected.import_mode !== 'review_only' || detected.review_reason !== DATABASE_DRIVER_REVIEW_REASON) return detected
+  if (script?.protocol !== 'database' || unsupportedDatabaseDriverIssue(script)) return detected
+  return { ...detected, import_mode: 'executable' }
+}
 
 // A fidelity blocker that restates a step gate: the converter's
 // "<code> at <path>" line, or the bare code a guided repair writes
@@ -73,7 +90,10 @@ export function archiveReviewOutcome(item: ReviewState, optionsIdentity: string,
   if (savedCount > 0) return savedCount === scripts.length ? 'Saved' : `Saved ${savedCount} of ${scripts.length}`
   if (item.reviewOptionsIdentity !== optionsIdentity) return 'Needs validation'
   if (!result) return 'Review required'
-  const protocol = result.detected_protocol ?? result.summary?.detected_protocol
+  const detected = result.detected_protocol ?? result.summary?.detected_protocol
+  const protocol = scripts.length > 0 && scripts.every(script => withEffectiveImportMode(detected, script)?.import_mode === 'executable')
+    ? withEffectiveImportMode(detected, scripts[0])
+    : detected
   if (protocol?.import_mode === 'external_runner_required') return protocol.apexload_protocol === 'java_vuser' ? 'Needs runner / approval' : 'Review only'
   if (protocol && protocol.import_mode !== 'executable') return 'Review only'
   if (scripts.length === 0) return 'Review required'

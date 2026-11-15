@@ -4,8 +4,11 @@ import {
   MAX_THINK_TIME_MULTIPLIER,
   MIN_THINK_TIME_MULTIPLIER,
   canonicalThinkTimeType,
+  effectiveThinkTimeMode,
   normalizeThinkTimeMultiplier,
   thinkTimeConfigForType,
+  thinkTimeMaxBoundLabel,
+  thinkTimeShowsBounds,
   thinkTimeUsesBounds,
   thinkTimeUsesMean,
   thinkTimeUsesStdDeviation,
@@ -149,4 +152,29 @@ it('edits percentage bounds independently of millisecond distributions', () => {
 
 it('preserves zero percentage bounds omitted by Go JSON serialization', () => {
  expect(thinkTimeConfigForType({ type: 'random_percentage' }, 'random_percentage')).toEqual({ type: 'random_percentage', min_percent: 0, max_percent: 0 })
+})
+
+describe('effective think-time mode', () => {
+  it('samples the mode the engine runs: an exponential distribution wins, an empty or unknown type runs no delay', () => {
+    expect(effectiveThinkTimeMode({ type: 'gaussian', distribution: 'exponential' })).toBe('exponential')
+    expect(effectiveThinkTimeMode({ type: 'exponential', distribution: 'uniform' })).toBe('exponential')
+    expect(effectiveThinkTimeMode({ type: ' NORMAL ' })).toBe('gaussian')
+    expect(effectiveThinkTimeMode({ type: 'Uniform' })).toBe('uniform')
+    expect(effectiveThinkTimeMode({ type: '' })).toBe('none')
+    expect(effectiveThinkTimeMode({ type: 'bogus' })).toBe('none')
+    expect(effectiveThinkTimeMode(undefined)).toBe('none')
+  })
+
+  it('shows the floor and cap base for exponential think time, as the engine clamps with both', () => {
+    expect(thinkTimeShowsBounds('exponential')).toBe(true)
+    expect(thinkTimeShowsBounds('gaussian')).toBe(true)
+    expect(thinkTimeShowsBounds('fixed')).toBe(false)
+    expect(thinkTimeMaxBoundLabel('exponential', 'ms')).toBe('Cap base (ms)')
+    expect(thinkTimeMaxBoundLabel('uniform', 's')).toBe('Max (s)')
+  })
+
+  it('keeps the bounds when think time becomes exponential', () => {
+    expect(thinkTimeConfigForType({ type: 'gaussian', mean_ms: 1000, std_ms: 200, min_ms: 500, max_ms: 3000 }, 'exponential'))
+      .toEqual({ type: 'exponential', mean_ms: 1000, min_ms: 500, max_ms: 3000 })
+  })
 })

@@ -105,6 +105,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	iterationIndex := newArchiveIterationIndexAccumulator()
 	auraActions := newArchiveAuraActionAccumulator()
 	browserVersionSkews := newArchiveBrowserVersionSkewAccumulator()
+	browserEvidenceWithheld := newArchiveBrowserEvidenceWithheldAccumulator()
 	authoredPages := newArchiveAuthoredPageAccumulator()
 	browserIterations := newArchiveBrowserIterationAccumulator()
 	salesforceEPT := newArchiveSalesforceEPTAccumulator()
@@ -329,6 +330,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.BrowserResources = appendTopBrowserResourceTimingsFromTransaction(report.BrowserResources, tx, 50)
 		auraActions.merge(tx)
 		browserVersionSkews.merge(tx)
+		browserEvidenceWithheld.merge(tx)
 		authoredPages.merge(tx, manifest.Provenance.BrowserAuthoredSources)
 		browserIterations.merge(tx)
 		salesforceEPT.merge(tx)
@@ -606,6 +608,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.NetworkPhases = networkPhases.finalizeWithExpectation(manifest.Provenance.ProtocolMix)
 	report.AuraActions = auraActions.result()
 	report.BrowserVersionSkews = browserVersionSkews.result()
+	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()
 	report.SalesforceEPT = salesforceEPT.result()
@@ -1095,14 +1098,15 @@ func buildRunArchiveChangeAttribution(manifest *RunArchiveManifest) RunArchiveCh
 	}
 	sort.Strings(generatorVersions)
 
+	overrideFields := runAttributionOverrideFields(&provenance)
 	return RunArchiveChangeAttribution{
 		ScriptRevisions:       scriptRevisions,
 		ScenarioRevision:      strings.TrimSpace(provenance.ScenarioID),
 		Environment:           archiveFirstNonEmpty(provenance.ControllerEnv["APEXLOAD_ENVIRONMENT"], provenance.ControllerEnv["APEXLOAD_ENV"]),
 		GeneratorVersions:     generatorVersions,
 		DataRevision:          dataRevisionFromGroups(provenance.Groups),
-		RuntimeOverrides:      provenance.RuntimeSettings != nil,
-		RuntimeOverrideFields: runtimeOverrideFieldNames(provenance.RuntimeSettings),
+		RuntimeOverrides:      len(overrideFields) > 0,
+		RuntimeOverrideFields: overrideFields,
 	}
 }
 
@@ -1122,6 +1126,36 @@ func dataRevisionFromGroups(groups []TestGroup) string {
 	}
 	sort.Strings(values)
 	return strings.Join(values, ",")
+}
+
+// runAttributionOverrideFields lists the runtime override paths that shaped
+// the run: the scenario row's paths, then each group row's paths as
+// "<group>: <path>" in group-name order. Each row is read on its own, so v1
+// and partial rows keep their own semantics. The run row's redaction rules are
+// left out: that row also carries the project's redaction policy, which is not
+// an override of the scenario. A group row never carries the merged policy, so
+// its redaction rules are the user's own and count.
+func runAttributionOverrideFields(provenance *RunArchiveProvenance) []string {
+	var fields []string
+	for _, field := range runtimeOverrideFieldNames(provenance.RuntimeSettings) {
+		if field != "redaction_rules" {
+			fields = append(fields, field)
+		}
+	}
+	var groupFields []string
+	seen := map[string]struct{}{}
+	for _, group := range provenance.Groups {
+		for _, field := range runtimeOverrideFieldNames(group.RuntimeSettings) {
+			label := group.Name + ": " + field
+			if _, ok := seen[label]; ok {
+				continue
+			}
+			seen[label] = struct{}{}
+			groupFields = append(groupFields, label)
+		}
+	}
+	sort.Strings(groupFields)
+	return append(fields, groupFields...)
 }
 
 // runtimeOverrideFieldNames lists the paths a run's runtime row overrides in
@@ -1173,6 +1207,11 @@ func buildRunArchiveCompletenessScoreFromCounts(manifest *RunArchiveManifest, re
 			} else {
 				addFinding("archive_writer", "critical", 25, "The run ended with an error, so its evidence may stop short: "+manifest.Error)
 			}
+		}
+		// Not missing evidence but evidence the operator asked to hide: the
+		// run kept going (the setting never fails a run), so say so plainly.
+		for _, warning := range engine.ScriptSourcedRedactionDroppedWarnings(manifest.ScriptSourcedRedactionDroppedGroups) {
+			addFinding("redaction", "warning", 0, warning)
 		}
 		if manifest.TransactionCount > transactionCount {
 			addFinding("artifact_truncation", "critical", 20, fmt.Sprintf("Transaction archive contains %d of %d expected events.", transactionCount, manifest.TransactionCount))

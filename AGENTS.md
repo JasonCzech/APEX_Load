@@ -179,6 +179,23 @@ The per-action-type contract is declared in the action catalog (`pkg/dsl/catalog
 validation, dashboard editor metadata, `GET /api/v1/dsl/actions`, and the generated artifacts
 `docs/dsl.schema.json` plus `docs/DSL_ACTION_REFERENCE.md`. After catalog changes, run
 `go generate ./pkg/dsl`; freshness is test-enforced.
+Runtime settings (`config.*`) are described by the config catalog (`pkg/dsl/config_catalog.go`), served by
+`GET /api/v1/dsl/config-catalog`: each field's group, scopes, protocols, options and Default. A Default is
+what the runtime does when no layer sets the field (omit it when unset is a distinct behaviour). Parity tests
+pin it: `pkg/dsl/config_catalog_runtime_parity_test.go` (runtime defaults, validator options, a reviewed
+table of every stated Default) and `pkg/engine/config_catalog_runtime_defaults_test.go` (adapter constants).
+The catalog feeds the generated dashboard field tables (`dashboard/src/types/generated/runtimeConfigCatalog.ts`,
+written by `go generate ./pkg/dsl`). A new or renamed `ScriptConfig` field or section must change together:
+`pkg/dsl/config_catalog.go`; the runtime override path grammar (`allowedScriptConfigOverrideSections` and
+`normalizeOneRuntimeOverrideField` in `pkg/api/runtime_overrides.go`, plus `runtimeProtocolOverrideSections`
+for a protocol section); apexctl's local copy (`cliCanonicalOverrideField` in `cmd/apexctl/run_overrides.go`);
+the credential lifecycle when the field holds a credential (the catalog's `Sealed` marker); and the
+reference in `docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows`. Parity tests fail on drift:
+`TestConfigCatalogScenarioScopeMatchesRuntimeOverridePaths`, `TestConfigCatalogSealedMarkerMatchesRuntimeOverrideLifecycle`,
+`TestRuntimeOverrideReferenceNamesEveryAcceptedSectionAndAlias` (`pkg/api`) and the dashboard
+`*.parity.test.ts` files under `dashboard/src/components/runtime-settings/`. Runtime override rows
+(`runtime_settings`, plan entry and session `runtime_overrides`) keep v1 whole-section semantics when
+`override_fields` is empty; never change that for stored rows.
 
 ## REST API
 The controller binary serves a REST API on `127.0.0.1:8080` locally (`:8080` when `APEXLOAD_ENV=production|prod`; configurable via `APEXLOAD_ADDR`).

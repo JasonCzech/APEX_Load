@@ -2,8 +2,10 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/convert/requestimport"
@@ -18,6 +20,10 @@ const maxImportTransportEdits = 10000
 type importTransportApplyRequest struct {
 	Script *dsl.Script                   `json:"script"`
 	Edits  []requestimport.TransportEdit `json:"edits"`
+	// ImportSessionID names the protected import candidate of a draft that
+	// carries no draft capability. The apply replaces that candidate with one
+	// holding the same edits, so the protected commit keeps them.
+	ImportSessionID string `json:"import_session_id,omitempty"`
 }
 
 // handleApplyImportTransport handles
@@ -111,6 +117,9 @@ func (s *Server) handleApplyImportTransport(w http.ResponseWriter, r *http.Reque
 
 	responseScript := projected
 	var importDraftExpiresAt *time.Time
+	// Only a request that arrived without a capability names a separate
+	// protected candidate; a capability's rotation retires the session it wraps.
+	replaceSession := mutationClaim == nil && strings.TrimSpace(req.ImportSessionID) != ""
 	if mutationClaim != nil {
 		expiresAt, rotateErr := s.completeImportDraftMutation(r, mutationClaim, applyTarget)
 		if rotateErr == nil {
@@ -138,6 +147,24 @@ func (s *Server) handleApplyImportTransport(w http.ResponseWriter, r *http.Reque
 	}
 	if importDraftExpiresAt != nil {
 		response["import_draft_expires_at"] = importDraftExpiresAt
+	}
+	if replaceSession {
+		id, expires, err := s.replaceProtectedImportCandidateSession(r, req.Script, req.ImportSessionID, func(candidate *dsl.Script) (*dsl.Script, error) {
+			if _, err := requestimport.ApplyTransportEdits(candidate, req.Edits); err != nil {
+				return nil, err
+			}
+			return candidate, nil
+		})
+		if err != nil {
+			// The draft stays saveable through the legacy path; the client
+			// drops the session it sent, and the uploaded source is not kept.
+			slog.Warn("transport edits could not replace the protected import candidate", "error", err)
+		} else {
+			response["import_session_id"] = id
+			if !expires.IsZero() {
+				response["expires_at"] = expires
+			}
+		}
 	}
 	writeScriptImportResponse(w, http.StatusOK, response)
 }

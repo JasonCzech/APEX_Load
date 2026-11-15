@@ -44,14 +44,14 @@ func TestWorkloadGroupDescribesPlannedLoad(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := workloadGroup(tt.group, tt.script)
+			got := workloadGroup(tt.group, tt.script, nil)
 			if got.ArrivalModel != tt.model || got.Unit != tt.unit || !reflect.DeepEqual(got.Levels, tt.levels) {
 				t.Fatalf("group = %+v, want %s %s %v", got, tt.model, tt.unit, tt.levels)
 			}
 		})
 	}
 	// The open model's rate is its offered load, so pacing never repeats it.
-	if strings.Contains(workloadGroup(TestGroup{Name: "g"}, open).Pacing, `"tps":20`) {
+	if strings.Contains(workloadGroup(TestGroup{Name: "g"}, open, nil).Pacing, `"tps":20`) {
 		t.Fatal("open pacing policy repeats the offered rate")
 	}
 }
@@ -181,4 +181,69 @@ func slicesContains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestWorkloadRuntimeDigestComparesWhatRowsApply(t *testing.T) {
+	digest := func(row *RuntimeSettingsOverride) string {
+		return workloadRuntimeDigest(&RunArchiveProvenance{Groups: []TestGroup{{Name: "g", RuntimeSettings: row}}}, nil)
+	}
+	row := func(timeout int, fields ...string) *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{
+			HTTP:           &dsl.HTTPConfig{RequestTimeoutMs: timeout},
+			Log:            &dsl.LogConfig{Level: "debug"},
+			OverrideFields: fields,
+		}
+	}
+	v1 := digest(row(5000))
+	withPacing := row(5000, "http", "log", "pacing.type")
+	withPacing.Pacing = &dsl.PacingConfig{Type: "fixed_interval", IntervalMs: 1000}
+	for name, other := range map[string]*RuntimeSettingsOverride{
+		"partial equivalent": row(5000, "http", "log"),
+		"paths reordered":    row(5000, "log", "http"),
+		"pacing path added":  withPacing,
+	} {
+		if got := digest(other); got != v1 {
+			t.Errorf("%s digest = %s, want the v1 row's %s", name, got, v1)
+		}
+	}
+	if got := digest(row(6000, "http", "log")); got == v1 {
+		t.Fatal("a row with a different request timeout digests the same")
+	}
+	// A whole section and a leaf apply differently, so they stay distinct.
+	if got := digest(row(5000, "http.request_timeout_ms", "log")); got == v1 {
+		t.Fatal("a leaf path digests the same as its whole section")
+	}
+	pacingOnly := &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "fixed_interval", IntervalMs: 1000}, ThinkTime: &dsl.ThinkTimeConfig{Type: "ignore"}}
+	if got, none := digest(pacingOnly), digest(nil); got != none {
+		t.Fatalf("pacing-only row digest = %s, want the no-row digest %s", got, none)
+	}
+	partialPacingOnly := &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{TPS: 5}, OverrideFields: []string{"pacing.tps"}}
+	if got, none := digest(partialPacingOnly), digest(nil); got != none {
+		t.Fatalf("partial pacing-only row digest = %s, want the no-row digest %s", got, none)
+	}
+}
+
+func TestDerivedWorkloadGroupReadsOnlyAppliedPaths(t *testing.T) {
+	// A partial row listing only pacing.tps does not apply the open workload
+	// model it happens to carry, so the arrival model stays unknown.
+	partial := &RuntimeSettingsOverride{
+		Pacing:         &dsl.PacingConfig{Type: "tps", TPS: 10},
+		RunLogic:       &dsl.RunLogicConfig{WorkloadModel: "open"},
+		OverrideFields: []string{"pacing.tps"},
+	}
+	if got := workloadGroup(TestGroup{Name: "g", VUsers: 5, RuntimeSettings: partial}, nil, nil); got.ArrivalModel != rca.ArrivalUnknown {
+		t.Fatalf("partial row arrival model = %s, want unknown", got.ArrivalModel)
+	}
+	// The scenario row's open model applies beneath a group's pacing.
+	root := &RuntimeSettingsOverride{RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}, OverrideFields: []string{"run_logic.workload_model"}}
+	group := &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "tps", TPS: 10}, OverrideFields: []string{"pacing"}}
+	got := workloadGroup(TestGroup{Name: "g", VUsers: 5, RuntimeSettings: group}, nil, root)
+	if got.ArrivalModel != rca.ArrivalOpen || !reflect.DeepEqual(got.Levels, []float64{10}) {
+		t.Fatalf("layered row group = %+v, want open at 10 TPS", got)
+	}
+	// A v1 row keeps whole-section reads.
+	v1 := &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "tps", TPS: 10}, RunLogic: &dsl.RunLogicConfig{WorkloadModel: "open"}}
+	if got := workloadGroup(TestGroup{Name: "g", VUsers: 5, RuntimeSettings: v1}, nil, nil); got.ArrivalModel != rca.ArrivalOpen {
+		t.Fatalf("v1 row arrival model = %s, want open", got.ArrivalModel)
+	}
 }

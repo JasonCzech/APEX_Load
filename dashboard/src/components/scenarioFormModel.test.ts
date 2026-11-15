@@ -2,16 +2,21 @@ import { describe, expect, it } from 'vitest'
 
 import type { ScenarioFormState } from '../types/scenarioAuthoring'
 import {
+  copiedMaskedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
   reseedScenarioGroups,
-  scenarioErrorHandlingFlag,
+  jsonArrayAfter,
+  scenarioConstituentScriptsFingerprint,
+  scenarioErrorHandlingSelectValue,
   scenarioGroupWithRuntimeSettings,
+  scenarioRuntimeSectionsReplacedBySeed,
   seededScenarioRuntime,
   withScenarioErrorHandlingFlag,
 } from './scenarioFormModel'
-import { setOverrideField } from './runtimeSettingsModel'
+import { resolveRuntimeRowsValue, setOverrideField } from './runtimeSettingsModel'
+import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
 import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
 
 describe('reseedScenarioGroups', () => {
@@ -115,6 +120,49 @@ describe('seededScenarioRuntime', () => {
   })
 })
 
+describe('scenarioRuntimeSectionsReplacedBySeed', () => {
+  it('names the authored sections a template runtime replaces, but not the carried ones', () => {
+    const current = {
+      base_url: 'https://shop.example.test',
+      http: { request_timeout_ms: 45000 },
+      env: { REGION: 'east' },
+      log: { level: 'debug' },
+      run_logic: { iterations: 7 },
+    }
+    const seed = { runtime_settings: { pacing: { type: 'none' } } as never }
+    expect(scenarioRuntimeSectionsReplacedBySeed(current as never, seed)).toEqual(['Base URL', 'HTTP', 'Environment variables'])
+  })
+
+  it('names nothing when the seed carries no runtime settings or the form authors none', () => {
+    expect(scenarioRuntimeSectionsReplacedBySeed({ http: { request_timeout_ms: 45000 } } as never, { pacing: { type: 'none' } as never })).toEqual([])
+    expect(scenarioRuntimeSectionsReplacedBySeed(undefined, { runtime_settings: { pacing: { type: 'none' } } as never })).toEqual([])
+    // A section the template sets to the same value is not replaced.
+    expect(scenarioRuntimeSectionsReplacedBySeed({ http: { request_timeout_ms: 45000 } } as never, { runtime_settings: { http: { request_timeout_ms: 45000 } } as never })).toEqual([])
+  })
+
+  it('reads partial rows per path', () => {
+    const current = { http: { request_timeout_ms: 45000 }, log: { level: 'debug' }, override_fields: ['http.request_timeout_ms', 'log.level'] }
+    expect(scenarioRuntimeSectionsReplacedBySeed(current as never, { runtime_settings: { think_time: { type: 'ignore' } } as never })).toEqual(['HTTP'])
+  })
+})
+
+describe('scenario builder fingerprints', () => {
+  it('serializes an array after its already-serialized first entry exactly as JSON.stringify does', () => {
+    const form = { name: 'Checkout', groups: [{ script_id: 'a' }] }
+    for (const rest of [[], ['shape', 'source'], [undefined, null, 'x'], [3, { a: 1 }]] as unknown[][]) {
+      expect(jsonArrayAfter(JSON.stringify(form), rest)).toBe(JSON.stringify([form, ...rest]))
+    }
+  })
+
+  it('changes the constituent scripts fingerprint when a script body changes', () => {
+    const script = { id: 'script-1', name: 'Checkout', protocol: 'http', version: '1.0.0', created_at: '', script: { actions: [{ type: 'http', url: '/a' }] } } as never
+    const before = scenarioConstituentScriptsFingerprint(['script-1', 'missing', undefined], [script])
+    expect(before).toBe(JSON.stringify([['script-1', '1.0.0', 'http', undefined, { actions: [{ type: 'http', url: '/a' }] }], null, null]))
+    const replaced = { ...(script as object), script: { actions: [{ type: 'http', url: '/b' }] } } as never
+    expect(scenarioConstituentScriptsFingerprint(['script-1', 'missing', undefined], [replaced])).not.toBe(before)
+  })
+})
+
 it('preserves explicit live binding options through edit and clone without aliasing source columns', () => {
  const scenario = { id: 'scenario', created_at: '', updated_at: '', script_count: 0, name: 'Live', duration: '1m', scripts: [], data_pools: [{ id: 'binding', pool_id: 'pool', alias: 'work', access_mode: 'live', selection_strategy: 'lease', live_options: { profile: 'native_queue', columns: ['id'], end_mode: 'discard' } }, { id: 'project-binding', pool_id: '', scope: 'project', project_table_id: 'shared', alias: 'shared_work', access_mode: 'live', selection_strategy: 'manual' }] } as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
  for (const clone of [false, true]) {
@@ -127,11 +175,17 @@ it('preserves explicit live binding options through edit and clone without alias
 })
 
 
-describe('scenarioErrorHandlingFlag & withScenarioErrorHandlingFlag', () => {
-  it('defaults continue_on_error to true when unset and preserves sibling error_handling fields when toggled', () => {
+// The authored flag as the form's select reads it: through the shared row resolver, undefined
+// when the row leaves it to the default (continue-on-error is then on).
+function authoredErrorFlag(form: ScenarioFormState, flag: 'continue_on_error' | 'snapshot_on_error') {
+  return resolveRuntimeRowsValue(`error_handling.${flag}`, [form.runtime_settings]).value
+}
+
+describe('withScenarioErrorHandlingFlag', () => {
+  it('leaves continue_on_error to the default when unset and preserves sibling error_handling fields when toggled', () => {
     const emptyForm = { runtime_settings: undefined, groups: [] } as unknown as ScenarioFormState
-    expect(scenarioErrorHandlingFlag(emptyForm, 'continue_on_error')).toBe(true)
-    expect(scenarioErrorHandlingFlag(emptyForm, 'snapshot_on_error')).toBeUndefined()
+    expect(authoredErrorFlag(emptyForm, 'continue_on_error')).toBeUndefined()
+    expect(authoredErrorFlag(emptyForm, 'snapshot_on_error')).toBeUndefined()
 
     const formWithRetries = {
       runtime_settings: {
@@ -148,10 +202,10 @@ describe('scenarioErrorHandlingFlag & withScenarioErrorHandlingFlag', () => {
       groups: [],
     } as unknown as ScenarioFormState
 
-    expect(scenarioErrorHandlingFlag(formWithRetries, 'continue_on_error')).toBe(true)
+    expect(authoredErrorFlag(formWithRetries, 'continue_on_error')).toBeUndefined()
 
     const optedOut = withScenarioErrorHandlingFlag(formWithRetries, 'continue_on_error', false)
-    expect(scenarioErrorHandlingFlag(optedOut, 'continue_on_error')).toBe(false)
+    expect(authoredErrorFlag(optedOut, 'continue_on_error')).toBe(false)
     expect(optedOut.runtime_settings?.error_handling).toEqual({
       continue_on_error: false,
       max_retries: 3,
@@ -166,6 +220,21 @@ describe('scenarioErrorHandlingFlag & withScenarioErrorHandlingFlag', () => {
     const roundTripped = replaceScenarioRuntimeDefaults(optedOut, runtimeSettingsFromForm(optedOut))
     expect(roundTripped.runtime_settings?.error_handling).toEqual(optedOut.runtime_settings?.error_handling)
   })
+  it('keeps showing snapshot on error disabled after a toggle upgrades a v1 section the whole section still applies', () => {
+    const v1 = { runtime_settings: { error_handling: { max_retries: 2 } }, groups: [] } as unknown as ScenarioFormState
+    expect(scenarioErrorHandlingSelectValue(v1.runtime_settings, 'snapshot_on_error')).toBe('false')
+    const toggled = withScenarioErrorHandlingFlag(v1, 'continue_on_error', false)
+    expect(scenarioErrorHandlingSelectValue(toggled.runtime_settings, 'continue_on_error')).toBe('false')
+    // The upgraded row still lists the whole section, so the run applies snapshot false.
+    expect(scenarioErrorHandlingSelectValue(toggled.runtime_settings, 'snapshot_on_error')).toBe('false')
+  })
+
+  it('shows snapshot on error as inherited when a partial row lists only continue on error', () => {
+    const row = { error_handling: { continue_on_error: false }, override_fields: ['error_handling.continue_on_error'] } as unknown as ScenarioFormState['runtime_settings']
+    expect(scenarioErrorHandlingSelectValue(row, 'snapshot_on_error')).toBe('')
+    expect(scenarioErrorHandlingSelectValue(row, 'continue_on_error')).toBe('false')
+    expect(scenarioErrorHandlingSelectValue(undefined, 'snapshot_on_error')).toBe('')
+  })
 })
 
 describe('partial runtime overrides in the scenario form', () => {
@@ -174,7 +243,7 @@ describe('partial runtime overrides in the scenario form', () => {
   it('toggles an Advanced error-handling default as its own path, never a flags-only section', () => {
     const disabled = withScenarioErrorHandlingFlag(form(), 'continue_on_error', false)
     expect(disabled.runtime_settings).toEqual({ error_handling: { continue_on_error: false }, override_fields: ['error_handling.continue_on_error'] })
-    expect(scenarioErrorHandlingFlag(disabled, 'continue_on_error')).toBe(false)
+    expect(authoredErrorFlag(disabled, 'continue_on_error')).toBe(false)
     const snapshot = withScenarioErrorHandlingFlag(disabled, 'snapshot_on_error', true)
     expect(snapshot.runtime_settings).toEqual({
       error_handling: { continue_on_error: false, snapshot_on_error: true },
@@ -183,7 +252,7 @@ describe('partial runtime overrides in the scenario form', () => {
     // Back to inherit removes the path; continue-on-error is then on by default.
     const inherited = withScenarioErrorHandlingFlag(snapshot, 'continue_on_error', undefined)
     expect(inherited.runtime_settings).toEqual({ error_handling: { snapshot_on_error: true }, override_fields: ['error_handling.snapshot_on_error'] })
-    expect(scenarioErrorHandlingFlag(inherited, 'continue_on_error')).toBe(true)
+    expect(authoredErrorFlag(inherited, 'continue_on_error')).toBeUndefined()
     // A stored v1 row is converted on the toggle without changing what it applies.
     const legacy = withScenarioErrorHandlingFlag(form({ http: { version: '2' } }), 'continue_on_error', false)
     expect(legacy.runtime_settings).toEqual({
@@ -265,5 +334,45 @@ describe('partial runtime overrides in the scenario form', () => {
     const runtime = scenarioFormStateFromStoredScenario(stored, 's').groups[0].runtimeSettings
     expect(runtime?.override_fields).toEqual(['http.version', 'run_logic.iterations'])
     expect(runtime?.run_logic).toEqual({ iterations: 6 })
+  })
+})
+
+describe('Copy from scenario with masked credentials', () => {
+  const stored = {
+    id: 'scenario', created_at: '', updated_at: '', script_count: 2, name: 'Source', duration: '1m',
+    scripts: [
+      {
+        name: 'Partial', script_id: 's', vusers: 1, order: 0,
+        runtime_settings: {
+          http: { version: '2', auth: { type: 'basic', username: '[REDACTED]', password: '[REDACTED]' } },
+          env: { API_TOKEN: '[REDACTED]', REGION: 'east' },
+          override_fields: ['http.version', 'http.auth.type', 'http.auth.username', 'http.auth.password', 'env.API_TOKEN', 'env.REGION'],
+        },
+      },
+      {
+        name: 'Whole section', script_id: 's', vusers: 1, order: 1,
+        runtime_settings: { http: { auth: { type: 'basic', username: 'svc', password: '[REDACTED]' } } },
+      },
+    ],
+  } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+
+  it('keeps the copied masks and names the source so a save keeps its stored credentials', () => {
+    const form = scenarioFormStateFromStoredScenario(stored, 's', true)
+    expect(form.source_scenario_id).toBe('scenario')
+    expect(form.groups[0].runtimeSettings?.override_fields).toContain('http.auth.password')
+    expect(JSON.stringify(form.groups[0].runtimeSettings)).toContain('[REDACTED]')
+    const payload = scenarioUpsertPayload(scenarioDraftFromForm(form))
+    expect(payload.source_scenario_id).toBe('scenario')
+    // Editing the original names no source.
+    const editing = scenarioFormStateFromStoredScenario(stored, 's')
+    expect(editing.source_scenario_id).toBeUndefined()
+    expect(scenarioUpsertPayload(scenarioDraftFromForm(editing)).source_scenario_id).toBeUndefined()
+  })
+
+  it('tells the author which groups keep stored credentials and when to re-enter them', () => {
+    const notice = copiedMaskedCredentialNotice(stored)
+    expect(notice).toContain('Stored credentials of Partial, Whole section are kept from Source')
+    expect(notice).toContain('re-enter its credentials')
+    expect(copiedMaskedCredentialNotice({ ...stored, scripts: [] } as typeof stored)).toBe('')
   })
 })

@@ -83,37 +83,41 @@ type ScriptDebugLogEntry struct {
 }
 
 type ScriptDebugSession struct {
-	SessionIncarnation         string                      `json:"session_incarnation"`
-	StateRevision              string                      `json:"state_revision"`
-	RuntimeState               ScriptDebugRuntimeState     `json:"runtime_state"`
-	RuntimeEvidenceUnavailable bool                        `json:"runtime_evidence_unavailable,omitempty"`
-	HAR                        ScriptDebugHARAvailability  `json:"har"`
-	ID                         string                      `json:"id"`
-	Mode                       string                      `json:"mode,omitempty"`
-	ScriptID                   string                      `json:"script_id,omitempty"`
-	ProjectID                  string                      `json:"project_id,omitempty"`
-	Status                     string                      `json:"status"`
-	Group                      string                      `json:"group"`
-	Protocol                   string                      `json:"protocol"`
-	LogLevel                   string                      `json:"log_level"`
-	RuntimeProfile             engine.ReplayRuntimeProfile `json:"runtime_profile,omitempty"`
-	Preflight                  *ReplayPreflight            `json:"preflight,omitempty"`
-	StartedAt                  *time.Time                  `json:"started_at,omitempty"`
-	CompletedAt                *time.Time                  `json:"completed_at,omitempty"`
-	CurrentEventIndex          int                         `json:"current_event_index"`
-	CurrentAction              *engine.ReplayDebugAction   `json:"current_action,omitempty"`
-	CurrentEvent               *engine.ReplayActionEvent   `json:"current_event,omitempty"`
-	Breakpoints                []ScriptDebugBreakpoint     `json:"breakpoints,omitempty"`
-	BreakOnFailure             bool                        `json:"break_on_failure"`
-	RunID                      string                      `json:"run_id,omitempty"`
-	ContinueOnError            bool                        `json:"continue_on_error"`
-	Events                     []engine.ReplayActionEvent  `json:"events,omitempty"`
-	DroppedEventCount          int                         `json:"dropped_event_count,omitempty"`
-	Logs                       []ScriptDebugLogEntry       `json:"logs,omitempty"`
-	RawOutput                  []string                    `json:"raw_output,omitempty"`
-	logBytes                   int
-	FinalReport                *engine.ReplayReport `json:"report,omitempty"`
-	Error                      string               `json:"error,omitempty"`
+	SessionIncarnation         string                     `json:"session_incarnation"`
+	StateRevision              string                     `json:"state_revision"`
+	RuntimeState               ScriptDebugRuntimeState    `json:"runtime_state"`
+	RuntimeEvidenceUnavailable bool                       `json:"runtime_evidence_unavailable,omitempty"`
+	HAR                        ScriptDebugHARAvailability `json:"har"`
+	ID                         string                     `json:"id"`
+	Mode                       string                     `json:"mode,omitempty"`
+	ScriptID                   string                     `json:"script_id,omitempty"`
+	ProjectID                  string                     `json:"project_id,omitempty"`
+	Status                     string                     `json:"status"`
+	Group                      string                     `json:"group"`
+	Protocol                   string                     `json:"protocol"`
+	LogLevel                   string                     `json:"log_level"`
+	// RuntimeOverrideFields lists the runtime override paths the session
+	// applied (names only, never values), so a session that differs from the
+	// stored script says so.
+	RuntimeOverrideFields []string                    `json:"runtime_override_fields,omitempty"`
+	RuntimeProfile        engine.ReplayRuntimeProfile `json:"runtime_profile,omitempty"`
+	Preflight             *ReplayPreflight            `json:"preflight,omitempty"`
+	StartedAt             *time.Time                  `json:"started_at,omitempty"`
+	CompletedAt           *time.Time                  `json:"completed_at,omitempty"`
+	CurrentEventIndex     int                         `json:"current_event_index"`
+	CurrentAction         *engine.ReplayDebugAction   `json:"current_action,omitempty"`
+	CurrentEvent          *engine.ReplayActionEvent   `json:"current_event,omitempty"`
+	Breakpoints           []ScriptDebugBreakpoint     `json:"breakpoints,omitempty"`
+	BreakOnFailure        bool                        `json:"break_on_failure"`
+	RunID                 string                      `json:"run_id,omitempty"`
+	ContinueOnError       bool                        `json:"continue_on_error"`
+	Events                []engine.ReplayActionEvent  `json:"events,omitempty"`
+	DroppedEventCount     int                         `json:"dropped_event_count,omitempty"`
+	Logs                  []ScriptDebugLogEntry       `json:"logs,omitempty"`
+	RawOutput             []string                    `json:"raw_output,omitempty"`
+	logBytes              int
+	FinalReport           *engine.ReplayReport `json:"report,omitempty"`
+	Error                 string               `json:"error,omitempty"`
 	// ConditionEvidence carries the most recent evaluated operands/result for each
 	// control_if / control_loop container, keyed by conditionEvidenceKey, so the
 	// debugger can show why a branch was taken or a loop pass ran.
@@ -324,15 +328,16 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		}
 		return nil, err
 	}
-	if req.Iterations == 0 && runtimeOverridesSpecifiesIterations(req.RuntimeOverrides) && script != nil && script.Config.RunLogic.Iterations > 0 {
-		req.Iterations = script.Config.RunLogic.Iterations
-	}
-	if req.Iterations < 0 || req.Iterations > maxScriptDebugIterations {
+	// The handler resolves these before it starts the session; resolving
+	// again here keeps a direct caller on the same rule and range guard.
+	iterations, err := replayIterations(script, req.RuntimeOverrides, req.Iterations)
+	if err != nil {
 		if req.releaseExecutionContext != nil {
 			req.releaseExecutionContext()
 		}
-		return nil, errors.New(scriptDebugIterationsError)
+		return nil, err
 	}
+	req.Iterations = iterations
 	executionCtx := req.executionContext
 	if executionCtx == nil {
 		executionCtx = context.Background()
@@ -368,16 +373,7 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 	cancel := workerCancel
 	ctx := workerCtx
 	leaseFailure := watchReplaySessionLease(ctx, cancel, leaseSignal)
-	ignoreThinkTime := true
-	if req.IgnoreThinkTime != nil {
-		ignoreThinkTime = *req.IgnoreThinkTime
-	} else if runtimeOverridesSpecifiesThinkTime(req.RuntimeOverrides) && script != nil {
-		ignoreThinkTime = strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "none")
-	}
-	effectiveLogLevel := strings.TrimSpace(req.LogLevel)
-	if effectiveLogLevel == "" && script != nil && runtimeOverridesSpecifiesLogLevel(req.RuntimeOverrides) {
-		effectiveLogLevel = strings.TrimSpace(script.Config.Log.Level)
-	}
+	ignoreThinkTime := replayIgnoreThinkTime(script, req.RuntimeOverrides, req.IgnoreThinkTime)
 	actionGraphDigest := strings.TrimSpace(req.ActionGraphDigest)
 	if actionGraphDigest == "" {
 		actionGraphDigest, _ = scriptCorrelationActionGraphDigest(script)
@@ -394,7 +390,8 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		Status:                       ScriptDebugRunning,
 		Group:                        groupName,
 		Protocol:                     script.Protocol,
-		LogLevel:                     normalizeDebugLogLevel(effectiveLogLevel),
+		LogLevel:                     normalizeDebugLogLevel(req.LogLevel),
+		RuntimeOverrideFields:        runtimeOverrideAppliedPaths(req.RuntimeOverrides),
 		RuntimeProfile:               replayRuntimeProfileForDebug(script, req, ignoreThinkTime),
 		Preflight:                    cloneReplayPreflight(req.Preflight),
 		StartedAt:                    &now,
@@ -1750,6 +1747,7 @@ func (s *ScriptDebugSession) snapshotBaseLocked() *ScriptDebugSession {
 		Group:                      s.Group,
 		Protocol:                   s.Protocol,
 		LogLevel:                   s.LogLevel,
+		RuntimeOverrideFields:      slices.Clone(s.RuntimeOverrideFields),
 		RuntimeProfile:             cloneEngineReplayRuntimeProfile(&s.RuntimeProfile),
 		Preflight:                  cloneReplayPreflight(s.Preflight),
 		StartedAt:                  cloneReplaySessionTime(s.StartedAt),
@@ -2570,11 +2568,7 @@ func replayRuntimeProfileForDebug(script *dsl.Script, req ScriptDebugStartReques
 		defaults := engine.DefaultDebugReplayHAROptions()
 		profile.HAROptions = &defaults
 	}
-	effectiveLogLevel := strings.TrimSpace(req.LogLevel)
-	if effectiveLogLevel == "" && script != nil && runtimeOverridesSpecifiesLogLevel(req.RuntimeOverrides) {
-		effectiveLogLevel = strings.TrimSpace(script.Config.Log.Level)
-	}
-	profile.LogLevel = normalizeDebugLogLevel(effectiveLogLevel)
+	profile.LogLevel = normalizeDebugLogLevel(req.LogLevel)
 	profile.IgnoreThinkTime = ignoreThinkTime
 	if script != nil {
 		if profile.BrowserEngine == "" {

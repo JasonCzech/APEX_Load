@@ -1676,3 +1676,45 @@ func TestStartTestAllowsBrowserDensityWithBenchmarkEvidenceOverride(t *testing.T
 		}
 	}
 }
+
+func TestScheduledLaunchCapacityUsesGroupRuntimeSettingsAndScripts(t *testing.T) {
+	runner := NewTestRunner(5, NewHub(), nil)
+	runner.StoreScript(&dsl.Script{
+		ID:       "script-cron-h3",
+		Name:     "Cron HTTP",
+		Protocol: "http",
+		Version:  "1.0.0",
+		Config:   dsl.ScriptConfig{BaseURL: "https://shop.example"},
+		Actions:  []dsl.Action{{Name: "home", Type: "GET", Target: "/"}},
+	})
+	scenarioWith := func(override *RuntimeSettingsOverride) *StoredScenario {
+		return &StoredScenario{
+			Name:     "Nightly",
+			Duration: "30m",
+			Scripts: []ScenarioScriptRef{{
+				Name:            "shoppers",
+				ScriptID:        "script-cron-h3",
+				Protocol:        "http",
+				VUsers:          6000,
+				RuntimeSettings: override,
+			}},
+		}
+	}
+	schedule := &storage.ScenarioSchedule{ID: "sched-h3", Name: "Nightly"}
+	planned := time.Now().Add(time.Hour)
+
+	runner.mu.Lock()
+	plain := runner.launchCapacityEventForScenarioLocked(schedule, scenarioWith(nil), planned)
+	h3 := runner.launchCapacityEventForScenarioLocked(schedule, scenarioWith(&RuntimeSettingsOverride{
+		OverrideFields: []string{"http.version"},
+		HTTP:           &dsl.HTTPConfig{Version: "auto+h3"},
+	}), planned)
+	runner.mu.Unlock()
+
+	if plain.Generators != 1 {
+		t.Fatalf("plain HTTP cron generators = %d, want 1 (6000 VUsers at the HTTP density)", plain.Generators)
+	}
+	if h3.Generators != 2 {
+		t.Fatalf("HTTP/3 group override cron generators = %d, want 2 (6000 VUsers at the HTTP/3 density)", h3.Generators)
+	}
+}

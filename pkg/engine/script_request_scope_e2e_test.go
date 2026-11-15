@@ -145,7 +145,12 @@ func TestReplayServerSourcedRequestTrafficKeepsMaskingWithAuthoredEvidenceVisibl
 
 // A WS-Security PasswordDigest computed from a {{secret.*}} SOAP password is a
 // derived platform credential: it stays out of authored request evidence with
-// the setting off. A digest of a script-literal password stays visible.
+// the setting off. A digest of a script-literal password stays visible. No
+// visible digest in any case is computed from the secret-store value, including
+// when the password is a variable assigned from {{secret.*}}: the adapter does
+// not flag that origin (today such a password is sent as its template text,
+// since protocol config resolves only {{secret.*}}), so the engine's digest
+// recompute is what must hide it if it is ever resolved.
 func TestReplaySOAPPlatformPasswordDigestStaysMaskedWithAuthoredEvidenceVisible(t *testing.T) {
 	registerScriptRequestScope()
 	const platformPassword = "platform-soap-pass-9201"
@@ -160,16 +165,26 @@ func TestReplaySOAPPlatformPasswordDigestStaysMaskedWithAuthoredEvidenceVisible(
 		for _, source := range []struct {
 			name     string
 			password string
+			saved    string
 			masked   bool
+			// derivedOnly checks only that no visible digest derives from
+			// the secret-store value.
+			derivedOnly bool
 		}{
 			{name: "platform", password: "{{secret.soap_pw}}", masked: true},
 			{name: "literal", password: literalPassword, masked: mode.redact},
+			{name: "platform-variable", password: "{{var.pw}}", saved: "{{secret.soap_pw}}", derivedOnly: true},
 		} {
 			t.Run(mode.name+"/"+source.name, func(t *testing.T) {
+				actions := []dsl.Action{{Name: "Call", Type: "soap", Target: "/svc", Body: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Header/><soapenv:Body><ping/></soapenv:Body></soapenv:Envelope>`}}
+				if source.saved != "" {
+					save := dsl.Action{Name: "SavePW", Type: "source_parameter", Params: map[string]any{"function": "lr_save_string", "args": []any{source.saved, "pw"}}}
+					actions = append([]dsl.Action{save}, actions...)
+				}
 				script := setRunEvidenceRedaction(&dsl.Script{
 					Name: "soap digest", Protocol: scopeSOAPProtocol,
 					Config:  dsl.ScriptConfig{BaseURL: server.URL, SOAP: dsl.SOAPConfig{WSSecurity: &dsl.SOAPWSSecurityConfig{UsernameToken: &dsl.SOAPUsernameTokenConfig{Username: "svc-user", Password: source.password, PasswordType: "digest"}}}},
-					Actions: []dsl.Action{{Name: "Call", Type: "soap", Target: "/svc", Body: `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Header/><soapenv:Body><ping/></soapenv:Body></soapenv:Envelope>`}},
+					Actions: actions,
 				}, mode.redact)
 				opts := scopeDebugOptions("soap-" + mode.name + "-" + source.name)
 				opts.SecretResolver = SecretResolverFunc(func(name string) (string, bool) { return platformPassword, name == "soap_pw" })
@@ -177,15 +192,27 @@ func TestReplaySOAPPlatformPasswordDigestStaysMaskedWithAuthoredEvidenceVisible(
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(report.Events) == 0 || len(report.Events[0].Network) == 0 {
+				var networked []ReplayActionEvent
+				for _, event := range report.Events {
+					if len(event.Network) > 0 {
+						networked = append(networked, event)
+					}
+				}
+				if len(networked) == 0 {
 					t.Fatalf("no network entry: %+v %s", report.Events, report.Error)
 				}
-				entry := report.Events[0].Network[0]
+				entry := networked[0].Network[0]
 				if entry.HAR == nil || entry.HAR.RequestBody == nil || !strings.Contains(entry.HAR.RequestBody.Text, "UsernameToken") {
 					t.Fatalf("HAR request body missing the UsernameToken: %+v", entry.HAR)
 				}
 				for label, body := range map[string]string{"har": entry.HAR.RequestBody.Text, "entry": entry.RequestBody} {
 					if body == "" {
+						continue
+					}
+					if derived := visibleWSSEDigestsDerivedFrom(body, platformPassword); len(derived) > 0 {
+						t.Fatalf("%s body published a digest of the secret-store value: %s", label, body)
+					}
+					if source.derivedOnly {
 						continue
 					}
 					digestVisible := visibleElementText(wsseDigestTextPattern, body)

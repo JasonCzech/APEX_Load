@@ -37,7 +37,7 @@ func validateMessageDetailRuntimeSupport(script *dsl.Script) error {
 	case "", "off", "errors":
 		return nil
 	case "sampled", "adaptive":
-		if p := strings.ToLower(strings.TrimSpace(script.Protocol)); p != "http" && p != "http/1.1" && p != "http/2" && p != "http/3" && p != "soap" && p != "java_http" {
+		if !dsl.MessageDetailCaptureSupported(script.Protocol) {
 			return fmt.Errorf("message detail mode %q currently requires the http protocol", mode)
 		}
 		return nil
@@ -137,12 +137,12 @@ func (vu *VUser) loadDataRow() error {
 func (vu *VUser) makeLogger(cfg dsl.LogConfig) *slog.Logger {
 	if vu.runtimePublicationUnavailable() {
 		// No complete matcher exists; outcome sinks retain the fixed failure.
-		cfg.Level = "disabled"
+		cfg.Level = logLevelDisabled
 	}
 	attrs := []any{"vuser", vu.ID, "group", vu.Group}
 
 	switch cfg.Level {
-	case "disabled":
+	case logLevelDisabled:
 		// Use a no-op handler by setting level extremely high
 		return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
 			Level: slog.Level(100),
@@ -291,6 +291,7 @@ func (vu *VUser) bindRuntimeTextRedactor() {
 	}
 	vu.runtimeRedaction.Store(vu.resultPublicationRedactionConfig())
 	bindProtocolRuntimeRedaction(vu.Proto, vu.runtimeRedaction.Load, vu.runtimeRedaction.snapshot)
+	vu.bindPlatformValueProbe()
 	vu.Metrics.bindBrowserDocumentRedaction(vu.Proto, func() *RedactionConfig { return vu.runtimeRedaction.Load() })
 }
 
@@ -1286,7 +1287,7 @@ var maxPlatformBodySpellings = 4096
 // withheldTransformedRequestBody replaces the request body evidence of an
 // action whose transformed body holds more distinct script-sourced spellings
 // than maxPlatformBodySpellings.
-const withheldTransformedRequestBody = "[REDACTED: request body withheld]"
+const withheldTransformedRequestBody = protocol.WithheldRequestBodyEvidence
 
 // transformedBodySpellingSet is the per-action record behind
 // noteTransformedBodySpellings. seen deduplicates spellings as they are

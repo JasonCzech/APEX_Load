@@ -38,7 +38,9 @@ func assertCLILiteral(t *testing.T, label, output, secret string, redact bool) {
 
 // assertCLINeverLeaks covers outputs that either never carry the value or pass
 // it through the generic shape/name scrubbers (URL userinfo, quoted validation
-// values, token= pairs), which apply in both modes.
+// values, token= pairs), which apply to apexctl's own console text in both
+// modes by a recorded scope decision
+// (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
 func assertCLINeverLeaks(t *testing.T, label, output, secret string) {
 	t.Helper()
 	if strings.Contains(output, secret) {
@@ -46,25 +48,49 @@ func assertCLINeverLeaks(t *testing.T, label, output, secret string) {
 	}
 }
 
+// Every CLI disclosure behavior runs with config.log.redact_run_evidence on
+// and off; each is its own subtest so an early failure hides no other check.
 func TestScriptCommandsAllowLiteralCredentialsAndScrubCLIDisclosure(t *testing.T) {
+	behaviors := []struct {
+		name string
+		run  func(t *testing.T, redact bool)
+	}{
+		{"literal_credential_script_validates_explains_and_loads", assertLiteralCredentialScriptValidatesExplainsAndLoads},
+		{"invalid_script_errors_never_leak_literals", assertInvalidScriptErrorsNeverLeakLiterals},
+		{"missing_body_file_error_is_scrubbed", assertMissingBodyFileErrorIsScrubbed},
+		{"oversized_script_is_rejected_before_allocation", assertOversizedScriptIsRejected},
+		{"local_ci_runs_literal_credential_scripts", assertLocalCIRunsLiteralCredentialScripts},
+		{"env_values_follow_run_evidence_setting", assertEnvValuesFollowRunEvidenceSetting},
+		{"env_values_in_local_run_follow_run_evidence_setting", assertLocalRunEnvValueFollowsRunEvidenceSetting},
+		{"script_metadata_follows_run_evidence_setting", assertScriptMetadataFollowsRunEvidenceSetting},
+		{"junit_names_follow_run_evidence_setting", assertJUnitNamesFollowRunEvidenceSetting},
+	}
 	for _, mode := range []struct {
 		name   string
 		redact bool
 	}{{name: "redaction_on", redact: true}, {name: "redaction_off", redact: false}} {
 		t.Run(mode.name, func(t *testing.T) {
-			assertCLIDisclosureFollowsRunEvidenceSetting(t, mode.redact)
+			for _, behavior := range behaviors {
+				t.Run(behavior.name, func(t *testing.T) {
+					behavior.run(t, mode.redact)
+				})
+			}
 		})
 	}
 }
 
-func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
-	const (
-		urlPwd    = "synth-cli-urlpwd-9901"
-		javaVMPwd = "synth-cli-javavm-9902"
-		bearerTok = "synth-cli-bearer-9903"
-		soapPwd   = "synth-cli-soappwd-9904"
-	)
+// Literal values the CLI disclosure fixtures carry.
+const (
+	urlPwd       = "synth-cli-urlpwd-9901"
+	javaVMPwd    = "synth-cli-javavm-9902"
+	bearerTok    = "synth-cli-bearer-9903"
+	soapPwd      = "synth-cli-soappwd-9904"
+	cliEnvSecret = "short-pin-99"
+	genURLSecret = "synth-gen-url-tok-77"
+	namePin      = "synth-name-pin-78"
+)
 
+func assertLiteralCredentialScriptValidatesExplainsAndLoads(t *testing.T, redact bool) {
 	rawScript := `{
   "name": "cli-literal-credentials",
   "protocol": "http",
@@ -135,10 +161,13 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	for _, secret := range []string{urlPwd, javaVMPwd, bearerTok, soapPwd} {
 		assertCLILiteral(t, "scrubCLIText", scrubCLIText("failure detail: "+secret, cliRedaction), secret, redact)
 	}
+}
 
-	// Finding 6 regression: when a script unmarshals cleanly with literal
-	// credentials but fails DSL validation, parseScriptFileForCLI still returns
-	// exact-value CLI redaction so validation errors cannot leak script secrets.
+// writeInvalidLiteralCredentialScript writes a script that unmarshals but
+// fails DSL validation, with a literal credential in its action type and in a
+// header.
+func writeInvalidLiteralCredentialScript(t *testing.T, redact bool) string {
+	t.Helper()
 	invalidScript := `{
   "name": "cli-invalid-with-secret",
   "protocol": "http",
@@ -156,7 +185,14 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
   ]
 }`
 	invalidScript = strings.ReplaceAll(invalidScript, `"unsupported_action_" + "`+bearerTok+`"`, `"unsupported_action_`+bearerTok+`"`)
-	invalidPath := writeTempScript(t, withRunEvidenceRedaction(t, invalidScript, redact))
+	return writeTempScript(t, withRunEvidenceRedaction(t, invalidScript, redact))
+}
+
+// A script that unmarshals cleanly with literal credentials but fails DSL
+// validation still gets exact-value CLI redaction, so validation errors cannot
+// leak script values.
+func assertInvalidScriptErrorsNeverLeakLiterals(t *testing.T, redact bool) {
+	invalidPath := writeInvalidLiteralCredentialScript(t, redact)
 	invalidVal := validateScriptFile(invalidPath)
 	if invalidVal.Valid {
 		t.Fatalf("expected invalid script to fail validation")
@@ -168,8 +204,11 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 		t.Fatalf("explainScriptFile accepted an invalid script")
 	}
 	assertCLINeverLeaks(t, "explainScriptFile validation error", expErr.Error(), bearerTok)
+}
 
-	// Missing body_file (ResolveBodyRefs failure, non-ValidationError) still returns CLI redaction.
+// A missing body_file (a ResolveBodyRefs failure, not a ValidationError)
+// still returns the CLI redaction config.
+func assertMissingBodyFileErrorIsScrubbed(t *testing.T, redact bool) {
 	missingBodyPath := writeTempScript(t, withRunEvidenceRedaction(t, `{
   "name": "cli-missing-body-file",
   "protocol": "http",
@@ -181,17 +220,20 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 		t.Fatalf("expected an error (and a redaction config when on) on missing body_file, got rc=%v err=%v", missingRC, bodyErr)
 	}
 	assertCLINeverLeaks(t, "missing body_file error", scrubCLIText(bodyErr.Error(), missingRC), urlPwd)
+}
 
-	// Oversized script (> maxCLIScriptBytes) is rejected before unbounded allocation.
+// A script over maxCLIScriptBytes is rejected before unbounded allocation.
+func assertOversizedScriptIsRejected(t *testing.T, _ bool) {
 	oversizedPath := writeTempScript(t, `{"name":"big","pad":"`+strings.Repeat("a", maxCLIScriptBytes+64)+`"}`)
 	if _, _, bigErr := parseScriptFileForCLI(oversizedPath); bigErr == nil || !strings.Contains(bigErr.Error(), "exceeds") {
 		t.Fatalf("expected byte-limit rejection on >32MiB script, got %v", bigErr)
 	}
+}
 
-	// Finding 3 regression: executeLocalCI allows preserved-import scripts with
-	// literal credentials / Java -D VM properties and scrubs literal secrets from
-	// preparation and execution errors, while keeping --variables-file secret-key
-	// rejection intact.
+// executeLocalCI runs preserved-import scripts with literal credentials and
+// Java -D VM properties and scrubs literals from preparation and execution
+// errors, while keeping the --variables-file secret-key rejection.
+func assertLocalCIRunsLiteralCredentialScripts(t *testing.T, redact bool) {
 	t.Setenv("GITHUB_ACTIONS", "false")
 	ciTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -227,7 +269,7 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 
 	ciErrRes, ciInvalidErr := executeCI(context.Background(), ciArgs{
 		executionMode: "local",
-		scriptPath:    invalidPath,
+		scriptPath:    writeInvalidLiteralCredentialScript(t, redact),
 		vusers:        1,
 		duration:      20 * time.Millisecond,
 	})
@@ -236,9 +278,7 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	}
 	assertCLINeverLeaks(t, "executeLocalCI invalid script", ciInvalidErr.Error(), bearerTok)
 
-	varsPath := filepath.Join(t.TempDir(), "vars.json")
 	writeTempFile := writeTempScript(t, `{"API_SECRET":"not-allowed-in-variables-file"}`)
-	_ = varsPath
 	_, secretVarsErr := executeCI(context.Background(), ciArgs{
 		executionMode: "local",
 		scriptPath:    ciValidPath,
@@ -249,14 +289,15 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	if secretVarsErr == nil {
 		t.Fatalf("expected --variables-file secret-key guard to remain enforced")
 	}
+}
 
-	// Round-4 Finding 4b regression: CLI -env sensitive-named overrides are
-	// registered onto the returned CLI RedactionConfig even when substituted into
-	// neutral-named DSL fields, but only when redact_run_evidence is on. They are
-	// literal operator values, not secret-store material, so they follow the
-	// setting like script literals and never count as runtime secret material
-	// (which would drop browser screenshots and change payload retention).
-	const cliEnvSecret = "short-pin-99"
+// --env values with sensitive names are registered on the CLI redaction
+// config even when substituted into neutral-named DSL fields, but only when
+// redact_run_evidence is on. They are literal operator values, not
+// secret-store material, so they follow the setting like script literals and
+// never count as runtime secret material (which would drop browser
+// screenshots and change payload retention).
+func assertEnvValuesFollowRunEvidenceSetting(t *testing.T, redact bool) {
 	neutralEnvPath := writeTempScript(t, withRunEvidenceRedaction(t, `{
   "name": "cli-env-neutral-target",
   "protocol": "http",
@@ -290,9 +331,14 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	if jwtRC != nil && jwtRC.HasRuntimeSecretMaterial() {
 		t.Fatalf("JWT-shaped CLI -env value registered as platform-managed secret material (redact_run_evidence=%t)", redact)
 	}
+}
 
-	// Round-5 Finding 3 regression: engine.New receives RedactionConfig: envRC so
-	// eng.Run redacts sensitive -env values substituted into neutral DSL surfaces.
+// assertLocalRunEnvValueFollowsRunEvidenceSetting runs a script whose action
+// name carries an --env value through the CLI's local run engine
+// (newCLIRunEngine) and checks the run result: the value is there with
+// redaction off and scrubbed with it on, so dropping the redaction config from
+// the engine fails the redaction_on case.
+func assertLocalRunEnvValueFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	envEchoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = fmt.Fprintf(w, "failed path=%s", r.URL.Path)
@@ -303,7 +349,7 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
   "protocol": "http",
   "config": {"base_url": "`+envEchoSrv.URL+`", "run_logic": {"iterations": 1}},
   "actions": [
-    {"name": "fetch-orders", "type": "request", "method": "GET", "target": "/v1/{{env.api_password}}/orders"}
+    {"name": "fetch-{{env.api_password}}", "type": "request", "method": "GET", "target": "/v1/{{env.api_password}}/orders"}
   ]
 }`, redact))
 	execScript, execRC, execLoadErr := loadScriptForCLIExecution(neutralExecPath, runArgs{
@@ -312,28 +358,23 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	if execLoadErr != nil {
 		t.Fatalf("loadScriptForCLIExecution(neutralExecPath): %v", execLoadErr)
 	}
-	eng, engErr := engine.New(engine.Config{
-		Script:          execScript,
-		VUsers:          1,
-		Duration:        50 * time.Millisecond,
-		RedactionConfig: execRC,
-	})
+	eng, engErr := newCLIRunEngine(execScript, 1, 50*time.Millisecond, 0, execRC)
 	if engErr != nil {
-		t.Fatalf("engine.New with RedactionConfig failed: %v", engErr)
+		t.Fatalf("newCLIRunEngine: %v", engErr)
 	}
 	runRes, _ := eng.Run(context.Background())
-	snapJSON, _ := json.Marshal(runRes)
-	if redact && strings.Contains(string(snapJSON), cliEnvSecret) {
-		t.Fatalf("eng.Run FinalSnapshot leaked CLI -env value %q (redact_run_evidence=%t): %s", cliEnvSecret, redact, snapJSON)
+	if runRes == nil || runRes.TotalTransactions+runRes.TotalErrors == 0 {
+		t.Fatalf("the run recorded no request: %+v", runRes)
 	}
+	snapJSON, _ := json.Marshal(runRes)
+	assertCLILiteral(t, "local run result", string(snapJSON), cliEnvSecret, redact)
+}
 
-	// Round-8 Finding 6 regression: validateScriptFile and explainScriptFile
-	// scrub credential-bearing Name, GeneratedBy, GeneratedFrom URLs, and Summary.
-	const (
-		genURLSecret = "synth-gen-url-tok-77"
-		namePin      = "synth-name-pin-78"
-	)
-	metaScriptPath := writeTempScript(t, withRunEvidenceRedaction(t, `{
+// writeCredentialMetadataScript writes a valid script whose name, generator
+// and source URL carry literal credentials.
+func writeCredentialMetadataScript(t *testing.T, redact bool) string {
+	t.Helper()
+	return writeTempScript(t, withRunEvidenceRedaction(t, `{
   "name": "import-`+namePin+`",
   "protocol": "http",
   "generated_by": "importer token=`+namePin+`",
@@ -343,6 +384,12 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
     {"name": "ping", "type": "request", "method": "GET", "target": "/", "headers": {"X-Api-Key": "`+namePin+`"}}
   ]
 }`, redact))
+}
+
+// validateScriptFile and explainScriptFile scrub credential-bearing Name,
+// GeneratedBy, GeneratedFrom URLs and Summary.
+func assertScriptMetadataFollowsRunEvidenceSetting(t *testing.T, redact bool) {
+	metaScriptPath := writeCredentialMetadataScript(t, redact)
 	metaVal := validateScriptFile(metaScriptPath)
 	metaValJSON, _ := json.Marshal(metaVal)
 	if !metaVal.Valid {
@@ -358,9 +405,12 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 	// pair, both shape-scrubbed; the bare name pin follows the setting.
 	assertCLINeverLeaks(t, "explainScriptFile generated_from", string(metaExpJSON), genURLSecret)
 	assertCLILiteral(t, "explainScriptFile script.Name", string(metaExpJSON), namePin, redact)
+}
 
-	// Round-9 Finding 2 regression: writeRedactedRunJUnit scrubs both script.Name
-	// and fallback args.script filename in JUnit suite attributes.
+// writeRedactedRunJUnit scrubs script.Name and the fallback args.script
+// filename in JUnit suite attributes.
+func assertJUnitNamesFollowRunEvidenceSetting(t *testing.T, redact bool) {
+	metaScriptPath := writeCredentialMetadataScript(t, redact)
 	metaScript, metaRC, metaLoadErr := loadScriptForCLIExecution(metaScriptPath, runArgs{})
 	if metaLoadErr != nil {
 		t.Fatalf("loadScriptForCLIExecution(metaScriptPath): %v", metaLoadErr)
@@ -385,4 +435,39 @@ func assertCLIDisclosureFollowsRunEvidenceSetting(t *testing.T, redact bool) {
 		t.Fatalf("ReadFile(fallback junitOut): %v", err)
 	}
 	assertCLILiteral(t, "JUnit fallback filename", string(fallbackBytes), namePin, redact)
+}
+
+// Console and JUnit text apexctl prints is not run evidence: its final pass is
+// the generic shape scrubber in both modes (docs/RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-is-shape-scrubbed-in-both-modes).
+// An --env credential printed bare follows config.log.redact_run_evidence like
+// a script literal, unless the value itself looks like a token (high entropy):
+// that, and the same value in a credential key=value pair, a URL query
+// credential or a JWT, is hidden whatever the setting says.
+func TestCLIConsoleTextShapeScrubsCredentialShapesInBothRedactionModes(t *testing.T) {
+	const envToken = "synth-cli-envtoken-7781"
+	const highEntropyToken = "Qx7vR2mK9pL4wZ8nT3bY6cH1sD5fJ0gA"
+	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aC1jbGkifQ.c3ludGgtY2xpLXNpZ25hdHVyZQ"
+	raw := `{"name": "cli-console-shapes", "protocol": "http", "config": {"base_url": "https://api.example.test"}, "actions": [{"name": "home", "type": "request", "method": "GET", "target": "/"}]}`
+	for _, redact := range []bool{true, false} {
+		t.Run(fmt.Sprintf("redact_run_evidence=%t", redact), func(t *testing.T) {
+			path := writeTempScript(t, withRunEvidenceRedaction(t, raw, redact))
+			_, rc, err := loadScriptForCLIExecution(path, runArgs{env: map[string]string{"API_TOKEN": envToken, "SIGNING_KEY": highEntropyToken}})
+			if err != nil {
+				t.Fatalf("loadScriptForCLIExecution: %v", err)
+			}
+			assertCLILiteral(t, "bare --env value", scrubCLIText("request failed for "+envToken, rc), envToken, redact)
+			assertCLINeverLeaks(t, "bare high-entropy --env value", scrubCLIText("request failed for "+highEntropyToken, rc), highEntropyToken)
+			for label, line := range map[string]string{
+				"api_key query pair": "GET https://api.example.test/x?api_key=" + envToken + " failed",
+				"password pair":      "login refused: password=" + envToken,
+				"JWT":                "token " + jwt + " rejected",
+			} {
+				secret := envToken
+				if label == "JWT" {
+					secret = jwt
+				}
+				assertCLINeverLeaks(t, label, scrubCLIText(line, rc), secret)
+			}
+		})
+	}
 }

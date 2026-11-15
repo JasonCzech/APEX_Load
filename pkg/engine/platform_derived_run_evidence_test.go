@@ -200,7 +200,7 @@ func TestReplayUnredactedDebugMasksRegistrarMintedSecrets(t *testing.T) {
 		literal = "literal-target-visible-88232"
 	)
 	name := "replay-registrar-minted-secret"
-	protocol.Register(name, func() protocol.Protocol { return &registrarReplayProtocol{minted: minted} })
+	registerTestProtocol(name, func() protocol.Protocol { return &registrarReplayProtocol{minted: minted} })
 	script := &dsl.Script{Name: "registrar", Protocol: name, Actions: []dsl.Action{{Name: "produce", Type: "produce", Target: literal}}}
 	controller := &debugSecretMaskController{}
 	report, err := ReplayScript(context.Background(), script, ReplayOptions{

@@ -474,7 +474,7 @@ export function collectAuthoringIssues(script: ScriptDefinition): AuthoringIssue
   }
 
   if (requiresScriptBaseURL(script.protocol) && !script.config.base_url?.trim()) {
-    pushIssue(issues, { id: 'script:base_url', severity: 'error', message: 'Base URL is required. Open Script Configuration to set the target.' })
+    pushIssue(issues, { id: 'script:base_url', severity: 'error', message: 'Base URL is required. Set the target in Runtime settings › Target & identity.' })
   } else if (scriptBaseURLError(script)) {
     pushIssue(issues, { id: 'script:base_url', severity: 'error', message: scriptBaseURLError(script) })
   }
@@ -919,9 +919,9 @@ export function buildMigrationAssistantSuggestions(script: ScriptDefinition): Mi
   ) {
     suggestions.push({
       key: 'normalize_think_time',
-      title: 'Normalize Think Time',
+      title: 'Normalize think time',
       description: 'Re-enable draft think time with a stable fixed default so replay and runtime review match.',
-      applyLabel: 'Apply Think Time Defaults',
+      applyLabel: 'Apply think time defaults',
     })
   }
 

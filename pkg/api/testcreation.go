@@ -814,10 +814,34 @@ func (tr *TestRunner) buildManagedTestFromSnapshot(req CreateTestRequest, id, st
 		req.releaseContextEvidence = snapshot.loadCreateTestReleaseEvidence(req)
 	}
 	req.releaseContextEvidence = snapshot.withProjectLegacyReleaseEvidence(req, status)
+	snapshot.stampDurableScriptRevisionsForBuild()
 	snapshot.mu.Lock()
 	test, err := snapshot.buildManagedTestLocked(req, id, status)
 	snapshot.mu.Unlock()
 	return test, snapshot, revision, err
+}
+
+// stampDurableScriptRevisionsForBuild records on a private build snapshot's
+// script copies the durable content revision (scr-v1) of each script, when
+// the durable row is the content the copy holds (equal updated_at), so the
+// run's manifest can name the exact revision it compiled. The shared display
+// cache never holds a revision. It reads storage: call it only on a private
+// snapshot, with no runner lock held.
+func (tr *TestRunner) stampDurableScriptRevisionsForBuild() {
+	store, ok := tr.scriptStore.(storage.ScriptAuthoringStore)
+	if !ok {
+		return
+	}
+	for id, cached := range tr.scripts {
+		if cached == nil || cached.Script == nil {
+			continue
+		}
+		snapshot, err := store.GetScriptAuthoringSnapshot(id)
+		if err != nil || snapshot == nil || snapshot.Script == nil || !snapshot.Script.UpdatedAt.Equal(cached.Script.UpdatedAt) {
+			continue
+		}
+		cached.ContentRevision = snapshot.ContentRevision
+	}
 }
 
 func (tr *TestRunner) CreateTest(req CreateTestRequest) (*ManagedTest, error) {
@@ -1015,6 +1039,11 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 	// by leaseTerm below; a stale creator never installs after losing that term.
 	releaseProjectMutation := tr.acquireProjectTestMutation(test.ProjectID)
 	defer releaseProjectMutation()
+	// The run was compiled before it took the gate: a retirement that ran in
+	// between may have removed a governed credential its rows reference.
+	if err := tr.rejectRetiredRuntimeSecretReferences(test); err != nil {
+		return nil, err
+	}
 	// First fence the immutable build before reserving a reference sequence. No
 	// provider or test-store mutation occurs until the same lease/content identity
 	// has won twice around that off-lock sequence reservation.
@@ -1324,6 +1353,9 @@ func (tr *TestRunner) revisionSourceTestLocked(req *CreateTestRequest) (*Managed
 }
 
 func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, status string) (*ManagedTest, error) {
+	if err := validateCreateTestRuntimeOverrideFieldCounts(req); err != nil {
+		return nil, err
+	}
 	dataPoolsExplicit := req.DataPools != nil
 	revisionSource, err := tr.revisionSourceTestLocked(&req)
 	if err != nil {
@@ -1340,14 +1372,45 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
+		if req.runtimeSecretReconcileErr != nil {
+			return nil, req.runtimeSecretReconcileErr
+		}
 	} else if req.ScenarioID != "" {
 		req.ScenarioID = tr.resolveRefKeyLocked(req.ScenarioID)
 		scenario, ok := tr.scenarios[req.ScenarioID]
 		if !ok {
 			return nil, fmt.Errorf("scenario not found: %s", req.ScenarioID)
 		}
+		if err := storedScenarioRuntimeSettingsUsable(scenario); err != nil {
+			return nil, err
+		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
+		if req.runtimeSecretReconcileErr != nil {
+			return nil, req.runtimeSecretReconcileErr
+		}
+	} else if req.clientAuthoredRuntime {
+		// A run of scripts alone has no stored rows to echo.
+		if err := rejectAuthoredReservedRuntimeSecretReferences("run", req.RuntimeSettings, nil); err != nil {
+			return nil, err
+		}
+		for i := range req.Groups {
+			if err := rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+		// A browser group ignores the HTTP replay's proxy, TLS, credentials
+		// and timeouts: a run may not set a new one there. Values the source
+		// scenario or revised run already holds keep loading, whichever of
+		// its rows holds them (a run may swap a group's script or rename it).
+		held := append(storedScenarioRuntimeRows(tr.scenarios[req.ScenarioID]), managedTestRuntimeRows(revisionSource)...)
+		if err := tr.rejectBrowserInertGroupHTTPWritesLocked(req.Groups, func(int) []*RuntimeSettingsOverride {
+			return held
+		}); err != nil {
+			return nil, err
+		}
 	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
 	for _, group := range req.Groups {
@@ -1415,6 +1478,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	for index := range groups {
 		groups[index].runtimeSecretScope = id
 		groups[index].iterationCompletion = req.TerminationMode == dsl.TerminationIterations
+		groups[index].literalRuntimeIdentities = req.planEntryRuntimeSettings
 	}
 	projectID, err := tr.resolveCreateTestProjectID(req.ProjectID, groups, revisionSource)
 	if err != nil {
@@ -1608,9 +1672,13 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err != nil {
 		return nil, err
 	}
-	protectedRuntimeSettings, _, err := protectRuntimeOverrideSecrets(id, -1, nil, effectiveRuntimeSettings, false)
+	protectRootRuntime := protectRuntimeOverrideSecrets
+	if req.planEntryRuntimeSettings {
+		protectRootRuntime = protectPlanEntryRuntimeOverrideSecrets
+	}
+	protectedRuntimeSettings, _, err := protectRootRuntime(id, -1, nil, effectiveRuntimeSettings, false)
 	if err != nil {
-		return nil, fmt.Errorf("protect test runtime credentials: %w", err)
+		return nil, runtimeProtectError("run runtime_settings", "protect test runtime credentials", err)
 	}
 
 	applicationID, releaseID, err := resolveCreateTestReleaseContextWithEvidence(projectID, req.ApplicationID, req.ReleaseID, status, req.releaseContextEvidence)
@@ -1727,6 +1795,9 @@ const (
 	runtimeOverrideSecretProviderTimeout = 10 * time.Second
 	runtimeOverrideSecretAttemptLease    = 5 * time.Minute
 	runtimeOverrideSecretRecoveryRetry   = time.Minute
+	// runtimeOverrideSecretRecoverySweep is how often a controller rescans the
+	// provisioning journal for expired attempts it did not schedule itself.
+	runtimeOverrideSecretRecoverySweep = runtimeOverrideSecretAttemptLease
 )
 
 var errServiceAccountRuntimeSecretWrite = errors.New("service accounts cannot create project secrets from runtime credentials; configure the secret with an authorized human user and reference it with {{secret.NAME}}")
@@ -1857,7 +1928,7 @@ func (tr *TestRunner) persistRuntimeOverrideSecretValuesForResource(projectID, r
 	}
 	now := time.Now().UTC()
 	attempt.LeaseExpiresAt = now.Add(runtimeOverrideSecretAttemptLease)
-	created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(&storage.RuntimeSecretProvisioningAttempt{
+	journalRecord := &storage.RuntimeSecretProvisioningAttempt{
 		ID:                    attempt.ID,
 		ProjectID:             normalizeProjectID(projectID),
 		ResourceType:          resourceType,
@@ -1872,12 +1943,23 @@ func (tr *TestRunner) persistRuntimeOverrideSecretValuesForResource(projectID, r
 		SecretNames:           append([]string(nil), names...),
 		LeaseExpiresAt:        attempt.LeaseExpiresAt,
 		CreatedAt:             now,
-	})
+	}
+	created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(journalRecord)
+	if err == nil && !created && tr.holdsExecutionLeadership() {
+		// The journal admits one attempt per resource. An expired one left by
+		// a controller that died (or by a follower) is reconciled here on the
+		// leader, then the insert is retried once.
+		if reconcileErr := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); reconcileErr != nil {
+			slog.Warn("expired runtime credential provisioning recovery before save failed", "resource_type", resourceType, "resource_id", resourceID, "error", reconcileErr)
+		} else {
+			created, err = tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(journalRecord)
+		}
+	}
 	if err != nil {
 		return runtimeOverrideSecretAttempt{}, fmt.Errorf("begin durable runtime credential provisioning: %w", err)
 	}
 	if !created {
-		return runtimeOverrideSecretAttempt{}, fmt.Errorf("runtime credential provisioning is already in progress for this %s", resourceType)
+		return runtimeOverrideSecretAttempt{}, fmt.Errorf("an earlier runtime credential save for this %s is still being completed; retry in a few minutes", resourceType)
 	}
 	releaseActive := tr.markRuntimeOverrideSecretAttemptActive(attempt.ID)
 	defer releaseActive()
@@ -2172,6 +2254,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 	var rootRuntime *RuntimeSettingsOverride
 	if revisionSource != nil {
 		rootRuntime = revisionSource.RuntimeSettings
+		// A revised plan entry run keeps its plain usernames literal, as
+		// the run it revises did.
+		if revisionSource.ExecutionPlan != nil {
+			req.planEntryRuntimeSettings = true
+		}
 	} else if scenario != nil {
 		rootRuntime = scenario.RuntimeSettings
 	}
@@ -2186,7 +2273,14 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		// Run-only editors submit a complete clone of a masked runtime profile so
 		// advanced siblings survive a one-field edit. A revised queued run must
 		// restore those masks from the source run, never from a mutable scenario.
-		req.RuntimeSettings = reconcileGroupRuntimeSecrets(req.RuntimeSettings, rootRuntime)
+		if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+			req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences("run", req.RuntimeSettings, rootRuntime)
+		}
+		report := &runtimeReconcileReport{}
+		req.RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.RuntimeSettings, rootRuntime, report)
+		if err := report.err("run"); err != nil && req.runtimeSecretReconcileErr == nil {
+			req.runtimeSecretReconcileErr = err
+		}
 	}
 
 	if len(req.Groups) == 0 && req.ScriptID == "" {
@@ -2208,12 +2302,37 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 			if revisionSource != nil {
 				prior = existingManagedTestGroupRuntime(revisionSource, req.Groups[i])
 			} else {
-				prior = existingGroupRuntime(scenario, req.Groups[i])
+				prior = existingGroupRuntime(scenario, req.Groups, i)
 			}
-			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecrets(req.Groups[i].RuntimeSettings, prior)
+			prior = groupRuntimeReconcilePrior(prior, rootRuntime)
+			if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+				req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, prior)
+			}
+			report := &runtimeReconcileReport{}
+			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, prior, report)
+			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
+				req.runtimeSecretReconcileErr = err
+			}
 		}
 	}
 	return req
+}
+
+// groupRuntimeReconcilePrior is the prior a run's group row is reconciled
+// against. A group with no browser_config of its own inherits the root's, so
+// an editor that seeds the group's section from the masked inherited one
+// (New Test's group browser edit on a v1 scenario) echoes the root's
+// credentials: they are restored from the root rather than cleared.
+func groupRuntimeReconcilePrior(group, root *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if root == nil || root.BrowserConfig == nil || (group != nil && group.BrowserConfig != nil) {
+		return group
+	}
+	prior := cloneRuntimeSettings(group)
+	if prior == nil {
+		prior = &RuntimeSettingsOverride{}
+	}
+	prior.BrowserConfig = root.BrowserConfig
+	return prior
 }
 
 func createGroupEntriesFromStoredScenario(scenario *StoredScenario) []CreateGroupEntry {
@@ -2451,12 +2570,22 @@ func runtimeSettingsIterationValue(settings *RuntimeSettingsOverride) (int, bool
 	return 0, false
 }
 
-// runtimeOverrideDeclaresOpenModel reports whether a runtime-settings layer
-// selects the open workload model, honoring partial override_fields.
-func runtimeOverrideDeclaresOpenModel(settings *RuntimeSettingsOverride) bool {
-	return settings != nil && settings.RunLogic != nil &&
-		runtimeOverrideAppliesField(settings, "run_logic.workload_model") &&
-		dsl.CanonicalWorkloadModel(settings.RunLogic.WorkloadModel) == "open"
+// effectiveGroupWorkloadModel resolves the workload model a group runs with:
+// the stored script's model, then the scenario-root override, then the group
+// override, each applying only when it covers run_logic.workload_model (a v1
+// whole-section run_logic row replaces the section, so an empty model there
+// means closed, exactly as applyRuntimeOverrides executes it).
+func effectiveGroupWorkloadModel(script *dsl.Script, layers ...*RuntimeSettingsOverride) string {
+	model := "closed"
+	if script != nil {
+		model = dsl.CanonicalWorkloadModel(script.Config.RunLogic.WorkloadModel)
+	}
+	for _, layer := range layers {
+		if layer != nil && layer.RunLogic != nil && runtimeOverrideAppliesField(layer, "run_logic.workload_model") {
+			model = dsl.CanonicalWorkloadModel(layer.RunLogic.WorkloadModel)
+		}
+	}
+	return model
 }
 
 func setRuntimeSettingsIteration(settings *RuntimeSettingsOverride, iterations int) *RuntimeSettingsOverride {
@@ -2832,8 +2961,28 @@ func (tr *TestRunner) compileManagedTestGroupsWithDataSourcesLocked(groups []Cre
 	return tr.compileManagedTestGroupsForModeWithDataSourcesLocked(groups, runtimeSettings, sharedDataSources, "vuser_driven")
 }
 
-func (tr *TestRunner) compileManagedTestGroupsForModeWithDataSourcesLocked(groups []CreateGroupEntry, runtimeSettings *RuntimeSettingsOverride, sharedDataSources []dsl.DataSource, scenarioMode string) ([]TestGroup, []engine.GroupConfig, int, error) {
-	return tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, runtimeSettings, sharedDataSources, scenarioMode, nil, false)
+func (tr *TestRunner) compileManagedTestGroupsForModeWithDataSourcesLocked(groups []CreateGroupEntry, runtimeSettings *RuntimeSettingsOverride, sharedDataSources []dsl.DataSource, scenarioMode string, projectQuotas ...projectQuotaSnapshot) ([]TestGroup, []engine.GroupConfig, int, error) {
+	return tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, runtimeSettings, sharedDataSources, scenarioMode, nil, false, projectQuotas...)
+}
+
+// compileProjectQuotas loads the project quota snapshot a recompile enforces
+// project feature gates (sampled message detail, control_parallel) and
+// project redaction rules with, as run creation does. It reads storage, so
+// call it with tr.mu released. A snapshot that cannot be loaded leaves the
+// compile without one, which refuses every gated feature.
+func compileProjectQuotas(store projectPersistence, projectID, poolID string) []projectQuotaSnapshot {
+	projectID = normalizeProjectID(projectID)
+	if quota, ok := loadProjectQuotaEvidence(store, projectID, poolID).quotaForProject(projectID); ok {
+		return []projectQuotaSnapshot{quota}
+	}
+	return nil
+}
+
+func generatorAssignmentPoolID(assignment *GeneratorAssignmentSettings) string {
+	if assignment == nil {
+		return ""
+	}
+	return strings.TrimSpace(assignment.PoolID)
 }
 
 func (tr *TestRunner) compileManagedTestGroupsForModeWithRevisionLocked(groups []CreateGroupEntry, runtimeSettings *RuntimeSettingsOverride, sharedDataSources []dsl.DataSource, scenarioMode string, revisionSource *ManagedTest, revisionDataPoolsChanged bool, projectQuotas ...projectQuotaSnapshot) ([]TestGroup, []engine.GroupConfig, int, error) {
@@ -2917,13 +3066,18 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 		clonedScript := cloneScriptForStoredGroup(runtimeScript)
 		if clonedScript != nil {
+			revisionContent := ""
+			if revisionGroup.scriptRuntime != nil {
+				revisionContent = revisionGroup.scriptRuntime.ContentRevision
+			}
 			script = &StoredScript{
-				ID:        group.ScriptID,
-				Name:      firstNonEmpty(revisionGroup.ScriptName, clonedScript.Name),
-				Protocol:  firstNonEmpty(revisionGroup.Protocol, clonedScript.Protocol),
-				Version:   clonedScript.Version,
-				ProjectID: clonedScript.ProjectID,
-				Script:    clonedScript,
+				ContentRevision: revisionContent,
+				ID:              group.ScriptID,
+				Name:            firstNonEmpty(revisionGroup.ScriptName, clonedScript.Name),
+				Protocol:        firstNonEmpty(revisionGroup.Protocol, clonedScript.Protocol),
+				Version:         clonedScript.Version,
+				ProjectID:       clonedScript.ProjectID,
+				Script:          clonedScript,
 			}
 			ok = true
 		}
@@ -2947,9 +3101,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if vusers > maxManagedTestVUsers {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: vusers cannot exceed %d", index, maxManagedTestVUsers)
 	}
-	groupIsOpenModel := (script.Script != nil && dsl.CanonicalWorkloadModel(script.Script.Config.RunLogic.WorkloadModel) == "open") ||
-		runtimeOverrideDeclaresOpenModel(group.RuntimeSettings) ||
-		runtimeOverrideDeclaresOpenModel(runtimeSettings)
+	groupIsOpenModel := effectiveGroupWorkloadModel(script.Script, runtimeSettings, group.RuntimeSettings) == "open"
 	allowStageTargetTPS := normalizeScenarioMode(scenarioMode) != "vuser_driven" || groupIsOpenModel
 	derivedRampUp, derivedRampDown, derivedVUsers, err := loadStageCompatibility(group.Stages, index, allowStageTargetTPS)
 	if err != nil {
@@ -3116,6 +3268,18 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	} else {
 		authoredDefinition = engine.BrowserOriginalAuthoredDefinition(script.Script)
 	}
+	// The script layer of the effective settings, from the script as saved (or
+	// the revision's immutable base), before any override reaches its copy. A
+	// revision that reuses its compiled script keeps the layer it recorded.
+	var scriptRuntime *groupScriptRuntime
+	if runtimeAlreadyApplied && revisionGroup != nil {
+		scriptRuntime = cloneGroupScriptRuntime(revisionGroup.scriptRuntime)
+	} else {
+		scriptRuntime = newGroupScriptRuntime(script.Script)
+		if scriptRuntime != nil {
+			scriptRuntime.ContentRevision = script.ContentRevision
+		}
+	}
 	scriptCopy := *script.Script
 	credentialContextBase := cloneScriptDefinition(script.Script)
 	// Runtime HAR capture and retention must use the same centrally managed
@@ -3147,13 +3311,17 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)
 	}
-	protectedRootSettings, rootRuntimeSecretValues, err := protectRuntimeOverrideSecrets(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
+	protectRootRuntime := protectRuntimeOverrideSecrets
+	if group.literalRuntimeIdentities {
+		protectRootRuntime = protectPlanEntryRuntimeOverrideSecrets
+	}
+	protectedRootSettings, rootRuntimeSecretValues, err := protectRootRuntime(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
 	if err != nil {
-		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect root runtime credentials: %w", index, err)
+		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d]: root runtime_settings", index), fmt.Sprintf("group[%d]: protect root runtime credentials", index), err)
 	}
 	protectedGroupSettings, groupRuntimeSecretValues, err := protectRuntimeOverrideSecrets(runtimeScope, index, &scriptCopy, group.RuntimeSettings, true)
 	if err != nil {
-		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect group runtime credentials: %w", index, err)
+		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d] runtime_settings", index), fmt.Sprintf("group[%d]: protect group runtime credentials", index), err)
 	}
 	executionRuntimeSettings := mergeRuntimeSettings(protectedRootSettings, protectedGroupSettings)
 	if effectiveIterations != nil {
@@ -3246,6 +3414,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: script must have at least one action", index)
 	}
+	// A stored or imported database script may carry a driver the build does
+	// not link; refuse it here rather than at VUser init in sql.Open.
+	if issue := dsl.UnsupportedDatabaseDriverIssue(&scriptCopy); issue != "" {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, issue)
+	}
 	if err := validateSuccessfulMessageDetailFeature(&scriptCopy, projectQuotas); err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 	}
@@ -3302,7 +3475,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: inspect protected runtime credentials", index)
 	}
-	redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, runtimeSecretValueList(runtimeSecretValues))
+	redactionConfig, err = engine.WithSecretValueRedactionChecked(redactionConfig, runtimeSecretValueList(engine.WithoutShortIdentityOverrideSecrets(&scriptCopy, runtimeSecretValues)))
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: prepare runtime credential redaction: %w", index, err)
 	}
@@ -3339,6 +3512,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	// execute, so snapshot them after runtime overrides and schedule authority.
 	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)
 	testGroup.baseScript = baseScriptSnapshot
+	testGroup.scriptRuntime = scriptRuntime
 	testGroup.sharedDataSources = cloneDataSources(sharedDataSources)
 	testGroup.RuntimeSettings = cloneRuntimeSettings(protectedGroupSettings)
 	testGroup.redactionRules = cloneRedactionRules(nilIfNoRules(effectiveRuntimeSettings))

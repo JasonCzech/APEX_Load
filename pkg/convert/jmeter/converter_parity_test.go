@@ -175,32 +175,22 @@ func TestCookiesFollowTheCookieManager(t *testing.T) {
 	}
 }
 
-// A SOAP-promoted group keeps its cookies across iterations at runtime, so the
-// Cookie Manager's clear-each-iteration mapping is disclosed as not applied.
-func TestSOAPPromotionDisclosesUnappliedCookieClear(t *testing.T) {
+// A SOAP-promoted group keeps the Cookie Manager's clear-each-iteration
+// mapping, which the runtime applies to SOAP scripts, without warning that
+// cookies carry over.
+func TestSOAPPromotionKeepsCookieClearWithoutCarryOverWarning(t *testing.T) {
 	soapHeader := `<HeaderManager testclass="HeaderManager" testname="SOAP headers" enabled="true"><collectionProp name="HeaderManager.headers"><elementProp name="" elementType="Header"><stringProp name="Header.name">SOAPAction</stringProp><stringProp name="Header.value">urn:GetQuote</stringProp></elementProp></collectionProp></HeaderManager><hashTree/>`
 	manager := `<CookieManager testname="Cookies" enabled="true"><boolProp name="CookieManager.clearEachIteration">true</boolProp></CookieManager><hashTree/>`
-	const disclosure = "SOAP scripts keep their cookies from one iteration to the next"
-	for name, tc := range map[string]struct {
-		body string
-		want bool
-	}{
-		"soap, cleared each iteration": {manager + soapHeader + paritySampler("https", "", ""), true},
-		"soap, cookies kept":           {soapHeader + `<CookieManager testname="Cookies" enabled="true"/><hashTree/>` + paritySampler("https", "", ""), false},
-		"http, cleared each iteration": {manager + paritySampler("https", "", ""), false},
-	} {
-		script, result := convertParity(t, parityPlan("", tc.body), ConvertOptions{})
-		disclosed := false
-		for _, warning := range result.Warnings {
-			if strings.Contains(warning, disclosure) {
-				disclosed = true
-			}
-		}
-		if disclosed != tc.want {
-			t.Errorf("%s: protocol=%s disclosed=%v, want %v (warnings %v)", name, script.Protocol, disclosed, tc.want, result.Warnings)
-		}
-		if tc.want && script.Protocol != "soap" {
-			t.Errorf("%s: protocol = %q, want soap", name, script.Protocol)
+	script, result := convertParity(t, parityPlan("", manager+soapHeader+paritySampler("https", "", "")), ConvertOptions{})
+	if script.Protocol != "soap" {
+		t.Fatalf("protocol = %q, want soap", script.Protocol)
+	}
+	if clear := script.Config.HTTP.ClearCookiesPerIter; clear == nil || !*clear {
+		t.Fatalf("clear_cookies_per_iteration = %v, want true on the SOAP-promoted script", clear)
+	}
+	for _, warning := range result.Warnings {
+		if strings.Contains(warning, "keep their cookies") || strings.Contains(warning, "clear_cookies_per_iteration") {
+			t.Fatalf("SOAP promotion warns about cookie clearing: %q", warning)
 		}
 	}
 }

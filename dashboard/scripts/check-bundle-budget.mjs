@@ -236,19 +236,49 @@ const mib = (value) => value * 1024 * 1024
 // route (426.82 KiB gzip) remain within their existing route guards. Move only
 // the aggregate JS inventory limits to 9.85 MiB raw / 2.86 MiB gzip (~1%
 // headroom); per-asset, CSS and every route and startup guard stay unchanged.
+//
+// 2026-11-15 Runtime settings unification (Phase 3/4B and its remediation).
+// The check had not run in CI since the e2e step began failing (the step now
+// runs whenever the job was not cancelled). The audited Phase 4B build
+// measured ScriptEditor at 990.28 KiB raw / 270.13 KiB gzip, aggregate JS at
+// 10.04 MiB / 2.91 MiB gzip, CSS at 1129.71 KiB and the Test execution route
+// at 661.30 KiB gzip. Two structural regressions were fixed rather than
+// budgeted:
+// - The execution route's effective-settings view reached CodeMirror: the
+//   runtime settings models imported the blank action templates and
+//   sanitizeVarName from scriptEditorUtils, which imports @codemirror/lang-json
+//   and so the whole 554 KiB language chunk. Those now live in
+//   scriptActionTemplates.ts and scriptEditorHelpers.ts, and
+//   src/routeStaticImports.test.ts walks each guarded route's static imports
+//   (-182 KiB gzip on the route).
+// - ScriptEditor loads the Runtime Settings document (ScriptRuntimeSettingsView
+//   and its protocol sections) on demand and preloads it on mount; the sidebar
+//   summary moved to ScriptRuntimeSettingsSidebar.tsx. ScriptEditor measures
+//   820.63 KiB raw / 235.70 KiB gzip, inside its unchanged ceiling.
+// What stays on the execution route is the feature itself: the queued
+// scenario preview and the run manifest show effective runtime settings, which
+// need the generated runtime config catalog, the canonical taxonomy and the
+// override resolvers (~60 KiB gzip with their models). The fixed build
+// measures JS 10,780,973 B (10.28 MiB) raw / 3,114,764 B (2.97 MiB) gzip, CSS
+// 1129.25 KiB raw / 206.37 KiB gzip, Initial shell 205.89 KiB, Scripts route
+// 237.17 KiB and Test execution route 509.54 KiB gzip. Move aggregate JS to
+// 10.5 MiB raw / 3.03 MiB gzip, aggregate CSS raw to 1150 KiB and the Test
+// execution route guard to 520 KiB gzip (~2% headroom each); per-asset, CSS
+// gzip, the Initial shell and Scripts route guards and every forbidden asset
+// stay unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(260),
-    maxTotalBytes: mib(9.85),
-    maxTotalGzipBytes: mib(2.86),
+    maxTotalBytes: mib(10.5),
+    maxTotalGzipBytes: mib(3.03),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1125),
+    maxTotalBytes: kib(1150),
     maxTotalGzipBytes: kib(208),
   }),
 })
@@ -274,7 +304,7 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     label: 'Test execution route',
     entryKey: 'src/components/TestExecution.tsx',
     forbiddenEntryKeys: ['index.html'],
-    maxGzipBytes: kib(430),
+    maxGzipBytes: kib(520),
     forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i],
   }),
 ])

@@ -146,7 +146,7 @@ func convertHTTPSampler(node *treeNode, ctx *convertContext, opts ConvertOptions
 	if domain == "" && !strings.HasPrefix(rawPath, "http://") && !strings.HasPrefix(rawPath, "https://") {
 		warnings = append(warnings, fmt.Sprintf("%s: no domain/default host was found; target kept as %q", name, rawPath))
 	}
-	applySOAPSamplerHints(action)
+	convertutil.ApplySOAPActionHints(action)
 	finalized, report, err := finalizeJMeterHTTPRequest(
 		action,
 		location,
@@ -270,7 +270,7 @@ func applySamplerFiles(action *dsl.Action, node *xmlNode, diagnostics *diag.Coll
 	if action.Headers == nil {
 		action.Headers = map[string]string{}
 	}
-	if firstHeaderValue(action.Headers, "Content-Type") == "" {
+	if convertutil.HeaderValue(action.Headers, "Content-Type") == "" {
 		action.Headers["Content-Type"] = "multipart/form-data"
 	}
 	for _, file := range files {

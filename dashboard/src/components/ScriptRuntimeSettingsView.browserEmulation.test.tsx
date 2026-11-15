@@ -7,6 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
+/**
+ * A section and HTTP tab that open each canonical group: the Playwright
+ * settings sit in the groups the catalog files them under.
+ */
+const GROUP_LOCATION = {
+  target_identity: { activeSection: 'script_config', activeHTTPTransportTab: 'browser' },
+  transport_connections: { activeSection: 'http', activeHTTPTransportTab: 'connection' },
+  errors_logging_diagnostics: { activeSection: 'errors', activeHTTPTransportTab: 'browser' },
+} as const
+
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 function httpScript(overrides: Partial<ScriptDefinition['config']> = {}): ScriptDefinition {
@@ -70,21 +80,20 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
   }
 
   it('offers the Browser Emulation runtime tab for http scripts but not browser or grpc scripts', () => {
-    render(httpScript())
-    expect(container.textContent).toContain('Browser Emulation')
+    // Protocol behavior & session holds Browser emulation for HTTP scripts only.
+    render(httpScript(), { activeSection: 'browser_emulation' })
+    expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeTruthy()
+    expect(container.textContent).toContain('Browser emulation')
 
     act(() => root.unmount())
     root = createRoot(container)
-    render(browserScript())
-    // The top-level section is absent; the label only appears as the
-    // browser-protocol HTTP Transport sub-tab when that section is open.
-    const tabLabels = Array.from(container.querySelectorAll('.runtime-settings-tab-label')).map(el => el.textContent)
-    expect(tabLabels).not.toContain('Browser Emulation')
+    render(browserScript(), { activeSection: 'browser_emulation' })
+    expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeNull()
 
     act(() => root.unmount())
     root = createRoot(container)
-    render({ ...httpScript(), protocol: 'grpc' })
-    expect(container.textContent).not.toContain('Browser Emulation')
+    render({ ...httpScript(), protocol: 'grpc' }, { activeSection: 'browser_emulation' })
+    expect(container.textContent).not.toContain('Browser emulation')
   })
 
   it('renders browser selection and cache controls with dependent enablement', () => {
@@ -149,9 +158,12 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       }),
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
-    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-    const simulate = checkboxes.find(cb => cb.closest('label')?.textContent?.includes('Simulate HTTP cache'))
-    act(() => { simulate?.click() })
+    const simulate = container.querySelector<HTMLSelectElement>('[data-catalog-path="config.http.cache_enabled"] select')!
+    expect(simulate.value).toBe('true')
+    act(() => {
+      simulate.value = 'false'
+      simulate.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     // The children must be cleared alongside the parent, not stranded true+disabled.
     const lastCall = onUpdateField.mock.calls[onUpdateField.mock.calls.length - 1]
     const cache = (lastCall?.[1] as { cache?: Record<string, unknown> }).cache ?? {}
@@ -168,9 +180,8 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       }),
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
-    const simulateCheckbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .find(cb => cb.closest('label')?.textContent?.includes('Simulate HTTP cache'))!
-    expect(simulateCheckbox().checked).toBe(false)
+    const simulateSelect = () => container.querySelector<HTMLSelectElement>('[data-catalog-path="config.http.cache_enabled"] select')!
+    expect(simulateSelect().value).toBe('false')
 
     render(
       httpScript({
@@ -179,7 +190,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
       }),
       { activeSection: 'http', activeHTTPTransportTab: 'session_cache' },
     )
-    expect(simulateCheckbox().checked).toBe(true)
+    expect(simulateSelect().value).toBe('true')
   })
 
   it('unsets specific mode when the browser is reverted to Engine default', () => {
@@ -199,20 +210,32 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
   })
 
   it('hides the Playwright browser sub-tab for http scripts and keeps it for browser scripts', () => {
+    // A stale hidden tab opens its group (Protocol behavior & session) without it.
     render(httpScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
-    const tabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(tabLabels).not.toContain('Browser Emulation')
-    // Stale hidden tab clamps to the first visible panel.
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeTruthy()
     expect(container.querySelector('#http-transport-panel-browser')).toBeFalsy()
 
     act(() => root.unmount())
     root = createRoot(container)
     render(browserScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
-    const browserTabLabels = Array.from(container.querySelectorAll('.http-transport-tab')).map(el => el.textContent)
-    expect(browserTabLabels).toContain('Browser Emulation')
+    expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeNull()
+    expect(container.querySelector('#http-transport-panel-browser h4')?.textContent).toBe('Browser (Playwright)')
     expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
-    expect(container.textContent).toContain('Browser Engine')
+    expect(container.textContent).toContain('Run browser headless')
+    expect(container.textContent).not.toContain('Browser engine')
+    act(() => root.unmount())
+    root = createRoot(container)
+    render(browserScript(), GROUP_LOCATION.target_identity)
+    expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
+    expect(container.textContent).toContain('Browser engine')
+  })
+
+  it('shows an unset screenshot capture as the engine default, on error', () => {
+    render(browserScript(), GROUP_LOCATION.errors_logging_diagnostics)
+    const label = Array.from(container.querySelectorAll('#http-transport-panel-browser label')).find(el => el.querySelector('span')?.textContent === 'Screenshot capture policy')
+    const select = label?.querySelector('select') as HTMLSelectElement
+    expect(select.value).toBe('on_error')
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['off', 'on_error', 'per_action'])
   })
 
   it('moves the User-Agent and Accept headers into Request Defaults', () => {
@@ -224,7 +247,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     expect(defaultsPanel?.textContent).toContain('User-Agent')
     expect(defaultsPanel?.textContent).toContain('Accept-Encoding')
     expect(defaultsPanel?.textContent).toContain('Accept-Language')
-    expect(defaultsPanel?.textContent).toContain('Typed Request Behavior')
+    expect(defaultsPanel?.textContent).toContain('Typed request behavior')
   })
 })
 
@@ -241,13 +264,14 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
     container.remove()
   })
 
-  function renderBrowser(script: ScriptDefinition) {
+  function renderBrowser(script: ScriptDefinition, groupId: keyof typeof GROUP_LOCATION = 'transport_connections') {
+    const location = GROUP_LOCATION[groupId]
     const onUpdateField = vi.fn<(path: string, value: unknown) => void>()
     act(() => {
       root.render(
         <ScriptRuntimeSettingsView
-          activeHTTPTransportTab={'browser' as never}
-          activeSection={'http' as never}
+          activeHTTPTransportTab={location.activeHTTPTransportTab as never}
+          activeSection={location.activeSection as never}
           canEditProtocol={false}
           onSave={vi.fn()}
           onSelectHTTPTransportTab={vi.fn()}
@@ -261,7 +285,7 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
       )
     })
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(element => element.closest('label')?.textContent?.includes('HTTP/3 (QUIC)'))
+      .find(element => element.closest('label')?.textContent?.includes('Browser QUIC policy'))
     return { onUpdateField, select }
   }
 
@@ -283,22 +307,22 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
   // The capture settings that fill the report's Browser tab are offered here,
   // off by default, and say what they fill.
   it('offers page timings and interaction evidence', () => {
-    const { onUpdateField } = renderBrowser(browserScript())
+    const { onUpdateField } = renderBrowser(browserScript(), 'errors_logging_diagnostics')
     const checkbox = (text: string) => Array.from(container.querySelectorAll<HTMLLabelElement>('label.checkbox-label'))
       .find(label => label.textContent === text)?.querySelector<HTMLInputElement>('input')
-    expect(checkbox('Capture page timings and Web Vitals')?.checked).toBe(false)
+    expect(checkbox('Capture document navigation metrics')?.checked).toBe(false)
     expect(checkbox('Capture interaction evidence')?.checked).toBe(false)
     expect(container.querySelector('#browser-capture-hint')?.textContent).toContain("Browser groups panel and the run report's Browser tab")
-    act(() => checkbox('Capture page timings and Web Vitals')!.click())
+    act(() => checkbox('Capture document navigation metrics')!.click())
     expect(onUpdateField).toHaveBeenLastCalledWith('config.browser', expect.objectContaining({ engine: 'chromium', capture_document_metrics: true }))
     act(() => checkbox('Capture interaction evidence')!.click())
     expect(onUpdateField).toHaveBeenLastCalledWith('config.browser', expect.objectContaining({ capture_interactions: true }))
   })
 
   it('offers HAR capture policy options and clears back to undefined when off', () => {
-    const { onUpdateField } = renderBrowser(browserScript())
+    const { onUpdateField } = renderBrowser(browserScript(), 'errors_logging_diagnostics')
     const harSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-      .find(element => element.closest('label')?.textContent?.includes('HAR capture'))
+      .find(element => element.closest('label')?.textContent?.includes('HAR network capture mode'))
     expect(harSelect?.value).toBe('off')
     act(() => {
       harSelect!.value = 'always'

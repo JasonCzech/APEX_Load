@@ -187,6 +187,42 @@ func TestAuthoritativeCIWorkflowContract(t *testing.T) {
 	}
 }
 
+// The bundle budget check performs its own production build, so a failing
+// browser workflow step before it must not skip it: otherwise budget
+// regressions pile up unseen while that step is red.
+func TestDashboardBundleBudgetsRunWhenWorkflowRegressionsFail(t *testing.T) {
+	content, err := os.ReadFile("../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read CI workflow: %v", err)
+	}
+	workflow := string(content)
+	stepMarker := "      - name: Bundle budgets\n"
+	start := strings.Index(workflow, stepMarker)
+	if start < 0 {
+		t.Fatal("CI workflow has no Bundle budgets step")
+	}
+	if regressions := strings.Index(workflow, "      - name: User workflow regressions against the embedded controller dashboard\n"); regressions < 0 || regressions > start {
+		t.Fatal("expected the Bundle budgets step after the user workflow regressions step")
+	}
+	step := workflow[start+len(stepMarker):]
+	if next := strings.Index(step, "\n      - name: "); next >= 0 {
+		step = step[:next]
+	}
+	if !strings.Contains(step, "run: npm run bundle:check") {
+		t.Errorf("Bundle budgets step must run npm run bundle:check:\n%s", step)
+	}
+	condition := regexp.MustCompile(`(?m)^        if: (.+)$`).FindStringSubmatch(step)
+	if condition == nil {
+		t.Fatalf("Bundle budgets step needs a status-check condition so it runs after a failed step:\n%s", step)
+	}
+	if !strings.Contains(condition[1], "!cancelled()") && !strings.Contains(condition[1], "always()") {
+		t.Errorf("Bundle budgets step condition %q skips the check whenever an earlier step fails", condition[1])
+	}
+	if !strings.Contains(condition[1], "matrix.profile == 'dev-admin'") {
+		t.Errorf("Bundle budgets step condition %q must keep the check on the dev-admin leg only", condition[1])
+	}
+}
+
 func TestWorkflowPolicyRejectsPromtoolEntrypointRegression(t *testing.T) {
 	workflowBytes, err := os.ReadFile("../.github/workflows/ci.yml")
 	if err != nil {

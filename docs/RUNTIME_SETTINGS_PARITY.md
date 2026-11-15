@@ -9,8 +9,212 @@ This is the W3 evidence record for runtime settings parity across APEX Load's cu
 | `GET /api/v1/runtime-settings/support-matrix` | Unified runtime setting matrix across HTTP, browser, SOAP, Java-over-HTTP, WebSocket, gRPC, JMS, DevWeb, HAR, JMeter, and Enterprise Script Archive Web HTTP/HTML. |
 | `GET /api/v1/scripts/{id}/runtime-settings/report?format=json\|csv` | Script-level runtime setting parity export for migration review and support handoff. |
 | `GET /api/v1/scenarios/{id}/runtime-settings/report?format=json\|csv` | Scenario-level runtime setting parity export after scenario/runtime overrides are applied. |
+| `GET /api/v1/dsl/config-catalog?scope=import\|author\|debug\|scenario&protocol=...` | The config catalog: every runtime setting's path, group, type, unit, options, bounds and default, filtered by scope and protocol, plus the controller's `capabilities` (`runtime_overrides_partial` when it applies [partial override rows](#runtime-override-rows)). |
+| `GET /api/v1/scripts/import/settings/fields?protocol=...` | The import-scope catalog rows the import review edits, with the category each is filed under. |
 
 `POST /api/v1/scenarios/validate-load-model`, `POST /api/v1/tests/estimate`, `POST /api/v1/scenarios`, and `POST /api/v1/tests` use the same runtime review contract. Compatibility-only settings are surfaced as review warnings; settings that would silently mislead execution, such as browser `download_resources=recorded` without recorded-resource metadata, block save/run.
+
+Stored override paths: scenario, group, run and plan entry rows list the paths they override in `override_fields`, and every write path validates them. Renaming or removing a `ScriptConfig` JSON tag (or a map or section an override path names) therefore needs either an alias in `normalizeOneRuntimeOverrideField` (`pkg/api/runtime_overrides.go`) or a row migration in the same release: a stored row that still lists the old path otherwise makes its scenario refuse to run (`runtime_settings_issues`) until its runtime settings are saved again, and the runtime settings editor offers to remove the path. Until then a rewrite of the scenario for another reason keeps such a row as stored; the [runbook](ENTERPRISE_PLATFORM_RUNBOOK.md) lists which writes keep it and which replace it.
+
+## Runtime Override Rows
+
+A runtime override row is one `runtime_settings` object: the `config`
+sections a layer above the script changes, plus `env`, `redaction_rules` and
+`override_fields`. This section is the reference for every place a row is
+written; the API, CI/CD, debugger and user guides, the OpenAPI description of
+`override_fields` and the MCP tool descriptions point here.
+
+### Where rows are written
+
+| Row | Written as | Applies |
+| --- | --- | --- |
+| Scenario root | `runtime_settings` on `POST /api/v1/scenarios` and `PUT /api/v1/scenarios/{id}` | To every group of the scenario. |
+| Scenario group | `groups[].runtime_settings` on the same routes | To that group, over the scenario root. |
+| Run | `runtime_settings` and `groups[].runtime_settings` on `POST /api/v1/tests` (`apexctl run --runtime-overrides` sends the root row) | A row the request gives replaces the scenario's row at that place for this run; one it leaves out is copied from the scenario. |
+| Execution plan entry | `entries[].runtime_overrides` on `POST /api/v1/execution-plans` and `PUT /api/v1/execution-plans/{id}` | Merged onto the scenario root for the entry's run (see [layer order](#layer-order)). |
+| Debug or replay session | `runtime_overrides` on the replay, debug and browser replay start routes | To an execution-only copy of the script for that session; the script is never changed. |
+
+Command Center edits of a run that has not started
+(`PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings`) change one
+group's row too, but take their own `fields` list of top-level settings and
+refuse `env` and `redaction_rules`.
+
+### Unknown keys are refused
+
+Every write of a row refuses a key inside it that no runtime setting reads,
+at any depth, with a 400 naming its JSON path, for example
+`unknown runtime settings key groups[0].runtime_settings.kafka.sasl`. This
+covers scenario create and save (the root and each group row, keyed creates
+and authoring saves included), run create, its estimate and preflight, a
+run created on a remote controller (`POST /api/v1/remotes/{id}/runs`, checked
+before anything is sent to the remote), the Command Center group edit, and
+execution plan entries (`entry 1 (...):
+unknown runtime settings key runtime_overrides.http.reqest_timeout`); debug
+and replay starts decode their row strictly the same way. Before, decoding
+dropped such a key and the write succeeded, so a credential or setting sent
+under a wrong name was lost without a word. Key names match as the controller
+reads them (any letter case), and keys of `http.quic` keep their own rule
+(kept and reported by validation). The rest of a request body stays tolerant
+of unknown keys. Stored rows are read leniently as before; a plan update may
+send back a key a stored entry row for the same scenario already carries, but
+not a new one, and not one only another scenario's entry carries.
+"Apply to groups" takes setting names, not a row, and refuses a name no
+runtime setting has. `dashboard/src/components/runtimeSettingsKeys.fixture.json`
+(generated by a pkg/api test) lists the accepted key paths, and a dashboard
+test checks that the rows it builds use only those.
+
+### Layer order
+
+From lowest to highest: engine defaults, the script's `config`, the scenario
+(or run) root row, then the group row. A plan entry row is merged onto the
+scenario root first and that result is the run's root row, so a group's own
+row still wins for its group where it sets a value. A debug or replay session
+row applies over the script, and the explicit start fields (`iterations`,
+`ignore_think_time`, `continue_on_error`) win over it.
+
+When both rows of a pair are v1 rows, they combine the way a v1 row applies
+over the script (see v1 rows below): a section the upper row gives replaces
+the lower row's section, except that `web_runtime`, `java_vuser`, the compact
+`browser` block and `log` (`redact_run_evidence`) merge, `env` merges key by
+key, a non-empty `base_url` replaces the lower one, and the upper row's
+`redaction_rules` replace the lower row's. When either row has
+`override_fields`, the rows combine path by path: every upper path applies, a
+lower path the upper row does not cover is kept, and a v1 row counts as
+listing each section it gives.
+
+### v1 rows: empty or omitted override_fields
+
+A row without `override_fields` is a v1 row, the shape every row had before
+partial rows and the shape a client gets when it leaves the list out. Each
+section it gives replaces the lower layer's section whole: a v1 row
+`{"http": {"request_timeout_ms": 5000}}` also drops the script's default
+headers, auth, TLS and proxy for that run. These parts merge instead:
+
+- `web_runtime`: each sub-setting that carries a value (`source_ips`,
+  `network_profiles`, `content_checks`, `network_simulation` and the rest)
+  replaces only itself.
+- `java_vuser`: only the fields the section sets apply.
+- The compact `browser` block (`headless`, `device_profile`, `touch_mode`,
+  `orientation`): only the fields it sets apply. `browser_config` is the whole
+  browser section, replaces it, and wins when both are sent.
+- `env`: each key given replaces that `{{env.KEY}}` value; other keys keep
+  theirs.
+- `base_url`: a non-empty value replaces the script's.
+- `log`: a section that leaves `redact_run_evidence` unset keeps the lower
+  layer's value.
+- `iterations`, `log_level` and `auto_transactions` are single-field aliases
+  for `run_logic.iterations`, `log.level` and `run_logic.auto_transactions`,
+  ignored when the row also gives that section.
+- `redaction_rules` add run redaction rules.
+
+In these merged parts a zero or omitted value keeps the lower layer's value,
+so a v1 row cannot clear one; list the path in `override_fields` instead.
+Stored v1 rows keep these semantics; nothing converts them.
+
+### Partial rows: override_fields lists paths
+
+With a non-empty `override_fields`, only the listed paths apply, each over the
+layers below it; everything else keeps the lower layer's value. The dashboard
+editors, apexctl and the MCP agents write partial rows.
+
+Paths:
+
+- A path names `config` keys as the script spells them: a section
+  (`think_time`), a field (`http.request_timeout_ms`) or a nested field
+  (`http.proxy.url`). The `config.` prefix is optional, and field names match
+  in any letter case and are stored in their canonical form.
+- Sections: `base_url`, `results`, `websocket`, `pacing`, `think_time`,
+  `error_handling`, `log`, `run_logic`, `http`, `web_runtime`, `soap`,
+  `browser`, `browser_emulation`, `java_vuser`, `env`, `redaction_rules`, and
+  the protocol sections `kafka`, `jms`, `eventhubs`, `grpc`, `database`,
+  `network`, `appium` and `java_http`.
+- Aliases: `iterations` is `run_logic.iterations`, `log_level` is `log.level`,
+  `auto_transactions` is `run_logic.auto_transactions`, and `browser_config`
+  (or `browser_config.FIELD`) is `browser` (or `browser.FIELD`).
+- Map keys: after a map-valued field (`http.default_headers`,
+  `kafka.properties`, `grpc.metadata`, `appium.capabilities`, ...) the rest of
+  the path is one key, kept exactly as written, dots included:
+  `kafka.properties.ssl.endpoint.identification.algorithm`. `env.KEY` names
+  one environment value; env names are case-sensitive.
+- `java_vuser.FIELD` takes one level (`java_vuser.classpath`). A listed
+  `java_vuser` applies only the fields its section sets, and clears them all
+  when the row has no `java_vuser` section.
+- A listed `browser` applies the whole `browser_config` section when the row
+  sends one; with only the compact `browser` block it applies the fields that
+  block sets.
+- A path covers the paths under it by whole segments (`http.proxy` covers
+  `http.proxy.url`, not `http.proxy_mode`), and a map key covers only itself,
+  never a longer dotted key.
+
+Rules:
+
+- A listed path the row gives no value clears what a lower layer sets there,
+  so `{"override_fields": ["http.proxy"]}` runs without the script's proxy.
+- A listed `env.KEY` with no `env` entry for `KEY` sets `{{env.KEY}}` empty,
+  like an explicit empty string. Scenario, group, run and plan entry rows
+  accept such a row and the run clears the value; only debug and replay
+  session starts refuse it with 400, so send the value (an empty string
+  clears it) when you mean to keep one.
+- A value at a path the list does not name is ignored and not stored. The
+  write still succeeds, and scenario create and save responses and run create
+  responses name each such path in `ignored_runtime_fields` (for example
+  `groups[0].runtime_settings.think_time.type`).
+- Implicit paths: a row's `env` applies whole when no `env` path is listed,
+  `redaction_rules` always apply when present, and the compact aliases
+  (`iterations`, `log_level`, `auto_transactions`, the compact `browser`
+  block) imply their own paths. A `run_logic.iterations` inside a `run_logic`
+  section is not implied; list it.
+- An unknown path is refused with 400
+  (`invalid override_fields: unknown runtime override field "..."`), as is a
+  row with more than 1,000 paths and any new row that names
+  `browser.har_artifact_dir`, which the controller manages. Runs, debug and
+  replay sessions always write HAR files to the managed directory. A scenario
+  row stored before this rule that names the path re-saves unchanged: the save
+  (and an apply to groups) stores the row without it.
+- `soap` and the protocol sections apply only to scripts of that protocol; for
+  another protocol they are inert and the row keeps them. The same holds for
+  the shared sections a protocol does not read: `browser_config` (and the
+  compact `browser` block) for every script except browser scripts;
+  `web_runtime` and `browser_emulation` for scripts outside the HTTP family
+  (`http`, `soap`, `java_http`) and browser; and `http` for messaging,
+  database, network, Appium and Java VUser scripts (WebSocket and gRPC scripts
+  read its default headers, user agent and auth). A run compiles them out of
+  that script's config.
+- Setting one half of a credential pair replaces the credential source; see
+  [Protocol Credential Overrides](#protocol-credential-overrides).
+
+### Example
+
+Script `config.http` sets `request_timeout_ms: 30000`, default headers, basic
+auth and a proxy.
+
+| Row | Run's `http` |
+| --- | --- |
+| `{"http": {"request_timeout_ms": 5000}}` (v1) | Only `request_timeout_ms: 5000`; headers, auth and proxy are gone. |
+| `{"override_fields": ["http.request_timeout_ms"], "http": {"request_timeout_ms": 5000}}` | `request_timeout_ms: 5000`; headers, auth and proxy kept. |
+| `{"override_fields": ["http.proxy"]}` | The script's settings without the proxy. |
+| `{"override_fields": ["think_time.type"], "think_time": {"type": "none"}, "http": {"request_timeout_ms": 5000}}` | The script's `http` unchanged; the write reports `runtime_settings.http.request_timeout_ms` in `ignored_runtime_fields`. |
+
+### Credentials in rows
+
+Nothing a script holds is a secret, but a credential typed into a row is: a
+typed password, token, URL credential or credential-shaped header or env
+value in a scenario or run row is stored as a controller-sealed run secret and
+reads back masked, and one in a session row is resolved as a secret for that
+session only. A service account or CI identity cannot create
+those secrets, so it must reference a project secret with `{{secret.NAME}}`.
+Execution plan entries accept only `{{secret.NAME}}` references at credential
+places. Every write refuses a `[REDACTED]` value read back from a masked row
+and a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference.
+
+### Finding paths
+
+`GET /api/v1/dsl/config-catalog?scope=scenario` lists every path a scenario,
+group, run or plan entry row may set, and `?scope=debug` the paths a session
+row may set; add `&protocol=` to narrow either to one script protocol. A
+client can check `capabilities` for `runtime_overrides_partial` before it
+sends a partial row: a controller without it reads the row as v1. The MCP
+`dsl_config_catalog` tool returns the same document.
 
 ## Status Vocabulary
 
@@ -53,10 +257,12 @@ The controller resolves one value per script group, most specific layer first:
 | 3 | Script config | The script sets it explicitly — typically an Enterprise Script Archive import that carried `ContinueOnError=0` across from its source runtime settings. |
 | 4 | Scenario default | Nothing above states an intent. The value is **enabled**. |
 
-A group's `error_handling` override replaces the section as a whole, so an
-override that sets only `max_retries` states nothing about continue-on-error and
-still inherits the scenario value. Retries, backoff, and snapshot-on-error keep
-whatever the override set.
+A group's v1 `error_handling` override (one without `override_fields`)
+replaces the section as a whole; a partial override applies only the
+`error_handling` paths it lists (see [Runtime Override Rows](#runtime-override-rows)).
+Either way, an override that sets only `max_retries` states nothing about
+continue-on-error and still inherits the scenario value. Retries, backoff, and
+snapshot-on-error keep whatever the override set.
 
 ### No Layer May State The Engine Default
 
@@ -107,6 +313,63 @@ manifest card renders a Continue On Error section naming every diverging group.
 rather than choosing it. Manifests whose groups were compiled before this policy
 existed carry no `continue_on_error` block rather than a guessed one.
 
+## Scope Decisions
+
+These limits are deliberate and tested. Changing one is a product decision,
+not a fix.
+
+### apexctl runtime overrides need the controller
+
+`apexctl run --runtime-overrides` and `--runtime-overrides-file` apply only to
+a controller run (`--api`). The controller applies the row, v1 or with
+`override_fields`, to the run it creates. apexctl has no copy of that code
+(`cmd/apexctl` may not import `pkg/api`), so a local run refuses the flags with
+exit code 2 instead of applying part of the row. A local run changes settings
+with `--env`, `--base-url` or a script edit. `apexctl ci run`, in either
+execution mode, takes no runtime overrides: it runs the script as given and
+refuses the flags, naming `apexctl run --api`, without repeating their value.
+The other controller-only run flags (`--telemetry-policy`, `--browser-policy`,
+`--journey-policy`) follow the same rule.
+
+### apexctl console text is shape-scrubbed in both modes
+
+`config.log.redact_run_evidence` governs run evidence: the logs, snapshots,
+failure samples, reports and archives the engine writes follow it exactly. Text
+apexctl writes itself passes through the generic shape scrubber last, whatever
+the setting says: error and warning lines, the `Starting test` line,
+`apexctl script validate` and `apexctl script explain` output, `apexctl ci run`
+error messages, and the suite and script names in apexctl's JUnit report. In
+both modes a credential `key=value` pair, URL userinfo or query credential, JWT
+or high-entropy token in that text shows as `[REDACTED]`, whatever its source.
+With the setting on, exact script literals and credential-like `--env` values
+are also hidden wherever they appear. With it off, such a value printed bare
+(not in one of those shapes) is shown, unless the value itself is a JWT or a
+high-entropy token, which the shape pass still hides. As everywhere,
+secret-store values are always hidden. This text lands in
+shared CI logs and mixes script content with controller and transport error
+text that is not script-authored, so apexctl keeps the stricter pass for it.
+
+### Run logic blocks are edited in the script
+
+The scenario runtime settings editor shows `run_logic.blocks` as a read-only
+summary of the effective blocks. Blocks name the script's own actions, and a
+scenario or group row can apply to groups that run different scripts, so a row
+cannot edit them safely. Edit blocks in the script's Run Logic. A row that
+already carries a blocks value (one written through the API, for example) keeps
+it, and the editor can reset it. The other run logic fields, such as
+`run_logic.termination_mode` and `run_logic.max_in_flight`, stay editable.
+
+### New Test run defaults are quick-edit cards
+
+Global run settings in New Test offers quick-edit cards for the settings most
+runs change: duration (or completion), iterations, log level, auto
+transactions, pacing, think time, continue on error, snapshot on error, script
+shakeout and resource baseline. The full runtime settings editor
+(**All runtime settings**) opens per group from that group's dialog, and shows
+the run defaults as inherited. A run-wide setting outside the cards, such as a
+request timeout, TLS or SOAP fault handling, goes in the scenario's runtime
+defaults or in each group's run overrides.
+
 ## Streaming And Media Decision
 
 Streaming/media playback settings (`mode`, `buffer_size_seconds`, `fixed_bitrate_kbps`, `bandwidth_estimation`) are `executed` for HTTP scripts. APEX Load maps imported playback mode, buffer, bitrate, and bandwidth-estimation settings into media-like response pacing so fixed bitrate playback, startup buffering, and adaptive bandwidth estimates affect action duration and transfer telemetry. The operational keys real VuGen writes in `[Streaming]` (`StreamTimeout`, `StreamRetryTime`, `StreamSeekMethod`) have no execution path and are classified `compatibility_only`; `StreamLog`/`SaveStreamSnapshot` are VuGen diagnostics and classify `non_applicable`.
@@ -149,6 +412,32 @@ they are replaced with behavior the engine executes.
 Imported or existing `java_vuser` scripts expose a protocol-scoped Java VM section. JDK selection/home, exact JVM argument tokens, and script-controlled path references to operator-provisioned precompiled artifacts are `executed`. Dedicated class loading is also `executed`: local and sidecar execution create one child class loader and Actions object per VUser session, retain them across init, action iterations, and end, and close them at teardown. APEX Load does not reproduce every LoadRunner JVM-reuse topology — VUser sessions remain isolated governed processes. `use_xbootclasspath` is `compatibility_only`: on supported Java 17+ runtimes it produces stable fallback evidence and uses the ordinary classpath; APEX Load never emits an `-Xbootclasspath` launcher option.
 
 Execution remains operator-gated. A specified JDK is resolved only on the selected executor, must contain an executable Java 17+ launcher, and never falls back to an internal JDK. Distributed assignments run Java-specific preflight before commit so an unavailable runner, JDK, harness, classpath, or target class fails before VUsers are allocated. See `docs/PROTOCOL_SUPPORT.md` for the runtime and deployment contract.
+
+## Protocol Credential Overrides
+
+Database, Kafka SASL, Kafka OAuth and Event Hubs credentials each have two
+fields: the value (`database.dsn`, `kafka.sasl_password`,
+`kafka.oauth.client_secret`, `eventhubs.connection_string`) and a project
+secret name (`database.dsn_secret`, `kafka.sasl_password_secret`,
+`kafka.oauth.client_secret_ref`, `eventhubs.connection_string_secret`). A
+scenario or group override that sets one of the two replaces the credential
+source for that run: the other field from the script or a lower layer is
+cleared. An override that lists both fields sets both as given, and a listed
+field with no value clears only itself.
+
+Two override fields take a narrower form than a script does:
+
+- `kafka.oauth.token_url` must not carry a credential in its query; put the
+  client secret in `kafka.oauth.client_secret` or
+  `kafka.oauth.client_secret_ref`.
+- `jms.tls.ca_cert_secret` accepts only a project secret name. A script may
+  give a CA file path or inline PEM there; for an override, store the CA
+  certificate as a project secret and name it.
+
+`{{secret.NAME}}` references inside list-valued Appium capabilities (for
+example `appium:args`) resolve at run time like references in capability
+maps. A typed credential inside a capability list is refused; move it to a
+named capability or use a reference.
 
 ## Evidence
 

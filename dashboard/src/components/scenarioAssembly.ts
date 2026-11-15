@@ -35,8 +35,10 @@ function normalizeStage(stage: LoadStageDraft): LoadStageDraft {
 
 /** A TestHub form group as a draft group. */
 export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDraftGroup {
+  // runtime-row-v1-write-begin: section presence decides whether the compact iterations are sent
   const runtimeOwnsIterations = group.runtimeSettings?.run_logic !== undefined
     || group.runtimeSettings?.iterations !== undefined
+  // runtime-row-v1-write-end
   return {
     name: group.name,
     scriptId: group.script_id,
@@ -58,6 +60,7 @@ export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDr
     runtimeSettings: group.runtimeSettings,
     assignment: group.assignment,
     transactionResponseTimeSlaMs: group.transactionResponseTimeSlaMs,
+    ...(group.discardStoredRuntime ? { discardStoredRuntimeSettings: true } : {}),
   }
 }
 
@@ -88,6 +91,8 @@ export function scenarioDraftFromForm(form: ScenarioFormState): ScenarioDraft {
     ...(form.telemetry_acceptance_policy_id ? { telemetryAcceptancePolicyId: form.telemetry_acceptance_policy_id } : {}),
     ...(form.telemetry_budget_policy_id ? { telemetryBudgetPolicyId: form.telemetry_budget_policy_id } : {}),
     dataPools: (form.data_pools || []).map(binding => ({ ...binding, access_mode: binding.access_mode === 'live' ? 'live' as const : 'read_only' as const, ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) })),
+    ...(form.source_scenario_id ? { sourceScenarioId: form.source_scenario_id } : {}),
+    ...(form.discard_stored_runtime ? { discardStoredRuntimeSettings: true } : {}),
   }
 }
 
@@ -138,6 +143,8 @@ export function scenarioUpsertPayload(draft: ScenarioDraft, context: ScenarioUps
     telemetryAcceptancePolicyId: draft.telemetryAcceptancePolicyId,
     telemetryBudgetPolicyId: draft.telemetryBudgetPolicyId,
     dataPools: draft.dataPools,
+    sourceScenarioId: draft.sourceScenarioId,
+    discardStoredRuntimeSettings: draft.discardStoredRuntimeSettings,
   })
 }
 

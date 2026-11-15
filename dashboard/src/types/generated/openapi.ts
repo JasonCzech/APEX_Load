@@ -204,6 +204,10 @@ export interface components {
       "name_overrides"?: Record<string, string>;
       "parameterization_selections"?: Record<string, Array<string>>;
       "project_id": string;
+      "runtime_settings"?: Record<string, Array<{
+        "path": string;
+        "value": unknown;
+      }>>;
       "secret_bindings"?: Record<string, string>;
       "shared_values"?: Record<string, string>;
       "update_targets"?: Record<string, components["schemas"]["BrunoNativeUpdateTarget"]>;
@@ -1186,7 +1190,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -1986,6 +1990,11 @@ export interface operations {
               }>) | null;
               "version"?: number;
             }) | null;
+            "browser_evidence_withheld"?: Array<{
+              "code"?: string;
+              "message"?: string;
+              "sessions"?: number;
+            }>;
             "browser_iterations"?: Array<{
               "cold"?: ({
                 "avg_ms"?: number;
@@ -6002,6 +6011,7 @@ export interface operations {
               "resource_samples_file"?: string;
               "resource_samples_parquet_file"?: string;
               "schema_version"?: string;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sla_breached"?: boolean;
               "sla_details"?: Array<string>;
               "sla_evaluated"?: boolean;
@@ -8019,7 +8029,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -8559,13 +8569,14 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -9086,7 +9097,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -9951,7 +9962,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -10718,7 +10729,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -17072,7 +17083,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -18000,7 +18011,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -18744,7 +18755,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -19451,7 +19462,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -20061,7 +20072,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -20273,6 +20284,8 @@ export interface operations {
       content: {
         "application/json": {
           "bindings"?: Record<string, Record<string, unknown>>;
+          "import_session_id"?: string;
+          "import_session_ids"?: Array<string>;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -20734,7 +20747,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -21414,7 +21427,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -21626,6 +21639,7 @@ export interface operations {
       content: {
         "application/json": {
           "edits"?: Array<Record<string, unknown>>;
+          "import_session_id"?: string;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -22087,7 +22101,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -22640,6 +22654,7 @@ export interface operations {
                   "ref_key"?: string;
                   "resource_baseline"?: boolean;
                   "runtime_settings"?: (Record<string, unknown>) | null;
+                  "runtime_settings_issues"?: Array<string>;
                   "scenario_mode"?: string;
                   "script_shakeout"?: boolean;
                   "start_delay"?: string;
@@ -22766,6 +22781,7 @@ export interface operations {
                 }) | null;
               }) | null;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -23125,11 +23141,12 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "runtime_settings_issues"?: Array<string>;
               "scenario_mode"?: string;
               "schedules"?: Array<({
                 "analysis_policy_selections"?: unknown;
@@ -23310,6 +23327,11 @@ export interface operations {
               "workload_shape_id"?: string;
             }) | null;
             "skipped"?: Array<{
+              "fields": Array<string>;
+              "group": number;
+              "protocol"?: string;
+            }>;
+            "withheld_credentials"?: Array<{
               "fields": Array<string>;
               "group": number;
               "protocol"?: string;
@@ -23920,7 +23942,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -24662,7 +24684,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -25913,7 +25935,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -27160,6 +27182,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -27322,6 +27345,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -27846,11 +27870,12 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -28296,7 +28321,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -28685,6 +28710,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -28847,6 +28873,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -29371,11 +29398,12 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -29821,7 +29849,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -30780,7 +30808,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -31894,7 +31922,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -32759,7 +32787,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -35203,7 +35231,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -35877,7 +35905,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -36640,16 +36668,25 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "capabilities": Array<string>;
             "fields": Array<{
+              "clear_only"?: boolean;
               "default"?: unknown;
               "description"?: string;
+              "exclusive_max"?: boolean;
+              "exclusive_min"?: boolean;
               "group": string;
               "label": string;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "nullable"?: boolean;
               "options"?: Array<string>;
               "path": string;
               "protocols": Array<string>;
               "scopes": Array<string>;
+              "sealed"?: string;
               "secret"?: boolean;
+              "short_label"?: string;
               "subgroup"?: string;
               "tri_state"?: boolean;
               "type": string;
@@ -36663,6 +36700,11 @@ export interface operations {
             "protocol"?: string;
             "scope"?: string;
           };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -37247,7 +37289,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -38339,7 +38381,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -39095,7 +39137,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -44965,7 +45007,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -45550,7 +45592,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -46978,6 +47020,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -48324,7 +48367,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -48371,6 +48414,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -49582,7 +49626,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -50106,13 +50150,14 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -50435,6 +50480,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -50597,6 +50643,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -51121,11 +51168,12 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -51571,7 +51619,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -52622,7 +52670,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -53732,7 +53780,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -54701,7 +54749,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -55234,7 +55282,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -56942,7 +56990,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -58157,6 +58205,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -62246,7 +62295,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -62293,6 +62342,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -65460,13 +65510,14 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -66345,13 +66396,14 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -67134,13 +67186,14 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -68019,13 +68072,14 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -70645,7 +70699,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -71178,7 +71232,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -71790,7 +71844,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -72621,7 +72675,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -73398,7 +73452,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -74452,7 +74506,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -77146,7 +77200,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -79554,6 +79608,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -90964,6 +91019,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -92310,7 +92366,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -92357,6 +92413,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -95012,7 +95069,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -96213,7 +96270,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -96385,6 +96442,7 @@ export interface operations {
             "resource_samples_file": string;
             "resource_samples_parquet_file"?: string;
             "schema_version": string;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sla_breached": boolean;
             "sla_details"?: Array<string>;
             "sla_evaluated"?: boolean;
@@ -97939,6 +97997,11 @@ export interface operations {
               }>) | null;
               "version": number;
             }) | null;
+            "browser_evidence_withheld"?: Array<{
+              "code": string;
+              "message": string;
+              "sessions": number;
+            }>;
             "browser_iterations"?: Array<{
               "cold"?: ({
                 "avg_ms": number;
@@ -103290,6 +103353,7 @@ export interface operations {
               "resource_samples_file": string;
               "resource_samples_parquet_file"?: string;
               "schema_version": string;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sla_breached": boolean;
               "sla_details"?: Array<string>;
               "sla_evaluated"?: boolean;
@@ -105901,6 +105965,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -106063,6 +106128,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -106587,11 +106653,12 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -107037,7 +107104,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -107706,11 +107773,12 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "runtime_settings_issues"?: Array<string>;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
               "start_delay"?: string;
@@ -108696,7 +108764,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -109444,7 +109512,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -110484,9 +110552,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -111294,9 +111364,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -113544,7 +113616,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -114759,6 +114831,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -118848,7 +118921,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -118895,6 +118968,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -119717,7 +119791,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -120237,7 +120311,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -120743,7 +120817,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -121249,7 +121323,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -121935,7 +122009,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -122630,7 +122704,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -123312,13 +123386,389 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "script_config"?: ({
+                "appium"?: {
+                  "capabilities"?: Record<string, unknown>;
+                  "element_timeout_ms"?: number;
+                  "server_url"?: string;
+                  "session_timeout_ms"?: number;
+                };
+                "base_url": string;
+                "browser"?: {
+                  "available_screen_height"?: number;
+                  "available_screen_width"?: number;
+                  "cache_content_urls"?: (boolean) | null;
+                  "cache_enabled"?: (boolean) | null;
+                  "capture_document_metrics"?: (boolean) | null;
+                  "capture_interactions"?: (boolean) | null;
+                  "capture_screenshots"?: string;
+                  "check_newer_versions"?: (boolean) | null;
+                  "client_certificates"?: Array<Record<string, unknown>>;
+                  "client_metrics"?: (boolean) | null;
+                  "device_profile"?: string;
+                  "download_resources"?: string;
+                  "engine"?: string;
+                  "ept_calibration"?: (boolean) | null;
+                  "experience_canary"?: boolean;
+                  "geolocation"?: Record<string, unknown>;
+                  "har_artifact_dir"?: string;
+                  "har_capture"?: string;
+                  "har_capture_policy"?: string;
+                  "har_sla_threshold_ms"?: number;
+                  "headless"?: (boolean) | null;
+                  "http_credentials"?: Record<string, unknown>;
+                  "locale"?: string;
+                  "new_user_per_iteration"?: (boolean) | null;
+                  "orientation"?: string;
+                  "proxy"?: Record<string, unknown>;
+                  "quic"?: string;
+                  "review_policy"?: Record<string, unknown>;
+                  "session"?: (Record<string, unknown>) | null;
+                  "slow_mo_ms"?: number;
+                  "storage_state"?: string;
+                  "system_language"?: string;
+                  "timezone"?: string;
+                  "touch_mode"?: (boolean) | null;
+                  "traceparent"?: (boolean) | null;
+                  "user_agent"?: string;
+                  "viewport"?: Record<string, unknown>;
+                };
+                "browser_emulation"?: ({
+                  "browser_type"?: string;
+                  "browser_version"?: string;
+                  "cache"?: (Record<string, unknown>) | null;
+                  "custom_user_agent"?: string;
+                  "language"?: string;
+                  "mode"?: string;
+                  "platform"?: string;
+                }) | null;
+                "bruno"?: {
+                  "bundle_ref"?: string;
+                  "bundle_sha256"?: string;
+                  "compatibility_version"?: string;
+                  "default_environment"?: string;
+                  "default_global_environment"?: string;
+                  "dependency_snapshot_ref"?: string;
+                  "limits"?: Record<string, unknown>;
+                  "manifest_sha256"?: string;
+                  "persist_session_across_iterations"?: boolean;
+                  "runner_profile"?: string;
+                  "sandbox"?: string;
+                  "secret_bindings"?: Record<string, string>;
+                  "source_format"?: string;
+                  "source_revision"?: string;
+                };
+                "database"?: {
+                  "conn_max_lifetime_ms"?: number;
+                  "driver"?: string;
+                  "dsn"?: string;
+                  "dsn_secret"?: string;
+                  "max_idle_conns"?: number;
+                  "max_open_conns"?: number;
+                  "max_rows"?: number;
+                  "query_timeout_ms"?: number;
+                  "read_only"?: boolean;
+                  "rollback_on_teardown"?: boolean;
+                };
+                "error_handling"?: {
+                  "continue_on_error"?: (boolean) | null;
+                  "fail_transaction_on_error_message"?: (boolean) | null;
+                  "honor_retry_after"?: boolean;
+                  "max_retries"?: number;
+                  "retry_after_max_ms"?: number;
+                  "retry_backoff"?: string;
+                  "retry_delay_ms"?: number;
+                  "retry_on"?: Array<string>;
+                  "snapshot_on_error"?: boolean;
+                };
+                "eventhubs"?: {
+                  "auth_type"?: string;
+                  "checkpoint_container_url"?: string;
+                  "connection_string"?: string;
+                  "connection_string_secret"?: string;
+                  "consumer_group"?: string;
+                  "consumer_mode"?: string;
+                  "event_hub"?: string;
+                  "mock"?: boolean;
+                  "namespace"?: string;
+                  "observe_partition_tail"?: boolean;
+                  "owner_level"?: (number) | null;
+                  "partition_id"?: string;
+                  "partition_key"?: string;
+                  "processor_max_partitions"?: number;
+                  "start_position"?: string;
+                  "tail_poll_interval_ms"?: number;
+                  "timeout_ms"?: number;
+                };
+                "grpc"?: {
+                  "authority"?: string;
+                  "max_recv_msg_size"?: number;
+                  "metadata"?: Record<string, string>;
+                  "plain_text"?: boolean;
+                  "proto_files"?: Array<string>;
+                  "timeout_ms"?: number;
+                  "use_reflection"?: boolean;
+                };
+                "http"?: {
+                  "accept_encoding"?: string;
+                  "accept_language"?: string;
+                  "aura_recorded_failures"?: string;
+                  "auth"?: Record<string, unknown>;
+                  "cache_enabled"?: (boolean) | null;
+                  "cache_excluded_mime_types"?: Array<string>;
+                  "cache_max_unused_iterations"?: number;
+                  "challenge_delay_ms"?: number;
+                  "clear_cookies_per_iteration"?: (boolean) | null;
+                  "connect_timeout_ms"?: number;
+                  "content_check_error_limit"?: number;
+                  "cookies_enabled"?: (boolean) | null;
+                  "default_header_list"?: Record<string, unknown>;
+                  "default_headers"?: Record<string, string>;
+                  "dns_cache"?: (boolean) | null;
+                  "fail_noncritical_resources"?: (boolean) | null;
+                  "html_excluded_mime_types"?: Array<string>;
+                  "html_parse_mode"?: string;
+                  "http_errors_as_warnings"?: (boolean) | null;
+                  "idle_timeout_ms"?: number;
+                  "ip_version"?: string;
+                  "keep_alive"?: (boolean) | null;
+                  "legacy_html_checks"?: (boolean) | null;
+                  "max_conns_per_host"?: number;
+                  "max_idle_conns"?: number;
+                  "max_meta_refresh"?: number;
+                  "max_redirects"?: (number) | null;
+                  "page_timeout_ms"?: number;
+                  "proxy"?: Record<string, unknown>;
+                  "proxy_mode"?: string;
+                  "quic"?: (Record<string, unknown>) | null;
+                  "receive_buffer_bytes"?: number;
+                  "request_timeout_ms"?: number;
+                  "resource_timeout_as_warning"?: (boolean) | null;
+                  "tls"?: Record<string, unknown>;
+                  "tls_timeout_ms"?: number;
+                  "traceparent"?: (boolean) | null;
+                  "traceparent_sampled"?: (boolean) | null;
+                  "user_agent"?: string;
+                  "version"?: string;
+                };
+                "java_http"?: {
+                  "accept"?: string;
+                  "body_encoding"?: string;
+                  "codec"?: string;
+                  "content_type"?: string;
+                  "extractor_type"?: string;
+                  "helper_mode"?: string;
+                  "object_schema"?: string;
+                  "preserve_binary_result"?: boolean;
+                  "request_mapping"?: Record<string, string>;
+                  "response_mapping"?: Record<string, string>;
+                };
+                "java_vuser"?: {
+                  "action_timeout_ms"?: number;
+                  "additional_vm_parameters"?: Array<string>;
+                  "classpath"?: Array<string>;
+                  "classpath_assets"?: Array<Record<string, unknown>>;
+                  "dedicated_class_loader"?: (boolean) | null;
+                  "enabled"?: boolean;
+                  "harness_jar"?: string;
+                  "jdk_home"?: string;
+                  "jdk_selection"?: string;
+                  "jvm_sharing"?: string;
+                  "max_processes"?: number;
+                  "param_left_brace"?: string;
+                  "param_right_brace"?: string;
+                  "runner_command"?: string;
+                  "skip_parameter_evaluation"?: (boolean) | null;
+                  "startup_timeout_ms"?: number;
+                  "use_xbootclasspath"?: (boolean) | null;
+                  "vusers_per_jvm"?: number;
+                  "work_dir"?: string;
+                };
+                "jmeter"?: ({
+                  "configuration_id"?: string;
+                  "context_confirmed"?: boolean;
+                  "producer_lifecycle"?: string;
+                  "profile": string;
+                  "sample_timing"?: string;
+                  "source_group_id": string;
+                  "source_plan_id": string;
+                  "timezone"?: string;
+                }) | null;
+                "jms"?: {
+                  "acknowledgement"?: string;
+                  "broker_url"?: string;
+                  "client_id"?: string;
+                  "delivery_mode"?: string;
+                  "destination"?: string;
+                  "destination_type"?: string;
+                  "message_vpn"?: string;
+                  "mock"?: boolean;
+                  "password"?: string;
+                  "properties"?: Record<string, string>;
+                  "provider"?: string;
+                  "reply_to"?: string;
+                  "subscription"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "username"?: string;
+                };
+                "kafka"?: {
+                  "acks"?: string;
+                  "auto_offset_reset"?: string;
+                  "brokers"?: Array<string>;
+                  "client_id"?: string;
+                  "compression"?: string;
+                  "consumer_group"?: string;
+                  "consumer_transactions"?: boolean;
+                  "idempotence"?: string;
+                  "isolation_level"?: string;
+                  "max_message_bytes"?: number;
+                  "mock"?: boolean;
+                  "oauth"?: (Record<string, unknown>) | null;
+                  "oauth_scope"?: string;
+                  "partition_strategy"?: string;
+                  "partitions"?: number;
+                  "producer"?: (Record<string, unknown>) | null;
+                  "profile"?: string;
+                  "properties"?: Record<string, string>;
+                  "sasl_mechanism"?: string;
+                  "sasl_password"?: string;
+                  "sasl_password_secret"?: string;
+                  "sasl_username"?: string;
+                  "schema"?: string;
+                  "schema_id"?: number;
+                  "schema_registry_url"?: string;
+                  "security_protocol"?: string;
+                  "serialization"?: string;
+                  "subject"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "topic"?: string;
+                  "transactional_id"?: string;
+                };
+                "log"?: {
+                  "error_buffer_bytes"?: number;
+                  "extended_options"?: Array<string>;
+                  "level"?: string;
+                  "max_response_bytes"?: number;
+                  "on_error_only"?: boolean;
+                  "redact_run_evidence"?: (boolean) | null;
+                };
+                "native_services"?: ({
+                  "live_tables"?: Array<Record<string, unknown>>;
+                }) | null;
+                "network"?: {
+                  "address"?: string;
+                  "base_dn"?: string;
+                  "from"?: string;
+                  "host"?: string;
+                  "password"?: string;
+                  "port"?: number;
+                  "subprotocol"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: boolean;
+                  "to"?: Array<string>;
+                  "username"?: string;
+                };
+                "observability"?: {
+                  "external_metrics"?: Array<Record<string, unknown>>;
+                  "trace_carrier"?: string;
+                };
+                "pacing"?: {
+                  "arrival_process"?: string;
+                  "burstiness"?: number;
+                  "delay_ms"?: number;
+                  "interval_ms"?: number;
+                  "max_delay_ms"?: number;
+                  "max_interval_ms"?: number;
+                  "min_delay_ms"?: number;
+                  "min_interval_ms"?: number;
+                  "quota"?: (Record<string, unknown>) | null;
+                  "rate_stages"?: Array<Record<string, unknown>>;
+                  "seed"?: (number) | null;
+                  "tps"?: number;
+                  "type": string;
+                };
+                "results"?: {
+                  "csv_exports"?: Array<Record<string, unknown>>;
+                  "message_detail"?: (Record<string, unknown>) | null;
+                  "property_analytics"?: Array<Record<string, unknown>>;
+                  "protocol_mix"?: (Record<string, unknown>) | null;
+                };
+                "run_logic"?: {
+                  "action_sequence"?: Array<string>;
+                  "auto_transactions"?: string;
+                  "block_scheduling"?: string;
+                  "blocks"?: Array<Record<string, unknown>>;
+                  "global_iterations"?: number;
+                  "iterations"?: number;
+                  "max_in_flight"?: number;
+                  "max_transactions"?: number;
+                  "termination_mode"?: string;
+                  "workload_model"?: string;
+                };
+                "sampler_schedules"?: Array<Record<string, unknown>>;
+                "sapgui"?: {
+                  "auto_logon"?: boolean;
+                  "client"?: string;
+                  "connection_string"?: string;
+                  "language"?: string;
+                  "password"?: string;
+                  "session_behavior"?: string;
+                  "sync_timeout_ms"?: number;
+                  "username"?: string;
+                };
+                "soap"?: {
+                  "fault_handling"?: Record<string, unknown>;
+                  "namespaces"?: Record<string, string>;
+                  "version"?: string;
+                  "ws_security"?: (Record<string, unknown>) | null;
+                };
+                "think_time"?: {
+                  "distribution"?: string;
+                  "force"?: boolean;
+                  "ignore"?: boolean;
+                  "limit_ms"?: number;
+                  "max_ms"?: number;
+                  "max_percent"?: number;
+                  "mean_ms": number;
+                  "min_ms"?: number;
+                  "min_percent"?: number;
+                  "multiplier"?: number;
+                  "std_ms"?: number;
+                  "type": string;
+                };
+                "web_runtime"?: {
+                  "additional_attributes"?: Record<string, string>;
+                  "content_checks"?: Array<Record<string, unknown>>;
+                  "data_formatting"?: Record<string, unknown>;
+                  "download_filters"?: Record<string, unknown>;
+                  "network_profiles"?: Array<Record<string, unknown>>;
+                  "network_simulation"?: Record<string, unknown>;
+                  "source_ips"?: Array<string>;
+                  "streaming"?: Record<string, unknown>;
+                };
+                "websocket"?: {
+                  "callback_interval_ms"?: number;
+                  "compression"?: boolean;
+                  "max_message_size"?: number;
+                  "origin"?: string;
+                  "read_timeout_ms"?: number;
+                  "reconnect"?: (boolean) | null;
+                  "subprotocol"?: string;
+                  "write_timeout_ms"?: number;
+                };
+              }) | null;
+              "script_content_revision"?: string;
               "script_id"?: string;
               "script_name"?: string;
+              "script_saved_at"?: (string) | null;
+              "script_version"?: string;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -125660,6 +126110,7 @@ export interface operations {
             "path"?: string;
             "value"?: unknown;
           }>;
+          "import_session_id"?: string;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -126121,7 +126572,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -126405,9 +126856,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "expires_at"?: (string) | null;
             "fidelity_report"?: Record<string, unknown>;
             "findings": Array<Record<string, unknown>>;
             "import_draft_expires_at"?: (string) | null;
+            "import_session_id"?: string;
             "readiness": Record<string, unknown>;
             "script": ({
               "actions": Array<{
@@ -126870,7 +127323,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -127216,12 +127669,23 @@ export interface operations {
           "application/json": {
             "fields": Array<{
               "category": string;
+              "clear_only"?: boolean;
+              "default"?: unknown;
+              "description"?: string;
+              "exclusive_max"?: boolean;
+              "exclusive_min"?: boolean;
               "group"?: string;
+              "integer"?: boolean;
               "label": string;
+              "max"?: (number) | null;
+              "min"?: (number) | null;
+              "nullable"?: boolean;
               "options"?: Array<string>;
               "path": string;
+              "protocols"?: Array<string>;
               "secret"?: boolean;
               "subgroup"?: string;
+              "tri_state"?: boolean;
               "type": string;
               "unit"?: string;
             }>;
@@ -127890,6 +128354,7 @@ export interface operations {
                   "groups": Array<Record<string, unknown>>;
                   "history"?: Array<(Record<string, unknown>) | null>;
                   "id": string;
+                  "ignored_runtime_fields"?: Array<string>;
                   "joint_evidence"?: (Record<string, unknown>) | null;
                   "live_metrics"?: (Record<string, unknown>) | null;
                   "monitor_bindings"?: (Record<string, unknown>) | null;
@@ -127911,6 +128376,7 @@ export interface operations {
                   "script_id"?: string;
                   "script_name"?: string;
                   "script_shakeout"?: boolean;
+                  "script_sourced_redaction_dropped_groups"?: Array<string>;
                   "sparkline"?: Array<Record<string, unknown>>;
                   "start_authorization"?: (Record<string, unknown>) | null;
                   "start_delay"?: string;
@@ -127947,6 +128413,7 @@ export interface operations {
                   "runtime_settings"?: (Record<string, unknown>) | null;
                   "scenario_mode"?: string;
                   "script_shakeout"?: boolean;
+                  "source_scenario_id"?: string;
                   "start_delay"?: string;
                   "telemetry_acceptance_policy_id"?: string;
                   "telemetry_budget_policy_id"?: string;
@@ -128046,6 +128513,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -128563,6 +129035,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -132351,7 +132828,7 @@ export interface operations {
                     "max_message_size"?: number;
                     "origin"?: string;
                     "read_timeout_ms"?: number;
-                    "reconnect"?: boolean;
+                    "reconnect"?: (boolean) | null;
                     "subprotocol"?: string;
                     "write_timeout_ms"?: number;
                   };
@@ -138427,6 +138904,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -139325,9 +139803,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -140140,9 +140620,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -141840,7 +142322,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -143055,6 +143537,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -147144,7 +147627,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -147191,6 +147674,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -148282,7 +148766,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -150493,7 +150977,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -151543,7 +152027,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -152300,7 +152784,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -153126,7 +153610,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -154202,7 +154686,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -154946,7 +155430,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -155653,7 +156137,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -156263,7 +156747,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -157358,7 +157842,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -158100,7 +158584,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -160585,7 +161069,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -161333,7 +161817,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -162074,7 +162558,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -164026,6 +164510,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -165372,7 +165857,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -165419,6 +165904,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -166916,6 +167402,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -168262,7 +168749,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -168309,6 +168796,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -169806,6 +170294,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -171152,7 +171641,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -171199,6 +171688,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -172696,6 +173186,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -174042,7 +174533,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -174089,6 +174580,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -175586,6 +176078,7 @@ export interface operations {
                 "transactions"?: Record<string, (Record<string, unknown>) | null>;
               }) | null>;
               "id": string;
+              "ignored_runtime_fields"?: Array<string>;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -176932,7 +177425,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -176979,6 +177472,7 @@ export interface operations {
               "script_id"?: string;
               "script_name"?: string;
               "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
               "sparkline"?: Array<{
                 "timestamp": string;
                 "tps": number;
@@ -177246,7 +177740,7 @@ export interface operations {
   };
   "handleReplayDraftScript": {
     parameters?: never;
-    requestBody?: {
+    requestBody: {
       content: {
         "application/json": {
           "expected_content_revision"?: string;
@@ -177770,7 +178264,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -178236,7 +178730,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -179130,7 +179624,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -179596,7 +180090,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -181706,7 +182200,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -182921,6 +183415,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -187010,7 +187505,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -187057,6 +187552,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -188039,6 +188535,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -188937,9 +189434,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -189752,9 +190251,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -190389,7 +190890,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -192120,7 +192621,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -192586,7 +193087,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -193262,7 +193763,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -195377,13 +195878,14 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -195724,6 +196226,510 @@ export interface operations {
           }>;
           "replay_session_id"?: string;
           "run_id"?: string;
+          "runtime_overrides"?: ({
+            "appium"?: ({
+              "capabilities"?: Record<string, unknown>;
+              "element_timeout_ms"?: number;
+              "server_url"?: string;
+              "session_timeout_ms"?: number;
+            }) | null;
+            "auto_transactions"?: string;
+            "base_url"?: string;
+            "browser"?: ({
+              "device_profile"?: string;
+              "headless"?: (boolean) | null;
+              "orientation"?: string;
+              "touch_mode"?: (boolean) | null;
+            }) | null;
+            "browser_config"?: ({
+              "available_screen_height"?: number;
+              "available_screen_width"?: number;
+              "cache_content_urls"?: (boolean) | null;
+              "cache_enabled"?: (boolean) | null;
+              "capture_document_metrics"?: (boolean) | null;
+              "capture_interactions"?: (boolean) | null;
+              "capture_screenshots"?: string;
+              "check_newer_versions"?: (boolean) | null;
+              "client_certificates"?: Array<{
+                "cert_path"?: string;
+                "key_path"?: string;
+                "origin"?: string;
+                "passphrase"?: string;
+                "pfx_path"?: string;
+              }>;
+              "client_metrics"?: (boolean) | null;
+              "device_profile"?: string;
+              "download_resources"?: string;
+              "engine"?: string;
+              "ept_calibration"?: (boolean) | null;
+              "experience_canary"?: boolean;
+              "geolocation"?: {
+                "accuracy"?: (number) | null;
+                "latitude"?: (number) | null;
+                "longitude"?: (number) | null;
+              };
+              "har_artifact_dir"?: string;
+              "har_capture"?: string;
+              "har_capture_policy"?: string;
+              "har_sla_threshold_ms"?: number;
+              "headless"?: (boolean) | null;
+              "http_credentials"?: {
+                "origin"?: string;
+                "password"?: string;
+                "send"?: string;
+                "username"?: string;
+              };
+              "locale"?: string;
+              "new_user_per_iteration"?: (boolean) | null;
+              "orientation"?: string;
+              "proxy"?: {
+                "bypass"?: string;
+                "password"?: string;
+                "server"?: string;
+                "username"?: string;
+              };
+              "quic"?: string;
+              "review_policy"?: {
+                "allow_review_required"?: boolean;
+                "allow_reviewed_javascript"?: boolean;
+              };
+              "session"?: ({
+                "identities"?: Array<Record<string, unknown>>;
+                "jwt"?: (Record<string, unknown>) | null;
+                "preflight_url"?: string;
+                "start_gap_ms"?: number;
+                "strategy"?: string;
+              }) | null;
+              "slow_mo_ms"?: number;
+              "storage_state"?: string;
+              "system_language"?: string;
+              "timezone"?: string;
+              "touch_mode"?: (boolean) | null;
+              "traceparent"?: (boolean) | null;
+              "user_agent"?: string;
+              "viewport"?: {
+                "height"?: number;
+                "width"?: number;
+              };
+            }) | null;
+            "browser_emulation"?: ({
+              "browser_type"?: string;
+              "browser_version"?: string;
+              "cache"?: ({
+                "cache_content_urls"?: (boolean) | null;
+                "check_newer_versions"?: (boolean) | null;
+                "clear_cache_for_new_user"?: (boolean) | null;
+                "download_non_html_resources"?: (boolean) | null;
+                "new_user_each_iteration"?: (boolean) | null;
+                "simulate_cache"?: (boolean) | null;
+                "simulate_prefetch"?: (boolean) | null;
+              }) | null;
+              "custom_user_agent"?: string;
+              "language"?: string;
+              "mode"?: string;
+              "platform"?: string;
+            }) | null;
+            "database"?: ({
+              "conn_max_lifetime_ms"?: number;
+              "driver"?: string;
+              "dsn"?: string;
+              "dsn_secret"?: string;
+              "max_idle_conns"?: number;
+              "max_open_conns"?: number;
+              "max_rows"?: number;
+              "query_timeout_ms"?: number;
+              "read_only"?: boolean;
+              "rollback_on_teardown"?: boolean;
+            }) | null;
+            "env"?: Record<string, string>;
+            "error_handling"?: ({
+              "continue_on_error"?: (boolean) | null;
+              "fail_transaction_on_error_message"?: (boolean) | null;
+              "honor_retry_after"?: boolean;
+              "max_retries"?: number;
+              "retry_after_max_ms"?: number;
+              "retry_backoff"?: string;
+              "retry_delay_ms"?: number;
+              "retry_on"?: Array<string>;
+              "snapshot_on_error"?: boolean;
+            }) | null;
+            "eventhubs"?: ({
+              "auth_type"?: string;
+              "checkpoint_container_url"?: string;
+              "connection_string"?: string;
+              "connection_string_secret"?: string;
+              "consumer_group"?: string;
+              "consumer_mode"?: string;
+              "event_hub"?: string;
+              "mock"?: boolean;
+              "namespace"?: string;
+              "observe_partition_tail"?: boolean;
+              "owner_level"?: (number) | null;
+              "partition_id"?: string;
+              "partition_key"?: string;
+              "processor_max_partitions"?: number;
+              "start_position"?: string;
+              "tail_poll_interval_ms"?: number;
+              "timeout_ms"?: number;
+            }) | null;
+            "grpc"?: ({
+              "authority"?: string;
+              "max_recv_msg_size"?: number;
+              "metadata"?: Record<string, string>;
+              "plain_text"?: boolean;
+              "proto_files"?: Array<string>;
+              "timeout_ms"?: number;
+              "use_reflection"?: boolean;
+            }) | null;
+            "http"?: ({
+              "accept_encoding"?: string;
+              "accept_language"?: string;
+              "aura_recorded_failures"?: string;
+              "auth"?: {
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              };
+              "cache_enabled"?: (boolean) | null;
+              "cache_excluded_mime_types"?: Array<string>;
+              "cache_max_unused_iterations"?: number;
+              "challenge_delay_ms"?: number;
+              "clear_cookies_per_iteration"?: (boolean) | null;
+              "connect_timeout_ms"?: number;
+              "content_check_error_limit"?: number;
+              "cookies_enabled"?: (boolean) | null;
+              "default_header_list"?: Array<Record<string, unknown>>;
+              "default_headers"?: Record<string, string>;
+              "dns_cache"?: (boolean) | null;
+              "fail_noncritical_resources"?: (boolean) | null;
+              "html_excluded_mime_types"?: Array<string>;
+              "html_parse_mode"?: string;
+              "http_errors_as_warnings"?: (boolean) | null;
+              "idle_timeout_ms"?: number;
+              "ip_version"?: string;
+              "keep_alive"?: (boolean) | null;
+              "legacy_html_checks"?: (boolean) | null;
+              "max_conns_per_host"?: number;
+              "max_idle_conns"?: number;
+              "max_meta_refresh"?: number;
+              "max_redirects"?: (number) | null;
+              "page_timeout_ms"?: number;
+              "proxy"?: {
+                "no_proxy"?: Array<string>;
+                "pac_url"?: string;
+                "password"?: string;
+                "url"?: string;
+                "username"?: string;
+              };
+              "proxy_mode"?: string;
+              "quic"?: ({
+                "alt_svc_cache"?: string;
+                "broken_ttl_ms"?: (number) | null;
+                "handshake_timeout_ms"?: number;
+                "keep_alive_ms"?: number;
+                "max_idle_timeout_ms"?: number;
+              }) | null;
+              "receive_buffer_bytes"?: number;
+              "request_timeout_ms"?: number;
+              "resource_timeout_as_warning"?: (boolean) | null;
+              "tls"?: {
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              };
+              "tls_timeout_ms"?: number;
+              "traceparent"?: (boolean) | null;
+              "traceparent_sampled"?: (boolean) | null;
+              "user_agent"?: string;
+              "version"?: string;
+            }) | null;
+            "iterations"?: (number) | null;
+            "java_http"?: ({
+              "accept"?: string;
+              "body_encoding"?: string;
+              "codec"?: string;
+              "content_type"?: string;
+              "extractor_type"?: string;
+              "helper_mode"?: string;
+              "object_schema"?: string;
+              "preserve_binary_result"?: boolean;
+              "request_mapping"?: Record<string, string>;
+              "response_mapping"?: Record<string, string>;
+            }) | null;
+            "java_vuser"?: ({
+              "action_timeout_ms"?: number;
+              "additional_vm_parameters"?: Array<string>;
+              "classpath"?: Array<string>;
+              "dedicated_class_loader"?: (boolean) | null;
+              "jdk_home"?: string;
+              "jdk_selection"?: string;
+              "jvm_sharing"?: string;
+              "param_left_brace"?: string;
+              "param_right_brace"?: string;
+              "skip_parameter_evaluation"?: (boolean) | null;
+              "startup_timeout_ms"?: number;
+              "use_xbootclasspath"?: (boolean) | null;
+              "vusers_per_jvm"?: number;
+            }) | null;
+            "jms"?: ({
+              "acknowledgement"?: string;
+              "broker_url"?: string;
+              "client_id"?: string;
+              "delivery_mode"?: string;
+              "destination"?: string;
+              "destination_type"?: string;
+              "message_vpn"?: string;
+              "mock"?: boolean;
+              "password"?: string;
+              "properties"?: Record<string, string>;
+              "provider"?: string;
+              "reply_to"?: string;
+              "subscription"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_secret"?: string;
+                "insecure_skip_verify"?: boolean;
+                "trust_store_ref"?: string;
+              }) | null;
+              "username"?: string;
+            }) | null;
+            "kafka"?: ({
+              "acks"?: string;
+              "auto_offset_reset"?: string;
+              "brokers"?: Array<string>;
+              "client_id"?: string;
+              "compression"?: string;
+              "consumer_group"?: string;
+              "consumer_transactions"?: boolean;
+              "idempotence"?: string;
+              "isolation_level"?: string;
+              "max_message_bytes"?: number;
+              "mock"?: boolean;
+              "oauth"?: ({
+                "authentication_method"?: string;
+                "client_id"?: string;
+                "client_secret"?: string;
+                "client_secret_ref"?: string;
+                "mode"?: string;
+                "scope"?: string;
+                "token_url"?: string;
+              }) | null;
+              "oauth_scope"?: string;
+              "partition_strategy"?: string;
+              "partitions"?: number;
+              "producer"?: ({
+                "admission_timeout_ms"?: (number) | null;
+                "batch_bytes"?: (number) | null;
+                "buffer_bytes"?: (number) | null;
+                "delivery_timeout_ms"?: (number) | null;
+                "linger_ms"?: (number) | null;
+                "max_in_flight_requests"?: (number) | null;
+                "request_timeout_ms"?: (number) | null;
+                "retries"?: (number) | null;
+              }) | null;
+              "profile"?: string;
+              "properties"?: Record<string, string>;
+              "sasl_mechanism"?: string;
+              "sasl_password"?: string;
+              "sasl_password_secret"?: string;
+              "sasl_username"?: string;
+              "schema"?: string;
+              "schema_id"?: number;
+              "schema_registry_url"?: string;
+              "security_protocol"?: string;
+              "serialization"?: string;
+              "subject"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              }) | null;
+              "topic"?: string;
+              "transactional_id"?: string;
+            }) | null;
+            "log"?: ({
+              "error_buffer_bytes"?: number;
+              "extended_options"?: Array<string>;
+              "level"?: string;
+              "max_response_bytes"?: number;
+              "on_error_only"?: boolean;
+              "redact_run_evidence"?: (boolean) | null;
+            }) | null;
+            "log_level"?: string;
+            "network"?: ({
+              "address"?: string;
+              "base_dn"?: string;
+              "from"?: string;
+              "host"?: string;
+              "password"?: string;
+              "port"?: number;
+              "subprotocol"?: string;
+              "timeout_ms"?: number;
+              "tls"?: boolean;
+              "to"?: Array<string>;
+              "username"?: string;
+            }) | null;
+            "override_fields"?: Array<string>;
+            "pacing"?: ({
+              "arrival_process"?: string;
+              "burstiness"?: number;
+              "delay_ms"?: number;
+              "interval_ms"?: number;
+              "max_delay_ms"?: number;
+              "max_interval_ms"?: number;
+              "min_delay_ms"?: number;
+              "min_interval_ms"?: number;
+              "quota"?: ({
+                "adaptive_aimd"?: boolean;
+                "burst_tokens"?: number;
+                "default_tokens"?: number;
+                "estimated_tokens_per_request"?: number;
+                "headroom_ratio"?: number;
+                "rpm"?: number;
+                "tpm"?: number;
+              }) | null;
+              "rate_stages"?: Array<{
+                "duration_seconds"?: number;
+                "end_tps"?: (number) | null;
+                "target_tps"?: number;
+                "warmup"?: boolean;
+              }>;
+              "seed"?: (number) | null;
+              "tps"?: number;
+              "type"?: string;
+            }) | null;
+            "redaction_rules"?: Array<{
+              "name"?: string;
+              "pattern"?: string;
+              "replacement"?: string;
+            }>;
+            "results"?: ({
+              "csv_exports"?: Array<{
+                "action_name"?: string;
+                "columns"?: Array<Record<string, unknown>>;
+                "file_name"?: string;
+                "id"?: string;
+              }>;
+              "message_detail"?: ({
+                "include_resources"?: (boolean) | null;
+                "max_item_bytes"?: number;
+                "max_items"?: number;
+                "max_total_bytes"?: number;
+                "mode"?: string;
+                "sample_rate"?: number;
+              }) | null;
+              "property_analytics"?: Array<{
+                "extraction"?: string;
+                "name"?: string;
+                "values"?: Array<string>;
+              }>;
+              "protocol_mix"?: ({
+                "max_fallback_ratio"?: (number) | null;
+                "max_quic_failure_ratio"?: (number) | null;
+                "min_samples"?: number;
+              }) | null;
+            }) | null;
+            "run_logic"?: ({
+              "action_sequence"?: Array<string>;
+              "auto_transactions"?: string;
+              "block_scheduling"?: string;
+              "blocks"?: Array<{
+                "children"?: Array<Record<string, unknown>>;
+                "iterations"?: number;
+                "mode"?: string;
+                "name"?: string;
+              }>;
+              "global_iterations"?: number;
+              "iterations"?: number;
+              "max_in_flight"?: number;
+              "max_transactions"?: number;
+              "termination_mode"?: string;
+              "workload_model"?: string;
+            }) | null;
+            "soap"?: ({
+              "fault_handling"?: {
+                "fail_on_fault"?: (boolean) | null;
+              };
+              "namespaces"?: Record<string, string>;
+              "version"?: string;
+              "ws_security"?: ({
+                "timestamp"?: (Record<string, unknown>) | null;
+                "username_token"?: (Record<string, unknown>) | null;
+              }) | null;
+            }) | null;
+            "think_time"?: ({
+              "distribution"?: string;
+              "force"?: boolean;
+              "ignore"?: boolean;
+              "limit_ms"?: number;
+              "max_ms"?: number;
+              "max_percent"?: number;
+              "mean_ms"?: number;
+              "min_ms"?: number;
+              "min_percent"?: number;
+              "multiplier"?: number;
+              "std_ms"?: number;
+              "type"?: string;
+            }) | null;
+            "web_runtime"?: ({
+              "additional_attributes"?: Record<string, string>;
+              "content_checks"?: Array<{
+                "case_insensitive"?: boolean;
+                "fail_if_found"?: (boolean) | null;
+                "left_boundary"?: string;
+                "right_boundary"?: string;
+                "scope"?: string;
+                "text"?: string;
+              }>;
+              "data_formatting"?: {
+                "auto_detect"?: boolean;
+                "chain"?: Array<Record<string, unknown>>;
+              };
+              "download_filters"?: {
+                "hosts"?: Array<string>;
+                "mode"?: string;
+              };
+              "network_profiles"?: Array<{
+                "name"?: string;
+                "weight"?: number;
+              }>;
+              "network_simulation"?: {
+                "bandwidth_kbps"?: number;
+                "jitter_ms"?: number;
+                "latency_ms"?: number;
+                "mode"?: string;
+                "packet_loss_pct"?: number;
+                "preset"?: string;
+              };
+              "source_ips"?: Array<string>;
+              "streaming"?: {
+                "bandwidth_estimation"?: string;
+                "buffer_size_seconds"?: number;
+                "fixed_bitrate_kbps"?: number;
+                "mode"?: string;
+              };
+            }) | null;
+            "websocket"?: ({
+              "callback_interval_ms"?: number;
+              "compression"?: boolean;
+              "max_message_size"?: number;
+              "origin"?: string;
+              "read_timeout_ms"?: number;
+              "reconnect"?: (boolean) | null;
+              "subprotocol"?: string;
+              "write_timeout_ms"?: number;
+            }) | null;
+          }) | null;
           "script": ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -196185,7 +197191,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -197161,6 +198167,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -197351,6 +198358,510 @@ export interface operations {
           }>;
           "replay_session_id"?: string;
           "run_id"?: string;
+          "runtime_overrides"?: ({
+            "appium"?: ({
+              "capabilities"?: Record<string, unknown>;
+              "element_timeout_ms"?: number;
+              "server_url"?: string;
+              "session_timeout_ms"?: number;
+            }) | null;
+            "auto_transactions"?: string;
+            "base_url"?: string;
+            "browser"?: ({
+              "device_profile"?: string;
+              "headless"?: (boolean) | null;
+              "orientation"?: string;
+              "touch_mode"?: (boolean) | null;
+            }) | null;
+            "browser_config"?: ({
+              "available_screen_height"?: number;
+              "available_screen_width"?: number;
+              "cache_content_urls"?: (boolean) | null;
+              "cache_enabled"?: (boolean) | null;
+              "capture_document_metrics"?: (boolean) | null;
+              "capture_interactions"?: (boolean) | null;
+              "capture_screenshots"?: string;
+              "check_newer_versions"?: (boolean) | null;
+              "client_certificates"?: Array<{
+                "cert_path"?: string;
+                "key_path"?: string;
+                "origin"?: string;
+                "passphrase"?: string;
+                "pfx_path"?: string;
+              }>;
+              "client_metrics"?: (boolean) | null;
+              "device_profile"?: string;
+              "download_resources"?: string;
+              "engine"?: string;
+              "ept_calibration"?: (boolean) | null;
+              "experience_canary"?: boolean;
+              "geolocation"?: {
+                "accuracy"?: (number) | null;
+                "latitude"?: (number) | null;
+                "longitude"?: (number) | null;
+              };
+              "har_artifact_dir"?: string;
+              "har_capture"?: string;
+              "har_capture_policy"?: string;
+              "har_sla_threshold_ms"?: number;
+              "headless"?: (boolean) | null;
+              "http_credentials"?: {
+                "origin"?: string;
+                "password"?: string;
+                "send"?: string;
+                "username"?: string;
+              };
+              "locale"?: string;
+              "new_user_per_iteration"?: (boolean) | null;
+              "orientation"?: string;
+              "proxy"?: {
+                "bypass"?: string;
+                "password"?: string;
+                "server"?: string;
+                "username"?: string;
+              };
+              "quic"?: string;
+              "review_policy"?: {
+                "allow_review_required"?: boolean;
+                "allow_reviewed_javascript"?: boolean;
+              };
+              "session"?: ({
+                "identities"?: Array<Record<string, unknown>>;
+                "jwt"?: (Record<string, unknown>) | null;
+                "preflight_url"?: string;
+                "start_gap_ms"?: number;
+                "strategy"?: string;
+              }) | null;
+              "slow_mo_ms"?: number;
+              "storage_state"?: string;
+              "system_language"?: string;
+              "timezone"?: string;
+              "touch_mode"?: (boolean) | null;
+              "traceparent"?: (boolean) | null;
+              "user_agent"?: string;
+              "viewport"?: {
+                "height"?: number;
+                "width"?: number;
+              };
+            }) | null;
+            "browser_emulation"?: ({
+              "browser_type"?: string;
+              "browser_version"?: string;
+              "cache"?: ({
+                "cache_content_urls"?: (boolean) | null;
+                "check_newer_versions"?: (boolean) | null;
+                "clear_cache_for_new_user"?: (boolean) | null;
+                "download_non_html_resources"?: (boolean) | null;
+                "new_user_each_iteration"?: (boolean) | null;
+                "simulate_cache"?: (boolean) | null;
+                "simulate_prefetch"?: (boolean) | null;
+              }) | null;
+              "custom_user_agent"?: string;
+              "language"?: string;
+              "mode"?: string;
+              "platform"?: string;
+            }) | null;
+            "database"?: ({
+              "conn_max_lifetime_ms"?: number;
+              "driver"?: string;
+              "dsn"?: string;
+              "dsn_secret"?: string;
+              "max_idle_conns"?: number;
+              "max_open_conns"?: number;
+              "max_rows"?: number;
+              "query_timeout_ms"?: number;
+              "read_only"?: boolean;
+              "rollback_on_teardown"?: boolean;
+            }) | null;
+            "env"?: Record<string, string>;
+            "error_handling"?: ({
+              "continue_on_error"?: (boolean) | null;
+              "fail_transaction_on_error_message"?: (boolean) | null;
+              "honor_retry_after"?: boolean;
+              "max_retries"?: number;
+              "retry_after_max_ms"?: number;
+              "retry_backoff"?: string;
+              "retry_delay_ms"?: number;
+              "retry_on"?: Array<string>;
+              "snapshot_on_error"?: boolean;
+            }) | null;
+            "eventhubs"?: ({
+              "auth_type"?: string;
+              "checkpoint_container_url"?: string;
+              "connection_string"?: string;
+              "connection_string_secret"?: string;
+              "consumer_group"?: string;
+              "consumer_mode"?: string;
+              "event_hub"?: string;
+              "mock"?: boolean;
+              "namespace"?: string;
+              "observe_partition_tail"?: boolean;
+              "owner_level"?: (number) | null;
+              "partition_id"?: string;
+              "partition_key"?: string;
+              "processor_max_partitions"?: number;
+              "start_position"?: string;
+              "tail_poll_interval_ms"?: number;
+              "timeout_ms"?: number;
+            }) | null;
+            "grpc"?: ({
+              "authority"?: string;
+              "max_recv_msg_size"?: number;
+              "metadata"?: Record<string, string>;
+              "plain_text"?: boolean;
+              "proto_files"?: Array<string>;
+              "timeout_ms"?: number;
+              "use_reflection"?: boolean;
+            }) | null;
+            "http"?: ({
+              "accept_encoding"?: string;
+              "accept_language"?: string;
+              "aura_recorded_failures"?: string;
+              "auth"?: {
+                "domain"?: string;
+                "hosts"?: Array<string>;
+                "password"?: string;
+                "token"?: string;
+                "type"?: string;
+                "username"?: string;
+              };
+              "cache_enabled"?: (boolean) | null;
+              "cache_excluded_mime_types"?: Array<string>;
+              "cache_max_unused_iterations"?: number;
+              "challenge_delay_ms"?: number;
+              "clear_cookies_per_iteration"?: (boolean) | null;
+              "connect_timeout_ms"?: number;
+              "content_check_error_limit"?: number;
+              "cookies_enabled"?: (boolean) | null;
+              "default_header_list"?: Array<Record<string, unknown>>;
+              "default_headers"?: Record<string, string>;
+              "dns_cache"?: (boolean) | null;
+              "fail_noncritical_resources"?: (boolean) | null;
+              "html_excluded_mime_types"?: Array<string>;
+              "html_parse_mode"?: string;
+              "http_errors_as_warnings"?: (boolean) | null;
+              "idle_timeout_ms"?: number;
+              "ip_version"?: string;
+              "keep_alive"?: (boolean) | null;
+              "legacy_html_checks"?: (boolean) | null;
+              "max_conns_per_host"?: number;
+              "max_idle_conns"?: number;
+              "max_meta_refresh"?: number;
+              "max_redirects"?: (number) | null;
+              "page_timeout_ms"?: number;
+              "proxy"?: {
+                "no_proxy"?: Array<string>;
+                "pac_url"?: string;
+                "password"?: string;
+                "url"?: string;
+                "username"?: string;
+              };
+              "proxy_mode"?: string;
+              "quic"?: ({
+                "alt_svc_cache"?: string;
+                "broken_ttl_ms"?: (number) | null;
+                "handshake_timeout_ms"?: number;
+                "keep_alive_ms"?: number;
+                "max_idle_timeout_ms"?: number;
+              }) | null;
+              "receive_buffer_bytes"?: number;
+              "request_timeout_ms"?: number;
+              "resource_timeout_as_warning"?: (boolean) | null;
+              "tls"?: {
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              };
+              "tls_timeout_ms"?: number;
+              "traceparent"?: (boolean) | null;
+              "traceparent_sampled"?: (boolean) | null;
+              "user_agent"?: string;
+              "version"?: string;
+            }) | null;
+            "iterations"?: (number) | null;
+            "java_http"?: ({
+              "accept"?: string;
+              "body_encoding"?: string;
+              "codec"?: string;
+              "content_type"?: string;
+              "extractor_type"?: string;
+              "helper_mode"?: string;
+              "object_schema"?: string;
+              "preserve_binary_result"?: boolean;
+              "request_mapping"?: Record<string, string>;
+              "response_mapping"?: Record<string, string>;
+            }) | null;
+            "java_vuser"?: ({
+              "action_timeout_ms"?: number;
+              "additional_vm_parameters"?: Array<string>;
+              "classpath"?: Array<string>;
+              "dedicated_class_loader"?: (boolean) | null;
+              "jdk_home"?: string;
+              "jdk_selection"?: string;
+              "jvm_sharing"?: string;
+              "param_left_brace"?: string;
+              "param_right_brace"?: string;
+              "skip_parameter_evaluation"?: (boolean) | null;
+              "startup_timeout_ms"?: number;
+              "use_xbootclasspath"?: (boolean) | null;
+              "vusers_per_jvm"?: number;
+            }) | null;
+            "jms"?: ({
+              "acknowledgement"?: string;
+              "broker_url"?: string;
+              "client_id"?: string;
+              "delivery_mode"?: string;
+              "destination"?: string;
+              "destination_type"?: string;
+              "message_vpn"?: string;
+              "mock"?: boolean;
+              "password"?: string;
+              "properties"?: Record<string, string>;
+              "provider"?: string;
+              "reply_to"?: string;
+              "subscription"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_secret"?: string;
+                "insecure_skip_verify"?: boolean;
+                "trust_store_ref"?: string;
+              }) | null;
+              "username"?: string;
+            }) | null;
+            "kafka"?: ({
+              "acks"?: string;
+              "auto_offset_reset"?: string;
+              "brokers"?: Array<string>;
+              "client_id"?: string;
+              "compression"?: string;
+              "consumer_group"?: string;
+              "consumer_transactions"?: boolean;
+              "idempotence"?: string;
+              "isolation_level"?: string;
+              "max_message_bytes"?: number;
+              "mock"?: boolean;
+              "oauth"?: ({
+                "authentication_method"?: string;
+                "client_id"?: string;
+                "client_secret"?: string;
+                "client_secret_ref"?: string;
+                "mode"?: string;
+                "scope"?: string;
+                "token_url"?: string;
+              }) | null;
+              "oauth_scope"?: string;
+              "partition_strategy"?: string;
+              "partitions"?: number;
+              "producer"?: ({
+                "admission_timeout_ms"?: (number) | null;
+                "batch_bytes"?: (number) | null;
+                "buffer_bytes"?: (number) | null;
+                "delivery_timeout_ms"?: (number) | null;
+                "linger_ms"?: (number) | null;
+                "max_in_flight_requests"?: (number) | null;
+                "request_timeout_ms"?: (number) | null;
+                "retries"?: (number) | null;
+              }) | null;
+              "profile"?: string;
+              "properties"?: Record<string, string>;
+              "sasl_mechanism"?: string;
+              "sasl_password"?: string;
+              "sasl_password_secret"?: string;
+              "sasl_username"?: string;
+              "schema"?: string;
+              "schema_id"?: number;
+              "schema_registry_url"?: string;
+              "security_protocol"?: string;
+              "serialization"?: string;
+              "subject"?: string;
+              "timeout_ms"?: number;
+              "tls"?: ({
+                "ca_cert_file"?: string;
+                "client_cert_file"?: string;
+                "client_key_file"?: string;
+                "insecure_skip_verify"?: boolean;
+                "max_version"?: string;
+                "min_version"?: string;
+              }) | null;
+              "topic"?: string;
+              "transactional_id"?: string;
+            }) | null;
+            "log"?: ({
+              "error_buffer_bytes"?: number;
+              "extended_options"?: Array<string>;
+              "level"?: string;
+              "max_response_bytes"?: number;
+              "on_error_only"?: boolean;
+              "redact_run_evidence"?: (boolean) | null;
+            }) | null;
+            "log_level"?: string;
+            "network"?: ({
+              "address"?: string;
+              "base_dn"?: string;
+              "from"?: string;
+              "host"?: string;
+              "password"?: string;
+              "port"?: number;
+              "subprotocol"?: string;
+              "timeout_ms"?: number;
+              "tls"?: boolean;
+              "to"?: Array<string>;
+              "username"?: string;
+            }) | null;
+            "override_fields"?: Array<string>;
+            "pacing"?: ({
+              "arrival_process"?: string;
+              "burstiness"?: number;
+              "delay_ms"?: number;
+              "interval_ms"?: number;
+              "max_delay_ms"?: number;
+              "max_interval_ms"?: number;
+              "min_delay_ms"?: number;
+              "min_interval_ms"?: number;
+              "quota"?: ({
+                "adaptive_aimd"?: boolean;
+                "burst_tokens"?: number;
+                "default_tokens"?: number;
+                "estimated_tokens_per_request"?: number;
+                "headroom_ratio"?: number;
+                "rpm"?: number;
+                "tpm"?: number;
+              }) | null;
+              "rate_stages"?: Array<{
+                "duration_seconds"?: number;
+                "end_tps"?: (number) | null;
+                "target_tps"?: number;
+                "warmup"?: boolean;
+              }>;
+              "seed"?: (number) | null;
+              "tps"?: number;
+              "type"?: string;
+            }) | null;
+            "redaction_rules"?: Array<{
+              "name"?: string;
+              "pattern"?: string;
+              "replacement"?: string;
+            }>;
+            "results"?: ({
+              "csv_exports"?: Array<{
+                "action_name"?: string;
+                "columns"?: Array<Record<string, unknown>>;
+                "file_name"?: string;
+                "id"?: string;
+              }>;
+              "message_detail"?: ({
+                "include_resources"?: (boolean) | null;
+                "max_item_bytes"?: number;
+                "max_items"?: number;
+                "max_total_bytes"?: number;
+                "mode"?: string;
+                "sample_rate"?: number;
+              }) | null;
+              "property_analytics"?: Array<{
+                "extraction"?: string;
+                "name"?: string;
+                "values"?: Array<string>;
+              }>;
+              "protocol_mix"?: ({
+                "max_fallback_ratio"?: (number) | null;
+                "max_quic_failure_ratio"?: (number) | null;
+                "min_samples"?: number;
+              }) | null;
+            }) | null;
+            "run_logic"?: ({
+              "action_sequence"?: Array<string>;
+              "auto_transactions"?: string;
+              "block_scheduling"?: string;
+              "blocks"?: Array<{
+                "children"?: Array<Record<string, unknown>>;
+                "iterations"?: number;
+                "mode"?: string;
+                "name"?: string;
+              }>;
+              "global_iterations"?: number;
+              "iterations"?: number;
+              "max_in_flight"?: number;
+              "max_transactions"?: number;
+              "termination_mode"?: string;
+              "workload_model"?: string;
+            }) | null;
+            "soap"?: ({
+              "fault_handling"?: {
+                "fail_on_fault"?: (boolean) | null;
+              };
+              "namespaces"?: Record<string, string>;
+              "version"?: string;
+              "ws_security"?: ({
+                "timestamp"?: (Record<string, unknown>) | null;
+                "username_token"?: (Record<string, unknown>) | null;
+              }) | null;
+            }) | null;
+            "think_time"?: ({
+              "distribution"?: string;
+              "force"?: boolean;
+              "ignore"?: boolean;
+              "limit_ms"?: number;
+              "max_ms"?: number;
+              "max_percent"?: number;
+              "mean_ms"?: number;
+              "min_ms"?: number;
+              "min_percent"?: number;
+              "multiplier"?: number;
+              "std_ms"?: number;
+              "type"?: string;
+            }) | null;
+            "web_runtime"?: ({
+              "additional_attributes"?: Record<string, string>;
+              "content_checks"?: Array<{
+                "case_insensitive"?: boolean;
+                "fail_if_found"?: (boolean) | null;
+                "left_boundary"?: string;
+                "right_boundary"?: string;
+                "scope"?: string;
+                "text"?: string;
+              }>;
+              "data_formatting"?: {
+                "auto_detect"?: boolean;
+                "chain"?: Array<Record<string, unknown>>;
+              };
+              "download_filters"?: {
+                "hosts"?: Array<string>;
+                "mode"?: string;
+              };
+              "network_profiles"?: Array<{
+                "name"?: string;
+                "weight"?: number;
+              }>;
+              "network_simulation"?: {
+                "bandwidth_kbps"?: number;
+                "jitter_ms"?: number;
+                "latency_ms"?: number;
+                "mode"?: string;
+                "packet_loss_pct"?: number;
+                "preset"?: string;
+              };
+              "source_ips"?: Array<string>;
+              "streaming"?: {
+                "bandwidth_estimation"?: string;
+                "buffer_size_seconds"?: number;
+                "fixed_bitrate_kbps"?: number;
+                "mode"?: string;
+              };
+            }) | null;
+            "websocket"?: ({
+              "callback_interval_ms"?: number;
+              "compression"?: boolean;
+              "max_message_size"?: number;
+              "origin"?: string;
+              "read_timeout_ms"?: number;
+              "reconnect"?: (boolean) | null;
+              "subprotocol"?: string;
+              "write_timeout_ms"?: number;
+            }) | null;
+          }) | null;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -197812,7 +199323,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -198788,6 +200299,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -198974,7 +200486,7 @@ export interface operations {
   };
   "handleStartReplaySessionDraftScript": {
     parameters?: never;
-    requestBody?: {
+    requestBody: {
       content: {
         "application/json": {
           "break_on_failure"?: boolean;
@@ -199595,7 +201107,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -200081,7 +201593,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -201124,9 +202636,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -201845,7 +203359,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -202331,7 +203845,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -203374,9 +204888,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -203470,7 +204986,7 @@ export interface operations {
   };
   "handleStartScriptDebugDraftScript": {
     parameters?: never;
-    requestBody?: {
+    requestBody: {
       content: {
         "application/json": {
           "break_on_failure"?: boolean;
@@ -204091,7 +205607,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -204577,7 +206093,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -205620,9 +207136,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -206341,7 +207859,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -206827,7 +208345,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -207870,9 +209388,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -208805,9 +210325,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -209629,9 +211151,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -210416,6 +211940,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {
@@ -211358,9 +212883,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -212168,9 +213695,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -214750,7 +216279,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -215965,6 +217494,7 @@ export interface operations {
               }) | null>;
             }) | null>;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -220054,7 +221584,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -220101,6 +221631,7 @@ export interface operations {
             "script_id"?: string;
             "script_name"?: string;
             "script_shakeout"?: boolean;
+            "script_sourced_redaction_dropped_groups"?: Array<string>;
             "sparkline"?: Array<{
               "timestamp": string;
               "tps": number;
@@ -221011,7 +222542,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -221766,7 +223297,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -225784,7 +227315,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -226308,13 +227839,14 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -226635,6 +228167,7 @@ export interface operations {
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
+                "runtime_settings_issues"?: Array<string>;
                 "scenario_mode"?: string;
                 "script_shakeout"?: boolean;
                 "start_delay"?: string;
@@ -226797,6 +228330,7 @@ export interface operations {
               }) | null;
             }) | null;
             "id": string;
+            "ignored_runtime_fields"?: Array<string>;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -227321,11 +228855,12 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -227771,7 +229306,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 }) | null;
@@ -228969,7 +230504,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -230076,7 +231611,7 @@ export interface operations {
                   "max_message_size"?: number;
                   "origin"?: string;
                   "read_timeout_ms"?: number;
-                  "reconnect"?: boolean;
+                  "reconnect"?: (boolean) | null;
                   "subprotocol"?: string;
                   "write_timeout_ms"?: number;
                 };
@@ -231156,9 +232691,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -231980,9 +233517,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -232804,9 +234343,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -233628,9 +235169,11 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_evidence_unavailable"?: boolean;
+              "runtime_override_fields"?: Array<string>;
               "runtime_profile"?: {
                 "browser_engine"?: string;
                 "capture_mode"?: string;
@@ -234879,7 +236422,7 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
@@ -235396,7 +236939,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -236371,7 +237914,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -237541,7 +239084,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               }) | null;
@@ -238065,13 +239608,14 @@ export interface operations {
               "max_message_size"?: number;
               "origin"?: string;
               "read_timeout_ms"?: number;
-              "reconnect"?: boolean;
+              "reconnect"?: (boolean) | null;
               "subprotocol"?: string;
               "write_timeout_ms"?: number;
             }) | null;
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -239088,7 +240632,7 @@ export interface operations {
                 "max_message_size"?: number;
                 "origin"?: string;
                 "read_timeout_ms"?: number;
-                "reconnect"?: boolean;
+                "reconnect"?: (boolean) | null;
                 "subprotocol"?: string;
                 "write_timeout_ms"?: number;
               };
@@ -240180,6 +241724,7 @@ export interface operations {
                 "stopped"?: boolean;
                 "success": boolean;
                 "truncated_event_evidence_count"?: number;
+                "warnings"?: Array<string>;
               }) | null;
               "run_id"?: string;
               "runtime_profile"?: {

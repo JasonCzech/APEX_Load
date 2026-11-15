@@ -13,21 +13,27 @@ import {
   runtimeOverridePathWireSegments,
   sameRuntimeValue,
   setOverrideField,
+  writeConfigSegments,
 } from './runtimeSettingsModel'
 
 // Debugger session runtime overrides: a partial RuntimeSettingsOverride
-// (override_fields) the debugger sends as runtime_overrides with
-// POST /api/v1/scripts/{id}/debug/sessions, /scripts/debug/sessions,
-// /scripts/{id}/replay and /scripts/replay. The server applies it to a clone of
-// the script after the trusted-import and Java VUser approval checks
+// (override_fields) the debugger sends as runtime_overrides on the two
+// debug-session starts, POST /api/v1/scripts/{id}/debug/sessions and
+// /scripts/debug/sessions, and on native browser replay. (The server also
+// accepts runtime_overrides on /scripts/{id}/replay and /scripts/replay; the
+// dashboard does not send it there.) The server applies it to a clone of the
+// script after the trusted-import and Java VUser approval checks
 // (pkg/api/handlers_replay.go applyReplayOrDebugRuntimeOverrides), so it never
 // changes script.config and never dirties the script.
 //
 // Precedence, highest first (pkg/api/handlers_script_debug.go
 // applyScriptDebugOverrides):
-//   1. Debug options: log level, Ignore think time, After a failure and the
-//      Run N iterations mode. They are explicit request fields, which the
-//      server applies after runtime_overrides, so they always win.
+//   1. Debug options: Ignore think time, After a failure and the Run N
+//      iterations mode. They are explicit request fields, which the server
+//      applies after runtime_overrides, so they always win. The debugger's
+//      Log level option is not a runtime setting: it filters the debugger log
+//      and never sets the script's VUser log level (log.level), which a
+//      session override may set.
 //   2. Session runtime overrides (this module).
 //   3. The script's runtime settings (the unsaved draft when it has edits).
 //   4. Engine defaults (GET /api/v1/dsl/config-defaults).
@@ -39,7 +45,6 @@ export type DebugSessionOverrideDraft = ScenarioRuntimeSettingsDraft
 
 /** Paths a Debug option owns, with the option that sets them. */
 export const DEBUG_OPTION_OWNED_PATHS: Readonly<Record<string, string>> = {
-  'log.level': 'Log level',
   'think_time.ignore': 'Ignore think time',
   'error_handling.continue_on_error': 'After a failure',
   'run_logic.iterations': 'Run mode (iterations)',
@@ -48,7 +53,7 @@ export const DEBUG_OPTION_OWNED_PATHS: Readonly<Record<string, string>> = {
 /** Sections a single-VUser debug replay does not schedule. */
 const DEBUG_SKIPPED_SECTIONS = ['pacing'] as const
 
-export const DEBUG_SESSION_PRECEDENCE = 'Debug options win over session runtime overrides, which win over the script’s runtime settings, which win over engine defaults.'
+export const DEBUG_SESSION_PRECEDENCE = 'Debug options win over session overrides, which win over the script’s runtime settings, which win over engine defaults.'
 
 export const DEBUG_PACING_SKIPPED_LABEL = 'Skipped in single-VUser debug replay'
 
@@ -60,7 +65,8 @@ function canonical(path: string): string {
 export function isDebugSessionOverridablePath(path: string): boolean {
   const normalized = canonical(path)
   if (Object.prototype.hasOwnProperty.call(DEBUG_OPTION_OWNED_PATHS, normalized)) return false
-  // A listed ancestor of an owned path (a whole `log` section) would set it too.
+  // A listed ancestor of an owned path (a whole `think_time`, `error_handling` or
+  // `run_logic` section) would set it too.
   if (Object.keys(DEBUG_OPTION_OWNED_PATHS).some(owned => owned.startsWith(`${normalized}.`))) return false
   return !DEBUG_SKIPPED_SECTIONS.some(section => normalized === section || normalized.startsWith(`${section}.`))
 }
@@ -111,8 +117,38 @@ export interface DebugValueLayers {
   engine?: ScriptConfig
 }
 
+/**
+ * The User-Agent the script's browser emulation sends instead of
+ * http.user_agent, or undefined when emulation leaves it alone. The engine
+ * applies config.browser_emulation after the HTTP settings and after the
+ * session overrides (pkg/engine/config_protocols.go
+ * appendBrowserEmulationHTTPConfig): a specific browser, or a custom mode with
+ * a custom User-Agent, owns the header, so a session http.user_agent is never
+ * sent.
+ */
+export function browserEmulationUserAgent(config?: ScriptConfig): { value: string; note: string } | undefined {
+  const emulation = config?.browser_emulation
+  if (!emulation) return undefined
+  const mode = String(emulation.mode || '').trim().toLowerCase()
+  if (mode === 'custom') {
+    const custom = String(emulation.custom_user_agent || '').trim()
+    return custom ? { value: custom, note: 'Browser emulation (custom User-Agent) sets the User-Agent, so a session override here is not sent. Change browser emulation in Runtime settings.' } : undefined
+  }
+  if (mode === 'specific') {
+    const browser = [emulation.browser_type, emulation.browser_version].map(part => String(part || '').trim()).filter(Boolean).join(' ')
+    const platform = String(emulation.platform || '').trim()
+    const described = `Emulated browser${browser || platform ? ` (${[browser, platform].filter(Boolean).join(', ')})` : ''}`
+    return { value: described, note: 'Browser emulation sends the emulated browser’s User-Agent, so a session override here is not sent. Change browser emulation in Runtime settings.' }
+  }
+  return undefined
+}
+
 /** One path resolved session override → script → engine default, with where it came from. */
 export function effectiveDebugValue(path: string, layers: DebugValueLayers): { value: unknown; provenance: RuntimeValueProvenance } {
+  if (canonical(path) === 'http.user_agent') {
+    const emulated = browserEmulationUserAgent(layers.script)
+    if (emulated) return { value: emulated.value, provenance: 'script' }
+  }
   const session = layers.session && sessionOverridePaths(layers.session).length > 0 ? layers.session : undefined
   const resolved = effectiveRuntimeValue(path, { group: isDebugSessionOverridablePath(path) ? session : undefined, script: layers.script, engine: layers.engine })
   return { value: resolved.value, provenance: resolved.provenance === 'group_override' ? 'session_override' : resolved.provenance }
@@ -176,7 +212,7 @@ type SessionRequestBody<T> = Omit<T, 'script' | 'runtime_overrides'> & {
 }
 
 /**
- * Whether a stored script's debug or replay start sends the script body: it has
+ * Whether a stored script's debug-session start sends the script body: it has
  * unsaved edits, or no baseline revision to pin a body-less start to. The
  * session overrides panel names the run's source from this, so it never says
  * the body is not sent when storedSessionRequestBody sends it.
@@ -185,18 +221,8 @@ export function storedSessionSendsScriptBody(context: { unsavedEdits: boolean; b
   return context.unsavedEdits || !context.baselineRevision?.trim()
 }
 
-/** Native browser replay has no runtime_overrides on its start request, so session overrides never reach it. */
-export const NATIVE_REPLAY_SESSION_OVERRIDES_NOTE = 'Session runtime overrides apply to debug runs only. Native browser replay uses the script’s runtime settings.'
-
-/** The native browser replay control's note while the debugger holds session overrides it will not apply. */
-export function nativeReplaySessionOverridesNote(draft?: DebugSessionOverrideDraft): string | undefined {
-  const count = sessionOverrideCount(draft)
-  if (count === 0) return undefined
-  return `${count} session runtime ${count === 1 ? 'override is' : 'overrides are'} not applied here. ${NATIVE_REPLAY_SESSION_OVERRIDES_NOTE}`
-}
-
 /**
- * The body for a stored script's debug or replay start. With no unsaved edits
+ * The body for a stored script's debug-session start. With no unsaved edits
  * and a known baseline revision it sends no script: the server runs its own
  * stored script at that revision (keeping a credential-preserving import's
  * trust and the Java VUser approval), with the debugger capture and the
@@ -224,25 +250,16 @@ export function storedSessionRequestBody<T extends { script?: ScriptDefinition }
   return { ...rest, expected_content_revision: baselineRevision, ...(runtimeOverrides ? { runtime_overrides: runtimeOverrides } : {}) }
 }
 
-/** The body for a draft (unsaved, no script id) debug or replay start: the draft plus the session overrides. */
+/**
+ * The body for a draft (unsaved, no script id) debug-session start: the draft plus the session overrides.
+ * Native browser replay uses it on both routes, since its stored route always runs the editor's copy.
+ */
 export function draftSessionRequestBody<T extends { script: ScriptDefinition }>(payload: T, overrides?: DebugSessionOverrideDraft): T & { runtime_overrides?: PartialRuntimeSettingsOverride } {
   const runtimeOverrides = sessionRuntimeOverrides(overrides)
   const next = { ...payload } as T & { runtime_overrides?: PartialRuntimeSettingsOverride }
   delete next.runtime_overrides
   if (runtimeOverrides) next.runtime_overrides = runtimeOverrides
   return next
-}
-
-function writeConfigPath(config: Record<string, unknown>, segments: readonly string[], value: unknown) {
-  let current = config
-  for (let index = 0; index < segments.length - 1; index++) {
-    const next = current[segments[index]]
-    if (next === null || typeof next !== 'object' || Array.isArray(next)) current[segments[index]] = {}
-    current = current[segments[index]] as Record<string, unknown>
-  }
-  const leaf = segments[segments.length - 1]
-  if (value === undefined) delete current[leaf]
-  else current[leaf] = structuredClone(value)
 }
 
 type DefaultHeaderEntry = { name: string; value: string; enabled?: boolean }
@@ -350,7 +367,7 @@ export function promoteSessionOverrides(config: ScriptConfig, draft?: DebugSessi
     if (segments[0] === 'http' && segments[1] === 'default_headers' && segments.length > 2) {
       promoteDefaultHeader(next, segments.slice(2).join('.'), value)
     } else {
-      writeConfigPath(next, segments, value)
+      writeConfigSegments(next, segments, value)
       if (segments.length === 2 && segments[0] === 'http' && segments[1] === 'user_agent' && typeof value === 'string' && value.trim() !== '') {
         // The typed user agent only applies when no default header carries
         // User-Agent, so promoting it drops those copies.

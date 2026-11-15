@@ -42,6 +42,34 @@ export function thinkTimeUsesBounds(type?: string): boolean {
   return normalized === 'gaussian' || normalized === 'normal' || normalized === 'uniform'
 }
 
+/** The think-time modes the engine samples; any other type (empty included) runs no delay. */
+const SAMPLED_THINK_TIME_MODES = new Set(['fixed', 'recorded', 'random_percentage', 'gaussian', 'uniform', 'exponential'])
+
+/**
+ * The mode the engine samples think time with (pkg/engine/pacing.go
+ * computeThinkTime): an exponential random distribution wins over the type,
+ * `normal` is `gaussian`, and an empty, `none` or unknown type runs no delay
+ * (returned as `none`).
+ */
+export function effectiveThinkTimeMode(think?: { type?: string; distribution?: string }): string {
+  if (normalizedThinkTimeType(think?.distribution) === 'exponential') return 'exponential'
+  const type = canonicalThinkTimeType(think?.type)
+  return SAMPLED_THINK_TIME_MODES.has(type) ? type : 'none'
+}
+
+/**
+ * Whether a mode shows Min and Max: the bounded distributions, and
+ * exponential, whose draw the engine floors at min_ms and caps at 4 × max_ms.
+ */
+export function thinkTimeShowsBounds(type?: string): boolean {
+  return thinkTimeUsesBounds(type) || canonicalThinkTimeType(type) === 'exponential'
+}
+
+/** The label of the max_ms field: exponential uses it as the cap base. */
+export function thinkTimeMaxBoundLabel(type: string | undefined, unit: string): string {
+  return canonicalThinkTimeType(type) === 'exponential' ? `Cap base (${unit})` : `Max (${unit})`
+}
+
 /**
  * Changes think-time mode while keeping only fields that have meaning for the
  * selected mode. Recorded replay inherits timing from action-local source
@@ -81,8 +109,11 @@ export function thinkTimeConfigForType(
 			: 0
     if (!thinkTimeUsesStdDeviation(normalizedType)) {
       delete next.std_ms
-      delete next.min_ms
-			delete next.max_ms
+      // Exponential keeps its floor and cap base (the engine applies both).
+      if (normalizedType !== 'exponential') {
+        delete next.min_ms
+        delete next.max_ms
+      }
 		}
 	}
 	const multiplier = normalizeThinkTimeMultiplier(next.multiplier)

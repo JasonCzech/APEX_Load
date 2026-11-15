@@ -83,7 +83,7 @@ export type RuntimeProtocolSectionKey = keyof RuntimeProtocolOverrideSections
  * override is overlaid back onto the group's stored runtime_settings when the create payload is
  * built (mergeRuntimeSettingsForRun), so an absent key can only mean "unchanged" — it can never
  * mean "cleared". An explicit null tells that overlay to REMOVE the stored section, which is how
- * the group dialog's inherit options ("Script timing", "Script think time", "Script default",
+ * the group dialog's inherit options ("Script timing", "Script think time", "Script value",
  * and the browser block's "Standard") stop the group pinning a section at all. The overlay
  * strips the tombstone, so no null ever reaches the API.
  *

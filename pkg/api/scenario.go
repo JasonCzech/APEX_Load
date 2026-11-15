@@ -7,6 +7,7 @@ package api
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -245,13 +246,81 @@ func (tr *TestRunner) DeleteScenarioIfUnchanged(id string, expectedUpdatedAt tim
 			return false, nil
 		}
 	}
-	if current := tr.scenarios[id]; current != nil {
+	current := tr.scenarios[id]
+	if current != nil {
 		tr.removeRefKeyLocked(current.RefKey)
 		tr.removeScenarioReadinessLocked(current)
 	}
 	delete(tr.scenarios, id)
 	tr.contentRevision++
+	releaseProjectMutation()
+	tr.retireDeletedScenarioRuntimeSecretsLocked(current)
 	return true, nil
+}
+
+// retireDeletedScenarioRuntimeSecretsLocked retires the governed runtime
+// credentials a just-deleted scenario referenced and nothing else still uses.
+// The caller holds tr.mu (released around the store calls) and has released
+// the project's test mutation (the delete is already installed), which the
+// retirement takes exclusively.
+func (tr *TestRunner) retireDeletedScenarioRuntimeSecretsLocked(deleted *StoredScenario) {
+	if deleted == nil {
+		return
+	}
+	names := storedScenarioRuntimeSecretNames(deleted)
+	if len(names) == 0 {
+		return
+	}
+	_, _ = contentmutation.OutsideLock(&tr.mu, func() (struct{}, error) {
+		tr.retireRuntimeOverrideSecretsFenced(deleted.ProjectID, names, "scenario", deleted.ID, systemTestCreationActor("controller:scenario-delete"), "scenario_deleted", nil)
+		return struct{}{}, nil
+	})
+}
+
+// scenarioCopySourceLocked returns the stored scenario a create names in
+// source_scenario_id, whose rows the copy's masked credentials restore from.
+// Every script of the copy must be in the source's project, so a copy never
+// reads another project's credentials. The caller holds tr.mu.
+func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*StoredScenario, error) {
+	id := strings.TrimSpace(req.SourceScenarioID)
+	if id == "" {
+		return nil, nil
+	}
+	source := tr.scenarios[id]
+	if source == nil {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found", id)
+	}
+	projectID := normalizeProjectID(source.ProjectID)
+	if strings.TrimSpace(req.ProjectID) != "" && normalizeProjectID(req.ProjectID) != projectID {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
+	}
+	for _, group := range req.Groups {
+		stored := tr.scripts[tr.resolveRefKeyLocked(group.ScriptID)]
+		if stored == nil || normalizeProjectID(stored.ProjectID) != projectID {
+			return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
+		}
+	}
+	return source, nil
+}
+
+// scenarioRequestCarriesRedactionMasks reports whether any runtime row of a
+// scenario save still holds the placeholder of a masked read (a redaction
+// rule's replacement text is not one).
+func scenarioRequestCarriesRedactionMasks(req CreateScenarioRequest) bool {
+	rows := []*RuntimeSettingsOverride{req.RuntimeSettings}
+	for _, group := range req.Groups {
+		rows = append(rows, group.RuntimeSettings)
+	}
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		raw, err := json.Marshal(row)
+		if err != nil || len(executionPlanRedactedPaths(raw)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenarioRequest, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
@@ -281,25 +350,66 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			return nil, err
 		}
 	}
-	req.RuntimeSettings = reconcileGroupRuntimeSecrets(req.RuntimeSettings, existingRootRuntime(existing))
-	for i := range req.Groups {
-		req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecrets(req.Groups[i].RuntimeSettings, existingGroupRuntime(existing, req.Groups[i]))
+	// A sentinel with no saved value to keep (a copied scenario, a renamed
+	// group or key, a replaced script) is refused rather than stored as an
+	// empty credential.
+	prior := existing
+	if prior == nil {
+		// The source matters only to restore a copy's masked credentials;
+		// a copy that carries none saves without it.
+		source, err := tr.scenarioCopySourceLocked(req)
+		if err != nil && scenarioRequestCarriesRedactionMasks(req) {
+			return nil, err
+		}
+		prior = source
 	}
-	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings)
+	if req.clientAuthoredRuntime {
+		if err := rejectAuthoredReservedScenarioRuntimeReferences(&req, prior); err != nil {
+			return nil, err
+		}
+	}
+	if err := reconcileScenarioRequestRuntimeSecrets(&req, prior); err != nil {
+		return nil, err
+	}
+	if req.clientAuthoredRuntime {
+		// A browser group ignores the HTTP replay's proxy, TLS, credentials
+		// and timeouts: a client may not write a new one there. Values the
+		// saved scenario (or the copied one) already holds keep loading,
+		// whichever of its rows holds them: a group keeps its row when its
+		// script is swapped or it is renamed, so no group identity is needed.
+		held := storedScenarioRuntimeRows(prior)
+		if err := tr.rejectBrowserInertGroupHTTPWritesLocked(req.Groups, func(int) []*RuntimeSettingsOverride {
+			return held
+		}); err != nil {
+			return nil, err
+		}
+	}
+	keptRootRuntime, keptGroupRuntime := unreadableRuntimeRowsToKeep(req, prior)
+	heldRuntimeRows := storedScenarioRuntimeRows(prior)
+	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings, heldRuntimeRows)
 	if err != nil {
 		return nil, fmt.Errorf("scenario runtime_settings: %w", err)
 	}
 	req.RuntimeSettings = strippedRoot
 	for i := range req.Groups {
-		stripped, stripErr := stripManagedHARArtifactDirOverride(req.Groups[i].RuntimeSettings)
+		stripped, stripErr := stripManagedHARArtifactDirOverride(req.Groups[i].RuntimeSettings, heldRuntimeRows)
 		if stripErr != nil {
 			return nil, fmt.Errorf("group[%d] runtime_settings: %w", i, stripErr)
 		}
 		req.Groups[i].RuntimeSettings = stripped
 	}
-	protectedRoot, rootValues, _, err := protectLegacyRuntimeOverrideSecrets(id, -1, nil, req.RuntimeSettings)
+	// The governed store is create-only and a stored credential's name is
+	// fixed, so an update seals each typed value under a name minted for this
+	// save; the values the update stops referencing are retired after commit.
+	sealScope := id
+	priorRuntimeSecretNames := map[string]struct{}(nil)
+	if existing != nil {
+		sealScope = id + ":save:" + uuid.New().String()
+		priorRuntimeSecretNames = storedScenarioRuntimeSecretNames(existing)
+	}
+	protectedRoot, rootValues, _, err := protectScenarioUpdateRuntimeOverrideSecrets(id, sealScope, -1, req.RuntimeSettings)
 	if err != nil {
-		return nil, fmt.Errorf("protect scenario runtime credentials: %w", err)
+		return nil, runtimeProtectError("scenario runtime_settings", "protect scenario runtime credentials", err)
 	}
 	runtimeSecretValues := cloneRuntimeSecretValues(rootValues)
 	clearRuntimeValues := func(values map[string]string) {
@@ -312,10 +422,10 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	defer clearRuntimeValues(runtimeSecretValues)
 	req.RuntimeSettings = protectedRoot
 	for i := range req.Groups {
-		protected, values, _, protectErr := protectLegacyRuntimeOverrideSecrets(id, i, nil, req.Groups[i].RuntimeSettings)
+		protected, values, _, protectErr := protectScenarioUpdateRuntimeOverrideSecrets(id, sealScope, i, req.Groups[i].RuntimeSettings)
 		if protectErr != nil {
 			clearRuntimeValues(values)
-			return nil, fmt.Errorf("protect scenario group[%d] runtime credentials: %w", i, protectErr)
+			return nil, runtimeProtectError(fmt.Sprintf("scenario group[%d] runtime_settings", i), fmt.Sprintf("protect scenario group[%d] runtime credentials", i), protectErr)
 		}
 		if runtimeSecretValues == nil && len(values) > 0 {
 			runtimeSecretValues = make(map[string]string, len(values))
@@ -375,7 +485,15 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		ScenarioMode:    normalizeScenarioMode(req.ScenarioMode),
 	}
 	buildSnapshot, preparedBuildRequest, buildFence := tr.managedTestBuildSnapshotLocked(buildRequest)
+	quotaScripts := make([]storage.ScenarioScript, 0, len(groups))
+	for _, group := range groups {
+		quotaScripts = append(quotaScripts, storage.ScenarioScript{ScriptID: tr.resolveRefKeyLocked(group.ScriptID)})
+	}
+	quotaProjectID, _ := tr.scenarioProjectIDFromScriptsLocked(quotaScripts)
+	quotaPoolID := generatorAssignmentPoolID(req.Assignment)
+	projectStore := tr.projectStore
 	tr.mu.Unlock()
+	projectQuotas := compileProjectQuotas(projectStore, quotaProjectID, quotaPoolID)
 	var testGroups []TestGroup
 	var engineGroups []engine.GroupConfig
 	if bind != nil {
@@ -387,6 +505,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			preparedBuildRequest.RuntimeSettings,
 			nil,
 			preparedBuildRequest.ScenarioMode,
+			projectQuotas...,
 		)
 	}
 	tr.mu.Lock()
@@ -457,13 +576,17 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		Assignment:       generatorAssignmentForStorage(req.Assignment),
 		GoalConfig:       goalConfigForStorage(req.GoalConfig),
 		TrafficProfile:   trafficProfileForStorage(req.TrafficProfile),
-		RuntimeSettings:  runtimeSettingsForStorage(req.RuntimeSettings),
+		RuntimeSettings:  storedRuntimeSettingsForRewrite(req.RuntimeSettings, keptRootRuntime),
 		JointEvidence:    jointEvidenceForStorage(jointEvidence),
 		CreatedAt:        createdAt,
 		UpdatedAt:        now,
 	}
 	scripts := make([]storage.ScenarioScript, 0, len(groups))
 	for i, group := range groups {
+		var keptRuntime json.RawMessage
+		if i < len(keptGroupRuntime) {
+			keptRuntime = keptGroupRuntime[i]
+		}
 		// compileManagedTestGroupsLocked validated and normalized the role
 		// (e.g. the "canary" alias), so persist the normalized value.
 		scripts = append(scripts, storage.ScenarioScript{
@@ -479,7 +602,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			Stages:                       cloneLoadStages(group.Stages),
 			Iterations:                   group.Iterations,
 			Initialization:               group.InitStrategy,
-			RuntimeSettings:              runtimeSettingsForStorage(group.RuntimeSettings),
+			RuntimeSettings:              storedRuntimeSettingsForRewrite(group.RuntimeSettings, keptRuntime),
 			Assignment:                   generatorAssignmentForStorage(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 		})
@@ -594,8 +717,20 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		}
 	}
 	cleanupErr := error(nil)
+	var superseded, committed map[string]struct{}
 	if persistErr == nil {
 		cleanupErr = tr.completeRuntimeOverrideSecretAttempt(runtimeSecretAttempt)
+		if len(priorRuntimeSecretNames) > 0 {
+			committed = map[string]struct{}{}
+			if err := reservedRuntimeSecretNamesIn(committed, scenario, scripts); err == nil {
+				superseded = map[string]struct{}{}
+				for name := range priorRuntimeSecretNames {
+					if _, still := committed[name]; !still {
+						superseded[name] = struct{}{}
+					}
+				}
+			}
+		}
 	}
 	tr.mu.Lock()
 	if persistErr != nil {
@@ -617,7 +752,41 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	tr.scenarios[id] = stored
 	tr.contentRevision++
 	tr.indexRefKeyLocked(stored.RefKey, stored.ID)
+	if len(superseded) > 0 {
+		// The save is installed: release the shared gate so the retirement
+		// can hold it exclusively against runs being created meanwhile.
+		releaseProjectMutation()
+		_, _ = contentmutation.OutsideLock(&tr.mu, func() (struct{}, error) {
+			tr.retireRuntimeOverrideSecretsFenced(projectID, superseded, "scenario", id, actor, "scenario_updated", committed)
+			return struct{}{}, nil
+		})
+	}
 	return stored, nil
+}
+
+// unreadableRuntimeRowsToKeep returns, for a scenario write, the stored rows
+// this build cannot use (undecodable, or naming an override path it does not
+// know) that the write keeps as stored where it sends
+// no row of its own: a write built from the stored scenario (a library import
+// rollback) carries them, and a client's save or copy keeps the prior
+// scenario's row of the same group (matched as credentials are). A row the
+// write does send, even an empty object, replaces the stored one; that is how
+// the row is repaired.
+func unreadableRuntimeRowsToKeep(req CreateScenarioRequest, prior *StoredScenario) (json.RawMessage, []json.RawMessage) {
+	root := req.unreadableRuntimeSettings
+	if len(root) == 0 && req.clientAuthoredRuntime && prior != nil {
+		root = prior.unreadableRuntimeSettings
+	}
+	groups := make([]json.RawMessage, len(req.Groups))
+	for index, group := range req.Groups {
+		groups[index] = group.unreadableRuntimeSettings
+		if len(groups[index]) == 0 && req.clientAuthoredRuntime {
+			if ref := existingGroupRef(prior, req.Groups, index); ref != nil {
+				groups[index] = ref.unreadableRuntimeSettings
+			}
+		}
+	}
+	return root, groups
 }
 
 // scenarioRuntimeCommitFingerprint identifies the scenario content a runtime
@@ -966,6 +1135,8 @@ func (tr *TestRunner) DeleteScenarioDurable(id string, guard ...*storage.Scenari
 	tr.removeScenarioReadinessLocked(scenario)
 	delete(tr.scenarios, id)
 	tr.contentRevision++
+	releaseProjectMutation()
+	tr.retireDeletedScenarioRuntimeSecretsLocked(scenario)
 	return true, nil
 }
 
@@ -1605,6 +1776,7 @@ func cloneStoredScenarioForReadLocked(scenario *StoredScenario) *StoredScenario 
 	cloned.GoalConfig = cloneGoalConfig(scenario.GoalConfig)
 	cloned.TrafficProfile = cloneTrafficProfile(scenario.TrafficProfile)
 	cloned.RuntimeSettings = cloneRuntimeSettings(scenario.RuntimeSettings)
+	cloned.RuntimeSettingsIssues = append([]string(nil), scenario.RuntimeSettingsIssues...)
 	cloned.JointEvidence = scenario.JointEvidence.Clone()
 	cloned.Scripts = cloneScenarioScriptRefs(scenario.Scripts)
 	cloned.Schedules = make([]*storage.ScenarioSchedule, len(scenario.Schedules))

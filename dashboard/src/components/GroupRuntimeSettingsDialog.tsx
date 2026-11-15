@@ -11,7 +11,6 @@ import type { TestGroupRuntimeSettingsUpdateResult, TestGroupRuntimeSettingsView
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
-import { buildRuntimeSettingsDraft } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import {
   isFieldOverridden,
@@ -30,9 +29,17 @@ import {
   COMMAND_CENTER_PATCH_FIELD_KEYS,
   EDITABLE_RUNTIME_FIELD_KEYS,
   effectiveRuntimeFieldValue,
+  reapplyRuntimeEdits,
 } from './groupRuntimeSettingsModel'
+import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDraftUtils'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import { normalizeRuntimeProtocol } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
+import { describeEffectiveRuntimeSection, editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { scriptConfigFromSettings } from './runtime-settings/scriptConfigFromSettings'
+import { protocolCredentialFieldPaths } from './runtime-settings/protocolCredentialLeaves'
+import { REDACTED_SECRET } from './runtime-settings/scenarioOverrideValues'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -52,16 +59,18 @@ interface Props {
   returnFocusSelector?: string
 }
 
+// As in the group editor's summary, a row that stands for one setting carries
+// that setting's catalog label; a row for a section names the section.
 const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[number], string> = {
   results: 'Diagnostics',
-  iterations: 'Iterations',
+  iterations: editorRuntimeFieldLabel('run_logic.iterations'),
   pacing: 'Pacing',
   think_time: 'Think time',
   error_handling: 'Error handling',
   browser: 'Browser device',
-  log_level: 'Log level',
-  auto_transactions: 'Auto-transactions',
-  base_url: 'Base URL',
+  log_level: editorRuntimeFieldLabel('log.level'),
+  auto_transactions: editorRuntimeFieldLabel('run_logic.auto_transactions'),
+  base_url: editorRuntimeFieldLabel('base_url'),
   log: 'Logging',
   run_logic: 'Run logic',
   http: 'HTTP transport',
@@ -69,7 +78,7 @@ const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[numb
   web_runtime: 'Web runtime',
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
-  java_vuser: 'Java Env',
+  java_vuser: 'Java VUser',
   soap: 'SOAP',
   kafka: PROTOCOL_OVERRIDE_TAB_LABELS.kafka,
   jms: PROTOCOL_OVERRIDE_TAB_LABELS.jms,
@@ -95,51 +104,64 @@ function summaryRowApplies(view: TestGroupRuntimeSettingsView, key: string): boo
     .some(layer => (layer as Record<string, unknown> | undefined)?.[key] !== undefined)
 }
 
-/** Rebuild a partial ScriptConfig from the masked base-script settings projection
- *  so the group editor can show the script layer in its inheritance display. */
-// runtime-settings-projection-begin (script_settings is a settings view, not an override row)
-function scriptConfigFromSettings(settings?: RuntimeSettingsOverride): ScriptConfig | undefined {
-  if (!settings) return undefined
-  // SOAP and the native protocol sections share their ScriptConfig key, so they
-  // are carried by name: a section the backend projects is never lost here.
-  const record = settings as PartialRuntimeSettingsOverride
-  const protocolSections: Record<string, unknown> = {}
-  for (const section of ['soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS] as const) {
-    const value = record[section]
-    if (value !== undefined && value !== null) protocolSections[section] = structuredClone(value)
-  }
-  return {
-    base_url: settings.base_url || '',
-    ...(settings.pacing ? { pacing: settings.pacing } : {}),
-    ...(settings.think_time ? { think_time: settings.think_time } : {}),
-    ...(settings.error_handling ? { error_handling: settings.error_handling } : {}),
-    ...(settings.log ? { log: settings.log } : {}),
-    ...(settings.run_logic ? { run_logic: settings.run_logic } : {}),
-    ...(settings.http ? { http: settings.http } : {}),
-    ...(settings.results !== undefined ? { results: structuredClone(settings.results) } : {}),
-    ...(settings.websocket !== undefined ? { websocket: structuredClone(settings.websocket) } : {}),
-    ...(settings.web_runtime ? { web_runtime: settings.web_runtime } : {}),
-    ...(settings.browser_config ? { browser: settings.browser_config } : {}),
-    ...(settings.browser_emulation ? { browser_emulation: settings.browser_emulation } : {}),
-    ...(settings.java_vuser ? { java_vuser: settings.java_vuser } : {}),
-    ...protocolSections,
-  } as ScriptConfig
+/** The override path a read-only summary row describes (compact aliases name a leaf; both browser keys read the browser section). */
+function summaryRowPath(key: string): string {
+  return SUMMARY_KEY_PATHS[key] ?? key
 }
-// runtime-settings-projection-end
 
-function describeRuntimeValue(value: unknown): string {
-  if (value === undefined || value === null) return '—'
-  if (typeof value === 'string') return value || '—'
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) {
-    return value.length === 0 ? '—' : value.map(entry => describeRuntimeValue(entry)).join(', ')
+const SOAP_SUMMARY_CREDENTIAL_PATHS = ['ws_security.username_token.username', 'ws_security.username_token.password'] as const
+
+function withoutSummaryPath(value: unknown, segments: string[]): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || segments.length === 0) return value
+  const [head, ...rest] = segments
+  const record = value as Record<string, unknown>
+  if (!(head in record)) return value
+  const next = { ...record }
+  if (rest.length === 0) {
+    delete next[head]
+  } else {
+    const child = withoutSummaryPath(record[head], rest)
+    if (child !== null && typeof child === 'object' && !Array.isArray(child) && Object.keys(child).length === 0) delete next[head]
+    else next[head] = child
   }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, entryValue]) => entryValue !== undefined && entryValue !== null && entryValue !== '')
-  if (entries.length === 0) return '—'
-  return entries
-    .map(([entryKey, entryValue]) => `${entryKey}: ${typeof entryValue === 'object' ? JSON.stringify(entryValue) : String(entryValue)}`)
-    .join(' · ')
+  return next
+}
+
+function withoutMaskedSummaryLeaves(value: unknown): unknown {
+  if (value === REDACTED_SECRET) return undefined
+  if (Array.isArray(value)) return value.map(withoutMaskedSummaryLeaves)
+  if (value === null || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const next = withoutMaskedSummaryLeaves(entry)
+    if (next !== undefined) out[key] = next
+  }
+  return out
+}
+
+/** The read-only summary never shows a protocol section's credentials: the
+ *  SOAP UsernameToken and each native section's credential leaves (and any
+ *  masked leaf) are left out of the displayed value. */
+function summaryValueWithoutCredentials(key: string, value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value
+  let paths: string[] = []
+  if (key === 'soap') {
+    paths = [...SOAP_SUMMARY_CREDENTIAL_PATHS]
+  } else if ((RUNTIME_PROTOCOL_OVERRIDE_SECTIONS as readonly string[]).includes(key)) {
+    const section = key as (typeof RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)[number]
+    paths = protocolCredentialFieldPaths({ [section]: value } as PartialRuntimeSettingsOverride, section)
+      .map(path => path.slice(section.length + 1))
+  } else {
+    return value
+  }
+  let out = withoutMaskedSummaryLeaves(value)
+  for (const path of paths) out = withoutSummaryPath(out, path.split('.'))
+  return out
+}
+
+/** One summary row's effective value, in the shared read-only summary's words (labels, units, hidden credentials). */
+function describeRuntimeValue(key: string, value: unknown): string {
+  return describeEffectiveRuntimeSection(summaryRowPath(key), value) ?? '—'
 }
 
 /** Read-only view of the raw VuGen runtime settings the importer preserved on
@@ -219,7 +241,7 @@ function ImportedRuntimeSourcePanel({ source }: { source: ImportedRuntimeSource 
       )}
       {source.truncated && (
         <p className="new-test-inline-note group-run-settings-imported-more">
-          This immutable run snapshot is truncated to a safe preview; open the original import review for the full source evidence.
+          This preview of the imported source is truncated to a safe size; open the original import review for the full source evidence.
         </p>
       )}
     </details>
@@ -244,7 +266,7 @@ const SUMMARY_KEY_PATHS: Record<string, string> = {
  */
 function runtimeLayerClaimsField(settings: RuntimeSettingsOverride | undefined, key: string): 'whole' | 'part' | false {
   if (!settings) return false
-  const path = SUMMARY_KEY_PATHS[key] ?? key
+  const path = summaryRowPath(key)
   if (runtimeRowCoversPath(settings, path)) return 'whole'
   return isFieldOverridden(settings, path) ? 'part' : false
 }
@@ -263,11 +285,17 @@ function scriptSettingsClaimField(settings: RuntimeSettingsOverride | undefined,
   return (SCRIPT_SETTINGS_KEYS[key] ?? [key]).some(name => record[name] !== undefined)
 }
 
+/** The run's own runtime settings (the test row every group of this run inherits). */
+const RUN_DEFAULT_LABEL = 'Run default'
+
 /**
- * Which layer supplies a summary key, with the editor's provenance labels
- * (RUNTIME_FIELD_SOURCE_LABEL), so the read-only table and the editable
- * Summary tab name the same layer the same way.
+ * The editor's provenance labels with the run row named as this dialog's
+ * editor names it, so the read-only table and the editable Summary tab name
+ * the same layer the same way.
  */
+const RUN_SOURCE_LABEL: Record<RuntimeFieldSource, string> = { ...RUNTIME_FIELD_SOURCE_LABEL, scenario: RUN_DEFAULT_LABEL }
+
+/** Which layer supplies a summary key, in RUN_SOURCE_LABEL's words. */
 function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { source: RuntimeFieldSource; label: string } {
   const layers: Array<[RuntimeSettingsOverride | undefined, RuntimeFieldSource]> = [
     [view.runtime_settings, 'group'],
@@ -275,13 +303,13 @@ function runtimeValueSource(view: TestGroupRuntimeSettingsView, key: string): { 
   ]
   for (const [settings, source] of layers) {
     const claim = runtimeLayerClaimsField(settings, key)
-    if (claim === 'whole') return { source, label: RUNTIME_FIELD_SOURCE_LABEL[source] }
+    if (claim === 'whole') return { source, label: RUN_SOURCE_LABEL[source] }
     // Some fields come from this layer, the rest from the layers below it.
-    if (claim === 'part') return { source: 'mixed', label: `${RUNTIME_FIELD_SOURCE_LABEL[source]} (some fields)` }
+    if (claim === 'part') return { source: 'mixed', label: `${RUN_SOURCE_LABEL[source]} (some fields)` }
   }
   return scriptSettingsClaimField(view.script_settings, key)
-    ? { source: 'script', label: RUNTIME_FIELD_SOURCE_LABEL.script }
-    : { source: 'engine', label: RUNTIME_FIELD_SOURCE_LABEL.engine }
+    ? { source: 'script', label: RUN_SOURCE_LABEL.script }
+    : { source: 'engine', label: RUN_SOURCE_LABEL.engine }
 }
 
 /** The field keys the PATCH may name: the server's editable_fields when the view
@@ -316,7 +344,7 @@ function rowOverridePaths(row?: PartialRuntimeSettingsOverride): string[] {
  * takes a field's override paths from the request too (reconcileReplacedOverrideFields),
  * so resetting a field whose listed value equals what it inherits changes only
  * override_fields, and that reset must still name its field or the backend keeps
- * the stored path. The SOAP section is compared the same way.
+ * the stored path. The SOAP and native protocol sections are compared the same way.
  */
 function changedGroupRuntimePatchFields(
   baseline: PartialRuntimeSettingsOverride | undefined,
@@ -349,6 +377,8 @@ interface ImportedRuntimeSource {
   truncated?: boolean
 }
 
+const CONFLICT_MESSAGE = 'Runtime settings changed in another session. Reload settings to load the latest version; your edits are kept.'
+
 const IMPORTED_SOURCE_ROW_CAP = 30
 const IMPORTED_SOURCE_SECTION_CAP = 12
 
@@ -368,10 +398,16 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   const [status, setStatus] = useState('')
   const [conflict, setConflict] = useState(false)
 
-  const requestClose = useCallback(() => {
+  // An edit not saved to the run yet, against the row the dialog loaded.
+  const isDirty = () => Boolean(view?.editable && draft && !sameRuntimeOverrideRow(
+    buildRuntimeSettingsPayload(draft),
+    buildRuntimeSettingsPayload(buildRuntimeSettingsDraft(view.runtime_settings)),
+  ))
+  const guardedClose = discardGuardedClose(isDirty, onClose, 'Discard the runtime settings changes you have not saved to this run?')
+  const requestClose = () => {
     if (saving) return
-    onClose()
-  }, [onClose, saving])
+    guardedClose()
+  }
 
   useModalDialog({
     dialogRef,
@@ -396,7 +432,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
         if (preserveDraft) {
           if (draftRevisionRef.current && loaded.revision !== draftRevisionRef.current) {
             setConflict(true)
-            setError('Runtime settings changed in another session. Reload settings and re-apply your edits.')
+            setError(CONFLICT_MESSAGE)
           }
           // Refresh only lifecycle fields. In particular, never adopt a newer
           // revision while retaining the old draft: doing so would let a retry
@@ -465,8 +501,10 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   const handleSave = useCallback(() => {
     if (!view || !draft) return
     const payload = { ...(buildRuntimeSettingsPayload(draft) || {}) }
+    // runtime-row-v1-write-begin: the run view never sends env or redaction rules (edited in the scenario editor)
     delete payload.env
     delete payload.redaction_rules
+    // runtime-row-v1-write-end
     // Round-trip the untouched baseline through the same draft -> payload
     // transform as the edited state so materialization artifacts (e.g. the
     // error-handling section splaying absent flags to explicit false) cancel
@@ -500,9 +538,17 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
         onSaved(result)
       })
       .catch((saveError: unknown) => {
+        // A run that started while the dialog was open answers 409
+        // not_editable: show that and refresh the lifecycle state rather
+        // than calling it a revision conflict.
+        if (saveError instanceof ApiError && saveError.code === 'not_editable') {
+          setError('This run has started, so its runtime settings can no longer be edited.')
+          void loadView({ preserveDraft: true })
+          return
+        }
         if (saveError instanceof ApiError && saveError.status === 409) {
           setConflict(true)
-          setError('Runtime settings changed in another session. Reload settings and re-apply your edits.')
+          setError(CONFLICT_MESSAGE)
           return
         }
         setError(getErrorMessage(saveError, 'Unable to save runtime settings'))
@@ -513,7 +559,24 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
       .finally(() => setSaving(false))
   }, [api, draft, loadView, onSaved, testId, view])
 
+  // After a conflict: load the latest row and carry the user's edits onto it,
+  // path by path, so Save writes them against the new revision.
+  const reloadKeepingEdits = () => {
+    const baseline = view ? buildRuntimeSettingsDraft(view.runtime_settings) : undefined
+    const edited = draft
+    void loadView().then(loaded => {
+      if (!loaded?.editable || !edited) return
+      const { draft: next, paths } = reapplyRuntimeEdits(baseline, edited, buildRuntimeSettingsDraft(loaded.runtime_settings))
+      if (paths.length === 0) return
+      setDraft(next ?? buildRuntimeSettingsDraft(undefined))
+      setStatus(`Loaded the latest settings and kept your edits to ${paths.map(path => editorRuntimeFieldLabel(path)).join(', ')}. Review them and save again.`)
+    })
+  }
+
   const editable = Boolean(view?.editable)
+  // The view carries the compiled settings whenever the run still has its compiled
+  // script (the server reads a finished run's from its durable record).
+  const compiledSettingsKnown = view?.effective_settings !== undefined && view?.effective_settings !== null
 
   // Portaled to <body>: the app layout carries a transform, which would trap
   // the fixed overlay in a lower stacking context than the sidebar.
@@ -528,10 +591,10 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
       >
         <header className="editor-dialog-header group-run-settings-header">
           <div>
-            <h2 id={titleId} className="panel-title">Runtime Settings — {groupName}</h2>
+            <h2 id={titleId} className="panel-title">Runtime settings · {groupName}</h2>
             <p className="editor-dialog-subtitle">
               {view?.script_name ? `${view.script_name} · ` : ''}
-              {view?.protocol ? `${view.protocol} · ` : ''}
+              {view?.protocol ? `${formatScriptProtocolLabel(view.protocol)} · ` : ''}
               {view ? `run ${view.ref_key || view.test_id}` : 'Loading run details…'}
             </p>
           </div>
@@ -566,11 +629,20 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               onChange={(_, next) => setDraft(next ?? buildRuntimeSettingsDraft(undefined))}
               onApplyToGroups={() => {}}
               title="Run overrides"
-              description="Overrides for this run's group; unset fields inherit the script default. Saved changes apply to this run only."
+              description="Overrides for this run's group; unset fields inherit the run defaults, then the script default. Saved changes apply to this run only."
+              overrideLabel={RUNTIME_FIELD_SOURCE_LABEL.group}
+              scenarioDefaultLabel={RUN_DEFAULT_LABEL}
               hideApplyPanel
+              // The run's PATCH refuses env and redaction_rules (both are dropped from it).
+              editsEnvAndRedaction={false}
             />
           )}
-          {!loading && view && !editable && (
+          {!loading && view && !editable && !compiledSettingsKnown && (
+            <p className="settings-inline-notice group-run-settings-unavailable" role="note" data-testid="group-run-settings-unavailable">
+              The compiled runtime settings for this run are no longer available, so its effective values cannot be shown.
+            </p>
+          )}
+          {!loading && view && !editable && compiledSettingsKnown && (
             <div className="script-parameter-table-wrap group-run-settings-summary">
               <table className="script-parameter-table" aria-label={`Effective runtime settings for ${view.group}`}>
                 <thead>
@@ -587,7 +659,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
                     return (
                       <tr key={key} className="group-run-settings-summary-row">
                         <td>{FIELD_SUMMARY_LABELS[key]}</td>
-                        <td className="group-run-settings-value">{describeRuntimeValue(effective)}</td>
+                        <td className="group-run-settings-value">{describeRuntimeValue(key, summaryValueWithoutCredentials(key, effective))}</td>
                         <td><span className={`runtime-source-badge source-${source.source} group-run-settings-source`}>{source.label}</span></td>
                       </tr>
                     )
@@ -605,16 +677,16 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           <span className="setting-desc group-run-settings-footnote">
             {editable
               ? 'Saved changes apply to this run only and are recorded in the post-run change history.'
-              : 'Settings shown as configured for this run.'}
+              : compiledSettingsKnown ? 'Settings shown as configured for this run.' : ''}
           </span>
           <div className="action-parameter-editor-actions group-run-settings-actions">
             {conflict && (
-              <button type="button" className="btn" onClick={() => { void loadView() }} disabled={saving}>
+              <button type="button" className="btn" onClick={reloadKeepingEdits} disabled={saving}>
                 Reload settings
               </button>
             )}
             <button type="button" className="btn" onClick={requestClose} disabled={saving}>
-              Cancel
+              {editable ? 'Cancel' : 'Close'}
             </button>
             {editable && (
               <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving || loading || conflict}>

@@ -73,7 +73,7 @@ describe('Command Center queued-copy lazy owner', () => {
     const plan = container.querySelector('[aria-label="Planned run"]')!
     expect(plan.textContent).toContain('Run not started')
     expect(plan.textContent).not.toContain('0.0 TPS')
-    await act(async () => button('orders · Runtime Settings').click())
+    await act(async () => button('orders · Runtime settings').click())
     expect(container.querySelector('[data-testid="planned-settings"]')?.textContent).toBe('queued:orders')
     await render(false)
     expect(container.querySelector('[data-testid="planned-settings"]')).toBeNull()
@@ -83,14 +83,14 @@ describe('Command Center queued-copy lazy owner', () => {
   it('retires planned settings across project ABA and fences late callbacks from a former modal', async () => {
     const renderProject = async (project: string) => { await act(async () => root.render(<CommandCenterPrototype testId="queued" projectId={project} initialTest={canonical} canManageTests onSelectRun={selected} />)) }
     await renderProject('project')
-    await act(async () => button('orders · Runtime Settings').click())
+    await act(async () => button('orders · Runtime settings').click())
     const oldClose = loader.plannedClose!
     const oldSaved = loader.plannedSaved!
     await renderProject('other-project')
     expect(container.querySelector('[data-testid="planned-settings"]')).toBeNull()
     await renderProject('project')
     expect(container.querySelector('[data-testid="planned-settings"]')).toBeNull()
-    await act(async () => button('orders · Runtime Settings').click())
+    await act(async () => button('orders · Runtime settings').click())
     expect(container.querySelector('[data-testid="planned-settings"]')).not.toBeNull()
     await act(async () => { oldClose(); oldSaved({ test_id: 'queued', group: 'former-group', fields: ['log'], revision: 'old-revision', no_changes: false }) })
     expect(container.querySelector('[data-testid="planned-settings"]')).not.toBeNull()

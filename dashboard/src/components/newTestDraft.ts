@@ -2,6 +2,7 @@ import { runPolicySelectionProblem, type RunAnalysisPolicySelections } from './a
 import type { MonitorBinding, MonitorRule } from '../types/runMonitoring'
 import type { GroupRunOverride, RunDefaultOverrides } from './newTestRunModel'
 import type { RunTraceContextSettings } from './runTraceContext'
+import { draftTypedCredentialPaths, type DraftRuntimeRow } from './draftCredentialGuard'
 
 export type ScheduleWindowDraft = {
   name: string
@@ -91,7 +92,30 @@ function validDraft(value: unknown): value is NewTestDraft {
   })
 }
 
+/** A New Test draft refused because its run overrides hold typed credentials. */
+export class NewTestDraftCredentialError extends Error {}
+
+/**
+ * The typed credentials of a draft's run overrides (the run defaults and each
+ * group's row), as "path (where)". The value-free redaction placeholder a
+ * masked read returns and {{secret.NAME}} references are kept.
+ */
+export function newTestDraftTypedCredentialPaths(draft: NewTestDraft): string[] {
+  const rows: DraftRuntimeRow[] = []
+  const defaults: unknown = draft.runDefaultOverrides?.runtime_settings
+  if (record(defaults)) rows.push({ path: 'run defaults', row: defaults })
+  for (const [group, override] of Object.entries(draft.groupRunOverrides ?? {})) {
+    const row: unknown = override?.runtime_settings
+    if (record(row)) rows.push({ path: `group “${group}”`, row })
+  }
+  return draftTypedCredentialPaths(rows, { allowMasks: true })
+}
+
 export function saveNewTestDraft(draft: NewTestDraft): void {
+  const typed = newTestDraftTypedCredentialPaths(draft)
+  if (typed.length > 0) {
+    throw new NewTestDraftCredentialError(`Draft not saved: browser drafts can't keep typed credentials (${typed.join(', ')}). Use {{secret.NAME}} references to project credentials; your edits remain on this page.`)
+  }
   // Explicit draft saving is local to this tab; it never uses a test/schedule API.
   window.sessionStorage.setItem(key(draft.projectId, draft.applicationId), JSON.stringify(draft))
 }

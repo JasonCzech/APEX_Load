@@ -1403,6 +1403,11 @@ func applyJMeterScopeConfig(
 			// exact source lets an operator repair the already-gated adapter without
 			// re-importing or re-entering a password.
 			preserveJMeterJDBCSource(script, element)
+			// The source driver is preserved, but the build links only postgres
+			// and sqlite; say so now rather than leaving the run to fail at start.
+			if driver := strings.TrimSpace(cfg.Driver); driver != "" && !dsl.DatabaseDriverInBuild(driver) {
+				diagnostics.Add(diag.Warning, "JMeter JDBCDataSource", jmeterElementLocation(element), dsl.UnsupportedDatabaseDriverMessage(driver)+" before replay")
+			}
 			if credentialUnavailable {
 				diagnostics.Add(diag.Blocker, "JMeter JDBCDataSource", jmeterElementLocation(element), "the JDBC source is missing a database connection URL; configure the generated database connection-string secret before replay")
 			} else if credentialRetained {

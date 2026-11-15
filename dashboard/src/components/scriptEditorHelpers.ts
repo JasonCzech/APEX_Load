@@ -4,6 +4,16 @@
 
 import type { JMSConfig } from '../types/scripts'
 
+/** A parameter-safe name: lower case, [a-z0-9_] only, 'param' when nothing is left. */
+export function sanitizeVarName(input: string): string {
+  const normalized = (input || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return normalized || 'param'
+}
+
 export function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

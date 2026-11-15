@@ -1,0 +1,23 @@
+{
+  "_comment": "Shared override_fields path vectors: raw is a path a client may send, want is the canonical path the controller's normalizeOneRuntimeOverrideField stores. Struct segments match case-insensitively; past a map-typed field the rest is the map key and keeps its case. pkg/api checks every vector against the controller and that every map-typed field of an overridable section has a vector; cmd/apexctl checks cliCanonicalOverrideField against the same rows.",
+  "paths": [
+    {"raw": "iterations", "want": "run_logic.iterations"},
+    {"raw": "Log_Level", "want": "log.level"},
+    {"raw": "auto_transactions", "want": "run_logic.auto_transactions"},
+    {"raw": "browser_config", "want": "browser"},
+    {"raw": "browser_config.proxy.Password", "want": "browser.proxy.password"},
+    {"raw": "config.HTTP.Auth.Password", "want": "http.auth.password"},
+    {"raw": " config.think_time.Mean_Ms ", "want": "think_time.mean_ms"},
+    {"raw": "env.Api_Token", "want": "env.Api_Token"},
+    {"raw": "JAVA_VUSER.Additional_VM_Parameters", "want": "java_vuser.additional_vm_parameters"},
+    {"raw": "HTTP.Default_Headers.X-Api-Key", "want": "http.default_headers.X-Api-Key"},
+    {"raw": "web_runtime.Additional_Attributes.MixedCase_Attr", "want": "web_runtime.additional_attributes.MixedCase_Attr"},
+    {"raw": "GRPC.Metadata.Authorization", "want": "grpc.metadata.Authorization"},
+    {"raw": "java_http.Request_Mapping.Order.Id", "want": "java_http.request_mapping.Order.Id"},
+    {"raw": "java_http.response_mapping.Status_Code", "want": "java_http.response_mapping.Status_Code"},
+    {"raw": "SOAP.Namespaces.NS1", "want": "soap.namespaces.NS1"},
+    {"raw": "appium.Capabilities.appium:unlockKey", "want": "appium.capabilities.appium:unlockKey"},
+    {"raw": "JMS.Properties.Solace_JMS_Password", "want": "jms.properties.Solace_JMS_Password"},
+    {"raw": "Kafka.Properties.SSL.Key.Password", "want": "kafka.properties.SSL.Key.Password"}
+  ]
+}

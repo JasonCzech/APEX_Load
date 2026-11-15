@@ -2222,6 +2222,7 @@ func TestHandleValidateEnterpriseArchiveImportIncludesDetectedProtocol(t *testin
 			Canonical string `json:"canonical_source_protocol"`
 			Storm     string `json:"apexload_protocol"`
 			Mode      string `json:"import_mode"`
+			Reason    string `json:"review_reason"`
 		} `json:"detected_protocol"`
 		Summary struct {
 			ImportMode string `json:"import_mode"`
@@ -2233,11 +2234,14 @@ func TestHandleValidateEnterpriseArchiveImportIncludesDetectedProtocol(t *testin
 	if result.Script.Protocol != "database" || result.Script.Config.Database.Driver != "odbc" {
 		t.Fatalf("script = %#v, want database/odbc", result.Script)
 	}
-	if result.DetectedProtocol.Canonical != "database" || result.DetectedProtocol.Storm != "database" || result.DetectedProtocol.Mode != "executable" {
-		t.Fatalf("detected_protocol = %#v, want executable database routing", result.DetectedProtocol)
+	// The odbc driver is not linked in this build (decision 4), so the database
+	// routing is review_only for that reason until the driver is changed.
+	if result.DetectedProtocol.Canonical != "database" || result.DetectedProtocol.Storm != "database" ||
+		result.DetectedProtocol.Mode != "review_only" || result.DetectedProtocol.Reason != "database_driver_not_in_build" {
+		t.Fatalf("detected_protocol = %#v, want database routing held review_only by the driver", result.DetectedProtocol)
 	}
-	if result.Summary.ImportMode != "executable" {
-		t.Fatalf("summary.import_mode = %q, want executable", result.Summary.ImportMode)
+	if result.Summary.ImportMode != "review_only" {
+		t.Fatalf("summary.import_mode = %q, want review_only", result.Summary.ImportMode)
 	}
 }
 

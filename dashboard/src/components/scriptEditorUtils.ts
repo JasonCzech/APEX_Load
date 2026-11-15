@@ -9,7 +9,6 @@ import {
 } from '../types'
 import {
   type ReplayPreflight,
-  type ScriptActionDefinition,
   type ScriptDataSource,
   type ScriptDefinition,
   type ScriptParameterDefinition,
@@ -22,8 +21,10 @@ import type { ImportCorrelationSuggestion } from './scriptEditorImportModel'
 import { browserResourceProtocolShortLabel } from './browserResourceEvidenceModel'
 import { formatDateTime } from '../utils/dateTime'
 import { appliedReplayExtractions } from './replayExtractionValues'
+import { sanitizeVarName } from './scriptEditorHelpers'
 
-type Action = ScriptActionDefinition
+export { sanitizeVarName }
+
 type DataSourceConfig = ScriptDataSource
 type ParameterConfig = ScriptParameterDefinition
 type ConsoleEntry = BrowserReplayConsoleEntry
@@ -68,58 +69,20 @@ export const EMPTY_PARAMETER: ParameterConfig = {
   pad_char: '0',
 }
 
-export const EMPTY_ACTION: Action = {
-  name: '', type: 'GET', target: '', headers: {}, body: '',
-  extractors: [], assertions: [], think_time_after: true,
-}
-
-export const EMPTY_BROWSER_ACTION: Action = {
-  name: '', type: 'browser_navigate', target: '', selector: '', value: '',
-  capture: { screenshot: false, full_page: false, html: false },
-  think_time_after: true,
-}
-
-export const EMPTY_JMS_ACTION: Action = {
-  name: '', type: 'jms_publish', target: '', headers: {}, body: '',
-  params: {}, metadata: {}, extractors: [], assertions: [{ type: 'message_received' }],
-  think_time_after: true,
-}
-
-export const EMPTY_WEBSOCKET_ACTION: Action = {
-  name: '', type: 'ws_connect', target: '/ws', headers: {}, body: '',
-  params: { timeout_ms: 30000 }, metadata: {}, extractors: [], assertions: [],
-  think_time_after: true,
-}
-
-export const EMPTY_GRPC_ACTION: Action = {
-  name: '', type: 'grpc_unary', target: 'package.Service/Method', headers: {}, body: '{}',
-  params: { timeout_ms: 30000 }, metadata: {}, extractors: [], assertions: [{ type: 'grpc_status', expected: 0 }],
-  think_time_after: true,
-}
-
-export const EMPTY_DATABASE_ACTION: Action = {
-  name: '', type: 'db_query', target: 'select 1 as ok', headers: {}, body: '',
-  params: { binds: [] }, metadata: {}, extractors: [], assertions: [{ type: 'row_count', expected: 1 }],
-  think_time_after: true,
-}
-
-export const EMPTY_NETWORK_ACTION: Action = {
-  name: '', type: 'network_health', target: 'localhost:80', headers: {}, body: '',
-  params: {}, metadata: {}, extractors: [], assertions: [],
-  think_time_after: true,
-}
-
-export const EMPTY_APPIUM_ACTION: Action = {
-  name: '', type: 'appium_tap', target: '', headers: {}, body: '',
-  params: {}, metadata: {}, extractors: [], assertions: [],
-  think_time_after: true,
-}
-
-export const EMPTY_SOAP_ACTION: Action = {
-  name: '', type: 'POST', method: 'POST', target: '', headers: {}, body: '',
-  extractors: [], assertions: [{ type: 'status_code', expected: 200 }], think_time_after: true,
-  soap: { action: '', operation: '', body_mode: 'raw_xml' },
-}
+// The blank action templates live in a dependency-free module so runtime
+// settings models can use them without importing CodeMirror (see
+// scriptActionTemplates.ts).
+export {
+  EMPTY_ACTION,
+  EMPTY_BROWSER_ACTION,
+  EMPTY_JMS_ACTION,
+  EMPTY_WEBSOCKET_ACTION,
+  EMPTY_GRPC_ACTION,
+  EMPTY_DATABASE_ACTION,
+  EMPTY_NETWORK_ACTION,
+  EMPTY_APPIUM_ACTION,
+  EMPTY_SOAP_ACTION,
+} from './scriptActionTemplates'
 
 export function attachImportCorrelationSuggestions(
   script: ScriptDefinition,
@@ -414,15 +377,6 @@ export function downloadTextFile(content: string, filename: string) {
 
 export function cloneDataSource(source: DataSourceConfig): DataSourceConfig {
   return JSON.parse(JSON.stringify(source))
-}
-
-export function sanitizeVarName(input: string): string {
-  const normalized = (input || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-  return normalized || 'param'
 }
 
 export function ensureUniqueParameterName(requested: string, parameters: ParameterConfig[], existingName?: string): string {

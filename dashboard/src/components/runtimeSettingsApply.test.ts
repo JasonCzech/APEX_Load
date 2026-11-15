@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { type ScenarioRuntimeSettingsDraft, type StoredScript } from '../types'
-import { applyEffectiveRuntimeSettingsToGroups, applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
+import { applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { resetOverrideField, runtimeDraftFromOverride, setOverrideField } from './runtimeSettingsModel'
 
 describe('materializeRuntimeSettingsForApply', () => {
@@ -178,6 +178,53 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(materializeRuntimeSettingsForApply(undefined, undefined, { log_level: '', auto_transactions: '', soap: { version: '1.1' } }, { log_level: '', auto_transactions: '', soap: { version: '1.2' } })?.soap).toEqual({ version: '1.2' })
   })
 
+  it('copies only the new-user cache rows of browser emulation to a browser group', () => {
+    const source: ScenarioRuntimeSettingsDraft = {
+      log_level: '',
+      auto_transactions: '',
+      browser_emulation: { mode: 'specific', browser_type: 'firefox', cache: { new_user_each_iteration: true, clear_cache_for_new_user: false, simulate_cache: true } },
+    }
+    expect(copyRuntimeSettingsForProtocol(source, 'browser').browser_emulation).toEqual({ cache: { new_user_each_iteration: true, clear_cache_for_new_user: false } })
+    expect(copyRuntimeSettingsForProtocol(source, 'http').browser_emulation).toEqual(source.browser_emulation)
+    expect(copyRuntimeSettingsForProtocol(source, 'grpc').browser_emulation).toBeUndefined()
+  })
+
+  it('copies only HTTP errors as warnings of the HTTP section to a browser group', () => {
+    const source: ScenarioRuntimeSettingsDraft = {
+      log_level: '',
+      auto_transactions: '',
+      http: { http_errors_as_warnings: true, request_timeout_ms: 45000, proxy_mode: 'custom', proxy: { url: 'http://proxy.example.test:8080' } },
+      override_fields: ['http.http_errors_as_warnings', 'http.request_timeout_ms', 'http.proxy_mode', 'http.proxy.url'],
+    }
+    const browser = copyRuntimeSettingsForProtocol(source, 'browser')
+    expect(browser.http).toEqual({ http_errors_as_warnings: true })
+    expect(browser.override_fields).toEqual(['http.http_errors_as_warnings'])
+    expect(copyRuntimeSettingsForProtocol({ ...source, http: { request_timeout_ms: 45000 } }, 'browser').http).toBeUndefined()
+    expect(copyRuntimeSettingsForProtocol(source, 'http').http).toEqual(source.http)
+  })
+
+  it('copies property analytics to a gRPC group and keeps that group\'s own exchange capture', () => {
+    const analytics = [{ name: 'tier', extraction: 'tier', values: ['gold'] }]
+    const source: ScenarioRuntimeSettingsDraft = { log_level: '', auto_transactions: '', results: { property_analytics: analytics, message_detail: { mode: 'sampled', sample_rate: 0.2 } } }
+    expect(copyRuntimeSettingsForProtocol(source, 'grpc').results).toEqual({ property_analytics: analytics })
+    expect(copyRuntimeSettingsForProtocol(source, 'soap').results?.message_detail).toEqual({ mode: 'sampled', sample_rate: 0.2 })
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '' } } },
+      { id: 'tgt', protocol: 'grpc', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+    const groups = [
+      { script_id: 'src', runtimeSettings: source },
+      { script_id: 'tgt', runtimeSettings: { log_level: '', auto_transactions: '', results: { message_detail: { mode: 'errors' } } } as ScenarioRuntimeSettingsDraft },
+    ]
+    const { groups: next, report } = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1])
+    expect(next[1].runtimeSettings?.results?.property_analytics).toEqual(analytics)
+    expect(next[1].runtimeSettings?.results?.message_detail).toEqual({ mode: 'errors' })
+    // Like the server copy, the report names the group that kept its own capture.
+    expect(report.exchangeCaptureNotCopiedTargets).toEqual([1])
+    const httpTargets = [{ ...scripts[0] }, { ...scripts[1], protocol: 'soap' }] as StoredScript[]
+    expect(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, httpTargets, undefined, undefined, 0, [1]).report.exchangeCaptureNotCopiedTargets).toEqual([])
+  })
+
   it('keeps a partial target\'s env.KEY clear when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },
@@ -187,10 +234,10 @@ describe('materializeRuntimeSettingsForApply', () => {
     let target = setOverrideField(undefined, 'env.BAR', 'x')
     target = setOverrideField(target, 'env.FOO', undefined)
     expect(target.override_fields).toEqual(expect.arrayContaining(['env.FOO', 'env.BAR']))
-    const row = applyEffectiveRuntimeSettingsToGroups(
+    const row = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: target }],
       scripts, undefined, scenario, 0, [1],
-    )[1].runtimeSettings
+    ).groups[1].runtimeSettings
     expect(row?.override_fields).toEqual(expect.arrayContaining(['env.FOO', 'env.BAR']))
     expect(row?.override_fields).not.toContain('env')
     expect(row?.env?.BAR).toBe('x')
@@ -216,10 +263,10 @@ describe('materializeRuntimeSettingsForApply', () => {
       { id: 'tgt', protocol: 'soap', script: { config: targetScript } },
     ] as unknown as StoredScript[]
     const apply = (target?: ScenarioRuntimeSettingsDraft, source?: ScenarioRuntimeSettingsDraft) =>
-      applyEffectiveRuntimeSettingsToGroups(
+      applyEffectiveRuntimeSettingsToGroupsWithReport(
         [{ script_id: 'src', runtimeSettings: source }, { script_id: 'tgt', runtimeSettings: target }],
         scripts, undefined, undefined, 0, [1],
-      )[1].runtimeSettings
+      ).groups[1].runtimeSettings
     const effectiveToken = (row?: ScenarioRuntimeSettingsDraft) =>
       materializeRuntimeSettingsForApply(undefined, targetScript, undefined, row)?.soap?.ws_security?.username_token
 
@@ -266,7 +313,7 @@ describe('materializeRuntimeSettingsForApply', () => {
         expect(next[1]).toBe(groups[1])
         // A target that has credentials of its own is still applied.
         expect(next[2].runtimeSettings?.soap?.version).toBe('1.2')
-        expect(applyEffectiveRuntimeSettingsToGroups(groups, bareScripts, undefined, undefined, 0, [1])[1]).toBe(groups[1])
+        expect(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, bareScripts, undefined, undefined, 0, [1]).groups[1]).toBe(groups[1])
       })
 
       it('is applied when the scenario root supplies the credentials', () => {
@@ -371,7 +418,7 @@ describe('native protocol sections (Phase 4)', () => {
     it('copies the section without the source credentials, keeping the target own ones', () => {
       const target = setOverrideField(undefined, 'kafka.sasl_password', '[REDACTED]')
       const groups = [{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: target }, { script_id: 'tgt' }]
-      const next = applyEffectiveRuntimeSettingsToGroups(groups, scripts, undefined, undefined, 0, [1, 2])
+      const next = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1, 2]).groups
       const own = next[1].runtimeSettings!
       expect(own.kafka?.topic).toBe('orders')
       expect(own.kafka?.sasl_mechanism).toBe('plain')
@@ -394,7 +441,7 @@ describe('native protocol sections (Phase 4)', () => {
         { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { properties: { 'client.rack': 'r1' } } } } },
       ] as unknown as StoredScript[]
       const prior = setOverrideField(undefined, 'kafka.properties.prior.key', 'p')
-      const next = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: prior }], mapScripts, undefined, undefined, 0, [1])
+      const next = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: prior }], mapScripts, undefined, undefined, 0, [1]).groups
       const row = next[1].runtimeSettings!
       const fields = row.override_fields ?? []
       expect(fields).toEqual(expect.arrayContaining(['kafka.properties.linger.extra', 'kafka.properties.client.rack', 'kafka.properties.prior.key']))
@@ -404,7 +451,7 @@ describe('native protocol sections (Phase 4)', () => {
     })
 
     it('leaves out the section for a target that runs another protocol', () => {
-      const next = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'src' }, { script_id: 'jms' }], scripts, undefined, undefined, 0, [1])
+      const next = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'src' }, { script_id: 'jms' }], scripts, undefined, undefined, 0, [1]).groups
       expect(next[1].runtimeSettings?.kafka).toBeUndefined()
     })
 
@@ -418,6 +465,188 @@ describe('native protocol sections (Phase 4)', () => {
   })
 })
 
+describe('Apply to groups never copies http, base URL, browser or JVM credentials', () => {
+  const draft = (row: Record<string, unknown>) => runtimeDraftFromOverride(row as never) as ScenarioRuntimeSettingsDraft
+  const apply = (scripts: StoredScript[], targetRow?: ScenarioRuntimeSettingsDraft, sourceRow?: ScenarioRuntimeSettingsDraft) =>
+    applyEffectiveRuntimeSettingsToGroupsWithReport(
+      [{ script_id: 'src', runtimeSettings: sourceRow }, { script_id: 'tgt', runtimeSettings: targetRow }],
+      scripts, undefined, undefined, 0, [1],
+    )
+  const effective = (scripts: StoredScript[], row?: ScenarioRuntimeSettingsDraft) =>
+    materializeRuntimeSettingsForApply(undefined, (scripts[1] as unknown as { script: { config: never } }).script.config, undefined, row)
+
+  it('keeps the target own HTTP auth, proxy credentials and credential headers, copying the rest', () => {
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: 'https://svc:base-pw@src.example.test', http: {
+        request_timeout_ms: 9000,
+        auth: { type: 'basic', username: 'src-user', password: 'src-pw' },
+        proxy: { url: 'http://proxy.example.test:8080', username: 'p-user', password: 'p-pw' },
+        default_headers: { Authorization: 'Bearer src-token', 'X-Trace': 'on' },
+      } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: 'https://tgt.example.test', http: { auth: { type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}' } } } } },
+    ] as unknown as StoredScript[]
+    const { groups, report } = apply(scripts)
+    const row = groups[1].runtimeSettings!
+    expect(JSON.stringify(row)).not.toMatch(/src-user|src-pw|src-token|p-user|p-pw|base-pw/)
+    expect(row.override_fields).toEqual(expect.arrayContaining(['http.request_timeout_ms', 'http.default_headers.X-Trace', 'http.auth.type']))
+    for (const path of ['http', 'http.auth', 'http.auth.password', 'http.auth.username', 'http.default_headers.Authorization', 'base_url']) {
+      expect(row.override_fields).not.toContain(path)
+    }
+    const target = effective(scripts, row)
+    // The copy lists the source's empty auth domain and hosts, which read back
+    // as the zero the backend applies; the credential leaves stay the target's.
+    expect(target?.http?.auth).toEqual({ type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}', domain: '', hosts: [] })
+    expect(target?.http?.request_timeout_ms).toBe(9000)
+    expect(target?.base_url).toBe('https://tgt.example.test')
+    expect(report.appliedTargets).toEqual([1])
+    // The source script's base URL is not part of the copy (only a source
+    // group row's override is), so there is no base URL credential to withhold.
+    expect(report.withheldCredentialTargets?.[0].paths).toEqual(expect.arrayContaining([
+      'http.auth.username', 'http.auth.password', 'http.proxy.password', 'http.default_headers.Authorization',
+    ]))
+    expect(report.withheldCredentialTargets?.[0].paths).not.toContain('base_url')
+  })
+
+  it('withholds the credential of a base URL the source group row overrides', () => {
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: 'https://src.example.test' } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: 'https://tgt.example.test' } } },
+    ] as unknown as StoredScript[]
+    const sourceRow = draft({ base_url: 'https://svc:base-pw@shared.example.test' })
+    const { groups, report } = apply(scripts, undefined, sourceRow)
+    expect(JSON.stringify(groups[1].runtimeSettings ?? {})).not.toContain('base-pw')
+    expect(effective(scripts, groups[1].runtimeSettings)?.base_url).toBe('https://tgt.example.test')
+    expect(report.withheldCredentialTargets?.[0].paths).toContain('base_url')
+  })
+
+  it('keeps a credential the target row already set', () => {
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { auth: { type: 'basic', username: 'src-user', password: 'src-pw' } } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+    const own = draft({ http: { auth: { type: 'basic', username: 'own-user', password: '[REDACTED]' } } })
+    const row = apply(scripts, own).groups[1].runtimeSettings!
+    expect(row.http?.auth?.password).toBe('[REDACTED]')
+    expect(row.http?.auth?.username).toBe('own-user')
+  })
+
+  it('keeps the target browser credentials and certificates while copying browser settings', () => {
+    const scripts = [
+      { id: 'src', protocol: 'browser', script: { config: { base_url: '', browser: {
+        locale: 'fr-FR',
+        http_credentials: { username: 'src-user', password: 'src-pw' },
+        proxy: { server: 'http://proxy.example.test:3128', password: 'p-pw' },
+        client_certificates: [{ origin: 'https://src.example.test', cert_path: '/src.pem', key_path: '/src.key', passphrase: 'cert-pw' }],
+      } } } },
+      { id: 'tgt', protocol: 'browser', script: { config: { base_url: '', browser: {
+        http_credentials: { username: 'tgt-user', password: '{{secret.TGT}}' },
+        client_certificates: [{ origin: 'https://tgt.example.test', cert_path: '/tgt.pem', key_path: '/tgt.key' }],
+      } } } },
+    ] as unknown as StoredScript[]
+    const { groups, report } = apply(scripts)
+    const row = groups[1].runtimeSettings!
+    expect(JSON.stringify(row)).not.toMatch(/src-user|src-pw|p-pw|cert-pw|src\.pem/)
+    const target = effective(scripts, row)?.browser_config
+    expect(target?.locale).toBe('fr-FR')
+    expect(target?.proxy?.server).toBe('http://proxy.example.test:3128')
+    // The source's empty origin and send are copied (and read back as the zero
+    // the backend applies); the credential leaves stay the target's.
+    expect(target?.http_credentials).toEqual({ username: 'tgt-user', password: '{{secret.TGT}}', origin: '', send: '' })
+    expect(target?.client_certificates).toEqual([{ origin: 'https://tgt.example.test', cert_path: '/tgt.pem', key_path: '/tgt.key' }])
+    expect(report.withheldCredentialTargets?.[0].paths).toEqual(expect.arrayContaining(['browser.http_credentials.password', 'browser.proxy.password', 'browser.client_certificates']))
+  })
+
+  it('keeps JVM arguments that carry a credential with the target', () => {
+    const scripts = [
+      { id: 'src', protocol: 'java_vuser', script: { config: { base_url: '', java_vuser: { jdk_selection: 'bundled', additional_vm_parameters: ['-Xmx512m', '-Dapp.password=src-pw'] } } } },
+      { id: 'tgt', protocol: 'java_vuser', script: { config: { base_url: '', java_vuser: { additional_vm_parameters: ['-Dapp.password={{secret.OWN}}'] } } } },
+    ] as unknown as StoredScript[]
+    const row = apply(scripts).groups[1].runtimeSettings!
+    expect(JSON.stringify(row)).not.toContain('src-pw')
+    const java = effective(scripts, row)?.java_vuser
+    expect(java?.jdk_selection).toBe('bundled')
+    expect(java?.additional_vm_parameters).toEqual(['-Dapp.password={{secret.OWN}}'])
+  })
+
+  it('withholds a credential pair as a unit so the target keeps its own field', () => {
+    const scripts = [
+      { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'copied', sasl_mechanism: 'plain', sasl_username: 'src-user', sasl_password: 'src-pw' } } } },
+      { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { sasl_mechanism: 'plain', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' } } } },
+    ] as unknown as StoredScript[]
+    const { groups, report } = apply(scripts)
+    const row = groups[1].runtimeSettings!
+    for (const path of ['kafka.sasl_username', 'kafka.sasl_password', 'kafka.sasl_password_secret']) {
+      expect(row.override_fields).not.toContain(path)
+      expect(report.withheldCredentialTargets?.[0].paths).toContain(path)
+    }
+    const kafka = effective(scripts, row)?.kafka
+    expect(kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
+    expect(kafka?.sasl_password).toBeUndefined()
+  })
+
+  it('keeps a target credential the source leaves empty', () => {
+    const targetAuth = { type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}' }
+    for (const sourceHTTP of [
+      { request_timeout_ms: 9000, proxy: { url: 'http://proxy.example.test:8080', username: 'p-user', password: 'p-pw' } },
+      { request_timeout_ms: 9000 },
+    ]) {
+      const scripts = [
+        { id: 'src', protocol: 'http', script: { config: { base_url: '', http: sourceHTTP } } },
+        { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: { auth: targetAuth } } } },
+      ] as unknown as StoredScript[]
+      const { groups, report } = apply(scripts)
+      const target = effective(scripts, groups[1].runtimeSettings)
+      expect(target?.http?.auth).toEqual(targetAuth)
+      expect(target?.http?.request_timeout_ms).toBe(9000)
+      expect(report.withheldCredentialTargets?.[0]?.paths ?? []).not.toContain('http.auth')
+      const own = draft({ http: { auth: { type: 'basic', username: 'own-user', password: '[REDACTED]' } } })
+      const ownRow = apply(scripts, own).groups[1].runtimeSettings!
+      expect(ownRow.http?.auth).toMatchObject({ type: 'basic', username: 'own-user', password: '[REDACTED]' })
+    }
+    const browserScripts = [
+      { id: 'src', protocol: 'browser', script: { config: { base_url: '', browser: { locale: 'fr-FR', proxy: { server: 'http://proxy.example.test:3128', username: 'p-user', password: 'p-pw' } } } } },
+      { id: 'tgt', protocol: 'browser', script: { config: { base_url: '', browser: { http_credentials: { username: 'tgt-user', password: '{{secret.TGT}}' } } } } },
+    ] as unknown as StoredScript[]
+    const browser = effective(browserScripts, apply(browserScripts).groups[1].runtimeSettings)?.browser_config
+    expect(browser?.http_credentials).toEqual({ username: 'tgt-user', password: '{{secret.TGT}}' })
+    expect(browser?.locale).toBe('fr-FR')
+    const kafkaScripts = [
+      { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'copied' } } } },
+      { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { sasl_mechanism: 'plain', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' } } } },
+    ] as unknown as StoredScript[]
+    const kafkaApply = apply(kafkaScripts)
+    expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
+    expect(kafkaApply.report.withheldCredentialTargets ?? []).toEqual([])
+    expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka?.sasl_mechanism).toBe('plain')
+  })
+
+  it('keeps the auth leaves a partial target row owns when the source has no auth', () => {
+    for (const scriptAuth of [undefined, { type: 'basic', username: 'script-user' }]) {
+      const scripts = [
+        { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },
+        { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: scriptAuth ? { auth: scriptAuth } : undefined } } },
+      ] as unknown as StoredScript[]
+      const own = setOverrideField(setOverrideField(undefined, 'http.auth.type', 'basic'), 'http.auth.password', '{{secret.OWN}}')
+      const { groups, report } = apply(scripts, own)
+      const target = effective(scripts, groups[1].runtimeSettings)
+      expect(target?.http?.auth?.type).toBe('basic')
+      expect(target?.http?.auth?.password).toBe('{{secret.OWN}}')
+      expect(target?.http?.auth?.username).toBe(scriptAuth?.username)
+      expect(target?.http?.request_timeout_ms).toBe(9000)
+      expect(report.withheldCredentialTargets ?? []).toEqual([])
+    }
+  })
+
+  it('keeps the target auth whole when the source sets only an auth type', () => {
+    const targetAuth = { type: 'basic', username: 'script-user', password: '{{secret.TGT}}' }
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { auth: { type: 'bearer' } } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: { auth: targetAuth } } } },
+    ] as unknown as StoredScript[]
+    expect(effective(scripts, apply(scripts).groups[1].runtimeSettings)?.http?.auth).toEqual(targetAuth)
+  })
+})
+
 describe('Apply to groups base URL and source handling', () => {
   const scripts = [
     { id: 'a', protocol: 'http', script: { config: { base_url: 'https://a.example.test', http: { request_timeout_ms: 9000 } } } },
@@ -426,37 +655,64 @@ describe('Apply to groups base URL and source handling', () => {
   ] as unknown as StoredScript[]
 
   it('does not write the source script base URL into a target group', () => {
-    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b' }], scripts, undefined, undefined, 0, [1])
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'a' }, { script_id: 'b' }], scripts, undefined, undefined, 0, [1]).groups
     expect(groups[1].runtimeSettings?.http?.request_timeout_ms).toBe(9000)
     expect(groups[1].runtimeSettings?.base_url).toBeUndefined()
   })
 
   it('keeps a target group\'s own base URL override', () => {
-    const groups = applyEffectiveRuntimeSettingsToGroups(
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [{ script_id: 'a' }, { script_id: 'b', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://b-override.example.test' } }],
       scripts, undefined, undefined, 0, [1],
-    )
+    ).groups
     expect(groups[1].runtimeSettings?.base_url).toBe('https://b-override.example.test')
   })
 
   it('keeps a partial target\'s own base URL override', () => {
     const target = setOverrideField(undefined, 'base_url', 'https://b-partial.example.test')
-    const groups = applyEffectiveRuntimeSettingsToGroups([{ script_id: 'a' }, { script_id: 'b', runtimeSettings: target }], scripts, undefined, undefined, 0, [1])
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'a' }, { script_id: 'b', runtimeSettings: target }], scripts, undefined, undefined, 0, [1]).groups
     expect(groups[1].runtimeSettings?.base_url).toBe('https://b-partial.example.test')
   })
 
   it('copies a base URL the source group row overrides', () => {
-    const groups = applyEffectiveRuntimeSettingsToGroups(
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [{ script_id: 'a', runtimeSettings: { log_level: '', auto_transactions: '', base_url: 'https://shared.example.test' } }, { script_id: 'b' }],
       scripts, undefined, undefined, 0, [1],
-    )
+    ).groups
     expect(groups[1].runtimeSettings?.base_url).toBe('https://shared.example.test')
   })
 
   it('never applies a group onto itself', () => {
     const input = [{ script_id: 'a' }, { script_id: 'b', iterations: 3 }, { script_id: 'c' }]
-    const groups = applyEffectiveRuntimeSettingsToGroups(input, scripts, undefined, undefined, 1, [1, 2])
+    const groups = applyEffectiveRuntimeSettingsToGroupsWithReport(input, scripts, undefined, undefined, 1, [1, 2]).groups
     expect(groups[1]).toBe(input[1])
     expect(groups[2].runtimeSettings?.iterations ?? groups[2].runtimeSettings?.run_logic?.iterations).toBe(3)
+  })
+})
+
+describe('materializeRuntimeSettingsForApply render cost', () => {
+  it('reads a large partial layer once, not once per path it lists', () => {
+    const headers: Record<string, string> = {}
+    const fields: string[] = []
+    for (let index = 0; index < 400; index++) {
+      headers[`X-Header-${index}`] = `value-${index}`
+      fields.push(`http.default_headers.X-Header-${index}`)
+    }
+    const layer = { http: { default_headers: headers }, override_fields: fields } as unknown as ScenarioRuntimeSettingsDraft
+    const original = globalThis.structuredClone
+    let sectionClones = 0
+    const spy = vi.spyOn(globalThis, 'structuredClone').mockImplementation(((value: unknown, options?: StructuredSerializeOptions) => {
+      if (value && typeof value === 'object' && JSON.stringify(value).includes('X-Header-399')) sectionClones++
+      return original(value, options)
+    }) as typeof structuredClone)
+    try {
+      const result = materializeRuntimeSettingsForApply(undefined, { base_url: '', http: { default_headers: { Existing: 'kept' } } }, layer)
+      expect(Object.keys(result?.http?.default_headers ?? {})).toHaveLength(401)
+    } finally {
+      spy.mockRestore()
+    }
+    // Rebuilding the layer's partial state clones its whole http section; a
+    // fixed number of those per layer, however many paths it lists.
+    expect(sectionClones).toBeLessThan(10)
   })
 })

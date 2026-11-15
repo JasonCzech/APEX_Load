@@ -123,7 +123,7 @@ func newSequentialRecoveryFixture(t *testing.T, failurePolicy string) (*storage.
 	plan := &storage.ExecutionPlan{
 		ID: "exec-plan-recovery", ProjectID: "proj-a", Name: "Original Recovery Name", RunMode: "sequential",
 		Entries: []storage.ExecutionPlanEntry{
-			{Order: 0, ScenarioID: scenarioIDs[0], ScenarioName: "First", FailurePolicy: failurePolicy, RuntimeOverrides: json.RawMessage(`{"think_time_multiplier":2}`)},
+			{Order: 0, ScenarioID: scenarioIDs[0], ScenarioName: "First", FailurePolicy: failurePolicy, RuntimeOverrides: json.RawMessage(`{"think_time":{"type":"recorded","multiplier":2},"override_fields":["think_time.multiplier"]}`)},
 			{Order: 1, ScenarioID: scenarioIDs[1], ScenarioName: "Second"},
 		},
 	}

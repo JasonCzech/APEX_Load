@@ -318,7 +318,7 @@ func (b *Browser) applyConfigOverrides(config map[string]any) {
 		b.harDir = strings.TrimSpace(harDir)
 	}
 	if captureScreenshots, ok := config["browser_capture_screenshots"].(string); ok {
-		b.captureScreenshots = captureScreenshots
+		b.captureScreenshots, _ = browsercontract.NormalizeScreenshotCapture(captureScreenshots)
 	}
 	if viewportW := protocol.ConfigInt(config, "browser_viewport_width"); viewportW > 0 {
 		b.viewportW = viewportW

@@ -655,13 +655,16 @@ func countJMeterReviewGatedSteps(result *jmeter.ConvertResult) (gated, steps int
 		return 0, 0
 	}
 	for _, script := range result.Scripts {
+		// A database driver this build does not link (decision 4) holds every
+		// step of its script until the driver is changed.
+		driverGated := dsl.UnsupportedDatabaseDriverIssue(script) != ""
 		_ = dslwalk.Walk(script, func(ref dslwalk.SurfaceRef) error {
 			if ref.Action == nil {
 				return nil
 			}
 			steps++
 			action := *ref.Action
-			if len(importreview.ExecutionReviewBlockerCodes(action.Metadata)) > 0 ||
+			if driverGated || len(importreview.ExecutionReviewBlockerCodes(action.Metadata)) > 0 ||
 				importreview.ReviewRequiredAction(action) || importreview.MetadataString(action.Metadata, "review_gate") != "" {
 				gated++
 			}

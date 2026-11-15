@@ -36,7 +36,7 @@ import ScriptImportReview from './ScriptImportReview'
 import { countLabel } from '../utils/numberFormat'
 import { buildImportSaveChoices, importMatchesIdentity, type ImportSaveChoice } from './importReimport'
 import ArchiveReviewBoundary from './ArchiveReviewBoundary'
-import { ENTERPRISE_ARCHIVE_REVIEW_GUARD_ID, archiveReviewOutcome, archiveScriptFidelityReport } from './enterpriseArchiveReviewOutcome'
+import { ENTERPRISE_ARCHIVE_REVIEW_GUARD_ID, archiveReviewOutcome, archiveScriptFidelityReport, withEffectiveImportMode } from './enterpriseArchiveReviewOutcome'
 import ImportIssueSeverityTag from './ImportIssueSeverityTag'
 import { groupImportFindings, importReviewFindings, readinessCounts, readinessSummaryText, unresolvedIssueCount, type ImportReadiness, type IssueCategory } from './importReviewIssues'
 import SharedAssetsDialog from './SharedAssetsDialog'
@@ -1674,7 +1674,8 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     result,
     secretBindingRequirements,
   }
-  const detectedProtocol = result?.detected_protocol ?? result?.summary?.detected_protocol ?? null
+  // A database import held review_only by its driver follows the draft's live driver.
+  const detectedProtocol = withEffectiveImportMode(result?.detected_protocol ?? result?.summary?.detected_protocol ?? null, importedScript)
   const reviewArtifact = result?.review_artifact ?? result?.summary?.review_artifact ?? null
   const dependencyBundle = javaDependencyInventory(reviewArtifact?.metadata)?.classification === 'java_dependency_bundle'
   const fidelityReport = archiveScriptFidelityReport(importedScript, result)
@@ -1843,6 +1844,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   const saveBlockedByMigrationPolicy = Boolean(migrationReadiness?.blocked)
   const saveBlockedByProtocolGate = Boolean(detectedProtocol && detectedProtocol.import_mode !== 'executable')
   const externalRunnerGate = detectedProtocol?.import_mode === 'external_runner_required'
+  // Held review_only only by an imported driver this build does not link: it
+  // clears by changing the driver, not by saving a review artifact.
+  const databaseDriverGate = detectedProtocol?.import_mode === 'review_only' && detectedProtocol.review_reason === 'database_driver_not_in_build'
   const combinedJavaVuserGate = externalRunnerGate && (
     detectedProtocol?.apexload_protocol === 'java_vuser' ||
     detectedProtocol?.canonical_source_protocol === 'java_vuser' ||
@@ -2048,6 +2052,8 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         ? 'Conversion options changed after this review was generated. Validate the archive again to refresh the review.'
         : reviewMode === 'validation' && !selectedItemValidated
           ? 'The selected archive must pass validation before it can be converted.'
+          : databaseDriverGate
+            ? 'Change the database driver to postgres or sqlite in the import settings; this build cannot run the imported driver.'
           : saveBlockedByProtocolGate && reviewArtifactSaving
             ? 'Wait for the protocol review artifact to finish saving.'
             : saveBlockedByProtocolGate && !reviewArtifact
@@ -2059,7 +2065,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                   : replayValidationLoading || browserReplayInProgress
                     ? 'Wait for the draft browser replay to finish before saving this script.'
                     : 'Complete the required archive review choices before saving.'
-  const saveActionLabel = selectedApprovalQueue ? 'Queued for approval' : saveBlockedByProtocolGate
+  const saveActionLabel = selectedApprovalQueue ? 'Queued for approval' : databaseDriverGate ? 'Save draft — change the database driver first' : saveBlockedByProtocolGate
     ? (reviewArtifactSaving
       ? (combinedJavaVuserApprovalReady ? 'Saving combined Java draft…' : 'Saving review artifact…')
       : (combinedJavaVuserApprovalReady ? 'Save combined Java draft for approval' : 'Save review artifact instead'))
@@ -2101,7 +2107,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               ? (combinedJavaVuserGate && !combinedJavaVuserApprovalReady
                 ? `This preview came from the dry-run validator. Save the combined Java Vuser review artifact and resolve its fidelity blockers before authoring approval.`
                 : `This preview came from the dry-run validator. ${protocolGateName} execution requires ${protocolGateRunnerRequirement || 'an approved external runner'}; save ${combinedJavaVuserApprovalReady ? 'the combined draft' : 'the review artifact'} for approval.`)
-              : 'This preview came from the dry-run validator. Save the review artifact before script promotion.')
+              : databaseDriverGate ? 'This preview came from the dry-run validator. Change the database driver to postgres or sqlite before saving.' : 'This preview came from the dry-run validator. Save the review artifact before script promotion.')
               : selectedReviewedDraft
                 ? (browserImport
                     ? 'This preview came from the dry-run validator. Continue with the reviewed draft, with the repairs applied here, to the required draft browser replay before saving.'
@@ -2116,7 +2122,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               ? (combinedJavaVuserGate && !combinedJavaVuserApprovalReady
                 ? 'Review the combined Java Vuser draft, save it as a review artifact, and resolve every fidelity blocker before authoring approval.'
                 : `Review the generated ${protocolGateName} draft and save ${combinedJavaVuserApprovalReady ? 'the combined source-order draft' : 'the review artifact'} for approval; execution requires ${protocolGateRunnerRequirement || 'an approved external runner'}.`)
-              : 'Review the protocol classification and save the review artifact; this import is not executable yet.')
+              : databaseDriverGate ? 'Change the database driver to postgres or sqlite in the import settings before saving; this build cannot run the imported driver.' : 'Review the protocol classification and save the review artifact; this import is not executable yet.')
               : (saveRequiresBrowserReplay
           ? `Review the generated script, preserved metadata, and warnings. ${browserReplayWasStarted ? 'Rerun' : 'Run'} a draft browser replay before saving it to the library.`
                 : 'Review the generated script, preserved metadata, and warnings before saving.'))))
@@ -3496,7 +3502,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         }
         const scriptsToSave = getEnterpriseArchiveResultScripts(conversionResult)
         const conversionDetectedProtocol = conversionResult.detected_protocol ?? conversionResult.summary?.detected_protocol ?? null
-        const conversionBlockedByProtocol = Boolean(conversionDetectedProtocol && conversionDetectedProtocol.import_mode !== 'executable')
+        const conversionBlockedByProtocol = Boolean(conversionDetectedProtocol && (scriptsToSave.length === 0
+          ? conversionDetectedProtocol.import_mode !== 'executable'
+          : scriptsToSave.some(script => withEffectiveImportMode(conversionDetectedProtocol, script).import_mode !== 'executable')))
         const conversionBlockedByMigration = Boolean(conversionResult.summary?.migration_readiness?.blocked)
         const conversionRequiresBrowserReplay = scriptsToSave.some(script => isBrowserImport(script))
         const conversionSecretBindingRequirements = conversionResult.secret_binding_requirements ?? []
@@ -5690,7 +5698,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               className="lr-validation-review-overview"
               hidden={validationReviewTab !== 'overview'}
             >
-            {saveBlockedByProtocolGate && <div className="lr-warnings" role="status"><strong>Execution blocked</strong><p>{combinedJavaVuserGate ? 'Save the combined draft for approval. A compatible governed Java runner is also required before execution.' : 'Save a reference artifact. This protocol is not available for executable promotion in this import.'}</p></div>}
+            {saveBlockedByProtocolGate && <div className="lr-warnings" role="status"><strong>Execution blocked</strong><p>{databaseDriverGate ? 'This build runs only postgres and sqlite database drivers. Change the database driver in the import settings; the import is executable once it is changed.' : combinedJavaVuserGate ? 'Save the combined draft for approval. A compatible governed Java runner is also required before execution.' : 'Save a reference artifact. This protocol is not available for executable promotion in this import.'}</p></div>}
             {saveBlockedByProtocolGate && detectedProtocol && (
               <div className="lr-warnings lr-protocol-gate">
                 <div className="lr-review-section">

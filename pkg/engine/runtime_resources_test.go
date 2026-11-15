@@ -349,7 +349,7 @@ func TestRuntimeResourceRunContextIncludesAtOnceFreshTeardown(t *testing.T) {
 	var inits, executes, closes atomic.Int64
 	name := "resource_context_" + strings.ToLower(t.Name())
 	lease := &resourceReservationFixture{name: name}
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &resourceLifecycleFixture{name: name, lease: lease, inits: &inits, executes: &executes, closes: &closes}
 	})
 	script := &dsl.Script{Protocol: name, Init: []dsl.Action{{Type: "init"}}, Actions: []dsl.Action{{Type: "action"}}, Teardown: []dsl.Action{{Type: "teardown"}}}
@@ -379,7 +379,7 @@ func TestRuntimeResourceDirectRunContext(t *testing.T) {
 	var inits, executes, closes atomic.Int64
 	name := fmt.Sprintf("resource_direct_%s", strings.ToLower(t.Name()))
 	lease := &resourceReservationFixture{name: name}
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &resourceLifecycleFixture{name: name, lease: lease, inits: &inits, executes: &executes, closes: &closes}
 	})
 	script := &dsl.Script{Protocol: name, Actions: []dsl.Action{{Type: "action"}}}
@@ -430,7 +430,7 @@ func TestRuntimeResourceFailedInitAndCancelledPreparationRelease(t *testing.T) {
 	var inits, executes, closes atomic.Int64
 	name := "resource_failed_init_" + strings.ToLower(t.Name())
 	lease := &resourceReservationFixture{name: name}
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &resourceLifecycleFixture{name: name, lease: lease, inits: &inits, executes: &executes, closes: &closes, failInit: true}
 	})
 	script := &dsl.Script{Protocol: name, Actions: []dsl.Action{{Type: "action"}}}
@@ -713,7 +713,7 @@ func TestRuntimeResourceDuplicateRunCannotPublishOriginalReady(t *testing.T) {
 	name := "resource_waiting_" + strings.ToLower(t.Name())
 	lease := &resourceReservationFixture{name: name, adoptedSignal: make(chan struct{})}
 	var inits, executes, closes atomic.Int64
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &resourceLifecycleFixture{name: name, lease: lease, inits: &inits, executes: &executes, closes: &closes}
 	})
 	script := &dsl.Script{Protocol: name, Actions: []dsl.Action{{Type: "action"}}}
@@ -788,7 +788,7 @@ func TestRuntimeResourceRepeatedManualZeroGrowthUsesFreshParents(t *testing.T) {
 	name := "resource_zero_regrow_" + strings.ToLower(t.Name())
 	var leases []*resourceReservationFixture
 	var inits, executes, closes atomic.Int64
-	protocol.Register(name, func() protocol.Protocol {
+	registerTestProtocol(name, func() protocol.Protocol {
 		return &resourceProviderFixture{resourceLifecycleFixture: resourceLifecycleFixture{name: name, inits: &inits, executes: &executes, closes: &closes}, leases: &leases}
 	})
 	resources := &engineRuntimeResources{adopted: true, bindings: map[string]*runtimeResourceBinding{"group": {plan: RuntimeResourcePlan{protocolName: name, mainConsume: true, partitions: 2}}}}

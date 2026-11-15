@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import ImportIssueRuntimeEditor from './ImportIssueRuntimeEditor'
 import { CategoryActions, ImportSettingsProvider, SettingValue } from './ImportSettingsContext'
-import { readSetting, resetImportRuntimeFieldRequests } from './importRuntimeSettingsModel'
+import { importRuntimeFields, readSetting, resetImportRuntimeFieldRequests } from './importRuntimeSettingsModel'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request: mocks.request }))
@@ -94,6 +94,29 @@ describe('import setting reset targets', () => {
  })
 })
 
+describe('import setting reset targets for the browser proxy username', () => {
+ const field = () => importRuntimeFields.find(item => item.path === 'config.browser.proxy.username')!
+ it('asks for a Credentials reference and does not offer to resend the imported username', async () => {
+  expect(field().credentialReference).toBe(true)
+  const imported = draftWith({ browser: { proxy: { username: 'svc' } } } as Partial<ScriptDefinition['config']>)
+  await act(async () => root.render(<Field initial={imported} path="config.browser.proxy.username" label="Browser proxy username" credentialReference={field().credentialReference} />))
+  const bound: ScriptDefinition = { ...imported, config: { ...imported.config, browser: { proxy: { username: '{{secret.PU}}' } } } as ScriptDefinition['config'], metadata: { import: { source: 'loadrunner', preserved: { server_import_attestation_v1: 'tok-2' } } } }
+  mocks.request.mockResolvedValueOnce({ script: bound, findings: [], validation_issues: [], readiness: { replay_ready: false, promotion_ready: false }, secret_binding_requirements: [] })
+  await act(async () => button('Edit HTTP')!.click())
+  expect(container.textContent).toContain('The import refuses a typed username.')
+  const input = byLabel<HTMLInputElement>('Browser proxy username')!
+  await act(async () => {
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '{{secret.PU}}')
+   input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('Apply HTTP')!.click())
+  await act(async () => button('Edit HTTP')!.click())
+  expect(byLabel<HTMLInputElement>('Browser proxy username')!.value).toBe('{{secret.PU}}')
+  expect(byLabel('Reset Browser proxy username to imported value')).toBeNull()
+  expect(container.textContent).toContain('The imported value cannot be restored here')
+ })
+})
+
 describe('import setting reset targets for credential-bearing URLs', () => {
  const applyTo = async (imported: ScriptDefinition, path: string, label: string, typed: string, applied: ScriptDefinition) => {
   await act(async () => root.render(<Field initial={imported} path={path} label={label} />))
@@ -177,15 +200,23 @@ describe('import setting reset targets for credential-bearing URLs', () => {
 })
 
 describe('guided TLS repair resets', () => {
- it('shows no reset before an edit when the draft leaves the TLS range unset', async () => {
+ it('queues the shown TLS range when editing begins on a draft that leaves it unset, and resets it to default', async () => {
   const draft = draftWith({})
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}>
    <ImportIssueRuntimeEditor script={draft} migrationPending={false} tlsOnly />
   </ImportSettingsProvider>))
+  // Outside editing the recommended range is shown, not applied.
+  expect(container.textContent).toContain('1.2')
+  expect(container.querySelectorAll('.import-setting-reset-actions button')).toHaveLength(0)
   const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent?.startsWith('Edit ') && item.textContent.endsWith(' here'))!
   await act(async () => edit.click())
-  const selects = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
-  expect(selects.map(select => select.value)).toEqual(['1.2', '1.3'])
-  expect(container.querySelectorAll('.import-setting-reset-actions button')).toHaveLength(0)
+  const selects = () => Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
+  expect(selects().map(select => select.value)).toEqual(['1.2', '1.3'])
+  // The queued range is a pending change, so each bound can go back to the default.
+  const resets = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-setting-reset-actions button'))
+  expect(resets.map(button => button.textContent)).toEqual(['Reset to default', 'Reset to default'])
+  await act(async () => resets[0].click())
+  // Back to the default is what the control shows; only the other bound stays queued.
+  expect(selects().map(select => select.value)).toEqual(['', '1.3'])
  })
 })

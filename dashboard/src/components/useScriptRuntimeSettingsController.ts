@@ -11,12 +11,15 @@ import {
 interface UseScriptRuntimeSettingsControllerOptions {
   onOpenRuntimeTab: () => void
   protocol: string
+  /** The script has ws_* steps, so an HTTP script offers the WebSocket section. */
+  webSocketSteps?: boolean
   setOpenSections: (updater: (previous: Record<string, boolean>) => Record<string, boolean>) => void
 }
 
 export function useScriptRuntimeSettingsController({
   onOpenRuntimeTab,
   protocol,
+  webSocketSteps = false,
   setOpenSections,
 }: UseScriptRuntimeSettingsControllerOptions) {
   const [activeSection, setActiveSection] = useState<RuntimeSettingsSectionId>('script_config')
@@ -25,8 +28,8 @@ export function useScriptRuntimeSettingsController({
   )
 
   const sectionIsAvailable = useCallback(
-    (section: RuntimeSettingsSectionId) => runtimeSettingsSectionIsAvailable(section, protocol),
-    [protocol],
+    (section: RuntimeSettingsSectionId) => runtimeSettingsSectionIsAvailable(section, protocol, { webSocketSteps }),
+    [protocol, webSocketSteps],
   )
 
   const selectSection = useCallback((section: RuntimeSettingsSectionId) => {

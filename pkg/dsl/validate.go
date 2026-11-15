@@ -693,6 +693,33 @@ func ValidateWorkloadSettingsIssues(runLogic RunLogicConfig, pacing PacingConfig
 	return issues
 }
 
+// ClosedWorkloadIgnoredSettings lists the open-model-only settings an
+// effective config carries while it runs a closed workload. The engine paces a
+// closed TPS group with a uniform token bucket and never starts the arrival
+// scheduler, so a non-uniform arrival process (and its burstiness), rate
+// stages and max_in_flight have no effect. These are warnings, not errors:
+// a script toggled back to closed legitimately keeps its leftover values.
+// pacing.seed is not listed because closed random pacing also uses it.
+func ClosedWorkloadIgnoredSettings(config ScriptConfig) []string {
+	if CanonicalWorkloadModel(config.RunLogic.WorkloadModel) == "open" {
+		return nil
+	}
+	var ignored []string
+	if proc := strings.ToLower(strings.TrimSpace(config.Pacing.ArrivalProcess)); proc != "" && proc != "uniform" {
+		ignored = append(ignored, "config.pacing.arrival_process")
+		if proc == "gamma" && config.Pacing.Burstiness > 0 {
+			ignored = append(ignored, "config.pacing.burstiness")
+		}
+	}
+	if len(config.Pacing.RateStages) > 0 {
+		ignored = append(ignored, "config.pacing.rate_stages")
+	}
+	if config.RunLogic.MaxInFlight > 0 {
+		ignored = append(ignored, "config.run_logic.max_in_flight")
+	}
+	return ignored
+}
+
 func validatePacingResourceIssues(pacing PacingConfig) []string {
 	var issues []string
 	if !isAllowedValue(CanonicalPacingType(pacing.Type), "none", "fixed_delay", "random_delay", "fixed_interval", "random_interval", "tps", "quota") {
@@ -829,6 +856,7 @@ func validateExecutionResourceIssues(script *Script) []string {
 	issues = append(issues, validateThinkTimeResourceIssues("config.think_time", script.Config.ThinkTime)...)
 	issues = append(issues, validateErrorHandlingResourceIssues(script.Config.ErrorHandling)...)
 	issues = append(issues, validateMessageDetailResourceIssues(script.Config.Results.MessageDetail)...)
+	issues = append(issues, validateMessageDetailProtocolIssues(script.Protocol, script.Config.Results.MessageDetail)...)
 	issues = append(issues, validateProtocolMixExpectation(script.Config.Results.ProtocolMix)...)
 	for i, action := range script.Init {
 		issues = append(issues, validateControlResourceIssues(fmt.Sprintf("init[%d]", i), action)...)
@@ -859,6 +887,21 @@ func validateProtocolMixExpectation(expectation *ProtocolMixExpectation) []strin
 		issues = append(issues, "config.results.protocol_mix.min_samples must be between 0 and 1000000")
 	}
 	return issues
+}
+
+// validateMessageDetailProtocolIssues reports the exchange capture modes the
+// engine refuses at run start for the script protocol: sampled and adaptive
+// capture HTTP-family exchanges only, so a messaging or socket script fails
+// here instead of when the run starts.
+func validateMessageDetailProtocolIssues(protocolName string, config *MessageDetailConfig) []string {
+	if config == nil || strings.TrimSpace(protocolName) == "" {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(config.Mode))
+	if (mode == "sampled" || mode == "adaptive") && !MessageDetailCaptureSupported(protocolName) {
+		return []string{fmt.Sprintf("config.results.message_detail.mode %q requires an HTTP, SOAP or Java-over-HTTP script; use off or errors for protocol %s", mode, strings.TrimSpace(protocolName))}
+	}
+	return nil
 }
 
 func validateMessageDetailResourceIssues(config *MessageDetailConfig) []string {
@@ -1620,8 +1663,10 @@ func validateEngineActionIssues(protocol string, path string, index int, action 
 	case "live_table":
 		return rebaseActionIssues(fmt.Sprintf("actions[%d]", index), path, validateLiveTableAction(index, action))
 	case "source_verification":
-		if protocol != "http" {
-			return []string{fmt.Sprintf("%s: positional source verification requires the HTTP protocol", path)}
+		// The families whose adapter implements protocol.VerificationController
+		// (SOAP delegates to its HTTP transport).
+		if protocol != "http" && protocol != "soap" {
+			return []string{fmt.Sprintf("%s: positional source verification requires the HTTP or SOAP protocol", path)}
 		}
 		return rebaseActionIssues(fmt.Sprintf("action[%d]", index), path, validateVerificationAction(index, action))
 	case "rendezvous":
@@ -2463,7 +2508,10 @@ func validateWebRuntimeIssues(script *Script) []string {
 	if httpCfg.ProxyMode != "" && !isAllowedValue(httpCfg.ProxyMode, "none", "system", "custom", "pac") {
 		issues = append(issues, "config.http.proxy_mode must be none, system, custom, or pac")
 	}
-	if httpCfg.ProxyMode == "pac" {
+	// A PAC URL that is one whole {{secret.NAME}} reference (how a run
+	// seals one carrying a query credential) is checked once resolved, when
+	// the PAC file is fetched.
+	if httpCfg.ProxyMode == "pac" && !browserStorageStateSecretPattern.MatchString(strings.TrimSpace(httpCfg.Proxy.PACURL)) {
 		u, err := url.Parse(httpCfg.Proxy.PACURL)
 		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || len(httpCfg.Proxy.PACURL) > 4096 {
 			issues = append(issues, "config.http.proxy.pac_url requires an absolute HTTP(S) URL without userinfo")
@@ -2471,7 +2519,10 @@ func validateWebRuntimeIssues(script *Script) []string {
 	}
 	if httpCfg.ProxyMode == "custom" && strings.TrimSpace(httpCfg.Proxy.URL) == "" {
 		issues = append(issues, "config.http.proxy.url is required when config.http.proxy_mode is custom")
-	} else if httpCfg.ProxyMode == "custom" {
+	} else if httpCfg.ProxyMode == "custom" && !browserStorageStateSecretPattern.MatchString(strings.TrimSpace(httpCfg.Proxy.URL)) {
+		// A proxy URL that is one whole {{secret.NAME}} reference (how a run
+		// seals one carrying userinfo or a query credential) is checked once
+		// resolved, when the transport is built.
 		proxyURL, err := url.Parse(strings.TrimSpace(httpCfg.Proxy.URL))
 		if err != nil || proxyURL.Host == "" || !isAllowedValue(strings.ToLower(proxyURL.Scheme), "http", "https", "socks5", "socks5h") {
 			issues = append(issues, "config.http.proxy.url must be an absolute http, https, socks5, or socks5h URL")
@@ -2504,6 +2555,8 @@ func validateWebRuntimeIssues(script *Script) []string {
 	}
 
 	network := script.Config.WebRuntime.NetworkSimulation
+	// A mode-less block runs with the mode its values imply, so validate that.
+	network.Mode = EffectiveNetworkSimulationMode(network)
 	if network.Mode != "" && !isAllowedValue(network.Mode, "max", "preset", "custom") {
 		issues = append(issues, "config.web_runtime.network_simulation.mode must be max, preset, or custom")
 	}
@@ -2530,6 +2583,17 @@ func validateWebRuntimeIssues(script *Script) []string {
 	}
 	if network.PacketLossPct < 0 || network.PacketLossPct > 100 {
 		issues = append(issues, "config.web_runtime.network_simulation.packet_loss_pct must be between 0 and 100")
+	}
+	for index, profile := range script.Config.WebRuntime.NetworkProfiles {
+		prefix := fmt.Sprintf("config.web_runtime.network_profiles[%d]", index)
+		if profile.Mode != "" && !isAllowedValue(profile.Mode, "max", "preset", "custom") {
+			issues = append(issues, prefix+".mode must be max, preset, or custom")
+		}
+		if profile.Preset != "" && !isAllowedValue(profile.Preset, "56k", "dsl", "t1", "10mbps") {
+			issues = append(issues, prefix+".preset must be 56k, dsl, t1, or 10mbps")
+		} else if EffectiveNetworkProfileMode(profile.NetworkSimulationConfig) == "preset" && profile.Preset == "" {
+			issues = append(issues, prefix+".preset is required when mode is preset")
+		}
 	}
 
 	streaming := script.Config.WebRuntime.Streaming

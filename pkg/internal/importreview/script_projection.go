@@ -656,12 +656,17 @@ func MaskJavaVuserVMParameterValues(script *dsl.Script) {
 	}
 }
 
+// ValidateJavaVMParameterDisclosureSafety is ValidateJavaVMParameterSafety
+// under the name the override and write paths use.
 func ValidateJavaVMParameterDisclosureSafety(script *dsl.Script) error {
-	return ValidateJavaVMParameterSafety(script, false)
+	return ValidateJavaVMParameterSafety(script)
 }
 
-func ValidateJavaVMParameterSafety(script *dsl.Script, allowPreservedCredentials bool) error {
-	_ = allowPreservedCredentials
+// ValidateJavaVMParameterSafety applies the JVM argv structural and
+// process-control rules (javarunner.ValidateVMParametersForExecution). A
+// literal credential-like value is accepted: nothing sourced from a script is
+// a secret, and JVM arguments cannot carry {{secret.*}} references.
+func ValidateJavaVMParameterSafety(script *dsl.Script) error {
 	if script == nil {
 		return nil
 	}

@@ -51,6 +51,19 @@ func init() {
 }
 
 const defaultMockPartitions = 4
+
+// DefaultMockPartitions is the mock topic partition count when the script
+// sets no kafka.partitions.
+const DefaultMockPartitions = defaultMockPartitions
+
+// DefaultTimeout bounds a produce or consume when the script sets no
+// kafka.timeout_ms.
+const DefaultTimeout = 5 * time.Second
+
+// EventHubsProfileMaxMessageBytes is the record size cap the eventhubs profile
+// applies when the script sets no kafka.max_message_bytes (Standard/Premium
+// tier cap); plain Kafka leaves the client maximum.
+const EventHubsProfileMaxMessageBytes = 1 << 20
 const kafkaExtractionBodyLimit = protocol.MaxExtractionValueBytes
 const kafkaMaxTransactionRecords = 10_000
 const kafkaMaxTransactionBytes = 64 << 20
@@ -195,7 +208,7 @@ func (k *Kafka) Init(ctx context.Context, cfg map[string]any) error {
 	if err != nil {
 		return err
 	}
-	timeoutMS, err := boundedConfigInt(cfg, "kafka_timeout_ms", int((5*time.Second)/time.Millisecond), 0, int(MaxConfiguredTimeout/time.Millisecond))
+	timeoutMS, err := boundedConfigInt(cfg, "kafka_timeout_ms", int(DefaultTimeout/time.Millisecond), 0, int(MaxConfiguredTimeout/time.Millisecond))
 	if err != nil {
 		return err
 	}
@@ -294,7 +307,7 @@ func (k *Kafka) Init(ctx context.Context, cfg map[string]any) error {
 			k.cfg.SASLUsername = "$ConnectionString"
 		}
 		if k.cfg.MaxMessageBytes <= 0 {
-			k.cfg.MaxMessageBytes = 1 << 20 // 1 MiB (Standard/Premium tier cap)
+			k.cfg.MaxMessageBytes = EventHubsProfileMaxMessageBytes
 		}
 	}
 	if k.cfg.SecurityProtocol == "" {
@@ -316,7 +329,7 @@ func (k *Kafka) Init(ctx context.Context, cfg map[string]any) error {
 		k.cfg.Partitions = defaultMockPartitions
 	}
 	if k.cfg.Timeout <= 0 {
-		k.cfg.Timeout = 5 * time.Second
+		k.cfg.Timeout = DefaultTimeout
 	}
 	if !k.cfg.Mock {
 		for _, broker := range k.cfg.Brokers {
@@ -1157,7 +1170,7 @@ func (k *Kafka) topic(action *protocol.Action) string {
 func (k *Kafka) timeout(action *protocol.Action) time.Duration {
 	timeout := durationParam(action.Params, "timeout_ms", k.cfg.Timeout)
 	if timeout <= 0 {
-		timeout = 5 * time.Second
+		timeout = DefaultTimeout
 	}
 	return timeout
 }

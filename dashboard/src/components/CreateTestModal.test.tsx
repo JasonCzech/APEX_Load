@@ -6,6 +6,7 @@ import { ApiError } from '../hooks/apiClient'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestModal from './CreateTestModal'
+import { runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { hasGoalModeConfiguration, validateGoalConfig } from './goalConfigValidation'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuard, useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
@@ -138,10 +139,7 @@ describe('CreateTestModal', () => {
 
     // The test-level overrides mount the shared runtime editor: drive its tabs.
     const clickRuntimeTab = async (label: string) => {
-      const tab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
-        button => button.textContent?.trim() === label,
-      ) as HTMLButtonElement | undefined
-      expect(tab, `runtime tab ${label}`).toBeDefined()
+      const tab = runtimePanelButton(container, label)
       await act(async () => {
         tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
@@ -151,57 +149,56 @@ describe('CreateTestModal', () => {
         .find(label => label.textContent?.includes(labelText))
         ?.querySelector(selector) as T | undefined
 
-    await clickRuntimeTab('Iteration Pacing')
-    const pacingSelect = controlByLabel<HTMLSelectElement>('Pacing', 'select')
+    await clickRuntimeTab('Iteration pacing')
+    const pacingSelect = controlByLabel<HTMLSelectElement>('Pacing mode', 'select')
     expect(pacingSelect).toBeTruthy()
     if (!pacingSelect) return
     await act(async () => {
       pacingSelect.value = 'fixed_delay'
       pacingSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const delayInput = controlByLabel<HTMLInputElement>('Pacing delay (seconds)', 'input')
+    const delayInput = controlByLabel<HTMLInputElement>('Post-iteration delay (ms)', 'input')
     expect(delayInput).toBeTruthy()
     if (!delayInput) return
     await act(async () => {
-      setInputValue(delayInput, '1.2')
+      setInputValue(delayInput, '1200')
     })
 
-    await clickRuntimeTab('Think Time')
-    const distributionSelect = controlByLabel<HTMLSelectElement>('Distribution', 'select')
+    await clickRuntimeTab('Think time')
+    const distributionSelect = controlByLabel<HTMLSelectElement>('Think time mode', 'select')
     expect(distributionSelect).toBeTruthy()
     if (!distributionSelect) return
     await act(async () => {
       distributionSelect.value = 'fixed'
       distributionSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const thinkTimeInput = controlByLabel<HTMLInputElement>('Mean (ms)', 'input')
+    const thinkTimeInput = controlByLabel<HTMLInputElement>('Mean delay (ms)', 'input')
     expect(thinkTimeInput).toBeTruthy()
     if (!thinkTimeInput) return
     await act(async () => {
       setInputValue(thinkTimeInput, '900')
     })
 
-    await clickRuntimeTab('Error Handling')
-    const continueOnErrorSelect = container.querySelector('select[aria-label="Continue on error"]') as HTMLSelectElement | null
-    const snapshotOnErrorCheckbox = Array.from(container.querySelectorAll('input')).find(
-      input => input.getAttribute('type') === 'checkbox' && input.parentElement?.textContent?.includes('Snapshot on error'),
-    ) as HTMLInputElement | undefined
+    await clickRuntimeTab('Error handling')
+    const continueOnErrorSelect = container.querySelector('select[aria-label="Continue iteration on action error"]') as HTMLSelectElement | null
+    const snapshotOnErrorSelect = container.querySelector('[data-override-path="error_handling.snapshot_on_error"] select') as HTMLSelectElement | null
     expect(continueOnErrorSelect).toBeTruthy()
-    expect(snapshotOnErrorCheckbox).toBeTruthy()
-    if (!continueOnErrorSelect || !snapshotOnErrorCheckbox) return
+    expect(snapshotOnErrorSelect).toBeTruthy()
+    if (!continueOnErrorSelect || !snapshotOnErrorSelect) return
     // Continue-on-error is enabled for every scenario unless it is explicitly
-    // disabled, so the field starts inheriting "Enabled"; choosing Disabled is
+    // disabled (a group's script may), so the field starts inheriting; choosing Disabled is
     // the explicit opt-out, which has to reach the payload as a literal false
     // rather than as silence.
     expect(continueOnErrorSelect.value).toBe('')
-    expect(continueOnErrorSelect.selectedOptions[0]?.textContent).toBe('Inherit (Enabled)')
-    expect(snapshotOnErrorCheckbox.checked).toBe(false)
+    expect(continueOnErrorSelect.selectedOptions[0]?.textContent).toBe('Inherit (on unless a script disables it)')
+    expect(snapshotOnErrorSelect.value).toBe('')
     await act(async () => {
       continueOnErrorSelect.value = 'false'
       continueOnErrorSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await act(async () => {
-      snapshotOnErrorCheckbox.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      snapshotOnErrorSelect.value = 'true'
+      snapshotOnErrorSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
     const submitButton = Array.from(container.querySelectorAll('button')).find(
@@ -246,9 +243,9 @@ describe('CreateTestModal', () => {
     await act(async () => { open.click() })
     const drawer = document.querySelector('[data-testid="create-test-group-runtime-dialog"]') as HTMLElement
     expect(drawer).toBeTruthy()
-    const tab = Array.from(drawer.querySelectorAll('button[role="tab"]')).find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    const tab = runtimePanelButton(drawer, 'Iteration pacing')
     await act(async () => { tab.click() })
-    const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing'))?.querySelector('select') as HTMLSelectElement
+    const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing mode'))?.querySelector('select') as HTMLSelectElement
     await act(async () => { pacing.value = 'fixed_delay'; pacing.dispatchEvent(new Event('change', { bubbles: true })) })
     await act(async () => { (Array.from(drawer.querySelectorAll('button')).find(button => button.textContent === 'Apply to group') as HTMLButtonElement).click() })
     expect(document.querySelector('[data-testid="create-test-group-runtime-dialog"]')).toBeNull()
@@ -289,7 +286,7 @@ describe('CreateTestModal', () => {
       await act(async () => { button!.click() })
     }
     async function editPacing(drawer: HTMLElement) {
-      const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing'))?.querySelector('select') as HTMLSelectElement
+      const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing mode'))?.querySelector('select') as HTMLSelectElement
       await act(async () => { pacing.value = 'fixed_delay'; pacing.dispatchEvent(new Event('change', { bubbles: true })) })
     }
     async function applyAndSubmit(drawer: HTMLElement): Promise<GroupPayload> {
@@ -301,7 +298,7 @@ describe('CreateTestModal', () => {
 
     it('keeps both the drawer edit and the runtime iteration', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Iteration Pacing')
+      await act(async () => { runtimePanelButton(drawer, 'Iteration pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings?.override_fields).toEqual(['run_logic.iterations', 'log.level', 'pacing.type'])
@@ -314,8 +311,8 @@ describe('CreateTestModal', () => {
 
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Clear Iterations override')
-      await clickIn(drawer, 'Iteration Pacing')
+      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
+      await act(async () => { runtimePanelButton(drawer, 'Iteration pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings?.override_fields).toEqual(['log.level', 'pacing.type'])
@@ -327,8 +324,8 @@ describe('CreateTestModal', () => {
 
     it('clears the whole row when every override is reset', async () => {
       const drawer = await openDrawer()
-      await clickIn(drawer, 'Clear Iterations override')
-      await clickIn(drawer, 'Clear Log level override')
+      await clickIn(drawer, 'Reset Iterations per VUser to inherited')
+      await clickIn(drawer, 'Reset VUser log level to inherited')
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings).toBeUndefined()
       expect(group.iterations).toBeUndefined()
@@ -781,7 +778,7 @@ describe('CreateTestModal', () => {
       expect(container.textContent).not.toContain('Create queued run has unsaved changes')
     } else {
       expect(selected).toHaveBeenCalledExactlyOnceWith('test-1')
-      expect(container.textContent).not.toContain('Unsaved Changes')
+      expect(container.textContent).not.toContain('Unsaved changes')
     }
   })
 
@@ -1338,10 +1335,10 @@ describe('CreateTestModal', () => {
     await click('Cancel')
 
     expect(onClose).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
 
     await click('Keep editing')
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
 
     await click('Cancel')
     await click('Discard changes')
@@ -1367,7 +1364,7 @@ describe('CreateTestModal', () => {
     await click('Cancel')
 
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('exposes a labelled modal, focuses the scenario name, and supports Escape', async () => {

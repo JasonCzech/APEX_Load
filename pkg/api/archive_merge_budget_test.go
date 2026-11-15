@@ -188,7 +188,7 @@ func TestArchiveMergeDatasetsUseOneAllowance(t *testing.T) {
 	root := t.TempDir()
 	budget := &archiveOutputBudget{root: root, remaining: 1 << 20, minFree: 1, limitErr: errArchiveMergeLimit}
 	manifest := source
-	if err := writeMergedRemoteArchiveFilesWithBudget(root, &manifest, bundles, nil, budget); err != nil {
+	if err := writeMergedRemoteArchiveFilesWithBudget(root, &manifest, bundles, nil, budget, nil); err != nil {
 		t.Fatal(err)
 	}
 	used := int64(1<<20) - budget.remaining
@@ -198,7 +198,7 @@ func TestArchiveMergeDatasetsUseOneAllowance(t *testing.T) {
 	root = t.TempDir()
 	budget = &archiveOutputBudget{root: root, remaining: used - 1, minFree: 1, limitErr: errArchiveMergeLimit}
 	manifest = source
-	if err := writeMergedRemoteArchiveFilesWithBudget(root, &manifest, bundles, nil, budget); !errors.Is(err, errArchiveMergeLimit) {
+	if err := writeMergedRemoteArchiveFilesWithBudget(root, &manifest, bundles, nil, budget, nil); !errors.Is(err, errArchiveMergeLimit) {
 		t.Fatal("datasets reset the shared allowance", err)
 	}
 }

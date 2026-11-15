@@ -2,7 +2,7 @@ package dsl
 
 import (
 	"reflect"
-	"slices"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode"
@@ -72,6 +72,12 @@ func TestConfigCatalogReflectionCoverageAndInvariants(t *testing.T) {
 		} else if !isSentenceCaseConfigLabel(entry.Label) {
 			t.Errorf("%s: label %q is not sentence case", entry.Path, entry.Label)
 		}
+		if entry.ShortLabel != "" && !isSentenceCaseConfigLabel(entry.ShortLabel) {
+			t.Errorf("%s: short label %q is not sentence case", entry.Path, entry.ShortLabel)
+		}
+		if entry.ShortLabel == entry.Label && entry.ShortLabel != "" {
+			t.Errorf("%s: short label repeats the label; leave it empty", entry.Path)
+		}
 		if !validTypes[entry.Type] {
 			t.Errorf("%s: invalid type %q", entry.Path, entry.Type)
 		}
@@ -89,11 +95,7 @@ func TestConfigCatalogReflectionCoverageAndInvariants(t *testing.T) {
 				t.Errorf("%s: invalid scope %q", entry.Path, s)
 			}
 		}
-		if strings.HasPrefix(entry.Path, "config.jmeter.") || entry.Path == "config.sampler_schedules" {
-			if slices.Contains(entry.Scopes, ConfigScopeScenario) {
-				t.Errorf("%s: compatibility field must not include scenario scope", entry.Path)
-			}
-		}
+		// Source-owned compatibility fields: TestConfigCatalogSourceOwnedFieldsAreNotImportEditable.
 		if lookedUp, ok := ConfigFieldForPath(entry.Path); !ok || lookedUp.Path != entry.Path {
 			t.Errorf("ConfigFieldForPath(%q) failed", entry.Path)
 		}
@@ -221,6 +223,7 @@ var allowedLabelAcronyms = map[string]bool{
 	"SAS": true, "JMS": true, "JMSReplyTo": true, "Solace": true, "VPN": true,
 	"Kafka": true, "Schema": true, "Registry": true, "Event": true, "Hubs": true,
 	"Hub": true, "Blob": true, "SAP": true, "GUI": true, "JMeter": true, "Bruno": true,
+	"TPS": true, "NO_PROXY": true, "Windows": true,
 	"SHA-256": true, "ID": true, "IDs": true, "PRNG": true, "AIMD": true, "TTL": true,
 	"CA": true, "Alt-Svc": true, "User-Agent": true, "Accept-Encoding": true,
 	"Accept-Language": true, "Content-Type": true, "Accept": true, "Origin": true,
@@ -297,5 +300,177 @@ func TestConfigCatalogForFilter(t *testing.T) {
 		if strings.HasPrefix(entry.Path, "config.jmeter.") || entry.Path == "config.sampler_schedules" {
 			t.Errorf("unexpected non-scenario field %s in scenario filter", entry.Path)
 		}
+	}
+}
+
+func catalogPathsFor(protocol, scope string) map[string]bool {
+	out := map[string]bool{}
+	for _, entry := range ConfigCatalogForFilter(protocol, scope) {
+		out[entry.Path] = true
+	}
+	return out
+}
+
+func TestConfigCatalogBaseURLFollowsValidatorAndAdapters(t *testing.T) {
+	// Every protocol whose scripts the validator rejects without a base URL
+	// must find the field in the catalog, and so must the browser, whose
+	// adapter resolves relative navigation against it.
+	for _, protocol := range []string{"http", "http/2", "https", "soap", "java_http", "websocket", "grpc", "browser"} {
+		if !catalogPathsFor(protocol, "")["config.base_url"] {
+			t.Errorf("ConfigCatalogForFilter(%q) is missing config.base_url", protocol)
+		}
+		if !protocolAllowsEmptyBaseURL(protocol) && !catalogPathsFor(protocol, ConfigScopeImport)["config.base_url"] {
+			t.Errorf("import catalog for %q omits config.base_url although validation requires it", protocol)
+		}
+	}
+	for _, protocol := range []string{"kafka", "jms-solace", "database", "network", "java_vuser", "appium"} {
+		if catalogPathsFor(protocol, "")["config.base_url"] {
+			t.Errorf("ConfigCatalogForFilter(%q) lists config.base_url, which that adapter never reads", protocol)
+		}
+	}
+}
+
+func TestConfigCatalogBrowserReadsSharedHTTPRuntimeSettings(t *testing.T) {
+	browser := catalogPathsFor("browser", "")
+	for _, path := range []string{
+		"config.http.http_errors_as_warnings",
+		"config.web_runtime.download_filters.mode",
+		"config.web_runtime.download_filters.hosts",
+		"config.web_runtime.network_simulation.mode",
+		"config.web_runtime.network_simulation.preset",
+		"config.web_runtime.network_simulation.bandwidth_kbps",
+		"config.web_runtime.network_simulation.latency_ms",
+		// The engine maps the new-user cache pair onto the browser's
+		// per-iteration context policy.
+		"config.browser_emulation.cache.new_user_each_iteration",
+		"config.browser_emulation.cache.clear_cache_for_new_user",
+	} {
+		if !browser[path] {
+			t.Errorf("browser catalog is missing %s, which the browser adapter applies", path)
+		}
+	}
+	for _, path := range []string{"config.web_runtime.network_simulation.jitter_ms", "config.browser_emulation.cache.simulate_cache"} {
+		if browser[path] {
+			t.Errorf("browser catalog lists %s, which the browser adapter ignores", path)
+		}
+	}
+}
+
+func TestConfigCatalogLegacyHTTPSpellingsReturnHTTPFields(t *testing.T) {
+	want := catalogPathsFor("http", "")
+	for _, alias := range []string{"https", "web", "web_http", "HTTPS"} {
+		got := catalogPathsFor(alias, "")
+		if len(got) != len(want) {
+			t.Errorf("ConfigCatalogForFilter(%q) returned %d fields, want the %d http fields", alias, len(got), len(want))
+		}
+	}
+}
+
+func TestConfigCatalogWebSocketSettingsFollowWebSocketSteps(t *testing.T) {
+	stepProtocols := map[string]bool{}
+	for _, spec := range AllActionSpecs() {
+		if strings.HasPrefix(spec.Type, "ws_") {
+			for _, p := range spec.Protocols {
+				stepProtocols[p] = true
+			}
+		}
+	}
+	if len(stepProtocols) == 0 {
+		t.Fatal("no ws_* actions in the action catalog")
+	}
+	for _, entry := range ConfigCatalogForFilter("", "") {
+		if !strings.HasPrefix(entry.Path, "config.websocket.") {
+			continue
+		}
+		got := map[string]bool{}
+		for _, p := range entry.Protocols {
+			got[p] = true
+		}
+		for p := range stepProtocols {
+			if !got[p] {
+				t.Errorf("%s omits protocol %q, whose scripts run ws_* steps on it", entry.Path, p)
+			}
+		}
+		for p := range got {
+			if !stepProtocols[p] {
+				t.Errorf("%s lists protocol %q, which has no ws_* steps", entry.Path, p)
+			}
+		}
+	}
+	if !catalogPathsFor("http", ConfigScopeImport)["config.websocket.callback_interval_ms"] {
+		t.Error("http import catalog omits config.websocket.callback_interval_ms")
+	}
+	if catalogPathsFor("soap", "")["config.websocket.read_timeout_ms"] {
+		t.Error("soap catalog lists WebSocket settings although SOAP scripts have no ws_* steps")
+	}
+}
+
+func TestConfigCatalogExchangeCaptureIsHTTPFamilyOnly(t *testing.T) {
+	if catalogPathsFor("kafka", "")["config.results.message_detail.mode"] {
+		t.Error("kafka catalog offers exchange capture mode, whose sampled/adaptive options the engine rejects")
+	}
+	if !catalogPathsFor("kafka", "")["config.results.property_analytics"] {
+		t.Error("property analytics applies to every protocol")
+	}
+	if !catalogPathsFor("soap", "")["config.results.message_detail.mode"] {
+		t.Error("soap catalog is missing exchange capture mode")
+	}
+}
+
+func TestConfigCatalogCopyUsesSentenceCaseAndTheVUserTerm(t *testing.T) {
+	vuserMisspelling := regexp.MustCompile(`\bVuser|\bvirtual users?\b|\bVirtual users?\b`)
+	for _, entry := range ConfigCatalog() {
+		if entry.Subgroup != "" {
+			subgroup := entry.Subgroup
+			// A subgroup may lead with a lower-case product name such as gRPC.
+			if first := strings.Fields(subgroup)[0]; allowedLabelAcronyms[first] {
+				subgroup = "X " + strings.Join(strings.Fields(subgroup)[1:], " ")
+			}
+			if !isSentenceCaseConfigLabel(subgroup) {
+				t.Errorf("%s: subgroup %q is not sentence case", entry.Path, entry.Subgroup)
+			}
+		}
+		for field, text := range map[string]string{"label": entry.Label, "short label": entry.ShortLabel, "subgroup": entry.Subgroup, "description": entry.Description} {
+			if vuserMisspelling.MatchString(text) {
+				t.Errorf("%s: %s %q does not use the product term VUser", entry.Path, field, text)
+			}
+		}
+	}
+	for _, group := range ConfigGroups() {
+		if !isSentenceCaseConfigLabel(group.Label) {
+			t.Errorf("group %s: label %q is not sentence case", group.ID, group.Label)
+		}
+		if vuserMisspelling.MatchString(group.Description) {
+			t.Errorf("group %s: description %q does not use the product term VUser", group.ID, group.Description)
+		}
+	}
+}
+
+func TestConfigCatalogDescribesJavaHTTPResponseMappingAsVariableToRegex(t *testing.T) {
+	entry, ok := ConfigFieldForPath("config.java_http.response_mapping")
+	if !ok {
+		t.Fatal("config.java_http.response_mapping is missing")
+	}
+	if !strings.Contains(entry.Description, "variable name") || !strings.Contains(entry.Description, "regular expression") {
+		t.Errorf("response mapping description %q must say the key is a variable name and the value a regular expression", entry.Description)
+	}
+	if strings.Contains(entry.Description, "property path") {
+		t.Errorf("response mapping description %q still calls the key a property path", entry.Description)
+	}
+}
+
+func TestConfigCatalogShowsNoDefaultWhereZeroMeansUnset(t *testing.T) {
+	for _, path := range []string{"config.network.port", "config.java_vuser.max_processes"} {
+		entry, ok := ConfigFieldForPath(path)
+		if !ok {
+			t.Fatalf("%s is missing", path)
+		}
+		if entry.Default != nil {
+			t.Errorf("%s: default %v reads as a value; zero means unset", path, entry.Default)
+		}
+	}
+	proto, _ := ConfigFieldForPath("config.grpc.proto_files")
+	if strings.Contains(proto.Description, "reflection is disabled") {
+		t.Errorf("proto_files description %q says descriptor files load only without reflection; they always load at start", proto.Description)
 	}
 }

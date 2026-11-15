@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -22,6 +24,7 @@ type storedTestGroup struct {
 	TestGroup
 	RuntimeScript     *dsl.Script            `json:"runtime_script,omitempty"`
 	BaseScript        *dsl.Script            `json:"base_script,omitempty"`
+	ScriptRuntime     *groupScriptRuntime    `json:"script_runtime,omitempty"`
 	SharedDataSources []dsl.DataSource       `json:"shared_data_sources,omitempty"`
 	RedactionRules    []engine.RedactionRule `json:"redaction_rules,omitempty"`
 }
@@ -37,6 +40,7 @@ func encodeStoredGroups(groups []TestGroup) any {
 			BrowserAuthoredDefinition: group.browserAuthoredDefinition,
 			RuntimeScript:             cloneScriptForStoredGroup(group.script),
 			BaseScript:                cloneScriptForStoredGroup(group.baseScript),
+			ScriptRuntime:             cloneGroupScriptRuntime(group.scriptRuntime),
 			SharedDataSources:         cloneDataSources(group.sharedDataSources),
 			RedactionRules:            cloneRedactionRules(group.redactionRules),
 		}
@@ -78,6 +82,7 @@ func decodeStoredGroups(value any) []TestGroup {
 		group.browserAuthoredDefinition = entry.BrowserAuthoredDefinition
 		group.script = cloneScriptForStoredGroup(entry.RuntimeScript)
 		group.baseScript = cloneScriptForStoredGroup(entry.BaseScript)
+		group.scriptRuntime = cloneGroupScriptRuntime(entry.ScriptRuntime)
 		group.sharedDataSources = cloneDataSources(entry.SharedDataSources)
 		group.redactionRules = cloneRedactionRules(entry.RedactionRules)
 		groups = append(groups, group)
@@ -96,22 +101,112 @@ func runtimeSettingsForStorage(rs *RuntimeSettingsOverride) any {
 	return rs
 }
 
-func decodeStoredRuntimeSettings(value any) *RuntimeSettingsOverride {
-	if value == nil {
+// storedRuntimeSettingsForRewrite boxes rs for storage like
+// runtimeSettingsForStorage, except that a record whose stored row this build
+// cannot use (unreadable holds that row as stored) keeps the row as stored
+// while the rewrite leaves it alone: rs is nil (the row could not be decoded,
+// or the write sent none), or rs is still exactly what the row decodes to (it
+// names an override path this build does not know, whose values decoding
+// dropped). Rewriting the record for another reason must not replace the row
+// with null or with this build's reading of it.
+func storedRuntimeSettingsForRewrite(rs *RuntimeSettingsOverride, unreadable json.RawMessage) any {
+	if len(unreadable) > 0 && (rs == nil || runtimeSettingsDecodeTo(unreadable, rs)) {
+		return append(json.RawMessage(nil), unreadable...)
+	}
+	return runtimeSettingsForStorage(rs)
+}
+
+// runtimeSettingsDecodeTo reports whether the stored row decodes to rs.
+func runtimeSettingsDecodeTo(row json.RawMessage, rs *RuntimeSettingsOverride) bool {
+	var decoded RuntimeSettingsOverride
+	if err := json.Unmarshal(row, &decoded); err != nil {
+		return false
+	}
+	want, err := json.Marshal(&decoded)
+	if err != nil {
+		return false
+	}
+	got, err := json.Marshal(rs)
+	return err == nil && bytes.Equal(got, want)
+}
+
+// unusableStoredRuntimeRow is the row as stored when storedRuntimeSettingsIssue
+// found it unusable, so a rewrite can keep it (see
+// storedRuntimeSettingsForRewrite); nil for a usable row.
+func unusableStoredRuntimeRow(stored any, unreadable json.RawMessage, issue string) json.RawMessage {
+	if issue == "" {
 		return nil
 	}
-	if rs, ok := value.(*RuntimeSettingsOverride); ok && rs == nil {
-		return nil
+	if len(unreadable) > 0 {
+		return unreadable
 	}
-	data, err := json.Marshal(value)
+	encoded, err := json.Marshal(stored)
 	if err != nil {
 		return nil
 	}
+	return encoded
+}
+
+// decodeStoredRuntimeSettings reads a stored runtime settings row, treating a
+// row it cannot read as no override. Load paths use
+// decodeStoredRuntimeSettingsChecked so such a row is reported, not dropped.
+func decodeStoredRuntimeSettings(value any) *RuntimeSettingsOverride {
+	settings, _, _ := decodeStoredRuntimeSettingsChecked(value)
+	return settings
+}
+
+// decodeStoredRuntimeSettingsChecked reads a stored runtime settings row. A
+// row this build cannot decode (hand-edited, or written by a build with a
+// different field type) returns nil settings, the error, and the row's JSON
+// so the caller can report it and keep it on a rewrite.
+func decodeStoredRuntimeSettingsChecked(value any) (*RuntimeSettingsOverride, json.RawMessage, error) {
+	if value == nil {
+		return nil, nil, nil
+	}
+	if rs, ok := value.(*RuntimeSettingsOverride); ok && rs == nil {
+		return nil, nil, nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode stored runtime settings: %w", err)
+	}
 	var overrides RuntimeSettingsOverride
 	if err := json.Unmarshal(data, &overrides); err != nil {
+		return nil, json.RawMessage(data), err
+	}
+	return cloneRuntimeSettings(&overrides), nil, nil
+}
+
+// storedScenarioRuntimeSettingsUsable refuses to run or copy from a scenario
+// whose stored runtime settings rows this build cannot use, instead of running
+// it without them.
+func storedScenarioRuntimeSettingsUsable(scenario *StoredScenario) error {
+	if scenario == nil || len(scenario.RuntimeSettingsIssues) == 0 {
 		return nil
 	}
-	return cloneRuntimeSettings(&overrides)
+	return fmt.Errorf("scenario %s cannot run: %s; save the scenario's runtime settings again to replace the rows this controller cannot use", scenario.ID, strings.Join(scenario.RuntimeSettingsIssues, "; "))
+}
+
+// storedRuntimeRowIssue is storedRuntimeSettingsIssue for one stored row.
+func storedRuntimeRowIssue(owner string, stored any) string {
+	settings, _, err := decodeStoredRuntimeSettingsChecked(stored)
+	return storedRuntimeSettingsIssue(owner, settings, err)
+}
+
+// storedRuntimeSettingsIssue describes why a stored runtime settings row
+// cannot be used: it could not be decoded, or its override_fields name a path
+// this build does not know (a row from a newer build, or a renamed field).
+// owner names the row ("scenario", "group[1]"). It returns "" for a usable row.
+func storedRuntimeSettingsIssue(owner string, settings *RuntimeSettingsOverride, decodeErr error) string {
+	if decodeErr != nil {
+		return fmt.Sprintf("%s runtime settings could not be read: %v", owner, decodeErr)
+	}
+	if settings != nil && len(settings.OverrideFields) > 0 {
+		if _, err := normalizeRuntimeOverrideFields(settings.OverrideFields); err != nil {
+			return fmt.Sprintf("%s runtime settings: %v", owner, err)
+		}
+	}
+	return ""
 }
 
 func decodeStoredELKCapture(value any) *ELKCaptureConfig {

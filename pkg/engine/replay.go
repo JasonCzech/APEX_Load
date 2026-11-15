@@ -22,6 +22,10 @@ import (
 
 var replaySandboxSecretReference = regexp.MustCompile(`\{\{\s*secret\.`)
 
+// MaxReplayIterations bounds the action-phase iterations one replay or debug
+// session runs.
+const MaxReplayIterations = 100
+
 type ReplayOptions struct {
 	// BrowserAuthoredDefinition must be bound by the host before runtime overlays.
 	BrowserAuthoredDefinition protocol.BrowserAuthoredDefinition `json:"-"`
@@ -55,7 +59,8 @@ type ReplayOptions struct {
 	// ContinueOnError decides what follows a failed action the debugger does
 	// not pause on. Nil uses the script's own setting.
 	ContinueOnError *bool
-	// Iterations is the number of action-phase iterations to run (default 1).
+	// Iterations is the number of action-phase iterations to run (default 1,
+	// at most MaxReplayIterations).
 	Iterations      int
 	OnProgress      func(ReplayProgressEvent)
 	DebugController ReplayDebugController
@@ -194,6 +199,10 @@ type ReplayReport struct {
 	TruncatedEventEvidenceCount int                       `json:"truncated_event_evidence_count,omitempty"`
 	FinalVariables              map[string]string         `json:"final_variables,omitempty"`
 	Snapshots                   []*protocol.ErrorSnapshot `json:"snapshots,omitempty"`
+	// Warnings are operator-facing notes about how the replay ran that do not
+	// fail it, such as script-sourced run-evidence redaction dropped on a
+	// matcher bound. They never carry credential values.
+	Warnings []string `json:"warnings,omitempty"`
 
 	messageDetailBudget *replaySnapshotBudget
 	// harArtifacts are the native HARs a replay's browser published (RecordHAR
@@ -394,7 +403,11 @@ func replayStartupErrorText(opts ReplayOptions, err error, config *RedactionConf
 
 func ReplayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions) (*ReplayReport, error) {
 	var debugSecretMask *RedactionConfig
-	report, err := replayScript(ctx, script, opts, &debugSecretMask)
+	notices := newScriptSourcedRedactionNotices(false)
+	report, err := replayScript(ctx, script, opts, &debugSecretMask, notices)
+	if report != nil {
+		report.Warnings = notices.warnings()
+	}
 	if debugSecretMask == nil {
 		return report, err
 	}
@@ -407,7 +420,7 @@ func ReplayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions) (
 	return report, err
 }
 
-func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, debugSecretMaskOut **RedactionConfig) (*ReplayReport, error) {
+func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, debugSecretMaskOut **RedactionConfig, notices *scriptSourcedRedactionNotices) (*ReplayReport, error) {
 	if script == nil {
 		return nil, fmt.Errorf("script is required")
 	}
@@ -495,6 +508,7 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	}
 	if scriptSourcedDropped {
 		warnScriptSourcedRedactionDropped("group", groupName, "script", script.Name)
+		notices.record(groupName)
 	}
 	redactionConfig = withAuthoredEvidenceScrubbing(ensureDynamicSecretRegistry(redactionConfig), scriptRedactsRunEvidence(script))
 	// Inline sandbox contents are executable data, not evidence. Reject managed
@@ -700,7 +714,7 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 
 	iterations := 1
 	if opts.Iterations > 1 {
-		iterations = min(opts.Iterations, 100)
+		iterations = min(opts.Iterations, MaxReplayIterations)
 	}
 	vu = &VUser{
 		unredactedDebug:              opts.UnredactedDebug && opts.DebugController != nil,
@@ -724,6 +738,7 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 		SecretResolver:               secretResolver,
 		RedactionConfig:              redactionConfig,
 		importedCredentialInspection: importedCredentials,
+		redactionNotices:             notices,
 		SnapshotStore:                NewSnapshotStore(128),
 	}
 	if vu.unredactedDebug {
@@ -2023,7 +2038,7 @@ func finishReplayProtocolAction(ctx context.Context, vu *VUser, action dsl.Actio
 	logger := vu.makeLogger(logCfg)
 	if !result.Success {
 		logger.Error("replay action failed", actionLogAttrs(logName, logAction, result, logCfg, true, vu.resultPublicationRedactionConfig())...)
-	} else if logCfg.OnErrorOnly || logCfg.Level == "extended" {
+	} else if logCfg.OnErrorOnly || logCfg.Level == logLevelExtended {
 		logger.Info("replay action ok", actionLogAttrs(logName, logAction, result, logCfg, false, vu.resultPublicationRedactionConfig())...)
 	}
 	// Keep a detached, bounded debugger projection before recordResult sanitizes
@@ -3118,6 +3133,11 @@ func scrubReplayActionEvent(event *ReplayActionEvent, config *RedactionConfig) {
 	event.PageTitle = scrubSensitiveTextWithConfig(event.PageTitle, config)
 	event.HTML = scrubSensitiveBodyTextWithConfig(event.HTML, config)
 	if config.HasRuntimeSecretMaterial() {
+		// Pixels cannot be scrubbed, so a run holding secret material keeps no
+		// screenshot even in debug disclosure; the event says why.
+		if event.Screenshot != "" {
+			event.ProtocolEvidence = protocol.AppendEvidenceWarning(event.ProtocolEvidence, protocol.WarningBrowserScreenshotUnavailableRuntimeSecrets)
+		}
 		event.Screenshot = ""
 		event.ScreenshotOmitted = false
 	}

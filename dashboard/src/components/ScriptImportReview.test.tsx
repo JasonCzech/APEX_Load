@@ -73,6 +73,17 @@ describe('ScriptImportReview', () => {
     container.remove()
   })
 
+  it('takes another script\'s settings table only with the handler for its applies', () => {
+    const other = { ...script, name: 'Other generated script' } as ScriptDefinition
+    // Checked by tsc: settingsScript and onSettingsScriptApplied come together, so an apply made on
+    // the selected script can never fall through to the handler that replaces `script`.
+    const paired = <ScriptImportReview title="Review" script={script} onSettingsApplied={vi.fn()} settingsScript={other} onSettingsScriptApplied={vi.fn()} />
+    const single = <ScriptImportReview title="Review" script={script} onSettingsApplied={vi.fn()} />
+    // @ts-expect-error settingsScript without onSettingsScriptApplied
+    const unpaired = <ScriptImportReview title="Review" script={script} onSettingsApplied={vi.fn()} settingsScript={other} />
+    expect([paired, single, unpaired].every(Boolean)).toBe(true)
+  })
+
   it('offers the surface save destination at the Save step, and not once saved', () => {
     const destination = <div data-testid="surface-destination">Save destination</div>
     act(() => root.render(

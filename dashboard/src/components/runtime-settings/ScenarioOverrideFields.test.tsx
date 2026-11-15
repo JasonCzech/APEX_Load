@@ -4,7 +4,11 @@ import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import MapOverrideEditor from '../runtimeTabs/MapOverrideEditor'
+import SecretNameOverrideInput from '../runtimeTabs/SecretNameOverrideInput'
 import {
+  ClearableTextOverrideInput,
+  MaskedTextOverrideInput,
   RuntimeOverrideField,
   RuntimeOverridePanelList,
   SecretOverrideInput,
@@ -75,6 +79,13 @@ describe('SecretOverrideInput', () => {
     expect(onChange.mock.calls.map(call => call[0])).toEqual(['typed', ''])
   })
 
+  it('names the project secret a reference binds', () => {
+    render(<SecretOverrideInput label="Auth token" value="{{secret.API_TOKEN}}" inheritsValue={false} onChange={vi.fn()} />)
+    expect(container.textContent).toContain('Uses project secret API_TOKEN')
+    render(<SecretOverrideInput label="Auth token" value="typed-value" inheritsValue={false} onChange={vi.fn()} />)
+    expect(container.textContent).not.toContain('Uses project secret')
+  })
+
   it('restores a stored secret when text typed over it is erased', () => {
     const onChange = vi.fn()
     function Stateful() {
@@ -99,6 +110,32 @@ describe('SecretOverrideInput', () => {
     render(<SecretOverrideInput label="Password" value="abc" inheritsValue onChange={onChange} />)
     change(container.querySelector('input') as HTMLInputElement, '')
     expect(onChange).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('says a typed credential is stored as a run secret that withholds browser screenshots and HAR', () => {
+    const hint = () => container.querySelector('.runtime-override-run-secret-hint')?.textContent ?? null
+    render(<SecretOverrideInput label="Password" value="typed-literal" inheritsValue={false} onChange={() => {}} />)
+    expect(hint()).toBe('Typed credentials are stored as run secrets; browser groups that use them keep no screenshots or HAR.')
+    render(<SecretOverrideInput label="Password" value={REDACTED_SECRET} inheritsValue={false} onChange={() => {}} />)
+    expect(hint()).not.toBeNull()
+    render(<SecretOverrideInput label="Password" value="{{secret.API_PASSWORD}}" inheritsValue={false} onChange={() => {}} />)
+    expect(hint()).toBeNull()
+    render(<SecretOverrideInput label="Password" value={undefined} inheritsValue onChange={() => {}} />)
+    expect(hint()).toBeNull()
+    render(<SecretOverrideInput label="Password" value="" inheritsValue onChange={() => {}} />)
+    expect(hint()).toBeNull()
+  })
+})
+
+describe('MaskedTextOverrideInput', () => {
+  it('shows the run secret hint for a typed user name only', () => {
+    const hint = () => container.querySelector('.runtime-override-run-secret-hint')
+    render(<MaskedTextOverrideInput label="User name" value="alice" onChange={() => {}} />)
+    expect(hint()).not.toBeNull()
+    render(<MaskedTextOverrideInput label="User name" value={undefined} onChange={() => {}} />)
+    expect(hint()).toBeNull()
+    render(<MaskedTextOverrideInput label="User name" value=" {{secret.USER}} " onChange={() => {}} />)
+    expect(hint()).toBeNull()
   })
 })
 
@@ -128,7 +165,12 @@ describe('RuntimeOverridePanelList', () => {
     const onReset = vi.fn()
     render(<RuntimeOverridePanelList entries={[{ path: 'http.page_timeout_ms', value: 30000 }, { path: 'http.auth.password', value: REDACTED_SECRET }]} provenance="scenario_default" badgeLabel="Scenario default" onReset={onReset} />)
     expect(Array.from(container.querySelectorAll('.runtime-override-panel-value')).map(value => value.textContent)).toEqual(['30000', 'Stored secret'])
-    act(() => container.querySelector('button[aria-label="Reset http.auth.password to inherited"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    // Each entry reads by its setting label; the config path stays on hover.
+    const labels = Array.from(container.querySelectorAll('.runtime-override-panel-label'))
+    expect(labels.map(label => label.textContent)).toEqual(['Whole-page timeout (ms)', 'Authentication password'])
+    expect(labels.map(label => label.getAttribute('title'))).toEqual(['http.page_timeout_ms', 'http.auth.password'])
+    expect(container.querySelector('code')).toBeNull()
+    act(() => container.querySelector('button[aria-label="Reset Authentication password to inherited"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onReset).toHaveBeenCalledWith('http.auth.password')
   })
 })
@@ -145,9 +187,85 @@ describe('formatOverrideValue', () => {
   it('never echoes a credential in a section object, a secret leaf or a URL', () => {
     expect(formatOverrideValue({ auth: { password: 'hunter2' }, request_timeout_ms: 5 })).toBe('2 fields set')
     expect(formatOverrideValue('http://user:pw@proxy.example.com:8080')).toBe('http://***@proxy.example.com:8080')
-    expect(formatOverrideEntryValue('http', { auth: { password: 'hunter2' } })).toBe('Whole section (v1)')
+    expect(formatOverrideEntryValue('http', { auth: { password: 'hunter2' } })).toBe('Whole section replaced')
     expect(formatOverrideEntryValue('soap.ws_security.username_token.password', 'hunter2')).toBe('Set (hidden)')
     expect(formatOverrideEntryValue('http.auth.token', REDACTED_SECRET)).toBe('Stored secret')
     expect(formatOverrideEntryValue('http.page_timeout_ms', 30000)).toBe('30000')
   })
 })
+
+async function readStylesheet(relativePath: string): Promise<string> {
+  // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+  const { readFileSync } = await import('node:fs')
+  const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+  return readFileSync(`${cwd}/src/components/${relativePath}`, 'utf8') as string
+}
+
+describe('per-field override actions', () => {
+  it('name the field they act on, so repeated actions are told apart outside the reading order', () => {
+    const map = (path: string, label: string) => (
+      <MapOverrideEditor
+        spec={{ path, label, kind: 'map' }}
+        effective={{ trace: 'on' }}
+        inherited={{ trace: 'on' }}
+        overridden={() => true}
+        setPath={() => {}}
+        resetPath={() => {}}
+      />
+    )
+    render(
+      <>
+        <SecretOverrideInput label="SASL password" value={REDACTED_SECRET} inheritsValue={false} onChange={() => {}} />
+        <SecretOverrideInput label="OAuth client secret" value={REDACTED_SECRET} inheritsValue={false} onChange={() => {}} />
+        <SecretOverrideInput label="Truststore password" value={undefined} inheritsValue onChange={() => {}} />
+        <ClearableTextOverrideInput label="Transactional ID" value={undefined} inheritsValue onChange={() => {}} />
+        <ClearableTextOverrideInput label="Client ID" value={undefined} inheritsValue onChange={() => {}} />
+        <MaskedTextOverrideInput label="SASL username" value={undefined} inheritsValue onChange={() => {}} />
+        <SecretNameOverrideInput label="SASL password secret name" value={undefined} inheritPlaceholder="Inherit (set)" inheritsValue onChange={() => {}} />
+        {map('grpc.metadata', 'Metadata')}
+        {map('kafka.headers', 'Record headers')}
+      </>,
+    )
+    const names = Array.from(container.querySelectorAll('button')).map(button => button.getAttribute('aria-label') ?? button.textContent ?? '')
+    expect(names).toEqual([
+      'Clear stored SASL password',
+      'Clear stored OAuth client secret',
+      'Override Truststore password with no value',
+      'Override Transactional ID with no value',
+      'Override Client ID with no value',
+      'Override SASL username with no value',
+      'Override SASL password secret name with no value',
+      'Reset Metadata trace to inherited',
+      'Remove Metadata trace',
+      'Add Metadata entry',
+      'Reset Record headers trace to inherited',
+      'Remove Record headers trace',
+      'Add Record headers entry',
+    ])
+    // The visible text stays short.
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent === 'Add entry')).toHaveLength(2)
+  })
+
+  it('are at least 24 px tall, 44 px on touch screens, without padding the global inline link', async () => {
+    const overrideFieldsCss = await readStylesheet('runtime-settings/ScenarioOverrideFields.css')
+    // Every declaration the stylesheet gives a selector, across its rules.
+    const rule = (selector: string, css: string) => Array.from(css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      .filter(match => match[1].split(',').map(part => part.trim()).includes(selector))
+      .map(match => match[2])
+      .join('')
+    const coarse = /@media \(pointer: coarse\)\s*\{([\s\S]*?\})\s*\}/.exec(overrideFieldsCss)?.[1] ?? ''
+    for (const selector of ['.runtime-override-reset', '.runtime-override-secret-clear', '.runtime-override-summary .link-button']) {
+      const fine = overrideFieldsCss.replace(/@media \(pointer: coarse\)\s*\{[\s\S]*?\}\s*\}/, '')
+      expect(rule(selector, fine), selector).toMatch(/min-height:\s*24px/)
+      expect(rule(selector, fine), selector).toMatch(/align-self:\s*flex-start/)
+      expect(rule(selector, coarse), selector).toMatch(/min-height:\s*44px/)
+    }
+    expect(rule('.link-button', overrideFieldsCss)).toBe('')
+    // The map rows' Reset to inherited uses the same sized class.
+    render(
+      <MapOverrideEditor spec={{ path: 'grpc.metadata', label: 'Metadata', kind: 'map' }} effective={{}} inherited={{ trace: 'on' }} overridden={() => true} setPath={() => {}} resetPath={() => {}} />,
+    )
+    expect(container.querySelector('[aria-label="Reset Metadata trace to inherited"]')?.classList.contains('runtime-override-reset')).toBe(true)
+  })
+})
+
