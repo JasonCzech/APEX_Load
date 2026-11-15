@@ -1,4 +1,5 @@
 import DebugCompletionSummary, { DebugSummaryRecordingDiff, type DebugSummaryTabRequest } from './DebugCompletionSummary'
+import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import type { DataGridPaste } from './ux/DataRowGrid'
 import { hasHeaderRow } from './inlineDataCodec'
 import { replayFrameForEvent, type ReplaySourceFrame } from './waterfall/replaySourceFrame'
@@ -1519,6 +1520,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setScriptJsonSidebarTab('auto-params')
     openCenterTab(SCRIPT_JSON_TAB_ID)
   }, [openCenterTab, setParameterPaneShowAuto, setScriptJsonSidebarTab, setSelectedOutlineParameterName, setShowFullScriptJson, setDebugDetailCollapsed, setDebuggerTab, setAuthorRightSidebarCollapsed])
+  const selectDebugParameter = useCallback((parameterName: string) => {
+    setSelectedOutlineParameterName(parameterName)
+    setDebugDetailCollapsed(false)
+    setDebuggerTab('variables')
+  }, [setSelectedOutlineParameterName, setDebugDetailCollapsed, setDebuggerTab])
   const closeCenterTab = useCallback((tabId: CenterWorkbenchTabId) => {
     if (!centerTabDescriptorById.get(tabId)?.closeable) return
     if (tabId === 'debug-summary') setDebugDetailCollapsed(false)
@@ -4064,6 +4070,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDebuggerTab('request')
     }
   }, [centerTabsState.activeTabId, isBrowserScript, openCenterTab, setDebuggerTab])
+
+  // Leaves Debug for the same document in Author; selections are editor state and stay as they are.
+  const editInAuthor = useCallback((tabId: CenterWorkbenchTabId) => {
+    activateWorkspaceTab('author')
+    openCenterTab(tabId)
+  }, [activateWorkspaceTab, openCenterTab])
 
   const openReplayDebugger = useCallback((openSettings = false) => {
     activateWorkspaceTab('debug')
@@ -9099,8 +9111,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (tabId === ACTION_LIST_TAB_ID) return workspaceTab === 'debug' ? null : renderActionListCenterDocument()
     if (tabId !== SCRIPT_JSON_TAB_ID) return null
     return (
-      <ScriptJsonDocument fullScriptOnly={workspaceTab === 'debug'}
-        scope={selectedAuthorJsonScope}
+      <>
+        {workspaceTab === 'debug' && <DebugReadOnlyBanner onEditInAuthor={() => editInAuthor(SCRIPT_JSON_TAB_ID)} />}
+        <ScriptJsonDocument fullScriptOnly={workspaceTab === 'debug'}
+          readOnly={workspaceTab === 'debug'}
+          scope={selectedAuthorJsonScope}
         selectedJsonText={selectedAuthorJsonText}
         showSelectedActionJson={showSelectedActionJson}
         showFullScriptJson={workspaceTab === 'debug' || showFullScriptJson}
@@ -9150,7 +9165,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         sourceActions={importMetadata && workspaceTab !== 'debug'
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowMetadataJsonDialog(true)}>Imported metadata JSON</button>
           : undefined}
-      />
+        />
+      </>
     )
   }
   const scriptNameDescribedBy = [!script.name.trim() ? 'script-name-required' : '', duplicateScriptName ? 'script-name-duplicate' : ''].filter(Boolean).join(' ') || undefined
@@ -10164,8 +10180,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             selectedOutlineParameterName={selectedOutlineParameterName}
             onEditParameterDefinition={name => { activateWorkspaceTab('author'); const index = (script.parameters || []).findIndex(parameter => parameter.name === name); if (index >= 0) selectParameterData(index); openEditorSection('parameter-data') }}
             selectOutlineParameter={selectOutlineParameter}
+            onSelectDebugParameter={selectDebugParameter}
             parameterReferenceCounts={parameterReferenceCounts}
             onSelectDebugItem={(item, hasEvidence) => {
+              setSelectedOutlineParameterName(null)
               changeFollowExecution(false)
               if (item.kind === 'leaf' || (item.kind === 'container' && item.depth > 0)) selectAuthorNestedItem(item)
               else selectAuthorPhaseAction(item.row)
@@ -10354,16 +10372,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           {/* Runtime Settings Panels */}
           {centerTabMountTarget('runtime-settings') && createPortal(
             renderStructuredCenterDocument('Runtime Settings', (<>
+              {workspaceTab === 'debug' && <DebugReadOnlyBanner onEditInAuthor={() => editInAuthor('runtime-settings')} />}
               {importMetadata && <ImportedRuntimeParityReview controller={importReviewController} onOpenRuntimeSettings={openImportedRuntimeSettings} />}
               <ScriptRuntimeSettingsView
                 hideSave
+                readOnly={workspaceTab === 'debug'}
                 debugContext={workspaceTab === 'debug' ? replayOptions : undefined}
                 baselineConfig={(() => { const parsed = parseScriptJsonDraft(baselineJsonRef.current); return parsed.ok ? parsed.script.config : undefined })()}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
                 canEditProtocol={canEditProtocol}
                 draftScope={`script-editor:${editorResourceScopeVersionRef.current}`}
-                onAddHTTPRuntimeAction={addHTTPRuntimeAction}
+                onAddHTTPRuntimeAction={workspaceTab === 'debug' ? undefined : addHTTPRuntimeAction}
                 onSave={handleSave}
                 onSelectHTTPTransportTab={setActiveHTTPTransportTab}
                 onSelectSection={selectRuntimeSettingsSection}
@@ -10570,43 +10590,53 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           {centerTabMountTarget('parameter-data') && createPortal(
             <ParameterDataCellDraftProvider onDraftChange={stageParameterDataCellEdit}>
               {renderStructuredCenterDocument('Data and parameters', (
-                <ParameterDataDialog
-                  section={dataWorkspaceSection}
-                  onSectionChange={setDataWorkspaceSection}
-                  selectedSharedAlias={selectedSharedAlias}
-                  onSelectSharedAlias={setSelectedSharedAlias}
-                  sharedUsage={scenarioDataUsage}
-                  dataUsage={dataUsage}
-                  unboundAliases={unboundAliases}
-                  onMoveDatasetToPool={projectId && canManageDataPools ? setMoveDatasetIndex : undefined}
-                  moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index)}
-                  sharedDetail={alias => {
-                    const item = scenarioDataUsage.find(usage => usage.alias.toLowerCase() === alias.toLowerCase())
-                    if (!item) return null
-                    return (
-                      <ScriptDataAliasDetail
-                        item={item}
-                        saved={Boolean(scriptId)}
-                        bindings={scenarioBindings}
-                        onSelectStep={focusDataStep}
-                        alsoDataset={item.suppliedByScript}
-                        onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined}
-                      >
-                        <details open={item.nativeOperations.length > 0}>
-                          <summary>Native code access</summary>
-                          <NativeServicesEditor
-                            alias={item.alias}
-                            declarations={script.config.native_services?.live_tables}
-                            onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })}
-                            onOpenRuntimeSettings={() => {
-                              selectRuntimeSettingsSection('script_config')
-                              openCenterTab('runtime-settings')
-                            }}
-                          />
-                        </details>
-                      </ScriptDataAliasDetail>
-                    )
-                  }}
+                <>
+                  {workspaceTab === 'debug' && (
+                    <DebugReadOnlyBanner
+                      onEditInAuthor={() => editInAuthor('parameter-data')}
+                      note={<>A debug session uses these parameters and datasets as saved. To try other values in this session only, add session variables in Debug options: a variable named <code>{'data.<dataset>.<column>'}</code> overrides <code>{'{{data.<dataset>.<column>}}'}</code>. Parameters cannot be overridden for a session.</>}
+                      action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setDebuggerSettingsOpen(true)}>Open Debug options</button>}
+                    />
+                  )}
+                  <ParameterDataDialog
+                    readOnly={workspaceTab === 'debug'}
+                    section={dataWorkspaceSection}
+                    onSectionChange={setDataWorkspaceSection}
+                    selectedSharedAlias={selectedSharedAlias}
+                    onSelectSharedAlias={setSelectedSharedAlias}
+                    sharedUsage={scenarioDataUsage}
+                    dataUsage={dataUsage}
+                    unboundAliases={unboundAliases}
+                    onMoveDatasetToPool={workspaceTab === 'debug' ? undefined : (projectId && canManageDataPools ? setMoveDatasetIndex : undefined)}
+                    moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index)}
+                    sharedDetail={alias => {
+                      const item = scenarioDataUsage.find(usage => usage.alias.toLowerCase() === alias.toLowerCase())
+                      if (!item) return null
+                      return (
+                        <ScriptDataAliasDetail
+                          item={item}
+                          saved={Boolean(scriptId)}
+                          bindings={scenarioBindings}
+                          onSelectStep={focusDataStep}
+                          alsoDataset={item.suppliedByScript}
+                          onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined}
+                        >
+                          <details open={item.nativeOperations.length > 0}>
+                            <summary>Native code access</summary>
+                            <NativeServicesEditor
+                              alias={item.alias}
+                              disabled={workspaceTab === 'debug'}
+                              declarations={script.config.native_services?.live_tables}
+                              onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })}
+                              onOpenRuntimeSettings={() => {
+                                selectRuntimeSettingsSection('script_config')
+                                openCenterTab('runtime-settings')
+                              }}
+                            />
+                          </details>
+                        </ScriptDataAliasDetail>
+                      )
+                    }}
                   onAddDataset={addParameterDataset}
                   onRemoveParameter={removeParameter}
                   onRemoveDataSource={removeDataSource}
@@ -10678,7 +10708,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               onSelectParameter={setSelectedParameterIdx}
               script={script}
               variant="document"
-                />
+                  />
+                </>
               ))}
             </ParameterDataCellDraftProvider>, centerTabMountTarget('parameter-data')!)}
 

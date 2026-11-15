@@ -2411,4 +2411,74 @@ describe('ScriptRuntimeSettingsView canonical HTTP & SOAP gaps', () => {
     // Script-level force is ignored at runtime, so no control authors it.
     expect(container.querySelector('input[aria-label="Force exact think time"]')).toBeNull()
   })
+
+  it('changes nothing when read-only', () => {
+    const onUpdateField = vi.fn()
+    const onUpdateProtocol = vi.fn()
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          readOnly
+          activeHTTPTransportTab="timeouts"
+          activeSection="log"
+          canEditProtocol={false}
+          onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onUpdateField={onUpdateField}
+          onUpdateProtocol={onUpdateProtocol}
+          saveDisabled={false}
+          saving={false}
+          script={{
+            name: 'Log settings read-only',
+            version: '1.0.0',
+            protocol: 'http',
+            config: { base_url: 'https://example.test' },
+            actions: [],
+          }}
+        />,
+      )
+    })
+
+    const fieldset = container.querySelector('fieldset.runtime-readonly-fieldset')
+    expect(fieldset).not.toBeNull()
+    const logLevelSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select')).find(
+      select => select.closest('label')?.textContent?.includes('Log level'),
+    )!
+    expect(logLevelSelect.matches(':disabled')).toBe(true)
+
+    act(() => {
+      logLevelSelect.value = 'extended'
+      logLevelSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateField).not.toHaveBeenCalled()
+    expect(onUpdateProtocol).not.toHaveBeenCalled()
+  })
+
+  it('adds no fieldset when editable', () => {
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          activeHTTPTransportTab="timeouts"
+          activeSection="log"
+          canEditProtocol={false}
+          onSave={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onUpdateField={vi.fn()}
+          onUpdateProtocol={vi.fn()}
+          saveDisabled={false}
+          saving={false}
+          script={{
+            name: 'Editable settings',
+            version: '1.0.0',
+            protocol: 'http',
+            config: { base_url: 'https://example.test' },
+            actions: [],
+          }}
+        />,
+      )
+    })
+    expect(container.querySelector('.runtime-readonly-fieldset')).toBeNull()
+  })
 })

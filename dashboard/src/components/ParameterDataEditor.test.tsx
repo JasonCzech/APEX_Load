@@ -310,4 +310,29 @@ describe('ParameterDataEditor', () => {
     expect(onUpdateDataSource).toHaveBeenCalledWith(0, 'inline_data', 'username\nalice\nbob', true)
     expect(onRawDraftChange).toHaveBeenLastCalledWith(null)
   })
+
+  it('shows a dataset without edit controls when read-only', () => {
+    const props = editorProps({
+      readOnly: true,
+      parsed: { columns: ['username'], rows: [['alice']] },
+      summary: { rows: 1, columns: 1 },
+      source: { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' },
+      warnings: ['Row 1 matches header width warning'],
+    })
+
+    act(() => root.render(<ParameterDataEditor {...props} />))
+    expect(container.querySelector('tbody input.data-grid-input')).toBeNull()
+    expect(container.querySelector('tbody')?.textContent).toContain('alice')
+    expect(Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim())).not.toContain('+ Row')
+    expect(container.querySelector('button[aria-label="Remove row 1"]')).toBeNull()
+    expect(container.querySelector('thead input')).toBeNull()
+    expect(container.querySelector('input[type="search"]')).not.toBeNull()
+    expect(container.querySelector('.parameter-validation-actions')).toBeNull()
+
+    act(() => root.render(<ParameterDataEditor {...props} dataEditorMode="raw" />))
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for users"]')
+    expect(textarea?.readOnly).toBe(true)
+    expect(container.textContent).toContain('Raw view of the dataset. Editing is off while debugging.')
+    expect(Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim())).not.toContain('Review raw changes')
+  })
 })

@@ -23,7 +23,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   const index = props.index !== undefined && sources[props.index] ? props.index : 0
   const source = sources[index]
   const parameters = props.script.parameters?.filter(parameter => parameter.data_source?.trim().toLowerCase() === source?.name.trim().toLowerCase()) || []
-  const blocker = props.onMoveDatasetToPool && source ? (props.moveDatasetBlocker?.(index) || '') : ''
+  const blocker = !props.readOnly && props.onMoveDatasetToPool && source ? (props.moveDatasetBlocker?.(index) || '') : ''
   const requestRemoveDataSource = async (name: string) => {
     const impact = datasetRemovalImpact(props.script, name)
     if (impact.parameters.length > 0 || impact.stepPaths.length > 0) {
@@ -40,7 +40,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
     {!source ? <p>No datasets. Add a file parameter or import a script with parameter data.</p> : <>
       <div className="parameter-workspace-actions">
         <h3>{source.name}</h3>
-        {props.onMoveDatasetToPool && (
+        {!props.readOnly && props.onMoveDatasetToPool && (
           <button
             type="button"
             className="btn btn-sm btn-secondary"
@@ -52,16 +52,16 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
           </button>
         )}
         {props.onRemoveDataSource && (
-          <button type="button" className="btn btn-sm btn-danger" onClick={() => void requestRemoveDataSource(source.name)}>
+          <button type="button" className="btn btn-sm btn-danger" disabled={props.readOnly} onClick={() => void requestRemoveDataSource(source.name)}>
             Delete dataset
           </button>
         )}
       </div>
       {blocker && <p className="new-test-inline-note">{blocker}</p>}
       <p>Dataset · {parameters.length} parameter mappings. Changes to rows and file structure apply to every mapping.</p>
-      <DatasetSettings index={index} source={source} onUpdateDataSource={props.onUpdateDataSource} />
+      <DatasetSettings index={index} source={source} readOnly={props.readOnly} onUpdateDataSource={props.onUpdateDataSource} />
       <DatasetReadExplainer script={props.script} source={source} dataUsage={props.dataUsage} onShowParameter={props.onShowParameter} />
-      {!isDelimitedDataSource(source) ? <p role="status">{source.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</p> : !source.inline_data?.trim() && (source.path || source.storage_ref || source.staged_asset) ? <p role="status">External source: <code>{source.path || source.storage_ref || source.staged_asset}</code>. Contents are not loaded here. Attach an inline copy to inspect it; generator availability is checked by execution preflight.<label className="btn btn-secondary file-btn">Attach inline copy<input type="file" accept=".csv,.dat,.txt" onChange={event => { props.onImportDataSourceFile(index, event.target.files?.[0] || null); event.currentTarget.value = '' }} /></label></p> : <ParameterDataEditor
+      {!isDelimitedDataSource(source) ? <p role="status">{source.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</p> : !source.inline_data?.trim() && (source.path || source.storage_ref || source.staged_asset) ? <p role="status">External source: <code>{source.path || source.storage_ref || source.staged_asset}</code>. Contents are not loaded here. Attach an inline copy to inspect it; generator availability is checked by execution preflight.<label className="btn btn-secondary file-btn">Attach inline copy<input type="file" accept=".csv,.dat,.txt" disabled={props.readOnly} onChange={event => { props.onImportDataSourceFile(index, event.target.files?.[0] || null); event.currentTarget.value = '' }} /></label></p> : <ParameterDataEditor
         {...props}
         key={`${index}:${source.name}`}
         index={index}

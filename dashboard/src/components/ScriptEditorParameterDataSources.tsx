@@ -75,6 +75,8 @@ export interface ParameterDataEditorProps {
   source: DataSourceConfig
   summary: { rows: number; columns: number }
   warnings: string[]
+  /** Show the dataset without edit controls or grid edit callbacks (Debug). */
+  readOnly?: boolean
 }
 
 export function ParameterDataEditor({
@@ -109,6 +111,7 @@ export function ParameterDataEditor({
   source,
   summary,
   warnings,
+  readOnly = false,
 }: ParameterDataEditorProps) {
   const onDataCellDraftChange = useContext(ParameterDataCellDraftContext)
   const [jumpRow, setJumpRow] = useState('1')
@@ -181,23 +184,29 @@ export function ParameterDataEditor({
             {summary.rows} rows · {visibleColumnIndexes.length || summary.columns} {isFocusedParameterView ? 'selected ' : ''}column{(visibleColumnIndexes.length || summary.columns) === 1 ? '' : 's'} · {formatDataSourceDelimiterLabel(source)}
           </span>
           <div className="parameter-editor-controls">
-            <button type="button" className="btn btn-sm btn-ghost" disabled={!history?.past?.length} onClick={() => onUndoDataSource(index)}>Undo</button>
-            <button type="button" className="btn btn-sm btn-ghost" disabled={!history?.future?.length} onClick={() => onRedoDataSource(index)}>Redo</button>
+            {!readOnly && (
+              <>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={!history?.past?.length} onClick={() => onUndoDataSource(index)}>Undo</button>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={!history?.future?.length} onClick={() => onRedoDataSource(index)}>Redo</button>
+              </>
+            )}
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => onToggleDataEditorMode(index)}>
               {dataEditorMode === 'grid' ? 'Raw Mode' : 'Grid Mode'}
             </button>
-            <label className="btn btn-sm btn-ghost file-btn">
-              Import
-              <input
-                type="file"
-                accept=".csv,.dat,.txt"
-                onChange={e => {
-                  const file = e.target.files?.[0] || null
-                  onImportDataSourceFile(index, file)
-                  e.currentTarget.value = ''
-                }}
-              />
-            </label>
+            {!readOnly && (
+              <label className="btn btn-sm btn-ghost file-btn">
+                Import
+                <input
+                  type="file"
+                  accept=".csv,.dat,.txt"
+                  onChange={e => {
+                    const file = e.target.files?.[0] || null
+                    onImportDataSourceFile(index, file)
+                    e.currentTarget.value = ''
+                  }}
+                />
+              </label>
+            )}
             {!isFocusedParameterView && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => onExportDataSourceFile(source, index)}>Export</button>
             )}
@@ -209,12 +218,14 @@ export function ParameterDataEditor({
         <div className="parameter-validation">
           <div className="parameter-validation-header">
             <strong>Data Warnings</strong>
-            <div className="parameter-validation-actions">
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyFillHeaders(index)}>Fill Headers</button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyDedupeHeaders(index)}>Deduplicate</button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyNormalizeRows(index)}>Normalize Rows</button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAutoFixDataSource(index)}>Auto-Fix All</button>
-            </div>
+            {!readOnly && (
+              <div className="parameter-validation-actions">
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyFillHeaders(index)}>Fill Headers</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyDedupeHeaders(index)}>Deduplicate</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyNormalizeRows(index)}>Normalize Rows</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAutoFixDataSource(index)}>Auto-Fix All</button>
+              </div>
+            )}
           </div>
           {warnings.map((warning, warningIdx) => (
             <div key={`${index}-warn-${warningIdx}`} className="parameter-validation-item">{warning}</div>
@@ -237,9 +248,13 @@ export function ParameterDataEditor({
               >
                 Go
               </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAddDataRow(index)}>+ Row</button>
-              {!isFocusedParameterView && (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAddDataColumn(index)}>+ Column</button>
+              {!readOnly && (
+                <>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAddDataRow(index)}>+ Row</button>
+                  {!isFocusedParameterView && (
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAddDataColumn(index)}>+ Column</button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -257,18 +272,18 @@ export function ParameterDataEditor({
             highlightedColumns={highlightedColumns}
             labels={gridLabels}
             parsePaste={text => parseInlineRecords(text, text.includes('\t') ? '\t' : ',')}
-            onRenameColumn={isFocusedParameterView ? undefined : (column, name) => {
+            onRenameColumn={readOnly || isFocusedParameterView ? undefined : (column, name) => {
               const colIdx = Number(column)
               if (!Number.isInteger(colIdx)) return false
               return onUpdateDataColumnName(index, colIdx, name)
             }}
-            onCellCommit={(row, column, value) => {
+            onCellCommit={readOnly ? undefined : (row, column, value) => {
               const rowIdx = Number(row.id)
               const colIdx = Number(column)
               if (!Number.isInteger(rowIdx) || !Number.isInteger(colIdx)) return false
               return onUpdateDataCell(index, rowIdx, colIdx, value)
             }}
-            onCellDraftChange={onDataCellDraftChange ? (row, column, value) => {
+            onCellDraftChange={readOnly || !onDataCellDraftChange ? undefined : (row, column, value) => {
               const rowIdx = Number(row.id)
               const colIdx = Number(column)
               if (!Number.isInteger(rowIdx) || !Number.isInteger(colIdx)) return
@@ -278,9 +293,9 @@ export function ParameterDataEditor({
                 columnIndex: colIdx,
                 value,
               })
-            } : undefined}
-            onPasteCells={onPasteDataCells ? paste => onPasteDataCells(index, paste) : undefined}
-            rowActions={row => {
+            }}
+            onPasteCells={readOnly || !onPasteDataCells ? undefined : paste => onPasteDataCells(index, paste)}
+            rowActions={readOnly ? undefined : row => {
               const rowIdx = Number(row.id)
               return (
                 <button
@@ -294,7 +309,7 @@ export function ParameterDataEditor({
                 </button>
               )
             }}
-            columnActions={isFocusedParameterView ? undefined : column => {
+            columnActions={readOnly || isFocusedParameterView ? undefined : column => {
               const colIdx = Number(column)
               const columnLabel = formatDataSourceColumnLabel(parsed.columns[colIdx], colIdx)
               return (
@@ -314,19 +329,31 @@ export function ParameterDataEditor({
         </div>
       ) : (
         <div className="parameter-raw-editor">
-          <p>
-            Raw changes stay in this editor until reviewed.
-            {onRawDraftChange ? ' Unreviewed edits stay available across dataset switches until this workspace closes.' : ''}
-          </p>
+          {readOnly ? (
+            <p>Raw view of the dataset. Editing is off while debugging.</p>
+          ) : (
+            <p>
+              Raw changes stay in this editor until reviewed.
+              {onRawDraftChange ? ' Unreviewed edits stay available across dataset switches until this workspace closes.' : ''}
+            </p>
+          )}
           <textarea
             aria-label={`Raw data for ${sourceLabel}`}
+            readOnly={readOnly}
             value={rawValue}
-            onChange={e => setRawDraft(e.target.value === focusedRawData ? null : { base: focusedRawData, value: e.target.value, sourceBase: sourceRawData })}
+            onChange={e => {
+              if (readOnly) return
+              setRawDraft(e.target.value === focusedRawData ? null : { base: focusedRawData, value: e.target.value, sourceBase: sourceRawData })
+            }}
             placeholder={hasHeaderRow(source) ? 'username,password\nalice,pass1\nbob,pass2' : 'alice,pass1\nbob,pass2'}
             spellCheck={false}
           />
-          <button type="button" className="btn btn-secondary" disabled={rawValue === focusedRawData} onClick={() => updateRawData(rawValue)}>Review raw changes</button>
-          <button type="button" className="btn btn-ghost" disabled={rawValue === focusedRawData} onClick={() => setRawDraft(null)}>Discard raw changes</button>
+          {!readOnly && (
+            <>
+              <button type="button" className="btn btn-secondary" disabled={rawValue === focusedRawData} onClick={() => updateRawData(rawValue)}>Review raw changes</button>
+              <button type="button" className="btn btn-ghost" disabled={rawValue === focusedRawData} onClick={() => setRawDraft(null)}>Discard raw changes</button>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -18,13 +18,13 @@ function actionTiming(actions: ScriptActionDefinition[], prefix: string, config:
   })
 }
 
-export function RuntimeContextSummary({ script, debug, children }: { script: ScriptDefinition; debug?: DebugRuntimeContext; children?: ReactNode }) {
+export function RuntimeContextSummary({ script, debug, readOnly = false, children }: { script: ScriptDefinition; debug?: DebugRuntimeContext; readOnly?: boolean; children?: ReactNode }) {
   const [scope, setScope] = useState<'script' | 'debug'>('script')
   const isDebug = scope === 'debug' && debug
   const overrides = [...actionTiming(script.init || [], 'init', script.config), ...actionTiming(script.actions, 'actions', script.config), ...actionTiming(script.teardown || [], 'teardown', script.config)]
   return <div className="runtime-effective-summary" role="region" aria-label="Effective runtime context">
     <div className="runtime-context-toolbar">
-      <strong>Editing: Script defaults</strong>
+      <strong>{readOnly ? 'Viewing: Script defaults' : 'Editing: Script defaults'}</strong>
       {debug && <label>Preview<select aria-label="Runtime preview context" value={scope} onChange={event => setScope(event.target.value as 'script' | 'debug')}><option value="script">Script defaults</option><option value="debug">Current Debug options</option></select></label>}
       {children}
     </div>
@@ -32,7 +32,7 @@ export function RuntimeContextSummary({ script, debug, children }: { script: Scr
     <summary>Context details{overrides.length > 0 ? ` · ${overrides.length} action timing overrides` : ''}{isDebug && debug.ignoreThinkTime ? ' · Debug skips think time' : ''}</summary>
     {isDebug ? <>
       <p><strong>{debug.ignoreThinkTime ? 'No think-time delay — overridden for Debug' : effectiveThinkTimeLabel(script.config)}</strong> · Debug capture: {debug.logLevel} · {debug.breakOnFailure ? 'Break on failure' : 'Do not break on failure'}.</p>
-      <p>Replay executes one virtual user through init, actions, and teardown. Load-test pacing, arrival rate, and iteration budgets do not schedule this replay. Script error handling and protocol settings still apply. Editors below change script defaults; Debug options change this replay context.</p>
+      <p>Replay executes one virtual user through init, actions, and teardown. Load-test pacing, arrival rate, and iteration budgets do not schedule this replay. Script error handling and protocol settings still apply. {readOnly ? 'Settings below show the script defaults; Debug options change this replay.' : 'Editors below change script defaults; Debug options change this replay context.'}</p>
     </> : <>
       <p>{effectiveThinkTimeLabel(script.config)} · {formatPacingTiming(script.config.pacing) || 'No pacing delay'}.</p>
       <p>Stop at the first applicable limit: {runtimeStopConditions(script.config).join(' · ')}.</p>

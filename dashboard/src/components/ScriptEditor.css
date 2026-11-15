@@ -9035,3 +9035,32 @@ span.script-outline-gutter { cursor: inherit; }
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+.debug-readonly-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle-fill);
+}
+
+.debug-readonly-banner p {
+  margin: 0;
+}
+
+.debug-readonly-note {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.runtime-settings-detail fieldset.runtime-readonly-fieldset:disabled {
+  opacity: 1;
+}
+
+.replay-variables-table { width: 100%; border-collapse: collapse; }
+.replay-variables-table th, .replay-variables-table td { padding: 4px 8px 4px 0; text-align: left; vertical-align: top; }
+.replay-variables-table input { width: 100%; }
+.replay-variables-table small { display: block; margin-top: 2px; color: var(--text-secondary); }

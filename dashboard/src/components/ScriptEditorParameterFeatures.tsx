@@ -211,6 +211,8 @@ export interface ParameterDataDialogProps {
   selectedParameterIdx: number | null
   script: ScriptData
   variant?: 'modal' | 'document'
+  /** Show the saved draft without any way to change it (Debug). */
+  readOnly?: boolean
 }
 
 function DataWorkspaceNavButton({
@@ -278,6 +280,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   selectedParameterIdx,
   script,
   variant = 'modal',
+  readOnly = false,
 } = props
   const [showAddParameterDialog, setShowAddParameterDialog] = useState(false)
   const [internalSection, setInternalSection] = useState<DataWorkspaceSection>('parameters')
@@ -443,14 +446,14 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         <div className="parameter-workspace-toolbar">
           <div><h3>Data and parameters</h3><p>Define parameters, edit this script&apos;s datasets, and see the shared data its scenarios supply.</p></div>
           <div className="parameter-workspace-actions">
-            <button type="button" className="btn btn-sm btn-secondary" disabled={!props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={openAddParameterModal}>+ Add Parameter</button>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
+            <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={openAddParameterModal}>+ Add Parameter</button>
             {props.onAddDataset && (
-              <button type="button" className="btn btn-sm btn-secondary" onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
+              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
                 Add dataset
               </button>
             )}
-            {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={!props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
+            {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
             {props.toolbarActions}
           </div>
         </div>
@@ -517,7 +520,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           </div>
           {selectedParameter && props.onRemoveParameter && (
             <div className="parameter-dialog-actions">
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => void requestRemoveParameter(selectedParameter.name)}>Delete parameter</button>
+              <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => void requestRemoveParameter(selectedParameter.name)}>Delete parameter</button>
             </div>
           )}
           {onClose && (
@@ -527,7 +530,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           )}
         </div>
         <div className="editor-dialog-body">
-          {pendingParameterDraft && (
+          {!readOnly && pendingParameterDraft && (
             <ParameterDraftPanel
               draft={pendingParameterDraft}
               onApplyPendingParameterDraft={onApplyPendingParameterDraft}
@@ -537,6 +540,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             />
           )}
           <ParameterDataDetail
+            readOnly={readOnly}
             onInspectUsage={props.onInspectUsage}
             onShowUsesInSource={props.onShowUsesInSource}
             onOpenDataset={() => {
@@ -585,12 +589,13 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   <EmptyState
                     title="No datasets yet."
                     hint="A dataset is a table of rows stored in this script."
-                    action={props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" onClick={props.onAddDataset}>Add dataset</button>}
+                    action={props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={props.onAddDataset}>Add dataset</button>}
                   />
                 )
                 : (
                   <ParameterDatasetWorkspace
                     {...props}
+                    readOnly={readOnly}
                     onPasteDataCells={onPasteDataCells}
                     rawDrafts={rawDrafts}
                     onRawDraftChange={updateRawDraftForSource}
@@ -615,7 +620,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             )}
           </div>
         </div>
-        {showAddParameterDialog && (
+        {!readOnly && showAddParameterDialog && (
           <AddParameterDialog
             canDeepScan={canDeepScan}
             deepScanning={deepScanning}
@@ -1009,6 +1014,7 @@ interface ParameterDataDetailProps {
   script: ScriptData
   selectedParameter: ParameterConfig | null
   selectedParameterIdx: number | null
+  readOnly?: boolean
 }
 
 function ParameterDataDetail({
@@ -1041,6 +1047,7 @@ function ParameterDataDetail({
   script,
   selectedParameter,
   selectedParameterIdx,
+  readOnly = false,
 }: ParameterDataDetailProps) {
   const [detailTab, setDetailTab] = useState<'info' | 'data' | 'usage'>('info')
   if (!selectedParameter || selectedParameterIdx === null) {
@@ -1049,7 +1056,7 @@ function ParameterDataDetail({
         <div className="parameter-empty-state">
           Select a parameter from the Parameters sidebar, or add one to start configuring runtime data.
         </div>
-        <button type="button" className="btn btn-sm btn-primary" onClick={onAddParameter}>+ Add Parameter</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={onAddParameter}>+ Add Parameter</button>
       </div>
     )
   }
@@ -1118,6 +1125,7 @@ function ParameterDataDetail({
           )}
         </p>
         <ParameterDataEditor
+          readOnly={readOnly}
           dataEditorMode={dataEditorMode[selectedSourceIndex] || 'grid'}
           history={dataSourceHistory[selectedSourceIndex]}
           index={selectedSourceIndex}
@@ -1267,6 +1275,7 @@ function ParameterDataDetail({
       <section className="parameter-detail-info" aria-label="Parameter settings" role="tabpanel" hidden={activeTab !== 'info'}>
         <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />
         <ParameterInfoPanel
+          readOnly={readOnly}
           columnIndexes={selectedColumnIndexes}
           dataSources={script.data_sources || []}
           onOpenDataset={onOpenDataset}
@@ -1302,6 +1311,7 @@ interface ParameterInfoPanelProps {
   selectedSource: DataSourceConfig | null
   selectedSourceIndex: number | null
   summary: { rows: number; columns: number } | null
+  readOnly?: boolean
 }
 
 function ParameterInfoPanel({
@@ -1316,6 +1326,7 @@ function ParameterInfoPanel({
   selectedSource,
   selectedSourceIndex,
   summary,
+  readOnly = false,
 }: ParameterInfoPanelProps) {
   const { catalog } = useDslParameterCatalog()
   const parameterType = parameter.type || 'list'
@@ -1335,12 +1346,13 @@ function ParameterInfoPanel({
     <div className="parameter-info-panel">
       <ParameterForm
         mode="author"
+        disabled={readOnly}
         parameter={parameter}
         catalog={catalog}
         dataSources={dataSources}
         parameterNames={sameLineOptions.map(option => option.value)}
         columnsForSource={source => parseInlineData(source).columns}
-        nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} onRename={name => onUpdateParameter('name', name)} />}
+        nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
         onChange={patch => {
           for (const [field, value] of Object.entries(patch)) {
             onUpdateParameter(field as keyof ParameterConfig, value)

@@ -1,3 +1,5 @@
+import DebugSessionVariables from './DebugSessionVariables'
+import { DebugParameterInspector } from './DebugParameterInspector'
 import LiveTableSandboxEditor from './LiveTableSandboxEditor'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import type { RequestResponseInspectorTab, ResponseActions } from './requestResponseInspectorModel'
@@ -242,6 +244,8 @@ export interface ScriptReplayDebuggerViewProps {
   scriptLevelIssues: AuthoringIssue[]
   selectedOutlineParameterName: string | null
   selectOutlineParameter: (parameterName: string) => void
+  /** Selects a parameter for the Debug inspector without leaving the debugger. */
+  onSelectDebugParameter: (parameterName: string) => void
   parameterReferenceCounts: Map<string, number>
   onSelectDebugItem: (item: DebugRailRenderRow, hasEvidence: boolean) => void
   setBreakOnFailure: (enabled: boolean) => Promise<void>
@@ -334,6 +338,7 @@ export function ScriptReplayDebuggerView({
   selectedOutlineParameterName,
   onEditParameterDefinition,
   selectOutlineParameter,
+  onSelectDebugParameter,
   parameterReferenceCounts,
   onSelectDebugItem,
   setBreakOnFailure,
@@ -723,20 +728,13 @@ export function ScriptReplayDebuggerView({
                     />
                     {runIdError && <small id="debug-run-id-error" role="alert" style={{ color: 'var(--danger-text)', display: 'block', marginTop: '4px' }}>{runIdError}</small>}
                   </label>
-                  <div className="full-width replay-variables-field">
-                    <span>Session Variables JSON</span>
-                    <div className="replay-variables-editor" style={{ border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', marginTop: '6px' }}>
-                      <textarea
-                        aria-label="Session Variables JSON"
-                        aria-invalid={Boolean(variablesError)}
-                        aria-describedby={variablesError ? 'debug-variables-error' : undefined}
-                        value={replayOptions.variablesText}
-                        onChange={event => setReplayOptions(prev => ({ ...prev, variablesText: event.target.value }))}
-                        rows={5}
-                      />
-                    </div>
-                    {variablesError && <small id="debug-variables-error" role="alert" style={{ color: 'var(--danger-text)', display: 'block', marginTop: '4px' }}>{variablesError}</small>}
-                  </div>
+                  <DebugSessionVariables
+                    value={replayOptions.variablesText}
+                    error={variablesError}
+                    script={script}
+                    usage={dataUsage}
+                    onChange={variablesText => setReplayOptions(prev => ({ ...prev, variablesText }))}
+                  />
                   <LiveTableSandboxEditor value={replayOptions.liveTableSeedsText} usage={dataUsage} onChange={liveTableSeedsText => setReplayOptions(prev => ({ ...prev, liveTableSeedsText }))} />
                 </fieldset>
                 <LazyLoadBoundary title="Session runtime overrides could not be loaded.">
@@ -854,7 +852,7 @@ export function ScriptReplayDebuggerView({
                             className={`debug-outline-parameter${selected ? ' selected' : ''}`}
                             aria-pressed={selected}
                             disabled={!parameter.name}
-                            onClick={() => { if (parameter.name) { selectOutlineParameter(parameter.name); setDebuggerTab('variables'); setVariablesSubtab('values'); setNarrowPane('inspector') } }}
+                            onClick={() => { if (parameter.name) { onSelectDebugParameter(parameter.name); setDebuggerTab('variables'); setVariablesSubtab('values'); setNarrowPane('inspector') } }}
                           >
                             <span>{parameter.name || `Parameter ${index + 1}`}</span>
                             <small>{parameter.type || 'list'} · {referenceCount} ref{referenceCount === 1 ? '' : 's'}</small>
@@ -1104,6 +1102,20 @@ export function ScriptReplayDebuggerView({
                           <ParameterDefinitionGuide script={script} />
                         ) : (
                           <>
+                            {selectedOutlineParameterName && (
+                              <DebugParameterInspector
+                                script={script}
+                                name={selectedOutlineParameterName}
+                                values={replayVariableInspector}
+                                event={selectedReplayEvent}
+                                matchesDraft={replayMatchesCurrentScript}
+                                evidenceUnavailable={runtimeVariablesUnavailable}
+                                runtimeParameter={currentRuntimeSnapshot?.parameters.find(item => item.name === selectedOutlineParameterName)}
+                                currentMode={runtimeInspectionMode === 'current'}
+                                onFindUsages={() => selectOutlineParameter(selectedOutlineParameterName)}
+                                onEdit={onEditParameterDefinition}
+                              />
+                            )}
                             <DebugVariableWatches script={script} replaying={replaying} events={debugEvents} seed={seedVariables} latest={replayVariableInspector} evidenceUnavailable={runtimeVariablesUnavailable} historyIncomplete={Boolean(replaying || replayReport?.dropped_event_count || replayReport?.truncated_event_evidence_count || browserReplaySession?.dropped_event_count || browserReplaySession?.report?.truncated_event_evidence_count)} selected={selectedReplayEventIndex} onSelect={jumpToEvent} snapshot={currentRuntimeSnapshot} currentReason={currentRuntimeReason} mode={runtimeInspectionMode} onModeChange={onRuntimeInspectionMode} completed={Boolean(replayReport?.completed_at)} finalValuesRecorded={Boolean(replayReport?.completed_at && replayReport?.final_variables)} canInspectFrame={canInspectRuntimeFrame} onInspectFrame={frame => { onInspectRuntimeFrame(frame); setNarrowPane('editor') }} />
                             {replayVariableTimeline.length > 0 && (
                               <div className="replay-variable-timeline">

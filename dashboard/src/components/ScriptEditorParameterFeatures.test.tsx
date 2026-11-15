@@ -486,3 +486,85 @@ describe('ParameterDefinitionsSection format dialects', () => {
     expect(onUpdate).toHaveBeenCalledWith(0, 'format_dialect', undefined)
   })
 })
+
+describe('ParameterDataDialog readOnly', () => {
+  it('offers no way to change parameters or datasets when read-only', async () => {
+    const onSelectParameter = vi.fn()
+    const onSelectDataSource = vi.fn()
+    const onSectionChange = vi.fn()
+    let section: 'parameters' | 'datasets' | 'shared' = 'parameters'
+    const props = dialogProps(
+      {
+        name: 'demo',
+        version: '1',
+        protocol: 'http',
+        config: { base_url: 'https://example.test' },
+        actions: [],
+        data_sources: [
+          { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,secret\n' },
+        ],
+        parameters: [
+          { name: 'user', type: 'file', data_source: 'users', column: 'username' },
+        ],
+      },
+      {
+        readOnly: true,
+        selectedParameterIdx: 0,
+        openDataEditor: 0,
+        variant: 'document',
+        onAddDataset: vi.fn(),
+        onRemoveParameter: vi.fn(),
+        onRemoveDataSource: vi.fn(),
+        onCreateParameter: vi.fn(),
+        onMoveDatasetToPool: vi.fn(),
+        onUndoStructure: vi.fn(),
+        canUndoStructure: true,
+        onSelectParameter,
+        onSelectDataSource,
+        onSectionChange: next => {
+          onSectionChange(next)
+          section = next
+        },
+      },
+    )
+
+    const renderDialog = () => root.render(<ParameterDataDialog {...props} section={section} />)
+    await act(async () => renderDialog())
+
+    const btn = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === label)
+
+    expect(btn('+ Add Parameter')?.disabled).toBe(true)
+    expect(btn('Add dataset')?.disabled).toBe(true)
+    expect(btn('Undo structural edit')?.disabled).toBe(true)
+    expect(btn('Move to a data pool')).toBeUndefined()
+    expect((container.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement).disabled).toBe(true)
+
+    const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+    expect(navButtons.length).toBeGreaterThan(0)
+    expect(navButtons.every(node => !node.disabled)).toBe(true)
+
+    await act(async () => btn('Data')?.click())
+    await act(async () => btn('Usage')?.click())
+    await act(async () => btn('Settings')?.click())
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
+    })
+    await act(async () => renderDialog())
+
+    const fileTypeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="File type for users"]')
+    expect(fileTypeSelect).not.toBeNull()
+    expect(fileTypeSelect?.matches(':disabled')).toBe(true)
+
+    for (const [key, value] of Object.entries(props)) {
+      if (
+        typeof value === 'function' &&
+        'mock' in value &&
+        !['onSelectParameter', 'onSelectDataSource', 'onSectionChange'].includes(key)
+      ) {
+        expect(value, `${key} should not be called`).not.toHaveBeenCalled()
+      }
+    }
+    expect(onSectionChange).toHaveBeenCalledWith('datasets')
+  })
+})

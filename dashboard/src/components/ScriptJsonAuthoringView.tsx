@@ -78,6 +78,8 @@ export interface ScriptCodePaneProps {
   onFormat: () => void
   onReset: () => void
   onRequestParameterize?: (selection: JsonPaneSelectionRequest) => void
+  /** Why the pane cannot be edited, shown on the Read-only pill. */
+  readOnlyReason?: string
 }
 
 export function ScriptCodePane({
@@ -107,6 +109,7 @@ export function ScriptCodePane({
   onFormat,
   onReset,
   onRequestParameterize,
+  readOnlyReason,
 }: ScriptCodePaneProps) {
   const viewRef = useRef<EditorView | null>(null)
   const onDocumentChangeRef = useRef(onChange)
@@ -296,7 +299,7 @@ export function ScriptCodePane({
         <div className="script-code-status-row">
           <span className={`script-code-status ${status}`}>{statusMessage}</span>
           {!jsonEditEnabled && (
-            <span className="script-code-readonly-pill" title={allowDirectEdit ? 'The JSON mirrors the structured editor. Click Edit JSON to change it directly.' : 'Switch to Full Script JSON to edit raw JSON directly.'}>Read-only</span>
+            <span className="script-code-readonly-pill" title={readOnlyReason ?? (allowDirectEdit ? 'The JSON mirrors the structured editor. Click Edit JSON to change it directly.' : 'Switch to Full Script JSON to edit raw JSON directly.')}>Read-only</span>
           )}
           <button type="button" className="btn btn-sm btn-ghost" onClick={handleOpenSearch} title="Find in script (⌘F / Ctrl+F)">Find</button>
           <CodeLineWrapToggle
@@ -401,6 +404,7 @@ export function ScriptJsonScopeBar({
 
 export function ScriptJsonDocument({
   fullScriptOnly = false,
+  readOnly = false,
   scope,
   selectedJsonText,
   showSelectedActionJson,
@@ -417,6 +421,7 @@ export function ScriptJsonDocument({
   sourceActions,
 }: {
   fullScriptOnly?: boolean
+  readOnly?: boolean
   scope: AuthorJsonScope | null
   selectedJsonText: string
   showSelectedActionJson: boolean
@@ -457,7 +462,9 @@ export function ScriptJsonDocument({
     return (
       <>
         {scopeBar}
-        <p className="author-source-scope-help">This view shows only the selected action. <button type="button" className="btn btn-sm btn-secondary" onClick={() => { setPendingFullScriptEdit(true); onShowFullScriptJson(true) }}>Edit in Full Script JSON</button> Whole-script editing preserves all action fields.</p>
+        {!readOnly && (
+          <p className="author-source-scope-help">This view shows only the selected action. <button type="button" className="btn btn-sm btn-secondary" onClick={() => { setPendingFullScriptEdit(true); onShowFullScriptJson(true) }}>Edit in Full Script JSON</button> Whole-script editing preserves all action fields.</p>
+        )}
         <ScriptCodePane
           value={selectedJsonText}
           status="synced"
@@ -466,6 +473,7 @@ export function ScriptJsonDocument({
           activeRange={null}
           actionCount={1}
           allowDirectEdit={false}
+          readOnlyReason={readOnly ? 'Editing is off while debugging.' : undefined}
           ariaLabel={selectedTitle}
           title={selectedTitle}
           subtitle={scope.path.replace(/^script\./, '')}
@@ -482,14 +490,26 @@ export function ScriptJsonDocument({
   return (
     <>
       {scopeBar}
-      <ScriptCodePane {...sourcePane} defaultEditEnabled={pendingFullScriptEdit || sourcePane.defaultEditEnabled} />
-      <ActionParameterMenu
-        selectionState={selectionState}
-        onOpenParameterEditor={onOpenParameterEditor}
-        onOpenExistingParameter={onOpenExistingParameter}
-        onOpenOccurrenceReview={onOpenOccurrenceReview}
-        variant="json"
-      />
+      {readOnly ? (
+        <ScriptCodePane
+          {...sourcePane}
+          allowDirectEdit={false}
+          defaultEditEnabled={false}
+          onRequestParameterize={undefined}
+          readOnlyReason="Editing is off while debugging."
+        />
+      ) : (
+        <>
+          <ScriptCodePane {...sourcePane} defaultEditEnabled={pendingFullScriptEdit || sourcePane.defaultEditEnabled} />
+          <ActionParameterMenu
+            selectionState={selectionState}
+            onOpenParameterEditor={onOpenParameterEditor}
+            onOpenExistingParameter={onOpenExistingParameter}
+            onOpenOccurrenceReview={onOpenOccurrenceReview}
+            variant="json"
+          />
+        </>
+      )}
     </>
   )
 }

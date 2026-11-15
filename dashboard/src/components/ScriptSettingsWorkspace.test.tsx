@@ -185,4 +185,9 @@ describe('settings workspace review regressions', () => {
     expect(container.textContent).toContain('Replay executes one virtual user')
     expect(script.config.think_time?.ignore).toBeUndefined()
   })
+
+  it('labels the script defaults as viewed when read-only', () => {
+    act(() => root.render(<RuntimeContextSummary script={script} readOnly />))
+    expect(container.querySelector('.runtime-context-toolbar')?.textContent).toContain('Viewing: Script defaults')
+  })
 })

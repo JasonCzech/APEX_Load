@@ -7533,22 +7533,23 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
     })
     await flushReact()
-    await act(async () => { findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!.click() })
-    const baseUrlInput = () => container.querySelector<HTMLInputElement>('[data-testid="debug-session-runtime-overrides"] [data-override-path="base_url"] input')
-    await vi.waitFor(() => expect(baseUrlInput()).toBeTruthy())
-    await act(async () => { changeInputValue(baseUrlInput()!, 'https://staging.example.test') })
 
-    // An unapplied edit in the Source JSON pane (the debugger's DSL panel stays mounted while hidden).
+    // An unapplied edit in Author's Source JSON pane stays unapplied when switching to Debug.
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await flushReact()
     const dslPanel = () => container.querySelector<HTMLElement>(`#${findCenterTab(container, 'DSL')!.getAttribute('aria-controls')}`)!
-    const editJson = findButtonByText(dslPanel(), 'Edit JSON')
-    if (editJson) await act(async () => editJson.click())
     const code = () => dslPanel().querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
     const edited = JSON.parse(code().value) as { script: ScriptDefinition }
     edited.script.name = 'Checkout Flow (edited)'
     await act(async () => changeTextareaValue(code(), JSON.stringify(edited, null, 2)))
     await flushReact()
-    expect(findButtonByText(dslPanel(), 'Apply changes')).toBeDefined()
+    expect(dslPanel().querySelector('.script-code-status.dirty')).not.toBeNull()
+
+    await act(async () => { findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!.click() })
+    const baseUrlInput = () => container.querySelector<HTMLInputElement>('[data-testid="debug-session-runtime-overrides"] [data-override-path="base_url"] input')
+    await vi.waitFor(() => expect(baseUrlInput()).toBeTruthy())
+    await act(async () => { changeInputValue(baseUrlInput()!, 'https://staging.example.test') })
 
     const overrides = () => container.querySelector<HTMLElement>('[data-testid="debug-session-runtime-overrides"]')!
     const promote = findButtonByText(overrides(), 'Promote session overrides to script')!
@@ -8091,14 +8092,12 @@ describe('ScriptEditor', () => {
     // its editor is driven directly: switching tabs would unmount the inspector,
     // and a remount with dirty JSON starts the tester plain (no Update).
     const dslPanel = () => container.querySelector<HTMLElement>(`#${findCenterTab(container, 'DSL')!.getAttribute('aria-controls')}`)!
-    const editJson = findButtonByText(dslPanel(), 'Edit JSON')
-    if (editJson) await act(async () => editJson.click())
     const code = () => dslPanel().querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
     const edited = JSON.parse(code().value) as { script: ScriptDefinition }
     edited.script.name = 'Checkout Flow (edited)'
     await act(async () => changeTextareaValue(code(), JSON.stringify(edited, null, 2)))
     await flushReact()
-    expect(findButtonByText(dslPanel(), 'Apply changes')).toBeDefined()
+    expect(dslPanel().querySelector('.script-code-status.dirty')).not.toBeNull()
     expect(Array.from(correlation().querySelectorAll('h4')).some(node => node.textContent === 'Testing the failing extractor c_cshc')).toBe(true)
     const update = Array.from(correlation().querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Update extractor c_cshc')!
     expect(update).toBeDefined()
@@ -14641,7 +14640,9 @@ describe('ScriptEditor', () => {
       await act(async () => { modeChip('Debug').click() })
       const options = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
       if (options.getAttribute('aria-expanded') !== 'true') await act(async () => { options.click() })
-      await act(async () => { changeTextareaValue(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Session Variables JSON"]')!, text) })
+      const editJsonButton = findButtonByText(container, 'Edit as JSON')
+      if (editJsonButton) await act(async () => { editJsonButton.click() })
+      await act(async () => { changeTextareaValue(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Session variables (JSON)"]')!, text) })
       await flushReact()
     }
 
@@ -17821,5 +17822,193 @@ describe('ScriptEditor', () => {
     expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
+  })
+
+  it('makes the DSL tab read-only in Debug and returns to it in Author', async () => {
+    const modeChip = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
+        chip => chip.textContent?.trim() === label,
+      )!
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={initialScript} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { modeChip('Debug').click() })
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
+    await flushReact()
+
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    expect(findButtonByText(container, 'Edit JSON')).toBeUndefined()
+
+    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
+    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    await flushReact()
+
+    expect(modeChip('Author').classList.contains('active')).toBe(true)
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+    expect(findButtonByText(container, 'Edit JSON')).toBeDefined()
+  })
+
+  it('keeps the saved draft unchanged from the Data and parameters tab in Debug', async () => {
+    const modeChip = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
+        chip => chip.textContent?.trim() === label,
+      )!
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor
+            initialScript={{
+              ...initialScript,
+              data_sources: [
+                { name: 'users', type: 'csv', strategy: 'sequential', inline_data: 'username\nalice\n', first_row_header: true },
+              ],
+            }}
+          />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { modeChip('Debug').click() })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    await flushReact()
+
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
+    })
+    await flushReact()
+
+    const datasetTable = () => container.querySelector('section[aria-label="Dataset users"] table tbody')
+    expect(datasetTable()?.querySelector('input.data-grid-input')).toBeNull()
+    expect(datasetTable()?.textContent).toContain('alice')
+
+    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
+    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    await flushReact()
+
+    expect(modeChip('Author').classList.contains('active')).toBe(true)
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
+    expect(datasetTable()?.querySelector('input.data-grid-input')).not.toBeNull()
+  })
+
+  it('shows Runtime settings read-only in Debug with a way back to Author', async () => {
+    const modeChip = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
+        chip => chip.textContent?.trim() === label,
+      )!
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={initialScript} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { modeChip('Debug').click() })
+    await act(async () => { findCenterTab(container, 'Runtime Settings')?.click() })
+    await flushReact()
+
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    expect(container.querySelector<HTMLElement>('.runtime-settings-detail fieldset.runtime-readonly-fieldset')).not.toBeNull()
+    const baseUrlInput = container.querySelector<HTMLInputElement>('.runtime-settings-detail input')
+    expect(baseUrlInput?.matches(':disabled')).toBe(true)
+
+    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
+    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    await flushReact()
+
+    expect(modeChip('Author').classList.contains('active')).toBe(true)
+    expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.runtime-settings-detail fieldset.runtime-readonly-fieldset')).toBeNull()
+    expect(container.querySelector('[role="tablist"][aria-label="Runtime settings sections"] [aria-selected="true"]')?.id).toBe('runtime-settings-tab-script_config')
+  })
+
+  it('keeps Debug on its current document when a parameter is chosen in the outline', async () => {
+    const modeChip = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
+        chip => chip.textContent?.trim() === label,
+      )!
+    const parameterizedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{ ...initialScript.actions[0], body: '{"session":"{{param.session_id}}"}' }],
+    }
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={parameterizedScript} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { modeChip('Debug').click() })
+    await flushReact()
+
+    const activeTabBefore = Array.from(container.querySelectorAll<HTMLButtonElement>('.center-tab-button'))
+      .find(tab => tab.getAttribute('aria-selected') === 'true')?.textContent?.trim()
+    expect(activeTabBefore).toBeTruthy()
+
+    const sessionId = Array.from(container.querySelectorAll<HTMLButtonElement>('.debug-outline-parameters button'))
+      .find(button => button.textContent?.startsWith('session_id'))!
+    await act(async () => { sessionId.click() })
+    await flushReact()
+
+    expect(findCenterTab(container, activeTabBefore!)?.getAttribute('aria-selected')).toBe('true')
+    const inspector = container.querySelector<HTMLElement>('section[aria-label="Debug parameter session_id"]')!
+    expect(inspector).not.toBeNull()
+
+    await act(async () => { findButtonByText(inspector, 'Edit definition in Author')!.click() })
+    await flushReact()
+
+    expect(modeChip('Author').classList.contains('active')).toBe(true)
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
+  })
+
+  it('tells where a session value can be overridden and opens Debug options', async () => {
+    const modeChip = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
+        chip => chip.textContent?.trim() === label,
+      )!
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarContributionHarness />
+          <ScriptEditor initialScript={initialScript} />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushReact()
+
+    await act(async () => { modeChip('Debug').click() })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+    await flushReact()
+
+    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
+    expect(banner.textContent).toContain('Parameters cannot be overridden for a session')
+    expect(banner.textContent).toContain('{{data.<dataset>.<column>}}')
+
+    await act(async () => { findButtonByText(banner, 'Open Debug options')?.click() })
+    await flushReact()
+
+    const debugOptionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      button => button.textContent?.startsWith('Debug options'),
+    )!
+    expect(debugOptionsBtn.getAttribute('aria-expanded')).toBe('true')
+    const heading = Array.from(container.querySelectorAll('h3')).find(h => h.textContent === 'Session variables')
+    expect(heading).toBeDefined()
   })
 })

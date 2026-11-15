@@ -245,6 +245,12 @@ export interface ScriptRuntimeSettingsViewProps {
   saveTitle?: string
   saving?: boolean
   script: ScriptDefinition
+  /** Show the script's settings without changing them (Debug). */
+  readOnly?: boolean
+}
+
+function ReadOnlyFieldset({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
+  return readOnly ? <fieldset disabled className="runtime-readonly-fieldset">{children}</fieldset> : <>{children}</>
 }
 
 interface ExtendedQuotaPacingConfig {
@@ -382,6 +388,7 @@ export function ScriptRuntimeSettingsView({
   saveTitle,
   saving = false,
   script,
+  readOnly = false,
 }: ScriptRuntimeSettingsViewProps) {
   const [search, setSearch] = useState('')
   const [modifiedOnly, setModifiedOnly] = useState(false)
@@ -432,6 +439,7 @@ export function ScriptRuntimeSettingsView({
   const selectRuntimeSettingsSection = onSelectSection
   const setActiveHTTPTransportTab = onSelectHTTPTransportTab
   const updateField = (path: string, value: unknown) => {
+    if (readOnly) return
     if (onUpdateField) {
       onUpdateField(path, value)
       return
@@ -441,6 +449,7 @@ export function ScriptRuntimeSettingsView({
     }
   }
   const updateProtocol = (protocol: string) => {
+    if (readOnly) return
     if (onUpdateProtocol) {
       onUpdateProtocol(protocol)
       return
@@ -613,7 +622,7 @@ export function ScriptRuntimeSettingsView({
       </button>
     </div>
   </div>}
-  <RuntimeContextSummary script={script} debug={debugContext}>
+  <RuntimeContextSummary script={script} debug={debugContext} readOnly={readOnly}>
     <label className="runtime-settings-search">Find setting<input type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Timing, proxy, logging…" /></label>
     <label className="checkbox-label runtime-settings-modified-toggle"><input type="checkbox" checked={modifiedOnly} onChange={event => setModifiedOnly(event.target.checked)} />Modified only</label>
   </RuntimeContextSummary>
@@ -642,6 +651,7 @@ export function ScriptRuntimeSettingsView({
   </nav>
   <div className="runtime-settings-detail" role="tabpanel" id="runtime-settings-tab-panel" aria-labelledby={activeSectionIsVisible ? `runtime-settings-tab-${activeSection}` : 'runtime-settings-active-heading'}>
   <h3 id="runtime-settings-active-heading" className="runtime-active-heading">{RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === activeSection)?.label}</h3>
+  <ReadOnlyFieldset readOnly={readOnly}>
   {/* Script Configuration */}
   <div className={`settings-section ${runtimeSectionIsActive('script_config') ? 'open' : ''}`}>
     <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('script_config')}>
@@ -2860,6 +2870,7 @@ export function ScriptRuntimeSettingsView({
     />
   )}
   <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === activeSection)?.fields || []} sectionId={activeSection} sectionLabel={RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === activeSection)?.label} />
+  </ReadOnlyFieldset>
   </div>
 </div>
 </section>
