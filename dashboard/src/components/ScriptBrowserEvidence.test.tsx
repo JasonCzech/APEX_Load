@@ -343,6 +343,27 @@ describe('selected browser evidence', () => {
       const closeBtn = Array.from(unavailableCard.querySelectorAll('button')).find(b => b.textContent === 'Close')!
       await act(async () => closeBtn.click())
       expect(onDismiss).toHaveBeenCalledOnce()
+
+      // The editor's finished card for a replay that failed before any step
+      // because the browser engine is not installed names that cause.
+      const runtimeWarning = 'Playwright webkit runtime is unavailable: stat /cache/webkit-2311/pw_run.sh: no such file or directory. Run `npx playwright install webkit` before replaying this browser script.'
+      await act(async () => root.render(
+        <ScriptBrowserEvidence
+          event={event}
+          running={false}
+          nativeReplaySessionId="webkit-session-1"
+          nativeReplayRunning={false}
+          nativeReplayReport={{ replay_session_id: 'webkit-session-1', group: 'g', protocol: 'browser', started_at: '2026-11-15T18:04:42Z', completed_at: '2026-11-15T18:04:43Z', success: false, error: runtimeWarning, events: [] }}
+          nativeReplayHarAvailable={false}
+          onStartNativeReplay={async () => 'webkit-session-1'}
+          onDismissNativeReplay={onDismiss}
+        />,
+      ))
+      const runtimeCard = host.querySelector<HTMLElement>('[data-testid="replay-progress"]')!
+      expect(runtimeCard.querySelector('.brp-status')?.textContent).toBe('Browser runtime unavailable')
+      expect(runtimeCard.querySelector('[role="alert"]')?.textContent).toBe(runtimeWarning)
+      expect(runtimeCard.textContent).not.toContain('0 passed · 0 failed')
+
     } finally {
       await act(async () => root.unmount())
       host.remove()

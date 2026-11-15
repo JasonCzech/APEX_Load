@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react'
 import type { BrowserReplayEvent, BrowserReplayReport, ReplayRepairSuggestion } from '../types/replay'
 import BrowserReplayHARDownloads from './BrowserReplayHARDownloads'
 import BrowserReplayProgress from './BrowserReplayProgress'
+import { isBrowserRuntimeUnavailableError } from './browserRuntimeWarning'
 import SnapshotBodyPreview from './SnapshotBodyPreview'
 import SnapshotTextPreview from './SnapshotTextPreview'
 import RepairSuggestionList from './RepairSuggestionList'
@@ -46,13 +47,18 @@ function CompletedNativeReplayCard({
   const passed = real.filter(ev => ev.success).length
   const failed = real.filter(ev => !ev.success).length
   const reportSuggestions: ReplayRepairSuggestion[] = unavailable || evidenceUnavailable ? [] : (safeReport?.repair_suggestions ?? [])
+  // A replay that failed before any step because the browser engine is not
+  // installed names that cause instead of an empty pass/fail tally.
+  const runtimeUnavailable = phase === 'failed' && real.length === 0 && isBrowserRuntimeUnavailableError(safeReport?.error)
+    ? safeReport.error
+    : null
   return (
     <div className="brp-replay-progress" data-testid="replay-progress">
       <div className="brp-replay-header">
         <span className={`brp-status brp-replay-${phase}`}>
-          {phase === 'completed' ? 'Verified ✓' : phase === 'failed' ? 'Issues found' : 'Stopped'}
+          {phase === 'completed' ? 'Verified ✓' : runtimeUnavailable ? 'Browser runtime unavailable' : phase === 'failed' ? 'Issues found' : 'Stopped'}
         </span>
-        <span className="brp-replay-counts">{passed} passed · {failed} failed</span>
+        {!runtimeUnavailable && <span className="brp-replay-counts">{passed} passed · {failed} failed</span>}
         {onDismiss && <button type="button" className="rec-inline-action" onClick={onDismiss}>Close</button>}
       </div>
       {showVerifiedArtifacts && <BrowserReplayHARDownloads sessionId={sessionId} />}
@@ -63,6 +69,9 @@ function CompletedNativeReplayCard({
           <p>Script fingerprint: {safeReport.script_hash || 'Unavailable'}</p>
           <p>{safeReport.completed_at}</p>
         </details>
+      )}
+      {runtimeUnavailable && (
+        <div className="brp-replay-empty" role="alert">{runtimeUnavailable}</div>
       )}
       {unavailable && (
         <div className="brp-replay-empty" role="alert">Replay session could not be confirmed. Start verification again.</div>

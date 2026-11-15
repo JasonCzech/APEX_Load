@@ -284,6 +284,7 @@ import {
   hasRunToBreakpointTarget,
 } from './scriptEditorReplayModel'
 import { useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
+import { replaySessionFailureMessage } from './browserRuntimeWarning'
 import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariablesForInspection, runtimeEvidenceUnavailable } from './runtimeVariableEvidence'
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { ScriptReplayDebuggerView } from './ScriptReplayDebuggerView'
@@ -2702,7 +2703,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         phase: terminalPhase,
         report: msgReport,
         events: mergedEvents,
-        sessionError: msg.session?.error || (typeof msg.error === 'string' ? msg.error : undefined),
+        sessionError: replaySessionFailureMessage(msg.session, mergedEvents) || (typeof msg.error === 'string' ? msg.error : undefined),
         runtimeEvidenceUnavailable: msgEvidenceUnavailable,
       })
       return
@@ -4592,7 +4593,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             phase: terminalPhase,
             report: sessionReport,
             events: mergedEvents,
-            sessionError: session.error,
+            sessionError: replaySessionFailureMessage(session, mergedEvents),
             runtimeEvidenceUnavailable: stopEvidenceUnavailable,
           })
         }
@@ -5673,7 +5674,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             phase: terminalPhase,
             report: sessionReport,
             events: mergedEvents,
-            sessionError: session.error,
+            sessionError: replaySessionFailureMessage(session, mergedEvents),
             runtimeEvidenceUnavailable: pollEvidenceUnavailable,
           })
           return
@@ -9060,7 +9061,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     phase: initialStatus,
                     report: initialReport,
                     events: initialEvents,
-                    sessionError: response.session?.error,
+                    sessionError: replaySessionFailureMessage(response.session, initialEvents),
                     runtimeEvidenceUnavailable: initialEvidenceUnavailable,
                   })
                 }
@@ -9120,7 +9121,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     phase: terminalPhase,
                     report: sessionReport,
                     events: mergedEvents,
-                    sessionError: session.error,
+                    sessionError: replaySessionFailureMessage(session, mergedEvents),
                     runtimeEvidenceUnavailable: sessionEvidenceUnavailable,
                   })
                 }
