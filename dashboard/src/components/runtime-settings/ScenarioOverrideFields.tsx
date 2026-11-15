@@ -331,6 +331,8 @@ export interface ClearableTextOverrideInputProps {
   inheritsValue: boolean
   inheritPlaceholder?: string
   multiline?: boolean
+  /** The longest value the field accepts. */
+  maxLength?: number
   /** undefined returns to inherited, "" overrides with no value. */
   onChange: (next: string | undefined) => void
 }
@@ -341,7 +343,7 @@ export interface ClearableTextOverrideInputProps {
  * the field runs empty instead of with what a lower layer sets. Erasing typed
  * text returns to the state before typing (the clear, or inherit).
  */
-export function ClearableTextOverrideInput({ label, path, value, inheritsValue, inheritPlaceholder, multiline, onChange }: ClearableTextOverrideInputProps) {
+export function ClearableTextOverrideInput({ label, path, value, inheritsValue, inheritPlaceholder, multiline, maxLength, onChange }: ClearableTextOverrideInputProps) {
   const cleared = value === ''
   const emitFor = useValueBeforeTyping(value, path)
   const common = {
@@ -349,6 +351,7 @@ export function ClearableTextOverrideInput({ label, path, value, inheritsValue, 
     'aria-label': label,
     value: value ?? '',
     placeholder: cleared ? 'No value (overrides inherited)' : inheritPlaceholder,
+    maxLength,
     onChange: (event: { target: { value: string } }) => onChange(emitFor(event.target.value)),
   }
   return (

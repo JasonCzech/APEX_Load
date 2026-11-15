@@ -970,6 +970,36 @@ describe('RuntimeSettingsGroupEditor protocol override tabs (round-4 fixes)', ()
     expect((lastRow()?.override_fields ?? []).filter(path => path.startsWith('java_vuser.param_'))).toEqual([])
   })
 
+  it('warns while only one parameter delimiter is set and limits each to 8 characters', () => {
+    mount({ group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '' } } })
+    clickTab('Java VUser')
+    const left = () => control<HTMLInputElement>('Parameter left delimiter', 'input')
+    const right = () => control<HTMLInputElement>('Parameter right delimiter', 'input')
+    const warnings = () => Array.from(container.querySelectorAll('[data-testid="java-vuser-delimiter-pair-warning"]'))
+    expect(left().maxLength).toBe(8)
+    expect(right().maxLength).toBe(8)
+    expect(warnings()).toHaveLength(0)
+    typeInto(left(), '<')
+    blur(left())
+    setInput(right(), '>')
+    blur(right())
+    expect(warnings()).toHaveLength(0)
+    // Erasing the left one keeps the edited right one: the run refuses one delimiter alone.
+    setInput(left(), '')
+    expect(lastRow()?.java_vuser).toEqual({ param_right_brace: '>' })
+    expect(warnings()).toHaveLength(1)
+    expect(warnings()[0].getAttribute('role')).toBe('alert')
+    expect(warnings()[0].textContent).toContain('Set both delimiters or reset both')
+    // Retyping the erased side clears the warning.
+    typeInto(left(), '<')
+    expect(warnings()).toHaveLength(0)
+    setInput(left(), '')
+    expect(warnings()).toHaveLength(1)
+    // So does resetting the pair.
+    click(resetButton('java_vuser.param_right_brace')!)
+    expect(warnings()).toHaveLength(0)
+  })
+
   it('drops a partner pinned at the default beside a pair a lower layer cleared', () => {
     mount({
       group: { name: 'LR Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { param_left_brace: '<<', param_right_brace: '>>' } } },

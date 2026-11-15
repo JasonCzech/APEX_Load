@@ -302,6 +302,50 @@ describe('WebHttpTab enum vocabulary', () => {
     expect(setWeb).toHaveBeenLastCalledWith({ data_formatting: { auto_detect: true } })
   })
 
+  it('offers exactly the transforms the validator accepts and keeps an unsupported stored one visible', async () => {
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const validateGo = readFileSync(`${cwd}/../pkg/dsl/validate.go`, 'utf8') as string
+    const body = /func isAllowedDataFormattingTransform\(value string\) bool \{([\s\S]*?)\n\}/.exec(validateGo)?.[1] ?? ''
+    const accepted = Array.from(body.matchAll(/"([a-z0-9_]+)"/g), match => match[1])
+    expect(accepted.length).toBeGreaterThan(0)
+
+    const setWeb = vi.fn()
+    render({ data_formatting: { chain: [{ type: 'base64' }, { type: 'base64_decode' }] } }, setWeb)
+    const selects = Array.from(container.querySelectorAll<HTMLSelectElement>('select[aria-label="Transform type"]'))
+    expect(selects).toHaveLength(2)
+    const enabledValues = (select: HTMLSelectElement) => Array.from(select.options).filter(option => !option.disabled && option.value !== '').map(option => option.value)
+    expect(enabledValues(selects[0])).toEqual(accepted)
+    expect(selects[0].value).toBe('base64')
+    // A stored value the validator refuses stays shown so it can be replaced, but is not offered anew.
+    expect(selects[1].value).toBe('base64_decode')
+    const stored = Array.from(selects[1].options).find(option => option.value === 'base64_decode')
+    expect(stored?.disabled).toBe(true)
+    expect(stored?.textContent).toBe('base64_decode (stored value, not supported here)')
+    expect(enabledValues(selects[1])).toEqual(accepted)
+    expect(container.querySelector('[placeholder*="base64_decode"]')).toBeNull()
+
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(selects[1], 'gzip')
+      selects[1].dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(setWeb).toHaveBeenLastCalledWith({ data_formatting: { chain: [{ type: 'base64' }, { type: 'gzip' }] } })
+  })
+
+  it('labels every content check scope option differently and keeps a stored any_response selected', () => {
+    render({ content_checks: [{ text: 'ok', scope: 'any_response' }, { text: 'ok' }] }, vi.fn())
+    const scopes = Array.from(container.querySelectorAll('label'))
+      .filter(label => (label.querySelector('span')?.textContent || '') === 'Scope')
+      .map(label => label.querySelector('select') as HTMLSelectElement)
+    expect(scopes).toHaveLength(2)
+    const texts = Array.from(scopes[0].options).map(option => option.textContent)
+    expect(new Set(texts).size).toBe(texts.length)
+    expect(scopes[0].value).toBe('any_response')
+    expect(scopes[1].value).toBe('')
+    expect(scopes[1].options[scopes[1].selectedIndex].textContent).toBe('Default (any response)')
+  })
+
   it('names inherited values by their labels, in the one Inherit format', () => {
     act(() => {
       root.render(<WebHttpTab web={{ network_profiles: [{ name: 'Mobile', weight: 1 }] }} inheritedWeb={{ network_simulation: { mode: 'preset', preset: 'dsl', jitter_ms: 20 }, streaming: { mode: 'fixed' } }} setWeb={vi.fn()} />)

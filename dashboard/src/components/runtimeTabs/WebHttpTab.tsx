@@ -12,6 +12,7 @@ import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
+import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
 
 // The options of each Web/HTTP select, so an inheriting option names the inherited value by its label.
 const DOWNLOAD_FILTER_MODE_OPTIONS = [
@@ -35,6 +36,10 @@ const STREAMING_BANDWIDTH_ESTIMATION_OPTIONS = [
   { value: 'rolling', label: 'Rolling average' },
   { value: 'instant', label: 'Instant' },
 ] as const
+
+// The transforms pkg/dsl/validate.go isAllowedDataFormattingTransform accepts
+// (WebHttpTab.test.tsx reads that list), in its order.
+const DATA_FORMATTING_TRANSFORM_TYPES = ['base64', 'gzip', 'json_to_xml', 'xml_to_json', 'url_decode', 'url_encode', 'html_unescape', 'html_escape'] as const
 
 const NETWORK_SIMULATION_PRESET_OPTIONS = [
   { value: '56k', label: '56k modem' },
@@ -218,6 +223,9 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
     const updated = contentChecks.map((check, i) => (i === index ? { ...check, ...next } : check))
     patchWeb({ content_checks: updated })
   }
+  const supportedTransformType = (type: string | undefined) => (DATA_FORMATTING_TRANSFORM_TYPES as readonly string[]).includes((type ?? '').trim())
+  const transformTypeValue = (type: string | undefined) => (supportedTransformType(type) ? (type ?? '').trim() : type ?? '')
+  const transformTypeOutside = (type: string | undefined) => (type ?? '').trim() !== '' && !supportedTransformType(type)
   const patchTransform = (index: number, next: Partial<DFETransform>) => {
     const updated = chain.map((transform, i) => (i === index ? { ...transform, ...next } : transform))
     patchWeb({ data_formatting: { ...web?.data_formatting, chain: updated } })
@@ -384,7 +392,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
           <label>
             <span>Scope</span>
             <select className="settings-input" value={check.scope || ''} onChange={event => patchContentCheck(index, { scope: event.target.value || undefined })}>
-              <option value="">Any response</option>
+              <option value="">Default (any response)</option>
               <option value="any_response">Any response</option>
               <option value="main_document">Main document</option>
               <option value="resource">Resource</option>
@@ -455,7 +463,15 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
       />
       {chain.map((transform, index) => (
         <div className="scenario-browser-grid" key={`dfe-${index}`}>
-          <label><span>Transform type</span><input className="settings-input" type="text" value={transform.type || ''} onChange={event => patchTransform(index, { type: event.target.value || undefined })} placeholder="e.g. base64_decode" /></label>
+          <label>
+            <span>Transform type</span>
+            {/* The validator trims the type; a stored type it refuses stays shown, but cannot be chosen anew. */}
+            <select className="settings-input" aria-label="Transform type" value={transformTypeValue(transform.type)} onChange={event => patchTransform(index, { type: event.target.value || undefined })}>
+              <option value="">Select a transform</option>
+              {transformTypeOutside(transform.type) && <option value={transform.type} disabled>{storedValueNotSupportedLabel(transform.type ?? '')}</option>}
+              {DATA_FORMATTING_TRANSFORM_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
+            </select>
+          </label>
           <label>
             <span>Options</span>
             <textarea

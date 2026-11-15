@@ -206,6 +206,19 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
       return overridden(partner) && !partnerCleared ? next : setOverrideField(next, partner, partnerValue)
     })
   }
+  /**
+   * The warning under the unset half of a delimiter pair while the other half
+   * is set at any layer: the run refuses one delimiter without the other.
+   */
+  const pairedWarning = (path: string): ReactNode => {
+    const partner = PROTOCOL_OVERRIDE_PAIRED_PATHS[path]
+    if (!partner || hasText(effectiveAt(path)) || !hasText(effectiveAt(partner))) return null
+    return (
+      <span className="form-error" role="alert" data-testid="java-vuser-delimiter-pair-warning">
+        Set both delimiters or reset both: the run refuses one delimiter without the other.
+      </span>
+    )
+  }
   const resetFor = (path: string) => {
     const partner = PROTOCOL_OVERRIDE_PAIRED_PATHS[path]
     return partner ? () => edit(draft => resetOverrideField(resetOverrideField(draft, path), partner)) : undefined
@@ -391,15 +404,19 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
       default: {
         // Three states: inherit, a value, or listed with no value (the clear).
         return (
-          <ClearableTextOverrideInput
-            label={label}
-            path={path}
-            value={stringOverride(path)}
-            inheritsValue={hasText(inheritedAt(path))}
-            inheritPlaceholder={placeholderFor(spec)}
-            multiline={spec.kind === 'textarea'}
-            onChange={next => setPaired(path, next)}
-          />
+          <>
+            <ClearableTextOverrideInput
+              label={label}
+              path={path}
+              value={stringOverride(path)}
+              inheritsValue={hasText(inheritedAt(path))}
+              inheritPlaceholder={placeholderFor(spec)}
+              multiline={spec.kind === 'textarea'}
+              maxLength={spec.maxLength}
+              onChange={next => setPaired(path, next)}
+            />
+            {pairedWarning(path)}
+          </>
         )
       }
     }

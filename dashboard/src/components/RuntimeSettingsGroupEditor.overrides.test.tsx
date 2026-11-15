@@ -453,6 +453,28 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(payload()?.override_fields).toEqual(['http.tls.max_version', 'http.auth.domain', 'http.auth.hosts'])
   })
 
+  it('warns in the TLS panel while server certificate verification is skipped', () => {
+    const warning = () => container.querySelector('[data-testid="tls-skip-verify-warning"]')
+    mount({ group: HTTP_GROUP })
+    clickTab('HTTP Transport')
+    clickTab('TLS / SSL')
+    expect(warning()).toBeNull()
+    const skip = () => control<HTMLSelectElement>('Skip server certificate verification', 'select')
+    setSelect(skip(), 'true')
+    expect(payload()?.http?.tls?.insecure_skip_verify).toBe(true)
+    expect(warning()?.getAttribute('role')).toBe('alert')
+    expect(warning()?.textContent).toContain('not verified')
+    setSelect(skip(), 'false')
+    expect(warning()).toBeNull()
+  })
+
+  it('warns in the TLS panel when a lower layer skips server certificate verification', () => {
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { tls: { insecure_skip_verify: true } } } } })
+    clickTab('HTTP Transport')
+    clickTab('TLS / SSL')
+    expect(container.querySelector('[data-testid="tls-skip-verify-warning"]')).not.toBeNull()
+  })
+
   it('adds retry, logging and cache-for-new-user overrides with catalog option values', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', error_handling: { retry_on: ['5xx'] } } } })
     clickTab('Error Handling')

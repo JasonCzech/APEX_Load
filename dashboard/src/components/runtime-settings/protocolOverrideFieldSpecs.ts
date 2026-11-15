@@ -76,6 +76,8 @@ export interface ProtocolOverrideFieldSpec {
    * header (gRPC metadata) or an Appium capability (device-cloud keys too).
    */
   credentialKeys?: 'setting' | 'header' | 'capability'
+  /** The longest text the validator accepts (the Java parameter delimiters: 8 characters). */
+  maxLength?: number
 }
 
 /** The unit a catalog label leaves out, by path suffix: milliseconds and bytes on every surface. */
@@ -318,8 +320,8 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     // Unset or 0 sets no startup limit (pkg/protocol/java_vuser); actions get 30 s.
     { path: 'java_vuser.startup_timeout_ms', label: 'JVM startup timeout', kind: 'number', group: 'Java VUser', help: 'Unset or 0 sets no startup limit.' },
     { path: 'java_vuser.action_timeout_ms', label: 'Java action timeout', kind: 'number', group: 'Java VUser', defaultValue: 30000 },
-    { path: 'java_vuser.param_left_brace', label: 'Parameter left delimiter', kind: 'text', group: 'Java VUser', defaultValue: '{' },
-    { path: 'java_vuser.param_right_brace', label: 'Parameter right delimiter', kind: 'text', group: 'Java VUser', defaultValue: '}' },
+    { path: 'java_vuser.param_left_brace', label: 'Parameter left delimiter', kind: 'text', group: 'Java VUser', defaultValue: '{', maxLength: 8 },
+    { path: 'java_vuser.param_right_brace', label: 'Parameter right delimiter', kind: 'text', group: 'Java VUser', defaultValue: '}', maxLength: 8 },
   ],
   browser: [
     { path: 'browser.locale', label: 'Browser locale', kind: 'text', group: 'Browser identity' },

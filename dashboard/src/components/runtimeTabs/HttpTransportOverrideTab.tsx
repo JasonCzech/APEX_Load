@@ -372,6 +372,11 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
               <div className="scenario-browser-grid">
                 <HttpSoapSpecOverrideFields tab="tls" ctx={httpSpecContext} after={{
                   'http.tls.max_version': tlsMaxVersionWarning && <p className="http3-policy-issue" role="alert" data-testid="tls-max-version-http3-warning">{tlsMaxVersionWarning}</p>,
+                  'http.tls.insecure_skip_verify': effectiveHttp.tls?.insecure_skip_verify === true && (
+                    <p className="http3-policy-issue" role="alert" data-testid="tls-skip-verify-warning">
+                      Server certificates are not verified for this run: any server, including an impostor, is accepted. Use this only against test environments.
+                    </p>
+                  ),
                 }} />
               </div>
               <p className="form-hint">Skipping TLS verification does not validate the server certificate (test environments only).</p>
