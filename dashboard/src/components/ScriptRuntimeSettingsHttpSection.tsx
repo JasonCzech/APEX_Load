@@ -5,6 +5,7 @@ import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
 import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
 import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
+import { ParsedDraftTextarea } from './ParsedDraftText'
 import HttpRequestDefaultsEditor, {
   SocketCompatibilityPanel,
   type HTTPRuntimeActionType,
@@ -313,8 +314,8 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   </>
                 )}
                 <label className="full-width"><span>Bypass hosts</span>
-                  <textarea rows={3} value={formatLineList(script.config.http?.proxy?.no_proxy)} placeholder={'localhost\n*.internal.example.com'}
-                    onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, no_proxy: parseLineList(e.target.value) } })} /></label>
+                  <ParsedDraftTextarea rows={3} value={script.config.http?.proxy?.no_proxy} parse={parseLineList} format={formatLineList} placeholder={'localhost\n*.internal.example.com'}
+                    onValue={noProxy => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, no_proxy: noProxy } })} /></label>
               </div>
               {[
                 ...scriptInactiveProxyCredentialNotes(script, 'http'),

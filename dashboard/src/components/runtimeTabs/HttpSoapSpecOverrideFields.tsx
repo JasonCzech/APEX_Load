@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 
 import { INHERIT_NOT_SET, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { ParsedDraftInput } from '../ParsedDraftText'
 import { MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { editorRuntimeFieldLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import {
@@ -9,6 +10,10 @@ import {
   type HttpSoapOverrideFieldSpec,
   type HttpSoapOverrideTab,
 } from '../runtime-settings/httpSoapOverrideFieldSpecs'
+
+/** A comma-separated list: trimmed, non-empty entries. */
+const parseCommaEntries = (text: string): string[] => text.split(',').map(entry => entry.trim()).filter(Boolean)
+const formatCommaEntries = (entries: string[]): string => entries.join(', ')
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
 const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
@@ -126,11 +131,8 @@ function SpecControl({ spec, label, ctx }: { spec: HttpSoapOverrideFieldSpec; la
       const inheritedList = Array.isArray(inherited) ? inherited.map(String).join(', ') : undefined
       return (
         <label data-http-soap-spec={path}><span>{label}</span>
-          <input className="settings-input" type="text" value={list.join(', ')}
-            onChange={event => {
-              const entries = event.target.value.split(',').map(entry => entry.trim()).filter(Boolean)
-              ctx.setPath(path, entries.length ? entries : undefined)
-            }}
+          <ParsedDraftInput className="settings-input" type="text" value={list} parse={parseCommaEntries} format={formatCommaEntries}
+            onValue={entries => ctx.setPath(path, entries.length ? entries : undefined)}
             placeholder={inh(inheritedList, spec.placeholder)} />
         </label>
       )

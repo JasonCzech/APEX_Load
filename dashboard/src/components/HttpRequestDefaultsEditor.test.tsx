@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -258,6 +258,62 @@ describe('HttpRequestDefaultsEditor', () => {
         { name: 'Cookie', value: '=', enabled: true },
       ],
       default_headers: undefined,
+    })
+  })
+
+  describe('pinned cookies typed one key at a time', () => {
+    let latest: HTTPConfig
+    function Stateful({ initial }: { initial: HTTPConfig }) {
+      const [value, setValue] = useState(initial)
+      latest = value
+      return <HttpRequestDefaultsEditor section="session" value={value} onChange={patch => setValue(current => ({ ...current, ...patch }))} />
+    }
+    const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+    function typeKeys(element: HTMLInputElement, text: string) {
+      for (const character of text) {
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, element.value + character)
+          element.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+    }
+
+    it('keeps a space typed inside a value', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'n=' }] }} />))
+      const value = input('Pinned cookie 1 value')
+      typeKeys(value, 'a b')
+      expect(value.value).toBe('a b')
+      expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'n=a b', enabled: true }])
+    })
+
+    it('refuses a typed ";" with a message instead of adding a row', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'n=a' }] }} />))
+      const value = input('Pinned cookie 1 value')
+      typeKeys(value, ';b')
+      expect(value.value).toBe('a;b')
+      expect(value.getAttribute('aria-invalid')).toBe('true')
+      expect(container.textContent).toContain('A cookie value cannot contain ";".')
+      expect(container.querySelector('input[aria-label="Pinned cookie 2 name"]')).toBeNull()
+      expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'n=a' }])
+    })
+
+    it('refuses an "=" typed in a name instead of moving text into the value', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [{ name: 'Cookie', value: 'na=v' }] }} />))
+      typeKeys(input('Pinned cookie 1 name'), '=me')
+      expect(container.textContent).toContain('A cookie name cannot contain "=" or ";".')
+      expect(latest.default_header_list).toEqual([{ name: 'Cookie', value: 'na=v' }])
+    })
+
+    it('keeps each Cookie entry in place and a combined entry whole when one cookie is edited', () => {
+      act(() => root.render(<Stateful initial={{ default_header_list: [
+        { name: 'Cookie', value: 'a=1; b=2' },
+        { name: 'X-Tenant', value: 'one' },
+      ] }} />))
+      typeKeys(input('Pinned cookie 2 value'), '0')
+      expect(latest.default_header_list).toEqual([
+        { name: 'Cookie', value: 'a=1; b=20', enabled: true },
+        { name: 'X-Tenant', value: 'one' },
+      ])
     })
   })
 

@@ -8,7 +8,6 @@ import type {
 import type {
   BrowserEmulationCatalog,
   BrowserEmulationConfig,
-  ContentCheckConfig,
   DFETransform,
   RunLogicBlock,
   RunLogicChild,
@@ -363,71 +362,6 @@ export function parseLineList(value: string): string[] {
 // a non-empty line; trimming here would silently change a property value.
 export function parseExactLineList(value: string): string[] {
   return value.split(/\r?\n/).filter(line => line.length > 0)
-}
-
-export function formatContentChecks(value?: ContentCheckConfig[]): string {
-  return (value || [])
-    .map(check => {
-      const base = `${check.text || ''}|${check.scope || 'any_response'}|${check.fail_if_found === false ? 'false' : 'true'}`
-      const leftBoundary = check.left_boundary || ''
-      const rightBoundary = check.right_boundary || ''
-      if (check.case_insensitive !== undefined) {
-        return `${base}|${leftBoundary}|${rightBoundary}|${check.case_insensitive ? 'true' : 'false'}`
-      }
-      if (leftBoundary || rightBoundary) {
-        return `${base}|${leftBoundary}|${rightBoundary}`
-      }
-      return base
-    })
-    .join('\n')
-}
-
-export function parseContentChecks(value: string, existing?: ContentCheckConfig[]): ContentCheckConfig[] {
-  const lines = value
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-  const consumed = new Set<number>()
-
-  return lines.map((line, index) => {
-    const parts = line.split('|').map(part => part.trim())
-    const [text = '', scope = '', failIfFound = ''] = parts
-    const parsed: ContentCheckConfig = {
-      text,
-      scope: scope || 'any_response',
-      fail_if_found: failIfFound ? failIfFound !== 'false' : true,
-    }
-    if (parts.length >= 5) {
-      if (parts[3]) parsed.left_boundary = parts[3]
-      if (parts[4]) parsed.right_boundary = parts[4]
-      if (parts.length >= 6 && parts[5] !== '') {
-        parsed.case_insensitive = parts[5] !== 'false'
-      }
-      return parsed
-    }
-    if (parts.length === 4) {
-      if (parts[3] === 'true' || parts[3] === 'false') {
-        parsed.case_insensitive = parts[3] === 'true'
-      } else if (parts[3]) {
-        parsed.left_boundary = parts[3]
-      }
-      return parsed
-    }
-    if (existing && existing.length > 0) {
-      let matchedIndex = existing.findIndex((item, idx) => !consumed.has(idx) && (item.text || '') === text)
-      if (matchedIndex === -1 && existing.length === lines.length && !consumed.has(index)) {
-        matchedIndex = index
-      }
-      if (matchedIndex !== -1) {
-        consumed.add(matchedIndex)
-        const prior = existing[matchedIndex]
-        if (prior.left_boundary) parsed.left_boundary = prior.left_boundary
-        if (prior.right_boundary) parsed.right_boundary = prior.right_boundary
-        if (prior.case_insensitive !== undefined) parsed.case_insensitive = prior.case_insensitive
-      }
-    }
-    return parsed
-  })
 }
 
 export function formatDFEChain(value?: DFETransform[]): string {
@@ -845,11 +779,13 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
   }
 
   if (protocol === 'grpc') {
+    // The block the script already carries (proto files included) is kept; an
+    // unset receive limit stays unset so the adapter's 8 MiB default applies.
     next.config.grpc = {
+      ...next.config.grpc,
       use_reflection: next.config.grpc?.use_reflection ?? true,
       plain_text: next.config.grpc?.plain_text ?? false,
       timeout_ms: next.config.grpc?.timeout_ms ?? 30000,
-      max_recv_msg_size: next.config.grpc?.max_recv_msg_size ?? 4194304,
       metadata: next.config.grpc?.metadata || {},
       authority: next.config.grpc?.authority || '',
     }

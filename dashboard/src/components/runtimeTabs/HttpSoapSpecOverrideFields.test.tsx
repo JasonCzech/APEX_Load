@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -134,6 +134,21 @@ describe('HttpSoapSpecOverrideFields', () => {
     expect(ctx.setPath).toHaveBeenLastCalledWith('http.proxy.no_proxy', ['a.test', 'b.test'])
     changeValue(input, ' , ')
     expect(ctx.setPath).toHaveBeenLastCalledWith('http.proxy.no_proxy', undefined)
+  })
+
+  it('keeps a typed comma so a second host can be typed', () => {
+    let latest: Record<string, unknown> = {}
+    function Stateful() {
+      const [overrides, setOverrides] = useState<Record<string, unknown>>({})
+      latest = overrides
+      const ctx = { ...context(overrides), setPath: (path: string, value: unknown) => setOverrides(current => ({ ...current, [path]: value })) }
+      return <HttpSoapSpecOverrideFields tab="proxy" ctx={ctx} />
+    }
+    act(() => root.render(<Stateful />))
+    const input = control<HTMLInputElement>('http.proxy.no_proxy', 'input')
+    for (const character of 'a.test, b.test') changeValue(input, input.value + character)
+    expect(input.value).toBe('a.test, b.test')
+    expect(latest['http.proxy.no_proxy']).toEqual(['a.test', 'b.test'])
   })
 
   it('places a tab note after the field it belongs to', () => {

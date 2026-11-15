@@ -115,3 +115,8 @@
 .runtime-override-subsection .scenario-browser-grid {
   align-items: end;
 }
+/* An entry that cannot be stored as typed (a capability that is not a number
+   or valid JSON, a key this layer already sets) is marked beside its error. */
+.runtime-override-kv-row .settings-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}

@@ -2,10 +2,15 @@ import type { HTTPConfig } from '../types/scripts'
 import { IP_VERSION_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { inheritLabel } from './runtimeFieldParsers'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { ParsedDraftTextarea } from './ParsedDraftText'
 
 const TOGGLE_OPTIONS = [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }] as const
 const HTML_PARSE_MODE_OPTIONS = [{ value: 'html', label: 'HTML only' }, { value: 'text', label: 'Text except text/xml' }, { value: 'any', label: 'Any content type' }] as const
 const AURA_FAILURE_OPTIONS = [{ value: 'require_success', label: 'Require success' }, { value: 'accept_recorded', label: 'Accept the recorded outcome' }] as const
+
+/** One exact MIME type per non-empty line, trimmed. */
+const mimeTypeLines = (text: string): string[] => text.split('\n').map(item => item.trim()).filter(Boolean)
+const formatMimeTypeLines = (types?: string[]): string => types?.join('\n') ?? ''
 
 /** An inherited value, else the catalog default the engine applies when no layer sets it. */
 function inheritedOrDefault(inherited: unknown, key: string): unknown {
@@ -28,9 +33,9 @@ export function HTTPReplayPolicyFields({ value = {}, inherited, onChange, sectio
       onChange={event => onChange({ [key]: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
   )
   const list = (key: 'cache_excluded_mime_types' | 'html_excluded_mime_types', label: string) => (
-    <label><span>{label}</span><textarea className="settings-input" rows={3} value={value[key]?.join('\n') ?? ''}
+    <label><span>{label}</span><ParsedDraftTextarea className="settings-input" rows={3} value={value[key]} parse={mimeTypeLines} format={formatMimeTypeLines}
       placeholder={inherited?.[key]?.join('\n') || 'One exact MIME type per line'}
-      onChange={event => onChange({ [key]: event.target.value.split('\n').map(item => item.trim()).filter(Boolean) })} /></label>
+      onValue={next => onChange({ [key]: next })} /></label>
   )
   const toggle = (key: 'http_errors_as_warnings' | 'fail_noncritical_resources' | 'resource_timeout_as_warning' | 'legacy_html_checks' | 'dns_cache', label: string, catalogPath?: string) => <label data-catalog-path={catalogPath}><span>{label}</span><select className="settings-input" value={value[key] == null ? '' : String(value[key])} onChange={event => onChange({ [key]: event.target.value === '' ? undefined : event.target.value === 'true' })}>
     <option value="">{inherited ? inheritLabel(inheritedOrDefault(inherited[key], key), TOGGLE_OPTIONS) : 'Default'}</option>{TOGGLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

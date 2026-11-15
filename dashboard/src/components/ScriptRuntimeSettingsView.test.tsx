@@ -1361,11 +1361,16 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     }
     const onUpdateField = renderView(script, 'web_runtime')
 
-    const contentCheckTextarea = Array.from(container.querySelectorAll<HTMLTextAreaElement>('textarea'))
-      .find(textarea => textarea.placeholder === 'Access Denied|any_response|true')
-    expect(contentCheckTextarea?.value).toBe('FatalError|body_only|true|<msg>|</msg>|true')
+    const row = container.querySelector('[role="group"][aria-label="Content check 1"]')!
+    expect(row.querySelector<HTMLInputElement>('input[aria-label="Content check 1 text"]')?.value).toBe('FatalError')
+    expect(row.querySelector<HTMLInputElement>('input[aria-label="Content check 1 left boundary"]')?.value).toBe('<msg>')
+    expect(row.querySelector<HTMLInputElement>('input[aria-label="Content check 1 right boundary"]')?.value).toBe('</msg>')
+    expect(row.querySelector<HTMLSelectElement>('select[aria-label="Content check 1 scope"]')?.value).toBe('body_only')
 
-    typeInto(contentCheckTextarea!, 'FatalError|body_only|false|<msg>|</msg>|true')
+    const failIfFound = Array.from(row.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      .find(input => input.closest('label')?.textContent?.includes('Fail if found'))!
+    expect(failIfFound.checked).toBe(true)
+    act(() => failIfFound.click())
     expect(onUpdateField).toHaveBeenLastCalledWith('config.web_runtime', {
       content_checks: [
         {

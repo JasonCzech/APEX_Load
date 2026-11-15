@@ -42,6 +42,15 @@ interface PinnedCookie {
   enabled: boolean
   name: string
   value: string
+  /** The default-header entry this cookie was read from (absent for a new one). */
+  entryIndex?: number
+}
+
+/** A pinned-cookie row's typed name and value, kept while the row is edited. */
+interface CookieDraft {
+  index: number
+  name: string
+  value: string
 }
 
 interface PreviewHeader extends ScriptHeaderEntry {
@@ -117,20 +126,35 @@ function defaultHeaderEntries(value: HTTPConfig): ScriptHeaderEntry[] {
 }
 
 function cookiePairs(entries: ScriptHeaderEntry[]): PinnedCookie[] {
-  return entries
-    .filter(entry => canonical(entry.name) === 'cookie')
-    .flatMap(entry => {
-      return entry.value.split(';').map(part => part.trim()).filter(Boolean).map(part => {
-        const separator = part.indexOf('=')
-        const name = separator >= 0 ? part.slice(0, separator).trim() : part
-        const value = separator >= 0 ? part.slice(separator + 1).trim() : ''
-        return {
-          enabled: enabled(entry),
-          name,
-          value,
-        }
-      })
+  return entries.flatMap((entry, entryIndex) => {
+    if (canonical(entry.name) !== 'cookie') return []
+    return entry.value.split(';').map(part => part.trim()).filter(Boolean).map(part => {
+      const separator = part.indexOf('=')
+      const name = separator >= 0 ? part.slice(0, separator).trim() : part
+      const value = separator >= 0 ? part.slice(separator + 1).trim() : ''
+      return {
+        enabled: enabled(entry),
+        name,
+        value,
+        entryIndex,
+      }
     })
+  })
+}
+
+function serializeCookie(cookie: PinnedCookie): string {
+  return `${cookie.name.trim()}=${cookie.value}`
+}
+
+/**
+ * Why a typed cookie name or value cannot be stored as written: the Cookie
+ * header separates pairs with ";" and a name from its value with the first
+ * "=", so those characters would split the row or move text into the value.
+ */
+function cookieTypingError(name: string, value: string): string {
+  if (/[;=]/.test(name)) return 'A cookie name cannot contain "=" or ";".'
+  if (value.includes(';')) return 'A cookie value cannot contain ";". Add another cookie instead.'
+  return ''
 }
 
 function headerFindings(entry: ScriptHeaderEntry, all: ScriptHeaderEntry[], httpVersion: string): HeaderFinding[] {
@@ -411,15 +435,51 @@ export default function HttpRequestDefaultsEditor({
     ;[next[sourceIndex], next[targetIndex]] = [next[targetIndex], next[sourceIndex]]
     commitEntries(next)
   }
+  // Each Cookie entry stays where it is among the other default headers. An
+  // entry is rewritten only from its own cookies: an edit keeps a combined
+  // "a=1; b=2" entry as one entry, unless its cookies no longer share one
+  // enabled state; a new cookie is appended as an entry of its own.
   const commitCookies = (nextCookies: PinnedCookie[]) => {
-    const nonCookies = allEntries.filter(entry => canonical(entry.name) !== 'cookie')
-    const cookieEntries = nextCookies
-      .map(cookie => ({
-        name: 'Cookie',
-        value: `${cookie.name.trim()}=${cookie.value}`,
-        enabled: cookie.enabled,
-      }))
-    commitEntries([...nonCookies, ...cookieEntries])
+    const byEntry = new Map<number, PinnedCookie[]>()
+    const added: PinnedCookie[] = []
+    for (const cookie of nextCookies) {
+      if (cookie.entryIndex === undefined) added.push(cookie)
+      else byEntry.set(cookie.entryIndex, [...(byEntry.get(cookie.entryIndex) ?? []), cookie])
+    }
+    const next = allEntries.flatMap((entry, index): ScriptHeaderEntry[] => {
+      if (canonical(entry.name) !== 'cookie') return [entry]
+      const own = byEntry.get(index) ?? []
+      if (own.length === 0) return []
+      const before = cookiePairs([entry])
+      const unchanged = own.length === before.length && own.every((cookie, position) =>
+        cookie.name === before[position].name && cookie.value === before[position].value && cookie.enabled === before[position].enabled)
+      if (unchanged) return [{ ...entry, enabled: enabled(entry) }]
+      if (own.every(cookie => cookie.enabled === own[0].enabled)) {
+        return [{ ...entry, value: own.map(serializeCookie).join('; '), enabled: own[0].enabled }]
+      }
+      return own.map(cookie => ({ ...entry, value: serializeCookie(cookie), enabled: cookie.enabled }))
+    })
+    commitEntries([...next, ...added.map(cookie => ({ name: 'Cookie', value: serializeCookie(cookie), enabled: cookie.enabled }))])
+  }
+  // The row being typed into shows what was typed while it still stands for
+  // the stored cookie (the stored text is trimmed, so a space typed at the end
+  // survives) or while it cannot be stored (an inline error explains why).
+  const [cookieDraft, setCookieDraft] = useState<CookieDraft | null>(null)
+  const cookieRow = (cookie: PinnedCookie, index: number) => {
+    const draft = cookieDraft?.index === index ? cookieDraft : null
+    const typingError = draft ? cookieTypingError(draft.name, draft.value) : ''
+    const shown = draft && (typingError || (draft.name.trim() === cookie.name && draft.value.trim() === cookie.value))
+      ? draft
+      : { name: cookie.name, value: cookie.value }
+    return { shown, typingError }
+  }
+  // Leaving a row drops a draft the stored cookie already shows; one that
+  // cannot be stored stays, with its error, until it is corrected.
+  const leaveCookie = () => setCookieDraft(current => current && cookieTypingError(current.name, current.value) ? current : null)
+  const typeCookie = (index: number, typed: { name: string, value: string }) => {
+    setCookieDraft({ index, ...typed })
+    if (cookieTypingError(typed.name, typed.value)) return
+    commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, ...typed } : item))
   }
 
   const selectedAction = requestActions[Math.min(previewActionIndex, Math.max(0, requestActions.length - 1))]
@@ -510,15 +570,22 @@ export default function HttpRequestDefaultsEditor({
               <div className="http-cookie-grid-head" role="row">
                 <span role="columnheader">Enabled</span><span role="columnheader">Name</span><span role="columnheader">Value</span><span role="columnheader">Actions</span>
               </div>
-              {cookies.map((cookie, index) => (
-                <div className={`http-cookie-grid-row ${cookieNameError(cookie, cookies) ? 'invalid' : ''}`} role="row" key={`cookie-${index}`}>
+              {cookies.map((cookie, index) => {
+                const { shown, typingError } = cookieRow(cookie, index)
+                const finding = typingError || cookieNameError(cookie, cookies)
+                return (
+                <div className={`http-cookie-grid-row ${finding ? 'invalid' : ''}`} role="row" key={`cookie-${index}`}>
                   <span role="cell"><input aria-label={`Pinned cookie ${index + 1} enabled`} type="checkbox" checked={cookie.enabled} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, enabled: event.target.checked } : item))} /></span>
-                  <span role="cell"><input aria-invalid={Boolean(cookieNameError(cookie, cookies))} aria-label={`Pinned cookie ${index + 1} name`} value={cookie.name} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} placeholder="dark-route" /></span>
-                  <span role="cell"><input aria-label={`Pinned cookie ${index + 1} value`} type="text" value={cookie.value} onChange={event => commitCookies(cookies.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item))} placeholder="{{secret.dark_cookie}}" /></span>
-                  <span role="cell"><button type="button" className="btn-icon danger" aria-label={`Remove pinned cookie ${index + 1}`} onClick={() => commitCookies(cookies.filter((_, itemIndex) => itemIndex !== index))}>×</button></span>
-                  {cookieNameError(cookie, cookies) && <span className="http-cookie-finding" role="cell">{cookieNameError(cookie, cookies)}</span>}
+                  <span role="cell"><input aria-invalid={Boolean(finding)} aria-label={`Pinned cookie ${index + 1} name`} value={shown.name} onChange={event => typeCookie(index, { name: event.target.value, value: shown.value })} onBlur={leaveCookie} placeholder="dark-route" /></span>
+                  <span role="cell"><input aria-invalid={typingError ? true : undefined} aria-label={`Pinned cookie ${index + 1} value`} type="text" value={shown.value} onChange={event => typeCookie(index, { name: shown.name, value: event.target.value })} onBlur={leaveCookie} placeholder="{{secret.dark_cookie}}" /></span>
+                  <span role="cell"><button type="button" className="btn-icon danger" aria-label={`Remove pinned cookie ${index + 1}`} onClick={() => {
+                    setCookieDraft(null)
+                    commitCookies(cookies.filter((_, itemIndex) => itemIndex !== index))
+                  }}>×</button></span>
+                  {finding && <span className="http-cookie-finding" role="cell">{finding}</span>}
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
           {cookies.some(cookie => cookie.value && !cookie.value.includes('{{secret.')) && (

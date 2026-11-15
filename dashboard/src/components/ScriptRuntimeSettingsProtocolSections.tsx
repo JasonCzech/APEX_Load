@@ -5,18 +5,18 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
+import ContentCheckRows from './runtimeTabs/ContentCheckRows'
+import { ParsedDraftTextarea } from './ParsedDraftText'
 import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
 import { CredentialField, KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 import { jmsProviderForProtocol } from './scriptEditorHelpers'
 import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 import {
-  formatContentChecks,
   formatDFEChain,
   formatKeyValueLines,
   formatLineList,
   formatRuntimeDispositionLabel,
   formatScriptProtocolLabel,
-  parseContentChecks,
   parseDFEChain,
   parseKeyValueLines,
   parseLineList,
@@ -52,9 +52,23 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
   const [newNamespacePrefix, setNewNamespacePrefix] = useState('')
   const [newNamespaceUri, setNewNamespaceUri] = useState('')
 
+  const namespaceEntries = Object.entries(script.config.soap?.namespaces || {})
+  // A prefix edit that would be empty or collide with another row stays local
+  // (shown with an inline error) instead of rewriting the map, so no namespace
+  // is overwritten and no empty prefix is stored. Rows are keyed by position,
+  // so renaming a prefix keeps the row (and its focus) in place.
+  const [prefixDrafts, setPrefixDrafts] = useState<Record<number, string>>({})
+  const prefixError = (index: number, prefix: string): string | undefined => {
+    const trimmed = prefix.trim()
+    if (!trimmed) return 'A namespace prefix is required.'
+    if (namespaceEntries.some(([key], position) => position !== index && key === trimmed)) return `Prefix "${trimmed}" is already used.`
+    return undefined
+  }
+  const newPrefixTaken = namespaceEntries.some(([key]) => key === newNamespacePrefix.trim())
+
   const addSoapNamespace = () => {
     const key = newNamespacePrefix.trim()
-    if (!key) return
+    if (!key || newPrefixTaken) return
     updateField('config.soap', {
       ...(script.config.soap || {}),
       namespaces: {
@@ -66,12 +80,29 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
     setNewNamespaceUri('')
   }
 
-  const updateSoapNamespace = (oldKey: string, newKey: string, value: string) => {
-    const namespaces = { ...(script.config.soap?.namespaces || {}) }
-    if (oldKey !== newKey) delete namespaces[oldKey]
-    namespaces[newKey] = value
+  /** Rewrites the map in its order, with row `index` set to prefix/uri. */
+  const replaceSoapNamespace = (index: number, prefix: string, uri: string) => {
+    const namespaces: Record<string, string> = {}
+    namespaceEntries.forEach(([key, value], position) => {
+      if (position === index) namespaces[prefix] = uri
+      else namespaces[key] = value
+    })
     updateField('config.soap', { ...(script.config.soap || {}), namespaces })
   }
+  const editSoapNamespacePrefix = (index: number, prefix: string, uri: string) => {
+    if (prefixError(index, prefix)) {
+      setPrefixDrafts(current => ({ ...current, [index]: prefix }))
+      return
+    }
+    setPrefixDrafts(current => ({ ...current, [index]: prefix }))
+    replaceSoapNamespace(index, prefix.trim(), uri)
+  }
+  const leaveSoapNamespacePrefix = (index: number) => setPrefixDrafts(current => {
+    if (!(index in current) || prefixError(index, current[index])) return current
+    const rest = { ...current }
+    delete rest[index]
+    return rest
+  })
 
   const wsSecurity = script.config.soap?.ws_security
   const token = wsSecurity?.username_token
@@ -79,10 +110,9 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
   const updateTokenField = (field: 'username' | 'password' | 'password_type' | 'nonce' | 'created', value: string | boolean) =>
     updateField('config.soap.ws_security', patchSOAPWSSecurity(wsSecurity, `username_token.${field}`, value))
 
-  const removeSoapNamespace = (key: string) => {
-    const namespaces = { ...(script.config.soap?.namespaces || {}) }
-    delete namespaces[key]
-    updateField('config.soap', { ...(script.config.soap || {}), namespaces })
+  const removeSoapNamespace = (index: number) => {
+    setPrefixDrafts({})
+    updateField('config.soap', { ...(script.config.soap || {}), namespaces: Object.fromEntries(namespaceEntries.filter((_, position) => position !== index)) })
   }
 
   return (
@@ -134,13 +164,28 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
                 Applies when action.soap.body_mode is generated
               </span>
             </div>
-            {Object.entries(script.config.soap?.namespaces || {}).map(([key, value]) => (
-              <div key={key} className="kv-row">
-                <input className="kv-key" value={key} onChange={e => updateSoapNamespace(key, e.target.value, value)} placeholder="Prefix" />
-                <input className="kv-val" value={value} onChange={e => updateSoapNamespace(key, key, e.target.value)} placeholder="Namespace URI" />
-                <button type="button" className="btn-icon danger" onClick={() => removeSoapNamespace(key)}>✕</button>
-              </div>
-            ))}
+            {namespaceEntries.map(([key, value], index) => {
+              const draft = prefixDrafts[index]
+              const error = draft === undefined ? undefined : prefixError(index, draft)
+              const errorId = `soap-namespace-prefix-error-${index}`
+              return (
+                <div key={`soap-namespace-${index}`} className="kv-row" data-testid="soap-namespace-row">
+                  <input
+                    className="kv-key"
+                    aria-label={`Namespace ${index + 1} prefix`}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? errorId : undefined}
+                    value={draft !== undefined && (error || draft.trim() === key) ? draft : key}
+                    onChange={e => editSoapNamespacePrefix(index, e.target.value, value)}
+                    onBlur={() => leaveSoapNamespacePrefix(index)}
+                    placeholder="Prefix"
+                  />
+                  <input className="kv-val" aria-label={`Namespace ${index + 1} URI`} value={value} onChange={e => replaceSoapNamespace(index, key, e.target.value)} placeholder="Namespace URI" />
+                  <button type="button" className="btn-icon danger" aria-label={`Remove namespace ${key || index + 1}`} onClick={() => removeSoapNamespace(index)}>✕</button>
+                  {error && <small id={errorId} className="form-error" role="alert">{error}</small>}
+                </div>
+              )
+            })}
             <div className="kv-row" data-testid="soap-namespace-add-row">
               <input
                 className="kv-key"
@@ -159,11 +204,13 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                disabled={!newNamespacePrefix.trim()}
+                disabled={!newNamespacePrefix.trim() || newPrefixTaken}
+                aria-describedby={newPrefixTaken ? 'soap-namespace-new-prefix-error' : undefined}
                 onClick={addSoapNamespace}
               >
                 Add namespace
               </button>
+              {newPrefixTaken && <small id="soap-namespace-new-prefix-error" className="form-error" role="alert">{`Prefix "${newNamespacePrefix.trim()}" is already used.`}</small>}
             </div>
           </div>
           </CanonicalSubGroup>
@@ -504,10 +551,11 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             <h5>Additional attributes</h5>
             <label className="full-width">
               <span>Name=Value pairs</span>
-              <textarea rows={4} placeholder={'env=perf\nregion=east'} value={formatKeyValueLines(script.config.web_runtime?.additional_attributes)}
-                onChange={e => updateField('config.web_runtime', {
+              <ParsedDraftTextarea rows={4} placeholder={'env=perf\nregion=east'} value={script.config.web_runtime?.additional_attributes}
+                parse={parseKeyValueLines} format={formatKeyValueLines}
+                onValue={attributes => updateField('config.web_runtime', {
                   ...script.config.web_runtime,
-                  additional_attributes: parseKeyValueLines(e.target.value),
+                  additional_attributes: attributes,
                 })} />
             </label>
           </div>
@@ -539,28 +587,34 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
               <label className="full-width">
                 <span>Hosts</span>
-                <textarea rows={4} placeholder={'cdn.example.test\nmetrics.example.test'} value={formatLineList(script.config.web_runtime?.download_filters?.hosts)}
-                  onChange={e => updateField('config.web_runtime', {
+                <ParsedDraftTextarea rows={4} placeholder={'cdn.example.test\nmetrics.example.test'} value={script.config.web_runtime?.download_filters?.hosts}
+                  parse={parseLineList} format={formatLineList}
+                  onValue={hosts => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     download_filters: {
                       ...script.config.web_runtime?.download_filters,
-                      hosts: parseLineList(e.target.value),
+                      hosts,
                     },
                   })} />
               </label>
             </div>
           </div>
           {!browserScript && <>
-          <div className="settings-sub-group">
+          <div className="settings-sub-group" data-testid="web-runtime-content-checks">
             <h5>Content check</h5>
-            <label className="full-width">
-              <span>One per line: text|scope|fail_if_found</span>
-              <textarea rows={4} placeholder={'Access Denied|any_response|true'} value={formatContentChecks(script.config.web_runtime?.content_checks)}
-                onChange={e => updateField('config.web_runtime', {
-                  ...script.config.web_runtime,
-                  content_checks: parseContentChecks(e.target.value, script.config.web_runtime?.content_checks),
-                })} />
-            </label>
+            <ContentCheckRows
+              checks={script.config.web_runtime?.content_checks || []}
+              onChange={contentChecks => updateField('config.web_runtime', {
+                ...script.config.web_runtime,
+                content_checks: contentChecks,
+              })}
+              onAdd={() => updateField('config.web_runtime', {
+                ...script.config.web_runtime,
+                content_checks: [...(script.config.web_runtime?.content_checks || []), { text: '', scope: 'any_response', fail_if_found: true }],
+              })}
+              rowClassName="form-grid"
+              addButtonClassName="btn btn-secondary"
+            />
           </div>
           </>}
           <div className="settings-sub-group">
@@ -649,16 +703,15 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             <div className="cell-muted" style={{ marginBottom: 12 }}>
               One IP per line. VUsers bind outgoing connections round-robin across this pool so the test presents many client addresses. The generator host must own these addresses.
             </div>
-            <textarea
+            <ParsedDraftTextarea
               aria-label="Source IP pool"
               rows={3}
-              value={(script.config.web_runtime?.source_ips || []).join('\n')}
-              onChange={e => updateField('config.web_runtime', {
+              value={script.config.web_runtime?.source_ips}
+              parse={parseLineList}
+              format={formatLineList}
+              onValue={sourceIps => updateField('config.web_runtime', {
                 ...script.config.web_runtime,
-                source_ips: e.target.value
-                  .split(/\r?\n/)
-                  .map(value => value.trim())
-                  .filter(Boolean),
+                source_ips: sourceIps,
               })}
               placeholder={'10.0.0.5\n10.0.0.6'}
             />
@@ -758,12 +811,13 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
               </label>
               <label className="full-width">
                 <span>DFE chain</span>
-                <textarea rows={4} placeholder={'base64\ngzip mode=decode\njson_to_xml'} value={formatDFEChain(script.config.web_runtime?.data_formatting?.chain)}
-                  onChange={e => updateField('config.web_runtime', {
+                <ParsedDraftTextarea rows={4} placeholder={'base64\ngzip mode=decode\njson_to_xml'} value={script.config.web_runtime?.data_formatting?.chain}
+                  parse={parseDFEChain} format={formatDFEChain}
+                  onValue={chain => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     data_formatting: {
                       ...script.config.web_runtime?.data_formatting,
-                      chain: parseDFEChain(e.target.value),
+                      chain,
                     },
                   })} />
               </label>

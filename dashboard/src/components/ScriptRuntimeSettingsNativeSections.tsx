@@ -11,6 +11,9 @@ import { databaseDSNPlaceholder, javaVuserParamBraceIssue } from './protocolRunt
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 
+/** The gRPC adapter's receive limit when none is set, and the largest value it accepts (dsl.MaxGRPCStreamBytes). */
+const GRPC_MAX_RECV_MSG_SIZE_BYTES = 8388608
+
 /**
  * The Author view's sections for the native protocols that carry their own
  * runtime block (Event Hubs, WebSocket, gRPC, Database, Network, Appium,
@@ -222,9 +225,16 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
               <label><span>Timeout (s)</span>
                 <SecondsFromMillisecondsInput valueMs={script.config.grpc?.timeout_ms} fallbackMs={30000}
                   onChangeMs={value => updateField('config.grpc', { ...script.config.grpc, timeout_ms: value ?? 0 })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.grpc.max_recv_msg_size')}</span>
-                <input type="number" value={script.config.grpc?.max_recv_msg_size || 4194304}
-                  onChange={e => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: Number(e.target.value) })} /></label>
+              {/* Empty (or 0) is unset: the adapter then allows 8388608 bytes, also the upper limit. */}
+              <IntegerField
+                label="Maximum receive message size (bytes)"
+                path="config.grpc.max_recv_msg_size"
+                value={script.config.grpc?.max_recv_msg_size || undefined}
+                min={0}
+                max={GRPC_MAX_RECV_MSG_SIZE_BYTES}
+                placeholder={`${GRPC_MAX_RECV_MSG_SIZE_BYTES} bytes (8 MiB, default)`}
+                onChange={value => updateField('config.grpc', { ...script.config.grpc, max_recv_msg_size: value })}
+              />
             </div>
           </CanonicalSubGroup>
           <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
@@ -244,11 +254,14 @@ export function GrpcRuntimeSection({ script, sectionIsActive, onSelectSection, o
                   onChange={e => updateField('config.grpc', { ...script.config.grpc, use_reflection: e.target.checked })} />
                 <span>{runtimeConfigFieldDisplayLabel('config.grpc.use_reflection')}</span>
               </label>
-              <label className="full-width"><span>Proto Files</span>
-                <input value={(script.config.grpc?.proto_files || []).join(', ')}
-                  onChange={e => updateField('config.grpc', { ...script.config.grpc, proto_files: e.target.value.split(',').map(value => value.trim()).filter(Boolean) })}
-                  placeholder="contracts/orders.proto, contracts/common.proto" /></label>
             </div>
+            <LineListField
+              label="Proto files"
+              path="config.grpc.proto_files"
+              value={script.config.grpc?.proto_files}
+              placeholder={'contracts/orders.proto\ncontracts/common.proto'}
+              onChange={protoFiles => updateField('config.grpc', { ...script.config.grpc, proto_files: protoFiles.length ? protoFiles : undefined })}
+            />
             <KeyValueMapField
               label="Default call metadata"
               path="config.grpc.metadata"

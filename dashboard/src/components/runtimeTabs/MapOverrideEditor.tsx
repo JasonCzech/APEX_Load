@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
 import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
@@ -18,6 +18,11 @@ function parseCapability(text: string, type: 'text' | 'number' | 'json'): unknow
   const trimmed = text.trim()
   if (type === 'number') return trimmed !== '' && Number.isFinite(Number(trimmed)) ? Number(trimmed) : NOT_PARSED
   try { return JSON.parse(trimmed) } catch { return NOT_PARSED }
+}
+
+/** What to enter instead of text that does not parse as the capability's type. */
+function capabilityParseError(type: 'text' | 'number' | 'json'): string {
+  return type === 'number' ? 'Enter a number.' : 'Enter valid JSON.'
 }
 
 /** The type an existing capability value keeps while it is edited. */
@@ -69,8 +74,11 @@ function caseVariantKeyGroups(keys: string[]): string[][] {
 
 /**
  * One map value input. A capability keeps the type it has (a string stays a
- * string, a number a number); while a typed value does not parse yet ("12."),
- * the text is kept locally and nothing is written.
+ * string, a number a number). Text that parses but would not show as typed
+ * ("1." of 1.5) is written and kept as typed until the field is left. Text
+ * that does not parse ("abc" for a number, an unfinished JSON object) writes
+ * nothing; it stays in the field with an inline error, also after the field
+ * is left, until it is corrected or the stored value changes.
  */
 function MapValueInput({ label, value, capability, secret, readOnly, owned, onValue, onInherit }: {
   label: string
@@ -87,11 +95,18 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
   onInherit: () => void
 }) {
   // Text the field shows instead of the stored value: an entry that does not
-  // parse (invalid), or one that parses but would not show as typed (a
-  // trailing "12." of a number being typed), kept until the field is left.
-  const [draft, setDraft] = useState<{ text: string, invalid: boolean } | null>(null)
+  // parse (invalid, shown while the stored value is still the one it was
+  // typed over), or one that parses but would not show as typed (a trailing
+  // "1." of a number being typed, shown while it stands for the stored value).
+  const [draft, setDraft] = useState<{ text: string, invalid: boolean, over: string } | null>(null)
+  const errorId = useId()
   const masked = value === REDACTED_SECRET
   const type = capability ? capabilityType(value) : 'text'
+  const storedText = masked ? '' : capabilityText(value)
+  const shownDraft = draft && (draft.invalid
+    ? draft.over === storedText
+    : capabilityText(parseCapability(draft.text, type)) === storedText) ? draft : null
+  const error = shownDraft?.invalid ? capabilityParseError(type) : ''
   // Erasing typed text over a masked value returns the key to what it was
   // before the typing began, however many characters were typed first: the
   // mask when this layer stored it (the server keeps the stored value), or
@@ -107,6 +122,7 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
     return text === '' ? beforeRef.current : undefined
   }
   return (
+    <>
     <input
       className="settings-input"
       type={secret ? 'password' : 'text'}
@@ -114,10 +130,11 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
       spellCheck={secret ? false : undefined}
       readOnly={readOnly}
       aria-label={label}
-      aria-invalid={draft?.invalid ? true : undefined}
-      value={draft?.text ?? (masked ? '' : capabilityText(value))}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error ? errorId : undefined}
+      value={shownDraft?.text ?? storedText}
       placeholder={masked ? 'Stored secret (unchanged)' : undefined}
-      onBlur={() => setDraft(null)}
+      onBlur={() => setDraft(current => (current?.invalid ? current : null))}
       onChange={event => {
         if (readOnly) return
         const text = event.target.value
@@ -130,14 +147,33 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
         }
         const parsed = parseCapability(text, type)
         if (parsed === NOT_PARSED) {
-          setDraft({ text, invalid: true })
+          setDraft({ text, invalid: true, over: storedText })
           return
         }
-        setDraft(capabilityText(parsed) === text ? null : { text, invalid: false })
+        setDraft(capabilityText(parsed) === text ? null : { text, invalid: false, over: storedText })
         onValue(parsed)
       }}
     />
+    {error && <small id={errorId} className="form-error" role="alert">{error}</small>}
+    </>
   )
+}
+
+/**
+ * Why a new key cannot be added: this layer already sets it (adding would
+ * replace its value, a stored credential included; edit the row instead), or,
+ * for a header-named map, another key is the same name in another letter
+ * case. Adding a key only a lower layer supplies is how it is overridden, and
+ * adding a key this layer removed lists it again, so both are allowed.
+ */
+function newKeyIssue(spec: ProtocolOverrideFieldSpec, key: string, effective: Record<string, unknown>, owned: (key: string) => boolean): string {
+  if (!key) return ''
+  if (hasKey(effective, key) && owned(key)) return `${key} is already set for this layer. Edit its value above.`
+  if (spec.credentialKeys === 'header') {
+    const variant = Object.keys(effective).find(other => other !== key && other.toLowerCase() === key.toLowerCase())
+    if (variant) return `${key} is the same name as ${variant} in any letter case. Edit ${variant} instead.`
+  }
+  return ''
 }
 
 interface MapOverrideEditorProps {
@@ -177,6 +213,10 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
     </button>
   )
   const newParsed = capability ? parseCapability(newValue, newType) : newValue
+  const newValueErrorId = useId()
+  const newKeyErrorId = useId()
+  const newValueError = newParsed === NOT_PARSED && newValue.trim() !== '' ? capabilityParseError(newType) : ''
+  const newKeyError = newKeyIssue(spec, newKey.trim(), effective, key => overridden(keyPath(key)))
   const caseVariants = caseVariantKeyGroups(entries.map(([key]) => key))
   const caseInsensitive = CASE_INSENSITIVE_MAP_PATHS.has(spec.path)
   return (
@@ -222,13 +262,22 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         </div>
       ))}
       {!removeOnly && <div className="runtime-override-kv-row">
-        <input className="settings-input" aria-label={`New ${spec.label} key`} placeholder="Key" value={newKey} onChange={event => setNewKey(event.target.value)} />
+        <input
+          className="settings-input"
+          aria-label={`New ${spec.label} key`}
+          aria-invalid={newKeyError ? true : undefined}
+          aria-describedby={newKeyError ? newKeyErrorId : undefined}
+          placeholder="Key"
+          value={newKey}
+          onChange={event => setNewKey(event.target.value)}
+        />
         <input
           className="settings-input"
           type={credentialKey(spec, newKey) ? 'password' : 'text'}
           autoComplete="off"
           aria-label={`New ${spec.label} value`}
           aria-invalid={newParsed === NOT_PARSED ? true : undefined}
+          aria-describedby={newValueError ? newValueErrorId : undefined}
           placeholder={newType === 'json' ? 'JSON value' : 'Value'}
           value={newValue}
           onChange={event => setNewValue(event.target.value)}
@@ -242,7 +291,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         <button
           type="button"
           className="btn btn-sm btn-secondary"
-          disabled={!newKey.trim() || newParsed === NOT_PARSED}
+          disabled={!newKey.trim() || newParsed === NOT_PARSED || Boolean(newKeyError)}
           onClick={() => {
             setPath(keyPath(newKey.trim()), newParsed)
             setNewKey('')
@@ -252,6 +301,8 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         >
           Add entry
         </button>
+        {newKeyError && <small id={newKeyErrorId} className="form-error" role="alert">{newKeyError}</small>}
+        {newValueError && <small id={newValueErrorId} className="form-error" role="alert">{newValueError}</small>}
       </div>}
     </div>
   )

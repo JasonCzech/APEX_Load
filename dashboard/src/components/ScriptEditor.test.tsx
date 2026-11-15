@@ -5068,11 +5068,10 @@ describe('ScriptEditor', () => {
   expect(container.textContent).toContain('Jitter (s)')
   expect(container.textContent).toContain('Simulated packet loss (%)')
 
-  const contentCheckArea = Array.from(container.querySelectorAll('textarea')).find(area =>
-    area.getAttribute('placeholder') === 'Access Denied|any_response|true',
-  ) as HTMLTextAreaElement | undefined
-  expect(contentCheckArea).toBeDefined()
-  expect(contentCheckArea?.readOnly).toBe(false)
+  // Content checks are edited as rows; Add content check starts an editable one.
+  const contentChecks = container.querySelector('[data-testid="web-runtime-content-checks"]')
+  expect(contentChecks).toBeTruthy()
+  expect(Array.from(contentChecks!.querySelectorAll('button')).some(button => button.textContent === 'Add content check')).toBe(true)
 
   // Source IP pool and network-profile mix editors are present.
   const sourceIpArea = container.querySelector('textarea[aria-label="Source IP pool"]') as HTMLTextAreaElement | null
@@ -10587,15 +10586,14 @@ describe('ScriptEditor', () => {
     const attributesArea = Array.from(container.querySelectorAll('textarea')).find(area =>
       area.getAttribute('placeholder') === 'env=perf\nregion=east',
     ) as HTMLTextAreaElement | undefined
-    const checksArea = Array.from(container.querySelectorAll('textarea')).find(area =>
-      area.getAttribute('placeholder') === 'Access Denied|any_response|true',
-    ) as HTMLTextAreaElement | undefined
+    const checkText = container.querySelector<HTMLInputElement>('input[aria-label="Content check 1 text"]')
     const dfeArea = Array.from(container.querySelectorAll('textarea')).find(area =>
       area.getAttribute('placeholder') === 'base64\ngzip mode=decode\njson_to_xml',
     ) as HTMLTextAreaElement | undefined
 
     expect(attributesArea?.value).toContain('env=perf')
-    expect(checksArea?.value).toContain('Access Denied|any_response|true')
+    expect(checkText?.value).toBe('Access Denied')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Content check 1 scope"]')?.value).toBe('any_response')
     expect(dfeArea?.value).toContain('base64')
     expect(container.textContent).toContain('Network Emulation')
     expect(container.textContent).toContain('Jitter (s)')

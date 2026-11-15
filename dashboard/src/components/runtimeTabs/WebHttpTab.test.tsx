@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -310,5 +310,48 @@ describe('WebHttpTab enum vocabulary', () => {
     const options = Array.from(container.querySelectorAll('option')).map(option => option.textContent ?? '')
     expect(options).toContain('Inherit (Fixed bitrate)')
     expect(options.filter(text => text === 'Inherit' || /Inherit \([a-z0-9]+_[a-z_]+\)/.test(text))).toEqual([])
+  })
+})
+
+describe('WebHttpTab inputs typed one key at a time', () => {
+  let latest: WebRuntimeConfig | undefined
+  function Stateful({ initial }: { initial?: WebRuntimeConfig }) {
+    const [web, setWeb] = useState<WebRuntimeConfig | undefined>(initial)
+    latest = web
+    return <WebHttpTab web={web} setWeb={setWeb} />
+  }
+  function typeKeys(element: HTMLInputElement | HTMLTextAreaElement, text: string) {
+    const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    for (const character of text) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, element.value + character)
+        element.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+  }
+  const field = <T extends HTMLElement>(label: string) =>
+    Array.from(container.querySelectorAll('label')).find(node => node.querySelector('span')?.textContent === label)!.querySelector<T>('input, textarea')!
+
+  it('stores additional attributes typed as key=value lines', () => {
+    act(() => root.render(<Stateful />))
+    const attributes = field<HTMLTextAreaElement>('Additional attributes')
+    typeKeys(attributes, 'env=prod\nregion=us')
+    expect(latest?.additional_attributes).toEqual({ env: 'prod', region: 'us' })
+  })
+
+  it('stores comma-separated source IPs and filter hosts as separate entries', () => {
+    act(() => root.render(<Stateful />))
+    typeKeys(field<HTMLInputElement>('Source IPs'), '10.0.0.1,10.0.0.2')
+    expect(latest?.source_ips).toEqual(['10.0.0.1', '10.0.0.2'])
+    const hosts = field<HTMLInputElement>('Filter hosts')
+    typeKeys(hosts, 'a.com, b.com')
+    expect(hosts.value).toBe('a.com, b.com')
+    expect(latest?.download_filters?.hosts).toEqual(['a.com', 'b.com'])
+  })
+
+  it('stores transform options typed as key=value lines', () => {
+    act(() => root.render(<Stateful initial={{ data_formatting: { chain: [{ type: 'gzip' }] } }} />))
+    typeKeys(field<HTMLTextAreaElement>('Options'), 'k=v\nk2=v2')
+    expect(latest?.data_formatting?.chain).toEqual([{ type: 'gzip', options: { k: 'v', k2: 'v2' } }])
   })
 })

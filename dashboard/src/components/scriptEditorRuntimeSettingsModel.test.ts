@@ -8,7 +8,6 @@ import {
   setSOAPTimestampTTL,
   cloneScriptRuntimeConfig,
   formatBrowserEmulationSummary,
-  formatContentChecks,
   formatDFEChain,
   formatKeyValueLines,
   formatLineList,
@@ -21,7 +20,6 @@ import {
   httpTransportTabIsAvailable,
   parseArrivalSeed,
   parseCommaList,
-  parseContentChecks,
   parseDFEChain,
   parseExactLineList,
   parseKeyValueLines,
@@ -293,49 +291,7 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(eventhubs.selectedFirstAction).toBe(false)
   })
 
-  it('round-trips advanced text sections without losing false flags or DFE options', () => {
-    const checks = runtimeConfig().web_runtime?.content_checks
-    expect(parseContentChecks(formatContentChecks(checks))).toEqual(checks)
-
-    const checksWithBoundaries = [
-      {
-        text: 'ERR_CODE',
-        scope: 'body_only',
-        fail_if_found: true,
-        left_boundary: '<error>',
-        right_boundary: '</error>',
-        case_insensitive: true,
-      },
-      {
-        text: 'WARN_CODE',
-        scope: 'any_response',
-        fail_if_found: false,
-        left_boundary: '[',
-        right_boundary: ']',
-      },
-    ]
-    expect(formatContentChecks(checksWithBoundaries)).toBe(
-      'ERR_CODE|body_only|true|<error>|</error>|true\nWARN_CODE|any_response|false|[|]',
-    )
-    expect(parseContentChecks(formatContentChecks(checksWithBoundaries))).toEqual(checksWithBoundaries)
-    expect(parseContentChecks('ERR_CODE|body_only|false\nWARN_CODE|any_response|true', checksWithBoundaries)).toEqual([
-      {
-        text: 'ERR_CODE',
-        scope: 'body_only',
-        fail_if_found: false,
-        left_boundary: '<error>',
-        right_boundary: '</error>',
-        case_insensitive: true,
-      },
-      {
-        text: 'WARN_CODE',
-        scope: 'any_response',
-        fail_if_found: true,
-        left_boundary: '[',
-        right_boundary: ']',
-      },
-    ])
-
+  it('round-trips advanced text sections without losing DFE options', () => {
     const chain = runtimeConfig().web_runtime?.data_formatting?.chain
     expect(parseDFEChain(formatDFEChain(chain))).toEqual(chain)
 
