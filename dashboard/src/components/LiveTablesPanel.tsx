@@ -85,8 +85,8 @@ function LiveTableFinalization({ testId, projectId, table, onSaved }: { testId: 
     } catch { if (!pending.current?.signal.aborted) setNotice('Unable to save the final output. Refresh to check its status before retrying.') }
     finally { if (!pending.current?.signal.aborted) setBusy(false) }
   }
-  return <div><p>Final output is awaiting reconciliation. You can preserve it in a separate pool.</p>
-    {allowed ? <><label>Final output pool name<input value={name} maxLength={256} onChange={event => setName(event.target.value)} /></label><button type="button" className="btn btn-secondary" disabled={busy || !name.trim()} onClick={() => void save()}>Save as a new data pool</button></> : <p>Saving the final output requires data-pool management permission.</p>}
+  return <div><p>Final output is awaiting reconciliation. You can preserve it in a separate data pool.</p>
+    {allowed ? <><label>Final output data pool name<input value={name} maxLength={256} onChange={event => setName(event.target.value)} /></label><button type="button" className="btn btn-secondary" disabled={busy || !name.trim()} onClick={() => void save()}>Save as a new data pool</button></> : <p>Saving the final output requires data-pool management permission.</p>}
     {notice && <p role="status">{notice}</p>}
   </div>
 }
@@ -102,7 +102,7 @@ export default function LiveTablesPanel({ testId, projectId }: { testId: string;
     {current?.tables.length === 0 && current.projectTables.length === 0 && <EmptyState compact title="No live tables yet." hint="Tables become available when the run starts." />}
     <ProjectLiveTableReferences tables={current?.projectTables} projectId={projectId} />
     {current?.tables.map(table => <article key={table.id} aria-label={`Live table ${table.alias}`}>
-      <h3>{table.alias}</h3><p>{table.profile === 'vts_columns' ? 'Shared columns' : 'Native work queue'} · {table.durability === 'durable' ? 'Durable recovery' : 'Memory only'} · {liveTableStateLabel(table)} · Revision {table.revision ?? 'Unknown'}</p>
+      <h3>{table.alias}</h3><p>{table.profile === 'vts_columns' ? 'Shared columns' : 'Work queue'} · {table.durability === 'durable' ? 'Durable recovery' : 'Memory only'} · {liveTableStateLabel(table)} · Revision {table.revision ?? 'Unknown'}</p>
       <dl className="live-table-stats">{(['available', 'leased', 'acknowledged', 'popped', 'quarantined', 'discarded', 'delivery_attempts'] as const).map(key => <div key={key}><dt>{({ available: 'Available', leased: 'Leased', acknowledged: 'Acknowledged', popped: 'Removed', quarantined: 'Quarantined', discarded: 'Discarded', delivery_attempts: 'Delivery attempts' })[key]}</dt><dd>{table.counts?.[key] ?? 'Unknown'}</dd></div>)}</dl>
       {table.op_count !== undefined && <LiveTableOperationSummary stats={table} />}
       {table.finalization?.state && <p>Finalization: {table.finalization.state}.<LiveTableFinalizationOutcome finalization={table.finalization} /></p>}

@@ -78,9 +78,9 @@ test('the scenario Data step edits its pool in Shared assets and comes back to t
   await expect(page.locator('.scenario-builder-mode')).toHaveText('Editing')
   await expect(page.locator('.scenario-wizard-step').filter({ hasText: 'Data' })).toHaveAttribute('aria-current', 'step')
   await page.getByText('Preview rows and import CSV', { exact: true }).click()
-  await expect(page.getByText(/1 rows in shared pool/)).toBeVisible()
+  await expect(page.getByText(/1 rows in data pool/)).toBeVisible()
 
-  await page.getByRole('button', { name: "Edit this pool's rows", exact: true }).click()
+  await page.getByRole('button', { name: "Edit this data pool's rows", exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Shared assets · Test data' })
   await dialog.getByRole('textbox', { name: 'id, new row', exact: true }).fill('second')
   await dialog.getByRole('button', { name: 'Add row', exact: true }).click()
@@ -90,7 +90,7 @@ test('the scenario Data step edits its pool in Shared assets and comes back to t
   await expect(dialog).toBeHidden()
   await expect(page).toHaveURL(/#\/tests\?/)
   await expect(page.locator('.scenario-wizard-step').filter({ hasText: 'Data' })).toHaveAttribute('aria-current', 'step')
-  await expect(page.getByText(/2 rows in shared pool/)).toBeVisible()
+  await expect(page.getByText(/2 rows in data pool/)).toBeVisible()
 })
 
 test('the script editor opens the pool a scenario binds in Shared assets and stays open', async ({ page }) => {
@@ -99,7 +99,7 @@ test('the script editor opens the pool a scenario binds in Shared assets and sta
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
   const data = page.getByRole('region', { name: 'Shared data the script reads' })
   await expect(data).toContainText('Round trip journey: read-only snapshot')
-  await data.getByRole('button', { name: 'Open the pool Round trip journey binds as customers', exact: true }).click()
+  await data.getByRole('button', { name: 'Open the data pool Round trip journey binds as customers', exact: true }).click()
 
   const dialog = page.getByRole('dialog', { name: 'Shared assets · Test data' })
   await expect(dialog.getByRole('link', { name: 'Open in Shared assets', exact: true })).toHaveAttribute('href', new RegExp(`resourceId=${pool}`))

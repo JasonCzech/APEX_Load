@@ -4,6 +4,8 @@ import { useApi } from '../hooks/useApi'
 import { pageTimingCoverage, type BrowserSettingsSource } from './browserCaptureSettings'
 import { hasParameterPatch } from './inputsModel'
 import { targetOrigin } from './newTestPresentation'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 
 // assertionCount is undefined when the script's assertions were not verified.
 // documentCapture is the script's own page-timing setting, which a group's or
@@ -98,7 +100,7 @@ export default function NewTestReadiness({ scenario, projectId, compact = false,
   const refreshButton = <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(value => value + 1)}>Refresh review</button>
   const body = (
     <div className="new-test-readiness-body">
-      {!scripts ? <p role="status">Checking script targets and assertions…</p> : scripts.length === 0 ? <p role="status">Assign scripts before reviewing targets and assertions.</p> : <ul>{scripts.map(script => <li key={script.id}><strong>{script.name}</strong><p>{script.target}</p><p>{script.assertions}</p></li>)}</ul>}
+      {!scripts ? <LoadingState what="script targets and assertions" inline /> : scripts.length === 0 ? <EmptyState compact title="No scripts assigned yet." hint="Assign scripts before reviewing targets and assertions." /> : <ul>{scripts.map(script => <li key={script.id}><strong>{script.name}</strong><p>{script.target}</p><p>{script.assertions}</p></li>)}</ul>}
       <h4>Response-time acceptance</h4>
       <ul>{scenario.scripts.map(group => <li key={`${group.order}:${group.script_id}`}>{groupLabel(group)}: {group.transaction_response_time_sla_ms && group.transaction_response_time_sla_ms > 0 ? `transaction response-time SLA ${group.transaction_response_time_sla_ms} ms` : 'No group response-time SLA configured'}</li>)}</ul>
       <h4>Data requirements</h4>

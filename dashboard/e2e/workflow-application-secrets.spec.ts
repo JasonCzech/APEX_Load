@@ -13,7 +13,7 @@ test('application settings open the application’s secret vault in Shared asset
   await expect(page).toHaveURL(new RegExp(`#/shared-assets\\?section=secrets&resourceId=${workspace.applicationId}`))
   await expect(page.getByRole('combobox', { name: 'Secrets of', exact: true })).toHaveValue(workspace.applicationId)
   const vault = page.locator('.project-secrets-panel')
-  await expect(vault.getByText('Application Secret Vault')).toBeVisible()
+  await expect(vault.getByText('Application secret vault')).toBeVisible()
   await expect(vault.getByText('Scripts in this application share its secret names and fall back to project values.', { exact: false })).toBeVisible()
   await expect(vault.getByText('Loading secret metadata…')).toBeHidden()
   await expect(vault.locator('input[type="password"]')).toHaveCount(1)

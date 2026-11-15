@@ -13,6 +13,8 @@ import { useSharedAssetUsage } from './useSharedAssetUsage'
 import { clearSettingsBreadcrumb, readSettingsBreadcrumb, writeSettingsBreadcrumb } from './settingsBreadcrumbs'
 import { formatDateTime } from './settingsPageFormatters'
 import DataRowGrid, { type DataGridRow } from './ux/DataRowGrid'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 import { orderedGridColumns, rowsToCSV } from './ux/dataRowGridModel'
 
 const DATA_POOL_ROW_PAGE_SIZE = 100
@@ -124,7 +126,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
         setDataPoolRowsNextCursor(null)
         setDataPoolRowsHasMore(false)
       }
-      setDataPoolActionError(preferredId && !isMember(preferredId) ? 'The requested data pool is not available in this project. Choose a pool below.' : '')
+      setDataPoolActionError(preferredId && !isMember(preferredId) ? 'The requested data pool is not available in this project. Choose a data pool below.' : '')
       return true
     } catch (error: unknown) {
       if (generation !== dataPoolLoadGenerationRef.current || projectId !== activeDataPoolProjectIdRef.current) return false
@@ -412,7 +414,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
         } catch {
           // Reported below either way.
         }
-        setDataPoolActionError('This pool changed since it was loaded and has been reloaded. Try again.')
+        setDataPoolActionError('This data pool changed since it was loaded and has been reloaded. Try again.')
       } else {
         setDataPoolActionError(getErrorMessage(error, failed))
       }
@@ -566,7 +568,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
       // itself is done either way.
       if (selectedDataPoolIdRef.current === draft.poolId) {
         setDataPoolActionError('')
-        setDataPoolActionNotice(`Imported ${result.imported ?? 0} row(s) in ${mode} mode; the pool now holds ${result.total ?? 0} row(s).`)
+        setDataPoolActionNotice(`Imported ${result.imported ?? 0} row(s) in ${mode} mode; the data pool now holds ${result.total ?? 0} row(s).`)
       }
     } finally {
       setDataPoolImportBusy(false)
@@ -686,7 +688,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
               if (!next.trim() && !dataPoolDescription.trim()) setDataPoolProjectId('')
               setDataPoolName(next)
             }}
-            placeholder="Pool name, e.g. Customer Accounts"
+            placeholder="Data pool name, e.g. Customer Accounts"
           />
           <input
             className="settings-input"
@@ -699,7 +701,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
               setDataPoolDescription(next)
             }}
             placeholder="Optional description"
-            aria-label="Pool description"
+            aria-label="Data pool description"
           />
           <button className="btn btn-secondary btn-sm" type="button" onClick={createDataPool} disabled={!dataPoolName.trim() || dataPoolCatalogMutationBusy || !dataPoolCreateProjectId}>
             Create data pool
@@ -708,13 +710,13 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
         {dataPoolCreateProjectId ? (
           <p className="new-test-inline-note">{`Creates in project "${dataPoolCreateProject?.name || dataPoolCreateProjectId}".`}</p>
         ) : noProjectHint ?? <p className="new-test-inline-note">Select a project to create data pools.</p>}
-      </div> : <p className="settings-notice" role="note">You can view and export these pools. Editors and project admins can create and change them.</p>}
+      </div> : <p className="settings-notice" role="note">You can view and export these data pools. Editors and project admins can create and change them.</p>}
 
       <div className="settings-subsection">
         <div className="settings-manager-summary">
           <div>
             <span className="setting-label">Data pools</span>
-            <span className="setting-desc">Select a pool to see and edit its rows.</span>
+            <span className="setting-desc">Select a data pool to see and edit its rows.</span>
           </div>
           <strong>{`${dataPools.length} ${dataPools.length === 1 ? 'pool' : 'pools'}`}</strong>
         </div>
@@ -744,7 +746,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
             ))}
           </div>
         ) : (
-          <p className="new-test-inline-note">{canManage ? 'No data pools have been created yet. Use the creation form above to name a pool, then add or import its rows.' : 'No data pools exist in this project yet.'}</p>
+          <EmptyState compact title="No data pools yet." hint={canManage ? 'Use the creation form above to name a data pool, then add or import its rows.' : 'No data pools exist in this project yet.'} />
         )}
       </div>
 
@@ -758,7 +760,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
             <div>
               <span className="setting-label">{selectedDataPool ? `Rows of ${selectedDataPool.name}` : 'Rows'}</span>
               <span className="setting-desc">{canManage ? 'Each column is a parameter that scripts read by name. Edit a cell and press Enter, or move to another cell, to save it.' : 'Each column is a parameter that scripts read by name.'}</span>
-              {activeProject && poolUses(selectedDataPoolId) && <SharedAssetUsedBy kind="scenario" projectId={activeProject.id} uses={poolUses(selectedDataPoolId)!} none="No scenario binds this pool yet." />}
+              {activeProject && poolUses(selectedDataPoolId) && <SharedAssetUsedBy kind="scenario" projectId={activeProject.id} uses={poolUses(selectedDataPoolId)!} none="No scenario binds this data pool yet." />}
             </div>
             <strong>
               {dataPoolRowsTotal > dataPoolRows.length
@@ -803,7 +805,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
               ))}
               {dataPoolImportMode === 'replace' && dataPoolRowsTotal > 0 && (
                 <p className="new-test-inline-note" role="alert">
-                  Replace will first delete the {dataPoolRowsTotal} existing row(s) in this pool.
+                  Replace will first delete the {dataPoolRowsTotal} existing row(s) in this data pool.
                 </p>
               )}
               {dataPoolImportDraft.preview.append_warning && (
@@ -863,7 +865,7 @@ const DataPoolsManager = forwardRef<DataPoolsDraftController, Props>(function Da
               disabled={dataPoolRowDeleteBusy || dataPoolImportBusy}
               detailsLabel="Status, version and last update"
               maxColumns={DATA_POOL_MAX_COLUMNS}
-              emptyMessage={dataPoolRowsLoadBusy ? 'Loading rows…' : canManage ? 'This pool has no columns yet. Add a column for each parameter, or import a CSV file.' : 'This pool has no columns yet.'}
+              emptyMessage={dataPoolRowsLoadBusy ? <LoadingState what="rows" inline /> : <EmptyState compact title="This data pool has no columns yet." hint={canManage ? 'Add a column for each parameter, or import a CSV file.' : undefined} />}
               // Without the role to change pools, the grid only shows them.
               onCellCommit={canManage ? commitDataPoolCell : undefined}
               onAddRows={canManage ? addDataPoolRows : undefined}

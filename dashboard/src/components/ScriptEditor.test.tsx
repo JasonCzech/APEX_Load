@@ -2841,7 +2841,7 @@ describe('ScriptEditor', () => {
     await act(async () => { container.querySelector<HTMLButtonElement>('.action-editor-panel button[aria-label^="Insert a reference into Target"]')!.click() })
     await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Make the selected text a parameter')!.click() })
     await flushReact()
-    const review = document.body.querySelector<HTMLElement>('[aria-label="Review Matching Occurrences"]')!
+    const review = document.body.querySelector<HTMLElement>('[aria-label="Review matching occurrences"]')!
     expect(review).not.toBeNull()
     expect(review.textContent).toContain('12345')
   })
@@ -4615,7 +4615,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Generated HTTP Draft Preview')
     expect(container.textContent).toContain('Checkout Flow HTTP Draft')
     expect(container.textContent).toContain('Correlation · csrf_token')
-    expect(container.textContent).toContain('Data Source · customer_id')
+    expect(container.textContent).toContain('Data source · customer_id')
 	expect(container.textContent).toContain('Promotion Blockers')
 	expect(container.textContent).toContain('Correlation evidence is not durable.')
 	expect(container.textContent).toContain('correlation evidence required')
@@ -4809,11 +4809,11 @@ describe('ScriptEditor', () => {
 
     const workspaceActions = container.querySelector('.parameter-workspace-actions')
     expect(workspaceActions?.querySelector('select[aria-label="New parameter type"]')).toBeNull()
-    expect(Array.from(workspaceActions?.querySelectorAll('button') || []).some(btn => btn.textContent?.trim() === 'Auto Params')).toBe(false)
-    expect(Array.from(workspaceActions?.querySelectorAll('button') || []).some(btn => btn.textContent?.trim() === 'Deep Scan')).toBe(false)
+    expect(Array.from(workspaceActions?.querySelectorAll('button') || []).some(btn => btn.textContent?.trim() === 'Auto params')).toBe(false)
+    expect(Array.from(workspaceActions?.querySelectorAll('button') || []).some(btn => btn.textContent?.trim() === 'Deep scan')).toBe(false)
 
     const addButton = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.trim() === '+ Add Parameter',
+      button.textContent?.trim() === '+ Add parameter',
     )
     expect(addButton).toBeTruthy()
     if (!addButton) {
@@ -4851,7 +4851,7 @@ describe('ScriptEditor', () => {
     })
 
     const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
-      button.textContent?.trim() === '+ Add Parameter',
+      button.textContent?.trim() === '+ Add parameter',
     )
     expect(addButton).toBeTruthy()
     await act(async () => {
@@ -4908,7 +4908,7 @@ describe('ScriptEditor', () => {
     })
 
     const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
-      button.textContent?.trim() === '+ Add Parameter',
+      button.textContent?.trim() === '+ Add parameter',
     )
     await act(async () => {
       addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -4957,7 +4957,7 @@ describe('ScriptEditor', () => {
     })
 
     const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
-      button.textContent?.trim() === '+ Add Parameter',
+      button.textContent?.trim() === '+ Add parameter',
     )
     await act(async () => {
       addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -5007,7 +5007,7 @@ describe('ScriptEditor', () => {
       })
 
       const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
-        button.textContent?.trim() === '+ Add Parameter',
+        button.textContent?.trim() === '+ Add parameter',
       )
       await act(async () => {
         addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -5065,7 +5065,7 @@ describe('ScriptEditor', () => {
     const parameterWorkspace = container.querySelector('[aria-label="Data and parameters"]')
     const activePanel = container.querySelector('.center-tab-panel.active') as HTMLDivElement | null
     const addButton = Array.from(parameterWorkspace?.querySelectorAll('.parameter-workspace-actions button') || []).find(button =>
-      button.textContent?.trim() === '+ Add Parameter',
+      button.textContent?.trim() === '+ Add parameter',
     )
     expect(activePanel?.textContent).not.toContain('Auto Parameterization')
     expect(addButton).toBeTruthy()
@@ -5079,7 +5079,7 @@ describe('ScriptEditor', () => {
 
     const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement | null
     const autoButton = Array.from(dialog?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Auto Params',
+      button.textContent?.trim() === 'Auto params',
     )
     expect(autoButton).toBeTruthy()
     if (!autoButton) {
@@ -5095,7 +5095,7 @@ describe('ScriptEditor', () => {
     expect(utilitySidebar?.classList.contains('context-auto-parameterization')).toBe(true)
     expect(utilitySidebar?.querySelector('.side-pane-header')?.textContent).toContain('Parameters')
     expect(activePanel?.textContent).not.toContain('Review Candidates')
-    expect(utilitySidebar?.textContent).toContain('Suggested Fields')
+    expect(utilitySidebar?.textContent).toContain('Suggested fields')
     expect(utilitySidebar?.textContent).toContain('username')
     expect(utilitySidebar?.textContent).toContain('demo')
 
@@ -5107,7 +5107,7 @@ describe('ScriptEditor', () => {
     })
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('context-signals')).toBe(true)
     expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Insights')
-    expect(container.querySelector('.editor-utility-sidebar')?.textContent).not.toContain('Suggested Fields')
+    expect(container.querySelector('.editor-utility-sidebar')?.textContent).not.toContain('Suggested fields')
 
     const autoParamsTab = Array.from(container.querySelectorAll('.script-json-sidebar-tab')).find(button => button.textContent?.trim() === 'Parameters')
     expect(autoParamsTab).toBeDefined()
@@ -5115,7 +5115,7 @@ describe('ScriptEditor', () => {
       autoParamsTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('context-auto-parameterization')).toBe(true)
-    expect(container.querySelector('.editor-utility-sidebar')?.textContent).toContain('Suggested Fields')
+    expect(container.querySelector('.editor-utility-sidebar')?.textContent).toContain('Suggested fields')
 
     const nameInput = utilitySidebar?.querySelector<HTMLInputElement>('.auto-parameter-candidate.active .auto-parameter-name-field input')
     expect(nameInput?.value).toBe('username')
@@ -5129,7 +5129,7 @@ describe('ScriptEditor', () => {
     })
 
     const applyButton = Array.from(utilitySidebar?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Apply Selected',
+      button.textContent?.trim() === 'Apply selected',
     )
     expect(applyButton).toBeTruthy()
     if (!applyButton) {
@@ -5169,7 +5169,7 @@ describe('ScriptEditor', () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const addButton = Array.from(container.querySelectorAll('.parameter-workspace-actions button')).find(button =>
-      button.textContent?.trim() === '+ Add Parameter',
+      button.textContent?.trim() === '+ Add parameter',
     )
     expect(addButton).toBeTruthy()
     await act(async () => {
@@ -5177,7 +5177,7 @@ describe('ScriptEditor', () => {
     })
     const dialog = document.body.querySelector('.add-parameter-dialog') as HTMLElement | null
     const autoButton = Array.from(dialog?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Auto Params',
+      button.textContent?.trim() === 'Auto params',
     )
     expect(autoButton).toBeTruthy()
     if (!autoButton) {
@@ -6278,12 +6278,12 @@ describe('ScriptEditor', () => {
     expect(infoPanel?.textContent).toContain('Values and selection')
     expect(infoPanel?.textContent).toContain('Allocation')
     expect(infoPanel?.textContent).toContain('Open the dataset')
-    expect(infoPanel?.textContent).toContain('Data Statistics')
+    expect(infoPanel?.textContent).toContain('Data statistics')
 
     const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
     const statValue = (label: string) => statRows.find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
     // three records (Paris, Lyon, Paris); two distinct values in the mapped column
-    expect(statValue('Record Count')).toBe('3')
+    expect(statValue('Record count')).toBe('3')
     expect(statValue('Distinct mapped values')).toBe('2')
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
@@ -6348,7 +6348,7 @@ describe('ScriptEditor', () => {
     expect(activeDataPanel?.textContent).not.toContain('First row is header')
     const dataView = container.querySelector('.parameter-data-selected-view') as HTMLDivElement | null
     expect(dataView?.querySelector('table.data-grid-table')).not.toBeNull()
-    expect(Array.from(dataView?.querySelectorAll('button') || []).some(button => button.textContent?.trim() === 'Raw Mode')).toBe(true)
+    expect(Array.from(dataView?.querySelectorAll('button') || []).some(button => button.textContent?.trim() === 'Raw mode')).toBe(true)
     expect(dataView?.querySelector('input[placeholder="/absolute/path/to/data.csv (optional when inline data is used)"]')).toBeNull()
   })
 
@@ -6380,7 +6380,7 @@ describe('ScriptEditor', () => {
 
     const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
     const statValue = (label: string) => statRows.find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
-    expect(statValue('Record Count')).toBe('—')
+    expect(statValue('Record count')).toBe('—')
     expect(statValue('Distinct mapped values')).toBe('—')
     expect(statValue('Columns')).toBe('—')
     expect(container.querySelector('.parameter-info-panel')?.textContent).toContain('fixtures/users.csv')
@@ -6499,11 +6499,11 @@ describe('ScriptEditor', () => {
 
     const sidebar = container.querySelector('.parameter-sidebar-card') as HTMLDivElement | null
     const mergeButton = Array.from(sidebar?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Merge Source Files',
+      button.textContent?.trim() === 'Merge source files',
     ) as HTMLButtonElement | undefined
     expect(mergeButton).toBeDefined()
     expect(mergeButton?.disabled).toBe(false)
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).not.toContain('Merge Source Files')
+    expect(container.querySelector('.parameter-data-dialog')?.textContent).not.toContain('Merge source files')
 
     await act(async () => {
       mergeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6725,7 +6725,7 @@ describe('ScriptEditor', () => {
     expect((container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null)?.value).toBe('auto')
     expect(container.querySelector('.parameter-delimiter-toggle')).toBeNull()
 
-    const rawModeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Raw Mode') as HTMLButtonElement | undefined
+    const rawModeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Raw mode') as HTMLButtonElement | undefined
     expect(rawModeButton).toBeDefined()
     await act(async () => {
       rawModeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6744,7 +6744,7 @@ describe('ScriptEditor', () => {
 
     await act(async () => { findButtonByText(container, 'Review raw changes')?.click() })
     await act(async () => { findButtonByText(document.body, 'Apply dataset change')?.click() })
-    const gridModeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Grid Mode') as HTMLButtonElement | undefined
+    const gridModeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Grid mode') as HTMLButtonElement | undefined
     expect(gridModeButton).toBeDefined()
     await act(async () => {
       gridModeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -12066,7 +12066,7 @@ describe('ScriptEditor', () => {
 
     // Choose the File / Data branch of the Parameterize dialog to reach the inline-value editor.
     const fileChoice = Array.from(container.querySelectorAll('.parameterize-dialog .parameter-choice-option')).find(button =>
-      button.textContent?.includes('File / Data'),
+      button.textContent?.includes('File / data'),
     )
     expect(fileChoice).toBeDefined()
     await act(async () => {
@@ -12193,7 +12193,7 @@ describe('ScriptEditor', () => {
 
     // Choose the File / Data branch of the Parameterize dialog to reach the inline-value editor.
     const fileChoice = Array.from(container.querySelectorAll('.parameterize-dialog .parameter-choice-option')).find(button =>
-      button.textContent?.includes('File / Data'),
+      button.textContent?.includes('File / data'),
     )
     expect(fileChoice).toBeDefined()
     await act(async () => {
@@ -12262,7 +12262,7 @@ describe('ScriptEditor', () => {
 
     // Take the Built-in Function branch and pick the Random Number type.
     const builtinChoice = Array.from(container.querySelectorAll('.parameterize-dialog .parameter-choice-option')).find(button =>
-      button.textContent?.includes('Built-in Function'),
+      button.textContent?.includes('Built-in function'),
     )
     expect(builtinChoice).toBeDefined()
     await act(async () => {
@@ -12288,7 +12288,7 @@ describe('ScriptEditor', () => {
     })
 
     const createButton = Array.from(container.querySelectorAll('.parameterize-dialog button')).find(button =>
-      button.textContent?.includes('Create Parameter'),
+      button.textContent?.includes('Create parameter'),
     )
     expect(createButton).toBeDefined()
     await act(async () => {
@@ -12519,7 +12519,7 @@ describe('ScriptEditor', () => {
     })
 
     const builtinChoice = Array.from(container.querySelectorAll('.parameterize-dialog .parameter-choice-option')).find(button =>
-      button.textContent?.includes('Built-in Function'),
+      button.textContent?.includes('Built-in function'),
     )
     await act(async () => {
       builtinChoice?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -12543,7 +12543,7 @@ describe('ScriptEditor', () => {
     })
 
     const createButton = Array.from(container.querySelectorAll('.parameterize-dialog button')).find(button =>
-      button.textContent?.includes('Create Parameter'),
+      button.textContent?.includes('Create parameter'),
     )
     await act(async () => {
       createButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -12610,7 +12610,7 @@ describe('ScriptEditor', () => {
     })
 
     const builtinChoice = Array.from(container.querySelectorAll('.parameterize-dialog .parameter-choice-option')).find(button =>
-      button.textContent?.includes('Built-in Function'),
+      button.textContent?.includes('Built-in function'),
     )
     expect(builtinChoice).toBeDefined()
     await act(async () => {
@@ -12626,7 +12626,7 @@ describe('ScriptEditor', () => {
     })
 
     const createButton = Array.from(container.querySelectorAll('.parameterize-dialog button')).find(button =>
-      button.textContent?.includes('Create Parameter'),
+      button.textContent?.includes('Create parameter'),
     )
     expect(createButton).toBeDefined()
     await act(async () => {

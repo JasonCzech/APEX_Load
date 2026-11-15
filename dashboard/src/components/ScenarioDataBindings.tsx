@@ -9,6 +9,7 @@ import { DATA_TABLE_CHOICES, SNAPSHOT_STRATEGY_CHOICES, aliasForPool, bindingCol
 import { useDslActionCatalog } from './dslActionCatalog'
 import { useProjectLiveTables } from './useProjectLiveTables'
 import DataRowGrid from './ux/DataRowGrid'
+import EmptyState from './ux/EmptyState'
 import { orderedGridColumns } from './ux/dataRowGridModel'
 import SharedAssetsDialog from './SharedAssetsDialog'
 import ScenarioScriptData from './ScenarioScriptData'
@@ -50,24 +51,24 @@ function PoolPreview({ binding, required, canManage, canEditPool, poolColumns, p
       if (!mounted.current) return
       if (dryRun) setInspection(result)
       else { setInspection(null); setFile(null); setRevision(value => value + 1); setNotice(`Imported ${result.imported ?? result.row_count ?? 0} rows.`) }
-    } catch (cause) { if (mounted.current) setError(`${getErrorMessage(cause, 'Unable to import rows.')} After a network error, check the pool rows before retrying to avoid duplicate imports.`) }
+    } catch (cause) { if (mounted.current) setError(`${getErrorMessage(cause, 'Unable to import rows.')} After a network error, check the data pool rows before retrying to avoid duplicate imports.`) }
     finally { if (mounted.current) { setBusy(false); setWorkingLabel('') } }
   }
   const columns = [...new Set([...required, ...orderedGridColumns(poolColumns, rows.map(row => row.data))])]
   return <details onToggle={event => setOpen(event.currentTarget.open)}><summary>Preview rows and import CSV</summary>
     {open && <>
-      <p>{total === null ? 'Row count not verified' : `${total} rows in shared pool`}. Showing at most 5 rows; preview values may contain sensitive test data.</p>
-      {total === 0 && <p role="status">{binding.access_mode === 'live' ? 'This pool is empty. The live table starts empty if no rows are added before launch; producers can add runtime rows.' : 'This pool is empty. Add rows before configuring a run.'}</p>}
-      {required.length > 0 && <p>Required columns: {required.join(', ')}. {rows.some(row => required.some(column => !(column in row.data))) ? 'Some preview rows are missing required columns.' : 'Validate the full pool before execution; the preview is only a sample.'}</p>}
+      <p>{total === null ? 'Row count not verified' : `${total} rows in data pool`}. Showing at most 5 rows; preview values may contain sensitive test data.</p>
+      {total === 0 && <p role="status">{binding.access_mode === 'live' ? 'This data pool is empty. The live table starts empty if no rows are added before launch; producers can add runtime rows.' : 'This data pool is empty. Add rows before configuring a run.'}</p>}
+      {required.length > 0 && <p>Required columns: {required.join(', ')}. {rows.some(row => required.some(column => !(column in row.data))) ? 'Some preview rows are missing required columns.' : 'Validate the full data pool before execution; the preview is only a sample.'}</p>}
       {!!rows.length && <DataRowGrid label={`Rows for ${binding.alias}`} columns={columns} rows={rows.map(row => ({ id: row.id, values: row.data }))} />}
-      {canEditPool && projectId && <p><button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>Edit this pool's rows</button></p>}
+      {canEditPool && projectId && <p><button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>Edit this data pool&apos;s rows</button></p>}
       {editing && projectId && <SharedAssetsDialog projectId={projectId} section="test-data" resourceId={binding.pool_id} onClose={() => {
         setEditing(false)
         // Back from the pool: show its rows and columns as they are now.
         setRevision(value => value + 1)
         onPoolChanged?.()
       }} />}
-      <fieldset disabled={busy || !canManage}><legend>Append rows from CSV</legend>{!canManage && <p>Importing rows requires data-pool management permission.</p>}<p>Use a header row with column names. Preview the import before adding rows to the shared pool.</p>
+      <fieldset disabled={busy || !canManage}><legend>Append rows from CSV</legend>{!canManage && <p>Importing rows requires data-pool management permission.</p>}<p>Use a header row with column names. Preview the import before adding rows to the data pool.</p>
         <ImportDropzone dropHint="Drop a CSV with a header row" accept=".csv,.tsv" file={file} onFile={next => { setFile(next); setInspection(null); setNotice('') }} onError={setError} disabled={busy} workingLabel={workingLabel} />
         {file && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void importRows(true)}>Preview CSV import</button>}
         {inspection && <><p>{inspection.row_count ?? 0} rows · Columns: {inspection.columns.join(', ')}</p>
@@ -75,7 +76,7 @@ function PoolPreview({ binding, required, canManage, canEditPool, poolColumns, p
           {inspection.append_warning && <p role="alert">{inspection.append_warning}</p>}
           {required.some(column => !inspection.columns.includes(column)) && <p role="alert">CSV is missing required columns: {required.filter(column => !inspection.columns.includes(column)).join(', ')}</p>}
           <div className="data-table"><table aria-label="CSV data preview"><thead><tr>{inspection.columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{inspection.sample_rows?.slice(0, 5).map((row, index) => <tr key={index}>{inspection.columns.map(column => <td key={column}>{row[column] ?? 'Missing'}</td>)}</tr>)}</tbody></table></div>
-          <button type="button" className="btn btn-primary" disabled={busy || !!inspection.append_warning || required.some(column => !inspection.columns.includes(column))} onClick={() => void importRows(false)}>Import rows into shared pool</button></>}
+          <button type="button" className="btn btn-primary" disabled={busy || !!inspection.append_warning || required.some(column => !inspection.columns.includes(column))} onClick={() => void importRows(false)}>Import rows into data pool</button></>}
       </fieldset>
       {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="settings-error-inline">{error}</p>}
     </>}
@@ -164,7 +165,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
     <p>Bindings are shared across scenario groups. Reference a column with <code>{'{{data.customers.email}}'}</code>. Each alias identifies one data binding.</p>
     {!hideNeeds && needs.length > 0 && <DataNeeds needs={needs} bindings={bindings} onBind={need => onChange([...bindings, bindingForNeed(need)])} />}
     {touchedDataBindingErrors(bindings).map(error => <p key={error} role="alert" className="settings-error-inline">{error}</p>)}
-    {bindings.length === 0 && <p>{emptyText}</p>}
+    {bindings.length === 0 && <EmptyState compact title={emptyText} />}
     {bindings.map((binding, index) => {
       const need = needs.find(candidate => candidate.alias === binding.alias)
       const columns = poolColumns(binding)
@@ -176,7 +177,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
       ) : (
         <>
       <div className="settings-grid">
-      {binding.scope !== 'project' && <label><span>Data pool</span><select disabled={binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || '')} value={binding.pool_id} onChange={event => event.target.value ? selectPool(index, event.target.value) : update(index, { pool_id: '', pool_name: undefined })}><option value="">Select a pool</option>{!pools.some(pool => pool.id === binding.pool_id) && binding.pool_id && <option value={binding.pool_id}>Unavailable pool — choose a replacement</option>}{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>}
+      {binding.scope !== 'project' && <label><span>Data pool</span><select disabled={binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || '')} value={binding.pool_id} onChange={event => event.target.value ? selectPool(index, event.target.value) : update(index, { pool_id: '', pool_name: undefined })}><option value="">Select a data pool</option>{!pools.some(pool => pool.id === binding.pool_id) && binding.pool_id && <option value={binding.pool_id}>Unavailable data pool — choose a replacement</option>}{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>}
       <label><span>Alias</span><input value={binding.alias} onChange={event => update(index, { alias: event.target.value })} placeholder="customers" /></label>
       {binding.access_mode !== 'live' && <label><span>Selection strategy</span><select value={binding.selection_strategy} onChange={event => update(index, { selection_strategy: event.target.value as ScenarioDataPoolBinding['selection_strategy'] })}>{SNAPSHOT_STRATEGY_CHOICES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>}
       </div>

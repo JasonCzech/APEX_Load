@@ -1148,6 +1148,7 @@ export interface TestRunManifestConfiguration {
   runtime_settings?: RuntimeSettingsOverride
   runtime_settings_review?: RuntimeSettingsReview
   groups?: TestGroup[]
+  inputs?: import('./types/inputs').RunInputsSnapshot
   vuser_ramps?: Record<string, VUserRampStatus>
   baseline_pinned?: boolean
   baseline_pinned_at?: string
@@ -1254,6 +1255,7 @@ export interface TestRunManifest {
   // intentionally treated as non-immutable by preview consumers.
   initial_configuration_provenance?: TestRunManifestConfigurationProvenance
   current_configuration: TestRunManifestConfiguration
+  inputs?: import('./types/inputs').RunInputsSnapshot
   scripts?: TestRunManifestScript[]
   load_generators: TestRunManifestLoadGenerators
   runtime_changes?: TestRunManifestRuntimeChange[]

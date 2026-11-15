@@ -4326,7 +4326,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingDefaultKey(null)}>Close</button>
             </div>
             <div className="new-test-default-editor">
-              <p className="new-test-default-editor-note">Saved changes apply only to the run created from this page. The scenario default remains unchanged.</p>
+              <p className="new-test-default-editor-note">Changes apply only to the run created from this page. The scenario default remains unchanged.</p>
               <div className="new-test-default-current">
                 <span>Scenario default</span>
                 <strong>{editingDefaultCard.scenarioValue}</strong>
@@ -4334,8 +4334,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               {renderRunDefaultEditorControl()}
               <div className="modal-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingDefaultKey(null)}>Cancel</button>
-                <button type="button" className="btn btn-secondary" onClick={clearRunDefaultOverride}>Use Scenario Default</button>
-                <button type="button" className="btn btn-primary" onClick={saveRunDefaultOverride}>Save Run Override</button>
+                <button type="button" className="btn btn-secondary" onClick={clearRunDefaultOverride}>Use scenario default</button>
+                <button type="button" className="btn btn-primary" onClick={saveRunDefaultOverride}>Apply to this run</button>
               </div>
             </div>
           </div>
@@ -4356,7 +4356,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingGroupKey(null)}>Close</button>
             </div>
             <div className="new-test-default-editor run-group-modal-body">
-              <p className="new-test-default-editor-note">Saved changes apply only to the run created from this page. The scenario default remains unchanged.</p>
+              <p className="new-test-default-editor-note">Changes apply only to the run created from this page. The scenario default remains unchanged.</p>
               <div className="new-test-default-current">
                 <span>Scenario defaults</span>
                 <strong>{editingGroupStagePeak ?? editingGroup.vusers} VUsers · {editingGroup.ramp_up || 'No ramp up'} / {editingGroup.ramp_down || 'No ramp down'}</strong>
@@ -4726,8 +4726,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               </div>
               <div className="modal-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingGroupKey(null)}>Cancel</button>
-                <button type="button" className="btn btn-secondary" onClick={clearGroupOverride}>Use Scenario Defaults</button>
-                <button type="button" className="btn btn-primary" onClick={saveGroupOverride} disabled={(!hasGroupEditChanges && !invalidDurationFields.ramp_up && !invalidDurationFields.ramp_down) || Boolean(groupEditEnvelopeError)}>Save For This Run</button>
+                <button type="button" className="btn btn-secondary" onClick={clearGroupOverride}>Use scenario defaults</button>
+                <button type="button" className="btn btn-primary" onClick={saveGroupOverride} disabled={(!hasGroupEditChanges && !invalidDurationFields.ramp_up && !invalidDurationFields.ramp_down) || Boolean(groupEditEnvelopeError)}>Apply to this run</button>
               </div>
             </div>
           </div>

@@ -2,6 +2,8 @@ import type { ScriptDataSource, ScriptParameterDefinition } from '../types/scrip
 import type { StoredScript } from '../types'
 import { hasHeaderRow } from './inlineDataCodec'
 import { autoAllocatesUniqueRows } from './uniqueRowAllocation'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 import './ScenarioScriptData.css'
 
 function label(value: string) {
@@ -57,8 +59,8 @@ export default function ScenarioScriptData({ scripts, details, loading, unavaila
       <h4>Script data &amp; parameters</h4>
       <p>The data sources and parameters each script defines itself. Data bindings above supply shared data by alias. This is a read-only view; edit these settings in Scripts.</p>
     </div>
-    {!scripts.length ? <p>Select scripts in the Start step to review their data and parameters.</p>
-      : loading ? <p role="status">Loading script data and parameters…</p> : <>
+    {!scripts.length ? <EmptyState compact title="No scripts selected yet." hint="Select scripts in the Start step to review their data and parameters." />
+      : loading ? <LoadingState what="script data and parameters" inline /> : <>
         <dl className="scenario-script-data-summary" aria-label="Data settings summary">
           <div><dt>Data scope</dt><dd>Script-level</dd></div>
           <div><dt>Scripts inspected</dt><dd>{details.length} of {scripts.length}</dd></div>
@@ -71,7 +73,7 @@ export default function ScenarioScriptData({ scripts, details, loading, unavaila
           return <details className="scenario-script-data-item" key={script.id} open={scripts.length === 1}>
             <summary><strong>{script.name}</strong><span>{definition ? `${definition.data_sources?.length || 0} sources · ${definition.parameters?.length || 0} parameters` : 'Data unavailable'}</span></summary>
             {!definition ? <p>Unable to inspect this script. Retry or review it in Scripts before running.</p> : <>
-              {!definition.data_sources?.length && !definition.parameters?.length && <p>No script-level data sources or parameters are configured.</p>}
+              {!definition.data_sources?.length && !definition.parameters?.length && <EmptyState compact title="No script-level data sources or parameters are configured." />}
               {!!definition.data_sources?.length && <div className="scenario-script-sources"><h5>Data sources</h5>{definition.data_sources.map((source, index) => <SourcePreview key={index} source={source} />)}</div>}
               {!!definition.parameters?.length && <div className="scenario-script-parameters"><h5>Parameters</h5><div className="scenario-script-data-table" role="region" aria-label={`Parameters for ${script.name}`} tabIndex={0}><table>
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Source / value</th><th scope="col">Update</th><th scope="col">Settings</th></tr></thead>

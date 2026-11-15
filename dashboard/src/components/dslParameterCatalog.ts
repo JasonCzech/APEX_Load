@@ -94,7 +94,7 @@ function isValidParameterCatalog(value: unknown): value is DslParameterCatalog {
 export function ensureDslParameterCatalog(): Promise<DslParameterCatalog | null> {
   if (cachedCatalog) return Promise.resolve(cachedCatalog)
   if (pendingLoad) return pendingLoad
-  pendingLoad = request<DslParameterCatalog>('/dsl/parameter-catalog')
+  pendingLoad = Promise.resolve(request<DslParameterCatalog>('/dsl/parameter-catalog'))
     .then(catalog => {
       if (!isValidParameterCatalog(catalog)) {
         pendingLoad = null

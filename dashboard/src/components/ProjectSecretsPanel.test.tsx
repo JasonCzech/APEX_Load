@@ -133,7 +133,7 @@ describe('ProjectSecretsPanel', () => {
     await flushPromises()
     expect(apiMock.listApplicationSecrets).toHaveBeenCalledWith('app-1')
     expect(apiMock.listProjectSecrets).toHaveBeenCalledWith('project-1')
-    expect(container.textContent).toContain('Application Secret Vault')
+    expect(container.textContent).toContain('Application secret vault')
     expect(container.textContent).toContain('LOGIN_PASSWORD')
     expect(container.textContent).toContain('project scope')
     const inputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create input')
@@ -618,7 +618,7 @@ describe('ProjectSecretsPanel', () => {
     await flushPromises()
 
     expect(container.textContent).toContain('Request timed out after 15000ms')
-    expect(container.textContent).toContain('Secret operation timed out. The request was canceled to avoid hanging on Creating....')
+    expect(container.textContent).toContain('Secret operation timed out. The request was canceled so it does not stay on “Creating…”.')
     expect(container.textContent).toContain('Reconcile secret status')
   })
 

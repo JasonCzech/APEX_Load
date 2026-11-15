@@ -222,6 +222,33 @@ describe('TestExecutionManifestCard', () => {
     expect(container.textContent).toContain('Resolved from the current configuration; the initial configuration is not verified as immutable.')
   })
 
+  it('shows the run inputs in full and compact views', async () => {
+    const manifest: TestRunManifest = {
+      ...makeManifest(),
+      inputs: {
+        groups: [{
+          name: 'Checkout',
+          group_index: 0,
+          script_id: 'script-1',
+          data: [{ alias: 'users', source: 'data_pool', pool_name: 'Customers', strategy: 'sequential' }],
+          parameters: [],
+        }],
+      },
+    }
+    await renderCard(manifest)
+    expect(container.textContent).toContain('Inputs')
+    expect(container.textContent).toContain('Data pool Customers')
+
+    await renderCard(manifest, { compact: true })
+    expect(container.textContent).toContain('Inputs')
+    expect(container.textContent).toContain('Data pool Customers')
+  })
+
+  it('says when a manifest carries no inputs snapshot', async () => {
+    await renderCard(makeManifest())
+    expect(container.textContent).toContain('No inputs recorded.')
+  })
+
   async function renderCard(manifest: TestRunManifest | null, options: { error?: string; loading?: boolean; compact?: boolean } = {}) {
     await act(async () => {
       root.render(

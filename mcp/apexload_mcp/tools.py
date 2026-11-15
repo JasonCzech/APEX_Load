@@ -257,6 +257,12 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("data_pool_row_create", "POST", "/data-pools/{id}/rows", f"{WRITE} Create a data-pool row.", True),
     EndpointTool("data_pool_row_update", "PUT", "/data-pools/{id}/rows/{row_id}", f"{WRITE} Update a data-pool row.", True),
     EndpointTool("data_pool_row_delete", "DELETE", "/data-pools/{id}/rows/{row_id}", f"{DESTRUCTIVE} Delete a data-pool row.", True, True),
+    EndpointTool(
+        "data_pool_rows_export",
+        "GET",
+        "/data-pools/{id}/rows/export",
+        f"{READ} Export a shared data pool's rows as CSV (query.status: all (default) or active). The export is audited. Returns a bounded text preview, so a large export is truncated (see truncated/total_chars).",
+    ),
 
     EndpointTool("run_create", "POST", "/tests", f"{WRITE} Create and queue a test run. payload.monitor_bindings omitted inherits scenario bindings; [] disables monitoring; [{{source_id,required}}] overrides them for this immutable run. payload.goal_config.monitor_rules declares explicit terminal monitoring metric/unit/statistic thresholds; Prometheus rules also specify query_id and evaluation_mode; Dynatrace rules specify provider, backend, metric ID, source statistic and resolution. Use revision_source_test_id to create a revised copy of a queued run.", True, False, True),
     EndpointTool("run_estimate", "POST", "/tests/estimate", "Estimate a test run without queueing."),
@@ -587,6 +593,97 @@ async def run_file_import_tool(
     return json_text(await active_client.upload_file(endpoint, file_path, fields=fields))
 
 
+DATA_POOL_ROWS_IMPORT_PATH = "/data-pools/{id}/rows/import"
+DATA_POOL_IMPORT_MODES = ("append", "replace")
+DATA_POOL_IMPORT_DELIMITERS = ("auto", "comma", "tab")
+
+
+async def run_data_pool_rows_import_tool(
+    pool_id: str,
+    file_path: str,
+    *,
+    mode: str = "append",
+    delimiter: str = "auto",
+    header: bool = True,
+    columns: list[str] | None = None,
+    dry_run: bool = False,
+    confirm: bool = False,
+    reason: str = "",
+    client: APEXLoadClient | None = None,
+) -> str:
+    """Import CSV/DAT rows into a shared data pool (with optional dry_run preview)."""
+    resolved_path, path_error = apply_path_params(DATA_POOL_ROWS_IMPORT_PATH, {"id": pool_id})
+    if path_error is not None or resolved_path is None:
+        return json_text(
+            path_error
+            or guarded_response(
+                "Missing required path parameter(s): id",
+                code="missing_path_params",
+                remediation="Pass a non-empty pool_id.",
+            )
+        )
+
+    normalized_mode = (mode or "append").strip().lower()
+    if normalized_mode not in DATA_POOL_IMPORT_MODES:
+        return json_text(
+            guarded_response(
+                f"Unsupported data-pool import mode '{mode}'. Choose one of: {', '.join(DATA_POOL_IMPORT_MODES)}.",
+                code="invalid_argument",
+                remediation="Use mode='append' or mode='replace'.",
+            )
+        )
+
+    normalized_delimiter = (delimiter or "auto").strip().lower()
+    if normalized_delimiter not in DATA_POOL_IMPORT_DELIMITERS:
+        return json_text(
+            guarded_response(
+                f"Unsupported data-pool delimiter '{delimiter}'. Choose one of: {', '.join(DATA_POOL_IMPORT_DELIMITERS)}.",
+                code="invalid_argument",
+                remediation="Use delimiter='auto', 'comma', or 'tab'.",
+            )
+        )
+
+    cleaned_columns = [str(col).strip() for col in (columns or []) if str(col).strip()]
+    if not header and not cleaned_columns:
+        return json_text(
+            guarded_response(
+                "columns must be provided when header=false.",
+                code="invalid_argument",
+                remediation="Pass explicit column names in columns or set header=true.",
+            )
+        )
+
+    if not dry_run and not confirm:
+        return json_text(
+            guarded_response(
+                "Data pool row import mutates shared pool data; set confirm=true or use dry_run=true to preview.",
+                code="confirmation_required",
+                remediation="Pass dry_run=true to validate rows without modifying the pool, or set confirm=true.",
+            )
+        )
+
+    if not dry_run and normalized_mode == "replace" and not reason.strip():
+        return json_text(
+            guarded_response(
+                "Replacing all rows in a data pool requires a non-empty audit reason.",
+                code="reason_required",
+                remediation="Pass a short reason explaining why the data pool is being replaced.",
+            )
+        )
+
+    fields: JsonMap = {
+        "mode": normalized_mode,
+        "delimiter": normalized_delimiter,
+        "header": header,
+        "dry_run": dry_run,
+    }
+    if cleaned_columns:
+        fields["columns"] = cleaned_columns
+
+    active_client = client or APEXLoadClient()
+    return json_text(await active_client.upload_file(resolved_path, file_path, fields=fields))
+
+
 def register_endpoint_tools(mcp: Any) -> None:
     for spec in ENDPOINT_TOOLS:
         def make_endpoint_handler(active_spec: EndpointTool):
@@ -635,6 +732,32 @@ def register_endpoint_tools(mcp: Any) -> None:
 
     mcp.tool(name="script_import_file", description=script_import_file.__doc__)(script_import_file)
     mcp.tool(name="script_validate_import_file", description=script_validate_import_file.__doc__)(script_validate_import_file)
+
+    async def data_pool_rows_import(
+        pool_id: str,
+        file_path: str,
+        mode: str = "append",
+        delimiter: str = "auto",
+        header: bool = True,
+        columns: list[str] | None = None,
+        dry_run: bool = False,
+        confirm: bool = False,
+        reason: str = "",
+    ) -> str:
+        """Import CSV/DAT rows from a local file into a shared data pool (use dry_run=true to preview; mode='replace' requires confirm=true and reason)."""
+        return await run_data_pool_rows_import_tool(
+            pool_id,
+            file_path,
+            mode=mode,
+            delimiter=delimiter,
+            header=header,
+            columns=columns,
+            dry_run=dry_run,
+            confirm=confirm,
+            reason=reason,
+        )
+
+    mcp.tool(name="data_pool_rows_import", description=data_pool_rows_import.__doc__)(data_pool_rows_import)
 
 
 def local_api_guide_text() -> str:

@@ -161,7 +161,7 @@ This section is the canonical reference for DSL template namespaces, built-in ge
 | Template | Where the value comes from | Unresolved or security boundary |
 | --- | --- | --- |
 | `{{run.id}}` | The managed test run ID or active debug/replay session ID | Fails execution closed outside a managed run or debug session (`{{run.*}}` is never sent literally). |
-| `{{data.products.sku}}` | The bound row of a named `data_sources` entry or scenario data pool | Resolves the current VUser row (`source.column`). |
+| `{{data.products.sku}}` | The bound row of a named `data_sources` entry or scenario data pool (a scenario binding with the same name, compared case-insensitively, replaces the script's source) | Resolves the current VUser row (`source.column`). |
 | `{{var.product_id}}` | A value extracted earlier for this VUser; falls back to a declared named parameter | In HTTP-family requests (`http`, `soap`, `java_http` outside JSON helpers and raw base64 `java_http` bodies), an unresolved `{{var.*}}` remains literal text and records `unresolved_variable_sent`; non-HTTP protocols fail closed. |
 | `{{param.request_id}}` | A declared top-level `parameters` entry (`once`, `each_iteration`, `each_occurrence`) | Unresolved `{{param.*}}` fails action execution closed. |
 | `{{secret.NAME}}` | An optional project secret (or application secret override in managed runs), redacted as `[REDACTED]` | Fails execution closed when missing or unconfigured unless the operator explicitly sets `APEXLOAD_ALLOW_UNRESOLVED_SECRETS=true`. |
@@ -194,7 +194,7 @@ Use a named parameter when multiple requests must reuse the same generated value
 }
 ```
 
-Use `{{param.request_id}}` wherever that iteration needs the ID. `once` retains a value for the VUser, `each_iteration` refreshes it on a new iteration, and `each_occurrence` refreshes it on each resolution. Repeating `{{fn.uuid()}}` directly does not promise reuse of one UUID.
+Use `{{param.request_id}}` wherever that iteration needs the ID. `once` retains a value for the VUser, `each_iteration` refreshes it on a new iteration, and `each_occurrence` refreshes it on each resolution. Repeating `{{fn.uuid()}}` directly does not promise reuse of one UUID. A `vuser_id` parameter resolves a dense `1..N` ordinal across the whole run (including runs split across multiple load generators) and honors `pad_width` and `pad_char`; `value_for_each_vuser` and non-unique `block_size` allocation use the same ordinal.
 
 For row data, choose the required allocation:
 
@@ -208,6 +208,20 @@ For row data, choose the required allocation:
 Repeated selection is acceptable for product browsing but can invalidate tests that require exclusive accounts. Size the data for the workload, review named parameters' refresh and exhaustion settings, and verify allocation across your generator fleet. Default snapshot bindings isolate a run from the repository so consuming run data does not delete stored rows; when VUsers must coordinate queues or mutate shared columns during a run, use [Live data tables runtime](LIVE_DATA_TABLES_RUNTIME.md) (`snapshot` or `live` access, `ephemeral` or `durable` state, and `discard`, `write_back`, or `save_as_new` outputs).
 
 Use [Parameters, data & secrets](#/docs?guide=user-guide&article=data) for data-pool bindings and secret setup. A file on your laptop is not automatically available on remote generators. Prefer governed shared assets or inline data for portable examples.
+
+### Parameter overrides
+
+Scenarios, execution plan entries, and run creation requests accept sparse per-group parameter overrides (`parameter_overrides`):
+
+```json
+{
+  "parameter_overrides": {
+    "request_id": { "update": "once" }
+  }
+}
+```
+
+Overrides merge per field from script → scenario group → execution plan entry → run request (later layers win), leaving unnamed fields unchanged. `name`, `type`, `scope`, `scope_id`, and `random_algorithm` can never be overridden, and credential-shaped names or values are rejected.
 
 ## Set think time, pacing, and load
 

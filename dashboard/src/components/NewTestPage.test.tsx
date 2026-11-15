@@ -580,7 +580,7 @@ describe('NewTestPage', () => {
       setInputValue(maximum, '0.75')
     })
     const save = Array.from(modal.querySelectorAll('button'))
-      .find(button => button.textContent === 'Save Run Override')
+      .find(button => button.textContent === 'Apply to this run')
     await act(async () => save?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 
     expect(pacingCard?.textContent).toContain('Random delay · 0.25–0.75 seconds')
@@ -932,7 +932,7 @@ describe('NewTestPage', () => {
     })
     expect(durationInput?.getAttribute('aria-invalid')).toBe('true')
     await act(async () => {
-      Array.from(durationModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save Run Override')?.click()
+      Array.from(durationModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')?.click()
     })
     expect(document.querySelector('.run-default-modal')).toBe(durationModal)
     expect(container.textContent).toContain('Run duration must be a positive Go duration')
@@ -950,7 +950,7 @@ describe('NewTestPage', () => {
     })
     expect(rampUp?.getAttribute('aria-invalid')).toBe('true')
     await act(async () => {
-      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save For This Run')?.click()
+      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')?.click()
     })
     expect(document.querySelector('.run-group-modal')).toBe(groupModal)
     expect(container.textContent).toContain('Ramp up must be a non-negative Go duration')
@@ -961,7 +961,7 @@ describe('NewTestPage', () => {
     })
     expect(rampUp?.getAttribute('aria-invalid')).toBe('false')
     await act(async () => {
-      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save For This Run')?.click()
+      Array.from(groupModal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')?.click()
     })
     expect(document.querySelector('.run-group-modal')).toBeNull()
   })
@@ -1683,7 +1683,7 @@ describe('NewTestPage', () => {
     })
 
     expect(container.textContent).toContain('Edit Log level')
-    expect(container.textContent).toContain('Saved changes apply only to the run created from this page')
+    expect(container.textContent).toContain('Changes apply only to the run created from this page')
     expect(container.textContent).toContain('Scenario default')
     expect(container.textContent).toContain('standard')
 
@@ -1695,7 +1695,7 @@ describe('NewTestPage', () => {
       setSelectValue(logLevelSelect, 'extended')
     })
 
-    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Save Run Override')
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -1919,7 +1919,7 @@ describe('NewTestPage', () => {
     const modal = document.querySelector('.run-group-modal') as HTMLElement | null
     expect(modal).toBeTruthy()
     if (!modal) return
-    expect(modal.textContent).toContain('Saved changes apply only to the run created from this page')
+    expect(modal.textContent).toContain('Changes apply only to the run created from this page')
 
     const vusersInput = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
     const iterationsInput = findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')
@@ -1934,7 +1934,7 @@ describe('NewTestPage', () => {
     expect(logLevelSelect.value).toBe('')
     expect(logLevelSelect.options[logLevelSelect.selectedIndex]?.textContent).toBe('Inherit (Standard)')
     expect(pacingSelect.options[pacingSelect.selectedIndex]?.textContent).toBe('Script timing')
-    const initiallyDisabledSaveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const initiallyDisabledSaveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(initiallyDisabledSaveButton?.disabled).toBe(true)
     expect(modal.textContent).not.toContain('Use default')
 
@@ -1955,7 +1955,7 @@ describe('NewTestPage', () => {
       setInputValue(pacingAmountInput, '0.75')
     })
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run')
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -2045,7 +2045,7 @@ describe('NewTestPage', () => {
       expect(select.options[select.selectedIndex]?.textContent).toBe(expectedLabel)
     }
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(true)
 
     await act(async () => {
@@ -2150,7 +2150,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(snapshotSelect, 'true')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2240,7 +2240,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(snapshotSelect, 'true')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2336,7 +2336,7 @@ describe('NewTestPage', () => {
       setSelectValue(continueSelect, '')
       setSelectValue(snapshotSelect, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2507,7 +2507,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(headless, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2608,7 +2608,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setInputValue(deviceProfile, 'iphone')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -2696,7 +2696,7 @@ describe('NewTestPage', () => {
       expect(logLevel?.value).toBe('extended')
       expect(logLevel?.querySelector('option[value=""]')?.textContent).toBe('Inherit (Disabled)')
       await act(async () => { if (logLevel) setSelectValue(logLevel, '') })
-      const save = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run')
+      const save = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
       await act(async () => { save?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       const groupRow = await createAndReadGroupRow()
       // The v1 section is upgraded without changing meaning: every other log leaf stays pinned
@@ -2731,7 +2731,7 @@ describe('NewTestPage', () => {
       await act(async () => { apply?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       expect(document.querySelector('[data-testid="run-group-runtime-editor"]')).toBeNull()
       expect(findControlByLabel<HTMLSelectElement>(modal, 'Log level', 'select')?.value).toBe('extended')
-      expect((Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement).disabled).toBe(true)
+      expect((Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement).disabled).toBe(true)
       const close = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Close')
       await act(async () => { close?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       const groupRow = await createAndReadGroupRow()
@@ -2803,7 +2803,7 @@ describe('NewTestPage', () => {
       reset?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(modal.querySelector('[data-testid="group-hidden-think-time"]')).toBeNull()
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -2896,7 +2896,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(headless, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3066,7 +3066,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(snapshotSelect, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3159,7 +3159,7 @@ describe('NewTestPage', () => {
     expect(continueSelect.value).toBe('')
     expect(snapshotSelect.value).toBe('')
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3247,7 +3247,7 @@ describe('NewTestPage', () => {
     expect(continueSelect.value).toBe('')
     expect(snapshotSelect.value).toBe('false')
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3338,7 +3338,7 @@ describe('NewTestPage', () => {
     // The inherit option carries no mean, so the field goes away with the value it held.
     expect(findControlByLabel<HTMLInputElement>(modal, 'Think time mean (ms)', 'input')).toBeNull()
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3474,7 +3474,7 @@ describe('NewTestPage', () => {
     }
     expect(inheritControls().every(control => control.value === '')).toBe(true)
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3557,7 +3557,7 @@ describe('NewTestPage', () => {
     await act(async () => {
       setSelectValue(pacingSelect, '')
     })
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run') as HTMLButtonElement | undefined
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run') as HTMLButtonElement | undefined
     expect(saveButton?.disabled).toBe(false)
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -3639,7 +3639,7 @@ describe('NewTestPage', () => {
       setInputValue(maximum, '7.5')
     })
     const save = Array.from(modal.querySelectorAll('button'))
-      .find(button => button.textContent === 'Save For This Run')
+      .find(button => button.textContent === 'Apply to this run')
     await act(async () => save?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
 
     expect(container.querySelector('.new-test-script-table')?.textContent)
@@ -3790,7 +3790,7 @@ describe('NewTestPage', () => {
     expect(modal).toBeTruthy()
     if (!modal) return
     const vusersInput = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
-    const saveButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save For This Run')
+    const saveButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')
     expect(vusersInput?.max).toBe('10')
     expect(saveButton).toBeTruthy()
     expect(vusersInput).toBeTruthy()
@@ -3882,7 +3882,7 @@ describe('NewTestPage', () => {
     expect(modal.textContent).toContain('Sharded: 2 hosts, capacity weighted')
     expect(modal.textContent).toContain('300 selected VUser capacity')
 
-    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Save For This Run')
+    const saveButton = Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -3988,7 +3988,7 @@ describe('NewTestPage', () => {
       autoRadio?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const saveButton = Array.from(modal?.querySelectorAll('button') || []).find(button => button.textContent === 'Save For This Run')
+    const saveButton = Array.from(modal?.querySelectorAll('button') || []).find(button => button.textContent === 'Apply to this run')
     await act(async () => {
       saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })

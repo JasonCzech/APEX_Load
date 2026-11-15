@@ -519,3 +519,167 @@ def test_inputs_tools_registered():
     assert by_name["scenario_effective_inputs"].path == "/scenarios/effective-inputs"
     assert by_name["run_inputs_get"].method == "GET"
     assert by_name["run_inputs_get"].path == "/tests/{id}/inputs"
+
+
+@pytest.mark.asyncio
+async def test_data_pool_rows_import_requires_confirmation_unless_dry_run(tmp_path: Path):
+    from apexload_mcp.tools import run_data_pool_rows_import_tool
+
+    rows = tmp_path / "rows.csv"
+    rows.write_text("email\na@example.test\n", encoding="utf-8")
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"dry_run": True, "row_count": 1})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+
+    blocked = json.loads(await run_data_pool_rows_import_tool("pool-1", str(rows), client=client))
+    assert blocked["ok"] is False
+    assert blocked["error"]["code"] == "confirmation_required"
+    assert seen == []
+
+    preview = json.loads(await run_data_pool_rows_import_tool("pool-1", str(rows), dry_run=True, client=client))
+    assert preview["ok"] is True
+    assert preview["data"] == {"dry_run": True, "row_count": 1}
+    assert seen == ["/api/v1/data-pools/pool-1/rows/import"]
+
+    from apexload_mcp import tools
+
+    class Registry:
+        def __init__(self):
+            self.handlers = {}
+
+        def tool(self, *, name, description):
+            def register(handler):
+                self.handlers[name] = handler
+                return handler
+            return register
+
+    registry = Registry()
+    tools.register_endpoint_tools(registry)
+    assert "data_pool_rows_import" in registry.handlers
+    assert "data_pool_rows_export" in registry.handlers
+    via_registry = json.loads(await registry.handlers["data_pool_rows_import"]("pool-1", str(rows), dry_run=False))
+    assert via_registry["error"]["code"] == "confirmation_required"
+
+
+@pytest.mark.asyncio
+async def test_data_pool_rows_import_posts_multipart_fields(tmp_path: Path):
+    from apexload_mcp.tools import run_data_pool_rows_import_tool
+
+    rows = tmp_path / "rows.csv"
+    rows.write_text("a@example.test\tpro\n", encoding="utf-8")
+    captured: list[tuple[bytes, bytes]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        captured.append((request.url.raw_path, await request.aread()))
+        return httpx.Response(200, json={"imported": 1})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    result = json.loads(
+        await run_data_pool_rows_import_tool(
+            "pool 1",
+            str(rows),
+            mode="append",
+            delimiter="tab",
+            header=False,
+            columns=["email", "tier"],
+            confirm=True,
+            client=client,
+        )
+    )
+    assert result["ok"] is True
+    assert len(captured) == 1
+    raw_path, body = captured[0]
+    assert raw_path == b"/api/v1/data-pools/pool%201/rows/import"
+    for expected in (
+        b'name="file"',
+        b"rows.csv",
+        b'name="mode"',
+        b"append",
+        b'name="delimiter"',
+        b"tab",
+        b'name="header"',
+        b"false",
+        b'name="columns"',
+        b"email,tier",
+        b'name="dry_run"',
+        b"false",
+    ):
+        assert expected in body
+
+
+@pytest.mark.asyncio
+async def test_data_pool_rows_import_replace_requires_reason(tmp_path: Path):
+    from apexload_mcp.tools import run_data_pool_rows_import_tool
+
+    rows = tmp_path / "rows.csv"
+    rows.write_text("email\na@example.test\n", encoding="utf-8")
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"replaced": 1})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+
+    blocked = json.loads(await run_data_pool_rows_import_tool("pool-1", str(rows), mode="replace", confirm=True, client=client))
+    assert blocked["ok"] is False
+    assert blocked["error"]["code"] == "reason_required"
+    assert seen == []
+
+    allowed = json.loads(
+        await run_data_pool_rows_import_tool(
+            "pool-1",
+            str(rows),
+            mode="replace",
+            confirm=True,
+            reason="reseed for release test",
+            client=client,
+        )
+    )
+    assert allowed["ok"] is True
+    assert seen == ["/api/v1/data-pools/pool-1/rows/import"]
+
+
+@pytest.mark.asyncio
+async def test_data_pool_rows_import_rejects_unknown_mode_and_delimiter(tmp_path: Path):
+    from apexload_mcp.tools import run_data_pool_rows_import_tool
+
+    rows = tmp_path / "rows.csv"
+    rows.write_text("email\na@example.test\n", encoding="utf-8")
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+
+    bad_mode = json.loads(await run_data_pool_rows_import_tool("pool-1", str(rows), mode="merge", confirm=True, client=client))
+    bad_delimiter = json.loads(await run_data_pool_rows_import_tool("pool-1", str(rows), delimiter="semicolon", confirm=True, client=client))
+    missing_columns = json.loads(await run_data_pool_rows_import_tool("pool-1", str(rows), header=False, confirm=True, client=client))
+
+    for result in (bad_mode, bad_delimiter, missing_columns):
+        assert result["ok"] is False
+        assert result["error"]["code"] == "invalid_argument"
+    assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_data_pool_rows_export_calls_export_route():
+    seen: list[tuple[str, str, str]] = []
+    csv_body = "email\na@example.test\n"
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.url.query.decode()))
+        return httpx.Response(200, text=csv_body, headers={"content-type": "text/csv; charset=utf-8"})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    result = json.loads(await run_endpoint_tool(tool("data_pool_rows_export"), path_params={"id": "pool-1"}, query={"status": "active"}, client=client))
+
+    assert result["ok"] is True
+    assert seen == [("GET", "/api/v1/data-pools/pool-1/rows/export", "status=active")]
+    assert result["data"]["text_preview"] == csv_body

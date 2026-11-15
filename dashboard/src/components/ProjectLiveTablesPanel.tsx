@@ -5,6 +5,8 @@ import type { SharedDataPool } from '../types/dataPools'
 import type { ProjectLiveTableCreate, ProjectLiveTableLifecycle, ProjectLiveTableMutation, ProjectLiveTableRow, ProjectLiveTableRows, ProjectLiveTableView } from '../types/projectLiveTables'
 import { getErrorMessage } from '../utils/errorUtils'
 import DataRowGrid from './ux/DataRowGrid'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
 import { useSharedAssetUsage } from './useSharedAssetUsage'
 import type { SharedAssetScenarioUse } from '../types/sharedAssets'
@@ -13,7 +15,7 @@ import { dataPoolColumnNames } from './scenarioDataBindingModel'
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import './ProjectLiveTablesPanel.css'
 
-const profileLabel = (profile: string) => profile === 'native_queue' ? 'Native work queue' : 'Shared columns'
+const profileLabel = (profile: string) => profile === 'native_queue' ? 'Work queue' : 'Shared columns'
 
 /**
  * A project's live tables: tables runs read and change that keep their rows
@@ -68,19 +70,19 @@ export default function ProjectLiveTablesPanel({ projectId, projectName, canCrea
     finally { setCreating(false) }
   }
   return <div className="project-live-tables">
-    <p>Project tables share committed data across concurrent runs in {projectName || 'the selected project'}. They remain available after a run finishes. Existing shared data pools and run tables keep their own lifecycle.</p>
+    <p>Project tables share committed data across concurrent runs in {projectName || 'the selected project'}. They remain available after a run finishes. Existing data pools and run tables keep their own lifecycle.</p>
     {!projectId ? <p role="status">Select a project to inspect its live tables.</p> : <>
       <button type="button" className="btn btn-secondary" onClick={reload}>Refresh project tables</button>
       {error && <p role="alert">{error}</p>}
       {usageError && <p role="status">{usageError}</p>}
-      {loading ? <p role="status">Loading project live tables…</p> : tables.length === 0 && !error ? <p>No project live tables yet. Create one to share runtime data between runs.</p> : <label>Project live table<select value={selected} onChange={event => { const next = event.target.value; runner.runGuarded(() => setSelected(next), [createGuardId]) }}><option value="">Select a table</option>{tables.map(table => <option key={table.id} value={table.id}>{table.name} · {profileLabel(table.profile)} · {table.state}{tableUses(table.id) ? ` · ${boundByCount(tableUses(table.id)!.length)}` : ''}</option>)}</select></label>}
+      {loading ? <LoadingState what="project live tables" inline /> : tables.length === 0 && !error ? <EmptyState compact title="No project live tables yet." hint="Create one to share runtime data between runs." /> : <label>Project live table<select value={selected} onChange={event => { const next = event.target.value; runner.runGuarded(() => setSelected(next), [createGuardId]) }}><option value="">Select a table</option>{tables.map(table => <option key={table.id} value={table.id}>{table.name} · {profileLabel(table.profile)} · {table.state}{tableUses(table.id) ? ` · ${boundByCount(tableUses(table.id)!.length)}` : ''}</option>)}</select></label>}
       {canCreate && <details><summary>Create project live table</summary><fieldset disabled={creating}><legend>Starting definition</legend>
-        <p>The source pool is read once at creation. Recovery uses durable encrypted state. Leaving the source empty creates an empty table with the declared columns.</p>
+        <p>The source data pool is read once at creation. Recovery uses durable encrypted state. Leaving the source empty creates an empty table with the declared columns.</p>
         <div className="settings-grid">
           <label>Name<input value={create.name} maxLength={200} onChange={event => setCreate({ ...create, name: event.target.value })} /></label>
-          <label>Table behavior<select value={create.profile} onChange={event => setCreate({ ...create, profile: event.target.value as ProjectLiveTableCreate['profile'] })}><option value="native_queue">Native work queue</option><option value="vts_columns">Shared columns</option></select></label>
+          <label>Table behavior<select value={create.profile} onChange={event => setCreate({ ...create, profile: event.target.value as ProjectLiveTableCreate['profile'] })}><option value="native_queue">Work queue</option><option value="vts_columns">Shared columns</option></select></label>
           <label>Columns<input value={columnsText} placeholder="id,email" onChange={event => { setColumnsText(event.target.value); setCreate({ ...create, columns: parseTableColumns(event.target.value) }) }} /></label>
-          <label>Seed from pool<select value={create.seed_pool_id || ''} onChange={event => {
+          <label>Seed from data pool<select value={create.seed_pool_id || ''} onChange={event => {
             const seedColumns = event.target.value && !create.columns.length ? dataPoolColumnNames(pools.find(pool => pool.id === event.target.value)) : null
             if (seedColumns) setColumnsText(seedColumns.join(', '))
             setCreate({ ...create, seed_pool_id: event.target.value, ...(seedColumns ? { columns: seedColumns } : {}) })
@@ -226,7 +228,7 @@ function ProjectTableDetail({ projectId, tableId, uses, onChanged }: { projectId
   const reviewedRow = edit && rows && rows.revision === table?.stats?.revision ? table?.profile === 'native_queue' ? rows.rows.find(row => row.id === edit.id) : rows.rows[edit.position - offset - 1] : undefined
   return <section className="settings-subsection" aria-label="Project live table details">
     {error && <p role="alert">{error}</p>}{metadataError && <p role="alert">{metadataError}</p>}{notice && <p role="status">{notice}</p>}
-    {!table ? !error && !metadataError && <p role="status">Loading table details…</p> : <>
+    {!table ? !error && !metadataError && <LoadingState what="table details" inline /> : <>
       <h3>{table.name}</h3>{uses && <SharedAssetUsedBy kind="scenario" projectId={projectId} uses={uses} none="No scenario binds this table yet." />}<p>Project scope · {profileLabel(table.profile)} · {table.state} · Configuration revision {table.config_revision} · Data revision {table.stats?.revision || 'Unavailable'}</p>
       <p>Instance <code>{table.instance_id}</code>. Finishing a run detaches it; it does not clear or close this table.</p>
       <p>Available: {table.stats?.counts?.available ?? 'Unknown'} · Leased: {table.stats?.counts?.leased ?? 'Unknown'} · Size: {table.stats?.data_bytes ?? 'Unknown'} bytes · Capacity: {table.stats?.capacity?.max_rows ?? 'Unknown'} rows, {table.stats?.capacity?.max_bytes ?? 'Unknown'} bytes.</p>

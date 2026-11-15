@@ -26,6 +26,8 @@ A producer-first binding can be authored without a source pool:
 
 `current_at_start` seeds from a permitted data pool at the launch boundary. `empty` requires declared columns. `original_seed`, with `seed_run_id`, requests the retained original seed of an accessible prior run; availability and encryption requirements are checked at start. Choose “Original seed from a prior run” in the live binding and enter its source run ID, retaining the same alias. The existing revision workflow applies to queued, never-started runs: it preserves their explicit binding choices, including current-at-start intent. There is no completed-run copy workflow. An explicitly authored original-seed binding preserves its source lineage. Final mutated rows are not silently used as a new seed.
 
+When a live binding's alias equals a script data source's name (compared case-insensitively), the binding replaces that source for the run. Saves and launches refuse replacements where the script source is a `file` source or where a `file` parameter reads a column the bound table lacks. The run manifest records `replaces_script_source: true`.
+
 `native_queue` uses server-assigned stable record identities, record versions, and optional leases. `vts_columns` uses one-based positions and independent column cells. An absent cell and a present empty string remain distinct. Leases and write-back are restricted to the native profile.
 
 The default iteration strategy is `manual`, which acquires no automatic row. The other strategies run before target actions:

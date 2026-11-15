@@ -1013,7 +1013,7 @@ func (s *Server) handleImportDataPoolRows(w http.ResponseWriter, r *http.Request
 			if appendWarning != "" {
 				appendWarning += "; "
 			}
-			appendWarning += fmt.Sprintf("pool already exposes %d active row(s); appending %d would %v", len(existingRuntimeRows), len(records), shapeErr)
+			appendWarning += fmt.Sprintf("data pool already exposes %d active row(s); appending %d would %v", len(existingRuntimeRows), len(records), shapeErr)
 		} else {
 			writeError(w, http.StatusBadRequest, shapeErr.Error())
 			return

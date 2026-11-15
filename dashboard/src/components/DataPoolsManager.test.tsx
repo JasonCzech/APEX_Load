@@ -92,8 +92,8 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
     const section = container.querySelector('#settings-section-data-pools')
-    expect(section?.textContent).toContain('You can view and export these pools. Editors and project admins can create and change them.')
-    expect(section?.querySelector('input[placeholder="Pool name, e.g. Customer Accounts"]')).toBeNull()
+    expect(section?.textContent).toContain('You can view and export these data pools. Editors and project admins can create and change them.')
+    expect(section?.querySelector('input[placeholder="Data pool name, e.g. Customer Accounts"]')).toBeNull()
     const buttons = Array.from(section?.querySelectorAll('button') || []).map(button => button.textContent?.trim())
     expect(buttons).not.toContain('Delete')
     expect(buttons).not.toContain('Import CSV…')
@@ -319,7 +319,7 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const section = container.querySelector('#settings-section-data-pools')
-    const nameInput = section?.querySelector('input[placeholder^="Pool name"]') as HTMLInputElement | null
+    const nameInput = section?.querySelector('input[placeholder^="Data pool name"]') as HTMLInputElement | null
     expect(nameInput).toBeTruthy()
     if (!nameInput) return
     await setFieldValue(nameInput, 'Customers')

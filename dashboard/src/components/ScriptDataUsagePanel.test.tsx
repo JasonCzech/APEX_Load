@@ -47,7 +47,7 @@ it('opens the pool or project live table a scenario binds, and nothing for a tab
   await act(async () => root.render(<ScriptDataUsagePanel usage={usage} saved bindings={bindings({ byAlias })} onSelectStep={() => undefined} onOpenTable={onOpenTable} />))
   const open = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent?.startsWith('Open '))
   expect(open.map(button => [button.textContent, button.getAttribute('aria-label')])).toEqual([
-    ['Open pool', 'Open the pool Checkout binds as jobs'],
+    ['Open data pool', 'Open the data pool Checkout binds as jobs'],
     ['Open live table', 'Open the live table Fulfilment binds as jobs'],
   ])
   await act(async () => open[1].click())

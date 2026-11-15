@@ -28,7 +28,7 @@ it('validates empty seed, profile and save policies without changing existing re
   expect(dataBindingErrors([{ ...binding, access_mode: 'read_only', selection_strategy: 'unique' }])).toEqual([])
   expect(dataBindingErrors([{ ...binding, pool_id: '', live_options: { seed_policy: 'empty', columns: ['id'] } }])).toEqual([])
   expect(dataBindingErrors([{ ...binding, pool_id: '', live_options: { seed_policy: 'empty' } }]).join()).toContain('declared columns')
-  expect(dataBindingErrors([{ ...binding, selection_strategy: 'lease', live_options: { profile: 'vts_columns' } }]).join()).toContain('native work queue')
+  expect(dataBindingErrors([{ ...binding, selection_strategy: 'lease', live_options: { profile: 'vts_columns' } }]).join()).toContain('work queue')
   expect(dataBindingErrors([{ ...binding, live_options: { end_mode: 'save_as_new' } }]).join()).toContain('enter a name')
 })
 it('includes nested live action aliases and columns in scenario requirements', () => {

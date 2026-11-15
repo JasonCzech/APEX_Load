@@ -1149,7 +1149,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [selectedSharedAlias, setSelectedSharedAlias] = useState<string | null>(null)
   const [moveDatasetIndex, setMoveDatasetIndex] = useState<number | null>(null)
   const canManageDataPools = useCanManageDataPools(projectId || undefined)
-  // Holds the pending selection while the Parameterize choice dialog (File vs Built-in Function)
+  // Holds the pending selection while the Parameterize choice dialog (File vs Built-in function)
   // is open. Cleared once the user picks a branch.
   const [parameterizeChoice, setParameterizeChoice] = useState<ActionEditorParameterDraft | null>(null)
   const [existingParameterChoice, setExistingParameterChoice] = useState<ActionEditorParameterDraft | null>(null)
@@ -6088,7 +6088,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setError('')
   }
 
-  // "File / Data" branch: fall back to the existing inline-value flow in the Parameter Data tab.
+  // "File / data" branch: fall back to the existing inline-value flow in the Parameter Data tab.
   const chooseParameterizeFile = () => {
     if (!parameterizeChoice) return
     const draft = parameterizeChoice
@@ -6096,7 +6096,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     beginParameterEditFromActionEditor(draft)
   }
 
-  // "Built-in Function" branch: create a runtime-generated parameter of the chosen type and
+  // "Built-in function" branch: create a runtime-generated parameter of the chosen type and
   // insert its {{param.NAME}} token immediately.
   const confirmBuiltinParameterize = (name: string, type: string, typeConfig: Partial<ParameterConfig>) => {
     if (!parameterizeChoice) return
@@ -9447,7 +9447,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               className={parameterPaneShowAuto ? 'active' : ''}
               onClick={() => setParameterPaneShowAuto(true)} tabIndex={(parameterPaneShowAuto) ? 0 : -1}
             >
-              Auto Params
+              Auto params
             </button>
           </TabList>
         ) : null
@@ -10325,7 +10325,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       ))}
                       {(showAllHttpConversionCandidates ? (httpConversionPreview.review.data_source_candidates || []) : (httpConversionPreview.review.data_source_candidates || []).slice(0, 4)).map((candidate, index) => (
                         <div key={`http-data-${candidate.name}-${candidate.value}-${index}`} className="import-correlation-card">
-                          <strong>Data Source · {candidate.name}</strong>
+                          <strong>Data source · {candidate.name}</strong>
                           <span>{candidate.evidence || candidate.source}</span>
                           {candidate.value && <code>{candidate.value}</code>}
                         </div>

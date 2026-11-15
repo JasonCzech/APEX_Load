@@ -38,7 +38,7 @@ export default function ReplaceScenarioScriptsModal({ sourceLabel, onReplace, on
       >
         <div className="modal-header">
           <div>
-            <h3 id={titleId}>Replace Selected Scripts?</h3>
+            <h3 id={titleId}>Replace selected scripts?</h3>
             <p id={descriptionId} className="page-subtitle">
               {sourceLabel} has its own scripts. Use them in place of the scripts already chosen for this draft, or keep your scripts and their data bindings and copy only its load model and settings.
             </p>

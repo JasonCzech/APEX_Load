@@ -1,5 +1,7 @@
 import TelemetryPolicy from './TelemetryPolicy'
 import { TelemetryPolicySegmentList } from './TelemetryPolicySegments'
+import RunInputsSummary, { type RunInputsSnapshot } from './RunInputsSummary'
+import LiveTableReportSummary from './LiveTableReportSummary'
 import { rcaErrorPatternAnchor } from './rca/rcaModel'
 import ElasticArchiveEvidence from './ElasticArchiveEvidence'
 import MonitorRuleResults from './MonitorRuleResults'
@@ -101,6 +103,8 @@ interface Props {
   archiveError: string
   archiveLoading: boolean
   archiveReport: RunArchiveReport | null
+  /** The run manifest's inputs snapshot, from the host that loaded the manifest. */
+  runInputs?: RunInputsSnapshot | null
   archiveAnalysis?: RunArchiveAnalysisResponse | null
   archiveAnalysisLoading?: boolean
   archiveAnalysisError?: string
@@ -855,6 +859,7 @@ export default function TestExecutionArchive({
   archiveError,
   archiveLoading,
   archiveReport,
+  runInputs,
   archiveAnalysis = null,
   archiveAnalysisLoading = false,
   archiveAnalysisError = '',
@@ -1187,6 +1192,8 @@ export default function TestExecutionArchive({
 
               {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} />}
               {showReportMetadataView && <TelemetryPolicySegmentList segments={archiveReport.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
+              {showReportMetadataView && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
+              {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
               {showReportMetadataView && (
                 <section className="archive-metadata-summary" aria-label="Archive metadata summary">
                   <div className="archive-metadata-grid">

@@ -68,18 +68,18 @@ describe('parameterAllocationModel', () => {
       actions: [],
     }
     const result = previewUniqueAllocation(script, vec.parameter, vec.vusers, vec.iterations)
-    if (!vec.want_ok) {
+    if (vec.want_ok) {
+      expect(result.error).toBe('')
+      expect(result.allocated).toBe(true)
+      expect(result.blockSize).toBe(vec.want_block_size)
+      if (vec.want_rows !== undefined) {
+        expect(result.usableRows).toBe(vec.want_rows)
+      }
+      if (vec.want_range) {
+        expect(allocationRowRange(vec.parameter, result.blockSize, vec.vuser_ordinal)).toEqual(vec.want_range)
+      }
+    } else {
       expect(result.error).not.toBe('')
-      return
-    }
-    expect(result.error).toBe('')
-    expect(result.allocated).toBe(true)
-    expect(result.blockSize).toBe(vec.want_block_size)
-    if (vec.want_rows !== undefined) {
-      expect(result.usableRows).toBe(vec.want_rows)
-    }
-    if (vec.want_range) {
-      expect(allocationRowRange(vec.parameter, result.blockSize, vec.vuser_ordinal)).toEqual(vec.want_range)
     }
   })
 })

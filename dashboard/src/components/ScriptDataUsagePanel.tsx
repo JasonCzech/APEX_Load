@@ -165,5 +165,5 @@ function sharedTableOf(entry: AliasBinding): { section: SharedAssetsSection; res
   if (entry.choice === 'project') return entry.binding.project_table_id ? { section: 'live-tables', resourceId: entry.binding.project_table_id, label: 'live table' } : null
   // As the scenario's Data step decides whether a run table reads its pool.
   if (entry.choice === 'run' && ['empty', 'original_seed'].includes(entry.binding.live_options?.seed_policy || '')) return null
-  return entry.binding.pool_id ? { section: 'test-data', resourceId: entry.binding.pool_id, label: 'pool' } : null
+  return entry.binding.pool_id ? { section: 'test-data', resourceId: entry.binding.pool_id, label: 'data pool' } : null
 }

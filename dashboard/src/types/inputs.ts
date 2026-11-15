@@ -73,6 +73,13 @@ export interface EffectiveInputsLayer {
   parameter_overrides?: GroupParameterOverrides
 }
 
+/** Frozen disclosure-safe effective inputs recorded on a test manifest or archive provenance. */
+export interface RunInputsSnapshot {
+  captured_at?: string
+  groups: EffectiveInputsGroup[]
+  truncated?: boolean
+}
+
 export interface EffectiveInputsRequest {
   project_id?: string
   scenario_id?: string

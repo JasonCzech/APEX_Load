@@ -19,7 +19,7 @@ import type { DataAliasUsage } from './scriptDataUsageModel'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import { handleTabKey } from './tabKeyboard'
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
 import type {
   ScriptDefinition,
@@ -39,8 +39,6 @@ import {
 } from './scriptEditorUtils'
 import {
   PARAMETER_CHOICE_DEFINITIONS,
-  type MutableParameterChoiceField,
-  type ParameterChoiceDefinition,
   type ParameterChoiceField,
   type ParameterChoiceOption,
 } from './parameterChoiceCopy'
@@ -66,8 +64,6 @@ import {
   formatDataSourceColumnLabel,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
-  getSameLineParameterSelectOptions,
-  type ParameterSameLineOption,
   type ParameterSourceMergeSummary,
   rawDraftKey,
 } from './scriptEditorParameterDataModel'
@@ -447,7 +443,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           <div><h3>Data and parameters</h3><p>Define parameters, edit this script&apos;s datasets, and see the shared data its scenarios supply.</p></div>
           <div className="parameter-workspace-actions">
             <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
-            <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={openAddParameterModal}>+ Add Parameter</button>
+            <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={openAddParameterModal}>+ Add parameter</button>
             {props.onAddDataset && (
               <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
                 Add dataset
@@ -953,7 +949,7 @@ function AddParameterDialog({
                       }}
                       title="Quick scan for hardcoded values to externalize"
                     >
-                      Auto Params
+                      Auto params
                     </button>
                   )}
                   {canDeepScan && onDeepScan && (
@@ -967,7 +963,7 @@ function AddParameterDialog({
                       }}
                       title="Server scan of the saved script; also flags secrets"
                     >
-                      {deepScanning ? 'Scanning…' : 'Deep Scan'}
+                      {deepScanning ? 'Scanning…' : 'Deep scan'}
                     </button>
                   )}
                 </div>
@@ -1056,7 +1052,7 @@ function ParameterDataDetail({
         <div className="parameter-empty-state">
           Select a parameter from the Parameters sidebar, or add one to start configuring runtime data.
         </div>
-        <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={onAddParameter}>+ Add Parameter</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={onAddParameter}>+ Add parameter</button>
       </div>
     )
   }
@@ -1080,14 +1076,14 @@ function ParameterDataDetail({
     if (hasInlineListValues) {
       return (
         <div className="parameter-empty-state">
-          {parameterName} uses inline list values. Edit those values in the Data Mapping section above.
+          {parameterName} uses inline list values. Edit those values in the Data mapping section above.
         </div>
       )
     }
     if (!selectedParameter.data_source?.trim()) {
       return (
         <div className="parameter-empty-state">
-          {parameterName} is not mapped to a data source yet. Set Data Source and Column above to display file data.
+          {parameterName} is not mapped to a data source yet. Set Data source and Column above to display file data.
         </div>
       )
     }
@@ -1097,7 +1093,7 @@ function ParameterDataDetail({
     if (!selectedSource || selectedSourceIndex === null || !selectedParsed || !selectedSourceSummary) {
       return (
         <div className="parameter-empty-state">
-          The mapped data source for {parameterName} could not be found. Update the Data Source field above.
+          The mapped data source for {parameterName} could not be found. Update the Data source field above.
         </div>
       )
     }
@@ -1391,13 +1387,13 @@ function ParameterInfoPanel({
       )}
       {showsStats && (
         <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Data Statistics</h5>
+          <h5 className="parameter-info-group-title">Data statistics</h5>
           <table className="parameter-info-table parameter-info-stats-table">
             <tbody>
-              <tr><th scope="row">Record Count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.rows ?? 0)}</td></tr>
+              <tr><th scope="row">Record count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.rows ?? 0)}</td></tr>
               <tr><th scope="row">Distinct mapped values</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : uniqueCount}</td></tr>
               <tr><th scope="row">Columns</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.columns ?? 0)}</td></tr>
-              <tr><th scope="row">Mapped Column</th><td className="cell-mono">{mappedColumnLabel}</td></tr>
+              <tr><th scope="row">Mapped column</th><td className="cell-mono">{mappedColumnLabel}</td></tr>
             </tbody>
           </table>
         </section>
@@ -1448,7 +1444,7 @@ export function ParameterSidebar({
         <strong>Parameters</strong>
       </div>
       <div className="parameter-sidebar-actions">
-        <button type="button" className="btn btn-sm btn-primary" onClick={onAddParameter}>+ Add Parameter</button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={onAddParameter}>+ Add parameter</button>
         <button
           className="btn btn-sm btn-ghost"
           disabled={!mergeSummary.canMerge}
@@ -1458,7 +1454,7 @@ export function ParameterSidebar({
             : 'Requires at least two compatible .dat or .csv sources with equal row counts and no unbound or directly referenced columns'}
           type="button"
         >
-          Merge Source Files
+          Merge source files
         </button>
       </div>
       {parameters.length === 0 ? (
@@ -1521,7 +1517,7 @@ function ParameterDraftPanel({
     <div className="parameter-draft-panel">
       <div className="panel-title-row" style={{ marginBottom: 8 }}>
         <div>
-          <strong style={{ display: 'block', marginBottom: 4 }}>Parameterize Selection</strong>
+          <strong style={{ display: 'block', marginBottom: 4 }}>Parameterize selection</strong>
           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             {draft.source === 'json'
               ? 'This selection came from Source. Add it as a parameter, then pick the parameter type (data file, time, random, uuid, …) below.'
@@ -1622,7 +1618,7 @@ export function AutoParameterizationSidebar({
     return (
       <div className="utility-card auto-parameter-sidebar-card">
         <div className="utility-card-header">
-          <strong>Suggested Fields</strong>
+          <strong>Suggested fields</strong>
           <span>0</span>
         </div>
         <div className="utility-empty-state">
@@ -1636,7 +1632,7 @@ export function AutoParameterizationSidebar({
     <div className="auto-parameter-sidebar">
       <div className="utility-card auto-parameter-sidebar-card">
         <div className="utility-card-header">
-          <strong>Suggested Fields</strong>
+          <strong>Suggested fields</strong>
           <span>{parameterCandidates.length}</span>
         </div>
         <div className="auto-parameter-sidebar-summary">
@@ -1675,7 +1671,7 @@ export function AutoParameterizationSidebar({
           onClick={onApplyAutoParameterization}
           disabled={selectedCount === 0}
         >
-          Apply Selected
+          Apply selected
         </button>
       </div>
 
@@ -1724,571 +1720,17 @@ export function AutoParameterizationSidebar({
   )
 }
 
-interface ParameterDefinitionsSectionProps {
-  focusedSourceName?: string | null
-  isOpen: boolean
-  onAddParameter: () => void
-  onRemoveParameter: (idx: number) => void
-  onSelectParameter: (idx: number, parameter: ParameterConfig) => void
-  onToggleOpen: () => void
-  onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
-  selectedParameterIdx: number | null
-  script: ScriptData
-}
-
-interface ParameterDefinitionGroup {
-  key: string
-  sourceFile: string
-  sourceName: string
-  sourceType: string
-  rowCount: number | null
-  hasDataSource: boolean
-  parameters: Array<{ index: number; parameter: ParameterConfig }>
-}
-
-const PARAMETER_DEFINITION_COLUMN_COUNT = 8
-
-function buildParameterDefinitionGroups(parameters: ParameterConfig[], dataSources: ScriptDataSource[] = []): ParameterDefinitionGroup[] {
-  const dataSourceByName = new Map(dataSources.map(source => [source.name, source]))
-  const groups: ParameterDefinitionGroup[] = []
-  const groupByKey = new Map<string, ParameterDefinitionGroup>()
-
-  parameters.forEach((parameter, index) => {
-    const sourceName = (parameter.data_source || '').trim()
-    const matchedSource = sourceName ? dataSourceByName.get(sourceName) : undefined
-    const sourceFile = (matchedSource?.path || matchedSource?.name || sourceName || formatGeneratedParameterSource(parameter)).trim()
-    const sourceType = (matchedSource?.type || parameter.type || 'list').trim()
-    // A path/storage_ref/staged_asset source has no inline preview, so its row
-    // count is unknown ('—') rather than zero.
-    const rowCount = matchedSource && !getExternalDataSourceReference(matchedSource)
-      ? summarizeInlineData(matchedSource).rows
-      : null
-    const key = matchedSource?.name || sourceName || `type:${sourceType || sourceFile}`
-    let group = groupByKey.get(key)
-
-    if (!group) {
-      group = {
-        key,
-        sourceFile,
-        sourceName: matchedSource?.name || sourceName,
-        sourceType,
-        rowCount,
-        hasDataSource: Boolean(matchedSource),
-        parameters: [],
-      }
-      groupByKey.set(key, group)
-      groups.push(group)
-    }
-
-    group.parameters.push({ index, parameter })
-  })
-
-  return groups
-}
-
-function isUserDefinedParameterFileGroup(group: ParameterDefinitionGroup): boolean {
-  if (!group.hasDataSource) return false
-  const sourceType = (group.sourceType || '').trim().toLowerCase()
-  const sourceFile = (group.sourceFile || '').trim().toLowerCase()
-  return sourceType === 'csv' || sourceType === 'dat' || sourceFile.endsWith('.csv') || sourceFile.endsWith('.dat')
-}
-
-interface ParameterDefinitionSectionGroup {
-  key: string
-  groups: ParameterDefinitionGroup[]
-  summary: string
-  title: string
-}
-
-function buildParameterDefinitionSections(groups: ParameterDefinitionGroup[]): ParameterDefinitionSectionGroup[] {
-  const userDefinedFiles = groups.filter(isUserDefinedParameterFileGroup)
-  const builtInTypes = groups.filter(group => !isUserDefinedParameterFileGroup(group))
-  return [
-    {
-      key: 'user-defined-files',
-      title: 'User-Defined Files (.dat / .csv)',
-      summary: `${userDefinedFiles.length} source${userDefinedFiles.length === 1 ? '' : 's'}`,
-      groups: userDefinedFiles,
-    },
-    {
-      key: 'built-in-parameters',
-      title: 'Built-In / Generated Parameters',
-      summary: `${builtInTypes.length} type${builtInTypes.length === 1 ? '' : 's'}`,
-      groups: builtInTypes,
-    },
-  ].filter(section => section.groups.length > 0)
-}
-
-function formatParameterRowCount(rowCount?: number | null): string {
-  return rowCount === null || rowCount === undefined ? '—' : String(rowCount)
-}
-
-function formatParameterTypeLabel(value?: string | null): string {
-  const normalized = (value || 'list').trim()
-  switch (normalized) {
-    case 'date_time':
-      return 'Date/Time'
-    case 'current_iteration':
-      return 'Current Iteration'
-    case 'random_number':
-      return 'Random Number'
-    case 'random_string':
-      return 'Random String'
-    default:
-      return normalized.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase())
-  }
-}
-
-
-function formatGeneratedParameterSource(parameter: ParameterConfig): string {
-  return formatParameterTypeLabel(parameter.type)
-}
-
-function normalizeParameterSourceIdentity(value?: string | null): string {
-  return (value || '').trim().toLowerCase()
-}
-
-function findParameterDefinitionGroupBySource(groups: ParameterDefinitionGroup[], sourceName?: string | null): ParameterDefinitionGroup | null {
-  const normalizedSource = normalizeParameterSourceIdentity(sourceName)
-  if (!normalizedSource) return null
-  return groups.find(group => [
-    group.key,
-    group.sourceName,
-    group.sourceFile,
-  ].some(candidate => normalizeParameterSourceIdentity(candidate) === normalizedSource)) || null
-}
-
-function summarizeParameterValues(values: string[], fallback = '—'): string {
-  const unique = Array.from(new Set(values.map(value => value.trim()).filter(Boolean)))
-  if (unique.length === 0) return fallback
-  if (unique.length === 1) return unique[0]
-  return `${unique.length} values`
-}
-
-function summarizeParameterGroupSelection(group: ParameterDefinitionGroup): string {
-  return summarizeParameterValues(group.parameters.map(({ parameter }) => {
-    if (parameter.type !== 'file' && parameter.type !== 'list') return ''
-    const sync = parameter.same_line_as ? `same row as ${parameter.same_line_as}` : ''
-    return [sync, `${parameter.selection || 'sequential'} / ${parameter.on_exhaustion || 'wrap'}`]
-      .filter(Boolean)
-      .join(' · ')
-  }))
-}
-
-function summarizeParameterGroupColumns(group: ParameterDefinitionGroup): string {
-  const columns = summarizeParameterValues(group.parameters.map(({ parameter }) => parameter.column || ''))
-  return columns === '—' ? '—' : `Columns: ${columns}`
-}
-
 const SAME_ROW_SELECTION_VALUE = 'same_line_as'
 const SAME_ROW_SELECTION_OPTION: ParameterChoiceOption = {
   value: SAME_ROW_SELECTION_VALUE,
-  label: 'Same Row As Parameter',
+  label: 'Same row as parameter',
   description: 'Use the row selected by another parameter in this source file, keeping related random or unique values together.',
-}
-
-function getParameterSelectionOptions(includeSameRow = false): ParameterChoiceOption[] {
-  if (!includeSameRow) return PARAMETER_CHOICE_DEFINITIONS.selection.options
-  return [...PARAMETER_CHOICE_DEFINITIONS.selection.options, SAME_ROW_SELECTION_OPTION]
-}
-
-function getParameterSelectionDefinition(includeSameRow = false): ParameterChoiceDefinition {
-  if (!includeSameRow) return PARAMETER_CHOICE_DEFINITIONS.selection
-  return {
-    ...PARAMETER_CHOICE_DEFINITIONS.selection,
-    options: getParameterSelectionOptions(true),
-  }
-}
-
-function getParameterSelectionControlValue(parameter: ParameterConfig): string {
-  return parameter.same_line_as?.trim() ? SAME_ROW_SELECTION_VALUE : getParameterChoiceValue(parameter, 'selection')
-}
-
-function getParameterChoiceValue(parameter: ParameterConfig, field: ParameterChoiceField): string {
-  if (field === 'type') return parameter.type || 'list'
-  if (field === 'update') return parameter.update || 'each_iteration'
-  if (field === 'selection') return parameter.selection || 'sequential'
-  return parameter.on_exhaustion || 'wrap'
 }
 
 function formatParameterChoiceLabel(field: ParameterChoiceField, value: string): string {
   const option = PARAMETER_CHOICE_DEFINITIONS[field].options.find(candidate => candidate.value === value)
     || (field === 'selection' && value === SAME_ROW_SELECTION_VALUE ? SAME_ROW_SELECTION_OPTION : null)
   return option?.label || value
-}
-
-export function ParameterDefinitionsSection({
-  focusedSourceName,
-  isOpen,
-  onAddParameter,
-  onRemoveParameter,
-  onSelectParameter,
-  onToggleOpen,
-  onUpdateParameter,
-  selectedParameterIdx,
-  script,
-}: ParameterDefinitionsSectionProps) {
-  const [expandedParameterSources, setExpandedParameterSources] = useState<Set<string>>(() => new Set())
-  const [activeParameterChoice, setActiveParameterChoice] = useState<{ field: MutableParameterChoiceField; idx: number } | null>(null)
-  const [activeSelectionSettingsIdx, setActiveSelectionSettingsIdx] = useState<number | null>(null)
-  const [activeParameterSettingsIdx, setActiveParameterSettingsIdx] = useState<number | null>(null)
-  const previousParameterCountRef = useRef(script.parameters?.length || 0)
-  const parameterGroups = useMemo(
-    () => buildParameterDefinitionGroups(script.parameters || [], script.data_sources || []),
-    [script.data_sources, script.parameters],
-  )
-  const parameterSections = useMemo(
-    () => buildParameterDefinitionSections(parameterGroups),
-    [parameterGroups],
-  )
-  const focusedParameterSourceKey = useMemo(
-    () => findParameterDefinitionGroupBySource(parameterGroups, focusedSourceName)?.key || null,
-    [focusedSourceName, parameterGroups],
-  )
-  const selectedParameterSourceKey = useMemo(
-    () => parameterGroups.find(group => group.parameters.some(({ index }) => index === selectedParameterIdx))?.key || null,
-    [parameterGroups, selectedParameterIdx],
-  )
-  const activeChoiceParameter = activeParameterChoice ? (script.parameters || [])[activeParameterChoice.idx] : null
-  const activeSelectionSettingsParameter = activeSelectionSettingsIdx !== null ? (script.parameters || [])[activeSelectionSettingsIdx] : null
-  const activeSameLineOptions = useMemo(
-    () => getSameLineParameterOptions(script.parameters || [], activeSelectionSettingsIdx),
-    [activeSelectionSettingsIdx, script.parameters],
-  )
-  const activeParameterSettingsParameter = activeParameterSettingsIdx !== null ? (script.parameters || [])[activeParameterSettingsIdx] : null
-  useEffect(() => {
-    if (!focusedParameterSourceKey) return
-    setExpandedParameterSources(previous => {
-      if (previous.has(focusedParameterSourceKey)) return previous
-      const next = new Set(previous)
-      next.add(focusedParameterSourceKey)
-      return next
-    })
-  }, [focusedParameterSourceKey])
-  useEffect(() => {
-    if (!selectedParameterSourceKey) return
-    setExpandedParameterSources(previous => {
-      if (previous.has(selectedParameterSourceKey)) return previous
-      const next = new Set(previous)
-      next.add(selectedParameterSourceKey)
-      return next
-    })
-  }, [selectedParameterSourceKey])
-  useEffect(() => {
-    const nextCount = script.parameters?.length || 0
-    const previousCount = previousParameterCountRef.current
-    previousParameterCountRef.current = nextCount
-    if (nextCount <= previousCount) return
-
-    const addedParameterIndex = nextCount - 1
-    const addedParameterSourceKey = parameterGroups.find(group =>
-      group.parameters.some(({ index }) => index === addedParameterIndex),
-    )?.key
-    if (!addedParameterSourceKey) return
-
-    setExpandedParameterSources(previous => {
-      if (previous.has(addedParameterSourceKey)) return previous
-      const next = new Set(previous)
-      next.add(addedParameterSourceKey)
-      return next
-    })
-  }, [parameterGroups, script.parameters])
-  const toggleParameterSource = (sourceKey: string) => {
-    setExpandedParameterSources(previous => {
-      const next = new Set(previous)
-      if (next.has(sourceKey)) next.delete(sourceKey)
-      else next.add(sourceKey)
-      return next
-    })
-  }
-  const applyParameterChoice = (value: string) => {
-    if (!activeParameterChoice) return
-    onUpdateParameter(activeParameterChoice.idx, activeParameterChoice.field, value)
-    setActiveParameterChoice(null)
-  }
-  const selectParameter = (idx: number, parameter: ParameterConfig) => {
-    onSelectParameter(idx, parameter)
-  }
-  const handleAddParameter = () => {
-    if (!isOpen) onToggleOpen()
-    onAddParameter()
-  }
-  const renderParameterGroup = (group: ParameterDefinitionGroup) => {
-    const isExpanded = expandedParameterSources.has(group.key)
-    return (
-      <Fragment key={group.key}>
-        <tr className="parameter-source-row">
-          <td>
-            <button
-              type="button"
-              className="parameter-source-toggle"
-              aria-expanded={isExpanded}
-              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} source ${group.sourceFile}`}
-              onClick={() => toggleParameterSource(group.key)}
-            >
-              <span aria-hidden="true" className="parameter-section-chevron">{isExpanded ? '▾' : '▸'}</span>
-              <span className="parameter-source-label">
-                <strong>{group.sourceFile}</strong>
-                <small>
-                  {[group.sourceType, group.sourceName && group.sourceName !== group.sourceFile ? group.sourceName : '']
-                    .filter(Boolean)
-                    .join(' · ')}
-                </small>
-              </span>
-            </button>
-          </td>
-          <td>{group.parameters.length} parameter{group.parameters.length === 1 ? '' : 's'}</td>
-          <td className="cell-mono">{formatParameterRowCount(group.rowCount)}</td>
-          <td>{summarizeParameterValues(group.parameters.map(({ parameter }) => parameter.update || 'each_iteration'))}</td>
-          <td>{summarizeParameterGroupSelection(group)}</td>
-          <td>{summarizeParameterGroupColumns(group)}</td>
-          <td className="cell-mono">—</td>
-          <td className="parameter-cell-empty" style={{ textAlign: 'right' }}>{isExpanded ? 'Expanded' : 'Select to edit'}</td>
-        </tr>
-        {isExpanded && group.parameters.map(({ index: idx, parameter }) => (
-          <ParameterDefinitionRow
-            idx={idx}
-            key={`${group.key}-${parameter.name || 'parameter'}-${idx}`}
-            isSelected={selectedParameterIdx === idx}
-            onOpenChoice={setActiveParameterChoice}
-            onOpenSettings={setActiveParameterSettingsIdx}
-            onOpenSelectionSettings={setActiveSelectionSettingsIdx}
-            onRemoveParameter={onRemoveParameter}
-            onSelectParameter={selectParameter}
-            onUpdateParameter={onUpdateParameter}
-            parameter={parameter}
-            rowCount={group.rowCount}
-          />
-        ))}
-      </Fragment>
-    )
-  }
-
-  return (
-    <>
-      <div className="panel-title-row parameter-section-header" style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          className="parameter-section-toggle"
-          aria-expanded={isOpen}
-          aria-label={`${isOpen ? 'Collapse' : 'Expand'} Parameters`}
-          onClick={onToggleOpen}
-        >
-          <span aria-hidden="true" className="parameter-section-chevron">{isOpen ? '▾' : '▸'}</span>
-          <span>
-            <strong style={{ display: 'block', marginBottom: 4 }}>Parameters</strong>
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Define parameters with source-style update cadence and generated values.</span>
-          </span>
-        </button>
-        <button type="button" className="btn btn-sm btn-primary" onClick={handleAddParameter}>+ Add Parameter</button>
-      </div>
-
-      {isOpen && ((script.parameters?.length || 0) === 0 ? (
-        <div className="parameter-empty-state" style={{ marginBottom: 20 }}>No parameters defined. Add one for random, date/time, host, counter, file, or list-driven values.</div>
-      ) : (
-        <div className="parameter-table-wrap parameter-definitions-wrap" style={{ marginBottom: 20 }}>
-          <table className="parameter-table parameter-definitions-table">
-            <thead>
-              <tr>
-                <th className="parameter-source-type-column">Source File / Type</th>
-                <th>Parameter Name</th>
-                <th>Rows</th>
-                <th>Update</th>
-                <th>Selection</th>
-                <th>Settings</th>
-                <th>Template</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {parameterSections.map(section => (
-                <Fragment key={section.key}>
-                  <tr className="parameter-category-row">
-                    <td colSpan={PARAMETER_DEFINITION_COLUMN_COUNT}>
-                      <span>{section.title}</span>
-                      <small>{section.summary}</small>
-                    </td>
-                  </tr>
-                  {section.groups.map(renderParameterGroup)}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-          {activeParameterChoice && activeChoiceParameter && (
-            <ParameterChoiceDialog
-              definition={PARAMETER_CHOICE_DEFINITIONS[activeParameterChoice.field]}
-              onClose={() => setActiveParameterChoice(null)}
-              onSelect={applyParameterChoice}
-              selectedValue={getParameterChoiceValue(activeChoiceParameter, activeParameterChoice.field)}
-            />
-          )}
-          {activeSelectionSettingsIdx !== null && activeSelectionSettingsParameter && (
-            <ParameterSelectionSettingsDialog
-              onClose={() => setActiveSelectionSettingsIdx(null)}
-              onUpdate={(field, value) => onUpdateParameter(activeSelectionSettingsIdx, field, value)}
-              parameter={activeSelectionSettingsParameter}
-              sameLineOptions={activeSameLineOptions}
-            />
-          )}
-          {activeParameterSettingsIdx !== null && activeParameterSettingsParameter && (
-            <ParameterSettingsDialog
-              onClose={() => setActiveParameterSettingsIdx(null)}
-              onUpdate={(field, value) => onUpdateParameter(activeParameterSettingsIdx, field, value)}
-              parameter={activeParameterSettingsParameter}
-            />
-          )}
-        </div>
-      ))}
-    </>
-  )
-}
-
-interface ParameterDefinitionRowProps {
-  idx: number
-  isSelected: boolean
-  onOpenChoice: (choice: { field: MutableParameterChoiceField; idx: number }) => void
-  onOpenSettings: (idx: number) => void
-  onOpenSelectionSettings: (idx: number) => void
-  onRemoveParameter: (idx: number) => void
-  onSelectParameter: (idx: number, parameter: ParameterConfig) => void
-  onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
-  parameter: ParameterConfig
-  rowCount: number | null
-}
-
-function ParameterDefinitionRow({
-  idx,
-  isSelected,
-  onOpenChoice,
-  onOpenSettings,
-  onOpenSelectionSettings,
-  onRemoveParameter,
-  onSelectParameter,
-  onUpdateParameter,
-  parameter,
-  rowCount,
-}: ParameterDefinitionRowProps) {
-  const parameterName = parameter.name || `Parameter ${idx + 1}`
-  const selectParameter = () => onSelectParameter(idx, parameter)
-  return (
-    <tr
-      className={`parameter-child-row ${isSelected ? 'selected' : ''}`}
-      onClick={selectParameter}
-      onFocus={selectParameter}
-    >
-      <td className="parameter-source-type-cell" aria-label="Source file or type inherited from expanded row" />
-      <td>
-        <ParameterRenameInput key={parameter.name} name={parameter.name} onRename={name => onUpdateParameter(idx, 'name', name)} />
-      </td>
-      <td className="cell-mono">{formatParameterRowCount(rowCount)}</td>
-      <td>
-        <ParameterChoiceButton
-          field="update"
-          onClick={() => onOpenChoice({ field: 'update', idx })}
-          parameterName={parameterName}
-          value={getParameterChoiceValue(parameter, 'update')}
-        />
-      </td>
-      <td>
-        <div className="parameter-selection-controls">
-          {(parameter.type === 'file' || parameter.type === 'list') ? (
-            <ParameterSelectionSettingsButton
-              onClick={() => onOpenSelectionSettings(idx)}
-              parameter={parameter}
-              parameterName={parameterName}
-            />
-          ) : (
-            <span className="parameter-cell-empty">—</span>
-          )}
-        </div>
-      </td>
-      <td>
-        <ParameterSettingsButton
-          onClick={(event) => {
-            event.stopPropagation()
-            onOpenSettings(idx)
-          }}
-          parameter={parameter}
-          parameterName={parameterName}
-        />
-      </td>
-      <td className="cell-mono">{parameter.name ? `{{param.${parameter.name}}}` : '—'}</td>
-              <td aria-label="Parameter actions" style={{ textAlign: 'right' }}>
-        <button
-          className="btn btn-sm btn-ghost"
-          style={{ color: 'var(--danger-text)' }}
-          onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
-            event.stopPropagation()
-            onRemoveParameter(idx)
-          }}
-        >
-          Remove
-        </button>
-      </td>
-    </tr>
-  )
-}
-
-interface ParameterChoiceButtonProps {
-  field: ParameterChoiceField
-  onClick: () => void
-  parameterName: string
-  value: string
-}
-
-function ParameterChoiceButton({
-  field,
-  onClick,
-  parameterName,
-  value,
-}: ParameterChoiceButtonProps) {
-  const fieldLabel = PARAMETER_CHOICE_DEFINITIONS[field].title
-  return (
-    <button
-      type="button"
-      className="parameter-choice-button"
-      aria-label={`Change ${fieldLabel} for ${parameterName}`}
-      onClick={onClick}
-    >
-      <strong>{formatParameterChoiceLabel(field, value)}</strong>
-      <small>{value}</small>
-    </button>
-  )
-}
-
-interface ParameterSelectionSettingsButtonProps {
-  onClick: () => void
-  parameter: ParameterConfig
-  parameterName: string
-}
-
-function ParameterSelectionSettingsButton({
-  onClick,
-  parameter,
-  parameterName,
-}: ParameterSelectionSettingsButtonProps) {
-  return (
-    <button
-      type="button"
-      className="parameter-choice-button parameter-settings-button"
-      aria-label={`Open Selection settings for ${parameterName}`}
-      onClick={onClick}
-    >
-      <strong>Settings</strong>
-      <small>
-        {parameter.same_line_as ? 'Same Row As Parameter' : formatParameterChoiceLabel('selection', getParameterChoiceValue(parameter, 'selection'))}
-        {' / '}
-        {formatParameterChoiceLabel('on_exhaustion', getParameterChoiceValue(parameter, 'on_exhaustion'))}
-        {parameter.same_line_as ? ` · Same row as ${parameter.same_line_as}` : ''}
-      </small>
-    </button>
-  )
-}
-
-interface ParameterSettingsButtonProps {
-  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void
-  parameter: ParameterConfig
-  parameterName: string
 }
 
 function summarizeParameterSettings(parameter: ParameterConfig): string {
@@ -2303,24 +1745,6 @@ function summarizeParameterSettings(parameter: ParameterConfig): string {
   if (parameter.timezone) details.push(parameter.timezone)
   if (parameter.seed !== undefined) details.push(`Seed ${parameter.seed}`)
   return details.slice(0, 2).join(' • ') || 'Configure fields'
-}
-
-function ParameterSettingsButton({
-  onClick,
-  parameter,
-  parameterName,
-}: ParameterSettingsButtonProps) {
-  return (
-    <button
-      type="button"
-      className="parameter-choice-button parameter-settings-button"
-      aria-label={`Open settings for ${parameterName}`}
-      onClick={onClick}
-    >
-      <strong>Configure</strong>
-      <small>{summarizeParameterSettings(parameter)}</small>
-    </button>
-  )
 }
 
 // Built-in (runtime-generated) parameter types — every type except the data-backed file/list.
@@ -2360,11 +1784,11 @@ export function ExistingParameterDialog({
         className="editor-dialog parameter-choice-dialog parameter-existing-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Use Existing Parameter"
+        aria-label="Use existing parameter"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Use Existing Parameter</h3>
+            <h3 className="panel-title">Use existing parameter</h3>
             <p className="editor-dialog-subtitle">
               Replace <span className="cell-mono">{draft.selectedText}</span> with an existing parameter token.
             </p>
@@ -2373,7 +1797,7 @@ export function ExistingParameterDialog({
         </div>
         <div className="editor-dialog-body parameter-choice-dialog-body">
           <label className="parameterize-name-field">
-            <span>Find Parameter</span>
+            <span>Find parameter</span>
             <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name, type, or source" />
           </label>
           {parameters.length === 0 ? (
@@ -2463,11 +1887,11 @@ export function JsonOccurrenceReviewDialog({
         className="editor-dialog parameter-choice-dialog parameter-occurrence-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Review Matching Occurrences"
+        aria-label="Review matching occurrences"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Review Matching Occurrences</h3>
+            <h3 className="panel-title">Review matching occurrences</h3>
             <p className="editor-dialog-subtitle">
               The original selection is always replaced. Choose which matching JSON string values should also use the parameter.
             </p>
@@ -2505,7 +1929,7 @@ export function JsonOccurrenceReviewDialog({
               Create new parameter
             </button>
             <label>
-              <span>Existing Parameter</span>
+              <span>Existing parameter</span>
               <select value={existingName} onChange={event => setExistingName(event.target.value)} disabled={parameters.length === 0}>
                 {parameters.map((parameter, index) => {
                   const name = parameter.name || `Parameter ${index + 1}`
@@ -2564,11 +1988,11 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
         className="editor-dialog parameter-choice-dialog parameterize-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Parameterize Selection"
+        aria-label="Parameterize selection"
       >
         <div className="editor-dialog-header">
           <div>
-            <h3 className="panel-title">Parameterize Selection</h3>
+            <h3 className="panel-title">Parameterize selection</h3>
             <p className="editor-dialog-subtitle">
               Replace <span className="cell-mono">{draft.selectedText}</span> with a parameter.
             </p>
@@ -2579,18 +2003,18 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
           {mode === 'choose' ? (
             <>
               <button type="button" className="parameter-choice-option" onClick={onChooseFile}>
-                <span className="parameter-choice-option-heading"><strong>File / Data</strong><span className="cell-mono">file</span></span>
+                <span className="parameter-choice-option-heading"><strong>File / data</strong><span className="cell-mono">file</span></span>
                 <span>Use inline values or a data source file/column, advancing per the selection rule.</span>
               </button>
               <button type="button" className="parameter-choice-option" onClick={() => setMode('builtin')}>
-                <span className="parameter-choice-option-heading"><strong>Built-in Function</strong><span className="cell-mono">fn</span></span>
+                <span className="parameter-choice-option-heading"><strong>Built-in function</strong><span className="cell-mono">fn</span></span>
                 <span>Generate the value at runtime — random number, iteration number, time, UUID, and more.</span>
               </button>
             </>
           ) : (
             <div className="parameterize-builtin">
               <label className="parameterize-name-field">
-                <span>Parameter Name</span>
+                <span>Parameter name</span>
                 <input value={name} onChange={event => setName(sanitizeVarName(event.target.value))} placeholder="param_name" />
               </label>
               <div className="parameterize-type-grid">
@@ -2622,7 +2046,7 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
                 />
               )}
               <div className="parameter-draft-actions">
-                <button type="button" className="btn btn-sm btn-primary" onClick={create} disabled={!canCreate}>Create Parameter</button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={create} disabled={!canCreate}>Create parameter</button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => setMode('choose')}>Back</button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
               </div>
@@ -2634,240 +2058,4 @@ export function ParameterizeDialog({ draft, onClose, onChooseFile, onConfirmBuil
   )
 }
 
-interface ParameterChoiceDialogProps {
-  definition: ParameterChoiceDefinition
-  onClose: () => void
-  onSelect: (value: string) => void
-  selectedValue: string
-}
 
-function ParameterChoiceDialog({
-  definition,
-  onClose,
-  onSelect,
-  selectedValue,
-}: ParameterChoiceDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
-  return (
-    <DialogLayer><div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="editor-dialog parameter-choice-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={definition.title}
-      >
-        <div className="editor-dialog-header">
-          <div>
-            <h3 className="panel-title">{definition.title}</h3>
-            <p className="editor-dialog-subtitle">{definition.description}</p>
-          </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="editor-dialog-body parameter-choice-dialog-body">
-          {definition.options.map(option => {
-            const selected = option.value === selectedValue
-            return (
-              <button
-                type="button"
-                className={`parameter-choice-option ${selected ? 'selected' : ''}`}
-                aria-pressed={selected}
-                key={option.value}
-                onClick={() => onSelect(option.value)}
-              >
-                <span className="parameter-choice-option-heading">
-                  <strong>{option.label}</strong>
-                  <span className="cell-mono">{option.value}</span>
-                </span>
-                <span>{option.description}</span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-    </div></DialogLayer>
-  )
-}
-
-interface ParameterSettingsDialogProps {
-  onClose: () => void
-  onUpdate: (field: keyof ParameterConfig, value: unknown) => void
-  parameter: ParameterConfig
-}
-
-function ParameterSettingsDialog({
-  onClose,
-  onUpdate,
-  parameter,
-}: ParameterSettingsDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
-  const { catalog } = useDslParameterCatalog()
-  const parameterName = parameter.name || 'Parameter'
-  const applyPatch = (patch: ParameterPatch) => {
-    for (const [field, value] of Object.entries(patch)) {
-      onUpdate(field as keyof ParameterConfig, value)
-    }
-  }
-
-  return (
-    <DialogLayer><div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="editor-dialog parameter-choice-dialog parameter-settings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Settings for ${parameterName}`}
-      >
-        <div className="editor-dialog-header">
-          <div>
-            <h3 className="panel-title">Parameter settings</h3>
-            <p className="editor-dialog-subtitle">Edit advanced settings for {parameterName} without crowding the Parameters table.</p>
-          </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="editor-dialog-body parameter-settings-dialog-body">
-          <ParameterForm
-            mode="author"
-            parameter={parameter}
-            catalog={catalog}
-            dataSources={[]}
-            parameterNames={[]}
-            onChange={applyPatch}
-          />
-        </div>
-      </div>
-    </div></DialogLayer>
-  )
-}
-
-interface ParameterSelectionSettingsDialogProps {
-  onClose: () => void
-  onUpdate: (field: 'selection' | 'on_exhaustion' | 'same_line_as', value: string | undefined) => void
-  parameter: ParameterConfig
-  sameLineOptions: ParameterSameLineOption[]
-}
-
-function ParameterSelectionSettingsDialog({
-  onClose,
-  onUpdate,
-  parameter,
-  sameLineOptions,
-}: ParameterSelectionSettingsDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
-  const parameterName = parameter.name || 'Parameter'
-  const selectionValue = getParameterSelectionControlValue(parameter)
-  const exhaustionValue = getParameterChoiceValue(parameter, 'on_exhaustion')
-  const sameLineSelectOptions = getSameLineParameterSelectOptions(parameter, sameLineOptions)
-  const sameLineDisabledValues = sameLineSelectOptions.length === 0 ? [SAME_ROW_SELECTION_VALUE] : []
-  const handleSelectionUpdate = (value: string) => {
-    if (value === SAME_ROW_SELECTION_VALUE) {
-      const nextSameLine = sameLineSelectOptions[0]?.value || ''
-      onUpdate('same_line_as', nextSameLine || undefined)
-      return
-    }
-    if (parameter.same_line_as) onUpdate('same_line_as', undefined)
-    onUpdate('selection', value)
-  }
-
-  return (
-    <DialogLayer><div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="editor-dialog parameter-choice-dialog parameter-selection-settings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Selection Settings for ${parameterName}`}
-      >
-        <div className="editor-dialog-header">
-          <div>
-            <h3 className="panel-title">Selection Settings</h3>
-            <p className="editor-dialog-subtitle">Configure how this parameter selects rows and what happens when the source runs out of values.</p>
-          </div>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-        </div>
-        <div className="editor-dialog-body parameter-choice-dialog-body">
-          <ParameterSelectionChoiceGroup
-            definition={getParameterSelectionDefinition(true)}
-            disabledValues={sameLineDisabledValues}
-            onSelect={handleSelectionUpdate}
-            selectedValue={selectionValue}
-          />
-          <ParameterSelectionChoiceGroup
-            definition={PARAMETER_CHOICE_DEFINITIONS.on_exhaustion}
-            onSelect={value => onUpdate('on_exhaustion', value)}
-            selectedValue={exhaustionValue}
-          />
-          <section className="parameter-selection-choice-group">
-            <div>
-              <h4>Same Row Sync</h4>
-              <p>Use the row selected by another parameter from the same source file, so random or unique row selection keeps related columns together.</p>
-            </div>
-            <label className="parameter-settings-wide">
-              <span>Sync Row With</span>
-              <select
-                aria-label={`Same Row Sync for ${parameterName}`}
-                disabled={sameLineSelectOptions.length === 0}
-                value={parameter.same_line_as || ''}
-                onChange={event => onUpdate('same_line_as', event.target.value || undefined)}
-              >
-                <option value="">Independent row selection</option>
-                {sameLineSelectOptions.map(option => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
-            {sameLineSelectOptions.length === 0 && (
-              <p className="parameter-settings-empty">No other parameters are mapped to this source file.</p>
-            )}
-          </section>
-        </div>
-      </div>
-    </div></DialogLayer>
-  )
-}
-
-interface ParameterSelectionChoiceGroupProps {
-  definition: ParameterChoiceDefinition
-  disabledValues?: string[]
-  onSelect: (value: string) => void
-  selectedValue: string
-}
-
-function ParameterSelectionChoiceGroup({
-  definition,
-  disabledValues = [],
-  onSelect,
-  selectedValue,
-}: ParameterSelectionChoiceGroupProps) {
-  const disabledValueSet = new Set(disabledValues)
-  return (
-    <section className="parameter-selection-choice-group">
-      <div>
-        <h4>{definition.title}</h4>
-        <p>{definition.description}</p>
-      </div>
-      <div className="parameter-choice-dialog-body">
-        {definition.options.map(option => {
-          const selected = option.value === selectedValue
-          const disabled = disabledValueSet.has(option.value)
-          return (
-            <button
-              type="button"
-              className={`parameter-choice-option ${selected ? 'selected' : ''}`}
-              disabled={disabled}
-              aria-pressed={selected}
-              key={option.value}
-              onClick={() => onSelect(option.value)}
-            >
-              <span className="parameter-choice-option-heading">
-                <strong>{option.label}</strong>
-                <span className="cell-mono">{option.value}</span>
-              </span>
-              <span>{option.description}</span>
-            </button>
-          )
-        })}
-      </div>
-    </section>
-  )
-}

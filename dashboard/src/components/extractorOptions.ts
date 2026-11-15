@@ -10,7 +10,7 @@ export function extractorSourceOptions(protocol: string): Array<[string, string]
     case 'database':
       return [['body', 'Result Body'], ['rows', 'Rows'], ['scalar', 'Scalar'], ['row_count', 'Row Count'], ['rows_affected', 'Rows Affected'], ['last_insert_id', 'Last Insert ID']]
     case 'network':
-      return [['body', 'Body'], ['response', 'Response'], ['records', 'Records'], ['record_count', 'Record Count'], ['entry_count', 'Entry Count'], ['target', 'Target']]
+      return [['body', 'Body'], ['response', 'Response'], ['records', 'Records'], ['record_count', 'Record count'], ['entry_count', 'Entry count'], ['target', 'Target']]
     case 'grpc':
       return [['body', 'Message Body'], ['metadata', 'Metadata'], ['trailer', 'Trailer'], ['status', 'Status']]
     case 'websocket':

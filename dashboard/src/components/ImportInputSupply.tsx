@@ -96,7 +96,7 @@ export default function ImportInputSupply({ variable, value, binding, previous, 
           <label>Alias for {variable}<input disabled={disabled} value={binding.alias || ''} onChange={event => { setPoolChoice(''); onBinding({ ...binding, alias: event.target.value.trim() }) }} /></label>
           <label>Column for {variable}<input disabled={disabled} value={binding.column || ''} onChange={event => onBinding({ ...binding, column: event.target.value.trim() })} /></label>
         </>}
-      <small>Reads <code>{`{{data.${binding.alias || 'alias'}.${binding.column || 'column'}}}`}</code>. Bind the alias to a pool in the scenario&apos;s Data step.</small>
+      <small>Reads <code>{`{{data.${binding.alias || 'alias'}.${binding.column || 'column'}}}`}</code>. Bind the alias to a data pool in the scenario&apos;s Data step.</small>
     </>}
     {mode === 'generated' && binding && <>
       <label>Generate for {variable}

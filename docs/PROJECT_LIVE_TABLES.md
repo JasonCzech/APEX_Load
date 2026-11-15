@@ -1,10 +1,10 @@
 # Project live tables
 
-Project live tables share runtime data between concurrent runs in one project and retain that data after a run finishes. Open **Shared assets → Live tables** in the intended project. Existing data pools (**Shared assets → Test data**) keep their snapshot behavior; creating a project table does not convert or modify a pool.
+Project live tables share runtime data between concurrent runs in one project and retain that data after a run finishes. Open **Shared assets → Live tables** in the intended project. Existing data pools (**Shared assets → Test data**) keep their snapshot behavior; creating a project table does not convert or modify a data pool.
 
 | Choice | Data lifetime |
 | --- | --- |
-| Existing read-only pool binding | Each run receives its own immutable snapshot. |
+| Existing read-only data pool binding | Each run receives its own immutable snapshot. |
 | Run-scoped live binding | Groups in one run share a table; its explicit run-end policy controls finalization. |
 | Project-scoped live binding | Admitted runs share the project's current table instance; finishing a run detaches it. |
 
@@ -13,16 +13,18 @@ The [runtime guide](LIVE_DATA_TABLES_RUNTIME.md) describes table operations and 
 ## Create and bind a table
 
 1. Select **Create project live table**, name the table and declare its columns.
-2. Choose **Native work queue** for records with stable IDs, versions and optional leases, or **Shared columns** for positional cells. A missing cell differs from a present empty string. Project schemas are fixed after creation.
-3. Choose **Start empty**, or select a seed pool in the same project. The seed is read once. Subsequent edits to that pool do not change the live table, and recovery does not reread the pool.
+2. Choose **Work queue** for records with stable IDs, versions and optional leases, or **Shared columns** for positional cells. A missing cell differs from a present empty string. Project schemas are fixed after creation.
+3. Choose **Start empty**, or select a seed data pool in the same project. The seed is read once. Subsequent edits to that data pool do not change the live table, and recovery does not reread the data pool.
 4. Set the row and byte limits, then choose **Create table**. Project tables require durable storage and a configured wrapping key for encrypted recovery. The controller refuses creation or admission when these prerequisites or its bounded capacity are unavailable.
-5. In the scenario's **Data** step, choose live access and **Project** table scope, then select the table and an alias. Choose explicit script actions, read-next, pop, or a native-queue iteration lease. Configure the empty-row policy and operation timeout as needed.
+5. In the scenario's **Data** step, choose live access and **Project** table scope, then select the table and an alias. Choose explicit script actions, read-next, pop, or a work-queue iteration lease. Configure the empty-row policy and operation timeout as needed.
 
 A project binding stores the project table reference. Its profile, schema, durability and lifecycle come from the definition. Run seed and run-end policies do not apply. Launch checks the current project permissions, live-table capability and active instance again. A saved binding is not permission to attach later to an archived or quiescing table.
 
+When a project live binding's alias matches a script data source's name (compared case-insensitively), the binding replaces that source for the run. The controller refuses saves and launches when the script source is a `file` source or when a `file` parameter references a column missing from the bound table. The run manifest marks replaced bindings with `replaces_script_source: true`.
+
 For `next` operations, omitting `cursor` uses the table-wide shared sequence. An explicitly named cursor is private to the run/group/alias attachment and retires with that attachment; another run does not inherit its position.
 
-The table details show the immutable instance ID, configuration and data revisions, capacity, leases and attached runs. Several runs can use the same instance. Finishing or deleting one run revokes and settles that run's attachment without erasing another run's work or writing rows back to the original pool.
+The table details show the immutable instance ID, configuration and data revisions, capacity, leases and attached runs. Several runs can use the same instance. Finishing or deleting one run revokes and settles that run's attachment without erasing another run's work or writing rows back to the original data pool.
 
 ## Inspect and export deliberately
 

@@ -9,6 +9,9 @@ import { importRuntimeFields, runtimeSettingRows } from './importRuntimeSettings
 import { runtimeSettingEffects } from './importRuntimeSettingNotes'
 import ImportParameterInventory from './ImportParameterInventory'
 import { ImportSettingsProvider, formatSettingValue, useImportSettings, type SettingsResult } from './ImportSettingsContext'
+import { setCachedDslParameterCatalog } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
+setCachedDslParameterCatalog(FALLBACK_DSL_PARAMETER_CATALOG)
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request: mocks.request }))
 const script = (): ScriptDefinition => ({ name: 'Draft', version: '1.0', protocol: 'http', config: { base_url: 'https://example.test', http: { request_timeout_ms: 3000, keep_alive: false } }, actions: [], parameters: [{ name: 'region', type: 'list', values: ['west'] }] })
@@ -199,7 +202,7 @@ it('consolidates source mappings, shows safe quoted CSV samples, and keeps list 
   expect(container.textContent).toContain('Unmapped parameter source sections')
   expect(container.querySelector('.import-row-details')?.textContent?.match(/users.prm · region/g)).toHaveLength(1)
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit password"]')!.click())
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="password: values"]')?.value).toBe('literal-pass')
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Values for password"]')?.value).toBe('literal-pass')
  } finally { await act(async () => root.unmount()) }
 })
 
@@ -259,7 +262,7 @@ it('updates file samples and row counts with pending source and column mappings'
    const select = container.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!
    select.value = value; select.dispatchEvent(new Event('change', { bubbles: true }))
   })
-  await change('region: data source', 'new'); await change('region: column', 'city')
+  await change('Data source for region', 'new'); await change('Column for region', 'city')
   expect(container.textContent).toContain('Sample: Boston, Austin')
   expect(container.textContent).toContain('2 available rows')
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Data sources (3)')!.click())
@@ -468,7 +471,7 @@ it('keeps only one parameter editor open and retains edits across filters and da
   expect(container.querySelectorAll('textarea')).toHaveLength(0)
   await click('Edit region')
   await act(async () => {
-   const input = container.querySelector<HTMLTextAreaElement>('[aria-label="region: values"]')!
+   const input = container.querySelector<HTMLTextAreaElement>('[aria-label="Values for region"]')!
    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'north\nsouth')
    input.dispatchEvent(new Event('input', { bubbles: true }))
   })
@@ -482,13 +485,13 @@ it('keeps only one parameter editor open and retains edits across filters and da
   expect(container.textContent).toContain('Row 1')
   await click('Parameters (2)')
   await click('Edit region')
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="region: values"]')?.value).toBe('north\nsouth')
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Values for region"]')?.value).toBe('north\nsouth')
   mocks.request.mockRejectedValueOnce(new ApiError('Invalid values', 422, { field_errors: { 'region.values': 'Choose a value' } }))
   await click('Apply list')
   await click('Edit market')
   await click('Review list edits')
   expect(container.textContent).toContain('Choose a value')
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="region: values"]')?.value).toBe('north\nsouth')
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Values for region"]')?.value).toBe('north\nsouth')
   await click('Cancel')
   expect(container.querySelectorAll('textarea')).toHaveLength(0)
   expect(container.textContent).not.toContain('north, south')
@@ -536,7 +539,7 @@ it.each([
   expect(container.textContent).toContain('Definition issues (0)')
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit region"]')!.click())
   expect(container.textContent).toContain('2 available rows')
-  expect([...container.querySelectorAll('[aria-label="region: column"] option')].map(option => option.textContent)).toContain(column.replace(/_/g, ' '))
+  expect([...container.querySelectorAll('[aria-label="Column for region"] option')].map(option => option.textContent)).toContain(column)
  } finally { await act(async () => root.unmount()) }
 })
 
@@ -562,11 +565,11 @@ it('displays and edits imported API keys, token samples, and runtime evidence di
   expect(container.textContent).toContain('literal-list-key')
   expect(container.textContent).toContain('Sample: literal-file-token')
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit api_key"]')!.click())
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="api_key: values"]')?.value).toBe('literal-list-key')
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Values for api_key"]')?.value).toBe('literal-list-key')
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit session_token"]')!.click())
   expect(container.textContent).toContain('literal-unmapped-evidence')
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit secretary"]')!.click())
-  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="secretary: values"]')?.value).toBe('ordinary-value')
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Values for secretary"]')?.value).toBe('ordinary-value')
  } finally { await act(async () => root.unmount()) }
 })
 
@@ -577,14 +580,14 @@ it('preserves other parameter errors when one field is corrected', async () => {
  const change = async (label: string, value: string) => act(async () => { const input = container.querySelector<HTMLTextAreaElement>(`[aria-label="${label}"]`)!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportParameterInventory script={draft} /></ImportSettingsProvider>))
-  await click('Edit region'); await change('region: values', 'invalid')
-  await click('Edit market'); await change('market: values', 'invalid')
+  await click('Edit region'); await change('Values for region', 'invalid')
+  await click('Edit market'); await change('Values for market', 'invalid')
   mocks.request.mockRejectedValueOnce(new ApiError('Invalid', 422, { field_errors: { 'region.values': 'Invalid region', 'market.values': 'Invalid market' } }))
-  await click('Apply list'); await click('Edit region'); await change('region: values', 'valid')
+  await click('Apply list'); await click('Edit region'); await change('Values for region', 'valid')
   expect(container.textContent).toContain('Definition issues (1)')
   await click('Review list edits')
   expect(container.textContent).toContain('Invalid market')
-  expect(container.querySelector('[aria-label="market: values"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="Values for market"]')).not.toBeNull()
  } finally { await act(async () => root.unmount()); container.remove(); mocks.request.mockReset() }
 })
 
@@ -633,17 +636,26 @@ it('shows edit actions only for categories in the selected runtime status', asyn
  } finally { await act(async () => root.unmount()) }
 })
 
-it('keeps allocation controls available when changing an auto-allocated parameter away from unique', async () => {
- const draft = script(); draft.parameters![0] = { ...draft.parameters![0], selection: 'unique', auto_allocate: true }
+it('keeps allocation controls available for stray auto_allocate and clears auto_allocate when switching away from unique', async () => {
+ const strayDraft = script(); strayDraft.parameters![0] = { ...strayDraft.parameters![0], selection: 'random', auto_allocate: true }
  const container = document.createElement('div'); const root = createRoot(container)
  try {
-  await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportParameterInventory script={draft} /></ImportSettingsProvider>))
+  await act(async () => root.render(<ImportSettingsProvider script={strayDraft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportParameterInventory script={strayDraft} /></ImportSettingsProvider>))
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit region"]')!.click())
-  await act(async () => { const select = container.querySelector<HTMLSelectElement>('[aria-label="region: selection"]')!; select.value = 'random'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   expect(container.textContent).toContain('Definition issues (1)')
-  expect(container.querySelector('[aria-label="region: auto allocate"]')).not.toBeNull()
-  await act(async () => { const select = container.querySelector<HTMLSelectElement>('[aria-label="region: auto allocate"]')!; select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const strayCheckbox = container.querySelector<HTMLInputElement>('[aria-label="Allocate blocks automatically for region"]')
+  expect(strayCheckbox).toBeTruthy()
+  expect(strayCheckbox!.disabled).toBe(false)
+  expect(strayCheckbox!.checked).toBe(true)
+  await act(async () => { strayCheckbox!.click() })
   expect(container.textContent).toContain('Definition issues (0)')
+
+  const uniqueDraft = script(); uniqueDraft.parameters![0] = { ...uniqueDraft.parameters![0], selection: 'unique', auto_allocate: true }
+  await act(async () => root.render(<ImportSettingsProvider script={uniqueDraft} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportParameterInventory script={uniqueDraft} /></ImportSettingsProvider>))
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit region"]')!.click())
+  await act(async () => { const select = container.querySelector<HTMLSelectElement>('[aria-label="Selection for region"]')!; select.value = 'random'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(container.textContent).toContain('Definition issues (0)')
+  expect(container.querySelector<HTMLInputElement>('[aria-label="Allocate blocks automatically for region"]')?.checked).toBe(false)
  } finally { await act(async () => root.unmount()) }
 })
 

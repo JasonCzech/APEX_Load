@@ -3496,7 +3496,7 @@ describe('TestHub', () => {
 
     // The draft already has a script, so copying asks before replacing it.
     const replaceDialog = document.body.querySelector('[role="dialog"]')
-    expect(replaceDialog?.textContent).toContain('Replace Selected Scripts?')
+    expect(replaceDialog?.textContent).toContain('Replace selected scripts?')
     const keepScripts = Array.from(replaceDialog?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Keep my scripts')
     expect(keepScripts).toBeDefined()
     await act(async () => {

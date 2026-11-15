@@ -125,8 +125,8 @@ export function ParameterDataEditor({
     ? selectedParameterNames.join(', ')
     : selectedParameterName || 'Selected parameter'
   const focusedDataTitle = selectedParameterNames && selectedParameterNames.length > 1
-    ? `${sourceLabel} Parameter Data`
-    : `${focusedParameterLabel} Data`
+    ? `${sourceLabel} parameter data`
+    : `${focusedParameterLabel} data`
   const visibleColumnIndexes = isFocusedParameterView
     ? (focusedColumnIndexes || []).filter(colIdx => colIdx >= 0 && colIdx < parsed.columns.length)
     : parsed.columns.map((_, colIdx) => colIdx)
@@ -191,7 +191,7 @@ export function ParameterDataEditor({
               </>
             )}
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => onToggleDataEditorMode(index)}>
-              {dataEditorMode === 'grid' ? 'Raw Mode' : 'Grid Mode'}
+              {dataEditorMode === 'grid' ? 'Raw mode' : 'Grid mode'}
             </button>
             {!readOnly && (
               <label className="btn btn-sm btn-ghost file-btn">
@@ -217,13 +217,13 @@ export function ParameterDataEditor({
       {warnings.length > 0 && (
         <div className="parameter-validation">
           <div className="parameter-validation-header">
-            <strong>Data Warnings</strong>
+            <strong>Data warnings</strong>
             {!readOnly && (
               <div className="parameter-validation-actions">
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyFillHeaders(index)}>Fill Headers</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyFillHeaders(index)}>Fill headers</button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyDedupeHeaders(index)}>Deduplicate</button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyNormalizeRows(index)}>Normalize Rows</button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAutoFixDataSource(index)}>Auto-Fix All</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onApplyNormalizeRows(index)}>Normalize rows</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onAutoFixDataSource(index)}>Auto-fix all</button>
               </div>
             )}
           </div>

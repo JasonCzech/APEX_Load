@@ -78,7 +78,7 @@ test('[U09] the five-step scenario builder preserves the draft and reviews the s
   await vusers.fill('17')
 
   await steps.getByRole('button', { name: /^Data/ }).click()
-  await expect(page.getByRole('heading', { level: 4, name: 'Data pools' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 4, name: 'Test data and parameters' })).toBeVisible()
   // One way to add a binding: nothing to choose until one is added.
   await expect(page.getByRole('button', { name: 'Add data binding', exact: true })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Data pool' })).toHaveCount(0)
@@ -351,7 +351,7 @@ test('[U09] data pools support CSV preview, import and multiple editable binding
   await page.locator('.scenario-data-editor input[type=file]').setInputFiles({ name: 'customers.csv', mimeType: 'text/csv', buffer: Buffer.from('email,name\na@example.test,Alice\nb@example.test,Bob\n') })
   await page.getByRole('button', { name: 'Preview CSV import', exact: true }).click()
   await expect(page.getByRole('table', { name: 'CSV data preview', exact: true })).toContainText('a@example.test')
-  await page.getByRole('button', { name: 'Import rows into shared pool', exact: true }).click()
+  await page.getByRole('button', { name: 'Import rows into data pool', exact: true }).click()
   await expect(page.getByRole('table', { name: 'Rows for customers_csv', exact: true })).toContainText('Bob')
   await page.getByRole('button', { name: 'Add data binding', exact: true }).click()
   const pools = page.getByRole('combobox', { name: 'Data pool', exact: true })

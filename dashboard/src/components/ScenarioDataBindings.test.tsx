@@ -167,7 +167,7 @@ describe('ScenarioDataBindings script-level data', () => {
     // The same file, now actually imported into the shared pool.
     let finishImport!: () => void
     api.importDataPoolRows.mockImplementationOnce(() => new Promise(resolve => { finishImport = () => resolve({ imported: 1, row_count: 1, columns: ['email'] }) }))
-    await act(async () => { button('Import rows into shared pool').click() })
+    await act(async () => { button('Import rows into data pool').click() })
     expect(zoneStatus()).toBe('Importing users.csv…')
     await act(async () => { finishImport() })
     expect(zoneStatus()).toBe('')
@@ -178,14 +178,14 @@ describe('ScenarioDataBindings script-level data', () => {
     await act(async () => root.render(<ScenarioDataBindings projectId="project-1" scripts={[]} bindings={[{ pool_id: 'pool', alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' }]} pools={[]} onChange={() => {}} canManage canManageLiveOutput onPoolsChanged={onPoolsChanged} />))
     const preview = [...container.querySelectorAll('summary')].find(element => element.textContent === 'Preview rows and import CSV')!.parentElement as HTMLDetailsElement
     await act(async () => { preview.open = true; preview.dispatchEvent(new Event('toggle')) })
-    expect(preview.textContent).toContain('1 rows in shared pool')
-    await act(async () => [...preview.querySelectorAll('button')].find(button => button.textContent === "Edit this pool's rows")!.click())
+    expect(preview.textContent).toContain('1 rows in data pool')
+    await act(async () => [...preview.querySelectorAll('button')].find(button => button.textContent === "Edit this data pool's rows")!.click())
     expect(sharedAssets.props).toMatchObject({ projectId: 'project-1', section: 'test-data', resourceId: 'pool' })
     api.getDataPool.mockResolvedValue({ rows: [], total: 2 })
     await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Close Shared assets')!.click())
     expect(onPoolsChanged).toHaveBeenCalledOnce()
     expect(api.getDataPool).toHaveBeenCalledTimes(2)
-    expect(preview.textContent).toContain('2 rows in shared pool')
+    expect(preview.textContent).toContain('2 rows in data pool')
   })
   it('bounds large data previews and ignores obsolete fetch responses after selection changes', async () => {
     let resolve!: (value: StoredScript) => void

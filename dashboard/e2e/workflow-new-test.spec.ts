@@ -357,7 +357,7 @@ test('actual held-run serialization and an API-seeded queued copy preserve compl
   await page.getByRole('button', { name: 'Edit settings for orders', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await editor.getByRole('spinbutton', { name: /^VUsers/ }).fill('4')
-  await editor.getByRole('button', { name: 'Save For This Run', exact: true }).click()
+  await editor.getByRole('button', { name: 'Apply to this run', exact: true }).click()
   await page.getByRole('textbox', { name: 'Run Name', exact: true }).fill('Held fidelity serializer')
   await page.getByLabel('Release', { exact: true }).selectOption(workspace.releaseId)
   const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tests')
@@ -772,10 +772,19 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
   await httpDialog.getByRole('button', { name: 'Save to run', exact: true }).click()
   const httpResponse = await httpSaved
   expect(httpResponse.ok(), await httpResponse.text()).toBeTruthy()
-  expect(httpResponse.request().postDataJSON().runtime_settings.results).toEqual({ ...results, message_detail: { mode: 'off', include_resources: false, max_items: 0 } })
+  expect(httpResponse.request().postDataJSON().runtime_settings).toEqual({
+    override_fields: ['results.message_detail'],
+    results: { message_detail: { mode: 'off', include_resources: false, max_items: 0 } },
+  })
   await expect(httpDialog).toBeHidden()
   const httpView = await json(await request.get(`/api/v1/tests/${run}/groups/orders/runtime-settings`))
-  expect(httpView.runtime_settings).toMatchObject({ results: { ...results, message_detail: { mode: 'off', include_resources: false } } })
+  expect(httpView.runtime_settings).toMatchObject({
+    override_fields: ['results.message_detail'],
+    results: { message_detail: { mode: 'off', include_resources: false } },
+  })
+  expect(httpView.effective_settings).toMatchObject({
+    results: { ...results, message_detail: { mode: 'off', include_resources: false } },
+  })
   const wsDialog = await open('WS')
   const callback = wsDialog.getByLabel('WebSocket callback interval (ms)', { exact: true })
   await expect(callback).toHaveValue('500')
