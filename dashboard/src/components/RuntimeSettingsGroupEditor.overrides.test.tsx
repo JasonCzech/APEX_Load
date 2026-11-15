@@ -812,7 +812,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     })
     clickTab('HTTP Transport')
     clickTab('Session & Cache')
-    setSelect(control<HTMLSelectElement>('HTTP cache override', 'select'), 'false')
+    setSelect(control<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'false')
     expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
     clickTab('Summary')
     click(container.querySelector('button[aria-label="Clear HTTP transport override"]')!)
@@ -1306,7 +1306,8 @@ describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
     expect(container.querySelector('[data-testid="web-source-ips-inherited"]')?.textContent).toContain('Inherited source IPs (1)')
     expect(control<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('10.1.1.1')
     click(button('Add network profile'))
-    expect(payload()?.web_runtime?.network_profiles).toEqual([{ name: 'lte', weight: 2 }, { name: '', weight: 1 }])
+    // A new profile row starts in custom mode, so it shapes as entered.
+    expect(payload()?.web_runtime?.network_profiles).toEqual([{ name: 'lte', weight: 2 }, { name: '', weight: 1, mode: 'custom' }])
     click(button('Edit inherited source IPs here'))
     expect(payload()?.web_runtime?.source_ips).toEqual(['10.1.1.1'])
   })

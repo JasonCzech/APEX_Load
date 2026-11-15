@@ -402,7 +402,7 @@ describe('Appium secret references', () => {
 
 describe('WebSocket runtime section', () => {
   function reconnectBox(): HTMLInputElement {
-    const label = Array.from(container.querySelectorAll('label')).find(candidate => candidate.textContent?.includes('Reconnect on failure'))
+    const label = Array.from(container.querySelectorAll('label')).find(candidate => candidate.textContent?.includes('Reconnect on unexpected close'))
     expect(label).toBeTruthy()
     return label!.querySelector('input')!
   }

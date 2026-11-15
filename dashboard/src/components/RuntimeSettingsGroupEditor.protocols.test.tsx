@@ -420,7 +420,7 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
 
   it('shows the Java Env timeouts the runner uses when nothing sets them', () => {
     mount({ group: { name: 'Plain Java', scriptId: 'jv', protocol: 'java_vuser', scriptConfig: { base_url: '' } } })
-    clickTab('Java Env')
+    clickTab('Java VUser')
     // pkg/protocol/java_vuser: actions default to 30 s; the JVM start has no limit.
     expect(control<HTMLInputElement>('Java action timeout (ms)', 'input').placeholder).toBe('30000')
     expect(control<HTMLInputElement>('JVM startup timeout (ms)', 'input').placeholder).toBe('Inherit')

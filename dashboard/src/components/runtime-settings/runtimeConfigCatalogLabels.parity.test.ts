@@ -31,6 +31,12 @@ import { PROTOCOL_OVERRIDE_FIELD_SPECS } from './protocolOverrideFieldSpecs'
 // through the generated catalog: the catalog label, or the declared short label
 // in the import review (whose rows sit under their subgroup), with the unit.
 
+/** The catalog group of a block's leaves (every leaf of one block shares it). */
+function presenceBlockGroup(path: string): string | undefined {
+  const groups = new Set(RUNTIME_CONFIG_FIELDS.filter(field => field.path.startsWith(`config.${path}.`)).map(field => field.group))
+  return groups.size === 1 ? [...groups][0] : undefined
+}
+
 describe('runtime settings labels come from the generated config catalog', () => {
   it('uses one set of group labels on every surface', () => {
     const catalogLabels = RUNTIME_CONFIG_GROUPS.map(group => group.label)
@@ -90,6 +96,13 @@ describe('runtime settings labels come from the generated config catalog', () =>
       .filter(path => effectiveRuntimeFieldLabel(path) !== runtimeConfigFieldDisplayLabel(path))
     expect(mismatches).toEqual([])
     for (const spec of DEBUG_OVERRIDE_FIELDS) {
+      if (spec.kind === 'presence') {
+        // A presence switch (the SOAP timestamp) edits a block the catalog
+        // lists only by its leaves: it takes their group and the shared
+        // read-only view's name for the block.
+        expect([spec.path, spec.label, spec.group]).toEqual([spec.path, effectiveRuntimeFieldLabel(spec.path), presenceBlockGroup(spec.path)])
+        continue
+      }
       const field = runtimeConfigField(spec.path)
       expect(field, spec.path).toBeDefined()
       expect([spec.path, spec.label, spec.group]).toEqual([spec.path, runtimeConfigFieldDisplayLabel(spec.path), field!.group])
@@ -163,6 +176,10 @@ describe('runtime settings labels come from the generated config catalog', () =>
   it('offers the debugger only catalog option values, in the catalog group of each field', () => {
     const drift: string[] = []
     for (const spec of DEBUG_OVERRIDE_FIELDS) {
+      if (spec.kind === 'presence') {
+        if (spec.group !== presenceBlockGroup(spec.path)) drift.push(`${spec.path}: group ${spec.group}`)
+        continue
+      }
       const field = runtimeConfigField(spec.path)!
       if (spec.group !== field.group) drift.push(`${spec.path}: group ${spec.group}`)
       if (spec.kind !== 'select') continue

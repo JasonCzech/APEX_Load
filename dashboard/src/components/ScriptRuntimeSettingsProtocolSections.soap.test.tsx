@@ -86,9 +86,9 @@ function usernameInput(): HTMLInputElement {
 describe('SoapRuntimeSection WS-Security', () => {
   it('leaves no username token behind after a nonce toggle or a cleared username', () => {
     render(soapScript())
-    click(checkbox('Include nonce'))
+    click(checkbox('Include WS-Security nonce'))
     expect(latest.config.soap?.ws_security).toEqual({ username_token: { nonce: true } })
-    click(checkbox('Include nonce'))
+    click(checkbox('Include WS-Security nonce'))
     expect(latest.config.soap?.ws_security).toBeUndefined()
 
     type(usernameInput(), 'svc')

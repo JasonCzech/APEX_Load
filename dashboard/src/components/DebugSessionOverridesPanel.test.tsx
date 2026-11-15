@@ -135,8 +135,12 @@ describe('DebugSessionOverridesPanel', () => {
     await selectGroup('security_proxy_auth')
     const input = field('soap.ws_security.timestamp.ttl_seconds')?.querySelector<HTMLInputElement>('input')
     expect(input?.min).toBe('1')
+    // A typed 0 is refused (never stored as another value) and says why.
     await typeInto(input!, '0')
-    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBe(1)
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('must be at least 1')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBeUndefined()
+    await typeInto(input!, '60')
+    expect(sessionOverrideValue(latest, 'soap.ws_security.timestamp.ttl_seconds')).toBe(60)
   })
 
   it('turns the script WS-Security timestamp off for the session, then back on with the script TTL kept', async () => {
