@@ -994,6 +994,26 @@ describe('RuntimeSettingsGroupEditor settings for another protocol', () => {
     expect(notice?.textContent).not.toContain('leave them out')
   })
 
+  it('lists override paths this version does not recognize and removes each one', () => {
+    // A row a newer build wrote: one path this version cannot parse.
+    const initial = runtimeDraftFromOverride({
+      http: { request_timeout_ms: 5000 },
+      pacing: { type: 'fixed_delay', delay_ms: 500 },
+      override_fields: ['http.request_timeout_ms', 'http.future_field', 'pacing.type', 'pacing.delay_ms'],
+    })
+    mount({ group: HTTP_GROUP, initial })
+    const notice = container.querySelector('[data-testid="runtime-unrecognized-paths-notice"]')
+    expect(notice?.textContent).toContain('http.future_field')
+    act(() => {
+      (container.querySelector('[data-testid="runtime-unrecognized-path-remove"]') as HTMLButtonElement).click()
+    })
+    const row = lastRow()
+    expect(row?.override_fields).not.toContain('http.future_field')
+    expect(row?.override_fields).toEqual(expect.arrayContaining(['http.request_timeout_ms', 'pacing.type', 'pacing.delay_ms']))
+    expect(row?.http?.request_timeout_ms).toBe(5000)
+    expect(container.querySelector('[data-testid="runtime-unrecognized-paths-notice"]')).toBeNull()
+  })
+
   it('shows no notice when every overridden section applies', () => {
     mount({ group: KAFKA_GROUP, initial: runtimeDraftFromOverride({ kafka: { topic: 'orders' }, override_fields: ['kafka.topic'] }) })
     expect(container.querySelector('[data-testid="runtime-stale-sections-notice"]')).toBeNull()

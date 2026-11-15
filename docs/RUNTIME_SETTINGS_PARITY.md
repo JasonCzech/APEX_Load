@@ -12,6 +12,8 @@ This is the W3 evidence record for runtime settings parity across APEX Load's cu
 
 `POST /api/v1/scenarios/validate-load-model`, `POST /api/v1/tests/estimate`, `POST /api/v1/scenarios`, and `POST /api/v1/tests` use the same runtime review contract. Compatibility-only settings are surfaced as review warnings; settings that would silently mislead execution, such as browser `download_resources=recorded` without recorded-resource metadata, block save/run.
 
+Stored override paths: scenario, group, run and plan entry rows list the paths they override in `override_fields`, and every write path validates them. Renaming or removing a `ScriptConfig` JSON tag (or a map or section an override path names) therefore needs either an alias in `normalizeOneRuntimeOverrideField` (`pkg/api/runtime_overrides.go`) or a row migration in the same release: a stored row that still lists the old path otherwise makes its scenario refuse to run (`runtime_settings_issues`) until its runtime settings are saved again, and the runtime settings editor offers to remove the path.
+
 ## Status Vocabulary
 
 | Status | Meaning |

@@ -180,6 +180,10 @@ func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 // Deferred [REDACTED] sentinels keep the scenario-scoped name, which is where
 // a previously stored value lives.
 func protectScenarioUpdateRuntimeOverrideSecrets(scope, sealScope string, groupIndex int, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	// A scenario save's rows are the rows its client sent.
+	if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
+		return nil, nil, false, err
+	}
 	return protectRuntimeOverrideSecretsSealing(scope, sealScope, groupIndex, nil, overrides, false, true, false)
 }
 
@@ -195,13 +199,11 @@ func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex in
 // protectRuntimeOverrideSecretsSealing; literalIdentities keeps plain
 // usernames literal (protectPlanEntryRuntimeOverrideSecrets).
 func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
-	// Request rows are bounded before any work; a stored row is repaired
-	// whatever its size.
-	if !storedKeyRule {
-		if err := validateRuntimeOverrideFieldCount(overrides); err != nil {
-			return nil, nil, false, err
-		}
-	}
+	// The override_fields bound applies where a client sends a row
+	// (validateRuntimeOverrideFieldCount), not here: this also protects rows
+	// the controller merged itself (a scenario root under a plan entry row, a
+	// stored group row under a Command Center edit), whose combined lists may
+	// exceed the bound without any client having sent that many paths.
 	protected := cloneRuntimeSettings(overrides)
 	if protected == nil {
 		return nil, nil, false, nil
@@ -1421,12 +1423,29 @@ const maxRuntimeOverrideFields = 1000
 
 // validateRuntimeOverrideFieldCount refuses a request row whose
 // override_fields exceeds maxRuntimeOverrideFields. It is enforced where a
-// client sends a row, never when a stored row is read back.
+// client sends a row (scenario saves, run creation, plan writes, replay and
+// debug starts, Command Center edits), never on a row the controller merged
+// from several layers or read back from storage.
 func validateRuntimeOverrideFieldCount(o *RuntimeSettingsOverride) error {
 	if o == nil || len(o.OverrideFields) <= maxRuntimeOverrideFields {
 		return nil
 	}
 	return fmt.Errorf("override_fields lists %d paths; at most %d are allowed per row", len(o.OverrideFields), maxRuntimeOverrideFields)
+}
+
+// validateCreateTestRuntimeOverrideFieldCounts bounds the run root and group
+// rows a run creation request carries, before they are layered over the
+// scenario's rows.
+func validateCreateTestRuntimeOverrideFieldCounts(req CreateTestRequest) error {
+	if err := validateRuntimeOverrideFieldCount(req.RuntimeSettings); err != nil {
+		return fmt.Errorf("run runtime_settings: %w", err)
+	}
+	for index, group := range req.Groups {
+		if err := validateRuntimeOverrideFieldCount(group.RuntimeSettings); err != nil {
+			return fmt.Errorf("group[%d] runtime_settings: %w", index, err)
+		}
+	}
+	return nil
 }
 
 func normalizeRuntimeOverrideFields(fields []string) ([]string, error) {

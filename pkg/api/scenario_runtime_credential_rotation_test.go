@@ -481,3 +481,75 @@ func TestDeferredCredentialRetirementWaitsForTheProjectsMutations(t *testing.T) 
 		t.Fatalf("deferred retirement journal left behind: %#v, %v", attempts, err)
 	}
 }
+
+// The leader's scenario cache can still hold the previous version of a
+// scenario a follower changed. A run compiled from that cached version after
+// the leader's deferred sweep retired the superseded credential is refused
+// (and recompiled) instead of being stored with a reference to a value that
+// no longer exists.
+func TestRunCompiledFromACachedScenarioVersionRefusesARetiredCredential(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "old-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	oldName, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	f.server.runner.mu.RLock()
+	cachedPrevious := cloneStoredScenarioForReadLocked(f.server.runner.scenarios[scenario.ID])
+	f.server.runner.mu.RUnlock()
+
+	f.server.runner.leadership = newExecutionLeadership(f.records.(*storage.SQLiteStore), "follower")
+	f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "new-secret")))
+	f.server.runner.leadership = nil
+	// The leader has not reloaded the follower's change yet.
+	f.server.runner.mu.Lock()
+	f.server.runner.scenarios[scenario.ID] = cachedPrevious
+	f.server.runner.mu.Unlock()
+	if err := f.server.runner.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC().Add(runtimeOverrideSecretRetirementGrace + time.Second)); err != nil {
+		t.Fatalf("deferred sweep: %v", err)
+	}
+	if _, kept := f.governed()[oldName]; kept {
+		t.Fatal("the sweep kept the superseded credential")
+	}
+
+	_, err = f.server.runner.CreateTest(CreateTestRequest{ScenarioID: scenario.ID})
+	if err == nil || !strings.Contains(err.Error(), oldName) {
+		t.Fatalf("CreateTest from the cached previous version = %v, want a refusal naming the retired %s", err, oldName)
+	}
+	if records, listErr := f.records.ListTests(storage.DefaultProjectID, nil); listErr != nil || len(records) != 0 {
+		t.Fatalf("a run referencing a retired credential was stored: %d runs, %v", len(records), listErr)
+	}
+}
+
+// An inline retirement holds the project's mutation gate exclusively, so it
+// never runs while a run is being created in the project (which holds the
+// gate shared through its durable insert): a busy project keeps the values.
+func TestRunDeleteRetirementWaitsForRunCreationInTheProject(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	const runID = "66666666-6666-4666-8666-666666666666"
+	runOwned := runtimeOverrideSecretName(runID, -1, "env.RUN_TOKEN")
+	if _, err := f.secrets.Create(context.Background(), storage.DefaultProjectID, runOwned, "run-secret", "runtime-test:"+runID+":attempt:a1"); err != nil {
+		t.Fatal(err)
+	}
+	run := &ManagedTest{
+		ID: runID, Name: "finished run", Status: "COMPLETED", ProjectID: storage.DefaultProjectID,
+		RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"RUN_TOKEN": "{{secret." + runOwned + "}}"}},
+		Groups:          []TestGroup{{ScriptID: "script-a"}},
+	}
+	if err := f.records.SaveTest(&storage.TestRecord{ID: runID, Name: run.Name, Status: run.Status, ProjectID: run.ProjectID, StartTime: time.Now().UTC(), Groups: run.Groups, RuntimeSettings: run.RuntimeSettings}); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+	f.server.runner.mu.Lock()
+	f.server.runner.tests[runID] = run
+	f.server.runner.mu.Unlock()
+
+	runCreation := f.server.runner.acquireProjectTestMutation(storage.DefaultProjectID)
+	deleted, err := f.server.runner.DeleteTestDurable(runID)
+	runCreation()
+	if err != nil || !deleted {
+		t.Fatalf("DeleteTestDurable = %v, %v", deleted, err)
+	}
+	if value, kept := f.governed()[runOwned]; !kept || value != "run-secret" {
+		t.Fatalf("retired while a run was being created in the project: %q, %v", value, kept)
+	}
+}

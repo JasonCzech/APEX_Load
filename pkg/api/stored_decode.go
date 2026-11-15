@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -96,22 +97,71 @@ func runtimeSettingsForStorage(rs *RuntimeSettingsOverride) any {
 	return rs
 }
 
+// storedRuntimeSettingsForRewrite boxes rs for storage like
+// runtimeSettingsForStorage, except that a record whose stored row could not
+// be read (rs is nil and unreadable holds that row) keeps the row as stored:
+// rewriting the record for another reason must not replace it with null.
+func storedRuntimeSettingsForRewrite(rs *RuntimeSettingsOverride, unreadable json.RawMessage) any {
+	if rs == nil && len(unreadable) > 0 {
+		return append(json.RawMessage(nil), unreadable...)
+	}
+	return runtimeSettingsForStorage(rs)
+}
+
+// decodeStoredRuntimeSettings reads a stored runtime settings row, treating a
+// row it cannot read as no override. Load paths use
+// decodeStoredRuntimeSettingsChecked so such a row is reported, not dropped.
 func decodeStoredRuntimeSettings(value any) *RuntimeSettingsOverride {
+	settings, _, _ := decodeStoredRuntimeSettingsChecked(value)
+	return settings
+}
+
+// decodeStoredRuntimeSettingsChecked reads a stored runtime settings row. A
+// row this build cannot decode (hand-edited, or written by a build with a
+// different field type) returns nil settings, the error, and the row's JSON
+// so the caller can report it and keep it on a rewrite.
+func decodeStoredRuntimeSettingsChecked(value any) (*RuntimeSettingsOverride, json.RawMessage, error) {
 	if value == nil {
-		return nil
+		return nil, nil, nil
 	}
 	if rs, ok := value.(*RuntimeSettingsOverride); ok && rs == nil {
-		return nil
+		return nil, nil, nil
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return nil
+		return nil, nil, fmt.Errorf("encode stored runtime settings: %w", err)
 	}
 	var overrides RuntimeSettingsOverride
 	if err := json.Unmarshal(data, &overrides); err != nil {
+		return nil, json.RawMessage(data), err
+	}
+	return cloneRuntimeSettings(&overrides), nil, nil
+}
+
+// storedScenarioRuntimeSettingsUsable refuses to run or copy from a scenario
+// whose stored runtime settings rows this build cannot use, instead of running
+// it without them.
+func storedScenarioRuntimeSettingsUsable(scenario *StoredScenario) error {
+	if scenario == nil || len(scenario.RuntimeSettingsIssues) == 0 {
 		return nil
 	}
-	return cloneRuntimeSettings(&overrides)
+	return fmt.Errorf("scenario %s cannot run: %s; save the scenario's runtime settings again to replace the rows this controller cannot use", scenario.ID, strings.Join(scenario.RuntimeSettingsIssues, "; "))
+}
+
+// storedRuntimeSettingsIssue describes why a stored runtime settings row
+// cannot be used: it could not be decoded, or its override_fields name a path
+// this build does not know (a row from a newer build, or a renamed field).
+// owner names the row ("scenario", "group[1]"). It returns "" for a usable row.
+func storedRuntimeSettingsIssue(owner string, settings *RuntimeSettingsOverride, decodeErr error) string {
+	if decodeErr != nil {
+		return fmt.Sprintf("%s runtime settings could not be read: %v", owner, decodeErr)
+	}
+	if settings != nil && len(settings.OverrideFields) > 0 {
+		if _, err := normalizeRuntimeOverrideFields(settings.OverrideFields); err != nil {
+			return fmt.Sprintf("%s runtime settings: %v", owner, err)
+		}
+	}
+	return ""
 }
 
 func decodeStoredELKCapture(value any) *ELKCaptureConfig {

@@ -7,6 +7,7 @@ import {
   runtimeOverrideFieldPaths,
   runtimeOverrideRowFromDraft,
   setOverrideField,
+  unrecognizedRuntimeOverrideFields,
 } from './runtimeSettingsModel'
 import { type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
@@ -90,5 +91,24 @@ describe('effective fields of hand-written partial rows', () => {
   it('still lists the compact iterations alias', () => {
     const row: PartialRuntimeSettingsOverride = { iterations: 5, override_fields: ['http.request_timeout_ms'] }
     expect(runtimeOverrideFieldPaths(row)).toContain('run_logic.iterations')
+  })
+})
+
+describe('override paths this version cannot parse', () => {
+  const stored = {
+    http: { request_timeout_ms: 5000, gone_field: 7 },
+    override_fields: ['http.gone_field', 'http.request_timeout_ms'],
+  } as unknown as ScenarioRuntimeSettingsDraft
+
+  it('lists the unparseable entries as stored', () => {
+    expect(unrecognizedRuntimeOverrideFields(stored)).toEqual(['http.gone_field'])
+  })
+
+  it('removes an unparseable entry and its value by its raw text', () => {
+    const next = resetOverrideField(stored, 'http.gone_field')
+    expect(next.override_fields).toEqual(['http.request_timeout_ms'])
+    expect((next.http as Record<string, unknown> | undefined)?.gone_field).toBeUndefined()
+    expect(next.http?.request_timeout_ms).toBe(5000)
+    expect(unrecognizedRuntimeOverrideFields(next)).toEqual([])
   })
 })

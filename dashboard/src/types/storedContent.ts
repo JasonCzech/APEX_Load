@@ -170,4 +170,6 @@ export interface StoredScenario {
   last_run_test_id?: string
   last_run_at?: string
   last_run_ended_at?: string
+  /** Stored runtime settings rows this controller cannot use (undecodable, or naming an override path it does not know). The scenario cannot run until its runtime settings are saved again. */
+  runtime_settings_issues?: string[]
 }

@@ -252,6 +252,8 @@ curl -X POST http://localhost:8080/api/v1/scripts/replay/sessions \
   }'
 ```
 
+The optional `runtime_overrides` object (a runtime settings row; with a non-empty `override_fields`, only the listed paths apply) is decoded strictly on every replay and debug start route: an unknown or misplaced key inside it is refused with 400 `invalid runtime_overrides: ...` instead of being dropped, because a listed path whose value was dropped would clear the script's setting. The rest of the start body stays tolerant of unknown keys. A row may list at most 1,000 `override_fields` paths.
+
 Stored scripts use `POST /api/v1/scripts/{id}/replay/sessions` with the same payload minus `script` unless overriding the draft definition. The response includes `preflight` readiness checks and a `session` object with `mode`, `runtime_profile`, lifecycle state, logs, events, and final report. `POST /api/v1/scripts/debug/sessions` (and `POST /api/v1/scripts/{id}/debug/sessions`) are also registered and behave as compatibility wrappers over the same session engine; prefer the `replay/sessions` start routes. Browser replay start routes (`/api/v1/scripts/browser-replay/sessions`) remain for browser replay canary sessions. Replay sessions are protocol-agnostic; browser scripts include screenshots, DOM, console, network, Core Web Vitals, and HTML evidence when captured.
 
 Replay control endpoints (`/api/v1/replay/sessions/...` is canonical; the identical `/api/v1/script-debug/sessions/...` routes are registered but marked deprecated in `swagger.yaml`):

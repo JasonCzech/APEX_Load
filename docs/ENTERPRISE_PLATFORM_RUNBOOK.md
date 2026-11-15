@@ -309,12 +309,64 @@ The controller also refuses to start with `APEXLOAD_CONTROLLER_HA=true` unless
 not by the presence of `APEXLOAD_DATABASE_URL`, which is ignored (with a
 warning) on the SQLite store.
 
+Partial runtime override rows (schema version 89): from this release the
+dashboard, apexctl and the API store scenario, group, run and plan entry
+runtime settings as partial rows, which list the paths they override in
+`override_fields`. A controller built before schema version 89 does not know
+`override_fields`: it reads such a row as a whole-section row, so the sections
+it carries replace the script's (auth, default headers, TLS and proxy are
+wiped for that run), and its next save of the scenario or plan writes the row
+back without `override_fields`. Schema version 89 changes no table; it exists
+so that a pre-89 controller refuses to start against a database this release
+has opened (`database schema version 89 is newer than supported version 88`).
+That check runs only at startup, so it does not stop old replicas that are
+already running during a rolling upgrade:
+
+- Upgrade every controller replica before anyone edits scenarios, execution
+  plans or Command Center runtime settings, or close admission for the
+  upgrade window as for other contract changes.
+- A client can check the controller first: `GET /api/v1/dsl/config-catalog`
+  lists `runtime_overrides_partial` in `capabilities` on a controller that
+  applies partial rows path by path.
+- Rolling back after this release has written partial rows requires restoring
+  the pre-upgrade database backup; the startup check refuses the older binary
+  otherwise.
+
+A stored runtime settings row this controller cannot use, because it cannot
+decode it or its `override_fields` names a path this build does not know (a
+row written by a newer replica, or a field a later release renamed), marks
+only its own scenario: the scenario still loads and reloads with the rest of
+the library, its `runtime_settings_issues` lists each unusable row, the
+dashboard flags it "Runtime settings need repair", and runs and "Apply to
+groups" from it are refused with the reason until its runtime settings are
+saved again. Rewriting the scenario for another reason keeps the unusable row
+as stored. The runtime settings editor lists the paths it does not recognize
+and removes each one. A run row whose runtime settings cannot be decoded is
+logged and cannot be restored for execution.
+
+Mixed-version generators: a generator built before the script-sourced
+redaction drop note leaves `AssignmentAck.script_sourced_redaction_dropped_groups`
+(field 10) empty, so a run it serves shows no live note for groups whose
+script credential values exceed the redaction matcher limit, although those
+values are still not redacted from that generator's evidence. Upgrade the
+generator fleet before relying on the note.
+
+Release note, execution plan entries: a stored plan entry row without
+`override_fields` (a v1 row) now layers over the scenario's runtime defaults.
+It replaces only the sections it carries, each section whole as before; the
+sections it does not carry come from the scenario's runtime settings instead
+of being dropped. Before this release such a row replaced the scenario's
+whole runtime settings root, so a plan entry that set only pacing ran without
+the scenario's environment values, redaction rules and other sections. Check
+plan entries that relied on that, and add the sections to clear to the entry.
+
 Rollback expectations:
 
 - Additive metadata columns may remain after rollback.
 - Columns widened from `int4` to `BIGINT` stay `BIGINT`; older binaries read and write them unchanged.
 - Older binaries may ignore newer optional archive fields.
 - Destructive migrations require an explicit backup and release note.
+- A database this release has opened (schema version 89 or later) refuses a pre-89 controller, because it may hold partial runtime override rows; roll back by restoring the pre-upgrade backup.
 
 ### Failure Modes And Recovery
 

@@ -262,7 +262,15 @@ func (tr *TestRunner) reloadStoredScenariosApplied() (bool, error) {
 			return false, fmt.Errorf("load scenario %s data pools: %w", scenario.ID, loadErr)
 		}
 		if repairErr := tr.repairLegacyStoredScenarioRuntime(full, scripts, bindings); repairErr != nil {
-			return false, fmt.Errorf("protect stored scenario %s runtime: %w", scenario.ID, repairErr)
+			// A row this build cannot protect (an override path it does not
+			// know, for example) is a property of that scenario, as on
+			// startup: it loads as stored, with its issues listed, and the
+			// rest of the library still reloads. Store failures stay fatal.
+			var rowErr *storedRuntimeRowError
+			if !errors.As(repairErr, &rowErr) {
+				return false, fmt.Errorf("protect stored scenario %s runtime: %w", scenario.ID, repairErr)
+			}
+			slog.Warn("stored scenario runtime settings cannot be protected; the scenario loads as stored", "scenario_id", scenario.ID, "error", repairErr)
 		}
 		schedules, loadErr := tr.scenarioStore.ListScenarioSchedules(scenario.ID)
 		if loadErr != nil {
@@ -382,7 +390,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 		delete(rootValues, name)
 	}
 	if err != nil {
-		return err
+		return &storedRuntimeRowError{owner: "scenario", err: err}
 	}
 	if rootChanged && !rootHasLiterals {
 		scenario.RuntimeSettings = runtimeSettingsForStorage(protectedRoot)
@@ -398,7 +406,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 			delete(values, name)
 		}
 		if protectErr != nil {
-			return fmt.Errorf("group[%d]: %w", index, protectErr)
+			return &storedRuntimeRowError{owner: fmt.Sprintf("group[%d]", index), err: protectErr}
 		}
 		if groupChanged && !groupHasLiterals {
 			scripts[index].RuntimeSettings = runtimeSettingsForStorage(protected)
@@ -427,6 +435,16 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 	return nil
 }
 
+// storedRuntimeRowError is a stored runtime settings row that cannot be
+// protected on load (as opposed to a store failure while repairing it).
+type storedRuntimeRowError struct {
+	owner string
+	err   error
+}
+
+func (e *storedRuntimeRowError) Error() string { return e.owner + ": " + e.err.Error() }
+func (e *storedRuntimeRowError) Unwrap() error { return e.err }
+
 func (tr *TestRunner) buildStoredScenario(scenario *storage.Scenario, scripts []storage.ScenarioScript) *StoredScenario {
 	if scenario == nil {
 		return nil
@@ -454,16 +472,26 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 	}
 	refs := make([]ScenarioScriptRef, 0, len(scripts))
 	projectID, singleProject := tr.scenarioProjectIDFromScriptsLocked(scripts)
-	for _, script := range scripts {
+	rootRuntime, rootUnreadable, rootDecodeErr := decodeStoredRuntimeSettingsChecked(scenario.RuntimeSettings)
+	var runtimeIssues []string
+	if issue := storedRuntimeSettingsIssue("scenario", rootRuntime, rootDecodeErr); issue != "" {
+		runtimeIssues = append(runtimeIssues, issue)
+	}
+	for index, script := range scripts {
+		groupRuntime, groupUnreadable, groupDecodeErr := decodeStoredRuntimeSettingsChecked(script.RuntimeSettings)
+		if issue := storedRuntimeSettingsIssue(fmt.Sprintf("group[%d]", index), groupRuntime, groupDecodeErr); issue != "" {
+			runtimeIssues = append(runtimeIssues, issue)
+		}
 		ref := ScenarioScriptRef{
 			Order: script.Order, Name: script.Name, ScriptID: script.ScriptID, Role: script.Role,
 			VUsers: script.VUsers, RampUp: script.RampUp, RampDown: script.RampDown,
 			StartOffset: script.StartOffset,
 			Stages:      cloneLoadStages(script.Stages), Iterations: script.Iterations,
 			Initialization:               script.Initialization,
-			RuntimeSettings:              decodeStoredRuntimeSettings(script.RuntimeSettings),
+			RuntimeSettings:              groupRuntime,
 			Assignment:                   decodeStoredGeneratorAssignment(script.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(script.TransactionResponseTimeSLAMs),
+			unreadableRuntimeSettings:    groupUnreadable,
 		}
 		if stored, ok := tr.scripts[script.ScriptID]; ok {
 			ref.ScriptName = stored.Name
@@ -473,6 +501,9 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 			}
 		}
 		refs = append(refs, ref)
+	}
+	for _, issue := range runtimeIssues {
+		slog.Warn("stored scenario runtime settings cannot be used; the scenario cannot run until they are saved again", "scenario_id", scenario.ID, "issue", issue)
 	}
 	derivedProjectID := ""
 	if singleProject {
@@ -493,7 +524,7 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		Assignment:                  decodeStoredGeneratorAssignment(scenario.Assignment),
 		GoalConfig:                  decodeStoredGoalConfig(scenario.GoalConfig),
 		TrafficProfile:              decodeStoredTrafficProfile(scenario.TrafficProfile),
-		RuntimeSettings:             decodeStoredRuntimeSettings(scenario.RuntimeSettings),
+		RuntimeSettings:             rootRuntime,
 		JointEvidence:               decodeStoredJointEvidence(scenario.JointEvidence),
 		TelemetryAcceptancePolicyID: scenario.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
@@ -504,6 +535,8 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		CreatedAt:                   scenario.CreatedAt,
 		UpdatedAt:                   scenario.UpdatedAt,
 		ScriptCount:                 len(refs),
+		RuntimeSettingsIssues:       runtimeIssues,
+		unreadableRuntimeSettings:   rootUnreadable,
 	}
 }
 
@@ -1126,7 +1159,6 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		StartDelay:               record.StartDelay,
 		GoalConfig:               decodeStoredGoalConfig(record.GoalConfig),
 		TrafficProfile:           decodeStoredTrafficProfile(record.TrafficProfile),
-		RuntimeSettings:          decodeStoredRuntimeSettings(record.RuntimeSettings),
 		ELKCapture:               decodeStoredELKCapture(record.ELKCapture),
 		DynatraceCapture:         decodeStoredDynatraceCapture(record.DynatraceCapture),
 		MonitorBindings:          cloneMonitorBindings(record.MonitorBindings),
@@ -1160,6 +1192,13 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		Error:                    record.Error,
 		pinnedSecrets:            &runPinnedSecretState{},
 	}
+	runtimeSettings, unreadable, decodeErr := decodeStoredRuntimeSettingsChecked(record.RuntimeSettings)
+	managedTest.RuntimeSettings = runtimeSettings
+	if decodeErr != nil {
+		managedTest.storedRuntimeSettingsError = decodeErr.Error()
+		managedTest.unreadableRuntimeSettings = unreadable
+		slog.Warn("stored test runtime settings could not be read; the run cannot be restored for execution", "test_id", record.ID, "error", decodeErr)
+	}
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID
 	managedTest.TelemetryBudgetPolicyID = record.TelemetryBudgetPolicyID
@@ -1180,6 +1219,9 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	}
 	if len(test.Groups) == 0 {
 		return fmt.Errorf("stored test has no groups")
+	}
+	if test.storedRuntimeSettingsError != "" {
+		return fmt.Errorf("stored test runtime settings could not be read: %s", test.storedRuntimeSettingsError)
 	}
 
 	// Legacy rows may contain plaintext runtime overrides even when they already
@@ -1679,7 +1721,7 @@ func storedScenarioToStorage(stored *StoredScenario) *storage.Scenario {
 		Assignment:                  generatorAssignmentForStorage(stored.Assignment),
 		GoalConfig:                  goalConfigForStorage(stored.GoalConfig),
 		TrafficProfile:              trafficProfileForStorage(stored.TrafficProfile),
-		RuntimeSettings:             runtimeSettingsForStorage(stored.RuntimeSettings),
+		RuntimeSettings:             storedRuntimeSettingsForRewrite(stored.RuntimeSettings, stored.unreadableRuntimeSettings),
 		JointEvidence:               jointEvidenceForStorage(stored.JointEvidence),
 		TelemetryAcceptancePolicyID: stored.TelemetryAcceptancePolicyID,
 		TelemetryBudgetPolicyID:     stored.TelemetryBudgetPolicyID,
@@ -1707,7 +1749,7 @@ func storedScenarioRefsToStorage(stored *StoredScenario) []storage.ScenarioScrip
 			Stages:                       cloneLoadStages(ref.Stages),
 			Iterations:                   ref.Iterations,
 			Initialization:               ref.Initialization,
-			RuntimeSettings:              runtimeSettingsForStorage(ref.RuntimeSettings),
+			RuntimeSettings:              storedRuntimeSettingsForRewrite(ref.RuntimeSettings, ref.unreadableRuntimeSettings),
 			Assignment:                   generatorAssignmentForStorage(ref.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(ref.TransactionResponseTimeSLAMs),
 		})
@@ -2089,7 +2131,7 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		Groups:                         encodeStoredGroups(test.Groups),
 		GoalConfig:                     test.GoalConfig,
 		TrafficProfile:                 trafficProfileForStorage(test.TrafficProfile),
-		RuntimeSettings:                test.RuntimeSettings,
+		RuntimeSettings:                storedRuntimeSettingsForRewrite(test.RuntimeSettings, test.unreadableRuntimeSettings),
 		ELKCapture:                     elkCaptureForStorage(test.ELKCapture),
 		DynatraceCapture:               dynatraceCaptureForStorage(test.DynatraceCapture),
 		MonitorBindings:                cloneMonitorBindings(test.MonitorBindings),

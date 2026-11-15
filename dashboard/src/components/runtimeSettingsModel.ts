@@ -2060,12 +2060,46 @@ export function resetOverrideField(
 ): ScenarioRuntimeSettingsDraft {
   const canonical = normalizeRuntimeOverrideFieldPath(path)
   if (!canonical) {
+    // A stored entry this version cannot parse (a row from a newer build, or
+    // a field a later release renamed) is removed by its raw text, so the
+    // layer can be saved again.
+    if (draft && unrecognizedRuntimeOverrideFields(draft).includes(path.trim())) {
+      return withoutUnrecognizedOverrideField(draft, path.trim())
+    }
     warnRejectedOverridePath(path)
     return draft ?? { ...EMPTY_RUNTIME_DRAFT }
   }
   const state = partialRuntimeState(draft)
   resetStateField(state, canonical, options?.lowerMapKeys)
   return draftFromPartialState(state)
+}
+
+/**
+ * The override_fields entries of a draft or stored row this version cannot
+ * parse, as stored. The API refuses to save or run a row that lists one, so
+ * the editor offers to remove them (resetOverrideField).
+ */
+export function unrecognizedRuntimeOverrideFields(draft?: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride): string[] {
+  const out: string[] = []
+  for (const raw of draft?.override_fields ?? []) {
+    const trimmed = (raw ?? '').trim()
+    if (trimmed && !normalizeRuntimeOverrideFieldPath(trimmed) && !out.includes(trimmed)) out.push(trimmed)
+  }
+  return out
+}
+
+/** Drops an unparseable override_fields entry and any value stored at its dotted path. */
+function withoutUnrecognizedOverrideField(draft: ScenarioRuntimeSettingsDraft, raw: string): ScenarioRuntimeSettingsDraft {
+  const next = cloneRuntimeValue(draft) as ScenarioRuntimeSettingsDraft
+  next.override_fields = (draft.override_fields ?? []).filter(field => (field ?? '').trim() !== raw)
+  const segments = raw.split('.')
+  let node: unknown = next
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (!isPlainObject(node)) return next
+    node = (node as Record<string, unknown>)[segments[i]]
+  }
+  if (isPlainObject(node)) delete (node as Record<string, unknown>)[segments[segments.length - 1]]
+  return next
 }
 
 /** The paths a draft or stored row effectively overrides. */

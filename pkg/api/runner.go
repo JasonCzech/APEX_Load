@@ -6,6 +6,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/runcontract"
@@ -241,6 +242,10 @@ type TestRunner struct {
 	deletingProjects      map[string]struct{}
 	projectDeletionGates  projectMutationCoordinator
 	projectDeletionUnlock map[string]func()
+	// retiredRuntimeSecrets remembers the governed runtime credentials this
+	// controller retired recently, so a run compiled from a cached scenario
+	// version that still references one is refused instead of stored.
+	retiredRuntimeSecrets retiredRuntimeSecretLog
 	// secretReferenceMutations is shared with Server so every durable script
 	// mutation path fences the usage snapshots used by secret create/rotation.
 	secretReferenceMutations *projectMutationCoordinator
@@ -759,13 +764,18 @@ type ManagedTest struct {
 	validatedScriptShakeoutTerm  executionLeaseTerm
 	// shakeoutAdmissionReservation belongs to one active start operation. Its
 	// context retires the private handoff reservation on leadership loss.
-	shakeoutAdmissionReservation  *shakeoutAdmissionReservation
-	durationAdjustmentPrevious    time.Duration
-	scaleAdjustmentPrevious       map[string]int
-	cancel                        context.CancelFunc
-	groupSpecs                    []engine.GroupConfig
-	pinnedSecrets                 *runPinnedSecretState
-	runtimeHydrationError         string
+	shakeoutAdmissionReservation *shakeoutAdmissionReservation
+	durationAdjustmentPrevious   time.Duration
+	scaleAdjustmentPrevious      map[string]int
+	cancel                       context.CancelFunc
+	groupSpecs                   []engine.GroupConfig
+	pinnedSecrets                *runPinnedSecretState
+	runtimeHydrationError        string
+	// storedRuntimeSettingsError and unreadableRuntimeSettings record a root
+	// runtime settings row that could not be decoded on load: the run cannot
+	// be restored for execution, and a rewrite keeps the row as stored.
+	storedRuntimeSettingsError    string
+	unreadableRuntimeSettings     json.RawMessage
 	runtimeSnapshotRepairRequired bool
 	creationAdopted               bool
 	// Expected parent revisions are create-boundary CAS evidence. Storage locks
@@ -1851,6 +1861,16 @@ type StoredScenario struct {
 	// the body (equal updated_at).
 	ContentRevision     string                       `json:"content_revision,omitempty"`
 	AuthoringProjection *ScenarioAuthoringProjection `json:"authoring_projection,omitempty"`
+	// RuntimeSettingsIssues lists the stored runtime settings rows of this
+	// scenario this controller cannot use: a row it cannot decode, or
+	// override_fields naming a path it does not know (written by a newer
+	// build, or a field a later release renamed). The scenario still loads,
+	// but it cannot run until its runtime settings are saved again.
+	RuntimeSettingsIssues []string `json:"runtime_settings_issues,omitempty" openapi:"readonly"`
+	// unreadableRuntimeSettings is the root row as stored when it could not
+	// be decoded, kept so a rewrite of the scenario for another reason does
+	// not replace it with null.
+	unreadableRuntimeSettings json.RawMessage
 }
 
 type ScenarioScriptRef struct {
@@ -1870,6 +1890,9 @@ type ScenarioScriptRef struct {
 	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	// unreadableRuntimeSettings is the group row as stored when it could not
+	// be decoded (see StoredScenario.unreadableRuntimeSettings).
+	unreadableRuntimeSettings json.RawMessage
 }
 
 const (

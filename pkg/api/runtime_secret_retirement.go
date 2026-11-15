@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -158,9 +159,10 @@ func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenar
 // under the same name is never removed. Failures keep the value and are only
 // logged: the change itself has already committed.
 //
-// The caller must not hold tr.mu, and should hold the project's test mutation
-// so a run created from the previous version cannot persist its reference
-// between the reference scan and the delete.
+// The caller must not hold tr.mu, and must hold the project's test mutation
+// exclusively (retireRuntimeOverrideSecretsFenced) so a run created from the
+// previous version cannot persist its reference between the reference scan
+// and the delete.
 func (tr *TestRunner) retireRuntimeOverrideSecrets(projectID string, candidates map[string]struct{}, resourceType, resourceID string, auditActor testCreationActor, trigger string, keep map[string]struct{}) {
 	if tr == nil || len(candidates) == 0 {
 		return
@@ -188,6 +190,137 @@ func (tr *TestRunner) retireRuntimeOverrideSecrets(projectID string, candidates 
 		return
 	}
 	tr.retireRuntimeOverrideSecretNames(projectID, names, resourceType, resourceID, auditActor, trigger, keep)
+}
+
+// runtimeOverrideSecretRetirementGateWait bounds how long an inline
+// retirement (a scenario save or delete, a run delete) waits to hold the
+// project's mutation gate exclusively. A project that stays busy hands
+// scenario names to the leader's deferred sweep and keeps run names: a leaked
+// value is safe, a retired one a run still needs is not.
+const runtimeOverrideSecretRetirementGateWait = 2 * time.Second
+
+// retireRuntimeOverrideSecretsFenced is retireRuntimeOverrideSecrets holding
+// the project's mutation gate exclusively, as the deferred sweep does. A run
+// being created in the project holds the gate shared from its retired-name
+// check through its durable insert, so it either stored its reference before
+// the scan or is checked after the delete (rejectRetiredRuntimeSecretReferences).
+// The caller must hold neither tr.mu nor the project's gate.
+func (tr *TestRunner) retireRuntimeOverrideSecretsFenced(projectID string, candidates map[string]struct{}, resourceType, resourceID string, auditActor testCreationActor, trigger string, keep map[string]struct{}) {
+	if tr == nil || len(candidates) == 0 {
+		return
+	}
+	deadline := time.Now().Add(runtimeOverrideSecretRetirementGateWait)
+	for {
+		release, acquired := tr.projectDeletionGates.tryAcquireExclusive(projectID)
+		if acquired {
+			defer release()
+			tr.retireRuntimeOverrideSecrets(projectID, candidates, resourceType, resourceID, auditActor, trigger, keep)
+			return
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	names := make([]string, 0, len(candidates))
+	for name := range candidates {
+		if _, kept := keep[name]; kept || !strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	if resourceType == "scenario" {
+		tr.deferRuntimeOverrideSecretRetirement(projectID, names, resourceID, auditActor)
+		return
+	}
+	slog.Warn("governed runtime credential retirement skipped while the project stayed busy; the values are kept", "resource_type", resourceType, "resource_id", resourceID)
+}
+
+// retiredRuntimeSecretRetention is how long a retired name is remembered. A
+// stale compile lasts until the leader next reloads its scenario cache, far
+// shorter than this; a new leader reloads the cache before it creates runs.
+const retiredRuntimeSecretRetention = time.Hour
+
+// retiredRuntimeSecretLog is the set of governed runtime credentials this
+// controller retired within retiredRuntimeSecretRetention, by project.
+type retiredRuntimeSecretLog struct {
+	mu        sync.Mutex
+	byProject map[string]map[string]time.Time
+}
+
+func (l *retiredRuntimeSecretLog) record(projectID, name string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	projectID = normalizeProjectID(projectID)
+	if l.byProject == nil {
+		l.byProject = map[string]map[string]time.Time{}
+	}
+	if l.byProject[projectID] == nil {
+		l.byProject[projectID] = map[string]time.Time{}
+	}
+	l.byProject[projectID][name] = at
+}
+
+// retired returns the names of referenced that were retired in projectID
+// within the retention window, pruning older entries.
+func (l *retiredRuntimeSecretLog) retired(projectID string, referenced map[string]struct{}, now time.Time) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	projectID = normalizeProjectID(projectID)
+	names := l.byProject[projectID]
+	var hits []string
+	for name, at := range names {
+		if now.Sub(at) > retiredRuntimeSecretRetention {
+			delete(names, name)
+			continue
+		}
+		if _, ok := referenced[name]; ok {
+			hits = append(hits, name)
+		}
+	}
+	if len(names) == 0 {
+		delete(l.byProject, projectID)
+	}
+	sort.Strings(hits)
+	return hits
+}
+
+// rejectRetiredRuntimeSecretReferences refuses a run that references a
+// governed runtime credential this controller retired after the run's
+// scenario was read (the leader's cache can still hold the previous version
+// of a scenario another replica changed). The caller holds the project's
+// mutation gate shared, so no retirement runs between this check and the
+// run's durable insert. A name an operator created again since is accepted.
+// The error is a stale build, so creation recompiles from the current
+// scenario.
+func (tr *TestRunner) rejectRetiredRuntimeSecretReferences(test *ManagedTest) error {
+	if tr == nil || test == nil {
+		return nil
+	}
+	hits := tr.retiredRuntimeSecrets.retired(test.ProjectID, managedTestRuntimeSecretNames(test), time.Now())
+	if len(hits) == 0 {
+		return nil
+	}
+	store := tr.projectSecretStore
+	if store == nil {
+		return fmt.Errorf("%w: runtime credentials %s were retired after this run was compiled", errManagedTestBuildFenceStale, strings.Join(hits, ", "))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeOverrideSecretProviderTimeout)
+	defer cancel()
+	for _, name := range hits {
+		_, _, err := store.Get(ctx, normalizeProjectID(test.ProjectID), name)
+		if errors.Is(err, secretstore.ErrNotFound) {
+			return fmt.Errorf("%w: runtime credential %s was retired by a scenario change after this run was compiled", errManagedTestBuildFenceStale, name)
+		}
+		if err != nil {
+			return fmt.Errorf("check runtime credential %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // runtimeOverrideSecretRetirementGrace is how long a deferred retirement
@@ -262,6 +395,9 @@ func (tr *TestRunner) retireRuntimeOverrideSecretNames(projectID string, names [
 		}
 		if status == "failure" {
 			slog.Warn("governed runtime credential retirement failed", "secret", name, "resource_type", resourceType, "resource_id", resourceID)
+		}
+		if outcome == "retired" {
+			tr.retiredRuntimeSecrets.record(projectID, name, time.Now())
 		}
 		tr.auditRuntimeOverrideSecretRetirement(projectID, name, resourceType, resourceID, auditActor, status, outcome, trigger)
 	}

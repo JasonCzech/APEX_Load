@@ -242,6 +242,9 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		return nil, false, nil
 	}
 	stored = cloneStoredScenarioForReadLocked(stored)
+	if err := storedScenarioRuntimeSettingsUsable(stored); err != nil {
+		return nil, true, err
+	}
 	n := len(stored.Scripts)
 	if n == 0 {
 		return nil, true, fmt.Errorf("scenario has no groups")

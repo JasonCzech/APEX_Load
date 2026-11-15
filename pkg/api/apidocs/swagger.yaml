@@ -66918,6 +66918,10 @@ paths:
               schema:
                 type: object
                 properties:
+                  capabilities:
+                    type: array
+                    items:
+                      type: string
                   fields:
                     type: array
                     items:
@@ -67001,6 +67005,7 @@ paths:
                   scope:
                     type: string
                 required:
+                  - capabilities
                   - fields
                   - groups
         "400":
@@ -194725,6 +194730,11 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                      runtime_settings_issues:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       scenario_mode:
                         type: string
                       schedules:
@@ -199094,6 +199104,11 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                      runtime_settings_issues:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       scenario_mode:
                         type: string
                       schedules:
@@ -208016,6 +208031,11 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  runtime_settings_issues:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   scenario_mode:
                     type: string
                   schedules:
@@ -212260,6 +212280,11 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  runtime_settings_issues:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   scenario_mode:
                     type: string
                   schedules:
@@ -217396,6 +217421,11 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  runtime_settings_issues:
+                    type: array
+                    readOnly: true
+                    items:
+                      type: string
                   scenario_mode:
                     type: string
                   schedules:
@@ -220881,6 +220911,11 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                      runtime_settings_issues:
+                        type: array
+                        readOnly: true
+                        items:
+                          type: string
                       scenario_mode:
                         type: string
                       schedules:

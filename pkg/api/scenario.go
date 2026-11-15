@@ -253,14 +253,16 @@ func (tr *TestRunner) DeleteScenarioIfUnchanged(id string, expectedUpdatedAt tim
 	}
 	delete(tr.scenarios, id)
 	tr.contentRevision++
+	releaseProjectMutation()
 	tr.retireDeletedScenarioRuntimeSecretsLocked(current)
 	return true, nil
 }
 
 // retireDeletedScenarioRuntimeSecretsLocked retires the governed runtime
 // credentials a just-deleted scenario referenced and nothing else still uses.
-// The caller holds tr.mu (released around the store calls) and the project's
-// test mutation.
+// The caller holds tr.mu (released around the store calls) and has released
+// the project's test mutation (the delete is already installed), which the
+// retirement takes exclusively.
 func (tr *TestRunner) retireDeletedScenarioRuntimeSecretsLocked(deleted *StoredScenario) {
 	if deleted == nil {
 		return
@@ -270,7 +272,7 @@ func (tr *TestRunner) retireDeletedScenarioRuntimeSecretsLocked(deleted *StoredS
 		return
 	}
 	_, _ = contentmutation.OutsideLock(&tr.mu, func() (struct{}, error) {
-		tr.retireRuntimeOverrideSecrets(deleted.ProjectID, names, "scenario", deleted.ID, systemTestCreationActor("controller:scenario-delete"), "scenario_deleted", nil)
+		tr.retireRuntimeOverrideSecretsFenced(deleted.ProjectID, names, "scenario", deleted.ID, systemTestCreationActor("controller:scenario-delete"), "scenario_deleted", nil)
 		return struct{}{}, nil
 	})
 }
@@ -687,18 +689,18 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		}
 	}
 	cleanupErr := error(nil)
+	var superseded, committed map[string]struct{}
 	if persistErr == nil {
 		cleanupErr = tr.completeRuntimeOverrideSecretAttempt(runtimeSecretAttempt)
 		if len(priorRuntimeSecretNames) > 0 {
-			committed := map[string]struct{}{}
+			committed = map[string]struct{}{}
 			if err := reservedRuntimeSecretNamesIn(committed, scenario, scripts); err == nil {
-				superseded := map[string]struct{}{}
+				superseded = map[string]struct{}{}
 				for name := range priorRuntimeSecretNames {
 					if _, still := committed[name]; !still {
 						superseded[name] = struct{}{}
 					}
 				}
-				tr.retireRuntimeOverrideSecrets(projectID, superseded, "scenario", id, actor, "scenario_updated", committed)
 			}
 		}
 	}
@@ -722,6 +724,15 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	tr.scenarios[id] = stored
 	tr.contentRevision++
 	tr.indexRefKeyLocked(stored.RefKey, stored.ID)
+	if len(superseded) > 0 {
+		// The save is installed: release the shared gate so the retirement
+		// can hold it exclusively against runs being created meanwhile.
+		releaseProjectMutation()
+		_, _ = contentmutation.OutsideLock(&tr.mu, func() (struct{}, error) {
+			tr.retireRuntimeOverrideSecretsFenced(projectID, superseded, "scenario", id, actor, "scenario_updated", committed)
+			return struct{}{}, nil
+		})
+	}
 	return stored, nil
 }
 
@@ -1071,6 +1082,7 @@ func (tr *TestRunner) DeleteScenarioDurable(id string, guard ...*storage.Scenari
 	tr.removeScenarioReadinessLocked(scenario)
 	delete(tr.scenarios, id)
 	tr.contentRevision++
+	releaseProjectMutation()
 	tr.retireDeletedScenarioRuntimeSecretsLocked(scenario)
 	return true, nil
 }
@@ -1711,6 +1723,7 @@ func cloneStoredScenarioForReadLocked(scenario *StoredScenario) *StoredScenario 
 	cloned.GoalConfig = cloneGoalConfig(scenario.GoalConfig)
 	cloned.TrafficProfile = cloneTrafficProfile(scenario.TrafficProfile)
 	cloned.RuntimeSettings = cloneRuntimeSettings(scenario.RuntimeSettings)
+	cloned.RuntimeSettingsIssues = append([]string(nil), scenario.RuntimeSettingsIssues...)
 	cloned.JointEvidence = scenario.JointEvidence.Clone()
 	cloned.Scripts = cloneScenarioScriptRefs(scenario.Scripts)
 	cloned.Schedules = make([]*storage.ScenarioSchedule, len(scenario.Schedules))

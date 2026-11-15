@@ -59,6 +59,22 @@ type dslConfigCatalogResponse struct {
 	Scope    string                `json:"scope,omitempty"`
 	Groups   []dsl.ConfigGroupMeta `json:"groups"`
 	Fields   []dsl.ConfigFieldMeta `json:"fields"`
+	// Capabilities names the runtime override contracts this controller
+	// honors, so a client (apexctl, an older dashboard tab) can check one
+	// before relying on it. A controller that predates a contract omits it.
+	Capabilities []string `json:"capabilities"`
+}
+
+// configCatalogCapabilityPartialRuntimeOverrides is the capability a
+// controller advertises when it applies a runtime override row with a
+// non-empty override_fields list path by path. A controller without it reads
+// such a row as a v1 row and applies each section it carries whole.
+const configCatalogCapabilityPartialRuntimeOverrides = "runtime_overrides_partial"
+
+// configCatalogCapabilities lists the runtime override contracts this
+// controller honors.
+func configCatalogCapabilities() []string {
+	return []string{configCatalogCapabilityPartialRuntimeOverrides}
 }
 
 // handleConfigCatalog returns the canonical ScriptConfig field metadata catalog.
@@ -76,10 +92,11 @@ func (s *Server) handleConfigCatalog(w http.ResponseWriter, r *http.Request) {
 		fields = []dsl.ConfigFieldMeta{}
 	}
 	writeJSON(w, http.StatusOK, dslConfigCatalogResponse{
-		Protocol: protocol,
-		Scope:    scope,
-		Groups:   dsl.ConfigGroups(),
-		Fields:   fields,
+		Protocol:     protocol,
+		Scope:        scope,
+		Groups:       dsl.ConfigGroups(),
+		Fields:       fields,
+		Capabilities: configCatalogCapabilities(),
 	})
 }
 

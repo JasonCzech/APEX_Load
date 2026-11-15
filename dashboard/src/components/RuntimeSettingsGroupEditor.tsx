@@ -41,6 +41,7 @@ import {
   effectiveRuntimeSection,
   runtimeSectionSource,
   setOverrideField,
+  unrecognizedRuntimeOverrideFields,
   type RuntimeFieldKey,
   type RuntimeFieldSource,
 } from './runtimeSettingsModel'
@@ -1209,6 +1210,9 @@ export default function RuntimeSettingsGroupEditor({
     ? staleSectionCandidates.filter(candidate => !candidate.applicable && listedPaths.some(path => pathUnder(path, candidate.root)))
     : []
   const removeStaleSections = () => resetPaths(...staleSections.map(section => section.root))
+  // Entries a newer build (or a since-renamed field) left in this layer's
+  // override_fields: the API refuses to save or run the layer until they go.
+  const unrecognizedPaths = unrecognizedRuntimeOverrideFields(overrides[index])
   // Clamp the active tab to a visible one so switching focus to a group that hides the
   // current tab (e.g. HTTP Transport on a non-HTTP group) falls back to Summary.
   const activeTab: RuntimeTabId = visibleTabs.some(tab => tab.id === rawActiveTab) ? rawActiveTab : 'summary'
@@ -1361,6 +1365,20 @@ export default function RuntimeSettingsGroupEditor({
               ))}
             </select>
           </label>
+        </div>
+      )}
+
+      {unrecognizedPaths.length > 0 && (
+        <div className="form-hint" role="note" data-testid="runtime-unrecognized-paths-notice">
+          <p>
+            Settings this version does not recognize: {unrecognizedPaths.join(', ')}.
+            {' '}Runs of this layer are refused, and it cannot be saved, until they are removed.
+          </p>
+          {unrecognizedPaths.map(path => (
+            <button key={path} type="button" className="link-button" onClick={() => resetPaths(path)} data-testid="runtime-unrecognized-path-remove" data-path={path}>
+              Remove {path}
+            </button>
+          ))}
         </div>
       )}
 

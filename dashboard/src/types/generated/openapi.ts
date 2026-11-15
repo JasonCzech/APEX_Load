@@ -23140,6 +23140,7 @@ export interface operations {
                   "write_timeout_ms"?: number;
                 }) | null;
               }) | null;
+              "runtime_settings_issues"?: Array<string>;
               "scenario_mode"?: string;
               "schedules"?: Array<({
                 "analysis_policy_selections"?: unknown;
@@ -27866,6 +27867,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -29391,6 +29393,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -36655,6 +36658,7 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "capabilities": Array<string>;
             "fields": Array<{
               "clear_only"?: boolean;
               "default"?: unknown;
@@ -51156,6 +51160,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -106636,6 +106641,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;
@@ -228438,6 +228444,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "runtime_settings_issues"?: Array<string>;
             "scenario_mode"?: string;
             "schedules"?: Array<({
               "analysis_policy_selections"?: unknown;

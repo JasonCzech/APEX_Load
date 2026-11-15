@@ -22,16 +22,54 @@ func envOverrideRow(n int) *RuntimeSettingsOverride {
 }
 
 func TestRuntimeOverrideFieldCountIsBoundedOnRequests(t *testing.T) {
-	if _, _, err := protectRuntimeOverrideSecrets("scope", -1, nil, envOverrideRow(maxRuntimeOverrideFields), false); err != nil {
+	if err := validateRuntimeOverrideFieldCount(envOverrideRow(maxRuntimeOverrideFields)); err != nil {
 		t.Fatalf("a row at the limit was refused: %v", err)
 	}
-	_, _, err := protectRuntimeOverrideSecrets("scope", -1, nil, envOverrideRow(maxRuntimeOverrideFields+1), false)
+	err := validateRuntimeOverrideFieldCount(envOverrideRow(maxRuntimeOverrideFields + 1))
 	if err == nil || !strings.Contains(err.Error(), "override_fields") || !strings.Contains(err.Error(), fmt.Sprint(maxRuntimeOverrideFields)) {
 		t.Fatalf("a row over the limit = %v, want a refusal naming override_fields and the limit", err)
 	}
-	// Rows already in storage are repaired, never refused for their size.
+	// Rows already in storage are repaired, and rows the controller merged
+	// from several layers are protected, never refused for their size.
 	if _, _, _, err := protectStoredRuntimeOverrideSecrets("scope", -1, nil, envOverrideRow(maxRuntimeOverrideFields+1)); err != nil {
 		t.Fatalf("a stored row over the limit was refused on load: %v", err)
+	}
+	if _, _, err := protectRuntimeOverrideSecrets("scope", -1, nil, envOverrideRow(maxRuntimeOverrideFields+1), false); err != nil {
+		t.Fatalf("a merged row over the limit was refused at compile: %v", err)
+	}
+}
+
+func TestCreateTestRefusesOversizedOverrideFields(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-bounds-run", "Bounds run"))
+	_, err := server.runner.CreateTest(CreateTestRequest{Name: "Bounds", Duration: "5m",
+		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-bounds-run", VUsers: 1, RuntimeSettings: envOverrideRow(maxRuntimeOverrideFields + 1)}}})
+	if err == nil || !strings.Contains(err.Error(), "override_fields") {
+		t.Fatalf("CreateTest with an oversized override_fields = %v, want a refusal", err)
+	}
+}
+
+// The bound is per row a client sends: a Command Center edit within it is
+// accepted even when the stored group row it merges onto brings the
+// combined list over the bound.
+func TestUpdateTestGroupRuntimeSettingsBoundsOnlyTheIncomingRow(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-bounds-merged", "Bounds merged"))
+	const half = maxRuntimeOverrideFields/2 + 100
+	test, err := server.runner.CreateTest(CreateTestRequest{Name: "Bounds", Duration: "5m",
+		Groups: []CreateGroupEntry{{Name: "Buyers", ScriptID: "script-bounds-merged", VUsers: 1, RuntimeSettings: envOverrideRow(half)}}})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	incoming := &RuntimeSettingsOverride{HTTP: &dsl.HTTPConfig{DefaultHeaders: map[string]string{}}}
+	for i := 0; i < half; i++ {
+		key := fmt.Sprintf("X-H%06d", i)
+		incoming.HTTP.DefaultHeaders[key] = "v"
+		incoming.OverrideFields = append(incoming.OverrideFields, "http.default_headers."+key)
+	}
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(test.ID, "Buyers",
+		mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers"), incoming, []string{"http"}); err != nil {
+		t.Fatalf("a group edit within the bound was refused for the merged row: %v", err)
 	}
 }
 
