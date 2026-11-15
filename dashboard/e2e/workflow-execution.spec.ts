@@ -22,7 +22,7 @@ test('[U10 U11] unavailable preflight blocks launch; recovery creates only one r
   await page.reload()
   await page.getByRole('combobox', { name: 'Release', exact: true }).selectOption(workspace.releaseId)
   const runName = `once-${Date.now()}`
-  await page.getByLabel('Run Name', { exact: true }).fill(runName)
+  await page.getByLabel('Run name', { exact: true }).fill(runName)
   await expect(start).toBeEnabled({ timeout: 30_000 })
   let creates = 0
   page.on('request', r => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/tests') creates++ })

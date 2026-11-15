@@ -210,8 +210,13 @@ reads back masked, and one in a session row is resolved as a secret for that
 session only. A service account or CI identity cannot create
 those secrets, so it must reference a project secret with `{{secret.NAME}}`.
 Execution plan entries accept only `{{secret.NAME}}` references at credential
-places. Every write refuses a `[REDACTED]` value read back from a masked row
-and a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference.
+places. A scenario or group save, run create or revision, or Command Center
+group edit that echoes a `[REDACTED]` value read back from a masked row keeps
+the credential saved at that place, and refuses it when nothing is saved there
+(the group, its script or the key changed, or the row was copied). Execution
+plan entry rows and runs apexctl creates refuse a `[REDACTED]` value: they have
+no saved credential to keep. Every write refuses a reserved
+`{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference.
 
 ### Finding paths
 

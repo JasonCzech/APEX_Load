@@ -14,7 +14,7 @@ surface the result in its native test UI.
 | `apexctl ci run` | passed | SLA breach, a run the project's validity gate fails (`run_invalid`), a `fail_ci` telemetry acceptance failure (`telemetry_failed`), or a run that executed and then failed or was aborted (`execution_error` or `cancelled` with status `FAILED`, `ABORTED` or `NO_RESULTS`) | configuration (including an unmapped inconclusive telemetry verdict, `telemetry_inconclusive`), other execution errors, timeout, or cancellation (see JSON `outcome`; the agent-v1 contract README lists every outcome and code) |
 | `apexctl run` | test ran, no SLA breach | execution error **or** SLA breach | 2: bad arguments or configuration, including refused runtime overrides ([per-run runtime overrides](#per-run-runtime-overrides)); 3: controller or transport failure |
 | `apexctl status` | not breached, not failed | SLA breached, or test FAILED/ABORTED | bad args / fetch error |
-| `apexctl wait` | terminal COMPLETE, not breached | breach, FAILED/ABORTED, or timeout | bad args |
+| `apexctl wait` | terminal COMPLETE, not breached | breach, or test FAILED/ABORTED | 2: bad arguments; 3: timeout before a terminal state, or controller or transport failure |
 
 A pipeline that simply runs `apexctl run ... ` and lets a non-zero exit fail the
 step already has a working performance gate.

@@ -246,7 +246,7 @@ test('runtime settings surfaces have no serious or critical WCAG AA violations i
   }
   const httpDialog = await openGroup('orders')
   await scan('.group-run-settings-dialog', `group runtime settings summary in ${theme}`)
-  await httpDialog.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Protocol behavior & session/ }).click()
+  await httpDialog.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()
   await scan('.group-run-settings-dialog', `group runtime settings HTTP transport in ${theme}`)
   await page.keyboard.press('Escape')
   await expect(httpDialog).toBeHidden()
@@ -261,7 +261,8 @@ test('runtime settings surfaces have no serious or critical WCAG AA violations i
   await mode.getByRole('button', { name: 'Author', exact: true }).click()
   await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Runtime settings', exact: true })).toBeVisible()
-  await scan('section[aria-label="Runtime settings"]', `Author runtime settings in ${theme}`)
+  // The editor root holds the group rail and search beside the settings section.
+  await scan('[data-testid="runtime-settings-editor"][data-runtime-editor-mode="author"]', `Author runtime settings in ${theme}`)
   await mode.getByRole('button', { name: 'Debug', exact: true }).click()
   await page.getByRole('button', { name: /^Debug options \(\d+\)$/ }).click()
   await expect(page.getByRole('region', { name: 'Session overrides' })).toBeVisible()
