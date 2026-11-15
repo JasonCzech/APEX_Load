@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
-import { planEntryRuntimeSecretError, planEntryTypedCredentialPaths } from './executionPlanRuntimeSecrets'
+import { SCHEMA1_JAVA_VUSER_FIELDS, planEntryJVMCredentialPaths, planEntryLegacyIgnoredMessage, planEntryLegacyIgnoredPaths, planEntryLegacyRefusedFields, planEntryLegacyRefusedMessage, planEntryRedactedPaths, planEntryRuntimeSecretError, planEntryTypedCredentialPaths } from './executionPlanRuntimeSecrets'
 
 const ref = '{{secret.PROJECT_CRED}}'
 
@@ -190,5 +190,88 @@ describe('planEntryTypedCredentialPaths: native protocol sections', () => {
       kafka: { oauth: { token_url: 'https://idp.example/token', client_id: 'c' } },
       network: { address: 'mail.example.test:25' },
     } as PartialRuntimeSettingsOverride)).toEqual([])
+  })
+})
+
+// Mirrors pkg/api TestValidateExecutionPlanUsernameRule and
+// TestValidateExecutionPlanJVMArguments.
+describe('plan entry usernames, JVM arguments and the placeholder', () => {
+  it('keeps plain usernames typed and asks for a reference when the username is the credential', () => {
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice', password: ref } } })).toEqual([])
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: ref } } })).toEqual([])
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'sk_live_abc123' } } })).toEqual(['http.auth.username'])
+    // A partial row that leaves the password to the scenario keeps the
+    // username typed; one that sets the whole auth block owns it.
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice' } }, override_fields: ['http.auth.type', 'http.auth.username'] })).toEqual([])
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice' } }, override_fields: ['http.auth'] })).toEqual(['http.auth.username'])
+    expect(planEntryTypedCredentialPaths({ http: { auth: { type: 'basic', username: 'alice' } } })).toEqual(['http.auth.username'])
+    expect(planEntryTypedCredentialPaths({ kafka: { sasl_username: 'Bearer abc123def456ghi' } } as PartialRuntimeSettingsOverride)).toEqual(['kafka.sasl_username'])
+    expect(planEntryTypedCredentialPaths({ websocket: { subprotocol: 'graphql-ws' } })).toEqual([])
+    expect(planEntryTypedCredentialPaths({ websocket: { subprotocol: 'Bearer abc123def456ghi' } })).toEqual(['websocket.subprotocol'])
+  })
+
+  it('refuses a JVM credential typed or as a reference, and accepts address-like properties', () => {
+    const row = (parameters: string[]) => ({ java_vuser: { additional_vm_parameters: parameters } }) as PartialRuntimeSettingsOverride
+    expect(planEntryJVMCredentialPaths(row(['-Xmx512m', `-Dkeystore.password=${ref}`]))).toEqual(['java_vuser.additional_vm_parameters.1'])
+    expect(planEntryJVMCredentialPaths(row(['-Dx=user:pw@host', '-Dx=https://tok@host/']))).toEqual(['java_vuser.additional_vm_parameters.0', 'java_vuser.additional_vm_parameters.1'])
+    expect(planEntryJVMCredentialPaths(row(['-Dalert.mail=ops@example.com', '-Djava.security.krb5.principal=svc@EXAMPLE.COM']))).toEqual([])
+    const message = planEntryRuntimeSecretError(row([`-Dkeystore.password=${ref}`]))
+    expect(message).toContain('JVM arguments are passed to the Java process as written')
+    expect(message).not.toContain('Use a {{secret.NAME}} reference')
+  })
+
+  it('finds the masked-read placeholder where the server refuses it', () => {
+    expect(planEntryRedactedPaths({ redaction_rules: [{ pattern: 'x', replacement: '[REDACTED]' }] })).toEqual([])
+    expect(planEntryRedactedPaths({ env: { NOTE: 'shown as [REDACTED] in logs' } })).toEqual([])
+    expect(planEntryRedactedPaths({
+      http: { auth: { password: '[REDACTED]' }, default_headers: { Cookie: 'sid=[REDACTED]' } },
+      base_url: 'https://api.example.test/?token=%5BREDACTED%5D',
+      env: { REGION: '[REDACTED]' },
+    })).toEqual(['base_url', 'env.REGION', 'http.auth.password', 'http.default_headers.Cookie'])
+  })
+})
+
+describe('planEntryLegacyIgnoredPaths', () => {
+  it('lists the native protocol sections and newer java_vuser fields a legacy row holds', () => {
+    const row = {
+      http: { request_timeout_ms: 1000 },
+      kafka: { client_id: 'apex' },
+      java_http: { connect_timeout_ms: 500 },
+      java_vuser: { startup_timeout_ms: 30000, classpath: ['a.jar'] },
+    }
+    expect(planEntryLegacyIgnoredPaths(row, undefined)).toEqual(['java_http', 'java_vuser.startup_timeout_ms', 'kafka'])
+    expect(planEntryLegacyIgnoredPaths(row, 0)).toEqual(['java_http', 'java_vuser.startup_timeout_ms', 'kafka'])
+  })
+
+  it('lists nothing for a row saved under the current schema or without those settings', () => {
+    expect(planEntryLegacyIgnoredPaths({ kafka: { client_id: 'apex' } }, 1)).toEqual([])
+    expect(planEntryLegacyIgnoredPaths({ http: { request_timeout_ms: 1000 } }, 0)).toEqual([])
+    expect(planEntryLegacyIgnoredPaths(undefined, 0)).toEqual([])
+  })
+
+  it('names the settings and how to apply them', () => {
+    expect(planEntryLegacyIgnoredMessage(['kafka'])).toBe('This entry was saved before plan runs applied kafka, so its runs ignore that setting. Save the plan to apply it.')
+  })
+
+  // The run refuses a legacy partial row whose override_fields name such a
+  // setting, so the notice says refused rather than ignored.
+  it('lists the override fields of a legacy partial row the run refuses', () => {
+    const row = { kafka: { client_id: 'apex' }, java_vuser: { action_timeout_ms: 5000 }, http: { request_timeout_ms: 1 }, override_fields: ['kafka.client_id', 'java_vuser.action_timeout_ms', 'http.request_timeout_ms'] }
+    expect(planEntryLegacyRefusedFields(row, 0)).toEqual(['java_vuser.action_timeout_ms', 'kafka.client_id'])
+    expect(planEntryLegacyIgnoredPaths(row, 0)).toEqual([])
+    expect(planEntryLegacyRefusedFields(row, 1)).toEqual([])
+    expect(planEntryLegacyRefusedFields({ kafka: { client_id: 'apex' } }, 0)).toEqual([])
+    expect(planEntryLegacyRefusedMessage(['kafka.client_id'])).toBe('This entry was saved before plan runs applied kafka.client_id, so plan runs refuse it while it sets that setting. Save the plan to apply it.')
+  })
+
+  // PARITY: the server's executionPlanSchema1JavaVuserFields.
+  it('lists the schema 1 java_vuser fields the server lists', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../pkg/api/execution_plan_runtime_secrets.go', import.meta.url), 'utf8') as string
+    const match = /var executionPlanSchema1JavaVuserFields = \[\]string\{([^}]*)\}/.exec(source)
+    expect(match).not.toBeNull()
+    const server = [...match![1].matchAll(/"([^"]+)"/g)].map(entry => entry[1])
+    expect([...SCHEMA1_JAVA_VUSER_FIELDS].sort()).toEqual([...server].sort())
   })
 })

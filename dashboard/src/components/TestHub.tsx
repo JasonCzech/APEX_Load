@@ -95,6 +95,7 @@ import {
   scenarioGroupWithRuntimeSettings,
   reseedScenarioGroups,
   runtimeSettingsFromForm,
+  copiedMaskedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   seededScenarioRuntime,
   withAdaptedGoalBounds,
@@ -945,6 +946,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [savePending, setSavePending] = useState(false)
   const savingRef = useRef(false)
   const [savedNotice, setSavedNotice] = useState('')
+  // Why the last browser checkpoint was not written (typed credentials, storage).
+  const [autosaveSkipped, setAutosaveSkipped] = useState('')
   const [runtimeScope, setRuntimeScope] = useState('defaults')
   const [reviewScriptId, setReviewScriptId] = useState<string | null>(null)
   useEffect(() => {
@@ -1721,6 +1724,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Reset every builder field to a pristine "new scenario" state. Does not touch
   // showForm/view or the persisted draft — callers decide those.
   const resetBuilderToBlank = useCallback(() => {
+    setAutosaveSkipped('')
     setScenarioReleaseId('')
     setNewScenarioReleaseName('')
     setScriptReleaseFilter('all')
@@ -2120,6 +2124,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidationError('')
     setModelFamilyChoice('')
     markWizardStepVisited('source')
+    setSavedNotice(copiedMaskedCredentialNotice(scenario))
     void loadScenarioRuns(scenario)
   }
 
@@ -3211,7 +3216,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const baselineForm = parseScenarioForm(editingBaselineFormRef.current)
     const baselineTag = scenarioBaseline?.etag || resumedBaselineTagRef.current
     if (!editingId || !baselineTag || !baselineForm) return {}
-    try { assertDraftHasNoInlineCredentials(baselineForm) } catch { return {} }
+    try { assertDraftHasNoInlineCredentials(baselineForm, { allowMasks: true }) } catch { return {} }
     return { baselineTag, baselineForm, baselineShapeId: originalShapeIdRef.current }
   }
   const buildBrowserDraft = (): ScenarioAuthoringDraft => ({
@@ -3234,7 +3239,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       // A create intent is this browser's, never the project's.
       document = buildBrowserDraft()
       delete document.createIntent
-      assertDraftHasNoInlineCredentials(document.form)
+      assertDraftHasNoInlineCredentials(document.form, { allowMasks: Boolean(editingId) })
     } catch (cause) {
       setError(getErrorMessage(cause, 'Unable to save the draft. Your edits remain here.'))
       return false
@@ -3490,9 +3495,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setWizardStep(draft.step); setMaxVisitedWizardIndex(draft.visited)
     setShowForm(true); onScenarioViewChange?.('builder')
     checkpointBaselineRef.current = resumedFingerprint
-    setSavedNotice(draft.editingId && !canResumeEdit ? 'Resumed as a new scenario because the original changed or is unavailable. Review before saving.'
+    const withheld = draft.withheldCredentials?.length
+      ? ` Typed credentials this draft held were removed: ${draft.withheldCredentials.join(', ')}. Re-enter them as {{secret.NAME}} references to project credentials.`
+      : ''
+    setSavedNotice((draft.editingId && !canResumeEdit ? 'Resumed as a new scenario because the original changed or is unavailable. Review before saving.'
       : openedName !== undefined ? `Opened the draft “${openedName}”. Save keeps it as a draft until it is complete, then saves it as a scenario.`
-        : 'Resumed unsaved work from this browser. Validate the current scripts before configuring a run.')
+        : 'Resumed unsaved work from this browser. Validate the current scripts before configuring a run.') + withheld)
   }
   // Opens a project draft in the builder; says whether it opened, failed (with
   // the reason shown) or was set aside for something opened meanwhile.
@@ -3705,7 +3713,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       saveScenarioAuthoringDraft(draft)
       activeCheckpointSavedAtRef.current = draft.savedAt
       autosaveSavedAtRef.current = draft.savedAt
-    } catch { /* best effort */ }
+      setAutosaveSkipped('')
+    } catch (cause) {
+      // Best effort, but never silent: a reload would lose these edits.
+      setAutosaveSkipped(getErrorMessage(cause, 'The browser could not store a checkpoint.'))
+    }
   }
   writeOwnCheckpointRef.current = writeOwnCheckpoint
   useEffect(() => {
@@ -5385,6 +5397,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         )}
       </div>}
       {savedNotice && <p className="scenario-save-notice" role="status">{savedNotice}</p>}
+      {showForm && autosaveSkipped && <p className="scenario-save-notice" role="status" data-testid="scenario-autosave-skipped">{`Not autosaved in this browser: ${autosaveSkipped}`}</p>}
       {pendingScenarioDraft && <p className="scenario-save-notice" role="note">{`${pendingScenarioDraft.updated_by || 'Someone'} saved a draft of changes to this scenario ${formatDisplayDateTime(pendingScenarioDraft.updated_at)}. To pick up those changes, continue “${pendingScenarioDraft.name}” from the library's Drafts; saving here leaves that draft as it is.`}</p>}
 
       {authoringDraft && canManageTests && <section className="scenario-draft-recovery" aria-label="Unsaved work in this browser">

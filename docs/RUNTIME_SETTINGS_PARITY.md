@@ -150,6 +150,32 @@ Imported or existing `java_vuser` scripts expose a protocol-scoped Java VM secti
 
 Execution remains operator-gated. A specified JDK is resolved only on the selected executor, must contain an executable Java 17+ launcher, and never falls back to an internal JDK. Distributed assignments run Java-specific preflight before commit so an unavailable runner, JDK, harness, classpath, or target class fails before VUsers are allocated. See `docs/PROTOCOL_SUPPORT.md` for the runtime and deployment contract.
 
+## Protocol Credential Overrides
+
+Database, Kafka SASL, Kafka OAuth and Event Hubs credentials each have two
+fields: the value (`database.dsn`, `kafka.sasl_password`,
+`kafka.oauth.client_secret`, `eventhubs.connection_string`) and a project
+secret name (`database.dsn_secret`, `kafka.sasl_password_secret`,
+`kafka.oauth.client_secret_ref`, `eventhubs.connection_string_secret`). A
+scenario or group override that sets one of the two replaces the credential
+source for that run: the other field from the script or a lower layer is
+cleared. An override that lists both fields sets both as given, and a listed
+field with no value clears only itself.
+
+Two override fields take a narrower form than a script does:
+
+- `kafka.oauth.token_url` must not carry a credential in its query; put the
+  client secret in `kafka.oauth.client_secret` or
+  `kafka.oauth.client_secret_ref`.
+- `jms.tls.ca_cert_secret` accepts only a project secret name. A script may
+  give a CA file path or inline PEM there; for an override, store the CA
+  certificate as a project secret and name it.
+
+`{{secret.NAME}}` references inside list-valued Appium capabilities (for
+example `appium:args`) resolve at run time like references in capability
+maps. A typed credential inside a capability list is refused; move it to a
+named capability or use a reference.
+
 ## Evidence
 
 - Real VuGen 24.3 golden fixture (full stock cfg/usp key surface) + completeness gate: `pkg/convert/enterprisearchive/runtime_vugen24_golden_test.go`

@@ -181,6 +181,18 @@ describe('Database runtime fields', () => {
     expect(onUpdateField).toHaveBeenLastCalledWith('config.database.driver', 'sqlite')
   })
 
+  it('describes the DSN the run uses when the script holds both a DSN and a secret name', () => {
+    const summary = () => Array.from(container.querySelectorAll('.section-toggle'))
+      .find(toggle => toggle.querySelector('.section-label')?.textContent === 'Database Runtime')?.querySelector('.section-summary')?.textContent
+    render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app@db.example.test/orders', dsn_secret: 'ORDERS_DSN' } }), 'database')
+    expect(summary()).toBe('DSN configured')
+    render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app@db.example.test/orders', dsn_secret: 'ORDERS_DSN' } }), 'script_config')
+    expect(container.querySelector('[data-catalog-path="config.database.dsn_secret"] [data-secret-reference-note]')?.textContent)
+      .toBe('The DSN / fixture below is used at run time; clear it to use project secret ORDERS_DSN.')
+    render(script('database', { database: { driver: 'postgres', dsn_secret: 'ORDERS_DSN' } }), 'database')
+    expect(summary()).toBe('Secret-backed DSN')
+  })
+
   it('shows unset read-only and rollback guards as off, as the engine runs them', () => {
     const onUpdateField = render(script('database', { database: { driver: 'sqlite' } }), 'database')
     const checkbox = (text: string) => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes(text))!

@@ -421,6 +421,100 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(patchBody?.runtime_settings.override_fields).toContain('soap')
   })
 
+  function tabByLabel(dialog: HTMLElement, label: string) {
+    const tab = Array.from(dialog.querySelectorAll('[role="tab"]')).find(candidate =>
+      (candidate.textContent || '').trim() === label || (candidate.querySelector('span')?.textContent || '').trim() === label,
+    ) as HTMLButtonElement | undefined
+    if (!tab) throw new Error(`runtime tab not found: ${label}`)
+    return tab
+  }
+
+  function labelledControl<T extends HTMLElement>(dialog: HTMLElement, labelText: string, selector: string): T {
+    const label = Array.from(dialog.querySelectorAll('label')).find(candidate =>
+      Array.from(candidate.querySelectorAll(':scope > span')).some(span => (span.textContent || '').trim() === labelText),
+    )
+    const found = label?.querySelector(selector) as T | null
+    if (!found) throw new Error(`control not found for label: ${labelText}`)
+    return found
+  }
+
+  async function mountQueuedProtocolRun(protocol: string, runtimeSettings: RuntimeSettingsOverride & RuntimeOverrideFieldsExtension, scriptSettings: Record<string, unknown> = {}) {
+    const sent: { body?: { runtime_settings: RuntimeSettingsOverride & RuntimeOverrideFieldsExtension; fields: string[] } } = {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings') && init?.method === 'PATCH') { sent.body = JSON.parse(String(init.body)); return jsonResponse({}) }
+      if (url.includes('/runtime-settings')) return jsonResponse({ test_id: `${protocol}-run`, group: 'Stream', group_index: 0, protocol, status: 'QUEUED', editable: true, revision: `sha256:${protocol}`, editable_fields: ['pacing', protocol], script_settings: scriptSettings, runtime_settings: runtimeSettings, effective_settings: {} })
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId={`${protocol}-run`} groupName="Stream" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    return { dialog: document.querySelector('.group-run-settings-dialog') as HTMLElement, sent }
+  }
+
+  async function saveToRun(dialog: HTMLElement) {
+    await act(async () => Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.includes('Save to run'))!.click())
+    await flush()
+  }
+
+  it('saves a Kafka leaf edit under the kafka field and keeps the masked SASL password', async () => {
+    const { dialog, sent } = await mountQueuedProtocolRun('kafka', { kafka: { sasl_password: '[REDACTED]', topic: 'payments' }, override_fields: ['kafka.sasl_password', 'kafka.topic'] }, { kafka: { topic: 'orders' } })
+    await act(async () => tabByLabel(dialog, 'Kafka').click())
+    const topic = labelledControl<HTMLInputElement>(dialog, 'Default Kafka topic', 'input')
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(topic, 'refunds'); topic.dispatchEvent(new Event('input', { bubbles: true })) })
+    await saveToRun(dialog)
+    expect(dialog.textContent).not.toContain('No changes to save.')
+    expect(sent.body?.fields).toEqual(['kafka'])
+    expect(sent.body?.runtime_settings.kafka).toEqual({ sasl_password: '[REDACTED]', topic: 'refunds' })
+    expect(sent.body?.runtime_settings.override_fields).toEqual(expect.arrayContaining(['kafka.sasl_password', 'kafka.topic']))
+  })
+
+  it('keeps untouched v1 Kafka and gRPC sections out of a sibling reset', async () => {
+    const kafka = { topic: 'v1-topic', sasl_password: '[REDACTED]' }
+    const grpc = { metadata: { authorization: '[REDACTED]', 'x-trace': '1' } }
+    const { dialog, sent } = await mountQueuedProtocolRun('kafka', { pacing: { type: 'fixed_delay', delay_ms: 500 }, kafka, grpc } as RuntimeSettingsOverride & RuntimeOverrideFieldsExtension)
+    await act(async () => (dialog.querySelector('button[aria-label="Clear Pacing override"]') as HTMLButtonElement).click())
+    await saveToRun(dialog)
+    expect(sent.body?.fields).toEqual(['pacing'])
+    expect(sent.body?.runtime_settings.kafka).toEqual(kafka)
+    expect(sent.body?.runtime_settings.grpc).toEqual(grpc)
+  })
+
+  it('saves an edit inside a SOAP section that holds a masked password, sending the mask back', async () => {
+    const { dialog, sent } = await mountQueuedProtocolRun('soap', { soap: { version: '1.2', ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } } })
+    await act(async () => tabByLabel(dialog, 'SOAP').click())
+    const version = labelledControl<HTMLSelectElement>(dialog, 'SOAP version', 'select')
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(version, '1.1'); version.dispatchEvent(new Event('change', { bubbles: true })) })
+    await saveToRun(dialog)
+    expect(sent.body?.fields).toEqual(['soap'])
+    expect(sent.body?.runtime_settings.soap?.version).toBe('1.1')
+    expect(sent.body?.runtime_settings.soap?.ws_security?.username_token).toEqual({ username: 'svc', password: '[REDACTED]' })
+  })
+
+  it.each([
+    ['kafka', { kafka: { topic: 'orders', sasl_password: '[REDACTED]' }, pacing: { type: 'fixed_delay', delay_ms: 500 } }],
+    ['soap', { soap: { version: '1.2', ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 500 } }],
+  ])('shows the read-only summary for a started %s group without its protocol credentials', async (protocol, runtimeSettings) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-settings')) {
+        return jsonResponse({ test_id: `${protocol}-started`, group: 'Stream', group_index: 0, protocol, status: 'RUNNING', editable: false, revision: 'sha256:started', editable_reason: 'run is RUNNING', editable_fields: [], runtime_settings: runtimeSettings, effective_settings: runtimeSettings })
+      }
+      if (url.includes('/dsl/config-defaults')) return jsonResponse({ config: {} })
+      return jsonResponse({})
+    })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId={`${protocol}-started`} groupName="Stream" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    expect(dialog.textContent).toContain('Read-only')
+    expect(dialog.textContent).toContain(`${protocol} · `)
+    expect(dialog.querySelector('.runtime-override-tabs')).toBeNull()
+    const pacing = Array.from(dialog.querySelectorAll('.group-run-settings-summary-row')).find(row => row.querySelector('td')?.textContent === 'Pacing')
+    expect(pacing?.textContent).toContain('Group override')
+    expect(dialog.textContent).not.toContain('[REDACTED]')
+    expect(dialog.textContent).not.toContain('svc')
+  })
+
   it('renders the editable group editor for a queued run and skips saving when nothing changed', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = requestUrl(input)

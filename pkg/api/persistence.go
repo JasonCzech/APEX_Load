@@ -362,6 +362,12 @@ func (tr *TestRunner) refreshSchedulerContentForHASweep() error {
 	return fmt.Errorf("scheduler content changed continuously while it was being refreshed; retry next sweep")
 }
 
+// repairLegacyStoredScenarioRuntime rewrites a stored row's bare [REDACTED]
+// sentinels into their deferred references on reload. A row that still holds
+// a literal credential is left as stored: reload has no provisioning context,
+// and a reference to a secret that was never written would lose the value.
+// Reads mask the literal, and the scenario's next save seals it through the
+// normal save path (provision the secret, then store the reference).
 func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenario, scripts []storage.ScenarioScript, bindings []storage.ScenarioDataPoolBinding) error {
 	if tr == nil || scenario == nil {
 		return nil
@@ -370,6 +376,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 	protectedRoot, rootValues, rootChanged, err := protectStoredRuntimeOverrideSecrets(
 		scenario.ID, -1, nil, decodeStoredRuntimeSettings(scenario.RuntimeSettings),
 	)
+	rootHasLiterals := len(rootValues) > 0
 	for name := range rootValues {
 		rootValues[name] = ""
 		delete(rootValues, name)
@@ -377,7 +384,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 	if err != nil {
 		return err
 	}
-	if rootChanged {
+	if rootChanged && !rootHasLiterals {
 		scenario.RuntimeSettings = runtimeSettingsForStorage(protectedRoot)
 		changed = true
 	}
@@ -385,6 +392,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 		protected, values, groupChanged, protectErr := protectStoredRuntimeOverrideSecrets(
 			scenario.ID, index, nil, decodeStoredRuntimeSettings(scripts[index].RuntimeSettings),
 		)
+		groupHasLiterals := len(values) > 0
 		for name := range values {
 			values[name] = ""
 			delete(values, name)
@@ -392,7 +400,7 @@ func (tr *TestRunner) repairLegacyStoredScenarioRuntime(scenario *storage.Scenar
 		if protectErr != nil {
 			return fmt.Errorf("group[%d]: %w", index, protectErr)
 		}
-		if groupChanged {
+		if groupChanged && !groupHasLiterals {
 			scripts[index].RuntimeSettings = runtimeSettingsForStorage(protected)
 			changed = true
 		}
@@ -1269,6 +1277,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 			InitStrategy:                 group.Initialization,
 			runtimeSecretScope:           test.ID,
+			literalRuntimeIdentities:     test.ExecutionPlan != nil,
 		})
 	}
 	tr.mu.Lock()
@@ -1406,7 +1415,9 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 		}
 		// A restore classifies env keys by the rule the row was stored under,
 		// like the repair before it, so a literal it kept stays a literal.
-		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsWithOptions(test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true)
+		// A plan entry's run kept its plain usernames literal at compile
+		// (protectPlanEntryRuntimeOverrideSecrets), so its restore does too.
+		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsSealingIdentities(test.ID, test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true, test.ExecutionPlan != nil)
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credentials: %w", index, err)
 		}

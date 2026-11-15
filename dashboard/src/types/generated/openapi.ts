@@ -8572,6 +8572,7 @@ export interface operations {
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -20279,6 +20280,8 @@ export interface operations {
       content: {
         "application/json": {
           "bindings"?: Record<string, Record<string, unknown>>;
+          "import_session_id"?: string;
+          "import_session_ids"?: Array<string>;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -21632,6 +21635,7 @@ export interface operations {
       content: {
         "application/json": {
           "edits"?: Array<Record<string, unknown>>;
+          "import_session_id"?: string;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -23316,6 +23320,11 @@ export interface operations {
               "workload_shape_id"?: string;
             }) | null;
             "skipped"?: Array<{
+              "fields": Array<string>;
+              "group": number;
+              "protocol"?: string;
+            }>;
+            "withheld_credentials"?: Array<{
               "fields": Array<string>;
               "group": number;
               "protocol"?: string;
@@ -50133,6 +50142,7 @@ export interface operations {
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -65488,6 +65498,7 @@ export interface operations {
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -66373,6 +66384,7 @@ export interface operations {
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -67162,6 +67174,7 @@ export interface operations {
             }) | null;
             "scenario_mode"?: string;
             "script_shakeout"?: boolean;
+            "source_scenario_id"?: string;
             "start_delay"?: string;
             "telemetry_acceptance_policy_id"?: string;
             "telemetry_budget_policy_id"?: string;
@@ -68047,6 +68060,7 @@ export interface operations {
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -125695,6 +125709,7 @@ export interface operations {
             "path"?: string;
             "value"?: unknown;
           }>;
+          "import_session_id"?: string;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -126440,9 +126455,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "expires_at"?: (string) | null;
             "fidelity_report"?: Record<string, unknown>;
             "findings": Array<Record<string, unknown>>;
             "import_draft_expires_at"?: (string) | null;
+            "import_session_id"?: string;
             "readiness": Record<string, unknown>;
             "script": ({
               "actions": Array<{
@@ -127994,6 +128011,7 @@ export interface operations {
                   "runtime_settings"?: (Record<string, unknown>) | null;
                   "scenario_mode"?: string;
                   "script_shakeout"?: boolean;
+                  "source_scenario_id"?: string;
                   "start_delay"?: string;
                   "telemetry_acceptance_policy_id"?: string;
                   "telemetry_budget_policy_id"?: string;
@@ -195448,6 +195466,7 @@ export interface operations {
               }) | null;
               "scenario_mode"?: string;
               "script_shakeout"?: boolean;
+              "source_scenario_id"?: string;
               "start_delay"?: string;
               "telemetry_acceptance_policy_id"?: string;
               "telemetry_budget_policy_id"?: string;
@@ -227407,6 +227426,7 @@ export interface operations {
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;
@@ -239172,6 +239192,7 @@ export interface operations {
           }) | null;
           "scenario_mode"?: string;
           "script_shakeout"?: boolean;
+          "source_scenario_id"?: string;
           "start_delay"?: string;
           "telemetry_acceptance_policy_id"?: string;
           "telemetry_budget_policy_id"?: string;

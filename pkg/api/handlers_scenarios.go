@@ -21,6 +21,7 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	req.clientAuthoredRuntime = true
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	req.creationActor = testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}
 	projectID, projectErr := s.scenarioRequestProjectID(req)
@@ -224,6 +225,7 @@ func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	req.clientAuthoredRuntime = true
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	req.creationActor = testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}
 	existing, ok := s.runner.getScenarioForMutation(r.PathValue("id"))

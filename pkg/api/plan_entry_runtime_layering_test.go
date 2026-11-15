@@ -122,3 +122,38 @@ func TestDirectCreateTestRuntimeSettingsStillReplaceScenarioRoot(t *testing.T) {
 		t.Errorf("a direct runtime_settings row must replace the scenario root, think time = %+v", got)
 	}
 }
+
+// A plan saved with an entry row that sets fields the scenario root also sets
+// reaches the compiled run with the entry's values winning field by field,
+// while root fields the row does not name (in the same section and in others)
+// survive.
+func TestSavedPlanEntryOverrideWinsOverScenarioRootInTheCompiledRun(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	scenario := storeLayeringScenario(t, server)
+
+	row := `{"pacing":{"delay_ms":900},"env":{"REGION":"west"},"override_fields":["pacing.delay_ms","env.REGION"]}`
+	plan := &storage.ExecutionPlan{
+		Name: "plan",
+		Entries: []storage.ExecutionPlanEntry{{
+			ScenarioID: scenario.ID, RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema,
+			RuntimeOverrides: json.RawMessage(row),
+		}},
+	}
+	if status, message := server.validateExecutionPlan(plan); status != 0 {
+		t.Fatalf("validateExecutionPlan(%s) = (%d, %q), want accepted", row, status, message)
+	}
+	test := createPlanEntryTest(t, server, scenario.ID, string(plan.Entries[0].RuntimeOverrides))
+	group := test.Groups[0]
+	if got := group.script.Config.Pacing; got.DelayMs != 900 || got.Type != "fixed_delay" {
+		t.Errorf("pacing = %+v, want the entry's delay over the root's type", got)
+	}
+	if target := group.script.Actions[0].Target; target != "/west" {
+		t.Errorf("entry env did not win over the scenario root: target = %q", target)
+	}
+	if got := group.script.Config.ThinkTime; got.Type != "fixed" || got.MeanMs != 250 {
+		t.Errorf("scenario think time lost under the entry row: %+v", got)
+	}
+	if len(group.redactionRules) == 0 {
+		t.Errorf("scenario redaction rule lost under the entry row")
+	}
+}

@@ -5143,6 +5143,23 @@ describe('NewTestPage', () => {
     expect(apiMock.createScenarioSchedule).not.toHaveBeenCalled()
   })
 
+  it('refuses to save a run draft holding a typed credential and says which one', async () => {
+    await renderAuditPage()
+    await act(async () => auditButton('Save draft')?.click())
+    const saved = readNewTestDraft('project-1', 'app-1')!
+    // A draft holding a typed default header (as an earlier version wrote it).
+    const typed = { ...saved, runDefaultOverrides: { ...saved.runDefaultOverrides, runtime_settings: { ...saved.runDefaultOverrides.runtime_settings, http: { default_headers: { 'X-Api-Key': 'typed-key' } } } } }
+    window.sessionStorage.setItem('apexload.newTest.draft.v1.project-1.app-1', JSON.stringify(typed))
+    await act(async () => root.render(null))
+    await renderAuditPage()
+    await act(async () => auditButton('Restore saved draft')?.click())
+    await flushPromises()
+    window.sessionStorage.clear()
+    await act(async () => auditButton('Save draft')?.click())
+    expect(container.textContent).toContain('http.default_headers.X-Api-Key (run defaults)')
+    expect(JSON.stringify(Object.values(window.sessionStorage))).not.toContain('typed-key')
+  })
+
   it('keeps a missing saved reservation bound and applies current policies when restoring a new schedule draft', async () => {
     await renderAuditPage()
     await act(async () => auditButton('Save draft')?.click())

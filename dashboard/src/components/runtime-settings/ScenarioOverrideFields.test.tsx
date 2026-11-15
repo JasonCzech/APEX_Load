@@ -76,6 +76,13 @@ describe('SecretOverrideInput', () => {
     expect(onChange.mock.calls.map(call => call[0])).toEqual(['typed', ''])
   })
 
+  it('names the project secret a reference binds', () => {
+    render(<SecretOverrideInput label="Auth token" value="{{secret.API_TOKEN}}" inheritsValue={false} onChange={vi.fn()} />)
+    expect(container.textContent).toContain('Uses project secret API_TOKEN')
+    render(<SecretOverrideInput label="Auth token" value="typed-value" inheritsValue={false} onChange={vi.fn()} />)
+    expect(container.textContent).not.toContain('Uses project secret')
+  })
+
   it('restores a stored secret when text typed over it is erased', () => {
     const onChange = vi.fn()
     function Stateful() {

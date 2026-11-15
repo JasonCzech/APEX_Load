@@ -319,3 +319,21 @@ func TestNonCredentialNameExemptsOnlyTokenEndpointAndSASPolicyName(t *testing.T)
 		}
 	}
 }
+
+// API-key header names qualified by the service that issues the key are
+// always sensitive, in any letter case; a bare *-key name is not.
+func TestAlwaysSensitiveHeaderQualifiedKeyNamesInAnyCase(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"Ocp-Apim-Subscription-Key", "x-functions-key", "X-Subscription-Key", "x-license-key", "x-rapidapi-key", "X-Rapidapi-Key", "X-RapidAPI-Key", "X-JWT-Assertion"} {
+		for _, spelling := range []string{name, strings.ToLower(name), strings.ToUpper(name)} {
+			if !AlwaysSensitiveHeader(spelling) {
+				t.Errorf("AlwaysSensitiveHeader(%q) = false, want true", spelling)
+			}
+		}
+	}
+	for _, name := range []string{"Idempotency-Key", "Sec-WebSocket-Key", "x-partition-key", "X-Request-Id", "X-Tenant"} {
+		if AlwaysSensitiveHeader(name) {
+			t.Errorf("AlwaysSensitiveHeader(%q) = true, want false", name)
+		}
+	}
+}

@@ -179,6 +179,8 @@ export interface RuntimeSettingsGroupEditorProps {
   /** Scenario- or test-wide mounts: whether any member HTTP group runs ws_*
    *  steps, which gates the WebSocket section. Unset offers the section. */
   scopeUsesWebSocketSteps?: boolean
+  /** Server refusals keyed by override path, each shown beside its field. */
+  fieldErrors?: Readonly<Record<string, string>>
 }
 
 // A summary row that stands for one setting carries that setting's catalog
@@ -478,6 +480,7 @@ export default function RuntimeSettingsGroupEditor({
   applicableProtocols,
   scopeUsesLLMActions,
   scopeUsesWebSocketSteps,
+  fieldErrors,
 }: RuntimeSettingsGroupEditorProps) {
   const tabPrefix = useId()
   const [applyOpen, setApplyOpen] = useState(false)
@@ -757,6 +760,7 @@ export default function RuntimeSettingsGroupEditor({
         overridden={overriddenPath !== undefined}
         onReset={onReset ?? (() => resetPaths(path))}
         wide={wide}
+        error={fieldErrors?.[path]}
       >
         {control}
       </RuntimeOverrideField>
@@ -1110,6 +1114,14 @@ export default function RuntimeSettingsGroupEditor({
       const keptCapture = report?.exchangeCaptureNotCopiedTargets ?? []
       if (keptCapture.length > 0) {
         notices.push(`Exchange capture not copied to ${keptCapture.map(nameOf).join(', ')}: it records HTTP exchanges only, so ${keptCapture.length === 1 ? 'that group keeps its own setting' : 'those groups keep their own setting'}.`)
+      }
+      // A caller that does not report what it wrote (older callers) is
+      // treated as having applied every target it did not report as skipped.
+      const skippedTargets = new Set([...missing, ...(report?.uncopyableCredentialTargets ?? []).map(blocked => blocked.target)])
+      const applied = report?.appliedTargets ?? applyTargets.filter(target => !skippedTargets.has(target))
+      if (applied.length > 0) notices.unshift(`Applied to ${applied.map(nameOf).join(', ')}.`)
+      for (const withheld of report?.withheldCredentialTargets ?? []) {
+        notices.push(`Credentials are not copied between groups: ${nameOf(withheld.target)} keeps its own ${withheld.paths.join(', ')}.`)
       }
     }
     const notice = notices.length > 0 ? notices.join(' ') : null
@@ -2791,6 +2803,7 @@ export default function RuntimeSettingsGroupEditor({
         {applyOpen && (
           <div className="runtime-apply-panel">
             <p>Copy {groupLabel(focusGroup, index)}’s effective runtime to:</p>
+            <p className="form-hint" data-testid="runtime-apply-replace-hint">Each selected group’s runtime overrides are replaced, and values it inherited from the source become group overrides. Env, redaction rules and credentials stay with each group.</p>
             {groups.map((group, groupIndex) => {
               if (groupIndex === index) return null
               return (

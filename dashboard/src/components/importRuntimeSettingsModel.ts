@@ -791,7 +791,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.send' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.server' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.bypass' },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username' },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username', credentialReference: true },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.password', credentialReference: true },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_reviewed_javascript' },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_review_required' },

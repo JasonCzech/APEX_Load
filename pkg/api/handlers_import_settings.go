@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -116,9 +118,13 @@ type ImportSettingsChange struct {
 	Value     json.RawMessage `json:"value"`
 }
 type ImportSettingsRequest struct {
-	Script   *dsl.Script            `json:"script"`
-	Category string                 `json:"category"`
-	Changes  []ImportSettingsChange `json:"changes"`
+	Script *dsl.Script `json:"script"`
+	// ImportSessionID names the protected import candidate of a draft that
+	// carries no draft capability (a credential-free import). The apply
+	// replaces that candidate with the edited one so the commit still uses it.
+	ImportSessionID string                 `json:"import_session_id,omitempty"`
+	Category        string                 `json:"category"`
+	Changes         []ImportSettingsChange `json:"changes"`
 }
 type ImportSettingsResponse struct {
 	Script                    *dsl.Script                `json:"script"`
@@ -128,6 +134,10 @@ type ImportSettingsResponse struct {
 	Findings                  []importreview.Finding     `json:"findings"`
 	Readiness                 importreview.Readiness     `json:"readiness"`
 	SecretBindingRequirements []SecretBindingRequirement `json:"secret_binding_requirements"`
+	// ImportSessionID and ExpiresAt name the protected candidate that replaced
+	// the request's import_session_id; absent when none was replaced.
+	ImportSessionID string     `json:"import_session_id,omitempty"`
+	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 }
 
 // handleImportSettings applies one category atomically to the exact import draft.
@@ -143,13 +153,20 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var claim *importDraftAttestationClaim
-	if importDraftAttestationToken(req.Script) != "" || isJMeterBatchChildDraft(req.Script) {
+	if token := importDraftAttestationToken(req.Script); token != "" || isJMeterBatchChildDraft(req.Script) {
 		var err error
 		claim, err = s.claimImportDraftMutation(r, req.Script)
 		if err != nil {
 			if writeImportDraftBusy(w, err) {
 				return
 			}
+			writeError(w, 409, "Import draft is stale or expired; re-import to continue")
+			return
+		}
+		// Every server-issued capability travels with the credential-policy
+		// marker. A token without it was hand-built or altered; applying it
+		// statelessly would skip the claim's busy and stale fences.
+		if claim == nil && token != "" {
 			writeError(w, 409, "Import draft is stale or expired; re-import to continue")
 			return
 		}
@@ -168,22 +185,13 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 	if target == nil || !s.requireDomainFeatureForProject(w, target.ProjectID, featureIDForImportProfile(profile)) {
 		return
 	}
-	draft, fieldErrors := applyImportSettings(target, req.Category, req.Changes)
+	draft, fieldErrors := applyImportSettingsWithContext(r.Context(), target, req.Category, req.Changes)
 	if len(fieldErrors) > 0 {
 		writeJSON(w, 422, map[string]any{"error": "Check the highlighted settings", "field_errors": fieldErrors})
 		return
 	}
 
-	// Rebuild runtime coverage from the current draft; preserved source files remain untouched.
-	if draft.Metadata != nil && draft.Metadata.Import != nil && draft.Metadata.Import.Preserved["runtime_settings_parity"] != nil {
-		parity := buildValidationRuntimeSettingsParity(draft)
-		if len(parity) > 0 {
-			if draft.Metadata.Import.Preserved == nil {
-				draft.Metadata.Import.Preserved = map[string]any{}
-			}
-			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
-		}
-	}
+	refreshImportSettingsParity(draft)
 	// Every apply re-evaluates the draft it returns, with the project's
 	// secrets, so a new {{secret.*}} reference or proxy binding shows in the
 	// readiness and the replay preflight at once. The rotated attestation below
@@ -213,6 +221,10 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 	if selectsTLS || preservedReplayPreflight(target) != nil {
 		attachImportReplayPreflight(draft, profile, repairReplayPreflight(draft, target, resolver))
 	}
+	// Only a request that arrived without a capability names a separate
+	// protected candidate: a capability's rotation below retires the session
+	// it wraps, so replacing that one again would always fail.
+	requestHadCapability := claim != nil
 	var expiry *time.Time
 	if claim != nil {
 		expires, rotateErr := s.completeImportDraftMutation(r, claim, draft)
@@ -222,14 +234,134 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 				expiry = &expires
 			}
 		} else {
+			// The degraded tokenless draft stays saveable through the trusted
+			// import path, so the apply still succeeds; record why the
+			// capability and its expiry are missing.
+			slog.Warn("import settings draft capability rotation failed; returning a tokenless draft", "error", rotateErr)
 			stripImportDraftAttestation(draft)
 		}
 	}
+	var sessionID string
+	var sessionExpiry *time.Time
+	if !requestHadCapability && strings.TrimSpace(req.ImportSessionID) != "" {
+		id, expires, rotateErr := s.replaceImportSettingsCandidateSession(r, req)
+		if rotateErr != nil {
+			// The draft stays saveable through the legacy path; the client
+			// drops the session it sent, and the uploaded source is not kept.
+			slog.Warn("import settings could not replace the protected import candidate", "error", rotateErr)
+		} else {
+			sessionID = id
+			if !expires.IsZero() {
+				sessionExpiry = &expires
+			}
+		}
+	}
 	s.recordAuditEvent(r, "script.import.settings", "success", "script", draft.Name, draft.ProjectID, map[string]any{"category": req.Category, "changes": len(req.Changes)})
-	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements})
+	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements, ImportSessionID: sessionID, ExpiresAt: sessionExpiry})
+}
+
+// refreshImportSettingsParity rebuilds runtime coverage from the current
+// draft; preserved source files remain untouched.
+func refreshImportSettingsParity(draft *dsl.Script) {
+	if draft.Metadata != nil && draft.Metadata.Import != nil && draft.Metadata.Import.Preserved["runtime_settings_parity"] != nil {
+		parity := buildValidationRuntimeSettingsParity(draft)
+		if len(parity) > 0 {
+			if draft.Metadata.Import.Preserved == nil {
+				draft.Metadata.Import.Preserved = map[string]any{}
+			}
+			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
+		}
+	}
+}
+
+// replaceImportSettingsCandidateSession applies the same settings to the
+// protected candidate named by req.ImportSessionID. A protected commit uses
+// the candidate rather than the submitted draft, so without this the client
+// must drop the session after an apply and the uploaded source is not retained.
+func (s *Server) replaceImportSettingsCandidateSession(r *http.Request, req ImportSettingsRequest) (string, time.Time, error) {
+	return s.replaceProtectedImportCandidateSession(r, req.Script, req.ImportSessionID, func(candidate *dsl.Script) (*dsl.Script, error) {
+		draft, fieldErrors := applyImportSettingsWithContext(r.Context(), candidate, req.Category, req.Changes)
+		if len(fieldErrors) > 0 {
+			return nil, fmt.Errorf("settings do not apply to the protected candidate: %v", fieldErrors)
+		}
+		refreshImportSettingsParity(draft)
+		if _, err := importreview.RefreshDependencies(draft); err != nil {
+			return nil, err
+		}
+		return draft, nil
+	})
+}
+
+// replaceProtectedImportCandidateSession claims the protected candidate named
+// by sessionID for a draft that carries no draft capability, applies mutate to
+// the candidate's own script, and registers the result as a new candidate
+// carrying the original upload and credential requirements, then retires the
+// old one. The mutation runs on the server's candidate, never on the
+// submitted draft, so the commit keeps its importer trust.
+func (s *Server) replaceProtectedImportCandidateSession(
+	r *http.Request,
+	script *dsl.Script,
+	sessionID string,
+	mutate func(*dsl.Script) (*dsl.Script, error),
+) (string, time.Time, error) {
+	if script == nil || script.Metadata == nil || script.Metadata.Import == nil {
+		return "", time.Time{}, errors.New("draft has no import source")
+	}
+	profile := strings.ToLower(strings.TrimSpace(script.Metadata.Import.Source))
+	projectID := script.ProjectID
+	if authorized, scoped := authorizedProjectFromRequest(r); scoped {
+		projectID = authorized
+	}
+	candidate, claim, err := s.claimProtectedImportCandidateSession(r, profile, sessionID, projectID)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	release := true
+	defer func() {
+		clearProtectedImportCandidate(candidate)
+		if release {
+			s.releaseImportCandidateClaim(claim)
+		}
+	}()
+	if _, batched := scriptBatch(candidate.Script); batched {
+		return "", time.Time{}, errors.New("batched import candidates are replaced by their batch")
+	}
+	draft, err := mutate(candidate.Script)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if draft == nil {
+		return "", time.Time{}, errors.New("protected import candidate mutation returned no script")
+	}
+	id, expiresAt, err := s.registerImportCandidateSessionInternal(
+		r,
+		profile,
+		draft,
+		candidate.CredentialRequirements,
+		importCandidateSource{Bytes: candidate.RawSource, Format: candidate.RawSourceFormat},
+		candidate.ExpirationDisabled,
+	)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return "", time.Time{}, errors.New("protected import candidate was not created")
+	}
+	release = false
+	if err := s.completeImportCandidateClaim(r.Context(), claim); err != nil {
+		// The replacement is durable; the old candidate expires on its own.
+		slog.Warn("replaced protected import candidate was not retired", "error", err)
+	}
+	return id, expiresAt, nil
 }
 
 func applyImportSettings(source *dsl.Script, category string, changes []ImportSettingsChange) (*dsl.Script, map[string]string) {
+	return applyImportSettingsWithContext(context.Background(), source, category, changes)
+}
+
+// applyImportSettingsWithContext is applyImportSettings bound to a request:
+// the credential post-check stops when ctx ends and its probe work is capped.
+func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, category string, changes []ImportSettingsChange) (*dsl.Script, map[string]string) {
 	errors := map[string]string{}
 	raw, _ := json.Marshal(source)
 	var wire map[string]any
@@ -386,6 +518,7 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 		errors["category"] = "These settings could not be checked for credential material"
 		return nil, errors
 	}
+	budget := newImportSettingProbeBudget(ctx)
 	for _, change := range changes {
 		path := strings.Split(change.Path, ".")
 		key := change.Path
@@ -398,12 +531,19 @@ func applyImportSettings(source *dsl.Script, category string, changes []ImportSe
 				}
 			}
 		}
-		projections := []importSettingProjection{{tree: afterSafe, project: projectSafe}}
+		projections := []importSettingProjection{{tree: afterSafe, project: projectSafe, budget: budget}}
 		if change.Parameter == "" {
-			projections = append(projections, importSettingProjection{tree: maskedAfter, project: projectMasked})
+			projections = append(projections, importSettingProjection{tree: maskedAfter, project: projectMasked, budget: budget})
 		}
 		if importSettingChangedLeafDiffers(importSettingValue(after, path), importSettingValue(original, path), path, after, projections...) {
 			errors[key] = "Use Credentials for sensitive values"
+		}
+		if budget.cancelled {
+			return nil, map[string]string{"category": "The request was cancelled"}
+		}
+		if budget.exhausted {
+			errors[key] = "Too many credential-bearing values to check in one apply; apply fewer changes at a time"
+			break
 		}
 	}
 	if len(errors) > 0 {
@@ -600,6 +740,121 @@ func importSettingChangedLeavesWithPools(next, prior any) []importSettingChanged
 type importSettingProjection struct {
 	tree    map[string]any
 	project func(*dsl.Script) any
+	// budget, shared by every projection of one request, bounds the probe
+	// trees the credential post-check builds (nil: unbounded).
+	budget *importSettingProbeBudget
+}
+
+// The credential post-check builds a probe tree per candidate leaf and
+// projects it. These caps bound that work for one request whatever the shape
+// of the submitted values; the editor changes one entry at a time, far below
+// them.
+// The byte cap charges each probe its whole section, so a config section
+// larger than it would refuse even a one-field apply; the first
+// importSettingMinProbes probes therefore count only against the probe cap.
+const (
+	importSettingMaxProbes     = 512
+	importSettingMaxProbeBytes = 2 << 20
+	importSettingMinProbes     = 8
+)
+
+// importSettingProbeBudget counts the probe trees one request builds, stops
+// when the request ends, and caches the serialized section a probe starts
+// from so it is encoded once per request.
+type importSettingProbeBudget struct {
+	ctx       context.Context
+	probes    int
+	bytes     int
+	exhausted bool
+	cancelled bool
+	sections  map[string][]byte
+}
+
+func newImportSettingProbeBudget(ctx context.Context) *importSettingProbeBudget {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &importSettingProbeBudget{ctx: ctx, sections: map[string][]byte{}}
+}
+
+// stopped reports whether the post-check must stop: the request ended or
+// the probe budget ran out.
+func (b *importSettingProbeBudget) stopped() bool {
+	if b == nil {
+		return false
+	}
+	if !b.cancelled && b.ctx.Err() != nil {
+		b.cancelled = true
+	}
+	return b.cancelled || b.exhausted
+}
+
+// charge books one probe of size bytes and reports whether it may run.
+func (b *importSettingProbeBudget) charge(size int) bool {
+	if b == nil {
+		return true
+	}
+	if b.stopped() {
+		return false
+	}
+	b.probes++
+	b.bytes += size
+	if b.probes > importSettingMaxProbes || (b.probes > importSettingMinProbes && b.bytes > importSettingMaxProbeBytes) {
+		b.exhausted = true
+		return false
+	}
+	return true
+}
+
+// importSettingProbeBase returns the serialized tree a probe for the leaf at
+// full starts from. Both masking projections read only the section that holds
+// an editable setting (the masked one projects Config alone; the safe one
+// changes only import metadata), so a probe carries just that section rather
+// than the whole script with its actions.
+func importSettingProbeBase(tree map[string]any, full []string, budget *importSettingProbeBudget) ([]byte, bool) {
+	base := tree
+	section := ""
+	if len(full) > 1 && (full[0] == "config" || full[0] == "parameters") {
+		section = full[0]
+		base = map[string]any{section: tree[section]}
+	}
+	if budget != nil {
+		if raw, ok := budget.sections[section]; ok {
+			return raw, budget.charge(len(raw))
+		}
+	}
+	raw, err := json.Marshal(base)
+	if err != nil {
+		return nil, false
+	}
+	if budget != nil {
+		budget.sections[section] = raw
+		return raw, budget.charge(len(raw))
+	}
+	return raw, true
+}
+
+// importSettingProbeScript is the script the probe base becomes with text at
+// full.
+func importSettingProbeScript(text string, full []string, tree map[string]any, projections []importSettingProjection) (*dsl.Script, bool) {
+	var budget *importSettingProbeBudget
+	if len(projections) > 0 {
+		budget = projections[0].budget
+	}
+	raw, ok := importSettingProbeBase(tree, full, budget)
+	if !ok {
+		return nil, false
+	}
+	var probe map[string]any
+	if decodeImportSettingJSON(raw, &probe) != nil || !importSettingReplaceLeaf(probe, full, text) {
+		return nil, false
+	}
+	probeRaw, _ := json.Marshal(probe)
+	var script dsl.Script
+	if json.Unmarshal(probeRaw, &script) != nil {
+		return nil, false
+	}
+	return &script, true
 }
 
 func importSettingProjectTree(script *dsl.Script, project func(*dsl.Script) any) map[string]any {
@@ -620,6 +875,9 @@ func importSettingProjectTree(script *dsl.Script, project func(*dsl.Script) any)
 // other material a projection hides stays refused.
 func importSettingChangedLeafDiffers(next, prior any, path []string, tree map[string]any, projections ...importSettingProjection) bool {
 	for _, leaf := range importSettingChangedLeavesWithPools(next, prior) {
+		if len(projections) > 0 && projections[0].budget.stopped() {
+			return true
+		}
 		full := append(slices.Clip(path), leaf.at...)
 		want := importSettingValue(tree, full)
 		differs := false
@@ -723,22 +981,13 @@ func importSettingStripReferenceUserinfo(text string) (string, bool) {
 // importSettingProjectLeaf projects tree with text at full through each
 // projection and returns the leaf each one produces, in order.
 func importSettingProjectLeaf(text string, full []string, tree map[string]any, projections []importSettingProjection) ([]any, bool) {
-	raw, err := json.Marshal(tree)
-	if err != nil {
-		return nil, false
-	}
-	var probe map[string]any
-	if decodeImportSettingJSON(raw, &probe) != nil || !importSettingReplaceLeaf(probe, full, text) {
-		return nil, false
-	}
-	probeRaw, _ := json.Marshal(probe)
-	var script dsl.Script
-	if json.Unmarshal(probeRaw, &script) != nil {
+	script, ok := importSettingProbeScript(text, full, tree, projections)
+	if !ok {
 		return nil, false
 	}
 	out := make([]any, 0, len(projections))
 	for _, projection := range projections {
-		out = append(out, importSettingValue(importSettingProjectTree(&script, projection.project), full))
+		out = append(out, importSettingValue(importSettingProjectTree(script, projection.project), full))
 	}
 	return out, true
 }
@@ -770,10 +1019,6 @@ func importSettingLeafKeepsMaskedMaterial(text string, projected []any, pool *im
 	if len(hidden) == 0 {
 		return false
 	}
-	raw, err := json.Marshal(tree)
-	if err != nil {
-		return false
-	}
 	imported := map[string]struct{}{}
 	seen := map[string]struct{}{}
 	for _, prior := range pool.values {
@@ -785,17 +1030,15 @@ func importSettingLeafKeepsMaskedMaterial(text string, projected []any, pool *im
 			continue
 		}
 		seen[priorText] = struct{}{}
-		var probe map[string]any
-		if decodeImportSettingJSON(raw, &probe) != nil || !importSettingReplaceLeaf(probe, full, priorText) {
-			continue
-		}
-		probeRaw, _ := json.Marshal(probe)
-		var script dsl.Script
-		if json.Unmarshal(probeRaw, &script) != nil {
+		script, ok := importSettingProbeScript(priorText, full, tree, projections)
+		if !ok {
+			if len(projections) > 0 && projections[0].budget.stopped() {
+				return false
+			}
 			continue
 		}
 		for _, projection := range projections {
-			projected, ok := importSettingValue(importSettingProjectTree(&script, projection.project), full).(string)
+			projected, ok := importSettingValue(importSettingProjectTree(script, projection.project), full).(string)
 			if !ok {
 				continue
 			}

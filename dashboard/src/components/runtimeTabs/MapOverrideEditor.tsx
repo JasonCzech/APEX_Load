@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
-import { isSensitiveCredentialPreviewHeader } from '../credentialPreviewPolicy'
 import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
+import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { type ProtocolOverrideFieldSpec } from '../runtime-settings/protocolOverrideFieldSpecs'
 
@@ -42,13 +42,30 @@ function credentialKey(spec: ProtocolOverrideFieldSpec, key: string): boolean {
   if (!name) return false
   switch (spec.credentialKeys) {
     case 'setting': return isSensitiveSettingName(name)
-    case 'header': return isSensitiveCredentialPreviewHeader(name)
+    case 'header': return isRuntimeSensitiveHeader(name)
     case 'capability': return isSensitiveSettingName(name) || isCredentialCapabilityKey(name)
     default: return false
   }
 }
 
 const hasKey = (record: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(record, key)
+
+/**
+ * Maps whose keys the run reads in any letter case as one name (gRPC metadata
+ * names), where an execution plan refuses case-variant keys
+ * (executionPlanCaseInsensitiveMaps). Other map keys are case-sensitive.
+ */
+const CASE_INSENSITIVE_MAP_PATHS = new Set(['grpc.metadata'])
+
+/** Groups of keys that differ only in letter case, each in key order. */
+function caseVariantKeyGroups(keys: string[]): string[][] {
+  const groups = new Map<string, string[]>()
+  for (const key of keys) {
+    const folded = key.toLowerCase()
+    groups.set(folded, [...(groups.get(folded) ?? []), key])
+  }
+  return [...groups.values()].filter(group => group.length > 1)
+}
 
 /**
  * One map value input. A capability keeps the type it has (a string stays a
@@ -69,7 +86,10 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
   /** Returns the key to inheriting from the layers below. */
   onInherit: () => void
 }) {
-  const [pending, setPending] = useState<string | null>(null)
+  // Text the field shows instead of the stored value: an entry that does not
+  // parse (invalid), or one that parses but would not show as typed (a
+  // trailing "12." of a number being typed), kept until the field is left.
+  const [draft, setDraft] = useState<{ text: string, invalid: boolean } | null>(null)
   const masked = value === REDACTED_SECRET
   const type = capability ? capabilityType(value) : 'text'
   // Erasing typed text over a masked value returns the key to what it was
@@ -94,26 +114,26 @@ function MapValueInput({ label, value, capability, secret, readOnly, owned, onVa
       spellCheck={secret ? false : undefined}
       readOnly={readOnly}
       aria-label={label}
-      aria-invalid={pending !== null ? true : undefined}
-      value={pending ?? (masked ? '' : capabilityText(value))}
+      aria-invalid={draft?.invalid ? true : undefined}
+      value={draft?.text ?? (masked ? '' : capabilityText(value))}
       placeholder={masked ? 'Stored secret (unchanged)' : undefined}
-      onBlur={() => setPending(null)}
+      onBlur={() => setDraft(null)}
       onChange={event => {
         if (readOnly) return
         const text = event.target.value
         const restore = restoreFor(text)
         if (restore) {
-          setPending(null)
+          setDraft(null)
           if (restore === 'mask') onValue(REDACTED_SECRET)
           else onInherit()
           return
         }
         const parsed = parseCapability(text, type)
         if (parsed === NOT_PARSED) {
-          setPending(text)
+          setDraft({ text, invalid: true })
           return
         }
-        setPending(null)
+        setDraft(capabilityText(parsed) === text ? null : { text, invalid: false })
         onValue(parsed)
       }}
     />
@@ -157,6 +177,8 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
     </button>
   )
   const newParsed = capability ? parseCapability(newValue, newType) : newValue
+  const caseVariants = caseVariantKeyGroups(entries.map(([key]) => key))
+  const caseInsensitive = CASE_INSENSITIVE_MAP_PATHS.has(spec.path)
   return (
     <div className="runtime-override-kv-table" role="group" aria-label={spec.label}>
       <span>{spec.label}</span>
@@ -166,6 +188,13 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
         </p>
       )}
       {entries.length === 0 && removed.length === 0 && <p className="form-hint">No entries.</p>}
+      {caseVariants.map(group => (
+        <p key={group.join('\u0000')} className="form-hint runtime-override-kv-warning" role="status" data-testid="map-override-case-variant-warning">
+          {caseInsensitive
+            ? `${group.join(', ')} are one name in any letter case, so an execution plan refuses them. Keep one.`
+            : `${group.join(', ')} differ only in letter case. They are kept as separate keys.`}
+        </p>
+      ))}
       {entries.map(([key, value]) => (
         <div key={key} className="runtime-override-kv-row" data-override-path={keyPath(key)}>
           <code>{key}</code>

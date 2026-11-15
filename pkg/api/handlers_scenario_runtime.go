@@ -45,6 +45,10 @@ type ApplyRuntimeToGroupsResponse struct {
 	Scenario *StoredScenario            `json:"scenario"`
 	Applied  int                        `json:"applied"`
 	Skipped  []ApplyRuntimeToGroupsSkip `json:"skipped,omitempty"`
+	// WithheldCredentials names, per applied target, the credential fields
+	// the copy left out: credentials are never copied between groups, so
+	// that target keeps its own value or keeps inheriting it.
+	WithheldCredentials []ApplyRuntimeToGroupsSkip `json:"withheld_credentials,omitempty"`
 	// contentRevision is the revision a guarded write committed (its ETag).
 	contentRevision string
 	// fields is the normalized field list the request named (for the audit).
@@ -280,6 +284,7 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 	refs := cloneScenarioScriptRefs(stored.Scripts)
 
 	skipped := []ApplyRuntimeToGroupsSkip{}
+	var withheldCredentials []ApplyRuntimeToGroupsSkip
 	applied := 0
 	seenTargets := map[int]bool{}
 	for _, target := range req.TargetGroups {
@@ -325,6 +330,22 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 		if slices.Contains(applicable, "browser_emulation") && protocolFamilyIsBrowser(proto) {
 			refs[target].RuntimeSettings = browserReadBrowserEmulation(refs[target].RuntimeSettings)
 		}
+		// The target's inherited layers name the map keys the copy must
+		// clear when it lists a map key by key.
+		var inheritedTargets []*RuntimeSettingsOverride
+		if targetStored, ok := tr.scripts[refs[target].ScriptID]; ok && targetStored != nil && targetStored.Script != nil {
+			inheritedTargets = append(inheritedTargets, runtimeSettingsFromScriptConfig(targetStored.Script.Config))
+		}
+		inheritedTargets = append(inheritedTargets, stored.RuntimeSettings)
+		var withheld []string
+		for _, field := range []string{"base_url", "http", "browser_config", "java_vuser"} {
+			if !slices.Contains(applicable, field) {
+				continue
+			}
+			var paths []string
+			refs[target].RuntimeSettings, paths = keepTargetCopiedCredentials(refs[target].RuntimeSettings, priorTargetRuntime, field, inheritedTargets...)
+			withheld = append(withheld, paths...)
+		}
 		for _, section := range runtimeProtocolOverrideSections {
 			if !slices.Contains(applicable, section) {
 				continue
@@ -332,16 +353,13 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 			if blocked := runtimeProtocolUncopyableCredentialPaths(refs[target].RuntimeSettings, section); len(blocked) > 0 {
 				return nil, true, fmt.Errorf("source group %d %s carry credentials, which are never copied between groups; remove them from the source (use the section's secret fields) or leave %s out of the copy", req.SourceGroup, strings.Join(blocked, ", "), section)
 			}
-			// The target's inherited layers name the map keys the copy
-			// must clear when it lists a map key by key.
-			var inheritedTargets []*RuntimeSettingsOverride
-			if targetStored, ok := tr.scripts[refs[target].ScriptID]; ok && targetStored != nil && targetStored.Script != nil {
-				inheritedTargets = append(inheritedTargets, runtimeSettingsFromScriptConfig(targetStored.Script.Config))
+			if runtimeProtocolSectionPresent(refs[target].RuntimeSettings, section) {
+				withheld = append(withheld, runtimeProtocolCredentialFieldPaths(refs[target].RuntimeSettings, section)...)
 			}
-			inheritedTargets = append(inheritedTargets, stored.RuntimeSettings)
 			refs[target].RuntimeSettings = keepTargetProtocolCredentials(refs[target].RuntimeSettings, priorTargetRuntime, section, inheritedTargets...)
 		}
 		if slices.Contains(applicable, "soap") {
+			withheld = append(withheld, runtimeCopyCredentialFieldPaths(refs[target].RuntimeSettings, "soap")...)
 			sourceToken := soapUsernameTokenOf(refs[target].RuntimeSettings)
 			refs[target].RuntimeSettings = keepTargetSOAPCredentials(refs[target].RuntimeSettings, priorTargetRuntime)
 			if sourceToken != nil && (sourceToken.Username != "" || sourceToken.Password != "") {
@@ -350,6 +368,9 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 					return nil, true, fmt.Errorf("target group %d has no SOAP WS-Security credentials of its own; WS-Security credentials are not copied between groups, so enter them for that group first", target)
 				}
 			}
+		}
+		if len(withheld) > 0 {
+			withheldCredentials = append(withheldCredentials, ApplyRuntimeToGroupsSkip{Group: target, Protocol: proto, Fields: withheld})
 		}
 		applied++
 	}
@@ -443,11 +464,12 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 	tr.contentRevision++
 
 	return &ApplyRuntimeToGroupsResponse{
-		contentRevision: revision,
-		Scenario:        tr.enrichScenarioSummaryLocked(&updated),
-		Applied:         applied,
-		Skipped:         skipped,
-		fields:          fields,
+		contentRevision:     revision,
+		Scenario:            tr.enrichScenarioSummaryLocked(&updated),
+		Applied:             applied,
+		Skipped:             skipped,
+		WithheldCredentials: withheldCredentials,
+		fields:              fields,
 	}, true, nil
 }
 

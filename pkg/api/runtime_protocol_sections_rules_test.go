@@ -258,8 +258,13 @@ func TestRuntimeProtocolTokenURLAndNetworkAddressAreCredentialURLs(t *testing.T)
 	if strings.Contains(string(masked), secret) {
 		t.Fatalf("mask leaks: %s", masked)
 	}
-	protected, values, err := protectRuntimeOverrideSecrets("scope", 0, nil, override, false)
-	if err != nil || len(values) != 2 {
+	// A sealed token endpoint could not pass the HTTPS endpoint validation,
+	// so protect refuses a credential query there; network.address seals.
+	if _, _, err := protectRuntimeOverrideSecrets("scope", 0, nil, override, false); err == nil || !strings.Contains(err.Error(), "kafka.oauth.token_url") {
+		t.Fatalf("protect accepted a token URL credential query: %v", err)
+	}
+	protected, values, err := protectRuntimeOverrideSecrets("scope", 0, nil, &RuntimeSettingsOverride{Network: override.Network}, false)
+	if err != nil || len(values) != 1 {
 		t.Fatalf("protect: values=%v err=%v", values, err)
 	}
 	if payload, _ := json.Marshal(protected); strings.Contains(string(payload), secret) {

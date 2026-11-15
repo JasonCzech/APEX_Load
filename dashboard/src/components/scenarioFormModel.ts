@@ -467,6 +467,27 @@ export function booleanSelectValue(value?: boolean): '' | 'true' | 'false' {
   return value ? 'true' : 'false'
 }
 
+function carriesRedactionMask(value: string): boolean {
+  const upper = value.toUpperCase()
+  return upper.includes('[REDACTED]') || upper.includes('%5BREDACTED%5D')
+}
+
+// What Copy from scenario does with the source's masked credentials, for the
+// builder's notice; empty when nothing was masked. Saving the copy sends the
+// source's id, so the server keeps each group's stored credentials when the
+// group keeps its script and name, and refuses the save naming any it cannot.
+export function copiedMaskedCredentialNotice(scenario: StoredScenario): string {
+  const rows = [
+    { name: 'Scenario defaults', runtime: scenario.runtime_settings },
+    ...[...(scenario.scripts || [])]
+      .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
+      .map((group, index) => ({ name: group.name || `Group ${index + 1}`, runtime: group.runtime_settings })),
+  ]
+  const masked = rows.filter(row => row.runtime && carriesRedactionMask(JSON.stringify(row.runtime))).map(row => row.name)
+  if (masked.length === 0) return ''
+  return `Stored credentials of ${masked.join(', ')} are kept from ${scenario.name}. If you change a group's script or name, re-enter its credentials before saving.`
+}
+
 export function scenarioFormStateFromStoredScenario(
   scenario: StoredScenario,
   fallbackScriptId: string,
@@ -475,6 +496,7 @@ export function scenarioFormStateFromStoredScenario(
   const groups = [...(scenario.scripts || [])]
     .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
     .map(group => scenarioFormGroupFromStored(group, fallbackScriptId))
+  const rootRuntime = scenario.runtime_settings
 
   return {
     name: cloneDraft ? `${scenario.name} (Copy)` : scenario.name,
@@ -497,7 +519,7 @@ export function scenarioFormStateFromStoredScenario(
     joint_evidence: scenario.joint_evidence ? structuredClone(scenario.joint_evidence) : undefined,
     telemetry_acceptance_policy_id: scenario.telemetry_acceptance_policy_id || undefined,
     telemetry_budget_policy_id: scenario.telemetry_budget_policy_id || undefined,
-    runtime_settings: scenario.runtime_settings ? structuredClone(scenario.runtime_settings) : undefined,
+    runtime_settings: rootRuntime ? structuredClone(rootRuntime) : undefined,
     assignment: cloneAssignment(scenario.assignment),
     data_pools: scenario.data_pools?.map(binding => cloneDraft ? {
       pool_id: binding.pool_id,
@@ -509,5 +531,8 @@ export function scenarioFormStateFromStoredScenario(
       selection_strategy: binding.selection_strategy,
       ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}),
     } : { ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only', ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) }),
+    // A copy keeps the source's masked credentials; its save names the source
+    // so the server restores them.
+    ...(cloneDraft && scenario.id ? { source_scenario_id: scenario.id } : {}),
   }
 }

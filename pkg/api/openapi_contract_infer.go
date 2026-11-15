@@ -1754,6 +1754,9 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 			if quoted {
 				property = quotedJSONScalarSchema(property)
 			}
+			if openAPIReadOnlyField(field) {
+				property.ReadOnly = true
+			}
 			properties[name] = property
 			if !omitEmpty {
 				required = append(required, name)
@@ -1927,6 +1930,20 @@ func jsonFieldTag(field *ast.Field) (string, bool, bool, bool) {
 		return "", false, false, false
 	}
 	return field.Names[0].Name, true, false, false
+}
+
+// openAPIReadOnlyField reports a field tagged openapi:"readonly": the server
+// sets it and ignores (or refuses) a client's value, so the contract marks it
+// readOnly.
+func openAPIReadOnlyField(field *ast.Field) bool {
+	if field.Tag == nil {
+		return false
+	}
+	tagValue, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(strings.Fields(tagValue), `openapi:"readonly"`)
 }
 
 // quotedJSONScalarSchema is a scalar's schema under the ",string" tag

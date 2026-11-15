@@ -5542,6 +5542,15 @@ func (o *sqliteStoreOverlay) ListTestsByStatus(a0 []string) ([]*storage.TestReco
 	return o.base().ListTestsByStatus(a0)
 }
 
+func (o *sqliteStoreOverlay) ListTestsMentioningRuntimeText(a0 string, a1 []string) ([]*storage.TestRecord, error) {
+	if fake, ok := o.fake.(interface {
+		ListTestsMentioningRuntimeText(string, []string) ([]*storage.TestRecord, error)
+	}); ok {
+		return fake.ListTestsMentioningRuntimeText(a0, a1)
+	}
+	return o.base().ListTestsMentioningRuntimeText(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListThresholdIncidents(a0 string, a1 int, a2 int, a3 storage.ThresholdIncidentFilter) ([]storage.ThresholdIncident, error) {
 	if fake, ok := o.fake.(interface {
 		ListThresholdIncidents(string, int, int, storage.ThresholdIncidentFilter) ([]storage.ThresholdIncident, error)

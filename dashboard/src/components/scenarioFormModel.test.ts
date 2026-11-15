@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ScenarioFormState } from '../types/scenarioAuthoring'
 import {
+  copiedMaskedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
@@ -12,6 +13,7 @@ import {
   withScenarioErrorHandlingFlag,
 } from './scenarioFormModel'
 import { setOverrideField } from './runtimeSettingsModel'
+import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
 import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
 
 describe('reseedScenarioGroups', () => {
@@ -265,5 +267,45 @@ describe('partial runtime overrides in the scenario form', () => {
     const runtime = scenarioFormStateFromStoredScenario(stored, 's').groups[0].runtimeSettings
     expect(runtime?.override_fields).toEqual(['http.version', 'run_logic.iterations'])
     expect(runtime?.run_logic).toEqual({ iterations: 6 })
+  })
+})
+
+describe('Copy from scenario with masked credentials', () => {
+  const stored = {
+    id: 'scenario', created_at: '', updated_at: '', script_count: 2, name: 'Source', duration: '1m',
+    scripts: [
+      {
+        name: 'Partial', script_id: 's', vusers: 1, order: 0,
+        runtime_settings: {
+          http: { version: '2', auth: { type: 'basic', username: '[REDACTED]', password: '[REDACTED]' } },
+          env: { API_TOKEN: '[REDACTED]', REGION: 'east' },
+          override_fields: ['http.version', 'http.auth.type', 'http.auth.username', 'http.auth.password', 'env.API_TOKEN', 'env.REGION'],
+        },
+      },
+      {
+        name: 'Whole section', script_id: 's', vusers: 1, order: 1,
+        runtime_settings: { http: { auth: { type: 'basic', username: 'svc', password: '[REDACTED]' } } },
+      },
+    ],
+  } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+
+  it('keeps the copied masks and names the source so a save keeps its stored credentials', () => {
+    const form = scenarioFormStateFromStoredScenario(stored, 's', true)
+    expect(form.source_scenario_id).toBe('scenario')
+    expect(form.groups[0].runtimeSettings?.override_fields).toContain('http.auth.password')
+    expect(JSON.stringify(form.groups[0].runtimeSettings)).toContain('[REDACTED]')
+    const payload = scenarioUpsertPayload(scenarioDraftFromForm(form))
+    expect(payload.source_scenario_id).toBe('scenario')
+    // Editing the original names no source.
+    const editing = scenarioFormStateFromStoredScenario(stored, 's')
+    expect(editing.source_scenario_id).toBeUndefined()
+    expect(scenarioUpsertPayload(scenarioDraftFromForm(editing)).source_scenario_id).toBeUndefined()
+  })
+
+  it('tells the author which groups keep stored credentials and when to re-enter them', () => {
+    const notice = copiedMaskedCredentialNotice(stored)
+    expect(notice).toContain('Stored credentials of Partial, Whole section are kept from Source')
+    expect(notice).toContain('re-enter its credentials')
+    expect(copiedMaskedCredentialNotice({ ...stored, scripts: [] } as typeof stored)).toBe('')
   })
 })

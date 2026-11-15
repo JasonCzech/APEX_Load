@@ -378,8 +378,13 @@ func projectTestGroupImportedRuntimeSource(script *dsl.Script) *TestGroupImporte
 // disclosure-safe state: the group's editable runtime override sections plus
 // the parameter/provenance projection. It deliberately excludes actions and
 // data-source contents, which can be large and cannot be edited here.
+//
+// Secret references (project and controller-reserved) are names, so they
+// stay in the digest: swapping one credential reference for another is an
+// edit a stale reader must conflict with. Literal credentials stay masked, so
+// the digest of an otherwise known row never reveals one.
 func testGroupEditableSettingsRevision(runtimeSettings *RuntimeSettingsOverride, script *dsl.Script) (string, error) {
-	maskedRuntime := maskRuntimeSettings(cloneRuntimeSettings(runtimeSettings))
+	maskedRuntime := maskRuntimeSettingsKeepingReferences(cloneRuntimeSettings(runtimeSettings))
 	editableRuntime := replaceRuntimeFields(nil, maskedRuntime, commandCenterEditableFieldList())
 	parameterSnapshot := testGroupParameterProjectionSnapshot(script)
 	parameters, err := projectTestGroupParameters(parameterSnapshot)
@@ -659,7 +664,11 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	merged := replaceRuntimeFields(storedSettings, incoming, normalizedFields)
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
-	merged = reconcileGroupRuntimeSecrets(merged, storedSettings)
+	report := &runtimeReconcileReport{}
+	merged = reconcileGroupRuntimeSecretsReporting(merged, storedSettings, report)
+	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
+		return nil, err
+	}
 	// Compare what is stored and applied: a partial row keeps only the values
 	// at its listed paths (the recompile drops the rest), so an unlisted value
 	// the client sent is not a change.
@@ -1483,10 +1492,11 @@ func runtimeSettingsAsApplied(settings *RuntimeSettingsOverride) *RuntimeSetting
 // compares the UNMASKED values: masking first would collapse a credential-only
 // edit (stored protected reference vs new plaintext) into the same redaction
 // sentinel on both sides and silently swallow the update as a no-op. Only the
-// emitted from/to payload is masked.
+// emitted from/to payload is masked; a project-secret reference is a name, so
+// the audit says which secret a credential bound before and after.
 func runtimeSettingsFieldChanges(before, after *RuntimeSettingsOverride, fields []string) map[string]any {
-	maskedBefore := maskRuntimeSettings(cloneRuntimeSettings(before))
-	maskedAfter := maskRuntimeSettings(cloneRuntimeSettings(after))
+	maskedBefore := maskRuntimeSettingsPortable(cloneRuntimeSettings(before))
+	maskedAfter := maskRuntimeSettingsPortable(cloneRuntimeSettings(after))
 	changes := map[string]any{}
 	for _, field := range fields {
 		// Under partial semantics the listed paths decide what applies, so

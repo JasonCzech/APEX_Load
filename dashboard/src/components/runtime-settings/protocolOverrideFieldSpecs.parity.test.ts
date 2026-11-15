@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import { RUNTIME_CONFIG_FIELDS } from '../../types/generated/runtimeConfigCatalog'
 import { normalizeRuntimeOverrideFieldPath, RUNTIME_PROTOCOL_OVERRIDE_SECTIONS } from '../runtimeSettingsModel'
-import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
+import { JMS_MESSAGE_VPN_HELP, KAFKA_EVENTHUBS_PROFILE_DEFAULTS, PROTOCOL_OVERRIDE_NUMBER_BOUNDS, protocolOverrideNumberIssue, protocolOverrideProfileDefault, PROTOCOL_OVERRIDE_FIELD_SPECS, PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS, type ProtocolOverrideSpecSection } from './protocolOverrideFieldSpecs'
 
 interface CatalogEntry {
   path: string
   label: string
+  /** The generated catalog type (boolean, int, select, string, ...). */
+  type: string
   options?: readonly string[]
   /** The catalog Default, or undefined when the entry states none. */
   defaultValue?: unknown
@@ -20,6 +22,7 @@ async function loadCatalog(): Promise<CatalogEntry[]> {
   return RUNTIME_CONFIG_FIELDS.map(field => ({
     path: field.path.replace(/^config\./, ''),
     label: field.label,
+    type: field.type,
     options: field.options,
     defaultValue: field.default,
     description: field.description ?? '',
@@ -70,6 +73,34 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
         }
       }
     }
+  })
+
+  // The editor control follows the catalog type: a boolean becomes a
+  // three-state toggle, a number a numeric field, and so on. A string has
+  // several controls (credential kinds, URL, multi-line text), and a string
+  // with catalog options is a select of them.
+  it('renders each field with a control its catalog type allows', async () => {
+    const allowed: Record<string, string[]> = {
+      boolean: ['bool'],
+      int: ['number'],
+      float: ['number'],
+      select: ['select'],
+      string: ['text', 'textarea', 'secret', 'identity', 'url', 'secret_name'],
+      string_list: ['list', 'brokers'],
+      key_value_map: ['map', 'capabilities'],
+      object: ['capabilities'],
+    }
+    const catalog = new Map((await loadCatalog()).map(entry => [entry.path, entry]))
+    const mismatches: string[] = []
+    for (const specs of Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS)) {
+      for (const spec of specs) {
+        const entry = catalog.get(spec.path)
+        if (!entry || spec.unsupported) continue
+        const kinds = [...(allowed[entry.type] ?? []), ...(entry.type === 'string' && entry.options ? ['select'] : [])]
+        if (!kinds.includes(spec.kind)) mismatches.push(`${spec.path}: ${entry.type} as ${spec.kind}`)
+      }
+    }
+    expect(mismatches).toEqual([])
   })
 
   it('uses only paths the API accepts in override_fields', () => {
@@ -200,5 +231,24 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
     // catalog_kafka_validation.go and kafka.go trim and lowercase the profile before comparing.
     expect(kafka).toMatch(/Profile:\s+strings\.ToLower\(strings\.TrimSpace\(stringValue\(cfg, "kafka_profile"\)\)\)/)
     expect(protocolOverrideProfileDefault('kafka.security_protocol', eventhubs({ 'kafka.profile': ' EventHubs ' }))).toBe('sasl_ssl')
+  })
+})
+
+describe('protocol credential source pairs parity with pkg/api', () => {
+  it('pairs the same credential halves as runtimeCredentialSourcePairs, in both directions', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../../pkg/api/runtime_credential_sources.go', import.meta.url), 'utf8') as string
+    const table = /var runtimeCredentialSourcePairs = \[\]\[2\]string\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
+    const goPairs: Record<string, string> = {}
+    for (const match of table.matchAll(/\{"([a-z_.]+)", "([a-z_.]+)"\}/g)) {
+      goPairs[match[1]] = match[2]
+      goPairs[match[2]] = match[1]
+    }
+    expect(Object.keys(goPairs).length).toBeGreaterThanOrEqual(8)
+    expect(Object.fromEntries(Object.entries(PROTOCOL_OVERRIDE_CREDENTIAL_SOURCE_PAIRS).sort())).toEqual(Object.fromEntries(Object.entries(goPairs).sort()))
+    // Every half is an override field the editor offers.
+    const specPaths = new Set(Object.values(PROTOCOL_OVERRIDE_FIELD_SPECS).flat().map(spec => spec.path))
+    for (const path of Object.keys(goPairs)) expect(specPaths.has(path), path).toBe(true)
   })
 })

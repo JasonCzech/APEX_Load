@@ -51,6 +51,8 @@ export type ScenarioUpsertPayload = {
   telemetry_budget_policy_id?: string
   runtime_settings?: RuntimeOverridePayload
   data_pools?: ScenarioDataPoolBinding[]
+  /** A copy's source scenario: a create keeps its stored credentials behind the copied masks. */
+  source_scenario_id?: string
 }
 
 export type CreateTestPayload = {
@@ -111,6 +113,7 @@ type ScenarioUpsertPayloadInput = ScenarioPayloadInput & {
   projectId?: string
   workloadShapeId?: string
   dataPools?: ScenarioDataPoolBinding[]
+  sourceScenarioId?: string
 }
 
 type CreateTestPayloadInput = ScenarioPayloadInput & {
@@ -365,6 +368,7 @@ export function buildScenarioUpsertPayload(input: ScenarioUpsertPayloadInput): S
   ...buildScenarioExecutionPayload(input), name: input.name.trim(),
   ...(input.projectId ? {project_id: input.projectId} : {}),
   ...(input.workloadShapeId !== undefined ? {workload_shape_id: input.workloadShapeId} : {}),
+  ...(input.sourceScenarioId ? {source_scenario_id: input.sourceScenarioId} : {}),
  }
 }
 

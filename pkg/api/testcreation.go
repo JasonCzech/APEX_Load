@@ -1340,6 +1340,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
+		if req.runtimeSecretReconcileErr != nil {
+			return nil, req.runtimeSecretReconcileErr
+		}
 	} else if req.ScenarioID != "" {
 		req.ScenarioID = tr.resolveRefKeyLocked(req.ScenarioID)
 		scenario, ok := tr.scenarios[req.ScenarioID]
@@ -1348,6 +1351,19 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
+		if req.runtimeSecretReconcileErr != nil {
+			return nil, req.runtimeSecretReconcileErr
+		}
+	} else if req.clientAuthoredRuntime {
+		// A run of scripts alone has no stored rows to echo.
+		if err := rejectAuthoredReservedRuntimeSecretReferences("run", req.RuntimeSettings, nil); err != nil {
+			return nil, err
+		}
+		for i := range req.Groups {
+			if err := rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, nil); err != nil {
+				return nil, err
+			}
+		}
 	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
 	for _, group := range req.Groups {
@@ -1415,6 +1431,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	for index := range groups {
 		groups[index].runtimeSecretScope = id
 		groups[index].iterationCompletion = req.TerminationMode == dsl.TerminationIterations
+		groups[index].literalRuntimeIdentities = req.planEntryRuntimeSettings
 	}
 	projectID, err := tr.resolveCreateTestProjectID(req.ProjectID, groups, revisionSource)
 	if err != nil {
@@ -1608,7 +1625,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err != nil {
 		return nil, err
 	}
-	protectedRuntimeSettings, _, err := protectRuntimeOverrideSecrets(id, -1, nil, effectiveRuntimeSettings, false)
+	protectRootRuntime := protectRuntimeOverrideSecrets
+	if req.planEntryRuntimeSettings {
+		protectRootRuntime = protectPlanEntryRuntimeOverrideSecrets
+	}
+	protectedRuntimeSettings, _, err := protectRootRuntime(id, -1, nil, effectiveRuntimeSettings, false)
 	if err != nil {
 		return nil, fmt.Errorf("protect test runtime credentials: %w", err)
 	}
@@ -1727,6 +1748,9 @@ const (
 	runtimeOverrideSecretProviderTimeout = 10 * time.Second
 	runtimeOverrideSecretAttemptLease    = 5 * time.Minute
 	runtimeOverrideSecretRecoveryRetry   = time.Minute
+	// runtimeOverrideSecretRecoverySweep is how often a controller rescans the
+	// provisioning journal for expired attempts it did not schedule itself.
+	runtimeOverrideSecretRecoverySweep = runtimeOverrideSecretAttemptLease
 )
 
 var errServiceAccountRuntimeSecretWrite = errors.New("service accounts cannot create project secrets from runtime credentials; configure the secret with an authorized human user and reference it with {{secret.NAME}}")
@@ -1857,7 +1881,7 @@ func (tr *TestRunner) persistRuntimeOverrideSecretValuesForResource(projectID, r
 	}
 	now := time.Now().UTC()
 	attempt.LeaseExpiresAt = now.Add(runtimeOverrideSecretAttemptLease)
-	created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(&storage.RuntimeSecretProvisioningAttempt{
+	journalRecord := &storage.RuntimeSecretProvisioningAttempt{
 		ID:                    attempt.ID,
 		ProjectID:             normalizeProjectID(projectID),
 		ResourceType:          resourceType,
@@ -1872,12 +1896,23 @@ func (tr *TestRunner) persistRuntimeOverrideSecretValuesForResource(projectID, r
 		SecretNames:           append([]string(nil), names...),
 		LeaseExpiresAt:        attempt.LeaseExpiresAt,
 		CreatedAt:             now,
-	})
+	}
+	created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(journalRecord)
+	if err == nil && !created && tr.holdsExecutionLeadership() {
+		// The journal admits one attempt per resource. An expired one left by
+		// a controller that died (or by a follower) is reconciled here on the
+		// leader, then the insert is retried once.
+		if reconcileErr := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); reconcileErr != nil {
+			slog.Warn("expired runtime credential provisioning recovery before save failed", "resource_type", resourceType, "resource_id", resourceID, "error", reconcileErr)
+		} else {
+			created, err = tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(journalRecord)
+		}
+	}
 	if err != nil {
 		return runtimeOverrideSecretAttempt{}, fmt.Errorf("begin durable runtime credential provisioning: %w", err)
 	}
 	if !created {
-		return runtimeOverrideSecretAttempt{}, fmt.Errorf("runtime credential provisioning is already in progress for this %s", resourceType)
+		return runtimeOverrideSecretAttempt{}, fmt.Errorf("an earlier runtime credential save for this %s is still being completed; retry in a few minutes", resourceType)
 	}
 	releaseActive := tr.markRuntimeOverrideSecretAttemptActive(attempt.ID)
 	defer releaseActive()
@@ -2172,6 +2207,11 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 	var rootRuntime *RuntimeSettingsOverride
 	if revisionSource != nil {
 		rootRuntime = revisionSource.RuntimeSettings
+		// A revised plan entry run keeps its plain usernames literal, as
+		// the run it revises did.
+		if revisionSource.ExecutionPlan != nil {
+			req.planEntryRuntimeSettings = true
+		}
 	} else if scenario != nil {
 		rootRuntime = scenario.RuntimeSettings
 	}
@@ -2186,7 +2226,14 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		// Run-only editors submit a complete clone of a masked runtime profile so
 		// advanced siblings survive a one-field edit. A revised queued run must
 		// restore those masks from the source run, never from a mutable scenario.
-		req.RuntimeSettings = reconcileGroupRuntimeSecrets(req.RuntimeSettings, rootRuntime)
+		if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+			req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences("run", req.RuntimeSettings, rootRuntime)
+		}
+		report := &runtimeReconcileReport{}
+		req.RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.RuntimeSettings, rootRuntime, report)
+		if err := report.err("run"); err != nil && req.runtimeSecretReconcileErr == nil {
+			req.runtimeSecretReconcileErr = err
+		}
 	}
 
 	if len(req.Groups) == 0 && req.ScriptID == "" {
@@ -2208,12 +2255,37 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 			if revisionSource != nil {
 				prior = existingManagedTestGroupRuntime(revisionSource, req.Groups[i])
 			} else {
-				prior = existingGroupRuntime(scenario, req.Groups[i])
+				prior = existingGroupRuntime(scenario, req.Groups, i)
 			}
-			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecrets(req.Groups[i].RuntimeSettings, prior)
+			prior = groupRuntimeReconcilePrior(prior, rootRuntime)
+			if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
+				req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, prior)
+			}
+			report := &runtimeReconcileReport{}
+			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, prior, report)
+			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
+				req.runtimeSecretReconcileErr = err
+			}
 		}
 	}
 	return req
+}
+
+// groupRuntimeReconcilePrior is the prior a run's group row is reconciled
+// against. A group with no browser_config of its own inherits the root's, so
+// an editor that seeds the group's section from the masked inherited one
+// (New Test's group browser edit on a v1 scenario) echoes the root's
+// credentials: they are restored from the root rather than cleared.
+func groupRuntimeReconcilePrior(group, root *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+	if root == nil || root.BrowserConfig == nil || (group != nil && group.BrowserConfig != nil) {
+		return group
+	}
+	prior := cloneRuntimeSettings(group)
+	if prior == nil {
+		prior = &RuntimeSettingsOverride{}
+	}
+	prior.BrowserConfig = root.BrowserConfig
+	return prior
 }
 
 func createGroupEntriesFromStoredScenario(scenario *StoredScenario) []CreateGroupEntry {
@@ -3155,7 +3227,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)
 	}
-	protectedRootSettings, rootRuntimeSecretValues, err := protectRuntimeOverrideSecrets(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
+	protectRootRuntime := protectRuntimeOverrideSecrets
+	if group.literalRuntimeIdentities {
+		protectRootRuntime = protectPlanEntryRuntimeOverrideSecrets
+	}
+	protectedRootSettings, rootRuntimeSecretValues, err := protectRootRuntime(runtimeScope, -1, &scriptCopy, runtimeSettings, true)
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: protect root runtime credentials: %w", index, err)
 	}

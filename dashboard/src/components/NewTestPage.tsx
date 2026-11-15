@@ -117,7 +117,7 @@ import './NewTestWorkspace.css'
 import NewTestReadiness from './NewTestReadiness'
 import NewTestScheduleCatalog from './NewTestScheduleCatalog'
 import { scenarioIdentity } from './newTestPresentation'
-import { readNewTestDraft, saveNewTestDraft, clearNewTestDraft, type NewTestDraft, type ScheduleDraft, type ScheduleWindowDraft } from './newTestDraft'
+import { readNewTestDraft, saveNewTestDraft, clearNewTestDraft, NewTestDraftCredentialError, type NewTestDraft, type ScheduleDraft, type ScheduleWindowDraft } from './newTestDraft'
 import RunTraceContextSelector from './RunTraceContextSelector'
 import { traceContextErrors, traceContextPayload, traceContextSummary, type RunTraceContextSettings } from './runTraceContext'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -2302,8 +2302,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       setError('')
       setDraftNotice('Draft saved in this browser tab. No run or recurring trigger was created.')
       return true
-    } catch {
-      setError('Draft could not be saved in this browser. Keep this page open and try again.')
+    } catch (cause) {
+      setError(cause instanceof NewTestDraftCredentialError ? cause.message : 'Draft could not be saved in this browser. Keep this page open and try again.')
       return false
     }
   }

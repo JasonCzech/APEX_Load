@@ -251,6 +251,29 @@ describe('scenarioPayloadUtils', () => {
     expect(clearedGroup.runtime_settings?.http).toEqual({ version: '2' })
   })
 
+  it('keeps a revised run\'s protocol sections in the group payload, in v1 and partial rows', () => {
+    const kafka = { topic: 'orders', sasl_password: '[REDACTED]' }
+    const soap = { version: '1.2', ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }
+    const mapped = buildScenarioDraftFromTest({
+      id: 'revise-protocols',
+      name: 'Revise protocols',
+      status: 'QUEUED',
+      total_vusers: 2,
+      duration: '1m',
+      created_at: '2026-07-19T12:00:00Z',
+      groups: [
+        { name: 'Stream', script_id: 'script-k', protocol: 'kafka', vusers: 1, runtime_settings: { kafka, grpc: { metadata: { 'x-trace': '1' } } } },
+        { name: 'Orders', script_id: 'script-s', protocol: 'soap', vusers: 1, runtime_settings: { soap, kafka: { topic: 'orders' }, override_fields: ['soap', 'kafka.topic'] } },
+      ],
+    } as never)
+    const edited = scenarioDraftReducer(mapped, { type: 'updateGroup', index: 0, patch: { iterations: 8 } })
+    const [stream, orders] = buildScenarioGroupPayloads(edited.groups)
+    expect(stream.runtime_settings?.kafka).toEqual(kafka)
+    expect(stream.runtime_settings?.grpc).toEqual({ metadata: { 'x-trace': '1' } })
+    expect(stream.iterations).toBe(8)
+    expect(orders.runtime_settings).toEqual({ soap, kafka: { topic: 'orders' }, override_fields: ['soap', 'kafka.topic'] })
+  })
+
   it('edits and clears canonical group run-logic iterations without a compact duplicate', () => {
     const mapped = buildScenarioDraftFromTest({
       id: 'canonical-runtime-iterations',

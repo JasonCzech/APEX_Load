@@ -176,7 +176,9 @@ func validateBrowserProxyConfigIssues(proxy BrowserProxyConfig) []string {
 		issues = append(issues, "config.browser.proxy.server is required when proxy is set")
 		return issues
 	}
-	if !validBrowserProxyServerConfig(proxy.Server) {
+	// A server that is one whole {{secret.NAME}} reference (how a run seals
+	// one carrying a credential) is checked once resolved, at launch.
+	if !browserStorageStateSecretPattern.MatchString(strings.TrimSpace(proxy.Server)) && !validBrowserProxyServerConfig(proxy.Server) {
 		issues = append(issues, "config.browser.proxy.server must be an HTTP, HTTPS, SOCKS, or host:port proxy")
 	}
 	if strings.TrimSpace(proxy.Password) != "" && strings.TrimSpace(proxy.Username) == "" {

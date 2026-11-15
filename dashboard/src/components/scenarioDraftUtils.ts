@@ -122,8 +122,8 @@ export function buildRuntimeSettingsDraft(row?: RuntimeSettingsOverride): Scenar
   const errorHandling = settings?.error_handling
   return hydrateCanonicalRuntimeControls({
     ...(stored?.soap !== undefined ? { soap: cloneValue(stored.soap) } : {}),
-    // Native protocol sections (kafka, jms, grpc, ...) round-trip whole; dropping
-    // them while keeping their override_fields would zero the script's values.
+    // The native protocol sections (kafka, grpc, ...) ride along like soap,
+    // so a sibling edit, a plan entry save or a revised run keeps them.
     ...(stored ? protocolSectionsOf(stored) : {}),
     ...(partial ? { override_fields: normalizeRuntimeOverrideFields(stored?.override_fields) } : {}),
     iterations: settings?.iterations,

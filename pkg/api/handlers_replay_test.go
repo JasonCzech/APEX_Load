@@ -2094,3 +2094,55 @@ func TestPreservedImportRuntimeOverridesRun(t *testing.T) {
 		waitForScriptDebugStatus(t, server.scriptDebug, sessionID, ScriptDebugCompleted)
 	}
 }
+
+// A credential typed as a replay session override is sealed under a
+// controller-reserved name the session supplies: the preflight does not list
+// that name as a project secret to configure.
+func TestReplayPreflightOmitsSealedSessionCredentialNames(t *testing.T) {
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{StatusCode: 200, Success: true}, nil
+	})
+	server := NewServer(ServerConfig{})
+	stored := server.runner.StoreScript(&dsl.Script{
+		Name:     "Sealed Session Credential",
+		Version:  "1.0.0",
+		Protocol: protocolName,
+		Config:   dsl.ScriptConfig{BaseURL: "https://replay.example.test"},
+		Actions: []dsl.Action{{
+			Name: "fetch", Type: "GET", Method: "GET", Target: "/v1/orders",
+		}},
+	})
+	resp := postReplayAPIJSON(t, server, "/api/v1/scripts/"+stored.ID+"/replay", ReplayScriptRequest{
+		RuntimeOverrides: &RuntimeSettingsOverride{
+			HTTP:           &dsl.HTTPConfig{Auth: dsl.AuthConfig{Type: "bearer", Token: "typed-session-token-4410"}},
+			OverrideFields: []string{"http.auth"},
+		},
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 body=%s", resp.Code, resp.Body.String())
+	}
+	body := resp.Body.String()
+	if strings.Contains(body, runtimeOverrideSecretPrefix) || strings.Contains(body, "typed-session-token-4410") {
+		t.Fatalf("replay response names the sealed session credential: %s", body)
+	}
+	if !strings.Contains(body, "1 session credential supplied") {
+		t.Fatalf("replay preflight does not count the session credential: %s", body)
+	}
+	if strings.Contains(body, ".;") {
+		t.Fatalf("replay preflight secrets detail joins sentences badly: %s", body)
+	}
+}
+
+func TestWithoutSealedSessionSecretNamesKeepsProjectAndMissingNames(t *testing.T) {
+	sealed := runtimeOverrideSecretPrefix + "G1_ABC"
+	unresolved := runtimeOverrideSecretPrefix + "G1_DEF"
+	preflight := &ReplayPreflight{
+		RequiredSecrets: []string{"API_TOKEN", sealed, unresolved},
+		MissingSecrets:  []string{unresolved},
+		Checks:          []ReplayPreflightCheck{{ID: "secrets", Status: "fail"}},
+	}
+	got := withoutSealedSessionSecretNames(nil, preflight)
+	if strings.Join(got.RequiredSecrets, ",") != "API_TOKEN,"+unresolved || got.Checks[0].Status != "fail" {
+		t.Fatalf("filtered preflight = %#v", got)
+	}
+}

@@ -946,6 +946,64 @@ func (s *SQLiteStore) ListTests(projectID string, folderID *string) ([]*TestReco
 	return tests, rows.Err()
 }
 
+// maxRuntimeTextNeedlesPerQuery bounds the LIKE terms one
+// ListTestsMentioningRuntimeText query carries.
+const maxRuntimeTextNeedlesPerQuery = 50
+
+// ListTestsMentioningRuntimeText returns the runs of projectID ("" for every
+// project) whose stored runtime settings or groups contain any of needles as
+// literal text, newest first. It reads only the rows that mention a needle,
+// so a caller checking whether a few names are still referenced does not load
+// every run of the project. The match is a prefilter (LIKE is
+// case-insensitive in SQLite): callers decode and check each row.
+func (s *SQLiteStore) ListTestsMentioningRuntimeText(projectID string, needles []string) ([]*TestRecord, error) {
+	seen := map[string]bool{}
+	var tests []*TestRecord
+	for start := 0; start < len(needles); start += maxRuntimeTextNeedlesPerQuery {
+		end := min(start+maxRuntimeTextNeedlesPerQuery, len(needles))
+		var terms []string
+		args := []any{}
+		for _, needle := range needles[start:end] {
+			if strings.TrimSpace(needle) == "" {
+				continue
+			}
+			pattern := "%" + escapeLikePattern(needle) + "%"
+			terms = append(terms, `runtime_settings_json LIKE ? ESCAPE '!'`, `groups_json LIKE ? ESCAPE '!'`)
+			args = append(args, pattern, pattern)
+		}
+		if len(terms) == 0 {
+			continue
+		}
+		query := testSelectColumns() + ` FROM tests WHERE (` + strings.Join(terms, ` OR `) + `)`
+		if projectID != "" {
+			query += ` AND project_id = ?`
+			args = append(args, projectID)
+		}
+		query += ` ORDER BY start_time DESC`
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			test, err := scanTest(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !seen[test.ID] {
+				seen[test.ID] = true
+				tests = append(tests, &test)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return tests, nil
+}
+
 // ListTestsByStatus returns the tests in any of statuses, newest first. An HA
 // successor uses it to reach in-flight runs before hydrating every historical
 // run, so run adoption does not wait on a full reload.

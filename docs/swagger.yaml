@@ -23500,6 +23500,8 @@ paths:
                       type: string
                     script_shakeout:
                       type: boolean
+                    source_scenario_id:
+                      type: string
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -68813,6 +68815,7 @@ paths:
                       runtime_overrides_schema:
                         type: integer
                         format: int64
+                        readOnly: true
                       scenario_id:
                         type: string
                       scenario_name:
@@ -68916,6 +68919,7 @@ paths:
                         runtime_overrides_schema:
                           type: integer
                           format: int64
+                          readOnly: true
                         scenario_id:
                           type: string
                         scenario_name:
@@ -69144,6 +69148,7 @@ paths:
                         runtime_overrides_schema:
                           type: integer
                           format: int64
+                          readOnly: true
                         scenario_id:
                           type: string
                         scenario_name:
@@ -69261,6 +69266,7 @@ paths:
                       runtime_overrides_schema:
                         type: integer
                         format: int64
+                        readOnly: true
                       scenario_id:
                         type: string
                       scenario_name:
@@ -75335,6 +75341,8 @@ paths:
                                   type: string
                                 script_shakeout:
                                   type: boolean
+                                source_scenario_id:
+                                  type: string
                                 start_delay:
                                   type: string
                                 telemetry_acceptance_policy_id:
@@ -191933,6 +191941,8 @@ paths:
                   type: string
                 script_shakeout:
                   type: boolean
+                source_scenario_id:
+                  type: string
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -205223,6 +205233,8 @@ paths:
                   type: string
                 script_shakeout:
                   type: boolean
+                source_scenario_id:
+                  type: string
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -221445,6 +221457,23 @@ paths:
                       required:
                         - fields
                         - group
+                  withheld_credentials:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fields:
+                          type: array
+                          items:
+                            type: string
+                        group:
+                          type: integer
+                          format: int64
+                        protocol:
+                          type: string
+                      required:
+                        - fields
+                        - group
                 required:
                   - applied
                   - scenario
@@ -225139,6 +225168,8 @@ paths:
                       type: string
                     script_shakeout:
                       type: boolean
+                    source_scenario_id:
+                      type: string
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -227600,6 +227631,8 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      source_scenario_id:
+                        type: string
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -230263,6 +230296,8 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      source_scenario_id:
+                        type: string
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -232474,6 +232509,8 @@ paths:
                       type: string
                     script_shakeout:
                       type: boolean
+                    source_scenario_id:
+                      type: string
                     start_delay:
                       type: string
                     telemetry_acceptance_policy_id:
@@ -234935,6 +234972,8 @@ paths:
                         type: string
                       script_shakeout:
                         type: boolean
+                      source_scenario_id:
+                        type: string
                       start_delay:
                         type: string
                       telemetry_acceptance_policy_id:
@@ -238277,6 +238316,8 @@ paths:
                   type: string
                 script_shakeout:
                   type: boolean
+                source_scenario_id:
+                  type: string
                 start_delay:
                   type: string
                 telemetry_acceptance_policy_id:
@@ -392414,6 +392455,8 @@ paths:
                       path:
                         type: string
                       value: {}
+                import_session_id:
+                  type: string
                 script:
                   type: object
                   properties:
@@ -394370,6 +394413,10 @@ paths:
               schema:
                 type: object
                 properties:
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   fidelity_report:
                     type: object
                     additionalProperties: {}
@@ -394383,6 +394430,8 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  import_session_id:
+                    type: string
                   readiness:
                     type: object
                     description: 'Go type: importreview.Readiness'
@@ -396638,6 +396687,12 @@ paths:
                     type: object
                     description: 'Go type: sharedvalue.Binding'
                     additionalProperties: true
+                import_session_id:
+                  type: string
+                import_session_ids:
+                  type: array
+                  items:
+                    type: string
                 script:
                   type: object
                   properties:
@@ -400203,6 +400258,8 @@ paths:
                     type: object
                     description: 'Go type: requestimport.TransportEdit'
                     additionalProperties: true
+                import_session_id:
+                  type: string
                 script:
                   type: object
                   properties:

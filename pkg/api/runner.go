@@ -2531,6 +2531,10 @@ type CreateTestRequest struct {
 	// telemetryBudgetPolicyFromScenario is telemetryPolicyFromScenario for
 	// the budget policy choice.
 	telemetryBudgetPolicyFromScenario bool
+	// runtimeSecretReconcileErr names a masked credential the request echoed
+	// that has no saved value to keep (createTestRequestFromScenarioRevision);
+	// the build refuses the run with it.
+	runtimeSecretReconcileErr error
 	// skipTelemetryPolicyCheck builds a capacity estimate or preview (an
 	// editor's estimate or load-model check, a schedule's capacity preview, a
 	// plan entry's secret preflight), which does not depend on the run's
@@ -2546,6 +2550,11 @@ type CreateTestRequest struct {
 	scriptShakeoutProvided   bool
 	resourceBaselineProvided bool
 	creationActor            testCreationActor
+	// clientAuthoredRuntime marks a request body a client wrote (the run
+	// create route): its runtime rows may not author a controller-reserved
+	// secret reference, except an unchanged echo of the scenario's or the
+	// revised run's stored sealed leaf at the same place.
+	clientAuthoredRuntime bool
 	// allowLegacyDataPoolModes is set only by trusted materializers reading
 	// already-durable snapshots (currently execution plans). New API payloads
 	// must never set it and remain subject to the strict read-only contract.
@@ -2560,9 +2569,13 @@ type CreateTestRequest struct {
 	// replacement. Set by execution-plan entries; run-only editors submit a
 	// complete clone and keep replacement semantics.
 	runtimeLayersOverScenario bool
-	projectQuotaEvidence      projectQuotaEvidence
-	releaseContextEvidence    createTestReleaseEvidence
-	deferRunRefKey            bool
+	// planEntryRuntimeSettings marks RuntimeSettings as an execution plan
+	// entry's row (buildPlanEntryCreateRequest), whose plain usernames stay
+	// literal instead of being sealed (protectPlanEntryRuntimeOverrideSecrets).
+	planEntryRuntimeSettings bool
+	projectQuotaEvidence     projectQuotaEvidence
+	releaseContextEvidence   createTestReleaseEvidence
+	deferRunRefKey           bool
 }
 
 type CreateScenarioRequest struct {
@@ -2595,8 +2608,20 @@ type CreateScenarioRequest struct {
 	TelemetryBudgetPolicyID string                            `json:"telemetry_budget_policy_id,omitempty"`
 	Groups                  []CreateGroupEntry                `json:"groups"`
 	DataPools               []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
+	// SourceScenarioID names the stored scenario a new scenario was copied
+	// from. A masked credential ([REDACTED]) in the copy's rows is restored
+	// from the source's row of the same group (same script and name), so the
+	// copy keeps the source's stored credentials. The source must be in the
+	// copy's project. It is ignored on an update and never stored.
+	SourceScenarioID string `json:"source_scenario_id,omitempty"`
 
 	creationActor testCreationActor
+	// clientAuthoredRuntime marks a request body a client wrote (the
+	// scenario create and update routes): its runtime rows may not author a
+	// controller-reserved secret reference (an unchanged echo of a stored
+	// sealed leaf aside). Apply to groups and library import build their
+	// rows from stored content and leave it unset.
+	clientAuthoredRuntime bool
 }
 
 type GoalConfig = runcontract.GoalConfig
@@ -2750,6 +2775,9 @@ type CreateGroupEntry struct {
 	preserveJMeterDraft bool
 	runtimeSecretScope  string
 	iterationCompletion bool
+	// literalRuntimeIdentities protects the run's root runtime settings as an
+	// execution plan entry's row (CreateTestRequest.planEntryRuntimeSettings).
+	literalRuntimeIdentities bool
 }
 
 type StartTestOptions struct {

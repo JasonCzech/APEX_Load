@@ -8,8 +8,10 @@ import { useValueBeforeTyping } from '../runtime-settings/useValueBeforeTyping'
  * back (the server keeps the stored value), and erasing text typed over an
  * inherited field goes back to inheriting.
  */
-export default function SecretNameOverrideInput({ label, value, inheritPlaceholder, inheritsValue, onChange }: {
+export default function SecretNameOverrideInput({ label, path, value, inheritPlaceholder, inheritsValue, onChange }: {
   label: string
+  /** The override field path; some fields explain a refused value in their own terms. */
+  path?: string
   /** This layer's value: undefined inherits, REDACTED_SECRET is a stored masked value, "" is an explicit clear. */
   value: string | undefined
   inheritPlaceholder: string
@@ -19,7 +21,7 @@ export default function SecretNameOverrideInput({ label, value, inheritPlacehold
 }) {
   const emitFor = useValueBeforeTyping(value)
   const shown = value ?? ''
-  const issue = shown && shown !== REDACTED_SECRET ? secretNameFieldIssue(shown) : undefined
+  const issue = shown && shown !== REDACTED_SECRET ? secretNameFieldIssue(shown, path) : undefined
   return (
     <label>
       <span>{label}</span>

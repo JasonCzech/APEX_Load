@@ -18,14 +18,17 @@ import {
   runtimeOverrideFromScriptConfig,
   runtimeOverrideMapParent,
   runtimeOverrideRowFromDraft,
+  runtimeRowCoversPath,
   runtimeRowMapKeys,
   setOverrideField,
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import {
+  CREDENTIAL_CARRIER_GROUPS,
   protocolCredentialFieldPaths,
   protocolUncopyableCredentialPaths,
 } from './runtime-settings/protocolCredentialLeaves'
+import { COPY_CREDENTIAL_FIELDS, copyCredentialFieldPaths, type CopyCredentialField } from './runtime-settings/copyCredentialLeaves'
 
 /**
  * Apply one UI edit to a replacement section. The first edit materializes the
@@ -159,10 +162,103 @@ function keepTargetProtocolCredentials(
   row: ScenarioRuntimeSettingsDraft,
   prior: ScenarioRuntimeSettingsDraft | undefined,
   section: RuntimeProtocolSectionKey,
-  inheritedTargets: { script?: ScriptConfig; scenario?: ScenarioRuntimeSettingsDraft },
-): ScenarioRuntimeSettingsDraft {
-  if (row[section] === undefined) return row
+  inheritedTargets: InheritedTargets,
+): { row: ScenarioRuntimeSettingsDraft; withheld: string[] } {
+  if (row[section] === undefined) return { row, withheld: [] }
   const paths = protocolCredentialFieldPaths(row, section)
+  const kept = emptySourceCredentialKeepPaths(row, prior, section, paths, inheritedTargets)
+  return { row: keepTargetCredentialPaths(row, prior, [...paths, ...kept], inheritedTargets), withheld: paths }
+}
+
+/**
+ * keepTargetCopiedCredentials mirrors the backend helper of the same name
+ * (runtime_apply_credentials.go) for the http, base_url, browser_config and
+ * java_vuser fields: their credential leaves (a whole list when a list holds
+ * one) are never copied; the target keeps its own or keeps inheriting them.
+ */
+function keepTargetCopiedCredentials(
+  row: ScenarioRuntimeSettingsDraft,
+  prior: ScenarioRuntimeSettingsDraft | undefined,
+  field: CopyCredentialField,
+  inheritedTargets: InheritedTargets,
+): { row: ScenarioRuntimeSettingsDraft; withheld: string[] } {
+  if (row[field] === undefined || row[field] === '') return { row, withheld: [] }
+  const paths = copyCredentialFieldPaths(row, field)
+  const prefix = COPY_CREDENTIAL_PREFIX[field]
+  const kept = prefix ? emptySourceCredentialKeepPaths(row, prior, prefix, paths, inheritedTargets) : []
+  return { row: keepTargetCredentialPaths(row, prior, [...paths, ...kept], inheritedTargets), withheld: paths }
+}
+
+type InheritedTargets = { script?: ScriptConfig; scenario?: ScenarioRuntimeSettingsDraft }
+
+/** The override_fields section a copied field's carrier groups live under. */
+const COPY_CREDENTIAL_PREFIX: Partial<Record<CopyCredentialField, string>> = { http: 'http', browser_config: 'browser' }
+
+/**
+ * runtimeCredentialCarrierParents: a parent holding a credential and the
+ * settings that only describe it (auth type, domain, hosts; the origin it is
+ * sent to) is kept whole, or leaf by leaf when the target's own row lists it so.
+ */
+const CREDENTIAL_CARRIER_PARENTS: Record<string, { path: string; leaves: readonly string[] }> = {
+  'http.auth.username': { path: 'http.auth', leaves: ['type', 'username', 'password', 'token', 'domain', 'hosts'] },
+  'browser.http_credentials.username': { path: 'browser.http_credentials', leaves: ['username', 'password', 'origin', 'send'] },
+}
+
+/** runtimeCredentialCarrierSettings: settings kept with a carrier group (a SASL login keeps its mechanism). */
+const CREDENTIAL_CARRIER_SETTINGS: Record<string, readonly string[]> = {
+  'kafka.sasl_username': ['kafka.sasl_mechanism'],
+  'kafka.oauth.client_secret': ['kafka.sasl_mechanism'],
+}
+
+function holdsRuntimeValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === false || value === 0) return false
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'object') return Object.values(value as Record<string, unknown>).some(holdsRuntimeValue)
+  return true
+}
+
+/**
+ * runtimeEmptySourceCredentialKeepPaths mirrors the backend helper: a carrier
+ * group the copy holds no member of is kept too (the target's own value, or
+ * what it inherits), so copying the source's empty group never clears the
+ * target's credential. These paths are not reported: the source had none.
+ */
+function emptySourceCredentialKeepPaths(
+  row: ScenarioRuntimeSettingsDraft,
+  prior: ScenarioRuntimeSettingsDraft | undefined,
+  prefix: string,
+  paths: readonly string[],
+  inheritedTargets: InheritedTargets,
+): string[] {
+  const targetHolds = (path: string) => holdsRuntimeValue(runtimeRowCoversPath(prior, path)
+    ? overrideFieldValue(prior, path)
+    : effectiveRuntimeValue(path, { script: inheritedTargets.script, scenario: inheritedTargets.scenario }).value)
+  const keep: string[] = []
+  for (const group of CREDENTIAL_CARRIER_GROUPS) {
+    if (group[0].split('.')[0] !== prefix) continue
+    if (group.some(member => paths.includes(member) || holdsRuntimeValue(overrideFieldValue(row, member)))) continue
+    if (!group.some(targetHolds)) continue
+    let candidates: readonly string[] = [...group, ...(CREDENTIAL_CARRIER_SETTINGS[group[0]] ?? [])]
+    const parent = CREDENTIAL_CARRIER_PARENTS[group[0]]
+    if (parent) {
+      const leaves = parent.leaves.map(leaf => `${parent.path}.${leaf}`)
+      candidates = !runtimeRowCoversPath(prior, parent.path) && leaves.some(leaf => runtimeRowCoversPath(prior, leaf))
+        ? leaves
+        : [parent.path]
+    }
+    for (const path of candidates) {
+      if (targetHolds(path) && !keep.includes(path)) keep.push(path)
+    }
+  }
+  return keep
+}
+
+function keepTargetCredentialPaths(
+  row: ScenarioRuntimeSettingsDraft,
+  prior: ScenarioRuntimeSettingsDraft | undefined,
+  paths: string[],
+  inheritedTargets: InheritedTargets,
+): ScenarioRuntimeSettingsDraft {
   if (paths.length === 0) return row
   let next = upgradeRuntimeDraftToPartial(row)
   const inherited: string[] = []
@@ -516,6 +612,12 @@ export interface RuntimeApplyReport {
   /** Targets whose protocol records no exchanges: the source's exchange
    * capture (results.message_detail) was not copied and they keep their own. */
   exchangeCaptureNotCopiedTargets?: number[]
+  /** Applied targets and the credential fields the copy left out: each keeps
+   * its own value or keeps inheriting it (ApplyRuntimeToGroupsResponse
+   * withheld_credentials). */
+  withheldCredentialTargets?: Array<{ target: number; paths: string[] }>
+  /** Targets the copy was written to. */
+  appliedTargets?: number[]
 }
 
 function hasSOAPCredentials(settings?: ScenarioRuntimeSettingsDraft): boolean {
@@ -539,7 +641,7 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
   sourceIndex: number,
   targetIndexes: number[],
 ): { groups: RuntimeApplyResult<T>[]; report: RuntimeApplyReport } {
-  const report: RuntimeApplyReport = { missingSOAPCredentialTargets: [], uncopyableCredentialTargets: [], exchangeCaptureNotCopiedTargets: [] }
+  const report: RuntimeApplyReport = { missingSOAPCredentialTargets: [], uncopyableCredentialTargets: [], exchangeCaptureNotCopiedTargets: [], withheldCredentialTargets: [], appliedTargets: [] }
   const sourceGroup = groups[sourceIndex]
   if (!sourceGroup) return { groups, report }
   const sourceScriptConfig = findScriptById(scripts, sourceGroup.script_id)?.script?.config
@@ -591,17 +693,28 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
     const targetEnvPaths = isPartialRuntimeDraft(group.runtimeSettings)
       ? runtimeOverrideFieldPaths(group.runtimeSettings).filter(path => path === 'env' || path.startsWith('env.') || path === 'redaction_rules')
       : []
+    const withheld: string[] = []
+    if (copied?.soap?.ws_security?.username_token) {
+      const token = effectiveSource?.soap?.ws_security?.username_token
+      if (token?.username) withheld.push(SOAP_CREDENTIAL_FIELD_PATHS[0])
+      if (token?.password) withheld.push(SOAP_CREDENTIAL_FIELD_PATHS[1])
+    }
     if (runtimeSettings) {
       const blocked = RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.flatMap(section => protocolUncopyableCredentialPaths(runtimeSettings, section))
       if (blocked.length > 0) {
         report.uncopyableCredentialTargets?.push({ target: groupIndex, paths: blocked })
         return group
       }
+      const inheritedTargets = { script: targetScript?.script?.config, scenario: scenarioDraft }
+      for (const field of COPY_CREDENTIAL_FIELDS) {
+        const kept = keepTargetCopiedCredentials(runtimeSettings, group.runtimeSettings, field, inheritedTargets)
+        runtimeSettings = kept.row
+        withheld.push(...kept.withheld)
+      }
       for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {
-        runtimeSettings = keepTargetProtocolCredentials(runtimeSettings, group.runtimeSettings, section, {
-          script: targetScript?.script?.config,
-          scenario: scenarioDraft,
-        })
+        const kept = keepTargetProtocolCredentials(runtimeSettings, group.runtimeSettings, section, inheritedTargets)
+        runtimeSettings = kept.row
+        withheld.push(...kept.withheld)
       }
     }
     if (targetEnvPaths.length > 0) {
@@ -625,6 +738,8 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
     if (effectiveSource?.results?.message_detail !== undefined && !isExchangeCaptureApplicable(protocol)) {
       report.exchangeCaptureNotCopiedTargets?.push(groupIndex)
     }
+    report.appliedTargets?.push(groupIndex)
+    if (withheld.length > 0) report.withheldCredentialTargets?.push({ target: groupIndex, paths: withheld })
     return {
       ...group,
       // The copied runtime profile now owns the effective iteration value.

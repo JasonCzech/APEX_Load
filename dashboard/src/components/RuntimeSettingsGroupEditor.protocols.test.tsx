@@ -330,6 +330,16 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     expect(control<HTMLInputElement>('SASL password', 'input').placeholder).toBe('Inherit (set by a lower layer)')
   })
 
+  it('says a credential secret name replaces the script password for the run', () => {
+    mount({ group: KAFKA_GROUP })
+    clickTab('Kafka')
+    expect(fieldFor('kafka.sasl_password_secret').querySelector('[data-credential-source-hint]')).toBeNull()
+    setInput(control<HTMLInputElement>('SASL password secret name', 'input'), 'KAFKA_PW')
+    expect(fieldFor('kafka.sasl_password_secret').querySelector('[data-credential-source-hint]')?.textContent)
+      .toBe('Replaces the SASL password from the layers below for this run.')
+    expect(lastRow()).toEqual({ kafka: { sasl_password_secret: 'KAFKA_PW' }, override_fields: ['kafka.sasl_password_secret'] })
+  })
+
   it('flags a literal typed into a secret-name field', () => {
     mount({ group: KAFKA_GROUP })
     clickTab('Kafka')
@@ -338,6 +348,17 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     setInput(control<HTMLInputElement>('SASL password secret name', 'input'), 'KAFKA_PW')
     expect(fieldFor('kafka.sasl_password_secret').querySelector('[role="alert"]')).toBeNull()
     expect(lastRow()).toEqual({ kafka: { sasl_password_secret: 'KAFKA_PW' }, override_fields: ['kafka.sasl_password_secret'] })
+  })
+
+  it('says the JMS CA certificate secret takes a secret name, not a CA path or PEM', () => {
+    mount({ group: JMS_GROUP })
+    clickTab('JMS')
+    setInput(control<HTMLInputElement>('JMS CA certificate secret', 'input'), '/etc/ssl/broker-ca.pem')
+    const alert = fieldFor('jms.tls.ca_cert_secret').querySelector('[role="alert"]')?.textContent ?? ''
+    expect(alert).toContain('not a CA certificate path or PEM')
+    expect(alert).not.toContain('Credentials store')
+    setInput(control<HTMLInputElement>('JMS CA certificate secret', 'input'), 'BROKER_CA')
+    expect(fieldFor('jms.tls.ca_cert_secret').querySelector('[role="alert"]')).toBeNull()
   })
 
   it('edits a map key by key and removes an inherited key with an empty listed path', () => {
@@ -581,6 +602,20 @@ describe('RuntimeSettingsGroupEditor protocol override tabs', () => {
     setInput(container.querySelector('input[aria-label="New Desired device capabilities value"]') as HTMLInputElement, '00008030')
     click(button('Add entry'))
     expect(lastRow()?.appium?.capabilities?.['appium:udid']).toBe('00008030')
+  })
+
+  it('keeps a decimal point typed into a numeric capability (12.5)', () => {
+    const group: RuntimeEditorGroup = { name: 'Device', scriptId: 'a1', protocol: 'appium', scriptConfig: { base_url: '', appium: { capabilities: { 'appium:newCommandTimeout': 60 } } } }
+    mount({ group })
+    clickTab('Appium')
+    const timeout = container.querySelector('input[aria-label="Desired device capabilities appium:newCommandTimeout value"]') as HTMLInputElement
+    setInput(timeout, '')
+    typeInto(timeout, '12.5')
+    expect(timeout.value).toBe('12.5')
+    expect(timeout.getAttribute('aria-invalid')).toBeNull()
+    expect(lastRow()?.appium?.capabilities?.['appium:newCommandTimeout']).toBe(12.5)
+    blur(timeout)
+    expect(timeout.value).toBe('12.5')
   })
 
   it('shows a removed inherited map key with Reset to inherited', () => {

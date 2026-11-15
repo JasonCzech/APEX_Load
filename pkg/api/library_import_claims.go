@@ -225,7 +225,7 @@ func (h *libraryImportClaimHandle) prepare(item LibraryBundleItem, localItemID s
 		// still-fenced current asset, preserving values without persisting them
 		// in the recovery journal.
 		claim.BeforeScript = maskStoredScript(beforeScript)
-		claim.BeforeScenario = maskStoredScenario(cloneStoredScenarioForRead(beforeScenario))
+		claim.BeforeScenario = libraryImportClaimScenarioCopy(beforeScenario)
 		claim.BeforeResult = cloneExternalResultImport(beforeResult)
 		claim.ArchiveExpected = archiveExpected
 		claim.ArchiveExisted = archiveExisted
@@ -245,6 +245,15 @@ func (h *libraryImportClaimHandle) prepare(item LibraryBundleItem, localItemID s
 // one claim CAS before the first asset write. Direct imports know all local IDs
 // and intended hashes up front and have no before-images, so per-item rewrites
 // add quadratic serialization cost without adding a recovery boundary.
+// libraryImportClaimScenarioCopy is the scenario copy a claim keeps for
+// rollback: literal credentials are masked, and secret references (project
+// and controller-reserved) are kept, since they are names. A rollback then
+// restores a binding the import removed instead of finding a mask with no
+// saved value behind it (libraryScenarioRollbackRequest).
+func libraryImportClaimScenarioCopy(scenario *StoredScenario) *StoredScenario {
+	return maskStoredScenarioKeepingReferences(cloneStoredScenarioForRead(scenario))
+}
+
 func (h *libraryImportClaimHandle) prepareDirectCreates(items []LibraryBundleItem) error {
 	updates := make(map[string]func(*libraryImportClaim), len(items))
 	for _, item := range items {
@@ -1089,16 +1098,34 @@ func (s *Server) libraryScenarioRecoveryHash(scenario *StoredScenario) string {
 	return s.libraryScenarioRequestRecoveryHash(createScenarioRequestFromStored(maskStoredScenario(scenario)))
 }
 
+// libraryScenarioRecoveryHashMatches reports whether expected is the
+// scenario's recovery hash, or the one it had under the earlier credential
+// rule, which an import claim prepared before an upgrade still holds.
+func (s *Server) libraryScenarioRecoveryHashMatches(scenario *StoredScenario, expected string) bool {
+	if scenario == nil || strings.TrimSpace(expected) == "" {
+		return false
+	}
+	if s.libraryScenarioRecoveryHash(scenario) == expected {
+		return true
+	}
+	legacy := createScenarioRequestFromStored(maskStoredScenarioUnderStoredRule(scenario))
+	return s.libraryScenarioRequestRecoveryHashWith(legacy, maskRuntimeSettingsUnderStoredRule) == expected
+}
+
 func (s *Server) libraryScenarioRequestRecoveryHash(req CreateScenarioRequest) string {
+	return s.libraryScenarioRequestRecoveryHashWith(req, maskRuntimeSettings)
+}
+
+func (s *Server) libraryScenarioRequestRecoveryHashWith(req CreateScenarioRequest, mask func(*RuntimeSettingsOverride) *RuntimeSettingsOverride) string {
 	req = cloneScenarioRequestForLibrary(req)
 	// Preserve semantically default historical receipts without discarding any
 	// non-default authored mode, shape, runtime section or group SLA evidence.
 	req = normalizePortableScenarioRequestDefaults(req)
 	req.ScenarioMode = normalizeScenarioMode(req.ScenarioMode)
-	req.RuntimeSettings = maskRuntimeSettings(req.RuntimeSettings)
+	req.RuntimeSettings = mask(req.RuntimeSettings)
 	for index := range req.Groups {
 		group := &req.Groups[index]
-		group.RuntimeSettings = maskRuntimeSettings(group.RuntimeSettings)
+		group.RuntimeSettings = mask(group.RuntimeSettings)
 		protocol := ""
 		if s != nil && s.runner != nil {
 			if script, exists := s.runner.getScriptIncludingPending(group.ScriptID); exists && script != nil {
@@ -1215,9 +1242,9 @@ func (s *Server) recoverLibraryImportClaim(claim libraryImportClaim) error {
 		if !exists || current == nil {
 			journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
 		} else if claim.BeforeScenario == nil {
-			matchesImport := s.libraryScenarioRecoveryHash(current) == claim.IntendedHash
+			matchesImport := s.libraryScenarioRecoveryHashMatches(current, claim.IntendedHash)
 			if ownedLink != nil && strings.TrimSpace(ownedLink.LocalContentHash) != "" {
-				matchesImport = hashLibraryScenario(current) == ownedLink.LocalContentHash
+				matchesImport = libraryScenarioHashMatches(current, ownedLink.LocalContentHash)
 			}
 			if !matchesImport {
 				journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
@@ -1226,7 +1253,7 @@ func (s *Server) recoverLibraryImportClaim(claim libraryImportClaim) error {
 			journal.recordScenario(nil, current, claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink)
 		} else if s.libraryScenarioRecoveryHash(current) == s.libraryScenarioRecoveryHash(claim.BeforeScenario) {
 			journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)
-		} else if s.libraryScenarioRecoveryHash(current) == claim.IntendedHash || (ownedLink != nil && strings.TrimSpace(ownedLink.LocalContentHash) != "" && hashLibraryScenario(current) == ownedLink.LocalContentHash) {
+		} else if s.libraryScenarioRecoveryHashMatches(current, claim.IntendedHash) || (ownedLink != nil && strings.TrimSpace(ownedLink.LocalContentHash) != "" && libraryScenarioHashMatches(current, ownedLink.LocalContentHash)) {
 			journal.recordScenario(claim.BeforeScenario, current, claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink)
 		} else {
 			journal.recordItem(claim.RemoteID, claim.ProjectID, claim.Kind, claim.SourceInstanceID, claim.SourceItemID, claim.BeforeLink, ownedLink, nil)

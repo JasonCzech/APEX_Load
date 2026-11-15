@@ -395,9 +395,40 @@ describe('RuntimeSettingsGroupEditor', () => {
     applyTo()
     expect(onApply).toHaveBeenCalledWith(0, [1])
     expect(notice()?.textContent).toContain('no SOAP WS-Security credentials of its own')
+    expect(notice()?.textContent).not.toContain('Applied to')
     onApply.mockReturnValue({ missingSOAPCredentialTargets: [] })
     applyTo()
-    expect(notice()).toBeNull()
+    // A successful apply says which groups changed.
+    expect(notice()?.textContent).toMatch(/^Applied to .+\.$/)
+  })
+
+  it('names the credentials a copy left with the target and warns that overrides are replaced', () => {
+    const onApply = vi.fn(() => ({
+      missingSOAPCredentialTargets: [],
+      appliedTargets: [1],
+      withheldCredentialTargets: [{ target: 1, paths: ['http.auth.password', 'jms.broker_url'] }],
+    }))
+    act(() => {
+      root.render(
+        <RuntimeSettingsGroupEditor
+          groups={GROUPS}
+          focusedIndex={0}
+          onFocusChange={() => {}}
+          overrides={[GROUP0_OVERRIDE, undefined]}
+          onChange={() => {}}
+          onApplyToGroups={onApply}
+        />,
+      )
+    })
+    act(() => findButton('Apply to groups…')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(container.querySelector('[data-testid="runtime-apply-replace-hint"]')?.textContent).toContain('runtime overrides are replaced')
+    const targetCheckbox = container.querySelector('.runtime-apply-target input[type="checkbox"]') as HTMLInputElement
+    act(() => targetCheckbox.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => findButton('Apply')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
+    expect(notice).toContain('Applied to')
+    expect(notice).toContain('Credentials are not copied between groups')
+    expect(notice).toContain('http.auth.password, jms.broker_url')
   })
 
   it('closes the apply panel and drops ticked targets when the focused group changes', () => {

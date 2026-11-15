@@ -451,6 +451,188 @@ describe('native protocol sections (Phase 4)', () => {
   })
 })
 
+describe('Apply to groups never copies http, base URL, browser or JVM credentials', () => {
+  const draft = (row: Record<string, unknown>) => runtimeDraftFromOverride(row as never) as ScenarioRuntimeSettingsDraft
+  const apply = (scripts: StoredScript[], targetRow?: ScenarioRuntimeSettingsDraft, sourceRow?: ScenarioRuntimeSettingsDraft) =>
+    applyEffectiveRuntimeSettingsToGroupsWithReport(
+      [{ script_id: 'src', runtimeSettings: sourceRow }, { script_id: 'tgt', runtimeSettings: targetRow }],
+      scripts, undefined, undefined, 0, [1],
+    )
+  const effective = (scripts: StoredScript[], row?: ScenarioRuntimeSettingsDraft) =>
+    materializeRuntimeSettingsForApply(undefined, (scripts[1] as unknown as { script: { config: never } }).script.config, undefined, row)
+
+  it('keeps the target own HTTP auth, proxy credentials and credential headers, copying the rest', () => {
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: 'https://svc:base-pw@src.example.test', http: {
+        request_timeout_ms: 9000,
+        auth: { type: 'basic', username: 'src-user', password: 'src-pw' },
+        proxy: { url: 'http://proxy.example.test:8080', username: 'p-user', password: 'p-pw' },
+        default_headers: { Authorization: 'Bearer src-token', 'X-Trace': 'on' },
+      } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: 'https://tgt.example.test', http: { auth: { type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}' } } } } },
+    ] as unknown as StoredScript[]
+    const { groups, report } = apply(scripts)
+    const row = groups[1].runtimeSettings!
+    expect(JSON.stringify(row)).not.toMatch(/src-user|src-pw|src-token|p-user|p-pw|base-pw/)
+    expect(row.override_fields).toEqual(expect.arrayContaining(['http.request_timeout_ms', 'http.default_headers.X-Trace', 'http.auth.type']))
+    for (const path of ['http', 'http.auth', 'http.auth.password', 'http.auth.username', 'http.default_headers.Authorization', 'base_url']) {
+      expect(row.override_fields).not.toContain(path)
+    }
+    const target = effective(scripts, row)
+    // The copy lists the source's empty auth domain and hosts, which read back
+    // as the zero the backend applies; the credential leaves stay the target's.
+    expect(target?.http?.auth).toEqual({ type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}', domain: '', hosts: [] })
+    expect(target?.http?.request_timeout_ms).toBe(9000)
+    expect(target?.base_url).toBe('https://tgt.example.test')
+    expect(report.appliedTargets).toEqual([1])
+    // The source script's base URL is not part of the copy (only a source
+    // group row's override is), so there is no base URL credential to withhold.
+    expect(report.withheldCredentialTargets?.[0].paths).toEqual(expect.arrayContaining([
+      'http.auth.username', 'http.auth.password', 'http.proxy.password', 'http.default_headers.Authorization',
+    ]))
+    expect(report.withheldCredentialTargets?.[0].paths).not.toContain('base_url')
+  })
+
+  it('withholds the credential of a base URL the source group row overrides', () => {
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: 'https://src.example.test' } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: 'https://tgt.example.test' } } },
+    ] as unknown as StoredScript[]
+    const sourceRow = draft({ base_url: 'https://svc:base-pw@shared.example.test' })
+    const { groups, report } = apply(scripts, undefined, sourceRow)
+    expect(JSON.stringify(groups[1].runtimeSettings ?? {})).not.toContain('base-pw')
+    expect(effective(scripts, groups[1].runtimeSettings)?.base_url).toBe('https://tgt.example.test')
+    expect(report.withheldCredentialTargets?.[0].paths).toContain('base_url')
+  })
+
+  it('keeps a credential the target row already set', () => {
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { auth: { type: 'basic', username: 'src-user', password: 'src-pw' } } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+    const own = draft({ http: { auth: { type: 'basic', username: 'own-user', password: '[REDACTED]' } } })
+    const row = apply(scripts, own).groups[1].runtimeSettings!
+    expect(row.http?.auth?.password).toBe('[REDACTED]')
+    expect(row.http?.auth?.username).toBe('own-user')
+  })
+
+  it('keeps the target browser credentials and certificates while copying browser settings', () => {
+    const scripts = [
+      { id: 'src', protocol: 'browser', script: { config: { base_url: '', browser: {
+        locale: 'fr-FR',
+        http_credentials: { username: 'src-user', password: 'src-pw' },
+        proxy: { server: 'http://proxy.example.test:3128', password: 'p-pw' },
+        client_certificates: [{ origin: 'https://src.example.test', cert_path: '/src.pem', key_path: '/src.key', passphrase: 'cert-pw' }],
+      } } } },
+      { id: 'tgt', protocol: 'browser', script: { config: { base_url: '', browser: {
+        http_credentials: { username: 'tgt-user', password: '{{secret.TGT}}' },
+        client_certificates: [{ origin: 'https://tgt.example.test', cert_path: '/tgt.pem', key_path: '/tgt.key' }],
+      } } } },
+    ] as unknown as StoredScript[]
+    const { groups, report } = apply(scripts)
+    const row = groups[1].runtimeSettings!
+    expect(JSON.stringify(row)).not.toMatch(/src-user|src-pw|p-pw|cert-pw|src\.pem/)
+    const target = effective(scripts, row)?.browser_config
+    expect(target?.locale).toBe('fr-FR')
+    expect(target?.proxy?.server).toBe('http://proxy.example.test:3128')
+    // The source's empty origin and send are copied (and read back as the zero
+    // the backend applies); the credential leaves stay the target's.
+    expect(target?.http_credentials).toEqual({ username: 'tgt-user', password: '{{secret.TGT}}', origin: '', send: '' })
+    expect(target?.client_certificates).toEqual([{ origin: 'https://tgt.example.test', cert_path: '/tgt.pem', key_path: '/tgt.key' }])
+    expect(report.withheldCredentialTargets?.[0].paths).toEqual(expect.arrayContaining(['browser.http_credentials.password', 'browser.proxy.password', 'browser.client_certificates']))
+  })
+
+  it('keeps JVM arguments that carry a credential with the target', () => {
+    const scripts = [
+      { id: 'src', protocol: 'java_vuser', script: { config: { base_url: '', java_vuser: { jdk_selection: 'bundled', additional_vm_parameters: ['-Xmx512m', '-Dapp.password=src-pw'] } } } },
+      { id: 'tgt', protocol: 'java_vuser', script: { config: { base_url: '', java_vuser: { additional_vm_parameters: ['-Dapp.password={{secret.OWN}}'] } } } },
+    ] as unknown as StoredScript[]
+    const row = apply(scripts).groups[1].runtimeSettings!
+    expect(JSON.stringify(row)).not.toContain('src-pw')
+    const java = effective(scripts, row)?.java_vuser
+    expect(java?.jdk_selection).toBe('bundled')
+    expect(java?.additional_vm_parameters).toEqual(['-Dapp.password={{secret.OWN}}'])
+  })
+
+  it('withholds a credential pair as a unit so the target keeps its own field', () => {
+    const scripts = [
+      { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'copied', sasl_mechanism: 'plain', sasl_username: 'src-user', sasl_password: 'src-pw' } } } },
+      { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { sasl_mechanism: 'plain', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' } } } },
+    ] as unknown as StoredScript[]
+    const { groups, report } = apply(scripts)
+    const row = groups[1].runtimeSettings!
+    for (const path of ['kafka.sasl_username', 'kafka.sasl_password', 'kafka.sasl_password_secret']) {
+      expect(row.override_fields).not.toContain(path)
+      expect(report.withheldCredentialTargets?.[0].paths).toContain(path)
+    }
+    const kafka = effective(scripts, row)?.kafka
+    expect(kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
+    expect(kafka?.sasl_password).toBeUndefined()
+  })
+
+  it('keeps a target credential the source leaves empty', () => {
+    const targetAuth = { type: 'basic', username: 'tgt-user', password: '{{secret.TGT_PW}}' }
+    for (const sourceHTTP of [
+      { request_timeout_ms: 9000, proxy: { url: 'http://proxy.example.test:8080', username: 'p-user', password: 'p-pw' } },
+      { request_timeout_ms: 9000 },
+    ]) {
+      const scripts = [
+        { id: 'src', protocol: 'http', script: { config: { base_url: '', http: sourceHTTP } } },
+        { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: { auth: targetAuth } } } },
+      ] as unknown as StoredScript[]
+      const { groups, report } = apply(scripts)
+      const target = effective(scripts, groups[1].runtimeSettings)
+      expect(target?.http?.auth).toEqual(targetAuth)
+      expect(target?.http?.request_timeout_ms).toBe(9000)
+      expect(report.withheldCredentialTargets?.[0]?.paths ?? []).not.toContain('http.auth')
+      const own = draft({ http: { auth: { type: 'basic', username: 'own-user', password: '[REDACTED]' } } })
+      const ownRow = apply(scripts, own).groups[1].runtimeSettings!
+      expect(ownRow.http?.auth).toMatchObject({ type: 'basic', username: 'own-user', password: '[REDACTED]' })
+    }
+    const browserScripts = [
+      { id: 'src', protocol: 'browser', script: { config: { base_url: '', browser: { locale: 'fr-FR', proxy: { server: 'http://proxy.example.test:3128', username: 'p-user', password: 'p-pw' } } } } },
+      { id: 'tgt', protocol: 'browser', script: { config: { base_url: '', browser: { http_credentials: { username: 'tgt-user', password: '{{secret.TGT}}' } } } } },
+    ] as unknown as StoredScript[]
+    const browser = effective(browserScripts, apply(browserScripts).groups[1].runtimeSettings)?.browser_config
+    expect(browser?.http_credentials).toEqual({ username: 'tgt-user', password: '{{secret.TGT}}' })
+    expect(browser?.locale).toBe('fr-FR')
+    const kafkaScripts = [
+      { id: 'src', protocol: 'kafka', script: { config: { base_url: '', kafka: { topic: 'copied' } } } },
+      { id: 'tgt', protocol: 'kafka', script: { config: { base_url: '', kafka: { sasl_mechanism: 'plain', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' } } } },
+    ] as unknown as StoredScript[]
+    const kafkaApply = apply(kafkaScripts)
+    expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka).toMatchObject({ topic: 'copied', sasl_username: 'own-user', sasl_password_secret: 'OWN_PW' })
+    expect(kafkaApply.report.withheldCredentialTargets ?? []).toEqual([])
+    expect(effective(kafkaScripts, kafkaApply.groups[1].runtimeSettings)?.kafka?.sasl_mechanism).toBe('plain')
+  })
+
+  it('keeps the auth leaves a partial target row owns when the source has no auth', () => {
+    for (const scriptAuth of [undefined, { type: 'basic', username: 'script-user' }]) {
+      const scripts = [
+        { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },
+        { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: scriptAuth ? { auth: scriptAuth } : undefined } } },
+      ] as unknown as StoredScript[]
+      const own = setOverrideField(setOverrideField(undefined, 'http.auth.type', 'basic'), 'http.auth.password', '{{secret.OWN}}')
+      const { groups, report } = apply(scripts, own)
+      const target = effective(scripts, groups[1].runtimeSettings)
+      expect(target?.http?.auth?.type).toBe('basic')
+      expect(target?.http?.auth?.password).toBe('{{secret.OWN}}')
+      expect(target?.http?.auth?.username).toBe(scriptAuth?.username)
+      expect(target?.http?.request_timeout_ms).toBe(9000)
+      expect(report.withheldCredentialTargets ?? []).toEqual([])
+    }
+  })
+
+  it('keeps the target auth whole when the source sets only an auth type', () => {
+    const targetAuth = { type: 'basic', username: 'script-user', password: '{{secret.TGT}}' }
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { auth: { type: 'bearer' } } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: '', http: { auth: targetAuth } } } },
+    ] as unknown as StoredScript[]
+    expect(effective(scripts, apply(scripts).groups[1].runtimeSettings)?.http?.auth).toEqual(targetAuth)
+  })
+})
+
 describe('Apply to groups base URL and source handling', () => {
   const scripts = [
     { id: 'a', protocol: 'http', script: { config: { base_url: 'https://a.example.test', http: { request_timeout_ms: 9000 } } } },

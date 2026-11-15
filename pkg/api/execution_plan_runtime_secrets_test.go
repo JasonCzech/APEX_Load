@@ -41,6 +41,8 @@ func TestValidateExecutionPlanRejectsTypedRuntimeCredentials(t *testing.T) {
 		{"cookie header", "http.default_header_list.Cookie", map[string]any{"http": map[string]any{"default_header_list": []map[string]string{{"name": "Cookie", "value": "sid=hunter2"}}}}},
 		{"base url query credential", "base_url", map[string]any{"base_url": "https://api.example.test/?access_token=hunter2"}},
 		{"browser http credentials", "browser_config.http_credentials.password", map[string]any{"browser_config": map[string]any{"http_credentials": map[string]any{"username": "ops", "password": "hunter2"}}}},
+		{"http proxy pac url userinfo", "http.proxy.pac_url", map[string]any{"http": map[string]any{"proxy": map[string]any{"pac_url": "https://ops:hunter2@pac.example.test/proxy.pac"}}}},
+		{"browser proxy server userinfo", "browser_config.proxy.server", map[string]any{"browser_config": map[string]any{"proxy": map[string]any{"server": "http://ops:hunter2@proxy.example.test:3128"}}}},
 		{"browser proxy password", "browser_config.proxy.password", map[string]any{"browser_config": map[string]any{"proxy": map[string]any{"server": "http://proxy.example.test:8080", "password": "hunter2"}}}},
 		{"browser certificate passphrase", "browser_config.client_certificates.0.passphrase", map[string]any{"browser_config": map[string]any{"client_certificates": []map[string]any{{"origin": "https://app.example.test", "passphrase": "hunter2"}}}}},
 		{"java vm parameter", "java_vuser.additional_vm_parameters.0", map[string]any{"java_vuser": map[string]any{"additional_vm_parameters": []string{"-Djavax.net.ssl.keyStorePassword=hunter2"}}}},
@@ -78,7 +80,7 @@ func TestValidateExecutionPlanAcceptsRuntimeCredentialReferences(t *testing.T) {
 			"http_credentials":    map[string]any{"username": "ops", "password": "{{secret.BROWSER_PASS}}"},
 			"client_certificates": []map[string]any{{"origin": "https://app.example.test", "passphrase": "{{secret.CERT_PASS}}"}},
 		},
-		"java_vuser": map[string]any{"additional_vm_parameters": []string{"-Djavax.net.ssl.keyStorePassword={{secret.KEYSTORE_PASS}}", "-Xmx512m"}},
+		"java_vuser": map[string]any{"additional_vm_parameters": []string{"-Xmx512m"}},
 		"env":        map[string]string{"API_TOKEN": "{{secret.API_TOKEN}}", "REGION": "us-east-1"},
 		"soap":       map[string]any{"ws_security": map[string]any{"username_token": map[string]any{"username": "svc", "password": "{{secret.SOAP_PASS}}"}}},
 	}
@@ -132,7 +134,9 @@ func TestExecutionPlanMaskedReadRoundTripKeepsStoredValues(t *testing.T) {
 		t.Fatalf("GetExecutionPlan: %v", err)
 	}
 	// A row saved before every secret-bearing field was checked.
-	stored.Entries[0].RuntimeOverrides = json.RawMessage(`{"http":{"auth":{"type":"basic","username":"alice","password":"pw","token":"{{secret.API_TOKEN}}"},"request_timeout_ms":9007199254740993},` +
+	// legacy_counter is a key no field decodes, kept through the round trip
+	// with its full precision.
+	stored.Entries[0].RuntimeOverrides = json.RawMessage(`{"legacy_counter":9007199254740993,"http":{"auth":{"type":"basic","username":"alice","password":"pw","token":"{{secret.API_TOKEN}}"},"request_timeout_ms":45000},` +
 		`"soap":{"ws_security":{"username_token":{"username":"svc","password":"{{secret.SOAP_PASS}}"}}},` +
 		`"java_vuser":{"additional_vm_parameters":["-Xmx512m","-Djavax.net.ssl.keyStorePassword=hunter2"]},` +
 		`"env":{"REGION":"us-east-1","API_TOKEN":"hunter2"}}`)
@@ -158,7 +162,7 @@ func TestExecutionPlanMaskedReadRoundTripKeepsStoredValues(t *testing.T) {
 	env := row["env"].(map[string]any)
 	soapUser := row["soap"].(map[string]any)["ws_security"].(map[string]any)["username_token"].(map[string]any)
 	if auth["username"] != "alice" || auth["token"] != "{{secret.API_TOKEN}}" || soapUser["username"] != "svc" || soapUser["password"] != "{{secret.SOAP_PASS}}" ||
-		vm[0] != "-Xmx512m" || env["REGION"] != "us-east-1" || httpRow["request_timeout_ms"].(json.Number).String() != "9007199254740993" {
+		vm[0] != "-Xmx512m" || env["REGION"] != "us-east-1" || httpRow["request_timeout_ms"].(json.Number).String() != "45000" || row["legacy_counter"].(json.Number).String() != "9007199254740993" {
 		t.Fatalf("masked read changed values that are not typed credentials: %s", read.Entries[0].RuntimeOverrides)
 	}
 	if auth["password"] != "[REDACTED]" || vm[1] != "[REDACTED]" || env["API_TOKEN"] != "[REDACTED]" {
@@ -186,6 +190,12 @@ func TestExecutionPlanMaskedReadRoundTripKeepsStoredValues(t *testing.T) {
 		t.Fatalf("put with a placeholder username = %d %s, want 400", rec.Code, rec.Body.String())
 	}
 	auth["username"] = "alice"
+	// A JVM argument cannot run a reference either: the credential argument
+	// is removed instead.
+	if rec := put(row); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "java_vuser.additional_vm_parameters.1 cannot hold a credential") {
+		t.Fatalf("put with a JVM reference = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	row["java_vuser"].(map[string]any)["additional_vm_parameters"] = vm[:1]
 	if rec := put(row); rec.Code != http.StatusOK {
 		t.Fatalf("put with references = %d %s, want 200", rec.Code, rec.Body.String())
 	}
@@ -432,16 +442,17 @@ func TestMaskExecutionPlanRowFallbackRedactsEveryReportedPath(t *testing.T) {
 	}
 }
 
-// encoding/json keeps the last of two keys equal under case folding, so a row
-// that repeats a key can hide a typed credential behind a later reference:
-// such a row is refused, whatever the depth.
+// encoding/json keeps the last of two struct keys equal under case folding,
+// so a row that repeats a setting (or header) name can hide a typed
+// credential behind a later reference: such a row is refused, whatever the
+// depth. Env names are case-sensitive (TestValidateExecutionPlanAcceptsCaseVariantMapKeys).
 func TestValidateExecutionPlanRejectsCaseVariantDuplicateKeys(t *testing.T) {
 	rows := []string{
 		`{"http":{"auth":{"password":"hunter2","Password":"{{secret.A}}"}}}`,
 		`{"http":{"auth":{"password":"hunter2"}},"HTTP":{"auth":{"password":"{{secret.A}}"}}}`,
 		`{"http":{"auth":{"password":"hunter2","password":"{{secret.A}}"}}}`,
-		`{"env":{"API_TOKEN":"hunter2","api_token":"{{secret.A}}"}}`,
 		`{"http":{"default_header_list":[{"name":"Authorization","value":"Bearer hunter2","Value":"{{secret.A}}"}]}}`,
+		`{"http":{"default_headers":{"Authorization":"Bearer hunter2","authorization":"Bearer {{secret.A}}"}}}`,
 	}
 	server := &Server{}
 	for _, row := range rows {
@@ -540,6 +551,26 @@ func TestExecutionPlanApprovalHashCoversRuntimeOverridesSchema(t *testing.T) {
 	}
 	if err := server.runner.validateExecutionPlanApprovalMaterialization(plan.ID, "run-1", approval); err == nil {
 		t.Fatal("approval granted over the schema-0 row still covers the schema-1 row")
+	}
+	// Editing the row's content (here a reference to another secret) is a
+	// different plan too: the approval no longer covers it.
+	edited, err := store.GetExecutionPlan(plan.ID)
+	if err != nil || edited == nil {
+		t.Fatalf("GetExecutionPlan: %v", err)
+	}
+	approval.PlanContentHash = server.runner.executionPlanApprovalContentHash(edited)
+	if err := store.SaveExecutionPlanApproval(approval); err != nil {
+		t.Fatalf("SaveExecutionPlanApproval: %v", err)
+	}
+	if err := server.runner.validateExecutionPlanApprovalMaterialization(plan.ID, "run-1", approval); err != nil {
+		t.Fatalf("approval over the current row: %v", err)
+	}
+	edited.Entries[0].RuntimeOverrides = json.RawMessage(`{"database":{"driver":"postgres","dsn":"{{secret.OTHER_DSN}}"}}`)
+	if err := store.SaveExecutionPlan(edited); err != nil {
+		t.Fatalf("SaveExecutionPlan: %v", err)
+	}
+	if err := server.runner.validateExecutionPlanApprovalMaterialization(plan.ID, "run-1", approval); err == nil {
+		t.Fatal("approval granted over one row content still covers an edited row")
 	}
 	// Schema 0 adds nothing to the fingerprint, so approvals stored before
 	// the schema existed keep their hash.

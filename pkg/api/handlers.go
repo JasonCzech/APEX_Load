@@ -50,6 +50,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	req.clientAuthoredRuntime = true
 	// Normalized before the keyed-create digest, so a retry spelling the
 	// same choice differently is the same request.
 	req.TelemetryAcceptancePolicyID = strings.TrimSpace(req.TelemetryAcceptancePolicyID)

@@ -36,6 +36,8 @@ import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { describeEffectiveRuntimeSection, editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import { scriptConfigFromSettings } from './runtime-settings/scriptConfigFromSettings'
+import { protocolCredentialFieldPaths } from './runtime-settings/protocolCredentialLeaves'
+import { REDACTED_SECRET } from './runtime-settings/scenarioOverrideValues'
 import {
   formatRuntimeDispositionLabel,
   summarizeImportedRuntimeDispositions,
@@ -103,6 +105,56 @@ function summaryRowApplies(view: TestGroupRuntimeSettingsView, key: string): boo
 /** The override path a read-only summary row describes (compact aliases name a leaf; both browser keys read the browser section). */
 function summaryRowPath(key: string): string {
   return SUMMARY_KEY_PATHS[key] ?? key
+}
+
+const SOAP_SUMMARY_CREDENTIAL_PATHS = ['ws_security.username_token.username', 'ws_security.username_token.password'] as const
+
+function withoutSummaryPath(value: unknown, segments: string[]): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || segments.length === 0) return value
+  const [head, ...rest] = segments
+  const record = value as Record<string, unknown>
+  if (!(head in record)) return value
+  const next = { ...record }
+  if (rest.length === 0) {
+    delete next[head]
+  } else {
+    const child = withoutSummaryPath(record[head], rest)
+    if (child !== null && typeof child === 'object' && !Array.isArray(child) && Object.keys(child).length === 0) delete next[head]
+    else next[head] = child
+  }
+  return next
+}
+
+function withoutMaskedSummaryLeaves(value: unknown): unknown {
+  if (value === REDACTED_SECRET) return undefined
+  if (Array.isArray(value)) return value.map(withoutMaskedSummaryLeaves)
+  if (value === null || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const next = withoutMaskedSummaryLeaves(entry)
+    if (next !== undefined) out[key] = next
+  }
+  return out
+}
+
+/** The read-only summary never shows a protocol section's credentials: the
+ *  SOAP UsernameToken and each native section's credential leaves (and any
+ *  masked leaf) are left out of the displayed value. */
+function summaryValueWithoutCredentials(key: string, value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value
+  let paths: string[] = []
+  if (key === 'soap') {
+    paths = [...SOAP_SUMMARY_CREDENTIAL_PATHS]
+  } else if ((RUNTIME_PROTOCOL_OVERRIDE_SECTIONS as readonly string[]).includes(key)) {
+    const section = key as (typeof RUNTIME_PROTOCOL_OVERRIDE_SECTIONS)[number]
+    paths = protocolCredentialFieldPaths({ [section]: value } as PartialRuntimeSettingsOverride, section)
+      .map(path => path.slice(section.length + 1))
+  } else {
+    return value
+  }
+  let out = withoutMaskedSummaryLeaves(value)
+  for (const path of paths) out = withoutSummaryPath(out, path.split('.'))
+  return out
 }
 
 /** One summary row's effective value, in the shared read-only summary's words (labels, units, hidden credentials). */
@@ -284,7 +336,7 @@ function rowOverridePaths(row?: PartialRuntimeSettingsOverride): string[] {
  * takes a field's override paths from the request too (reconcileReplacedOverrideFields),
  * so resetting a field whose listed value equals what it inherits changes only
  * override_fields, and that reset must still name its field or the backend keeps
- * the stored path. The SOAP section is compared the same way.
+ * the stored path. The SOAP and native protocol sections are compared the same way.
  */
 function changedGroupRuntimePatchFields(
   baseline: PartialRuntimeSettingsOverride | undefined,
@@ -563,7 +615,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
                     return (
                       <tr key={key} className="group-run-settings-summary-row">
                         <td>{FIELD_SUMMARY_LABELS[key]}</td>
-                        <td className="group-run-settings-value">{describeRuntimeValue(key, effective)}</td>
+                        <td className="group-run-settings-value">{describeRuntimeValue(key, summaryValueWithoutCredentials(key, effective))}</td>
                         <td><span className={`runtime-source-badge source-${source.source} group-run-settings-source`}>{source.label}</span></td>
                       </tr>
                     )

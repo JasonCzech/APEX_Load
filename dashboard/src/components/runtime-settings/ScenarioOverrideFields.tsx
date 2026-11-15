@@ -38,14 +38,17 @@ export interface RuntimeOverrideFieldProps {
   overridden: boolean
   onReset: () => void
   wide?: boolean
+  /** Why the server refused this field's value, shown beside the control. */
+  error?: string
   children: ReactNode
 }
 
 /** A control with its provenance badge and, when this layer overrides it, a reset action. */
-export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, children }: RuntimeOverrideFieldProps) {
+export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, error, children }: RuntimeOverrideFieldProps) {
   return (
     <div className={`runtime-override-field${wide ? ' scenario-browser-grid-wide' : ''}`} data-override-path={path} data-provenance={provenance}>
       {children}
+      {error && <p className="runtime-override-field-error" role="alert">{error}</p>}
       <div className="runtime-override-field-meta">
         <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
         {overridden && <ResetToInheritedButton fieldLabel={label} onReset={onReset} />}
@@ -140,6 +143,9 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
   const stored = value === REDACTED_SECRET
   const cleared = value === ''
   const emitFor = useValueBeforeTyping(value)
+  // The editor read keeps a project-secret reference readable; name the
+  // secret the field binds, since the password input hides it.
+  const boundSecret = value && isProjectSecretReference(value) ? /secret\.\s*([^}\s]+)/.exec(value)?.[1] : undefined
   const placeholder = stored
     ? 'Stored secret (unchanged)'
     : cleared
@@ -162,6 +168,7 @@ export function SecretOverrideInput({ label, ariaLabel, value, inheritsValue, on
         // stored secret, the cleared state the user chose, or inherit.
         onChange={event => onChange(emitFor(event.target.value))}
       />
+      {boundSecret && <span className="runtime-override-secret-reference">Uses project secret {boundSecret}</span>}
       {(stored || (inheritsValue && value === undefined)) && (
         <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
           {stored ? 'Clear stored secret' : 'Override with no value'}

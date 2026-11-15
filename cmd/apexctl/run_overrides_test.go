@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -644,5 +645,258 @@ func TestRunTestRuntimeOverrideCreateRefusalIsConfigurationError(t *testing.T) {
 				t.Fatalf("output printed the override credential\nstdout: %s\nstderr: %s", stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+// runtimeLeafRow builds an override JSON row holding value at a JSON path
+// (a numeric segment is a list index).
+func runtimeLeafRow(path, value string) []byte {
+	segments := strings.Split(path, ".")
+	var leaf any = value
+	for index := len(segments) - 1; index >= 0; index-- {
+		if _, err := strconv.Atoi(segments[index]); err == nil {
+			leaf = []any{leaf}
+			continue
+		}
+		leaf = map[string]any{segments[index]: leaf}
+	}
+	raw, _ := json.Marshal(leaf)
+	return raw
+}
+
+// The CLI lists a typed value or a URL with literal userinfo at exactly the
+// HTTP, SOAP and browser leaves the controller seals for a run, by the
+// controller's leaf inventory (pkg/api/testdata/runtime_credential_leaves.json):
+// a typed value at a secret or identity leaf, a credentialed URL at any leaf
+// but a plain one.
+func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_leaves.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct {
+		Leaves         map[string]string `json:"leaves"`
+		CatalogSecrets []string          `json:"catalog_secrets"`
+	}
+	if err := json.Unmarshal(raw, &inventory); err != nil || len(inventory.Leaves) < 20 || len(inventory.CatalogSecrets) < 10 {
+		t.Fatalf("decode leaf inventory: %v (%d leaves, %d catalog secrets)", err, len(inventory.Leaves), len(inventory.CatalogSecrets))
+	}
+	const typed = "typed-leaf-4471"
+	// Every config catalog field flagged Secret (any section) is a credential
+	// the CLI lists when typed.
+	for _, path := range inventory.CatalogSecrets {
+		overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, typed))
+		if err != nil {
+			t.Errorf("%s: a typed catalog secret is refused instead of listed: %v", path, err)
+			continue
+		}
+		listed := false
+		for _, credential := range overrides.credentials {
+			listed = listed || strings.Contains(credential, typed)
+		}
+		if !listed {
+			t.Errorf("%s: catalog secret typed value not listed as a credential", path)
+		}
+	}
+	for path, class := range inventory.Leaves {
+		for _, value := range []string{typed, "https://ops:" + typed + "@leaf.example.test/"} {
+			overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, value))
+			if err != nil {
+				// The CLI refuses what the controller would refuse too.
+				if class == "plain" {
+					t.Errorf("%s=%q: refused a plain leaf: %v", path, value, err)
+				}
+				continue
+			}
+			listed := false
+			for _, credential := range overrides.credentials {
+				if strings.Contains(credential, typed) {
+					listed = true
+				}
+			}
+			want := class == "secret" || class == "identity"
+			if value != typed {
+				want = class != "plain"
+			}
+			if listed != want {
+				t.Errorf("%s (%s) = %q: listed %v, want %v", path, class, value, listed, want)
+			}
+		}
+	}
+}
+
+// The CLI lists a credential for exactly the shared vector rows the
+// controller seals or refuses (pkg/api/testdata/runtime_credential_vectors.json):
+// a row of references only carries none, so no false service-account warning.
+func TestRuntimeOverrideCredentialsMatchSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		PlanRows []struct {
+			Name       string          `json:"name"`
+			TypedPaths []string        `json:"typed_paths"`
+			CLI        *bool           `json:"cli"`
+			Row        json.RawMessage `json:"row"`
+		} `json:"plan_rows"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.PlanRows) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.PlanRows {
+		if vector.CLI != nil && !*vector.CLI {
+			continue
+		}
+		t.Run(vector.Name, func(t *testing.T) {
+			overrides, err := parseRuntimeOverridesJSON(vector.Row)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			warning := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides})
+			if len(vector.TypedPaths) == 0 && (len(overrides.credentials) != 0 || warning != "") {
+				t.Fatalf("reference-only row listed credentials %q (warning %q)", overrides.credentials, warning)
+			}
+			if len(vector.TypedPaths) > 0 && (len(overrides.credentials) == 0 || warning == "") {
+				t.Fatalf("credential row %v listed no credential", vector.TypedPaths)
+			}
+		})
+	}
+}
+
+// The CLI classifies env names as the controller's sensitiveEnvKey does
+// (pkg/api/testdata/runtime_credential_vectors.json env_names).
+func TestRuntimeOverrideEnvNamesMatchSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		EnvNames []struct {
+			Name      string `json:"name"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"env_names"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.EnvNames) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.EnvNames {
+		if got := cliSensitiveEnvKey(vector.Name); got != vector.Sensitive {
+			t.Errorf("cliSensitiveEnvKey(%q) = %v, want %v", vector.Name, got, vector.Sensitive)
+		}
+	}
+}
+
+// The CLI classifies free-text protocol values and env value shapes as the
+// controller does, and lists a nested literal for scrubbing.
+func TestRuntimeOverrideFreeTextMatchesSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_credential_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		FreeText []struct {
+			Key        string `json:"key"`
+			Value      string `json:"value"`
+			Capability bool   `json:"capability"`
+			Carries    bool   `json:"carries"`
+			Literal    string `json:"literal"`
+		} `json:"free_text"`
+		EnvValues []struct {
+			Value     string `json:"value"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"env_values"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.FreeText) == 0 || len(vectors.EnvValues) == 0 {
+		t.Fatalf("decode vectors: %v", err)
+	}
+	for _, vector := range vectors.FreeText {
+		bearing := cliFreeTextSecretBearing(vector.Key, vector.Value)
+		if vector.Capability {
+			bearing = bearing || cliCredentialCapabilityKey(vector.Key) && !cliRuntimeOverrideExactSecretPattern.MatchString(strings.TrimSpace(vector.Value))
+		}
+		if bearing != vector.Carries {
+			t.Errorf("free text (%q, %q, capability=%v) = %v, want %v", vector.Key, vector.Value, vector.Capability, bearing, vector.Carries)
+		}
+		if vector.Literal != "" && !slices.Contains(cliFreeTextCredentialParts(vector.Value), vector.Literal) {
+			t.Errorf("free text %q: literal %q not listed for scrubbing (got %q)", vector.Value, vector.Literal, cliFreeTextCredentialParts(vector.Value))
+		}
+	}
+	for _, vector := range vectors.EnvValues {
+		if got := cliSensitiveValue(vector.Value); got != vector.Sensitive {
+			t.Errorf("cliSensitiveValue(%q) = %v, want %v", vector.Value, got, vector.Sensitive)
+		}
+	}
+}
+
+// A signed (sig=) URL in any native protocol URL leaf is scrubbed and warned
+// about, as the controller seals it; a URL whose credentials are all
+// references is not.
+func TestRuntimeOverrideProtocolURLLeavesMatchController(t *testing.T) {
+	const signed = "https://acct.blob.example/c?sv=2022-11-02&sig=sigleaf-4401"
+	for name, raw := range map[string]string{
+		"eventhubs checkpoint": `{"eventhubs":{"checkpoint_container_url":"` + signed + `"}}`,
+		"schema registry":      `{"kafka":{"schema_registry_url":"` + signed + `"}}`,
+		"oauth token url":      `{"kafka":{"oauth":{"token_url":"` + signed + `"}}}`,
+		"kafka broker":         `{"kafka":{"brokers":["` + signed + `"]}}`,
+		"jms broker":           `{"jms":{"broker_url":"` + signed + `"}}`,
+		"network address":      `{"network":{"address":"` + signed + `"}}`,
+		"appium hub":           `{"appium":{"server_url":"` + signed + `"}}`,
+	} {
+		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		rc := withRuntimeOverrideCredentialRedaction(nil, overrides)
+		if output := scrubCLIText("err: "+signed+" end", rc); strings.Contains(output, "sigleaf-4401") {
+			t.Errorf("%s: signature printed: %s", name, output)
+		}
+		if runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}) == "" {
+			t.Errorf("%s: no service-account warning", name)
+		}
+	}
+	for name, raw := range map[string]string{
+		"appium reference userinfo":   `{"appium":{"server_url":"https://{{secret.HUB_USER}}:{{secret.HUB_KEY}}@hub.example/wd/hub"}}`,
+		"schema registry reference":   `{"kafka":{"schema_registry_url":"https://{{secret.SR_USER}}:{{secret.SR_PASS}}@sr.example"}}`,
+		"jms broker reference":        `{"jms":{"broker_url":"amqps://{{secret.JMS_USER}}:{{secret.JMS_PASS}}@b.example:5671"}}`,
+		"query reference":             `{"appium":{"server_url":"https://hub.example/wd/hub?token={{secret.SAS}}"}}`,
+		"signature reference":         `{"eventhubs":{"checkpoint_container_url":"https://acct.blob.example/c?sv=1&sig={{secret.SAS_SIG}}"}}`,
+		"base url reference userinfo": `{"base_url":"https://{{secret.U}}:{{secret.P}}@api.example"}`,
+	} {
+		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		if len(overrides.credentials) != 0 {
+			t.Errorf("%s: credentials = %q, want none", name, overrides.credentials)
+		}
+		if got := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}); got != "" {
+			t.Errorf("%s: false service-account warning", name)
+		}
+	}
+}
+
+// Past a map-typed field the rest of an override_fields path is the map key
+// and keeps its case, as the controller keeps it.
+func TestCLICanonicalOverrideFieldKeepsMapKeyCase(t *testing.T) {
+	for raw, want := range map[string]string{
+		"grpc.metadata.Authorization":          "grpc.metadata.Authorization",
+		"GRPC.Metadata.Authorization":          "grpc.metadata.Authorization",
+		"kafka.properties.SSL.Key.Password":    "kafka.properties.SSL.Key.Password",
+		"jms.properties.Solace_JMS_Password":   "jms.properties.Solace_JMS_Password",
+		"appium.capabilities.appium:unlockKey": "appium.capabilities.appium:unlockKey",
+		"http.default_headers.X-Api-Key":       "http.default_headers.X-Api-Key",
+		"config.HTTP.Auth.Password":            "http.auth.password",
+		"browser_config.proxy.Password":        "browser.proxy.password",
+		"env.Api_Token":                        "env.Api_Token",
+	} {
+		if got := cliCanonicalOverrideField(raw); got != want {
+			t.Errorf("cliCanonicalOverrideField(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	// So a masked value under a listed metadata key is refused by the CLI.
+	_, err := parseRuntimeOverridesJSON([]byte(`{"grpc":{"metadata":{"Authorization":"[REDACTED]"}},"override_fields":["grpc.metadata.Authorization"]}`))
+	if err == nil || !strings.Contains(err.Error(), "grpc.metadata.Authorization") {
+		t.Fatalf("masked metadata value = %v, want the CLI refusal naming the path", err)
 	}
 }

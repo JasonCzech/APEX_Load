@@ -51,6 +51,75 @@ func rejectReservedRuntimeOverrideSecretReferences(overrides *RuntimeSettingsOve
 	return nil
 }
 
+// rejectAuthoredReservedRuntimeSecretReferences is the reserved-name rule for
+// a row a client wrote (a scenario save, a run create): a controller-reserved
+// reference is refused at any place unless prior (the stored row the request
+// is reconciled against) holds that same value at the same place, which is an
+// unchanged echo of a sealed leaf. Masked reads return such a leaf as
+// scrub.Redacted, and reconcile restores it, so an editor never needs one.
+// owner names the row in the refusal.
+func rejectAuthoredReservedRuntimeSecretReferences(owner string, incoming, prior *RuntimeSettingsOverride) error {
+	if incoming == nil {
+		return nil
+	}
+	held := runtimeOverrideStringValues(prior)
+	paths := make([]string, 0)
+	for path, value := range runtimeOverrideStringValues(incoming) {
+		if !textHasReservedRuntimeSecretReference(value) {
+			continue
+		}
+		if priorValue, ok := held[path]; ok && priorValue == value {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	sort.Strings(paths)
+	return fmt.Errorf("%s runtime settings %s cannot author reserved internal secret references; keep masked credentials as %s or use a configured project secret with a non-reserved name", owner, strings.Join(paths, ", "), scrub.Redacted)
+}
+
+// runtimeOverrideStringValues lists every string of a row by its JSON place
+// (object keys and array indices joined by dots).
+func runtimeOverrideStringValues(overrides *RuntimeSettingsOverride) map[string]string {
+	values := map[string]string{}
+	if overrides == nil {
+		return values
+	}
+	payload, err := json.Marshal(overrides)
+	if err != nil {
+		return values
+	}
+	var root any
+	if json.Unmarshal(payload, &root) != nil {
+		return values
+	}
+	var walk func(prefix string, node any)
+	walk = func(prefix string, node any) {
+		join := func(key string) string {
+			if prefix == "" {
+				return key
+			}
+			return prefix + "." + key
+		}
+		switch value := node.(type) {
+		case map[string]any:
+			for key, child := range value {
+				walk(join(key), child)
+			}
+		case []any:
+			for index, child := range value {
+				walk(join(strconv.Itoa(index)), child)
+			}
+		case string:
+			values[prefix] = value
+		}
+	}
+	walk("", root)
+	return values
+}
+
 func isReservedRuntimeOverrideSecretReference(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	match := runtimeOverrideSecretReferencePattern.FindStringSubmatch(trimmed)
@@ -71,6 +140,19 @@ func protectRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Scr
 	return protected, values, err
 }
 
+// protectPlanEntryRuntimeOverrideSecrets is protectRuntimeOverrideSecrets for
+// an execution plan entry's row, which the plan write rule already holds to
+// references. A plain username there is an identity the plan stores and
+// shows as typed, so it stays a literal instead of being sealed into the
+// project secret store (which a service account may not write). A username
+// is still sealed when it is credential-shaped, or when it is the only
+// credential of an active http.auth block (the cases the plan write rule
+// requires a reference for, so only rows stored before that rule reach it).
+func protectPlanEntryRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs bool) (*RuntimeSettingsOverride, map[string]string, error) {
+	protected, values, _, err := protectRuntimeOverrideSecretsSealingIdentities(scope, scope, groupIndex, script, overrides, rejectExistingRefs, false, false, true)
+	return protected, values, err
+}
+
 // protectLegacyRuntimeOverrideSecrets has one deliberately narrower exception
 // than the request-time validator: an already-persisted [REDACTED] sentinel is
 // converted to a deterministic reference with no value. That makes the legacy
@@ -81,14 +163,38 @@ func protectLegacyRuntimeOverrideSecrets(scope string, groupIndex int, script *d
 }
 
 // protectStoredRuntimeOverrideSecrets repairs a row loaded from storage. It
-// classifies env keys by the rule the row was written under
-// (legacySensitiveEnvKey), so a literal stored before readable credential
-// names existed is kept rather than replaced by an unattributed reference.
+// classifies every carrier by the rule the row was written under
+// (runtimeCredentialRuleStored), so a literal stored before a wider rule
+// existed (a CRED_ID env value, a lower-case x-rapidapi-key header, a PAC URL
+// query credential) is kept rather than replaced by an unattributed
+// reference whose value the repair drops.
 func protectStoredRuntimeOverrideSecrets(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	return protectRuntimeOverrideSecretsWithOptions(scope, groupIndex, script, overrides, false, true, true)
 }
 
+// protectScenarioUpdateRuntimeOverrideSecrets seals the literals of a saved
+// scenario's update. The governed store is create-only, so a value typed over
+// a stored credential cannot reuse the name the stored value lives under:
+// sealScope (unique to this save) mints names no existing governed value
+// holds, and the superseded value is retired once the scenario commits.
+// Deferred [REDACTED] sentinels keep the scenario-scoped name, which is where
+// a previously stored value lives.
+func protectScenarioUpdateRuntimeOverrideSecrets(scope, sealScope string, groupIndex int, overrides *RuntimeSettingsOverride) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectRuntimeOverrideSecretsSealing(scope, sealScope, groupIndex, nil, overrides, false, true, false)
+}
+
 func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectRuntimeOverrideSecretsSealing(scope, scope, groupIndex, script, overrides, rejectExistingRefs, deferRedacted, storedKeyRule)
+}
+
+func protectRuntimeOverrideSecretsSealing(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
+	return protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope, groupIndex, script, overrides, rejectExistingRefs, deferRedacted, storedKeyRule, false)
+}
+
+// protectRuntimeOverrideSecretsSealingIdentities is
+// protectRuntimeOverrideSecretsSealing; literalIdentities keeps plain
+// usernames literal (protectPlanEntryRuntimeOverrideSecrets).
+func protectRuntimeOverrideSecretsSealingIdentities(scope, sealScope string, groupIndex int, script *dsl.Script, overrides *RuntimeSettingsOverride, rejectExistingRefs, deferRedacted, storedKeyRule, literalIdentities bool) (*RuntimeSettingsOverride, map[string]string, bool, error) {
 	// Request rows are bounded before any work; a stored row is repaired
 	// whatever its size.
 	if !storedKeyRule {
@@ -125,12 +231,12 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 	// stored value.
 	held := heldReservedRuntimeSecretNames(protected)
 	sealName := func(path string) string {
-		name := runtimeOverrideSecretName(scope, groupIndex, path)
+		name := runtimeOverrideSecretName(sealScope, groupIndex, path)
 		for attempt := 1; ; attempt++ {
 			if _, taken := held[name]; !taken {
 				return name
 			}
-			name = runtimeOverrideSecretName(scope, groupIndex, fmt.Sprintf("%s#%d", path, attempt))
+			name = runtimeOverrideSecretName(sealScope, groupIndex, fmt.Sprintf("%s#%d", path, attempt))
 		}
 	}
 	protect := func(path, value string, sensitive bool) (string, error) {
@@ -141,9 +247,9 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 			return value, nil
 		}
 		if runtimeOverrideAnySecretPattern.MatchString(value) {
-			return "", fmt.Errorf("runtime override %s mixes literal material with a secret reference; use one exact {{secret.NAME}} reference", path)
+			return "", fmt.Errorf("runtime override %s mixes literal material with a secret reference; enter only {{secret.NAME}} references (with at most a scheme such as Bearer, cookie names or URL parts around them) or a typed value", path)
 		}
-		if strings.EqualFold(strings.TrimSpace(value), scrub.Redacted) {
+		if isRedactionSentinel(value) {
 			if !deferRedacted {
 				return "", fmt.Errorf("runtime override %s contains a redaction sentinel; enter or clear the credential", path)
 			}
@@ -167,53 +273,89 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 		return "{{secret." + name + "}}", nil
 	}
 	var err error
-	for key, value := range protected.Env {
-		keySensitive := sensitiveEnvKey(key)
-		if storedKeyRule {
-			keySensitive = legacySensitiveEnvKey(key)
+	rule := runtimeCredentialRuleCurrent
+	if storedKeyRule {
+		rule = runtimeCredentialRuleStored
+	}
+	// identity decides whether a username is sealed: by default beside an
+	// active credential (or when credential-shaped); with literalIdentities
+	// only when credential-shaped.
+	identity := func(value string, active bool) bool {
+		if literalIdentities {
+			return rule.envValue(value)
 		}
-		protected.Env[key], err = protect("env."+key, value, keySensitive || sensitiveEnvValue(value))
+		return active || rule.envValue(value)
+	}
+	// protectCatalogSecrets seals the catalog Secret fields of one typed
+	// section (runtimeCatalogSecretFields) under their catalog seal path.
+	protectCatalogSecrets := func(section string, value any) error {
+		for _, field := range runtimeCatalogSecretFieldsOf(section) {
+			leaf := field.in(value)
+			if leaf == nil {
+				continue
+			}
+			sealed, err := protect(field.sealPath, *leaf, true)
+			if err != nil {
+				return err
+			}
+			*leaf = sealed
+		}
+		return nil
+	}
+	// Each carrier is classified by the rule the execution-plan write check
+	// uses (execution_plan_runtime_secrets.go), so a value holding only
+	// project references ("Bearer {{secret.T}}", a Cookie of references, a
+	// URL whose credential parts are references) is kept verbatim rather than
+	// refused as mixed: whatever a plan stores, a run accepts.
+	for key, value := range protected.Env {
+		protected.Env[key], err = protect("env."+key, value, runtimeEnvCarriesTypedCredential(key, value, rule))
 		if err != nil {
 			return nil, nil, false, err
 		}
 	}
-	protected.BaseURL, err = protect("base_url", protected.BaseURL, maskURLSecrets(protected.BaseURL) != protected.BaseURL)
+	protected.BaseURL, err = protect("base_url", protected.BaseURL, runtimeRootURLCarriesTypedCredentialUnder(rule, protected.BaseURL))
 	if err != nil {
 		return nil, nil, false, err
 	}
 	if protected.HTTP != nil {
 		http := protected.HTTP
 		authActive := http.Auth.Type != "" || http.Auth.Password != "" || http.Auth.Token != ""
-		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, authActive)
+		// A credential-shaped username is sealed as the masked read hides
+		// it, as for the SOAP UsernameToken. A stored row keeps one it was
+		// written with.
+		shapedUsername := rule == runtimeCredentialRuleCurrent && sensitiveEnvValue(http.Auth.Username)
+		usernameSensitive := authActive || shapedUsername
+		if literalIdentities {
+			usernameSensitive = shapedUsername || httpAuthUsernameIsSoleCredential(http.Auth)
+		}
+		http.Auth.Username, err = protect("http.auth.username", http.Auth.Username, usernameSensitive)
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Auth.Password, err = protect("http.auth.password", http.Auth.Password, true)
+		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, runtimeRootURLCarriesTypedCredentialUnder(rule, http.Proxy.URL))
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Auth.Token, err = protect("http.auth.token", http.Auth.Token, true)
+		// A PAC file URL carries proxy credentials in its query like the
+		// proxy URL; the plan write rule refuses it typed too. A stored row
+		// keeps a PAC URL it was written with.
+		pacCredential := rule == runtimeCredentialRuleCurrent && runtimeRootURLCarriesTypedCredential(http.Proxy.PACURL)
+		http.Proxy.PACURL, err = protect("http.proxy.pac_url", http.Proxy.PACURL, pacCredential)
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.URL, err = protect("http.proxy.url", http.Proxy.URL, maskURLSecrets(http.Proxy.URL) != http.Proxy.URL)
+		http.Proxy.Username, err = protect("http.proxy.username", http.Proxy.Username, identity(http.Proxy.Username, true))
 		if err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.Username, err = protect("http.proxy.username", http.Proxy.Username, true)
-		if err != nil {
+		if err := protectCatalogSecrets("http", http); err != nil {
 			return nil, nil, false, err
 		}
-		http.Proxy.Password, err = protect("http.proxy.password", http.Proxy.Password, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		policy := scrub.Policy{}
 		for name, value := range http.DefaultHeaders {
 			http.DefaultHeaders[name], err = protect(
 				"http.default_headers."+name,
 				value,
-				policy.SensitiveHeader(name) || sensitiveEnvValue(value),
+				runtimeHeaderCarriesTypedCredentialUnder(rule, name, value),
 			)
 			if err != nil {
 				return nil, nil, false, err
@@ -224,7 +366,7 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 			header.Value, err = protect(
 				fmt.Sprintf("http.default_header_list.%d.%s", index, header.Name),
 				header.Value,
-				policy.SensitiveHeader(header.Name) || sensitiveEnvValue(header.Value),
+				runtimeHeaderCarriesTypedCredentialUnder(rule, header.Name, header.Value),
 			)
 			if err != nil {
 				return nil, nil, false, err
@@ -234,51 +376,38 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 	if protected.SOAP != nil && protected.SOAP.WSSecurity != nil && protected.SOAP.WSSecurity.UsernameToken != nil {
 		token := protected.SOAP.WSSecurity.UsernameToken
 		authActive := token.PasswordType != "" || token.Password != ""
-		token.Username, err = protect("soap.ws_security.username_token.username", token.Username, authActive || sensitiveEnvValue(token.Username))
-		if err != nil {
-			return nil, nil, false, err
-		}
-		token.Password, err = protect("soap.ws_security.username_token.password", token.Password, true)
+		token.Username, err = protect("soap.ws_security.username_token.username", token.Username, identity(token.Username, authActive))
 		if err != nil {
 			return nil, nil, false, err
 		}
 	}
+	if err := protectCatalogSecrets("soap", protected.SOAP); err != nil {
+		return nil, nil, false, err
+	}
 	if protected.BrowserConfig != nil {
 		browser := protected.BrowserConfig
 		credentialsActive := browser.HTTPCredentials.Username != "" || browser.HTTPCredentials.Password != ""
-		browser.HTTPCredentials.Username, err = protect("browser.http_credentials.username", browser.HTTPCredentials.Username, credentialsActive)
+		browser.HTTPCredentials.Username, err = protect("browser.http_credentials.username", browser.HTTPCredentials.Username, identity(browser.HTTPCredentials.Username, credentialsActive))
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.HTTPCredentials.Password, err = protect("browser.http_credentials.password", browser.HTTPCredentials.Password, true)
+		browser.Proxy.Server, err = protect("browser.proxy.server", browser.Proxy.Server, runtimeRootURLCarriesTypedCredentialUnder(rule, browser.Proxy.Server))
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.Proxy.Server, err = protect("browser.proxy.server", browser.Proxy.Server, maskURLSecrets(browser.Proxy.Server) != browser.Proxy.Server)
+		browser.Proxy.Username, err = protect("browser.proxy.username", browser.Proxy.Username, identity(browser.Proxy.Username, true))
 		if err != nil {
 			return nil, nil, false, err
 		}
-		browser.Proxy.Username, err = protect("browser.proxy.username", browser.Proxy.Username, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		browser.Proxy.Password, err = protect("browser.proxy.password", browser.Proxy.Password, true)
-		if err != nil {
-			return nil, nil, false, err
-		}
+		// List elements have no catalog entry of their own (the catalog
+		// lists client_certificates and session.identities whole), so their
+		// credentials are named here.
 		for index := range browser.ClientCertificates {
 			path := fmt.Sprintf("browser.client_certificates.%d.passphrase", index)
 			browser.ClientCertificates[index].Passphrase, err = protect(path, browser.ClientCertificates[index].Passphrase, true)
 			if err != nil {
 				return nil, nil, false, err
 			}
-		}
-		// Playwright session state and the session strategy's credentials
-		// are catalog Secret leaves: seal them like the passwords above so
-		// a run registers them as platform secrets.
-		browser.StorageState, err = protect("browser.storage_state", browser.StorageState, true)
-		if err != nil {
-			return nil, nil, false, err
 		}
 		if session := browser.Session; session != nil {
 			for index := range session.Identities {
@@ -292,15 +421,15 @@ func protectRuntimeOverrideSecretsWithOptions(scope string, groupIndex int, scri
 					return nil, nil, false, err
 				}
 			}
-			if session.JWT != nil {
-				session.JWT.PrivateKey, err = protect("browser.session.jwt.private_key", session.JWT.PrivateKey, true)
-				if err != nil {
-					return nil, nil, false, err
-				}
-			}
+		}
+		// The passwords, Playwright session state and session JWT key are
+		// catalog Secret fields: sealing them lets a run register them as
+		// platform secrets.
+		if err := protectCatalogSecrets("browser_config", browser); err != nil {
+			return nil, nil, false, err
 		}
 	}
-	if err := protectRuntimeProtocolSecrets(protected, protect); err != nil {
+	if err := protectRuntimeProtocolSecrets(protected, rule, literalIdentities, protect); err != nil {
 		return nil, nil, false, err
 	}
 	return protected, values, changed, nil
@@ -1691,6 +1820,9 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 		reconcileDefaultHeaderOverride(&script.Config.HTTP, &srcCfg.HTTP, path)
 	}
 	syncHTTPCacheOverrideToSimulateCache(&script.Config, &srcCfg, normalized)
+	// Setting one half of a credential pair replaces the credential source,
+	// so the script's other half cannot outrank it at run time.
+	clearShadowedRuntimeCredentialSources(&script.Config, normalized, &srcCfg)
 	return nil
 }
 
@@ -2419,6 +2551,10 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 	if group != nil && len(group.OverrideFields) > 0 {
 		syncHTTPCacheOverrideToSimulateCache(&mergedCfg, &groupSrcCfg, groupFields)
 	}
+	// The group's half of a credential pair replaces the base layer's other
+	// half; the cleared path stays listed so applying the merge also clears
+	// the script's.
+	clearShadowedRuntimeCredentialSources(&mergedCfg, groupFields, &groupSrcCfg)
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
 	// A partial group's http.cache_enabled leaf collapses under a v1 base's
