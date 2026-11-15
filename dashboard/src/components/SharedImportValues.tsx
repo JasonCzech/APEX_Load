@@ -48,11 +48,18 @@ interface Props {
   previousInputs?: Record<string, ImportPreviousInput>
   projectId?: string
   secretReloadGeneration?: number
+  /**
+   * The protected import session of a single credential-free draft. The apply
+   * replaces it with a session holding the same values and reports the new one
+   * through onApplied; without a replacement the caller must drop it.
+   */
+  importSessionId?: string
   onApplied?: (
     scripts: ScriptDefinition[],
     diffs: SharedValueDiff[],
     refreshed?: SharedValues,
     importDraftExpiresAt?: (string | null)[],
+    replacedSession?: { import_session_id: string; expires_at?: string },
   ) => void
 }
 
@@ -162,6 +169,7 @@ export default function SharedImportValues({
   previousInputs,
   projectId: projectIdProp,
   secretReloadGeneration = 0,
+  importSessionId,
   onApplied,
 }: Props) {
   const headingId = useId()
@@ -410,15 +418,18 @@ export default function SharedImportValues({
         scripts,
         values: payload,
         ...(boundIds.length > 0 ? { bindings: boundPayload } : {}),
+        ...(importSessionId && scripts.length === 1 ? { import_session_id: importSessionId } : {}),
       })
       if (!mountedRef.current) return
       setAppliedCount(response.applied_count ?? selectedIds.length + boundIds.length)
-      onApplied?.(
+      const applied: Parameters<NonNullable<Props['onApplied']>> = [
         response.scripts ?? [],
         response.diffs ?? [],
         response.shared_values,
         response.import_draft_expires_at,
-      )
+      ]
+      if (response.import_session_id) applied.push({ import_session_id: response.import_session_id, expires_at: response.expires_at })
+      onApplied?.(...applied)
     } catch (caught) {
       if (!mountedRef.current) return
       setError(getErrorMessage(caught, 'Applying collection values failed.'))

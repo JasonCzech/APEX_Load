@@ -51,6 +51,7 @@ const apiMock = {
   getBrokerConfigSupportMatrix: vi.fn().mockResolvedValue({ support_matrix: [], notes: [] }),
   applySecretBindings: vi.fn(),
   applyImportParameterization: vi.fn(),
+  applyImportSharedValues: vi.fn(),
   excludeImportDraftActions: vi.fn(),
   getProjectSecretStatuses: vi.fn(),
   createProjectSecrets: vi.fn(),
@@ -1678,6 +1679,53 @@ describe('ProtocolAssetImport', () => {
     expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({
       import_session_id: 'openapi-session-2',
     }))
+  })
+
+  // A protected commit uses the server's candidate and does not replay
+  // collection values, so the save keeps a session only when the server
+  // replaced it with one holding the values.
+  describe('collection values on a protected OpenAPI candidate', () => {
+    const applyTenantValue = async (response: Record<string, unknown>) => {
+      const imported = await apiMock.importOpenAPI()
+      apiMock.importOpenAPI.mockResolvedValueOnce({
+        ...imported,
+        shared_values: {
+          candidates: [{ id: 'sv_tenant', kind: 'existing_parameter', name: 'tenant', current_value: 'acme', occurrence_count: 2, script_names: ['Imported Orders API'] }],
+          summary: { total: 1, by_kind: { existing_parameter: 1 }, credential_count: 0, multi_script_count: 0 },
+        },
+      })
+      apiMock.applyImportSharedValues.mockImplementationOnce(async (payload: { scripts: unknown[] }) => ({ scripts: payload.scripts, diffs: [], applied_count: 1, ...response }))
+      await act(async () => root.render(<ProtocolAssetImport kind="openapi" projectId="project-1" />))
+      const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+      await act(async () => {
+        Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['{}'], 'orders.yaml', { type: 'application/yaml' })] })
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+      })
+      await flushPromises()
+      const input = container.querySelector<HTMLInputElement>('#shared-value-sv_tenant')
+      expect(input).not.toBeNull()
+      await act(async () => setInputValue(input!, 'zebra-tenant-77'))
+      await act(async () => container.querySelector<HTMLButtonElement>('.shared-values-actions button')!.click())
+      await flushPromises()
+      expect(apiMock.applyImportSharedValues).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: 'openapi-session-1' }))
+      const save = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent?.includes('Save draft'))
+      await act(async () => save?.click())
+      await flushPromises()
+    }
+
+    it('keeps the session the server replaced', async () => {
+      await applyTenantValue({ import_session_id: 'openapi-session-2', expires_at: '2099-07-26T12:30:00Z' })
+      expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: 'openapi-session-2' }))
+    })
+
+    it('drops a session the server did not replace so the draft carries the values', async () => {
+      await applyTenantValue({})
+      expect(apiMock.commitOpenAPIImport).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: undefined }))
+    })
   })
 
   it('renders DevWeb supported protocols and limitations from its support matrix', async () => {

@@ -215,6 +215,10 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, "Cannot evaluate draft readiness")
 		return
 	}
+	// Only a request that arrived without a capability names a separate
+	// protected candidate: a capability's rotation below retires the session
+	// it wraps, so replacing that one again would always fail.
+	requestHadCapability := claim != nil
 	var expiry *time.Time
 	if claim != nil {
 		expires, rotateErr := s.completeImportDraftMutation(r, claim, draft)
@@ -233,7 +237,7 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var sessionID string
 	var sessionExpiry *time.Time
-	if claim == nil && strings.TrimSpace(req.ImportSessionID) != "" {
+	if !requestHadCapability && strings.TrimSpace(req.ImportSessionID) != "" {
 		id, expires, rotateErr := s.replaceImportSettingsCandidateSession(r, req)
 		if rotateErr != nil {
 			// The draft stays saveable through the legacy path; the client
@@ -265,13 +269,35 @@ func refreshImportSettingsParity(draft *dsl.Script) {
 }
 
 // replaceImportSettingsCandidateSession applies the same settings to the
-// protected candidate named by req.ImportSessionID and registers the result
-// as a new candidate carrying the original upload and credential
-// requirements, then retires the old one. A protected commit uses the
-// candidate rather than the submitted draft, so without this the client must
-// drop the session after an apply and the uploaded source is not retained.
+// protected candidate named by req.ImportSessionID. A protected commit uses
+// the candidate rather than the submitted draft, so without this the client
+// must drop the session after an apply and the uploaded source is not retained.
 func (s *Server) replaceImportSettingsCandidateSession(r *http.Request, req ImportSettingsRequest) (string, time.Time, error) {
-	script := req.Script
+	return s.replaceProtectedImportCandidateSession(r, req.Script, req.ImportSessionID, func(candidate *dsl.Script) (*dsl.Script, error) {
+		draft, fieldErrors := applyImportSettingsWithContext(r.Context(), candidate, req.Category, req.Changes)
+		if len(fieldErrors) > 0 {
+			return nil, fmt.Errorf("settings do not apply to the protected candidate: %v", fieldErrors)
+		}
+		refreshImportSettingsParity(draft)
+		if _, err := importreview.RefreshDependencies(draft); err != nil {
+			return nil, err
+		}
+		return draft, nil
+	})
+}
+
+// replaceProtectedImportCandidateSession claims the protected candidate named
+// by sessionID for a draft that carries no draft capability, applies mutate to
+// the candidate's own script, and registers the result as a new candidate
+// carrying the original upload and credential requirements, then retires the
+// old one. The mutation runs on the server's candidate, never on the
+// submitted draft, so the commit keeps its importer trust.
+func (s *Server) replaceProtectedImportCandidateSession(
+	r *http.Request,
+	script *dsl.Script,
+	sessionID string,
+	mutate func(*dsl.Script) (*dsl.Script, error),
+) (string, time.Time, error) {
 	if script == nil || script.Metadata == nil || script.Metadata.Import == nil {
 		return "", time.Time{}, errors.New("draft has no import source")
 	}
@@ -280,7 +306,7 @@ func (s *Server) replaceImportSettingsCandidateSession(r *http.Request, req Impo
 	if authorized, scoped := authorizedProjectFromRequest(r); scoped {
 		projectID = authorized
 	}
-	candidate, claim, err := s.claimProtectedImportCandidateSession(r, profile, req.ImportSessionID, projectID)
+	candidate, claim, err := s.claimProtectedImportCandidateSession(r, profile, sessionID, projectID)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -294,13 +320,12 @@ func (s *Server) replaceImportSettingsCandidateSession(r *http.Request, req Impo
 	if _, batched := scriptBatch(candidate.Script); batched {
 		return "", time.Time{}, errors.New("batched import candidates are replaced by their batch")
 	}
-	draft, fieldErrors := applyImportSettingsWithContext(r.Context(), candidate.Script, req.Category, req.Changes)
-	if len(fieldErrors) > 0 {
-		return "", time.Time{}, fmt.Errorf("settings do not apply to the protected candidate: %v", fieldErrors)
-	}
-	refreshImportSettingsParity(draft)
-	if _, err := importreview.RefreshDependencies(draft); err != nil {
+	draft, err := mutate(candidate.Script)
+	if err != nil {
 		return "", time.Time{}, err
+	}
+	if draft == nil {
+		return "", time.Time{}, errors.New("protected import candidate mutation returned no script")
 	}
 	id, expiresAt, err := s.registerImportCandidateSessionInternal(
 		r,

@@ -393739,6 +393739,8 @@ paths:
                     type: object
                     description: 'Go type: sharedvalue.Binding'
                     additionalProperties: true
+                import_session_id:
+                  type: string
                 script:
                   type: object
                   properties:
@@ -397302,6 +397304,8 @@ paths:
                     type: object
                     description: 'Go type: requestimport.TransportEdit'
                     additionalProperties: true
+                import_session_id:
+                  type: string
                 script:
                   type: object
                   properties:

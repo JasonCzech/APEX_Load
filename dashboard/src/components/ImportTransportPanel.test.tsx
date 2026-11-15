@@ -66,6 +66,17 @@ describe('ImportTransportPanel', () => {
     expect(container.querySelector('[aria-label="Transport preview"]')).toBeNull()
   })
 
+  // A protected commit uses the server's candidate, so a credential-free draft
+  // names its session and gets the replacement holding the edits back.
+  it('names the protected session and forwards the replacement', async () => {
+    applyMock.mockResolvedValue({ script, changes: [{ path: 'actions[0]' }, { path: 'actions[1].params.requests[0]' }], import_session_id: 'session-2', expires_at: '2099-01-01T00:00:00Z' })
+    const onApplied = await render({ importSessionId: 'session-1' })
+    await choose('https://app.example.test', 'auto+h3')
+    await act(async () => { button('Apply to 2 requests')!.click() })
+    expect(applyMock).toHaveBeenCalledWith(expect.objectContaining({ import_session_id: 'session-1' }))
+    expect(onApplied).toHaveBeenCalledWith(script, undefined, { import_session_id: 'session-2', expires_at: '2099-01-01T00:00:00Z' })
+  })
+
   it('previews an origin edit across nested requests and applies it', async () => {
     const updated = { ...script, name: 'Edited' }
     applyMock.mockResolvedValue({ script: updated, changes: [{ path: 'actions[0]' }, { path: 'actions[1].params.requests[0]' }], import_draft_expires_at: '2026-10-10T12:00:00Z' })

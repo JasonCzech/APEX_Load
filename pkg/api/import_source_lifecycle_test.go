@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/convert/requestimport"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/importartifact"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -1354,6 +1356,242 @@ func TestProtectedImportSettingsApplyRotatesTokenlessSessionAndKeepsSource(t *te
 	}
 	if !strings.Contains(commit.Body.String(), `"request_timeout_ms":2500`) {
 		t.Fatalf("committed script lost the applied setting: %s", commit.Body.String())
+	}
+	revisions, err := store.ListImportSourceRevisions(result.StoredScript.ID, storage.DefaultProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revisions) != 1 || !revisions[0].Active || revisions[0].SourceFormat != "postman" {
+		t.Fatalf("retained source revisions = %#v, want the uploaded Postman source", revisions)
+	}
+}
+
+func postLifecycleJSON(t *testing.T, server *Server, path string, payload any) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	server.mux.ServeHTTP(recorder, request)
+	return recorder
+}
+
+// A credential-free import's protected commit uses the server candidate, not
+// the submitted draft. A collection value applied with the session must reach
+// that candidate, and a later settings apply on it must keep the value.
+func TestProtectedImportSharedValuesThenSettingsKeepValueAndSource(t *testing.T) {
+	for _, withSettings := range []bool{false, true} {
+		name := "shared values only"
+		if withSettings {
+			name = "shared values then settings"
+		}
+		t.Run(name, func(t *testing.T) {
+			server, store, _ := newImportSourceLifecycleServer(t)
+			collection, err := json.Marshal(map[string]any{
+				"info":     map[string]any{"name": "Credential-free shared values"},
+				"variable": []any{map[string]any{"key": "tenant", "value": "acme"}},
+				"item": []any{
+					map[string]any{"name": "One", "request": map[string]any{"method": "GET", "url": "https://api.example.test/{{tenant}}/one"}},
+					map[string]any{"name": "Two", "request": map[string]any{"method": "GET", "url": "https://api.example.test/{{tenant}}/two"}},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			inspect := postLifecycleJSON(t, server, "/api/v1/scripts/import/postman", map[string]any{"content": string(collection), "project_id": storage.DefaultProjectID})
+			if inspect.Code != http.StatusOK {
+				t.Fatalf("inspect status = %d body=%s", inspect.Code, inspect.Body.String())
+			}
+			var inspection protectedPostmanInspection
+			if err := json.Unmarshal(inspect.Body.Bytes(), &inspection); err != nil {
+				t.Fatal(err)
+			}
+			if inspection.ImportSessionID == "" || importDraftAttestationToken(&inspection.Script) != "" {
+				t.Fatalf("inspection session=%q, want a session and no draft capability", inspection.ImportSessionID)
+			}
+			candidateID := ""
+			for _, candidate := range buildImportSharedValues([]*dsl.Script{&inspection.Script}).Candidates {
+				if candidate.Name == "tenant" {
+					candidateID = candidate.ID
+				}
+			}
+			if candidateID == "" {
+				t.Fatal("inspection offers no tenant shared value")
+			}
+
+			sharedApply := postLifecycleJSON(t, server, "/api/v1/scripts/import/shared-values/apply", map[string]any{
+				"script":            &inspection.Script,
+				"values":            map[string]string{candidateID: "zebra-tenant-77"},
+				"import_session_id": inspection.ImportSessionID,
+			})
+			if sharedApply.Code != http.StatusOK {
+				t.Fatalf("shared values status = %d body=%s", sharedApply.Code, sharedApply.Body.String())
+			}
+			var shared struct {
+				Scripts         []*dsl.Script `json:"scripts"`
+				ImportSessionID string        `json:"import_session_id"`
+				ExpiresAt       *time.Time    `json:"expires_at"`
+			}
+			if err := json.Unmarshal(sharedApply.Body.Bytes(), &shared); err != nil || len(shared.Scripts) != 1 {
+				t.Fatalf("shared values response = %s (%v)", sharedApply.Body.String(), err)
+			}
+			if shared.ImportSessionID == "" || shared.ImportSessionID == inspection.ImportSessionID || shared.ExpiresAt == nil {
+				t.Fatalf("shared values session = %q expires %v, want a new protected session", shared.ImportSessionID, shared.ExpiresAt)
+			}
+			script, session := shared.Scripts[0], shared.ImportSessionID
+
+			if withSettings {
+				settingsApply := postLifecycleJSON(t, server, "/api/v1/scripts/import/settings", ImportSettingsRequest{
+					Script:          script,
+					ImportSessionID: session,
+					Category:        "HTTP",
+					Changes:         []ImportSettingsChange{settingChange("config.http.request_timeout_ms", "2500")},
+				})
+				if settingsApply.Code != http.StatusOK {
+					t.Fatalf("settings status = %d body=%s", settingsApply.Code, settingsApply.Body.String())
+				}
+				var applied ImportSettingsResponse
+				if err := json.Unmarshal(settingsApply.Body.Bytes(), &applied); err != nil {
+					t.Fatal(err)
+				}
+				if applied.ImportSessionID == "" {
+					t.Fatalf("settings apply did not replace the session: %s", settingsApply.Body.String())
+				}
+				script, session = applied.Script, applied.ImportSessionID
+			}
+
+			commit := postLifecycleJSON(t, server, "/api/v1/scripts/import/postman/save", map[string]any{
+				"script":            script,
+				"import_session_id": session,
+				"project_id":        storage.DefaultProjectID,
+			})
+			if commit.Code != http.StatusCreated {
+				t.Fatalf("commit status = %d body=%s", commit.Code, commit.Body.String())
+			}
+			if !strings.Contains(commit.Body.String(), "zebra-tenant-77") {
+				t.Fatalf("committed script lost the shared value: %s", commit.Body.String())
+			}
+			if withSettings && !strings.Contains(commit.Body.String(), `"request_timeout_ms":2500`) {
+				t.Fatalf("committed script lost the applied setting: %s", commit.Body.String())
+			}
+			var result struct {
+				StoredScript *StoredScript `json:"stored_script"`
+			}
+			if err := json.Unmarshal(commit.Body.Bytes(), &result); err != nil || result.StoredScript == nil {
+				t.Fatalf("commit response = %s (%v)", commit.Body.String(), err)
+			}
+			revisions, err := store.ListImportSourceRevisions(result.StoredScript.ID, storage.DefaultProjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(revisions) != 1 || !revisions[0].Active || revisions[0].SourceFormat != "postman" {
+				t.Fatalf("retained source revisions = %#v, want the uploaded Postman source", revisions)
+			}
+		})
+	}
+}
+
+// A credential-bearing draft's capability wraps its protected session, and
+// the settings apply's rotation retires that session. The apply must not then
+// try to replace the retired session as if the draft were credential-free.
+func TestProtectedImportSettingsCapabilityDraftDoesNotReplaceItsRetiredSession(t *testing.T) {
+	server, _, _ := newImportSourceLifecycleServer(t)
+	inspection := inspectProtectedPostmanSource(t, server, storage.DefaultProjectID, "settings-capability-password-71c4", "/cap")
+	if inspection.ImportSessionID == "" || importDraftAttestationToken(&inspection.Script) == "" {
+		t.Fatalf("inspection session=%q, want a session and a draft capability", inspection.ImportSessionID)
+	}
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	apply := postLifecycleJSON(t, server, "/api/v1/scripts/import/settings", ImportSettingsRequest{
+		Script:          &inspection.Script,
+		ImportSessionID: inspection.ImportSessionID,
+		Category:        "HTTP",
+		Changes:         []ImportSettingsChange{settingChange("config.http.request_timeout_ms", "2500")},
+	})
+	if apply.Code != http.StatusOK {
+		t.Fatalf("apply status = %d body=%s", apply.Code, apply.Body.String())
+	}
+	var applied ImportSettingsResponse
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.ImportSessionID != "" {
+		t.Fatalf("apply returned session %q for a capability draft", applied.ImportSessionID)
+	}
+	if rotated := importDraftAttestationToken(applied.Script); rotated == "" || rotated == importDraftAttestationToken(&inspection.Script) {
+		t.Fatalf("settings apply did not rotate the draft capability: %q", rotated)
+	}
+	if strings.Contains(logs.String(), "could not replace the protected import candidate") {
+		t.Fatalf("capability draft logged a candidate replacement failure: %q", logs.String())
+	}
+}
+
+// A transport edit on a credential-free draft must reach the protected
+// candidate the commit uses, and the commit must still retain the upload.
+func TestProtectedImportTransportApplyRotatesTokenlessSessionAndKeepsSource(t *testing.T) {
+	server, store, _ := newImportSourceLifecycleServer(t)
+	collection, err := json.Marshal(map[string]any{
+		"info": map[string]any{"name": "Credential-free transport"},
+		"item": []any{map[string]any{
+			"name":    "Request",
+			"request": map[string]any{"method": "GET", "url": "https://api.example.test/plain"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect := postLifecycleJSON(t, server, "/api/v1/scripts/import/postman", map[string]any{"content": string(collection), "project_id": storage.DefaultProjectID})
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("inspect status = %d body=%s", inspect.Code, inspect.Body.String())
+	}
+	var inspection protectedPostmanInspection
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspection); err != nil {
+		t.Fatal(err)
+	}
+	if inspection.ImportSessionID == "" || importDraftAttestationToken(&inspection.Script) != "" {
+		t.Fatalf("inspection session=%q, want a session and no draft capability", inspection.ImportSessionID)
+	}
+	apply := postLifecycleJSON(t, server, "/api/v1/scripts/import/transport/apply", importTransportApplyRequest{
+		Script:          &inspection.Script,
+		Edits:           []requestimport.TransportEdit{{Path: "actions[0]", Origin: "https://api.example.test", From: "", To: "2"}},
+		ImportSessionID: inspection.ImportSessionID,
+	})
+	if apply.Code != http.StatusOK {
+		t.Fatalf("transport status = %d body=%s", apply.Code, apply.Body.String())
+	}
+	var applied struct {
+		Script          *dsl.Script `json:"script"`
+		ImportSessionID string      `json:"import_session_id"`
+		ExpiresAt       *time.Time  `json:"expires_at"`
+	}
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.ImportSessionID == "" || applied.ImportSessionID == inspection.ImportSessionID || applied.ExpiresAt == nil {
+		t.Fatalf("transport session = %q expires %v, want a new protected session", applied.ImportSessionID, applied.ExpiresAt)
+	}
+	commit := postLifecycleJSON(t, server, "/api/v1/scripts/import/postman/save", map[string]any{
+		"script":            applied.Script,
+		"import_session_id": applied.ImportSessionID,
+		"project_id":        storage.DefaultProjectID,
+	})
+	if commit.Code != http.StatusCreated {
+		t.Fatalf("commit status = %d body=%s", commit.Code, commit.Body.String())
+	}
+	if !strings.Contains(commit.Body.String(), `"http_version":"2"`) {
+		t.Fatalf("committed script lost the transport edit: %s", commit.Body.String())
+	}
+	var result struct {
+		StoredScript *StoredScript `json:"stored_script"`
+	}
+	if err := json.Unmarshal(commit.Body.Bytes(), &result); err != nil || result.StoredScript == nil {
+		t.Fatalf("commit response = %s (%v)", commit.Body.String(), err)
 	}
 	revisions, err := store.ListImportSourceRevisions(result.StoredScript.ID, storage.DefaultProjectID)
 	if err != nil {
