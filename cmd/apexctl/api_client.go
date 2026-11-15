@@ -36,6 +36,10 @@ type ApiClient struct {
 	// for the created run; the controller must echo them before the run starts.
 	BrowserPolicy *runcontract.AnalysisPolicySelection
 	JourneyPolicy *runcontract.AnalysisPolicySelection
+	// RuntimeSettings is the --runtime-overrides JSON object, sent as the
+	// created run's runtime_settings; the controller must report it back
+	// before the run starts (runtimeOverridesEchoProblem).
+	RuntimeSettings json.RawMessage
 	// pollWait is a test seam for entering a terminal polling condition without
 	// spending the command-wide timeout budget on preparation requests.
 	pollWait func(context.Context, time.Duration) error
@@ -279,6 +283,11 @@ func (c *ApiClient) RunPreparedTest(scriptName string, scriptBody []byte, vusers
 
 func (c *ApiClient) runPreparedTestContext(ctx context.Context, scriptName string, scriptBody []byte, vusers int, duration string, rampUp string, format string, goalConfig *runcontract.GoalConfig) (*ApiTestResult, error) {
 	commandStarted := time.Now()
+	// Overrides that need the partial contract are checked against the
+	// controller's advertised capabilities before anything is uploaded.
+	if err := c.requireRuntimeOverrideCapabilityContext(ctx); err != nil {
+		return nil, c.preparedRunStageError(ctx, "check runtime overrides", err)
+	}
 	// 1. Upload script
 	scriptID, err := c.uploadScriptContext(ctx, scriptName, scriptBody)
 	if err != nil {
@@ -288,6 +297,13 @@ func (c *ApiClient) runPreparedTestContext(ctx context.Context, scriptName strin
 	// 2. Create Test
 	testID, err := c.createTestContext(ctx, scriptID, vusers, duration, rampUp, goalConfig)
 	if err != nil {
+		var refused *runtimeOverridesRefusedError
+		if errors.As(err, &refused) {
+			// Nothing references the script uploaded for this refused run.
+			if deleteErr := c.deleteUploadedScriptContext(context.WithoutCancel(ctx), scriptID); deleteErr != nil {
+				err = fmt.Errorf("%w (the script uploaded for it, %s, could not be deleted: %v)", err, scriptID, deleteErr)
+			}
+		}
 		return nil, c.preparedRunStageError(ctx, "create test", err)
 	}
 	partial := &ApiTestResult{TestID: testID, Duration: time.Since(commandStarted)}
@@ -411,7 +427,7 @@ func (c *ApiClient) createTestContext(ctx context.Context, scriptID string, vuse
 		}
 	}
 
-	b, _ := json.Marshal(reqBody)
+	b, _ := json.Marshal(cliCreateTestRequest{CreateTestRequest: reqBody, RuntimeSettings: c.RuntimeSettings})
 	resp, err := c.doContext(ctx, http.MethodPost, "/api/v1/tests", bytes.NewReader(b), "application/json")
 	if err != nil {
 		return "", err
@@ -420,6 +436,9 @@ func (c *ApiClient) createTestContext(ctx context.Context, scriptID string, vuse
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if c.RuntimeSettings != nil && runtimeOverrideCreateRefusal(resp.StatusCode, string(b)) {
+			return "", &cliConfigurationError{cause: &runtimeOverridesRefusedError{message: fmt.Sprintf("bad status: %s, %s", resp.Status, string(b))}}
+		}
 		// A controller refusing the chosen policy (missing: 400, invalid:
 		// 409) refuses the command's input, as apexctl ci run reports it.
 		// Other refusals keep their usual classification.
@@ -429,8 +448,12 @@ func (c *ApiClient) createTestContext(ctx context.Context, scriptID string, vuse
 		return "", fmt.Errorf("bad status: %s, %s", resp.Status, string(b))
 	}
 
+	created, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read create-test response: %w", err)
+	}
 	var test runcontract.TestStatus
-	if err := json.NewDecoder(resp.Body).Decode(&test); err != nil {
+	if err := json.Unmarshal(created, &test); err != nil {
 		return "", fmt.Errorf("decode create-test response: %w", err)
 	}
 	if strings.TrimSpace(test.ID) == "" {
@@ -466,6 +489,14 @@ func (c *ApiClient) createTestContext(ctx context.Context, scriptID string, vuse
 		} else {
 			unconfirmed = cliConfigurationErrorf("the controller did not confirm --journey-policy %q: it reported the run's journey policy as %q", formatAnalysisPolicySelection(chosen), formatAnalysisPolicySelection(got))
 		}
+	} else if c.RuntimeSettings != nil {
+		var echoed struct {
+			RuntimeSettings map[string]json.RawMessage `json:"runtime_settings"`
+		}
+		_ = json.Unmarshal(created, &echoed)
+		if problem := runtimeOverridesEchoProblem(c.RuntimeSettings, echoed.RuntimeSettings); problem != "" {
+			unconfirmed = cliConfigurationErrorf("the controller did not confirm --runtime-overrides: %s; upgrade the controller", problem)
+		}
 	}
 	if unconfirmed != nil {
 		if deleteErr := c.deleteQueuedTestContext(context.WithoutCancel(ctx), test.ID); deleteErr != nil {
@@ -476,6 +507,65 @@ func (c *ApiClient) createTestContext(ctx context.Context, scriptID string, vuse
 		return "", unconfirmed
 	}
 	return test.ID, nil
+}
+
+// cliCreateTestRequest is the create-test request with the run's runtime
+// settings, which only apexctl run sends.
+type cliCreateTestRequest struct {
+	runcontract.CreateTestRequest
+	RuntimeSettings json.RawMessage `json:"runtime_settings,omitempty"`
+}
+
+// requireRuntimeOverrideCapabilityContext refuses, before the script upload,
+// overrides with override_fields for a controller that does not advertise the
+// runtime_overrides_partial capability (GET /api/v1/dsl/config-catalog), or
+// that has no catalog at all: such a controller would replace each section
+// given whole. A catalog apexctl cannot read (no permission, a transient
+// error) decides nothing; the create-test response is checked either way.
+func (c *ApiClient) requireRuntimeOverrideCapabilityContext(ctx context.Context) error {
+	if c.RuntimeSettings == nil || !runtimeOverridesNeedPartialContract(c.RuntimeSettings) {
+		return nil
+	}
+	resp, err := c.doContext(ctx, http.MethodGet, "/api/v1/dsl/config-catalog?scope=scenario&protocol=http", nil, "")
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return cliConfigurationErrorf("the controller has no runtime settings catalog, so it predates override_fields and would replace each section given whole; upgrade the controller or send whole sections without override_fields")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var catalog struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&catalog); err != nil {
+		return nil
+	}
+	for _, capability := range catalog.Capabilities {
+		if capability == "runtime_overrides_partial" {
+			return nil
+		}
+	}
+	return cliConfigurationErrorf("the controller does not advertise the runtime_overrides_partial capability, so it would replace each section given whole instead of only the override_fields listed; upgrade the controller or send whole sections without override_fields")
+}
+
+// deleteUploadedScriptContext deletes a script this command uploaded.
+func (c *ApiClient) deleteUploadedScriptContext(ctx context.Context, scriptID string) error {
+	resp, err := c.doContext(ctx, http.MethodDelete, "/api/v1/scripts/"+url.PathEscape(scriptID), nil, "")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return fmt.Errorf("delete answered %s: %s", resp.Status, strings.TrimSpace(string(detail)))
 }
 
 // telemetryPolicyRefusal reports a create refusal that names the chosen

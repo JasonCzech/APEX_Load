@@ -108,9 +108,18 @@ func runTest() {
 		fmt.Fprintf(os.Stderr, "error preparing script: %s\n", scrubCLIText(err.Error(), cliRedaction))
 		os.Exit(exitCodeUsageOrConfiguration)
 	}
-	cliRedaction = withRuntimeOverrideCredentialRedaction(cliRedaction, args.runtimeOverrides)
-	if args.runtimeOverrides != nil && args.runtimeOverrides.unknownField != "" {
-		fmt.Fprintf(os.Stderr, "warning: runtime overrides field %q is not one this apexctl knows; the controller ignores fields it does not know\n", scrubCLIText(args.runtimeOverrides.unknownField, cliRedaction))
+	cliRedaction, err = withRuntimeOverrideCredentialRedaction(cliRedaction, args.runtimeOverrides)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %s\n", err.Error())
+		os.Exit(exitCodeUsageOrConfiguration)
+	}
+	if overrides := args.runtimeOverrides; overrides != nil {
+		for _, field := range overrides.unknownFields {
+			fmt.Fprintf(os.Stderr, "warning: runtime overrides field %s is not one this apexctl knows; it is sent as given, and a controller that does not know it ignores it\n", scrubCLIText(field, cliRedaction))
+		}
+		for _, field := range overrides.unvaluedFields {
+			fmt.Fprintf(os.Stderr, "warning: override_fields lists %s, which the runtime overrides give no value; the run clears it instead of keeping the script's value\n", scrubCLIText(field, cliRedaction))
+		}
 	}
 	if warning := runtimeOverrideServiceAccountWarning(args); warning != "" {
 		fmt.Fprintln(os.Stderr, warning)
@@ -138,12 +147,10 @@ func runTest() {
 		client.TelemetryBudgetPolicy = args.telemetryBudgetPolicy
 		client.BrowserPolicy = args.browserPolicy
 		client.JourneyPolicy = args.journeyPolicy
-		if err := attachRuntimeOverridesToClient(client, args.runtimeOverrides); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %s\n", scrubCLIText(err.Error(), cliRedaction))
-			os.Exit(exitCodeUsageOrConfiguration)
+		if args.runtimeOverrides != nil {
+			client.RuntimeSettings = args.runtimeOverrides.raw
 		}
 		apiResult, runErr = client.RunPreparedTest(args.script, scriptBody, args.vusers, args.duration.String(), args.rampUp.String(), args.format, goalConfig)
-		runErr = classifyRuntimeOverrideCreateRefusal(client, runErr)
 		if apiResult != nil {
 			slaSummary = apiResult.SLASummary
 		}
@@ -381,8 +388,7 @@ type runArgs struct {
 	journeyPolicyRaw         string
 	browserPolicy            *runcontract.AnalysisPolicySelection
 	journeyPolicy            *runcontract.AnalysisPolicySelection
-	runtimeOverridesRaw      string
-	runtimeOverridesFile     string
+	runtimeOverridesSource   runtimeOverrideSource
 	runtimeOverrides         *cliRuntimeOverrides
 }
 
@@ -454,10 +460,25 @@ func parseRunArgs(args []string) runArgs {
 	flags.StringVar(&r.telemetryBudgetPolicy, "telemetry-budget-policy", "", "set the run's live telemetry budgets from this project telemetry budget policy (its ID) instead of the system threshold settings")
 	flags.StringVar(&r.browserPolicyRaw, "browser-policy", "", "pin this project browser policy revision (<id>@<revision> or project_default) for the run")
 	flags.StringVar(&r.journeyPolicyRaw, "journey-policy", "", "pin this project journey policy revision (<id>@<revision> or project_default) for the run")
-	flags.StringVar(&r.runtimeOverridesRaw, "runtime-overrides", "", "runtime settings override JSON object for the run")
-	flags.StringVar(&r.runtimeOverridesFile, "runtime-overrides-file", "", "file holding a runtime settings override JSON object for the run")
+	// The override flags are counted, not just read: a blank value is refused
+	// rather than taken as "no overrides", and a repeat is refused rather
+	// than silently keeping the last one.
+	inlineOverrideFlags, fileOverrideFlags := 0, 0
+	flags.Func("runtime-overrides", "runtime settings override JSON object for the run", func(raw string) error {
+		inlineOverrideFlags++
+		r.runtimeOverridesSource.inline, r.runtimeOverridesSource.inlineGiven = raw, true
+		return nil
+	})
+	flags.Func("runtime-overrides-file", "file (or - for standard input) holding a runtime settings override JSON object for the run", func(raw string) error {
+		fileOverrideFlags++
+		r.runtimeOverridesSource.path, r.runtimeOverridesSource.pathGiven = raw, true
+		return nil
+	})
+	flags.BoolVar(&r.runtimeOverridesSource.allowUnknown, "allow-unknown-runtime-overrides", false, "send runtime override fields this apexctl does not know (for a newer controller)")
 	if err := flags.Parse(args); err != nil {
 		r.err = err
+	} else if inlineOverrideFlags > 1 || fileOverrideFlags > 1 {
+		r.err = fmt.Errorf("give --runtime-overrides or --runtime-overrides-file once")
 	} else if flags.NArg() != 0 {
 		r.err = fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	} else if r.vusers <= 0 {
@@ -519,7 +540,7 @@ func parseRunArgs(args []string) runArgs {
 	r.bearerToken = strings.TrimSpace(r.bearerToken)
 	r.format = strings.ToLower(strings.TrimSpace(r.format))
 	if r.err == nil {
-		if overrides, err := loadRuntimeOverrides(r.runtimeOverridesRaw, r.runtimeOverridesFile); err != nil {
+		if overrides, err := loadRuntimeOverrides(r.runtimeOverridesSource); err != nil {
 			r.err = err
 		} else if err := validateRuntimeOverridesWithFlags(overrides, r); err != nil {
 			r.err = err
@@ -611,8 +632,18 @@ Run Flags:
                                   With override_fields, the [REDACTED] and conflict checks cover only the
                                   fields the run keeps (the listed fields, and env when no env field is listed);
                                   a listed base_url or env.KEY with no value sets it empty, so it conflicts
-                                  with a flag that sets it. A controller refusal of the overrides exits 2.
-  --runtime-overrides-file PATH   Read the --runtime-overrides JSON object from a file (use one or the other).
+                                  with a flag that sets it, and a listed field with no value is warned about
+                                  (the run clears it). A field this apexctl does not know is refused, every
+                                  one listed; an empty value is refused ({} means no overrides). With
+                                  override_fields the controller must advertise and confirm partial
+                                  overrides, and without them every section given must come back in the run;
+                                  otherwise the queued run is deleted (exit 2). A controller refusal of the
+                                  overrides themselves exits 2 and deletes the script uploaded for the run.
+  --runtime-overrides-file PATH   Read the --runtime-overrides JSON object from a UTF-8 file, or from standard
+                                  input for - (use one or the other, once).
+  --allow-unknown-runtime-overrides
+                                  Send runtime override fields this apexctl does not know, for a newer
+                                  controller, with a warning for each.
 
 Examples:
   apexctl run --script order-flow.json --vusers 100 --duration 5m
