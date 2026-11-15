@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { openRuntimeView, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
-import { ALL_RUNTIME_SECTION_PROTOCOLS } from './runtimeSettingsModel'
-import { CANONICAL_RUNTIME_GROUP_IDS } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, runtimeOverrideFieldPaths } from './runtimeSettingsModel'
+import { CANONICAL_RUNTIME_GROUP_IDS, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { SCENARIO_BROWSER_CONTROL_PATHS } from './runtimeTabs/scenarioBrowserControls'
 
@@ -283,6 +283,36 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     openRuntimeView(container, 'protocol_behavior_session')
     expect(container.querySelector('[data-runtime-view] [role="radiogroup"][aria-label="JVM sharing"]')).toBeNull()
     expect(container.querySelector('[data-runtime-view] [role="radiogroup"][aria-label="Java VM selection"]')).toBeTruthy()
+  })
+
+  it('shows an overridden JVM sharing once, as its control with a reset, beside the Java override banner', () => {
+    const row = { java_vuser: { jvm_sharing: 'shared', vusers_per_jvm: 10 }, override_fields: ['java_vuser.jvm_sharing', 'java_vuser.vusers_per_jvm'] } as unknown as ScenarioRuntimeSettingsDraft
+    const onChange = vi.fn()
+    mount({ groups: [javaGroup], overrides: [row], onChange })
+    const transportPill = container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')!
+    expect(transportPill.textContent).toContain('2 overrides')
+    openRuntimeView(container, 'transport_connections')
+    const view = container.querySelector('[data-runtime-view]')!
+    expect(view.querySelector('[data-testid="runtime-override-panel-list"]')).toBeNull()
+    const sharing = view.querySelector('[data-override-path="java_vuser.jvm_sharing"]')!
+    expect(sharing.querySelector('[role="radiogroup"][aria-label="JVM sharing"]')).toBeTruthy()
+    expect(view.querySelector('.runtime-override-active-banner')?.textContent).toContain("Overriding the script's Java VUser settings")
+    act(() => sharing.querySelector<HTMLButtonElement>('.runtime-override-reset')!.click())
+    expect(runtimeOverrideFieldPaths(onChange.mock.calls[onChange.mock.calls.length - 1][0][0])).toEqual([])
+  })
+
+  it.each<[string, object, CanonicalRuntimeGroupId, string]>([
+    ['a whole v1 browser section', { browser_config: { engine: 'webkit', capture_screenshots: 'off' } }, 'protocol_behavior_session', 'browser'],
+    ['a browser struct path', { browser_config: { review_policy: { allow_review_required: true, allow_reviewed_javascript: true } }, override_fields: ['browser.review_policy'] }, 'security_proxy_auth', 'browser.review_policy'],
+  ])('counts %s on the pill of the group that lists it', (_name, row, groupId, path) => {
+    mount({ groups: [browserGroup], overrides: [row as unknown as ScenarioRuntimeSettingsDraft] })
+    const counted = CANONICAL_RUNTIME_GROUP_IDS.flatMap(id => {
+      const title = container.querySelector(`[data-testid="runtime-settings-canonical-group-overrides-${id}"]`)?.getAttribute('title')
+      return title ? title.split(', ').map(entry => `${id}:${entry}`) : []
+    })
+    expect(counted).toEqual([`${groupId}:${path}`])
+    openRuntimeView(container, groupId)
+    expect(container.querySelector(`[data-runtime-view] [data-override-path="${path}"]`)).toBeTruthy()
   })
 
   it('lays a scenario default rebuilt with the same content on each render over the script once', () => {

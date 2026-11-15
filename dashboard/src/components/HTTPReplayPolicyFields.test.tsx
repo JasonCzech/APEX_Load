@@ -35,3 +35,25 @@ it('edits each policy and preserves explicit zero and empty exclusion overrides'
   edit('Do not discover resources', 'text/xml\ntext/plain'); expect(onChange).toHaveBeenLastCalledWith({ html_excluded_mime_types: ['text/xml', 'text/plain'] })
  } finally { act(() => root.unmount()); container.remove() }
 })
+
+it('names an inherited policy by the value it resolves to, in the option\'s own words', () => {
+ const container = document.createElement('div'); document.body.appendChild(container)
+ const root = createRoot(container)
+ const inheritOption = (label: string) => [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))!.querySelector('option[value=""]')!.textContent
+ try {
+  act(() => root.render(<>{(['connection', 'session'] as const).map(section => <HTTPReplayPolicyFields key={section} section={section} inherited={{ legacy_html_checks: false, ip_version: 'ipv6', aura_recorded_failures: 'accept_recorded', html_parse_mode: 'text' }} onChange={() => {}} />)}</>))
+  // Nothing below sets these: the catalog default resolves them.
+  expect(inheritOption('Per-VUser DNS cache')).toBe('Inherit (Disabled)')
+  expect(inheritOption('HTTP errors as warnings')).toBe('Inherit (Disabled)')
+  // No default either: unset has its own documented meaning.
+  expect(inheritOption('Fail on non-critical resource errors')).toBe('Inherit (not set)')
+  expect(inheritOption('Legacy HTML checks')).toBe('Inherit (Disabled)')
+  expect(inheritOption('IP family')).toBe('Inherit (IPv6)')
+  expect(inheritOption('Aura actions that failed in the recording')).toBe('Inherit (Accept the recorded outcome)')
+  expect(inheritOption('Discover HTML resources in')).toBe('Inherit (Text except text/xml)')
+  act(() => root.render(<HTTPReplayPolicyFields section="connection" inherited={{}} onChange={() => {}} />))
+  expect(inheritOption('IP family')).toBe('Inherit (Automatic)')
+  const labels = [...container.querySelectorAll('option[value=""]')].map(option => option.textContent)
+  expect(labels.filter(label => /^Inherit( \((default|enabled|disabled|auto)\))?$/.test(label ?? ''))).toEqual([])
+ } finally { act(() => root.unmount()); container.remove() }
+})

@@ -115,15 +115,20 @@ export function canonicalGroupMatchesSearch(
   return canonicalGroupSearchFieldMatches(group, query, catalogFields, mode, searchFields).length > 0
 }
 
-/** Override-provenance paths per canonical group. */
+/**
+ * Override-provenance paths per canonical group. A surface that lists some
+ * paths in a group of its own choosing (a whole v1 browser section) passes
+ * groupForPath, so the pill counts each path where the surface shows it.
+ */
 export function overridePathsByCanonicalGroup(
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>,
   catalogFields?: readonly CanonicalCatalogFieldRef[],
+  groupForPath?: (path: string) => CanonicalRuntimeGroupId | null,
 ): Partial<Record<CanonicalRuntimeGroupId, string[]>> {
   const paths: Partial<Record<CanonicalRuntimeGroupId, string[]>> = {}
   for (const [path, source] of Object.entries(provenance ?? {})) {
     if (!isOverrideProvenance(source)) continue
-    const groupId = getCanonicalGroupForPath(path, catalogFields)
+    const groupId = groupForPath ? groupForPath(path) : getCanonicalGroupForPath(path, catalogFields)
     if (!groupId) continue
     ;(paths[groupId] ??= []).push(path)
   }

@@ -449,6 +449,13 @@ export default function RuntimeSettingsGroupEditor({
     return fields
   }, [railProtocolsKey])
   const railSearchFields = useMemo(() => railCatalogFields.filter(scenarioSearchable), [railCatalogFields])
+  // A browser override counts on the pill of the group whose Browser
+  // (Playwright) sub-section lists it: a whole v1 browser section and a
+  // struct path such as browser.review_policy have no catalog row of their own.
+  const railOverrideGroup = useMemo(
+    () => (path: string) => (pathUnder(path, 'browser') ? browserOverrideGroup(path) : getCanonicalGroupForPath(path, railCatalogFields)),
+    [railCatalogFields],
+  )
   const railLayerProvenance: RuntimeValueProvenance = overrideLabel === RUNTIME_FIELD_SOURCE_LABEL.scenario ? 'scenario_default' : 'group_override'
   const focusOverrideRow = groups.length > 0 ? overrides[index] : undefined
   const railProvenance = useMemo(() => {
@@ -1056,6 +1063,33 @@ export default function RuntimeSettingsGroupEditor({
       </>
     ),
   }] : []
+  // Both Java VUser sub-sections (behavior, JVM sharing) say when this layer
+  // overrides the script's Java VUser settings, with the action that clears it.
+  const javaOverrideBanner = draft.java_vuser ? (
+    <div className="runtime-override-active-banner">
+      <span>Overriding the script's Java VUser settings for this group.</span>
+      <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
+        Clear override
+      </button>
+    </div>
+  ) : null
+  const javaSharingField = () => {
+    inlinePaths.add('java_vuser.vusers_per_jvm')
+    return field(
+      'java_vuser.jvm_sharing',
+      'JVM sharing',
+      <JavaEnvSettingsFields
+        idPrefix={`group-${index}-java-vuser`}
+        part="sharing"
+        value={effectiveJava}
+        onChange={patchJavaVuser}
+        listOverrideInherits
+      />,
+      true,
+      () => resetPaths('java_vuser.jvm_sharing', 'java_vuser.vusers_per_jvm'),
+      ['java_vuser.vusers_per_jvm'],
+    )
+  }
   const javaSpecFields = (groupId: CanonicalRuntimeGroupId) => renderProtocolOverrideFields({
     section: 'java_vuser',
     paths: JAVA_ENV_SPEC_PATHS,
@@ -1146,14 +1180,10 @@ export default function RuntimeSettingsGroupEditor({
         heading: 'Java VUser',
         render: () => (
           <>
-            {/* JVM sharing is a Transport & connections setting in the catalog. */}
-            <JavaEnvSettingsFields
-              idPrefix={`group-${index}-java-vuser`}
-              part="sharing"
-              value={effectiveJava}
-              onChange={patchJavaVuser}
-              listOverrideInherits
-            />
+            {javaOverrideBanner}
+            {/* JVM sharing is a Transport & connections setting in the catalog:
+                one control with its badge and reset, never also a list row. */}
+            {javaSharingField()}
             {javaSpecFields('transport_connections')}
             {panelOverrides('java_env', 'transport_connections')}
           </>
@@ -1202,14 +1232,7 @@ export default function RuntimeSettingsGroupEditor({
         heading: 'Java VUser',
         render: () => (
           <>
-            {draft.java_vuser && (
-              <div className="runtime-override-active-banner">
-                <span>Overriding the script's Java VUser settings for this group.</span>
-                <button type="button" className="link-button" onClick={() => clearField('java_vuser')}>
-                  Clear override
-                </button>
-              </div>
-            )}
+            {javaOverrideBanner}
             <JavaEnvSettingsFields
               idPrefix={`group-${index}-java-vuser`}
               part="behavior"
@@ -1335,6 +1358,7 @@ export default function RuntimeSettingsGroupEditor({
         catalogFields={railCatalogFields}
         searchFields={railSearchFields}
         provenance={railProvenance}
+        overrideGroupForPath={railOverrideGroup}
         provenanceKinds={railProvenanceKinds}
         provenanceLabels={railProvenanceLabels}
         leadingEntry={{ label: 'Summary', active: view === 'summary', onSelect: () => setView('summary'), testId: 'runtime-editor-summary-entry' }}

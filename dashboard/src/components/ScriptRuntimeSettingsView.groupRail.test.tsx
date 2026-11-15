@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
-import { CANONICAL_RUNTIME_GROUP_IDS, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { CANONICAL_RUNTIME_GROUP_IDS, catalogFieldsForProtocol, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -454,6 +454,35 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
       return group && !groups.includes(group) ? [`${path}: catalog ${group}, shown in ${groups.join('/')}`] : []
     })
     expect(misplaced).toEqual([])
+  })
+
+  // A browser setting the Author view has no control for (session strategy,
+  // geolocation, the HAR SLA) is edited in the script source: search never
+  // offers it, so a hit always lands on a rendered control.
+  it('offers in search only the browser settings the Author view renders, each in its catalog group', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://x.test', browser: { engine: 'chromium' } } }} />)
+    })
+    const rendered = new Set<string>()
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      act(() => {
+        pill(groupId)?.click()
+      })
+      container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]').forEach(element => {
+        rendered.add(`${element.getAttribute('data-catalog-path')}@${groupId}`)
+      })
+    }
+    const deadEnds = catalogFieldsForProtocol('browser', 'author')
+      .filter(field => field.path.startsWith('config.browser.'))
+      .filter(field => !rendered.has(`${field.path}@${field.group}`))
+      .map(field => field.path)
+    expect(deadEnds).toEqual([])
+    for (const path of ['config.browser.session.strategy', 'config.browser.geolocation.latitude', 'config.browser.har_sla_threshold_ms']) {
+      typeRailSearch(runtimeConfigField(path)!.label!)
+      expect(visibleGroupIds(), path).toEqual([])
+    }
+    typeRailSearch(runtimeConfigField('config.browser.proxy.server')!.label!)
+    expect(visibleGroupIds()).toEqual(['security_proxy_auth'])
   })
 
   it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {

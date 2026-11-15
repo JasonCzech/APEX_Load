@@ -24,6 +24,15 @@ describe('BrowserEmulationOverrideTab', () => {
     expect(next.browser_emulation).toMatchObject({ mode: 'specific', browser_type: browser.type, browser_version: version })
   })
 
+  it('names the inherited emulation mode by its option label', () => {
+    const render = (inherited: Parameters<typeof BrowserEmulationOverrideTab>[0]['inherited']) => {
+      harness.render(<BrowserEmulationOverrideTab ctx={overrideTabContext().ctx} catalog={FALLBACK_BROWSER_EMULATION_CATALOG} effective={inherited} inherited={inherited} httpSettingsValue={{}} onClearOverride={() => {}} onOpenSessionCache={() => {}} />)
+      return control('browser_emulation.mode', 'select').querySelector('option[value=""]')?.textContent
+    }
+    expect(render({ mode: 'custom', custom_user_agent: 'Agent/1.0' })).toBe('Inherit (Custom browser)')
+    expect(render({})).toBe('Inherit (not set)')
+  })
+
   it('opens Session & Cache from the cache note', () => {
     const onOpenSessionCache = vi.fn()
     harness.render(<BrowserEmulationOverrideTab ctx={overrideTabContext().ctx} catalog={FALLBACK_BROWSER_EMULATION_CATALOG} effective={{}} inherited={{}} httpSettingsValue={{}} onClearOverride={() => {}} onOpenSessionCache={onOpenSessionCache} />)

@@ -377,11 +377,23 @@ const HTTP_PROTOCOL_ALIASES: readonly string[] = ['http/1.1', 'http/2', 'http/3'
 /**
  * Config subtrees a mode's editor has no control for. Search never offers
  * them there, so a pill never points at a panel without the setting (the
- * Author view has no protocol-mix or CSV export editor; those are set in the
- * script source or a scenario override).
+ * Author view has no protocol-mix or CSV export editor, nor one for the
+ * browser session, geolocation, traceparent, experience canary, EPT
+ * calibration or HAR SLA settings; those are set in the script source or a
+ * scenario override).
  */
 const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly string[]>> = {
-  author: ['results.protocol_mix', 'results.csv_exports'],
+  author: [
+    'results.protocol_mix',
+    'results.csv_exports',
+    'browser.session',
+    'browser.geolocation',
+    'browser.traceparent',
+    'browser.experience_canary',
+    'browser.ept_calibration',
+    'browser.har_sla_threshold_ms',
+    'browser.har_artifact_dir',
+  ],
 }
 
 // Catalog scopes by bare path (no config. prefix): the modes each field is offered in.

@@ -5,7 +5,7 @@ import type { BrowserEmulationCatalog } from '../../types/scripts'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import { BROWSER_EMULATION_MODE_OPTIONS } from '../runtime-settings/scenarioOverrideOptions'
-import { inheritedPlaceholder as inh } from '../runtimeFieldParsers'
+import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import type { RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
 type HTTPSettings = NonNullable<ScenarioRuntimeSettingsDraft['http']>
@@ -162,7 +162,7 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
               }
             }}
           >
-            <option value="">Inherit{inheritedBrowserEmulation.mode ? ` (${inheritedBrowserEmulation.mode})` : ''}</option>
+            <option value="">{inheritLabel(inheritedBrowserEmulation.mode, BROWSER_EMULATION_MODE_OPTIONS)}</option>
             {modeOverriddenEmpty && <option value={ENGINE_DEFAULT_MODE_OPTION}>None (engine default)</option>}
             {BROWSER_EMULATION_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>

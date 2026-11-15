@@ -28,6 +28,7 @@ import {
   RUNTIME_PANEL_ORDER,
   RUNTIME_PANEL_SUB_GROUPS,
   BROWSER_TAB_SUB_GROUPS,
+  runtimePathHasPanel,
   type CanonicalCatalogFieldRef,
 } from './canonicalRuntimeTaxonomy'
 
@@ -297,7 +298,9 @@ describe('canonical groups as the Author navigation', () => {
 
   it('files every catalog field an Author panel renders in a group that shows that panel', () => {
     const missing: string[] = []
-    for (const field of RUNTIME_CONFIG_FIELDS.filter(candidate => candidate.scopes.includes('author'))) {
+    // A field the Author view has no control for (browser session settings)
+    // is set in the script source; search never offers it.
+    for (const field of RUNTIME_CONFIG_FIELDS.filter(candidate => candidate.scopes.includes('author') && runtimePathHasPanel(candidate.path, 'author'))) {
       const fieldProtocols = field.protocols.includes('*') ? ['http'] : field.protocols
       for (const protocol of fieldProtocols) {
         const location = getRuntimeFieldLocation(field.path, protocol, { webSocketSteps: true })

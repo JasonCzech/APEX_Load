@@ -71,6 +71,12 @@ export interface CanonicalRuntimeGroupRailProps {
    */
   catalogFields?: readonly CanonicalCatalogFieldRef[]
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
+  /**
+   * The group whose pill counts an overridden path, when the surface lists
+   * some paths in a group of its own (keep the identity stable); defaults to
+   * the catalog group.
+   */
+  overrideGroupForPath?: (path: string) => CanonicalRuntimeGroupId | null
   /** Restricts the rail to these groups (after protocol support), e.g. to the panels a surface has. */
   availableGroupIds?: readonly CanonicalRuntimeGroupId[]
   /** The only fields a search may hit (a surface that renders a subset, such as the debugger's session overrides). */
@@ -94,6 +100,7 @@ export function CanonicalRuntimeGroupRail({
   onSelectGroup,
   catalogFields: catalogFieldsProp,
   provenance: provenanceProp,
+  overrideGroupForPath,
   availableGroupIds,
   searchFields,
   leadingEntry,
@@ -130,8 +137,8 @@ export function CanonicalRuntimeGroupRail({
     ?? MODE_PROVENANCE_KINDS[mode]
     ?? (Object.keys(RUNTIME_VALUE_PROVENANCE_LABELS) as RuntimeValueProvenance[])
   const overridePaths = useMemo(
-    () => (showProvenance ? overridePathsByCanonicalGroup(provenance, catalogFields) : {}),
-    [showProvenance, provenance, catalogFields],
+    () => (showProvenance ? overridePathsByCanonicalGroup(provenance, catalogFields, overrideGroupForPath) : {}),
+    [showProvenance, provenance, catalogFields, overrideGroupForPath],
   )
   const visibleGroups = railGroups.filter(group =>
     canonicalGroupMatchesSearch(group, search, catalogFields, mode, searchFields),
