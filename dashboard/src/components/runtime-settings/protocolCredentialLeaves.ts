@@ -41,11 +41,16 @@ const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}$/
 const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}/g
 const RESERVED_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
-/** sensitiveEnvValue's credential shapes (the AWS key id rule is case-sensitive, as on the server). */
-const CREDENTIAL_SHAPED_TEXT_INSENSITIVE = /^(bearer|basic|apikey)\s|sharedaccesskey=|accountkey=|sig=/i
-const AWS_ACCESS_KEY_ID = /^(AKIA|ASIA).{12,}/
-export const CREDENTIAL_SHAPED_TEXT = {
-  test: (value: string): boolean => CREDENTIAL_SHAPED_TEXT_INSENSITIVE.test(value) || AWS_ACCESS_KEY_ID.test(value),
+/** sensitiveEnvValue's anchored scheme prefixes and unanchored connection-string markers. */
+const CREDENTIAL_SHAPED_PREFIX = /^(?:bearer|basic|apikey)\s/i
+const CREDENTIAL_SHAPED_SUBSTRING = /(?:sharedaccesskey|accountkey|sig)=/i
+/** The AWS access key id rule is case-sensitive and length-only, as on the server. */
+const AWS_ACCESS_KEY_ID = /^(?:AKIA|ASIA).{12,}/
+
+/** True when a trimmed value starts with a scheme/key-ID prefix or carries a secret assignment marker. */
+export function hasCredentialShapedText(value: string): boolean {
+  const trimmed = value.trim()
+  return Boolean(trimmed) && (CREDENTIAL_SHAPED_PREFIX.test(trimmed) || CREDENTIAL_SHAPED_SUBSTRING.test(trimmed) || AWS_ACCESS_KEY_ID.test(trimmed))
 }
 /** A credential-named assignment inside free text (JAAS password="x", DSN password=x). */
 const CREDENTIAL_ASSIGNMENT = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&,"']+))/g
@@ -173,7 +178,7 @@ export function headerNeedsReference(name: string, value: string): boolean {
 export function isCredentialShapedValue(value: string): boolean {
   const trimmed = value.trim()
   if (!trimmed) return false
-  return CREDENTIAL_SHAPED_TEXT.test(trimmed) || urlCarriesTypedCredential(trimmed)
+  return hasCredentialShapedText(trimmed) || urlCarriesTypedCredential(trimmed)
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import {
-  CREDENTIAL_SHAPED_TEXT as CREDENTIAL_SHAPED_VALUE,
+  hasCredentialShapedText,
   headerNeedsReference,
   isCredentialShapedValue,
   isProjectSecretReference as isPlanSecretReference,
@@ -48,9 +48,9 @@ function vmParameterNeedsReference(parameter: string): boolean {
   if (property) {
     const [, name, value] = property
     if (!value.trim() || isSchemedSecretReference(value)) return false
-    return isRuntimeSensitiveName(name) || CREDENTIAL_SHAPED_VALUE.test(value.trim()) || vmValueCarriesTypedCredential(value)
+    return isRuntimeSensitiveName(name) || hasCredentialShapedText(value) || vmValueCarriesTypedCredential(value)
   }
-  return CREDENTIAL_SHAPED_VALUE.test(parameter.trim())
+  return hasCredentialShapedText(parameter)
 }
 
 /**

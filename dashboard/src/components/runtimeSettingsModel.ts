@@ -2157,7 +2157,9 @@ export function upgradeRuntimeDraftToPartial(draft?: ScenarioRuntimeSettingsDraf
 
 /** A control wired to a path the API rejects edits nothing; say so while developing. */
 function warnRejectedOverridePath(path: string) {
-  if (import.meta.env.DEV) console.warn(`runtime override path ${JSON.stringify(path)} is not an override_fields path; the edit was ignored`)
+  if ((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV) {
+    console.warn(`runtime override path ${JSON.stringify(path)} is not an override_fields path; the edit was ignored`)
+  }
 }
 
 function setStateField(state: PartialRuntimeState, path: string, value: unknown) {

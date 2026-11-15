@@ -1,7 +1,7 @@
 import type { ScenarioRuntimeSettingsDraft } from '../../types/runtimeSettings'
 import { isRuntimeSensitiveName } from './runtimeCredentialNames'
 import {
-  CREDENTIAL_SHAPED_TEXT,
+  hasCredentialShapedText,
   credentialFieldPathsOf,
   hasReservedSecretReference,
   type ProtocolCredentialKind,
@@ -79,7 +79,7 @@ export function javaVMParameterCarriesCredential(parameter: string): boolean {
   if (property && isRuntimeSensitiveName(property[1])) return true
   const value = property ? property[2] : parameter
   return parameter.includes(REDACTED) || hasReservedSecretReference(parameter)
-    || CREDENTIAL_SHAPED_TEXT.test(value.trim()) || urlCarriesTypedCredential(value)
+    || hasCredentialShapedText(value) || urlCarriesTypedCredential(value)
 }
 
 /** runtimeCopyCredentialFieldPaths: the paths of the credentials a copied field holds. */

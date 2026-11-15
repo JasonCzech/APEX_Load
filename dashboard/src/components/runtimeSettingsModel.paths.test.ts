@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
+  applyRuntimeOverrideEdit,
   effectiveRuntimeValue,
   overrideFieldValue,
   resetOverrideField,
@@ -119,5 +120,30 @@ describe('override paths this version cannot parse', () => {
     expect((next.http as Record<string, unknown> | undefined)?.gone_field).toBeUndefined()
     expect(next.http?.request_timeout_ms).toBe(5000)
     expect(unrecognizedRuntimeOverrideFields(next)).toEqual([])
+  })
+})
+
+describe('rejected override paths', () => {
+  it('leaves the draft unchanged and warns in dev mode when a path is invalid', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const fromEmpty = setOverrideField(undefined, 'unknown.section.field', 'x')
+      expect(runtimeOverrideFieldPaths(fromEmpty)).toEqual([])
+
+      const seeded = setOverrideField(undefined, 'http.request_timeout_ms', 5000)
+      const afterBlankSet = setOverrideField(seeded, '', 'x')
+      expect(runtimeOverrideFieldPaths(afterBlankSet)).toEqual(['http.request_timeout_ms'])
+      expect(overrideFieldValue(afterBlankSet, 'http.request_timeout_ms')).toBe(5000)
+
+      const afterBadReset = resetOverrideField(seeded, 'override_fields')
+      expect(runtimeOverrideFieldPaths(afterBadReset)).toEqual(['http.request_timeout_ms'])
+
+      const afterBadEdit = applyRuntimeOverrideEdit(seeded, 'unknown.section', { timeout: 1 })
+      expect(runtimeOverrideFieldPaths(afterBadEdit)).toEqual(['http.request_timeout_ms'])
+
+      expect(warn).toHaveBeenCalledTimes(4)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
