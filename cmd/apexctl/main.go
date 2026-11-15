@@ -642,9 +642,10 @@ Run Flags:
                                   it; the same key or base URL set to different values in both is refused.
                                   With override_fields, the [REDACTED] and conflict checks cover only the
                                   fields the run keeps (the listed fields, and env when no env field is listed);
-                                  a listed base_url or env.KEY with no value sets it empty, so it conflicts
-                                  with a flag that sets it, and a listed field with no value is warned about
-                                  (the run clears it). A field this apexctl does not know is refused, every
+                                  a listed env.KEY needs its env value (an empty string clears it); a listed
+                                  base_url or env.KEY with an empty value conflicts with a flag that sets
+                                  it, and any other listed field with no value is warned about (the run
+                                  clears it). A field this apexctl does not know is refused, every
                                   one listed; an empty value is refused ({} means no overrides). With
                                   override_fields the controller must advertise and confirm partial
                                   overrides, and without them every section given must come back in the run;

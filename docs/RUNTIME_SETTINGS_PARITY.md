@@ -150,11 +150,17 @@ Rules:
 
 - A listed path the row gives no value clears what a lower layer sets there,
   so `{"override_fields": ["http.proxy"]}` runs without the script's proxy.
-- A listed `env.KEY` with no `env` entry for `KEY` sets `{{env.KEY}}` empty,
-  like an explicit empty string. Scenario, group, run and plan entry rows
-  accept such a row and the run clears the value; only debug and replay
-  session starts refuse it with 400, so send the value (an empty string
-  clears it) when you mean to keep one.
+- A listed `env.KEY` needs an `env` entry for `KEY` (the lookup is exact, so
+  `env.Region` does not answer `env.REGION`). Every write refuses a row
+  without one with 400, naming where the row is: scenario and group rows,
+  run create, estimate and preflight, Command Center group edits, plan entry
+  rows, and debug and replay session starts. Other listed paths with no value
+  clear to an engine default, but an env template has none, so a missing
+  entry is far more often a forgotten value. Send `""` to clear it on
+  purpose. A row stored before this rule still runs (the run blanks the
+  value), a plan update may send such a stored entry row back unchanged, and
+  the dashboard saves it with an explicit empty value. apexctl refuses such
+  runtime overrides before uploading anything (exit 2).
 - A value at a path the list does not name is ignored and not stored. The
   write still succeeds, and scenario create and save responses and run create
   responses name each such path in `ignored_runtime_fields` (for example

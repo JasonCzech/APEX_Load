@@ -246,7 +246,9 @@ func runtimeSettingsReachableFrom(t reflect.Type, visiting map[reflect.Type]bool
 
 // decodeJSONBodyRefusingUnknownRuntimeSettings decodes a request body like
 // decodeJSONBody, then refuses (400, naming each JSON path) a key inside any
-// runtime settings object the body carries that no runtime setting reads.
+// runtime settings object the body carries that no runtime setting reads, and
+// (400, naming the object) a row that lists env.KEY with no value
+// (listedRuntimeEnvWithoutValue).
 func decodeJSONBodyRefusingUnknownRuntimeSettings(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if r == nil || r.Body == nil {
 		return decodeJSONBody(w, r, dst)
@@ -268,6 +270,10 @@ func decodeJSONBodyRefusingUnknownRuntimeSettings(w http.ResponseWriter, r *http
 	}
 	if paths := unknownRuntimeSettingsKeys(body, dst); len(paths) > 0 {
 		writeError(w, http.StatusBadRequest, (&errUnknownRuntimeSettingsKeys{paths: paths}).Error())
+		return false
+	}
+	if refusal := listedRuntimeEnvWithoutValue(body, dst); refusal != "" {
+		writeError(w, http.StatusBadRequest, refusal)
 		return false
 	}
 	return true

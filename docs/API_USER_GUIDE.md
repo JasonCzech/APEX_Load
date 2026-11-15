@@ -455,7 +455,10 @@ runtime setting reads, at any depth, is refused with 400 naming its JSON path (f
 check applies to `POST /api/v1/tests` (and its estimate and preflight), `POST /api/v1/remotes/{id}/runs`
 (refused before anything reaches the remote controller), the Command Center group edit
 (`PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings`) and execution plan entry
-`runtime_overrides`; keys outside the row stay tolerated. A `runtime_settings` row given on
+`runtime_overrides`; keys outside the row stay tolerated. The same writes refuse a row whose
+`override_fields` lists `env.KEY` with no `env` entry for `KEY`, with 400 naming where the row is
+(for example `groups[0].runtime_settings: override_fields lists "env.REGION" but env has no "REGION"
+entry; send the value (an empty string clears it)`). A `runtime_settings` row given on
 `POST /api/v1/tests` replaces the scenario's row at that place for the run. The
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
 grammar, the implicit paths, layer order and credential rules.
