@@ -35,13 +35,21 @@ export interface JavaEnvSettingsFieldsProps {
   /** Override surfaces: emptying a list inherits the script's entries (backend is
    * non-empty-wins), it does not clear them. Shows an honest note when true. */
   listOverrideInherits?: boolean
+  /**
+   * Which controls to render: the JVM sharing choice is a Transport &
+   * connections setting in the catalog and the rest are protocol behavior, so
+   * a surface navigated by canonical group renders each part in its own group.
+   * Defaults to every control.
+   */
+  part?: 'all' | 'behavior' | 'sharing'
 }
 
 /**
  * JavaEnvSettingsFields is the single source of truth for the LoadRunner-shaped
  * "Java Env Settings" controls, reused by the Script Author runtime-settings
- * panel and the scenario runtime-override editors. It renders four subsections:
- * Virtual Machine, Class Loading, Performance, and Classpath.
+ * panel and the scenario runtime-override editors. It renders Virtual Machine,
+ * Class Loading, JVM sharing, Performance and Classpath subsections (`part`
+ * picks the JVM sharing subsection or the others).
  */
 export function JavaEnvSettingsFields({
   value,
@@ -50,6 +58,7 @@ export function JavaEnvSettingsFields({
   importedVMParameters,
   dedicatedClassLoaderNote,
   listOverrideInherits = false,
+  part = 'all',
 }: JavaEnvSettingsFieldsProps) {
   const patch = (next: Partial<JavaEnvSettingsValue>) => onChange({ ...value, ...next })
   const selection = value.jdk_selection || 'internal'
@@ -69,9 +78,12 @@ export function JavaEnvSettingsFields({
     patch({ additional_vm_parameters: [...vmParameters, token] })
   }
 
+  const showBehavior = part !== 'sharing'
+  const showSharing = part !== 'behavior'
+
   return (
     <div className="java-env-settings-fields">
-      <div className="settings-sub-group">
+      {showBehavior && <div className="settings-sub-group">
         <h5>Virtual Machine</h5>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection">
           <label className="checkbox-label">
@@ -168,9 +180,9 @@ export function JavaEnvSettingsFields({
             Java 9 and newer do not replay the legacy prepend behavior. APEX Load uses the configured ordinary classpath and records an explicit compatibility warning; it does not emit an Xboot flag.
           </div>
         )}
-      </div>
+      </div>}
 
-      <div className="settings-sub-group">
+      {showBehavior && <div className="settings-sub-group">
         <h5>Class Loading</h5>
         <label className="checkbox-label">
           <input
@@ -181,9 +193,9 @@ export function JavaEnvSettingsFields({
           <span>Load each Vuser using a dedicated class loader</span>
         </label>
         {dedicatedClassLoaderNote && <div className="cell-muted">{dedicatedClassLoaderNote}</div>}
-      </div>
+      </div>}
 
-      <div className="settings-sub-group">
+      {showSharing && <div className="settings-sub-group" data-catalog-path="config.java_vuser.jvm_sharing">
         <h5>JVM sharing</h5>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="JVM sharing">
           {listOverrideInherits && (
@@ -227,7 +239,7 @@ export function JavaEnvSettingsFields({
         </div>
         {(value.jvm_sharing === 'shared' || value.jvm_sharing === 'threads') && (
           <div className="form-grid">
-            <label>
+            <label data-catalog-path="config.java_vuser.vusers_per_jvm">
               <span>VUsers per JVM</span>
               <input
                 aria-label="VUsers per JVM"
@@ -256,9 +268,9 @@ export function JavaEnvSettingsFields({
             Saving this on an approved Java script needs a new authoring approval. A scenario group can choose JVM sharing for its runs without one, except LoadRunner threads, which needs the script approved again.
           </div>
         )}
-      </div>
+      </div>}
 
-      <div className="settings-sub-group">
+      {showBehavior && <div className="settings-sub-group">
         <h5>Performance</h5>
         <label className="checkbox-label">
           <input
@@ -271,9 +283,9 @@ export function JavaEnvSettingsFields({
         <div className="cell-muted">
           Skips the automatic snapshot of data-source rows and named parameters that is otherwise injected before each Java action. Explicitly authored parameters are still delivered, and parameter rows are not advanced per invocation.
         </div>
-      </div>
+      </div>}
 
-      <div className="settings-sub-group">
+      {showBehavior && <div className="settings-sub-group">
         <h5>Classpath</h5>
         <ExactStringListRows
           ariaLabel="Java Vuser classpath"
@@ -310,7 +322,7 @@ export function JavaEnvSettingsFields({
             Removing every entry inherits the script's classpath; an override cannot clear it to empty.
           </div>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

@@ -38,7 +38,7 @@ describe('HTTPQUICSettingsFields', () => {
   it('shows inherited values and keeps unknown keys visible', () => {
     act(() => root.render(<HTTPQUICSettingsFields inherited={{ broken_ttl_ms: 60000, alt_svc_cache: 'per_iteration', receive_window: 5 } as never} onChange={vi.fn()} />))
     expect(input('Broken origin TTL (ms)').placeholder).toBe('Inherit (60,000)')
-    expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherited (Per iteration)')
+    expect((input('Alt-Svc cache') as unknown as HTMLSelectElement).options[0].textContent).toBe('Inherit (Per iteration)')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Not script settings: receive_window')
   })
 

@@ -254,8 +254,8 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
     const mock = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(input => input.closest('label')?.textContent?.includes('Use in-memory mock JMS broker'))!
     expect(mock.checked).toBe(false)
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
-    type(group.querySelector<HTMLInputElement>('[aria-label="New JMS connection properties key"]')!, 'jms_ClientAck')
-    type(group.querySelector<HTMLInputElement>('[aria-label="New JMS connection properties value"]')!, 'true')
+    type(group.querySelector<HTMLInputElement>('[aria-label="New Connection properties key"]')!, 'jms_ClientAck')
+    type(group.querySelector<HTMLInputElement>('[aria-label="New Connection properties value"]')!, 'true')
     click(button('Add property'))
     expect(onUpdateField).toHaveBeenLastCalledWith('config.jms', { provider: 'solace', password: 'imported-pw', properties: { Solace_JMS_VPN: 'perf', jms_ClientAck: 'true' } })
   })
@@ -264,9 +264,9 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
     const onUpdateField = render(script('jms-solace', { jms: { provider: 'solace', properties: { a: '1', b: '2' } } }), 'jms')
     openGroup('protocol_behavior_session')
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
-    type(group.querySelector<HTMLInputElement>('[aria-label="JMS connection properties key 2"]')!, 'a')
+    type(group.querySelector<HTMLInputElement>('[aria-label="Connection properties key 2"]')!, 'a')
     expect(onUpdateField).not.toHaveBeenCalled()
-    type(group.querySelector<HTMLInputElement>('[aria-label="New JMS connection properties key"]')!, 'b')
+    type(group.querySelector<HTMLInputElement>('[aria-label="New Connection properties key"]')!, 'b')
     expect(button('Add property').disabled).toBe(true)
   })
 
@@ -274,7 +274,7 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
     const onUpdateField = render(script('jms-solace', { jms: { provider: 'solace', properties: { foo: '1', bar: '2' } } }), 'jms')
     openGroup('protocol_behavior_session')
     const group = container.querySelector('[data-catalog-path="config.jms.properties"]')!
-    const key2 = () => group.querySelector<HTMLInputElement>('[aria-label="JMS connection properties key 2"]')!
+    const key2 = () => group.querySelector<HTMLInputElement>('[aria-label="Connection properties key 2"]')!
     type(key2(), '')
     expect(onUpdateField).not.toHaveBeenCalled()
     expect(key2().value).toBe('')
@@ -317,8 +317,8 @@ describe('JMS, Event Hubs, gRPC and network fields', () => {
     render(current, 'jms', 'timeouts', onUpdateField)
     openGroup('protocol_behavior_session')
     const group = () => container.querySelector('[data-catalog-path="config.jms.properties"]')!
-    const key = (row: number) => group().querySelector<HTMLInputElement>(`[aria-label="JMS connection properties key ${row}"]`)!
-    const val = (row: number) => group().querySelector<HTMLInputElement>(`[aria-label="JMS connection properties value ${row}"]`)!
+    const key = (row: number) => group().querySelector<HTMLInputElement>(`[aria-label="Connection properties key ${row}"]`)!
+    const val = (row: number) => group().querySelector<HTMLInputElement>(`[aria-label="Connection properties value ${row}"]`)!
     type(key(2), '')
     type(key(2), '1')
     expect(current.config.jms?.properties).toEqual({ a: 'x', 1: 'y' })

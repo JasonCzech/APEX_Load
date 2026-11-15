@@ -58,7 +58,7 @@ export function KafkaRuntimeSection({ script, sectionIsActive, onSelectSection, 
           <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
               <LineListField label="Bootstrap brokers" path="config.kafka.brokers" value={kafka.brokers} onChange={value => set('brokers', value)} placeholder={'broker-1.example.test:9092\nbroker-2.example.test:9092'} />
-              <TextField label="Kafka client ID" path="config.kafka.client_id" value={kafka.client_id} onChange={value => set('client_id', value)} placeholder="apexload-producer" />
+              <TextField label="Client ID" path="config.kafka.client_id" value={kafka.client_id} onChange={value => set('client_id', value)} placeholder="apexload-producer" />
               <TextField label="Default topic" path="config.kafka.topic" value={kafka.topic} onChange={value => set('topic', value)} placeholder="orders" />
               <TextField label="Schema Registry URL" path="config.kafka.schema_registry_url" value={kafka.schema_registry_url} onChange={value => set('schema_registry_url', value)} placeholder="https://registry.example.test" />
             </div>

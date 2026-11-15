@@ -462,6 +462,7 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
           <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
           <JavaEnvSettingsFields
             idPrefix="script-java-vuser"
+            part="behavior"
             value={script.config.java_vuser ?? {}}
             importedVMParameters={importedJavaVMParameters}
             onChange={next => updateField('config.java_vuser', { ...(script.config.java_vuser || {}), ...next })}
@@ -472,6 +473,13 @@ export function JavaVuserRuntimeSection({ script, sectionIsActive, onSelectSecti
           </CanonicalSubGroup>
 
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+            {/* JVM sharing decides how VUsers map onto JVM processes: the catalog files it under Transport & connections. */}
+            <JavaEnvSettingsFields
+              idPrefix="script-java-vuser"
+              part="sharing"
+              value={script.config.java_vuser ?? {}}
+              onChange={next => updateField('config.java_vuser', { ...(script.config.java_vuser || {}), ...next })}
+            />
             <h5>Runner timeouts</h5>
             <div className="form-grid">
               <label>

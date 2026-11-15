@@ -15,7 +15,7 @@ import {
   countPinnedCookies,
   formatHTTPSettingsSummary,
 } from '../httpRequestDefaultsModel'
-import { getTlsMaxVersionHttp3Warning } from '../runtime-settings/canonicalRuntimeTaxonomy'
+import { getTlsMaxVersionHttp3Warning, type CanonicalRuntimeGroupId } from '../runtime-settings/canonicalRuntimeTaxonomy'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
 import {
@@ -29,6 +29,7 @@ import {
 import { inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { HTTP_TRANSPORT_PANEL_HEADINGS, type HTTPTransportTabId } from '../scriptEditorRuntimeSettingsModel'
 import { applyRuntimeOverrideEdit, resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
+import { BROWSER_OPTION_CARDS, SCENARIO_BROWSER_CONTROL_PATHS, browserSettingGroup } from './scenarioBrowserControls'
 import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './HttpSoapSpecOverrideFields'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 
@@ -59,6 +60,19 @@ function pathValue(root: unknown, path: string): unknown {
     (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), root)
 }
 
+/** The value of one option card in a browser section (paths under browser.). */
+function browserCardValue(settings: BrowserSettings, path: string): boolean {
+  return Boolean(pathValue(settings, path.replace(/^browser\./, '')))
+}
+
+/** The browser section patch an option card writes (nested for review_policy). */
+function browserCardPatch(path: string, checked: boolean): Partial<BrowserSettings> {
+  const keys = path.replace(/^browser\./, '').split('.')
+  return keys.reduceRight<Record<string, unknown>>((inner, key, position) => (
+    position === keys.length - 1 ? { [key]: checked } : { [key]: inner }
+  ), {}) as Partial<BrowserSettings>
+}
+
 export interface HttpTransportOverrideTabProps {
   ctx: RuntimeOverrideTabContext
   /**
@@ -71,6 +85,13 @@ export interface HttpTransportOverrideTabProps {
   scriptActions?: ScriptActionDefinition[]
   scriptBaseURL?: string
   browserApplicable: boolean
+  /**
+   * The canonical group whose Browser (Playwright) settings to show; unset
+   * shows them all. The catalog files them under five groups (engine and
+   * device under Target & identity, QUIC under Transport, screenshots under
+   * Errors), so each group shows its own.
+   */
+  browserGroup?: CanonicalRuntimeGroupId
   /** Each section this layer runs with, and the one the layers below supply. */
   effectiveHttp: HTTPSettings
   inheritedHttp: HTTPSettings
@@ -97,7 +118,7 @@ export interface HttpTransportOverrideTabProps {
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser groups) the Playwright browser.
  */
-export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, layerLabel, children }: HttpTransportOverrideTabProps) {
+export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scriptActions, scriptBaseURL, browserApplicable, browserGroup, effectiveHttp, inheritedHttp, effectiveSoap, inheritedSoap, effectiveBrowser, inheritedBrowser, effectiveBrowserEmulation, inheritedBrowserEmulation, effectiveWebRuntime, httpSettingsValue, httpOriginLabel, webOriginLabel, layerLabel, children }: HttpTransportOverrideTabProps) {
   const { row, draft, commit, editSection, resetPaths, overridden, overrideValue, boolOverride, stringOverride, triInherited, field } = ctx
   const show = (id: HttpSubTabId) => subTabs.includes(id) && (id !== 'browser_emulation' || browserApplicable)
   const subHeading = (id: HttpSubTabId) => (
@@ -207,17 +228,16 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
     // Each iteration starts a new user, which already clears the cookie jar.
     disabled: path => path === 'http.clear_cookies_per_iteration' && Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
   }
+  // A Browser (Playwright) setting shows in the group the catalog files it under.
+  const browserShown = (path: string) => !browserGroup || browserSettingGroup(path) === browserGroup
+  const browserField: typeof field = (path, ...rest) => (browserShown(path) ? field(path, ...rest) : null)
+  const browserCards = BROWSER_OPTION_CARDS.filter(card => browserShown(card.path))
+  const browserGridShown = SCENARIO_BROWSER_CONTROL_PATHS.some(path => browserShown(path) && !BROWSER_OPTION_CARDS.some(card => card.path === path))
+  // The HTTP summary sits after the fields it sums up, and a group showing only
+  // the Playwright browser has no HTTP settings to sum up.
+  const httpSummaryShown = subTabs.some(id => id !== 'browser_emulation')
   return (
     <>
-      <div className="http-settings-persistent-summary" role="status">
-        <strong>Effective HTTP settings</strong>
-        <span>{formatHTTPSettingsSummary(
-          httpSettingsValue,
-          Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
-        )}</span>
-        <span className="http-setting-origin">{httpOriginLabel}</span>
-      </div>
-
       <div className="http-transport-tab-panel">
         {show('request_defaults') && (
           <section className="http-transport-subsection" data-http-subtab-panel="request_defaults">
@@ -346,26 +366,26 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
           <section className="http-transport-subsection" data-http-subtab-panel="browser_emulation">
             {subHeading('browser_emulation')}
             <>
-              <div className="scenario-browser-grid">
-                {field('browser.device_profile', catalogLabel('browser.device_profile'), (
+              {browserGridShown && <div className="scenario-browser-grid">
+                {browserField('browser.device_profile', catalogLabel('browser.device_profile'), (
                 <label>
                   <span>{catalogLabel('browser.device_profile')}</span>
                   <select className="settings-input" value={draft.browser_config?.device_profile ?? draft.browser?.device_profile ?? ''} onChange={event => patchBrowserConfig({ device_profile: event.target.value || undefined })}>
-                    <option value="">{inheritLabel(inheritedBrowser.device_profile)}</option>
+                    <option value="">{inheritLabel(inheritedBrowser.device_profile, BROWSER_DEVICE_PROFILE_OPTIONS)}</option>
                     {BROWSER_DEVICE_PROFILE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 ))}
-                {field('browser.orientation', catalogLabel('browser.orientation'), (
+                {browserField('browser.orientation', catalogLabel('browser.orientation'), (
                 <label>
                   <span>{catalogLabel('browser.orientation')}</span>
                   <select className="settings-input" value={draft.browser_config?.orientation ?? draft.browser?.orientation ?? ''} onChange={event => patchBrowserConfig({ orientation: event.target.value || undefined })}>
-                    <option value="">{inheritLabel(inheritedBrowser.orientation)}</option>
+                    <option value="">{inheritLabel(inheritedBrowser.orientation, BROWSER_ORIENTATION_OPTIONS)}</option>
                     {BROWSER_ORIENTATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 ))}
-                {field('browser.headless', catalogLabel('browser.headless'), (
+                {browserField('browser.headless', catalogLabel('browser.headless'), (
                 <label>
                   <span>{catalogLabel('browser.headless')}</span>
                   <select className="settings-input" value={browserBoolValue(draft.browser_config?.headless, draft.browser?.headless)} onChange={event => patchBrowserConfig({ headless: event.target.value === '' ? undefined : event.target.value === 'true' })}>
@@ -375,7 +395,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   </select>
                 </label>
                 ))}
-                {field('browser.touch_mode', catalogLabel('browser.touch_mode'), (
+                {browserField('browser.touch_mode', catalogLabel('browser.touch_mode'), (
                 <label>
                   <span>{catalogLabel('browser.touch_mode')}</span>
                   <select className="settings-input" value={browserBoolValue(draft.browser_config?.touch_mode, draft.browser?.touch_mode)} onChange={event => patchBrowserConfig({ touch_mode: event.target.value === '' ? undefined : event.target.value === 'true' })}>
@@ -385,11 +405,11 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   </select>
                 </label>
                 ))}
-                {field('browser.engine', catalogLabel('browser.engine'), (
+                {browserField('browser.engine', catalogLabel('browser.engine'), (
                 <label>
                   <span>{catalogLabel('browser.engine')}</span>
                   <select className="settings-input" value={draft.browser_config?.engine || ''} onChange={event => patchBrowserConfig({ engine: event.target.value || undefined })}>
-                    <option value="">{inheritLabel(inheritedBrowser.engine)}</option>
+                    <option value="">{inheritLabel(inheritedBrowser.engine, BROWSER_ENGINE_OPTIONS)}</option>
                     {BROWSER_ENGINE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     {/* Script validation accepts only Chromium and WebKit; a stored Firefox override stays visible so it can be changed. */}
                     {draft.browser_config?.engine && !BROWSER_ENGINE_OPTIONS.some(option => option.value === draft.browser_config?.engine) && (
@@ -398,83 +418,68 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                   </select>
                 </label>
                 ))}
-                {field('browser.user_agent', catalogLabel('browser.user_agent'), <label><span>{catalogLabel('browser.user_agent')}</span><input className="settings-input" type="text" value={draft.browser_config?.user_agent || ''} onChange={event => patchBrowserConfig({ user_agent: event.target.value || undefined })} placeholder={inh(inheritedBrowser.user_agent)} /></label>)}
-                {field('browser.slow_mo_ms', catalogLabel('browser.slow_mo_ms'), <label><span>{catalogLabel('browser.slow_mo_ms')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /></label>)}
-                {field('browser.system_language', catalogLabel('browser.system_language'), <label><span>{catalogLabel('browser.system_language')}</span><input className="settings-input" value={draft.browser_config?.system_language || ''} onChange={event => patchBrowserConfig({system_language: event.target.value || undefined})} placeholder={inh(inheritedBrowser.system_language)} /></label>)}
-                {(['available_screen_width', 'available_screen_height'] as const).map(leaf => field(`browser.${leaf}`, leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height', <label><span>{leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input className="settings-input" type="number" min={0} max={8192} value={draft.browser_config?.[leaf] ?? ''} onChange={event => patchBrowserConfig({ [leaf]: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser[leaf])} /></label>))}
-                {field('browser.viewport.width', catalogLabel('browser.viewport.width'), <label><span>{catalogLabel('browser.viewport.width')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.width ?? ''} onChange={event => patchBrowserConfig({ viewport: { width: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.width)} /></label>)}
-                {field('browser.viewport.height', catalogLabel('browser.viewport.height'), <label><span>{catalogLabel('browser.viewport.height')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.height ?? ''} onChange={event => patchBrowserConfig({ viewport: { height: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.height)} /></label>)}
-                {field('browser.capture_screenshots', catalogLabel('browser.capture_screenshots'), (
+                {browserField('browser.user_agent', catalogLabel('browser.user_agent'), <label><span>{catalogLabel('browser.user_agent')}</span><input className="settings-input" type="text" value={draft.browser_config?.user_agent || ''} onChange={event => patchBrowserConfig({ user_agent: event.target.value || undefined })} placeholder={inh(inheritedBrowser.user_agent)} /></label>)}
+                {browserField('browser.slow_mo_ms', catalogLabel('browser.slow_mo_ms'), <label><span>{catalogLabel('browser.slow_mo_ms')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /></label>)}
+                {browserField('browser.system_language', catalogLabel('browser.system_language'), <label><span>{catalogLabel('browser.system_language')}</span><input className="settings-input" value={draft.browser_config?.system_language || ''} onChange={event => patchBrowserConfig({system_language: event.target.value || undefined})} placeholder={inh(inheritedBrowser.system_language)} /></label>)}
+                {(['available_screen_width', 'available_screen_height'] as const).map(leaf => browserField(`browser.${leaf}`, leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height', <label><span>{leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input className="settings-input" type="number" min={0} max={8192} value={draft.browser_config?.[leaf] ?? ''} onChange={event => patchBrowserConfig({ [leaf]: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser[leaf])} /></label>))}
+                {browserField('browser.viewport.width', catalogLabel('browser.viewport.width'), <label><span>{catalogLabel('browser.viewport.width')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.width ?? ''} onChange={event => patchBrowserConfig({ viewport: { width: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.width)} /></label>)}
+                {browserField('browser.viewport.height', catalogLabel('browser.viewport.height'), <label><span>{catalogLabel('browser.viewport.height')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.height ?? ''} onChange={event => patchBrowserConfig({ viewport: { height: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.height)} /></label>)}
+                {browserField('browser.capture_screenshots', catalogLabel('browser.capture_screenshots'), (
                 <label>
                   <span>{catalogLabel('browser.capture_screenshots')}</span>
                   <select className="settings-input" value={draft.browser_config?.capture_screenshots || ''} onChange={event => patchBrowserConfig({ capture_screenshots: event.target.value || undefined })}>
-                    <option value="">{inheritLabel(inheritedBrowser.capture_screenshots)}</option>
+                    <option value="">{inheritLabel(inheritedBrowser.capture_screenshots, BROWSER_CAPTURE_SCREENSHOTS_OPTIONS)}</option>
                     {BROWSER_CAPTURE_SCREENSHOTS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 ))}
-                {field('browser.download_resources', catalogLabel('browser.download_resources'), (
+                {browserField('browser.download_resources', catalogLabel('browser.download_resources'), (
                 <label>
                   <span>{catalogLabel('browser.download_resources')}</span>
                   <select className="settings-input" value={draft.browser_config?.download_resources || ''} onChange={event => patchBrowserConfig({ download_resources: event.target.value || undefined })}>
-                    <option value="">{inheritLabel(inheritedBrowser.download_resources)}</option>
+                    <option value="">{inheritLabel(inheritedBrowser.download_resources, BROWSER_DOWNLOAD_RESOURCES_OPTIONS)}</option>
                     {BROWSER_DOWNLOAD_RESOURCES_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 ))}
-                {field('browser.quic', catalogLabel('browser.quic'), (
+                {browserField('browser.quic', catalogLabel('browser.quic'), (
                 <label>
                   <span>{catalogLabel('browser.quic')}</span>
                   <select className="settings-input" value={draft.browser_config?.quic || ''} onChange={event => patchBrowserConfig({ quic: event.target.value === 'auto' || event.target.value === 'off' ? event.target.value : undefined })}>
-                    <option value="">{inheritedBrowser.quic === 'off' ? 'Inherit (off)' : 'Inherit (browser default)'}</option>
+                    <option value="">{inheritLabel(inheritedBrowser.quic || 'auto', BROWSER_QUIC_OPTIONS)}</option>
                     {BROWSER_QUIC_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 ))}
-                {effectiveBrowser.engine === 'webkit' && effectiveBrowser.quic === 'off' && (
+                {browserShown('browser.quic') && effectiveBrowser.engine === 'webkit' && effectiveBrowser.quic === 'off' && (
                   <div className="form-hint">WebKit cannot launch with QUIC disabled. Choose Browser default, or another engine to keep HTTP/3 off.</div>
                 )}
-              </div>
-              <div className="scenario-option-grid">
-                <label className={`scenario-option-card ${effectiveBrowser.client_metrics ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.client_metrics)} onChange={event => patchBrowserConfig({ client_metrics: event.target.checked })} />
-                  <div><strong>Client metrics</strong><span>Collect browser client-side metrics.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.capture_document_metrics ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.capture_document_metrics)} onChange={event => patchBrowserConfig({ capture_document_metrics: event.target.checked })} />
-                  <div><strong>Page timings and Web Vitals</strong><span>TTFB, FCP, LCP, INP and CLS per page, for Command Center and the report&apos;s Browser tab. Needs generators that support browser evidence.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.capture_interactions ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.capture_interactions)} onChange={event => patchBrowserConfig({ capture_interactions: event.target.checked })} />
-                  <div><strong>Interaction evidence</strong><span>Where each click and gesture landed, never typed values, for the report&apos;s Browser tab.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.cache_enabled ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.cache_enabled)} onChange={event => patchBrowserConfig({ cache_enabled: event.target.checked })} />
-                  <div><strong>Cache enabled</strong><span>Allow the browser cache during replay.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.cache_content_urls ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.cache_content_urls)} onChange={event => patchBrowserConfig({ cache_content_urls: event.target.checked })} />
-                  <div><strong>Cache content URLs</strong><span>Cache static content URLs.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.check_newer_versions ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.check_newer_versions)} onChange={event => patchBrowserConfig({ check_newer_versions: event.target.checked })} />
-                  <div><strong>Check newer versions</strong><span>Check for newer resource versions.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.new_user_per_iteration ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.new_user_per_iteration)} onChange={event => patchBrowserConfig({ new_user_per_iteration: event.target.checked })} />
-                  <div><strong>New user per iteration</strong><span>Start each iteration with a fresh browser profile.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.review_policy?.allow_reviewed_javascript ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.review_policy?.allow_reviewed_javascript)} onChange={event => patchBrowserConfig({ review_policy: { allow_reviewed_javascript: event.target.checked } })} />
-                  <div><strong>Allow reviewed JavaScript</strong><span>Permit JavaScript steps that passed review.</span></div>
-                </label>
-                <label className={`scenario-option-card ${effectiveBrowser.review_policy?.allow_review_required ? 'selected' : ''}`}>
-                  <input type="checkbox" checked={Boolean(effectiveBrowser.review_policy?.allow_review_required)} onChange={event => patchBrowserConfig({ review_policy: { allow_review_required: event.target.checked } })} />
-                  <div><strong>Allow review-required</strong><span>Permit steps still pending review.</span></div>
-                </label>
-              </div>
+              </div>}
+              {browserCards.length > 0 && (
+                <div className="scenario-option-grid">
+                  {browserCards.map(card => {
+                    const checked = browserCardValue(effectiveBrowser, card.path)
+                    return (
+                      <label key={card.path} className={`scenario-option-card ${checked ? 'selected' : ''}`} data-override-path={card.path}>
+                        <input type="checkbox" checked={checked} onChange={event => patchBrowserConfig(browserCardPatch(card.path, event.target.checked))} />
+                        <div><strong>{card.title}</strong><span>{card.hint}</span></div>
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
             </>
           </section>
+        )}
+        {httpSummaryShown && (
+          <div className="http-settings-persistent-summary" role="status">
+            <strong>Effective HTTP settings</strong>
+            <span>{formatHTTPSettingsSummary(
+              httpSettingsValue,
+              Boolean(effectiveBrowserEmulation.cache?.new_user_each_iteration),
+            )}</span>
+            <span className="http-setting-origin">{httpOriginLabel}</span>
+          </div>
         )}
         {children}
       </div>

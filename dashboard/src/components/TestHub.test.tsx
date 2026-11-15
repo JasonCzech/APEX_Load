@@ -4193,25 +4193,32 @@ describe('TestHub', () => {
 
     expect(container.textContent).toContain('Runtime overrides')
 
-    // Browser device settings are the HTTP panel's Browser (Playwright) sub-section, under Protocol behavior & session.
-    await clickRunSettingsTab('HTTP Transport')
+    // The Playwright browser's device settings sit under Target & identity
+    // (their catalog group), its headless switch under Protocol behavior & session.
+    await clickRunSettingsTab('Target & identity')
     expect(container.querySelector('[data-http-subtab-panel="browser_emulation"]')).toBeTruthy()
+    const selectNamed = (text: string) => Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes(text)) as HTMLSelectElement | undefined
 
-    const profileSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Emulated device profile')) as HTMLSelectElement | undefined
-    const orientationSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Screen orientation')) as HTMLSelectElement | undefined
-    const touchSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Enable touch input emulation')) as HTMLSelectElement | undefined
-    const headlessSelect = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.includes('Run browser headless')) as HTMLSelectElement | undefined
+    const profileSelect = selectNamed('Emulated device profile')
+    const orientationSelect = selectNamed('Screen orientation')
+    const touchSelect = selectNamed('Enable touch input emulation')
 
     expect(profileSelect).toBeTruthy()
     expect(orientationSelect).toBeTruthy()
     expect(touchSelect).toBeTruthy()
-    expect(headlessSelect).toBeTruthy()
-    if (!profileSelect || !orientationSelect || !touchSelect || !headlessSelect) return
+    if (!profileSelect || !orientationSelect || !touchSelect) return
 
     await act(async () => {
       setSelectValue(profileSelect, 'iphone_se')
       setSelectValue(orientationSelect, 'portrait')
       setSelectValue(touchSelect, 'true')
+    })
+
+    await clickRunSettingsTab('Session & Cache')
+    const headlessSelect = selectNamed('Run browser headless')
+    expect(headlessSelect).toBeTruthy()
+    if (!headlessSelect) return
+    await act(async () => {
       setSelectValue(headlessSelect, 'false')
     })
 

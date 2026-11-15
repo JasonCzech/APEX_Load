@@ -130,7 +130,7 @@ export default function ErrorsLoggingOverrideTab({
           <label>
             <span>{catalogLabel('log.level')}</span>
             <select className="settings-input" value={draft.log?.level ?? draft.log_level ?? ''} onChange={event => patchLog({ level: event.target.value || undefined })}>
-              <option value="">{inheritLabel(inheritedLog.level)}</option>
+              <option value="">{inheritLabel(inheritedLog.level, LOG_LEVEL_OPTIONS)}</option>
               {LOG_LEVEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
@@ -169,7 +169,7 @@ export default function ErrorsLoggingOverrideTab({
               value={draft.retry_backoff || ''}
               onChange={event => patchErrorHandling({ retry_backoff: event.target.value || undefined })}
             >
-              <option value="">{inheritLabel(inheritedError.retry_backoff)}</option>
+              <option value="">{inheritLabel(inheritedError.retry_backoff, RETRY_BACKOFF_OPTIONS)}</option>
               {RETRY_BACKOFF_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>

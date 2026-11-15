@@ -19,6 +19,15 @@ describe('runtimeFieldParsers', () => {
     expect(inheritLabel(undefined)).toBe('Inherit (not set)')
   })
 
+  it('names an inherited select value by its option label, never the wire value', () => {
+    const options = [{ value: 'random_percentage', label: 'Random percentage of recorded think time' }, { value: 'per_action', label: 'Per action' }]
+    expect(inheritLabel('random_percentage', options)).toBe('Inherit (Random percentage of recorded think time)')
+    expect(inheritLabel('per_action', options)).toBe('Inherit (Per action)')
+    // A value the select does not offer still shows, as stored.
+    expect(inheritLabel('legacy', options)).toBe('Inherit (legacy)')
+    expect(inheritLabel(undefined, options)).toBe('Inherit (not set)')
+  })
+
   it('parses comma- and newline-separated lists', () => {
     expect(parseList('a, b ,c')).toEqual(['a', 'b', 'c'])
     expect(parseList('a\nb\n c ')).toEqual(['a', 'b', 'c'])

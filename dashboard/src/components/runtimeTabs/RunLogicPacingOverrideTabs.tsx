@@ -379,7 +379,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
           <label>
             <span>{catalogLabel('run_logic.auto_transactions')}</span>
             <select className="settings-input" value={draft.run_logic?.auto_transactions ?? draft.auto_transactions ?? ''} onChange={event => patchRunLogic({ auto_transactions: event.target.value || undefined })}>
-              <option value="">{inheritLabel(inheritedRunLogic.auto_transactions)}</option>
+              <option value="">{inheritLabel(inheritedRunLogic.auto_transactions, AUTO_TRANSACTIONS_OPTIONS)}</option>
               {AUTO_TRANSACTIONS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
@@ -388,7 +388,7 @@ export function RunLogicOverrideTab({ ctx, effective, inherited, inheritedIterat
           <label>
             <span>{catalogLabel('run_logic.workload_model')}</span>
             <select className="settings-input" value={draft.run_logic?.workload_model || ''} onChange={event => setWorkloadModel(event.target.value || undefined)}>
-              <option value="">{inheritLabel(inheritedRunLogic.workload_model)}</option>
+              <option value="">{inheritLabel(inheritedRunLogic.workload_model, WORKLOAD_MODEL_OPTIONS)}</option>
               {WORKLOAD_MODEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>

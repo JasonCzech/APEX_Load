@@ -27,6 +27,7 @@ import {
   mapLegacySectionToCanonicalGroup,
   RUNTIME_PANEL_ORDER,
   RUNTIME_PANEL_SUB_GROUPS,
+  BROWSER_TAB_SUB_GROUPS,
   type CanonicalCatalogFieldRef,
 } from './canonicalRuntimeTaxonomy'
 
@@ -344,9 +345,12 @@ describe('canonical groups as the Author navigation', () => {
     expect(getCanonicalGroupPanels('security_proxy_auth', 'soap').map(panel => panel.section)).toEqual(['http', 'http', 'http', 'soap'])
     expect(getCanonicalGroupPanels('target_identity', 'jms-solace').map(panel => panel.section)).toEqual(['script_config', 'imported_source', 'jms'])
     expect(getCanonicalGroupPanels('security_proxy_auth', 'websocket')).toEqual([])
-    // A browser script's Playwright tab is kept whole under Protocol behavior &
-    // session; the other groups its settings belong to point to it.
-    expect(getCanonicalGroupPanelPointers('security_proxy_auth', 'browser', 'author')).toEqual([{ section: 'http', httpTransportTab: 'browser' }])
-    expect(getCanonicalGroupPanelPointers('protocol_behavior_session', 'browser', 'author')).toEqual([])
+    // A browser script's Playwright tab lays its settings out in the five
+    // groups the catalog files them under, so no group points elsewhere.
+    for (const groupId of BROWSER_TAB_SUB_GROUPS) {
+      expect(getCanonicalGroupPanels(groupId, 'browser'), groupId).toContainEqual({ section: 'http', httpTransportTab: 'browser' })
+      expect(getCanonicalGroupPanelPointers(groupId, 'browser', 'author'), groupId).toEqual([])
+    }
+    expect(getCanonicalGroupPanels('think_time', 'browser')).not.toContainEqual({ section: 'http', httpTransportTab: 'browser' })
   })
 })

@@ -297,4 +297,18 @@ describe('WebHttpTab enum vocabulary', () => {
     act(() => autoDetect.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(setWeb).toHaveBeenLastCalledWith({ data_formatting: { auto_detect: true } })
   })
+
+  it('names inherited values by their labels, in the one Inherit format', () => {
+    act(() => {
+      root.render(<WebHttpTab web={{ network_profiles: [{ name: 'Mobile', weight: 1 }] }} inheritedWeb={{ network_simulation: { mode: 'preset', preset: 'dsl', jitter_ms: 20 }, streaming: { mode: 'fixed' } }} setWeb={vi.fn()} />)
+    })
+    const firstOption = (selector: string) => container.querySelector<HTMLSelectElement>(selector)?.options[0]?.textContent
+    expect(firstOption('select[aria-label="Profile mode"]')).toBe('Inherit (Preset)')
+    expect(firstOption('select[aria-label="Profile preset"]')).toBe('Inherit (DSL)')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Profile jitter"]')?.placeholder).toBe('Inherit (20)')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Profile packet loss"]')?.placeholder).toBe('Inherit (not set)')
+    const options = Array.from(container.querySelectorAll('option')).map(option => option.textContent ?? '')
+    expect(options).toContain('Inherit (Fixed bitrate)')
+    expect(options.filter(text => text === 'Inherit' || /Inherit \([a-z0-9]+_[a-z_]+\)/.test(text))).toEqual([])
+  })
 })

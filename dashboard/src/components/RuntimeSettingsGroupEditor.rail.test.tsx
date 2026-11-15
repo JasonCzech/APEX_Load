@@ -8,6 +8,9 @@ import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSe
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { openRuntimeView, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { ALL_RUNTIME_SECTION_PROTOCOLS } from './runtimeSettingsModel'
+import { CANONICAL_RUNTIME_GROUP_IDS } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
+import { SCENARIO_BROWSER_CONTROL_PATHS } from './runtimeTabs/scenarioBrowserControls'
 
 // The canonical rail as the scenario, plan-entry and Create Test editors mount
 // it: protocol badge, legend, numbering, opening tab and render cost.
@@ -199,5 +202,95 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     const field = container.querySelector(`[data-override-path="${path}"]`)
     expect(field?.closest('[data-override-panel]')?.getAttribute('data-override-panel')).toBe(protocol)
     expect(document.activeElement?.closest('[data-override-path]')?.getAttribute('data-override-path')).toBe(path)
+  })
+
+  const typeSearch = (value: string) => {
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const searchHits = () => Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).map(button => button.getAttribute('data-canonical-group'))
+  const browserGroup: RuntimeEditorGroup = { name: 'Storefront', scriptId: 's1', protocol: 'browser', scriptConfig: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }
+  const javaGroup: RuntimeEditorGroup = { name: 'Java', scriptId: 's1', protocol: 'java_vuser', scriptConfig: { base_url: '', java_vuser: { enabled: true } } as never }
+
+  // Every control the editor renders sits in the group the catalog files its
+  // setting under: the Playwright browser's settings span five groups and the
+  // Java VUser section two.
+  const placementMounts: Array<[string, EditorProps & { groups: RuntimeEditorGroup[] }]> = [
+    ['browser', { groups: [browserGroup] }],
+    ['java_vuser', { groups: [javaGroup] }],
+    ['plan-entry scope', { groups: [{ name: 'Entry', scriptId: 'plan-entry-overrides' }], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS }],
+  ]
+  it.each(placementMounts)('renders every %s setting in the group the catalog files it under', (_name, props) => {
+    mount({ overrides: [undefined], ...props })
+    const shownIn: Record<string, string[]> = {}
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      openRuntimeView(container, groupId)
+      container.querySelectorAll('[data-runtime-view] [data-override-path], [data-runtime-view] [data-catalog-path]').forEach(element => {
+        const path = (element.getAttribute('data-override-path') ?? element.getAttribute('data-catalog-path')!).replace(/^config\./, '')
+        if (!(shownIn[path] ??= []).includes(groupId)) shownIn[path].push(groupId)
+      })
+    }
+    const misplaced = Object.entries(shownIn).flatMap(([path, groups]) => {
+      const group = runtimeConfigField(`config.${path}`)?.group
+      return group && !groups.includes(group) ? [`${path}: catalog ${group}, shown in ${groups.join('/')}`] : []
+    })
+    expect(misplaced).toEqual([])
+  })
+
+  it.each(SCENARIO_BROWSER_CONTROL_PATHS)('opens the browser search hit %s in the group that renders it', (path) => {
+    mount({ groups: [browserGroup], overrides: [undefined] })
+    const field = runtimeConfigField(`config.${path}`)!
+    typeSearch(field.label)
+    expect(searchHits()).toContain(field.group)
+    act(() => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${field.group}"]`)!.click())
+    expect(shownRuntimeView(container)).toBe(field.group)
+    expect(container.querySelector(`[data-runtime-view] [data-override-path="${path}"]`)).toBeTruthy()
+  })
+
+  it('offers no search hit for a browser setting it has no control for, and lists its override in its group', () => {
+    const scenarioPaths = RUNTIME_CONFIG_FIELDS
+      .filter(field => field.path.startsWith('config.browser.') && field.scopes.includes('scenario'))
+      .map(field => field.path.replace(/^config\./, ''))
+      .filter(path => !SCENARIO_BROWSER_CONTROL_PATHS.includes(path))
+    expect(scenarioPaths).toContain('browser.proxy.server')
+    mount({ groups: [browserGroup], overrides: [undefined] })
+    typeSearch(runtimeConfigField('config.browser.proxy.server')!.label)
+    expect(searchHits()).toEqual([])
+
+    const row = { browser: { proxy: { server: 'http://proxy.example.test:3128' } }, override_fields: ['browser.proxy.server'] } as unknown as ScenarioRuntimeSettingsDraft
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ groups: [browserGroup], overrides: [row] })
+    const securityPill = container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!
+    expect(securityPill.textContent).toContain('1 override')
+    act(() => securityPill.click())
+    expect(container.querySelector('[data-runtime-view] [data-override-panel="browser"] [data-override-path="browser.proxy.server"]')).toBeTruthy()
+    openRuntimeView(container, 'protocol_behavior_session')
+    expect(container.querySelector('[data-runtime-view] [data-override-path="browser.proxy.server"]')).toBeNull()
+  })
+
+  it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {
+    mount({ groups: [javaGroup], overrides: [undefined] })
+    typeSearch('JVM sharing mode')
+    expect(searchHits()).toEqual(['transport_connections'])
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-transport_connections"]')!.click())
+    expect(container.querySelector('[data-runtime-view] [role="radiogroup"][aria-label="JVM sharing"]')).toBeTruthy()
+    expect(document.activeElement?.closest('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('JVM sharing')
+    typeSearch('')
+    openRuntimeView(container, 'protocol_behavior_session')
+    expect(container.querySelector('[data-runtime-view] [role="radiogroup"][aria-label="JVM sharing"]')).toBeNull()
+    expect(container.querySelector('[data-runtime-view] [role="radiogroup"][aria-label="Java VM selection"]')).toBeTruthy()
+  })
+
+  it('lays a scenario default rebuilt with the same content on each render over the script once', () => {
+    const props = { groups: [scriptedHttpGroup], overrides: [undefined], scenarioDefault: largeLayer() as unknown as RuntimeSettingsOverride, initialView: 'protocol_behavior_session' as const }
+    mount(props)
+    // Hosts (the scenario builder, Create Test) build the row afresh on every
+    // render; equal content must not lay it over the script again.
+    const keystroke = { ...props, scenarioDefault: largeLayer() as unknown as RuntimeSettingsOverride, overrides: [{ think_time: { mean_ms: 10 }, override_fields: ['think_time.mean_ms'] } as unknown as ScenarioRuntimeSettingsDraft] }
+    expect(countSectionClones(() => mount(keystroke))).toBeLessThanOrEqual(6)
   })
 })

@@ -20,9 +20,15 @@ export function inheritedPlaceholder(value: unknown, fallback = INHERIT_NOT_SET)
 /** What an inheriting override shows when no layer below sets the field. */
 export const INHERIT_NOT_SET = 'Inherit (not set)'
 
-/** "Inherit (<value>)": an inheriting override's option or placeholder with the value it resolves to. */
-export function inheritLabel(value: unknown): string {
-  return value === undefined || value === null || value === '' ? INHERIT_NOT_SET : `Inherit (${String(value)})`
+/**
+ * "Inherit (<value>)": an inheriting override's option or placeholder with the
+ * value it resolves to, named by its option label when the select offers one
+ * (Inherit (Random percentage), not Inherit (random_percentage)).
+ */
+export function inheritLabel(value: unknown, options?: ReadonlyArray<{ value: string; label: string }>): string {
+  if (value === undefined || value === null || value === '') return INHERIT_NOT_SET
+  const option = options?.find(candidate => candidate.value === String(value))
+  return `Inherit (${option ? option.label : String(value)})`
 }
 
 /** Join a string array for display in a single-line comma input. */

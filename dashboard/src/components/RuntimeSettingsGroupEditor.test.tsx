@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
-import { findInRuntimeGroups, openRuntimePanel, shownRuntimePanels } from './runtimeTabs/groupEditorTestNavigation'
+import { findInRuntimeGroups, openRuntimePanel, openRuntimeView, shownRuntimePanels } from './runtimeTabs/groupEditorTestNavigation'
 import { type ScenarioRuntimeSettingsDraft } from '../types'
 import { editReplacementSection, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { overrideFromRuntimeDraft, runtimeDraftFromOverride } from './runtimeSettingsModel'
@@ -228,7 +228,11 @@ describe('RuntimeSettingsGroupEditor', () => {
     expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling'])
 
     render(1) // browser — HTTP transport (with the Playwright browser) + Web/HTTP still show
-    expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'web_http'])
+    // The Playwright browser's settings sit in the groups the catalog files them under.
+    expect(panelsIn('protocol_behavior_session')).toEqual(['http', 'browser', 'web_http'])
+    expect(panelsIn('target_identity')).toEqual(['target', 'browser'])
+    expect(panelsIn('transport_connections')).toEqual(['http', 'browser'])
+    expect(panelsIn('errors_logging_diagnostics')).toEqual(['error_handling', 'browser'])
 
     render(2) // grpc — HTTP panels hidden, its own gRPC settings shown in each of their groups
     expect(panelsIn('protocol_behavior_session')).toEqual(['grpc'])
@@ -255,8 +259,8 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    // Protocol behavior & session shows the browser group's Playwright browser.
-    clickTab('HTTP Transport')
+    // Target & identity shows the browser group's Playwright device settings.
+    openRuntimeView(container, 'target_identity')
     expect(httpSubsections()).toContain('browser_emulation')
     expect(container.textContent || '').toContain('Browser (Playwright)')
     const deviceSelect = Array.from(container.querySelectorAll('select')).find(s =>
@@ -779,8 +783,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'target_identity')
     const engineSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'webkit') && Array.from(s.options).some(o => o.value === 'chromium'),
     ) as HTMLSelectElement
@@ -811,8 +814,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'target_identity')
     const engineSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.value === 'webkit') && Array.from(s.options).some(o => o.value === 'chromium'),
     ) as HTMLSelectElement
@@ -834,8 +836,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'transport_connections')
     const quicSelect = Array.from(container.querySelectorAll('select')).find(s =>
       Array.from(s.options).some(o => o.textContent === 'Off (launch with QUIC disabled)'),
     ) as HTMLSelectElement
@@ -862,8 +863,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'transport_connections')
     expect(container.textContent).toContain('WebKit cannot launch with QUIC disabled')
   })
 
@@ -1639,12 +1639,12 @@ describe('RuntimeSettingsGroupEditor', () => {
         />,
       )
     })
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'security_proxy_auth')
     const reviewedJavaScript = Array.from(container.querySelectorAll('label')).find(label =>
       (label.textContent || '').includes('Allow reviewed JavaScript'),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement
     expect(reviewedJavaScript.checked).toBe(false)
+    openRuntimeView(container, 'protocol_behavior_session')
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('Slow-motion step delay (ms)', 'input'), '55'))
     const last = onChange.mock.calls[onChange.mock.calls.length - 1]?.[1]
     expect(last.browser_config).toEqual({ slow_mo_ms: 55 })
@@ -1667,8 +1667,7 @@ describe('RuntimeSettingsGroupEditor', () => {
         <RuntimeSettingsGroupEditor groups={groups} focusedIndex={0} onFocusChange={() => {}} overrides={[undefined]} onChange={onChange} onApplyToGroups={() => {}} />,
       )
     })
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'errors_logging_diagnostics')
     const checkbox = (text: string) => Array.from(container.querySelectorAll('label')).find(label =>
       (label.textContent || '').includes(text),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement
@@ -1758,14 +1757,14 @@ describe('RuntimeSettingsGroupEditor', () => {
       )
     })
 
-    clickTab('HTTP Transport')
-    clickTab('Browser (Playwright)')
+    openRuntimeView(container, 'target_identity')
     act(() => setInputValue(findLabeledControl<HTMLInputElement>('Viewport height', 'input'), '900'))
     expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[1].browser_config).toEqual({
       headless: false,
       viewport: { height: 900 },
     })
 
+    openRuntimeView(container, 'security_proxy_auth')
     const reviewedJavaScript = Array.from(container.querySelectorAll('label')).find(label =>
       (label.textContent || '').includes('Allow reviewed JavaScript'),
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement

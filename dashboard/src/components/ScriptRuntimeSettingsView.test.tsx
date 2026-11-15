@@ -196,7 +196,6 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(container.textContent).toContain('Skip automatic parameter evaluation')
     expect(container.textContent).toContain('ordinary classpath')
     expect(container.textContent).toContain('own Actions instance and child loader for its full lifecycle, and its own JVM unless shared JVMs are on')
-    expect(container.textContent).toContain('JVM sharing')
     expect(container.textContent).toContain('saved LoadRunner parameters persist')
     expect(container.textContent).not.toContain('Base URL')
     expect(container.textContent).not.toContain('Runner Command')
@@ -210,6 +209,11 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
       'config.java_vuser',
       expect.objectContaining({ jdk_selection: 'specified' }),
     )
+
+    // JVM sharing is a Transport & connections setting.
+    expect(container.querySelector('[role="radiogroup"][aria-label="JVM sharing"]')).toBeNull()
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-transport_connections"]')!.click())
+    expect(container.querySelector('[role="radiogroup"][aria-label="JVM sharing"]')).toBeTruthy()
   })
 
   it('adds a new VM parameter row and commits the full argument list to config.java_vuser', () => {
@@ -1629,17 +1633,19 @@ describe('ScriptRuntimeSettingsView proxy credential note', () => {
     expect(renderScript(shared)).toEqual([])
   })
 
-  it('notes a browser proxy secret with no browser proxy server in the Browser sub-tab', () => {
+  it('notes a browser proxy secret with no browser proxy server beside the browser proxy fields', () => {
     const browserScript = (server: string): ScriptDefinition => ({
       name: 'Browser', version: '1', protocol: 'browser', actions: [],
       config: { base_url: '', browser: { proxy: { server, password: '{{secret.BP}}' } } } as ScriptDefinition['config'],
     })
-    expect(renderScript(browserScript(''), 'browser')).toEqual([browserNote])
+    // Security, proxy & auth holds the browser proxy fields, and the note with them.
+    expect(renderScript(browserScript(''), 'proxy')).toEqual([browserNote])
     expect(container.querySelector('#http-transport-panel-browser [data-inactive-proxy-credential-note]')).not.toBeNull()
-    // The Proxy sub-tab leaves it to the Browser sub-tab.
-    expect(renderScript(browserScript(''), 'proxy')).toEqual([])
+    expect(container.querySelector('[data-catalog-path="config.browser.proxy.server"]')).not.toBeNull()
+    // Protocol behavior & session shows the browser runtime, not its access settings.
+    expect(renderScript(browserScript(''), 'browser')).toEqual([])
     // With a server the credential is in use: required, so no note.
-    expect(renderScript(browserScript('http://proxy.example.test:3128'), 'browser')).toEqual([])
+    expect(renderScript(browserScript('http://proxy.example.test:3128'), 'proxy')).toEqual([])
   })
 
   it('notes a browser proxy secret in the Proxy sub-tab for a script without a Browser sub-tab', () => {

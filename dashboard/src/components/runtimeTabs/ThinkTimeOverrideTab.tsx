@@ -118,7 +118,7 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
                 patchThinkTime(type === 'exponential' ? { type, distribution: 'exponential' } as Partial<ThinkTimeSettings> : { type })
               }}
             >
-              <option value="">{inheritLabel(inheritedThink.type)}</option>
+              <option value="">{inheritLabel(inheritedThink.type, THINK_TIME_TYPE_OPTIONS)}</option>
               {THINK_TIME_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>

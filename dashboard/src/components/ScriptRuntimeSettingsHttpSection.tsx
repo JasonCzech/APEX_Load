@@ -1,6 +1,7 @@
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import AuthHostsField from './AuthHostsField'
 import { BrowserAccessFields } from './BrowserAccessFields'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
 import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
 import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
@@ -106,13 +107,6 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
       {runtimeSectionIsActive('http') && (
         <div className="section-body">
             <>
-          <div className="http-settings-persistent-summary" role="status">
-            <strong>Effective HTTP settings</strong>
-            <span>{formatHTTPSettingsSummary(
-              httpSettingsValue,
-              Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration),
-            )}</span>
-          </div>
           {showTab('request_defaults') && <div
             id="http-transport-panel-request-defaults"
             className="settings-sub-group http-transport-tab-panel"
@@ -379,13 +373,16 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             aria-labelledby="http-transport-heading-browser"
           >
             <h4 id="http-transport-heading-browser" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.browser}</h4>
+            {/* The catalog files the Playwright settings under five groups; each
+                group shows its own (CanonicalSubGroup). */}
+            <CanonicalSubGroup group="target_identity" heading="Target & identity">
             <div className="form-grid">
-              <label>
+              <label data-catalog-path="config.browser.user_agent">
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.user_agent')}</span>
                 <input type="text" value={script.config.browser?.user_agent || ''} placeholder="Engine default"
                   onChange={e => updateField('config.browser', { ...script.config.browser, user_agent: e.target.value || undefined })} />
               </label>
-              <label>
+              <label data-catalog-path="config.browser.engine">
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.engine')}</span>
                 <select value={script.config.browser?.engine || 'chromium'}
                   onChange={e => updateField('config.browser', { ...script.config.browser, engine: e.target.value })}>
@@ -393,7 +390,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="webkit">WebKit</option>
                 </select>
               </label>
-              <label>
+              <label data-catalog-path="config.browser.device_profile">
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.device_profile')}</span>
                 <select value={script.config.browser?.device_profile || ''}
                   onChange={e => {
@@ -412,7 +409,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               {browserEngineAdvisory && (
                 <div className="browser-config-warning">{browserEngineAdvisory}</div>
               )}
-              <label>
+              <label data-catalog-path="config.browser.orientation">
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.orientation')}</span>
                 <select value={script.config.browser?.orientation || ''}
                   onChange={e => updateField('config.browser', { ...script.config.browser, orientation: e.target.value || undefined })}>
@@ -421,9 +418,9 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="landscape">Landscape</option>
                 </select>
               </label>
-              <label><span>Emulated system language</span><input value={script.config.browser?.system_language || ''} onChange={e => updateField('config.browser', { ...script.config.browser, system_language: e.target.value })} /></label>
-   {(['available_screen_width', 'available_screen_height'] as const).map(field => <label key={field}><span>{field === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input type="number" min="0" max="8192" value={script.config.browser?.[field] ?? ''} onChange={e => updateField('config.browser', { ...script.config.browser, [field]: Number(e.target.value) })} /></label>)}
-              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.width')}</span>
+              <label data-catalog-path="config.browser.system_language"><span>Emulated system language</span><input value={script.config.browser?.system_language || ''} onChange={e => updateField('config.browser', { ...script.config.browser, system_language: e.target.value })} /></label>
+   {(['available_screen_width', 'available_screen_height'] as const).map(field => <label key={field} data-catalog-path={`config.browser.${field}`}><span>{field === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input type="number" min="0" max="8192" value={script.config.browser?.[field] ?? ''} onChange={e => updateField('config.browser', { ...script.config.browser, [field]: Number(e.target.value) })} /></label>)}
+              <label data-catalog-path="config.browser.viewport.width"><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.width')}</span>
                 <input type="number" min="0" value={script.config.browser?.viewport?.width ?? ''} placeholder="393"
                   onChange={e => updateField('config.browser', {
                     ...script.config.browser,
@@ -432,7 +429,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                       width: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                     },
                   })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.height')}</span>
+              <label data-catalog-path="config.browser.viewport.height"><span>{runtimeConfigFieldDisplayLabel('config.browser.viewport.height')}</span>
                 <input type="number" min="0" value={script.config.browser?.viewport?.height ?? ''} placeholder="852"
                   onChange={e => updateField('config.browser', {
                     ...script.config.browser,
@@ -441,38 +438,18 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                       height: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                     },
                   })} /></label>
-              <label><span>Slow Mo (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
-                  onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.capture_screenshots')}</span>
-                {/* Unset is the engine default: a screenshot only for a failed action. */}
-                <select value={script.config.browser?.capture_screenshots || 'on_error'}
-                  onChange={e => updateField('config.browser', { ...script.config.browser, capture_screenshots: e.target.value })}>
-                  <option value="off">Off</option>
-                  <option value="on_error">On error</option>
-                  <option value="per_action">Per action</option>
-                </select>
-              </label>
-              <label><span>{runtimeConfigFieldDisplayLabel('config.browser.har_capture')}</span>
-                <select value={script.config.browser?.har_capture || 'off'}
-                  onChange={e => updateField('config.browser', { ...script.config.browser, har_capture: e.target.value === 'off' ? undefined : e.target.value })}>
-                  <option value="off">Off</option>
-                  <option value="always">Always</option>
-                  <option value="on_error">On error</option>
-                  <option value="on_sla_breach">On SLA breach</option>
-                  <option value="manual">Manual</option>
-                </select>
-              </label>
-              <label>
-                <span>{runtimeConfigFieldDisplayLabel('config.browser.download_resources')}</span>
-                <select value={script.config.browser?.download_resources || 'recorded'}
-                  onChange={e => updateField('config.browser', { ...script.config.browser, download_resources: e.target.value })}>
-                  <option value="none">HTML only</option>
-                  <option value="recorded">Recorded resources</option>
-                  <option value="all">All non-HTML resources</option>
-                </select>
-              </label>
-              <label>
+              <div className="browser-emulation-checkbox-list" aria-label="Browser identity toggles">
+                <label data-catalog-path="config.browser.touch_mode" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.touch_mode ?? false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, touch_mode: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.touch_mode')}</span>
+                </label>
+              </div>
+            </div>
+            </CanonicalSubGroup>
+            <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+            <div className="form-grid">
+              <label data-catalog-path="config.browser.quic">
                 <span>{runtimeConfigFieldDisplayLabel('config.browser.quic')}</span>
                 <select value={script.config.browser?.quic || 'auto'}
                   onChange={e => updateField('config.browser', { ...script.config.browser, quic: e.target.value === 'off' ? 'off' : undefined })}>
@@ -483,33 +460,12 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               {selectedBrowserEngine === 'webkit' && script.config.browser?.quic === 'off' && (
                 <div className="browser-config-warning">WebKit cannot launch with QUIC disabled. Choose Browser default, or switch to Chromium to keep HTTP/3 off.</div>
               )}
-              <div className="browser-emulation-checkbox-list" aria-label="Browser emulation toggles">
-                <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.browser?.headless ?? true}
-                    onChange={e => updateField('config.browser', { ...script.config.browser, headless: e.target.checked })} />
-                  <span>{runtimeConfigFieldDisplayLabel('config.browser.headless')}</span>
-                </label>
-                <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.browser?.touch_mode ?? false}
-                    onChange={e => updateField('config.browser', { ...script.config.browser, touch_mode: e.target.checked })} />
-                  <span>{runtimeConfigFieldDisplayLabel('config.browser.touch_mode')}</span>
-                </label>
-                <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.browser?.client_metrics ?? false}
-                    onChange={e => updateField('config.browser', { ...script.config.browser, client_metrics: e.target.checked })} />
-                  <span>{runtimeConfigFieldDisplayLabel('config.browser.client_metrics')}</span>
-                </label>
-                <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.browser?.capture_document_metrics ?? false} aria-describedby="browser-capture-hint"
-                    onChange={e => updateField('config.browser', { ...script.config.browser, capture_document_metrics: e.target.checked })} />
-                  <span>{runtimeConfigFieldDisplayLabel('config.browser.capture_document_metrics')}</span>
-                </label>
-                <label className="checkbox-label">
-                  <input type="checkbox" checked={script.config.browser?.capture_interactions ?? false} aria-describedby="browser-capture-hint"
-                    onChange={e => updateField('config.browser', { ...script.config.browser, capture_interactions: e.target.checked })} />
-                  <span>Capture interaction evidence</span>
-                </label>
-                <label className="checkbox-label">
+            </div>
+            </CanonicalSubGroup>
+            <CanonicalSubGroup group="security_proxy_auth" heading="Security, proxy & auth">
+            <div className="form-grid">
+              <div className="browser-emulation-checkbox-list" aria-label="Browser review policy toggles">
+                <label data-catalog-path="config.browser.review_policy.allow_reviewed_javascript" className="checkbox-label">
                   <input type="checkbox" checked={script.config.browser?.review_policy?.allow_reviewed_javascript || false}
                     onChange={e => updateField('config.browser', {
                       ...script.config.browser,
@@ -520,7 +476,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                     })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_reviewed_javascript')}</span>
                 </label>
-                <label className="checkbox-label">
+                <label data-catalog-path="config.browser.review_policy.allow_review_required" className="checkbox-label">
                   <input type="checkbox" checked={script.config.browser?.review_policy?.allow_review_required || false}
                     onChange={e => updateField('config.browser', {
                       ...script.config.browser,
@@ -531,36 +487,114 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                     })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.review_policy.allow_review_required')}</span>
                 </label>
-                <label className="checkbox-label">
+              </div>
+            </div>
+            </CanonicalSubGroup>
+            <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
+            <div className="form-grid">
+              <label data-catalog-path="config.browser.slow_mo_ms"><span>Slow Mo (s)</span>
+                <SecondsFromMillisecondsInput valueMs={script.config.browser?.slow_mo_ms} emptyWhenUndefined placeholder="0.05"
+                  onChangeMs={value => updateField('config.browser', { ...script.config.browser, slow_mo_ms: value })} /></label>
+              <label data-catalog-path="config.browser.download_resources">
+                <span>{runtimeConfigFieldDisplayLabel('config.browser.download_resources')}</span>
+                <select value={script.config.browser?.download_resources || 'recorded'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, download_resources: e.target.value })}>
+                  <option value="none">HTML only</option>
+                  <option value="recorded">Recorded resources</option>
+                  <option value="all">All non-HTML resources</option>
+                </select>
+              </label>
+              <div className="browser-emulation-checkbox-list" aria-label="Browser emulation toggles">
+                <label data-catalog-path="config.browser.headless" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.headless ?? true}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, headless: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.headless')}</span>
+                </label>
+                <label data-catalog-path="config.browser.cache_enabled" className="checkbox-label">
                   <input type="checkbox" checked={script.config.browser?.cache_enabled || false}
                     onChange={e => updateField('config.browser', { ...script.config.browser, cache_enabled: e.target.checked })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.cache_enabled')}</span>
                 </label>
-                <label className="checkbox-label">
+                <label data-catalog-path="config.browser.cache_content_urls" className="checkbox-label">
                   <input type="checkbox" checked={script.config.browser?.cache_content_urls || false}
                     onChange={e => updateField('config.browser', { ...script.config.browser, cache_content_urls: e.target.checked })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.cache_content_urls')}</span>
                 </label>
-                <label className="checkbox-label">
+                <label data-catalog-path="config.browser.check_newer_versions" className="checkbox-label">
                   <input type="checkbox" checked={script.config.browser?.check_newer_versions || false}
                     onChange={e => updateField('config.browser', { ...script.config.browser, check_newer_versions: e.target.checked })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.check_newer_versions')}</span>
                 </label>
-                <label className="checkbox-label">
+                <label data-catalog-path="config.browser.new_user_per_iteration" className="checkbox-label">
                   <input type="checkbox" checked={script.config.browser?.new_user_per_iteration || false}
                     onChange={e => updateField('config.browser', { ...script.config.browser, new_user_per_iteration: e.target.checked })} />
                   <span>{runtimeConfigFieldDisplayLabel('config.browser.new_user_per_iteration')}</span>
+                </label>
+              </div>
+            </div>
+            </CanonicalSubGroup>
+            <CanonicalSubGroup group="errors_logging_diagnostics" heading="Errors, logging & diagnostics">
+            <div className="form-grid">
+              <label data-catalog-path="config.browser.capture_screenshots"><span>{runtimeConfigFieldDisplayLabel('config.browser.capture_screenshots')}</span>
+                {/* Unset is the engine default: a screenshot only for a failed action. */}
+                <select value={script.config.browser?.capture_screenshots || 'on_error'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, capture_screenshots: e.target.value })}>
+                  <option value="off">Off</option>
+                  <option value="on_error">On error</option>
+                  <option value="per_action">Per action</option>
+                </select>
+              </label>
+              <label data-catalog-path="config.browser.har_capture"><span>{runtimeConfigFieldDisplayLabel('config.browser.har_capture')}</span>
+                <select value={script.config.browser?.har_capture || 'off'}
+                  onChange={e => updateField('config.browser', { ...script.config.browser, har_capture: e.target.value === 'off' ? undefined : e.target.value })}>
+                  <option value="off">Off</option>
+                  <option value="always">Always</option>
+                  <option value="on_error">On error</option>
+                  <option value="on_sla_breach">On SLA breach</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </label>
+              <div className="browser-emulation-checkbox-list" aria-label="Browser evidence toggles">
+                <label data-catalog-path="config.browser.client_metrics" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.client_metrics ?? false}
+                    onChange={e => updateField('config.browser', { ...script.config.browser, client_metrics: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.client_metrics')}</span>
+                </label>
+                <label data-catalog-path="config.browser.capture_document_metrics" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.capture_document_metrics ?? false} aria-describedby="browser-capture-hint"
+                    onChange={e => updateField('config.browser', { ...script.config.browser, capture_document_metrics: e.target.checked })} />
+                  <span>{runtimeConfigFieldDisplayLabel('config.browser.capture_document_metrics')}</span>
+                </label>
+                <label data-catalog-path="config.browser.capture_interactions" className="checkbox-label">
+                  <input type="checkbox" checked={script.config.browser?.capture_interactions ?? false} aria-describedby="browser-capture-hint"
+                    onChange={e => updateField('config.browser', { ...script.config.browser, capture_interactions: e.target.checked })} />
+                  <span>Capture interaction evidence</span>
                 </label>
               </div>
               <p id="browser-capture-hint" className="form-hint full-width">
                 Page timings and Web Vitals (TTFB, FCP, LCP, INP, CLS) fill Command Center&apos;s Browser groups panel and the run report&apos;s Browser tab. Interaction evidence records where each gesture landed, never typed values. Both are off by default and need generators that support browser evidence. A scenario or group that sets its own browser runtime settings replaces this script&apos;s, these two included; the run readiness review names any browser group left without page timings.
               </p>
             </div>
+            </CanonicalSubGroup>
             <BrowserAccessFields browser={script.config.browser} onChange={browser => updateField('config.browser', browser)} />
             {/* A browser proxy secret stays in the script with no proxy server
                 set, ready for one; nothing needs it until then. */}
-            {scriptInactiveProxyCredentialNotes(script, 'browser').map(note => <p key={note} className="new-test-inline-note" data-inactive-proxy-credential-note>{note}</p>)}
+            {scriptInactiveProxyCredentialNotes(script, 'browser').length > 0 && (
+              <CanonicalSubGroup group="security_proxy_auth" className="browser-inactive-proxy-notes">
+                {scriptInactiveProxyCredentialNotes(script, 'browser').map(note => <p key={note} className="new-test-inline-note" data-inactive-proxy-credential-note>{note}</p>)}
+              </CanonicalSubGroup>
+            )}
           </div>}
+          {/* The summary follows the fields it sums up; the Playwright browser tab alone has no HTTP settings to sum up. */}
+          {httpTransportTabs.some(tab => tab !== 'browser' && showTab(tab)) && (
+            <div className="http-settings-persistent-summary" role="status">
+              <strong>Effective HTTP settings</strong>
+              <span>{formatHTTPSettingsSummary(
+                httpSettingsValue,
+                Boolean(script.config.browser_emulation?.cache?.new_user_each_iteration),
+              )}</span>
+            </div>
+          )}
             </>
           )}
         </div>

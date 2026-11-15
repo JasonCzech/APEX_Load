@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import type { HTTPQUICConfig } from '../types/scripts'
+import { inheritLabel } from './runtimeFieldParsers'
 import { ALT_SVC_CACHE_OPTIONS, QUIC_LIMITS, quicFieldIssues, quicUnsupportedKeys, type QUICField } from './httpQUICModel'
 import './HTTPQUICSettingsFields.css'
 
@@ -62,7 +63,7 @@ export function HTTPQUICSettingsFields({ value, inherited, onChange, disabledRea
         <select className="settings-input" value={value?.alt_svc_cache ?? ''} aria-invalid={issues.alt_svc_cache ? true : undefined}
           aria-describedby={`${id}-alt-svc-hint${issues.alt_svc_cache ? ` ${id}-alt-svc-error` : ''}`}
           onChange={event => onChange({ alt_svc_cache: (event.target.value || undefined) as HTTPQUICConfig['alt_svc_cache'] })}>
-          <option value="">{inherited?.alt_svc_cache ? `Inherited (${ALT_SVC_CACHE_OPTIONS.find(option => option.value === inherited.alt_svc_cache)?.label ?? inherited.alt_svc_cache})` : 'Default (per virtual user)'}</option>
+          <option value="">{inherited?.alt_svc_cache ? inheritLabel(inherited.alt_svc_cache, ALT_SVC_CACHE_OPTIONS) : 'Default (per virtual user)'}</option>
           {ALT_SVC_CACHE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           {value?.alt_svc_cache && !ALT_SVC_CACHE_OPTIONS.some(option => option.value === value.alt_svc_cache) && <option value={value.alt_svc_cache} disabled>Unsupported value ({value.alt_svc_cache})</option>}
         </select>

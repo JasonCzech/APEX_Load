@@ -432,7 +432,7 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
                 onChange={value => patchJms({ delivery_mode: value })} />
             </div>
             <KeyValueMapField
-              label="JMS connection properties"
+              label="Connection properties"
               path="config.jms.properties"
               value={script.config.jms?.properties}
               keyPlaceholder="Property name"
@@ -659,6 +659,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             </div>
             <NetworkProfileRows
               profiles={script.config.web_runtime?.network_profiles || []}
+              inherited={script.config.web_runtime?.network_simulation}
               onChange={next => updateField('config.web_runtime', {
                 ...script.config.web_runtime,
                 network_profiles: next,

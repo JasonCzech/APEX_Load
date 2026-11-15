@@ -292,7 +292,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     await act(async () => (dialog.querySelector('button[aria-label="Clear Pacing override"]') as HTMLButtonElement).click())
     await openTab(dialog, 'Kafka')
-    await typeInto(labeledInput(dialog, 'Kafka client ID')!, 'orders-client')
+    await typeInto(labeledInput(dialog, 'Client ID')!, 'orders-client')
     await clickSave(dialog)
     expect(patchBody?.fields).toEqual(['pacing', 'kafka'])
     expect(patchBody?.runtime_settings.kafka).toEqual({ client_id: 'orders-client' })
@@ -320,7 +320,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     await openTab(dialog, 'Kafka')
-    await typeInto(labeledInput(dialog, 'Kafka client ID')!, 'orders-client')
+    await typeInto(labeledInput(dialog, 'Client ID')!, 'orders-client')
     await clickSave(dialog)
     expect(patched).toBe(false)
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Kafka')
@@ -355,7 +355,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
     await openTab(dialog, 'Kafka')
     const topic = labeledInput(dialog, 'Default Kafka topic')!
-    const clientId = labeledInput(dialog, 'Kafka client ID')!
+    const clientId = labeledInput(dialog, 'Client ID')!
     expect([topic.value || topic.placeholder, clientId.value || clientId.placeholder]).toEqual(['Inherit (orders)', 'Inherit (script-client)'])
     await clickSave(dialog)
     expect(patched).toBe(false)

@@ -892,6 +892,26 @@ export const RUNTIME_PANEL_SUB_GROUPS: Readonly<Partial<Record<RuntimeSettingsSe
 }
 
 /**
+ * The groups the Playwright browser tab (HTTP section, browser scripts) lays
+ * its fields out in: identity and viewport under Target & identity, QUIC under
+ * Transport, access and review policy under Security, runtime and cache under
+ * Protocol behavior, screenshots, HAR and page evidence under Errors.
+ */
+export const BROWSER_TAB_SUB_GROUPS: readonly CanonicalRuntimeGroupId[] = [
+  'target_identity',
+  'transport_connections',
+  'security_proxy_auth',
+  'protocol_behavior_session',
+  'errors_logging_diagnostics',
+]
+
+/** The groups a sub-grouped panel holds, or undefined for a panel of one group. */
+export function runtimePanelSubGroups(panel: RuntimeFieldLocation): readonly CanonicalRuntimeGroupId[] | undefined {
+  if (panel.section === 'http') return panel.httpTransportTab === 'browser' ? BROWSER_TAB_SUB_GROUPS : undefined
+  return RUNTIME_PANEL_SUB_GROUPS[panel.section]
+}
+
+/**
  * Every Author panel in the order a group lists them. The HTTP transport
  * section contributes one panel per tab, so a group shows its own tabs as
  * sub-sections (Transport: connection and timeouts; Security: TLS, proxy and
@@ -930,7 +950,7 @@ export const RUNTIME_PANEL_ORDER: readonly RuntimeFieldLocation[] = [
 
 /** Whether a panel holds settings of a canonical group (a sub-grouped panel holds each of its listed groups). */
 export function isPanelInCanonicalGroup(groupId: CanonicalRuntimeGroupId, panel: RuntimeFieldLocation): boolean {
-  const subGroups = RUNTIME_PANEL_SUB_GROUPS[panel.section]
+  const subGroups = runtimePanelSubGroups(panel)
   if (subGroups) return subGroups.includes(groupId)
   return getCanonicalGroupForSection(panel.section, panel.httpTransportTab) === groupId
 }

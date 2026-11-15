@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
-import { getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { CANONICAL_RUNTIME_GROUP_IDS, getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -399,20 +400,79 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(rendered).toContain(path)
   })
 
-  it('points a browser script\'s security settings to the Playwright tab that holds them', () => {
+  it('shows a browser script\'s security settings in Security, proxy & auth', () => {
     act(() => {
       root.render(<AuthorView script={{ ...baseScript, protocol: 'browser', config: { base_url: 'https://shop.example.test', browser: { engine: 'chromium' } } }} />)
     })
     act(() => {
       pill('security_proxy_auth')?.click()
     })
-    const pointer = container.querySelector('[data-testid="runtime-group-pointer-http-browser"]')
-    expect(pointer?.textContent).toContain('Browser (Playwright) settings of this group are kept together under Protocol behavior & session')
+    expect(container.querySelector('[data-testid^="runtime-group-pointer-"]')).toBeNull()
+    expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
+    const rendered = Array.from(container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]')).map(element => element.getAttribute('data-catalog-path'))
+    expect(rendered).toEqual(expect.arrayContaining(['config.browser.proxy.server', 'config.browser.storage_state', 'config.browser.review_policy.allow_reviewed_javascript']))
+    expect(rendered).not.toContain('config.browser.engine')
+  })
+
+  // Every control an Author panel renders sits in the group the catalog files
+  // its setting under, sub-groups of a shared panel included (the Playwright
+  // tab spans five groups, the Java VUser section two).
+  const placementConfigs: Record<string, Partial<ScriptConfig>> = {
+    http: { http: {} },
+    soap: { soap: { version: '1.1' } } as Partial<ScriptConfig>,
+    kafka: { kafka: { brokers: ['b:9092'] } } as Partial<ScriptConfig>,
+    'jms-solace': { jms: {} } as Partial<ScriptConfig>,
+    eventhubs: { eventhubs: {} } as Partial<ScriptConfig>,
+    grpc: { grpc: {} } as Partial<ScriptConfig>,
+    websocket: {},
+    database: { database: { driver: 'sqlite', dsn: ':memory:' } } as Partial<ScriptConfig>,
+    network: network as Partial<ScriptConfig>,
+    appium: { appium: {} } as Partial<ScriptConfig>,
+    java_vuser: { java_vuser: { enabled: true } } as Partial<ScriptConfig>,
+    java_http: { java_http: {} } as Partial<ScriptConfig>,
+    browser: { browser: { engine: 'chromium' } },
+  }
+  it.each(Object.keys(placementConfigs))('renders every %s setting in the group the catalog files it under', (protocol) => {
     act(() => {
-      pointer?.querySelector<HTMLButtonElement>('button')?.click()
+      root.render(<AuthorView script={{ ...baseScript, protocol, config: { base_url: 'https://x.test', ...placementConfigs[protocol] } as ScriptConfig }} />)
+    })
+    const shownIn: Record<string, string[]> = {}
+    for (const groupId of CANONICAL_RUNTIME_GROUP_IDS) {
+      // Every group has a pill (the rail never skips one).
+      const button = pill(groupId)
+      expect(button, groupId).toBeTruthy()
+      act(() => {
+        button!.click()
+      })
+      container.querySelectorAll('[data-active-canonical-group] [data-catalog-path]').forEach(element => {
+        const path = element.getAttribute('data-catalog-path')!
+        if (!(shownIn[path] ??= []).includes(groupId)) shownIn[path].push(groupId)
+      })
+    }
+    const misplaced = Object.entries(shownIn).flatMap(([path, groups]) => {
+      const group = runtimeConfigField(path)?.group
+      return group && !groups.includes(group) ? [`${path}: catalog ${group}, shown in ${groups.join('/')}`] : []
+    })
+    expect(misplaced).toEqual([])
+  })
+
+  it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {
+    act(() => {
+      root.render(<AuthorView script={{ ...baseScript, protocol: 'java_vuser', config: { base_url: '', java_vuser: { enabled: true } } as ScriptConfig }} />)
+    })
+    typeRailSearch('JVM sharing mode')
+    expect(visibleGroupIds()).toEqual(['transport_connections'])
+    act(() => {
+      pill('transport_connections')?.click()
+    })
+    expect(container.querySelector('[role="radiogroup"][aria-label="JVM sharing"]')).toBeTruthy()
+    typeRailSearch('')
+    act(() => {
+      pill('protocol_behavior_session')?.click()
     })
     expect(pill('protocol_behavior_session')?.getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
+    expect(container.querySelector('[role="radiogroup"][aria-label="JVM sharing"]')).toBeNull()
+    expect(container.querySelector('[role="radiogroup"][aria-label="Java VM selection"]')).toBeTruthy()
   })
 
   it('keeps the header short: one search, the group description folded, no second section list', () => {

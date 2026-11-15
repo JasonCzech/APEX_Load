@@ -3802,6 +3802,11 @@ describe('ScriptEditor', () => {
     await act(async () => {
       browserEmulationTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    // The review policy is a Security, proxy & auth setting of the Playwright browser.
+    expect(container.textContent).not.toContain('Allow reviewed custom JavaScript')
+    await act(async () => {
+      runtimeGroupPill(container, 'security_proxy_auth')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     expect(container.textContent).toContain('Allow reviewed custom JavaScript')
     expect(container.textContent).toContain('Allow review-gated browser steps')
@@ -10666,30 +10671,39 @@ describe('ScriptEditor', () => {
       browserEmulationTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Browser engine')
-    expect(container.textContent).toContain('Emulated device profile')
-    expect(container.textContent).toContain('Enable touch input emulation')
-    expect(container.textContent).toContain('Collect web vitals client metrics')
-    expect(container.textContent).toContain('Viewport width')
-    expect(container.textContent).toContain('Viewport height')
-
-    const browserToggleList = container.querySelector('.browser-emulation-checkbox-list')
-    expect(browserToggleList).not.toBeNull()
-    const browserToggleRows = Array.from(browserToggleList?.querySelectorAll('label.checkbox-label') || [])
-    expect(browserToggleRows.map(row => row.textContent)).toEqual([
+    // Each group shows the Playwright toggles the catalog files under it.
+    const browserToggleRows = () => Array.from(container.querySelectorAll('.browser-emulation-checkbox-list label.checkbox-label'))
+    const openGroup = async (groupId: string) => {
+      await act(async () => {
+        runtimeGroupPill(container, groupId)!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    }
+    expect(browserToggleRows().map(row => row.textContent)).toEqual([
       'Run browser headless',
-      'Enable touch input emulation',
-      'Collect web vitals client metrics',
-      'Capture document navigation metrics',
-      'Capture interaction evidence',
-      'Allow reviewed custom JavaScript',
-      'Allow review-gated browser steps',
       'Enable browser cache',
       'Cache HTML content URLs',
       'Revalidate cached pages every visit',
       'New browser context each iteration',
     ])
-    expect(browserToggleRows.every(row => row.querySelector('input[type="checkbox"]'))).toBe(true)
+    await openGroup('errors_logging_diagnostics')
+    expect(browserToggleRows().map(row => row.textContent)).toEqual([
+      'Collect web vitals client metrics',
+      'Capture document navigation metrics',
+      'Capture interaction evidence',
+    ])
+    await openGroup('security_proxy_auth')
+    expect(browserToggleRows().map(row => row.textContent)).toEqual([
+      'Allow reviewed custom JavaScript',
+      'Allow review-gated browser steps',
+    ])
+    expect(browserToggleRows().every(row => row.querySelector('input[type="checkbox"]'))).toBe(true)
+
+    await openGroup('target_identity')
+    expect(container.textContent).toContain('Browser engine')
+    expect(container.textContent).toContain('Emulated device profile')
+    expect(container.textContent).toContain('Viewport width')
+    expect(container.textContent).toContain('Viewport height')
+    expect(browserToggleRows().map(row => row.textContent)).toEqual(['Enable touch input emulation'])
 
     const deviceProfileSelect = Array.from(container.querySelectorAll('select')).find(select =>
       Array.from(select.options).some(option => option.value === 'iphone_15_pro')

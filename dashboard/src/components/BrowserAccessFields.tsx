@@ -1,6 +1,7 @@
 import type { BrowserClientCertificate, BrowserConfig } from '../types/scripts'
 import { CredentialField, SelectField, TextField } from './RuntimeConfigFieldControls'
 import { patchConfigBlock } from './protocolRuntimeOptions'
+import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 
 /**
  * Playwright browser-context identity and access settings: locale, timezone,
@@ -29,15 +30,15 @@ export function BrowserAccessFields({ browser, onChange }: {
 
   return (
     <div data-testid="browser-access-fields">
-      <div className="settings-sub-group" data-canonical-group="target_identity">
+      <CanonicalSubGroup group="target_identity">
         <h5>Locale &amp; timezone</h5>
         <div className="form-grid">
           <TextField label="Browser locale" path="config.browser.locale" value={current.locale} placeholder="en-US" onChange={value => set('locale', value)} />
           <TextField label="Browser timezone" path="config.browser.timezone" value={current.timezone} placeholder="America/Chicago" onChange={value => set('timezone', value)} />
         </div>
-      </div>
+      </CanonicalSubGroup>
 
-      <div className="settings-sub-group" data-canonical-group="security_proxy_auth">
+      <CanonicalSubGroup group="security_proxy_auth">
         <h5>Signed-in session</h5>
         <div className="form-grid">
           <CredentialField fullWidth label="Storage state" path="config.browser.storage_state" value={current.storage_state}
@@ -84,7 +85,7 @@ export function BrowserAccessFields({ browser, onChange }: {
           ))}
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCertificates([...certificates, {}])}>Add client certificate</button>
         </div>
-      </div>
+      </CanonicalSubGroup>
     </div>
   )
 }

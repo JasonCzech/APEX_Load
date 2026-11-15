@@ -7,6 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
+/**
+ * A section and HTTP tab that open each canonical group: the Playwright
+ * settings sit in the groups the catalog files them under.
+ */
+const GROUP_LOCATION = {
+  target_identity: { activeSection: 'script_config', activeHTTPTransportTab: 'browser' },
+  transport_connections: { activeSection: 'http', activeHTTPTransportTab: 'connection' },
+  errors_logging_diagnostics: { activeSection: 'errors', activeHTTPTransportTab: 'browser' },
+} as const
+
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 function httpScript(overrides: Partial<ScriptDefinition['config']> = {}): ScriptDefinition {
@@ -209,11 +219,17 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeNull()
     expect(container.querySelector('#http-transport-panel-browser h4')?.textContent).toBe('Browser (Playwright)')
     expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
+    expect(container.textContent).toContain('Run browser headless')
+    expect(container.textContent).not.toContain('Browser engine')
+    act(() => root.unmount())
+    root = createRoot(container)
+    render(browserScript(), GROUP_LOCATION.target_identity)
+    expect(container.querySelector('#http-transport-panel-browser')).toBeTruthy()
     expect(container.textContent).toContain('Browser engine')
   })
 
   it('shows an unset screenshot capture as the engine default, on error', () => {
-    render(browserScript(), { activeSection: 'http', activeHTTPTransportTab: 'browser' })
+    render(browserScript(), GROUP_LOCATION.errors_logging_diagnostics)
     const label = Array.from(container.querySelectorAll('#http-transport-panel-browser label')).find(el => el.querySelector('span')?.textContent === 'Screenshot capture policy')
     const select = label?.querySelector('select') as HTMLSelectElement
     expect(select.value).toBe('on_error')
@@ -246,13 +262,14 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
     container.remove()
   })
 
-  function renderBrowser(script: ScriptDefinition) {
+  function renderBrowser(script: ScriptDefinition, groupId: keyof typeof GROUP_LOCATION = 'transport_connections') {
+    const location = GROUP_LOCATION[groupId]
     const onUpdateField = vi.fn<(path: string, value: unknown) => void>()
     act(() => {
       root.render(
         <ScriptRuntimeSettingsView
-          activeHTTPTransportTab={'browser' as never}
-          activeSection={'http' as never}
+          activeHTTPTransportTab={location.activeHTTPTransportTab as never}
+          activeSection={location.activeSection as never}
           canEditProtocol={false}
           onSave={vi.fn()}
           onSelectHTTPTransportTab={vi.fn()}
@@ -288,7 +305,7 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
   // The capture settings that fill the report's Browser tab are offered here,
   // off by default, and say what they fill.
   it('offers page timings and interaction evidence', () => {
-    const { onUpdateField } = renderBrowser(browserScript())
+    const { onUpdateField } = renderBrowser(browserScript(), 'errors_logging_diagnostics')
     const checkbox = (text: string) => Array.from(container.querySelectorAll<HTMLLabelElement>('label.checkbox-label'))
       .find(label => label.textContent === text)?.querySelector<HTMLInputElement>('input')
     expect(checkbox('Capture document navigation metrics')?.checked).toBe(false)
@@ -301,7 +318,7 @@ describe('ScriptRuntimeSettingsView browser QUIC', () => {
   })
 
   it('offers HAR capture policy options and clears back to undefined when off', () => {
-    const { onUpdateField } = renderBrowser(browserScript())
+    const { onUpdateField } = renderBrowser(browserScript(), 'errors_logging_diagnostics')
     const harSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
       .find(element => element.closest('label')?.textContent?.includes('HAR network capture mode'))
     expect(harSelect?.value).toBe('off')

@@ -45,6 +45,7 @@ import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
 import ErrorsLoggingOverrideTab from './runtimeTabs/ErrorsLoggingOverrideTab'
 import BrowserEmulationOverrideTab from './runtimeTabs/BrowserEmulationOverrideTab'
 import HttpTransportOverrideTab, { type HttpSubTabId } from './runtimeTabs/HttpTransportOverrideTab'
+import { SCENARIO_BROWSER_CONTROL_GROUPS, SCENARIO_BROWSER_CONTROL_PATHS } from './runtimeTabs/scenarioBrowserControls'
 import { PacingOverrideTab, RunLogicOverrideTab, type ExtendedPacing } from './runtimeTabs/RunLogicPacingOverrideTabs'
 import TargetIdentityOverrideTab from './runtimeTabs/TargetIdentityOverrideTab'
 import ThinkTimeOverrideTab from './runtimeTabs/ThinkTimeOverrideTab'
@@ -301,6 +302,25 @@ function overridePathInGroup(path: string, groupId: CanonicalRuntimeGroupId): bo
   return group === null || group === groupId
 }
 
+/**
+ * The group whose Browser (Playwright) sub-section lists a browser override:
+ * the catalog group of the field, of every field under a struct path when
+ * they share one, else Protocol behavior & session (the whole section).
+ */
+function browserOverrideGroup(path: string): CanonicalRuntimeGroupId {
+  const own = getCanonicalGroupForPath(path, CATALOG_GROUP_REFS)
+  if (own) return own
+  const prefix = `config.${path}.`
+  const groups = new Set(RUNTIME_CONFIG_FIELDS.filter(field => field.path.startsWith(prefix)).map(field => field.group))
+  return groups.size === 1 ? [...groups][0] as CanonicalRuntimeGroupId : 'protocol_behavior_session'
+}
+
+/** The scenario editor's search offers the browser settings it has a control for (the rest are edited on the script). */
+const SCENARIO_BROWSER_CONTROL_PATH_SET: ReadonlySet<string> = new Set(SCENARIO_BROWSER_CONTROL_PATHS.map(path => `config.${path}`))
+function scenarioSearchable(field: CanonicalCatalogFieldRef): boolean {
+  return !field.path.startsWith('config.browser.') || SCENARIO_BROWSER_CONTROL_PATH_SET.has(field.path)
+}
+
 function pathUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}.`)
 }
@@ -428,6 +448,7 @@ export default function RuntimeSettingsGroupEditor({
     }
     return fields
   }, [railProtocolsKey])
+  const railSearchFields = useMemo(() => railCatalogFields.filter(scenarioSearchable), [railCatalogFields])
   const railLayerProvenance: RuntimeValueProvenance = overrideLabel === RUNTIME_FIELD_SOURCE_LABEL.scenario ? 'scenario_default' : 'group_override'
   const focusOverrideRow = groups.length > 0 ? overrides[index] : undefined
   const railProvenance = useMemo(() => {
@@ -442,7 +463,10 @@ export default function RuntimeSettingsGroupEditor({
   // otherwise. Most runtime sections replace as a whole; web_runtime is the
   // sole section whose populated top-level units overlay the lower layer.
   const focusScriptConfig = focusGroup?.scriptConfig
-  const scenarioDefaultDraft = useMemo(() => runtimeDraftFromOverride(scenarioDefault), [scenarioDefault])
+  // Keyed by content: the scenario builder and Create Test build the row
+  // afresh on every render, and serializing it is cheaper than laying it over.
+  const scenarioDefaultKey = JSON.stringify(scenarioDefault ?? null)
+  const scenarioDefaultDraft = useMemo(() => runtimeDraftFromOverride(scenarioDefault), [scenarioDefaultKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const inheritedOverride = useMemo(
     () => overrideFromRuntimeDraft(materializeRuntimeSettingsForApply(engineDefaults, focusScriptConfig, scenarioDefaultDraft)),
     [engineDefaults, focusScriptConfig, scenarioDefaultDraft],
@@ -904,7 +928,7 @@ export default function RuntimeSettingsGroupEditor({
             const location = pathUnder(path, 'browser') ? 'browser_emulation' : httpSubTabForTransport(getRuntimeFieldLocation(path, 'http')?.httpTransportTab)
             return httpSubTabs.includes(location)
           })
-          .filter(path => !groupId || overridePathInGroup(path, groupId))
+          .filter(path => !groupId || (pathUnder(path, 'browser') ? browserOverrideGroup(path) === groupId : overridePathInGroup(path, groupId)))
           .filter(path => !inlinePaths.has(path))
           .map(path => ({ path, value: overrideValue(path) }))
         return <RuntimeOverridePanelList entries={entries} provenance={groupProvenance} badgeLabel={groupBadgeLabel} onReset={path => resetPaths(path)} />
@@ -975,6 +999,43 @@ export default function RuntimeSettingsGroupEditor({
       ),
     }]
   }
+  // The Playwright browser's settings, in the group the catalog files each
+  // under; a group with no browser control holds the sub-section only while
+  // the layer overrides one of its browser settings (listed with its reset).
+  const browserPanel = (groupId: CanonicalRuntimeGroupId): OverridePanel[] => {
+    if (!browserApplicable) return []
+    const listed = listedPaths.some(path => pathUnder(path, 'browser') && browserOverrideGroup(path) === groupId)
+    if (!SCENARIO_BROWSER_CONTROL_GROUPS.has(groupId) && !listed) return []
+    return [{
+      key: 'browser',
+      render: () => (
+        <HttpTransportOverrideTab
+          ctx={tabContext}
+          subTabs={['browser_emulation']}
+          browserGroup={groupId}
+          protocol={focusGroup.protocol}
+          scriptActions={focusGroup.scriptActions}
+          scriptBaseURL={focusGroup.scriptConfig?.base_url}
+          browserApplicable={browserApplicable}
+          effectiveHttp={effectiveHttp}
+          inheritedHttp={inheritedHttp}
+          effectiveSoap={effectiveSoap}
+          inheritedSoap={inheritedSoap}
+          effectiveBrowser={effectiveBrowser}
+          inheritedBrowser={inheritedBrowser}
+          effectiveBrowserEmulation={effectiveBrowserEmulation}
+          inheritedBrowserEmulation={inheritedBrowserEmulation}
+          effectiveWebRuntime={effectiveWebRuntimeForHTTP3}
+          httpSettingsValue={httpSettingsValue}
+          httpOriginLabel={httpOriginLabel}
+          webOriginLabel={webOriginLabel}
+          layerLabel={groupBadgeLabel}
+        >
+          {panelOverrides('http_transport', groupId, ['browser_emulation'])}
+        </HttpTransportOverrideTab>
+      ),
+    }]
+  }
   const soapPanel = (part: 'envelope' | 'ws_security', groupId: CanonicalRuntimeGroupId): OverridePanel[] => soapApplicable ? [{
     key: 'soap',
     heading: 'SOAP',
@@ -1023,6 +1084,7 @@ export default function RuntimeSettingsGroupEditor({
           </TargetIdentityOverrideTab>
         ),
       },
+      ...browserPanel('target_identity'),
       ...protocolPanels('target_identity'),
     ],
     run_logic_pacing: [
@@ -1059,6 +1121,7 @@ export default function RuntimeSettingsGroupEditor({
           </PacingOverrideTab>
         ),
       },
+      ...browserPanel('run_logic_pacing'),
     ],
     think_time: [{
       key: 'think_time',
@@ -1076,20 +1139,36 @@ export default function RuntimeSettingsGroupEditor({
     }],
     transport_connections: [
       ...httpPanel(['connection', 'timeouts']),
+      ...browserPanel('transport_connections'),
       ...protocolPanels('transport_connections'),
       ...(javaVuserApplicable ? [{
         key: 'java_env',
         heading: 'Java VUser',
-        render: () => <>{javaSpecFields('transport_connections')}{panelOverrides('java_env', 'transport_connections')}</>,
+        render: () => (
+          <>
+            {/* JVM sharing is a Transport & connections setting in the catalog. */}
+            <JavaEnvSettingsFields
+              idPrefix={`group-${index}-java-vuser`}
+              part="sharing"
+              value={effectiveJava}
+              onChange={patchJavaVuser}
+              listOverrideInherits
+            />
+            {javaSpecFields('transport_connections')}
+            {panelOverrides('java_env', 'transport_connections')}
+          </>
+        ),
       }] : []),
     ],
     security_proxy_auth: [
       ...httpPanel(['tls', 'proxy', 'authentication']),
+      ...browserPanel('security_proxy_auth'),
       ...soapPanel('ws_security', 'security_proxy_auth'),
       ...protocolPanels('security_proxy_auth'),
     ],
     protocol_behavior_session: [
-      ...httpPanel(['request_defaults', 'session_cache', 'browser_emulation']),
+      ...httpPanel(['request_defaults', 'session_cache']),
+      ...browserPanel('protocol_behavior_session'),
       ...(browserEmulationApplicable ? [{
         key: 'browser_emulation',
         heading: 'Browser emulation',
@@ -1133,6 +1212,7 @@ export default function RuntimeSettingsGroupEditor({
             )}
             <JavaEnvSettingsFields
               idPrefix={`group-${index}-java-vuser`}
+              part="behavior"
               value={effectiveJava}
               importedVMParameters={focusGroup.importedJavaVMParameters}
               onChange={patchJavaVuser}
@@ -1174,12 +1254,13 @@ export default function RuntimeSettingsGroupEditor({
           </ErrorsLoggingOverrideTab>
         ),
       },
+      ...browserPanel('errors_logging_diagnostics'),
       ...protocolPanels('errors_logging_diagnostics'),
     ],
   }
   const viewGroup = view === 'summary' ? null : getCanonicalRuntimeGroup(view)
   const viewPanels = view === 'summary' ? [] : groupPanels[view]
-  const headedPanels = viewPanels.length > 1 || viewPanels.some(panel => panel.key === 'http')
+  const headedPanels = viewPanels.length > 1 || viewPanels.some(panel => panel.key === 'http' || panel.key === 'browser')
   const scopeProtocolLabel = railProtocolBadge ?? formatScriptProtocolLabel(railProtocol)
 
   const applyPanelAvailable = !hideApplyPanel && groups.length > 1
@@ -1252,6 +1333,7 @@ export default function RuntimeSettingsGroupEditor({
         currentGroupId={view === 'summary' ? lastGroup : view}
         onSelectGroup={selectCanonicalGroup}
         catalogFields={railCatalogFields}
+        searchFields={railSearchFields}
         provenance={railProvenance}
         provenanceKinds={railProvenanceKinds}
         provenanceLabels={railProvenanceLabels}
