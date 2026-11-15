@@ -48,6 +48,7 @@ import { confirmAction } from './ux/confirmAction'
 import ExecutionPlanApprovalsModal from './ExecutionPlanApprovalsModal'
 import ExecutionPlanSchedulesModal from './ExecutionPlanSchedulesModal'
 import { dialogBackdropProps } from './dialogBackdropProps'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import { listAllExecutionPlans } from './schedulingCatalogModel'
 import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
@@ -184,7 +185,10 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
     setFieldErrors(undefined)
     setDraft(isRuntimeDraftEmpty(next) ? undefined : next)
   }
-  useModalDialog({ dialogRef, onClose })
+  const draftPayload = () => currentRow
+  // Escape, the backdrop, Close and Cancel ask before dropping an edit the entry does not have yet.
+  const requestClose = discardGuardedClose(() => touched && !sameRuntimeOverrideRow(draftPayload(), value), onClose)
+  useModalDialog({ dialogRef, onClose: requestClose })
   useEffect(() => {
     let cancelled = false
     getConfigDefaults().then(res => { if (!cancelled) setEngineDefaults(res.config) }).catch(() => {})
@@ -192,7 +196,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
   }, [getConfigDefaults])
   const apply = () => {
     if (!touched) { onClose(); return }
-    const payload = draft ? buildRuntimeSettingsPayload(draft) as PartialRuntimeSettingsOverride | undefined : undefined
+    const payload = draftPayload()
     // An edit undone back to the stored row (in any path order, or a v1 row
     // re-expressed as paths) keeps the row byte-for-byte as saved.
     if (sameRuntimeOverrideRow(payload, value)) { onClose(); return }
@@ -208,10 +212,11 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
     onApply(payload && Object.keys(payload).length > 0 ? payload : undefined)
   }
   return (
-    <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(onClose)}>
+    <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(requestClose)}>
       <div ref={dialogRef} className="pp-modal pp-modal-wide" role="dialog" aria-modal="true" aria-labelledby="execution-plan-entry-runtime-title" data-testid="plan-entry-runtime-dialog">
         <div className="pp-modal-header">
           <h3 id="execution-plan-entry-runtime-title">Runtime settings · {entryLabel}</h3>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>Close</button>
         </div>
         <div className="pp-modal-form">
           {(legacyRefused.length > 0 || legacyIgnored.length > 0) && (
@@ -221,7 +226,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
           )}
           <RuntimeSettingsGroupEditor
             title="Entry runtime overrides"
-            description={`These overrides layer over the scenario's runtime defaults for this entry: only the fields you set here change, and every other field keeps the scenario's value. Each group's own overrides and script settings still apply beneath them. With no field set, the entry has no override and runs with the scenario's runtime defaults. ${PLAN_ENTRY_REFERENCE_RULE}`}
+            description={`These overrides layer over the scenario's runtime defaults for this entry: only the fields you set here change, and every other field keeps the scenario's value. A scenario group's own overrides still take precedence for that group, and each script's settings apply beneath both. With no field set, the entry has no override and runs with the scenario's runtime defaults. ${PLAN_ENTRY_REFERENCE_RULE}`}
             credentialReferencesOnly
             focusRequest={focusRequest}
             overrideLabel="Entry override"
@@ -237,6 +242,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
             onApplyToGroups={() => {}}
             applicableProtocols={ALL_RUNTIME_SECTION_PROTOCOLS}
           />
+          <p className="pp-muted" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.</p>
         </div>
         {error && <div className="pp-error" role="alert">{error}</div>}
         {refusedPaths.length > 0 && (
@@ -262,7 +268,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
           </ul>
         )}
         <div className="pp-modal-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={apply}>Apply to entry</button>
         </div>
       </div>

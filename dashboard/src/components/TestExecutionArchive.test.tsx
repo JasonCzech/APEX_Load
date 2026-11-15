@@ -593,7 +593,7 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Change Attribution')
     expect(container.textContent).toContain('script-a, script-b')
     expect(container.textContent).toContain('perf-lab')
-    expect(container.textContent).toContain('Browser Runtime')
+    expect(container.textContent).toContain('Browser runtime')
     expect(container.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
     expect(container.textContent).toContain('Pinned')
     expect(container.textContent).toContain('APEXLOAD_SAMPLE_FLAG=enabled')

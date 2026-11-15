@@ -91,7 +91,7 @@ export default function BrowserFindingsPanel({ testId, projectId, canEvaluate, b
           ? 'This run has no browser evaluation. It pinned no browser policy, so the run report cannot evaluate it. An evaluation under a named policy revision (API or apexctl) is read from that evaluation and does not appear here.'
           : isProvisional
             ? 'Provisional live browser findings are enabled for this active run; findings will appear once the run pins a browser policy and reports page observations.'
-            : `This run has no browser evaluation. A run that pins a browser policy and captures page timings and Web Vitals (Runtime Settings › Browser) is queued for evaluation when its archive is finalized${evaluable ? '; evaluate it here if none was queued' : ''}.`}</p>}
+            : `This run has no browser evaluation. A run that pins a browser policy and captures page timings and Web Vitals (Runtime settings › Errors, logging & diagnostics) is queued for evaluation when its archive is finalized${evaluable ? '; evaluate it here if none was queued' : ''}.`}</p>}
     {evaluable && !loading && !isProvisional && <button type="button" className="btn btn-secondary" onClick={() => void evaluate()} disabled={queueing || state?.status === 'pending'}>Evaluate with the pinned policy</button>}
     {result && <>
       <p>

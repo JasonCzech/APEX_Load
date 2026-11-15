@@ -119,7 +119,7 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
     <>
       {draft.browser_emulation && (
         <div className="runtime-override-active-banner">
-          <span>Overriding the script's browser emulation for this group.</span>
+          <span>Overriding the script's browser emulation.</span>
           <button type="button" className="link-button" aria-label="Reset browser emulation to inherited" onClick={() => onClearOverride()}>
             Reset to inherited
           </button>
@@ -288,8 +288,8 @@ export default function BrowserEmulationOverrideTab({ ctx, catalog, effective, i
         ), true)}
       </div>
       <div className="http-cache-canonical-note" role="note">
-        Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.
-        <button type="button" className="link-button" onClick={onOpenSessionCache}>Open Session &amp; Cache</button>
+        Cache enablement and per-iteration cleanup are configured in HTTP transport → Session &amp; cache.
+        <button type="button" className="link-button" onClick={onOpenSessionCache}>Open Session &amp; cache</button>
       </div>
       {soapOnly && <div className="sub-header"><SoapInactiveBadge block="browser_emulation_cache" /></div>}
       <div className="scenario-browser-grid" aria-label="Browser cache simulation">

@@ -1441,7 +1441,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: SCRIPT_JSON_TAB_ID, label: 'DSL', title: 'DSL', closeable: false },
       { id: 'debug-summary', label: 'Summary', title: 'Debug run summary', closeable: false },
       ...(isBrowserScript ? [{ id: BROWSER_REPLAY_TAB_ID, label: 'Browser Replay', title: 'Browser Replay Cockpit', closeable: false }] : []),
-      { id: 'runtime-settings', label: 'Runtime Settings', title: 'Runtime Settings', closeable: false },
+      { id: 'runtime-settings', label: 'Runtime settings', title: 'Runtime settings', closeable: false },
       { id: 'parameter-data', label: 'Parameters', title: 'Parameters', closeable: false },
       // The full imported metadata JSON is not a tab: DSL opens it on
       // demand, so its multi-MB read-only editor never mounts unasked.
@@ -9131,7 +9131,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         if (activeRuntimeSettingsSection === 'script_config') {
           return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
         }
-        return { kind: 'runtime-settings', title: 'Runtime Settings', railLabel: 'Runtime' }
+        return { kind: 'runtime-settings', title: 'Runtime settings', railLabel: 'Runtime' }
       default:
         return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
     }
@@ -9408,7 +9408,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 </button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => activateWorkspaceTab('debug')}>Debug</button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('parameter-data')}>Review Parameters</button>
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('runtime')}>Review Runtime Settings</button>
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('runtime')}>Review runtime settings</button>
               </div>
             </div>
           </>
@@ -10190,7 +10190,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     Review Parameters
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => openEditorSection('runtime')}>
-                    Review Runtime Settings
+                    Review runtime settings
                   </button>
                 </div>
               </div>
@@ -10199,7 +10199,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
           {/* Runtime Settings Panels */}
           {centerTabMountTarget('runtime-settings') && createPortal(
-            renderStructuredCenterDocument('Runtime Settings', (<>
+            renderStructuredCenterDocument('Runtime settings', (<>
               {importMetadata && <ImportedRuntimeParityReview controller={importReviewController} onOpenRuntimeSettings={openImportedRuntimeSettings} />}
               <ScriptRuntimeSettingsView
                 hideSave

@@ -65,8 +65,8 @@ describe('ThinkTimeRuntimeSection', () => {
     mount(script('http', { think_time: { type: 'gaussian', distribution: 'Exponential', mean_ms: 1000, min_ms: 200, max_ms: 3000 } }))
     expect(selectWithOption('exponential').value).toBe('exponential')
     const labels = Array.from(container.querySelectorAll('label > span')).map(span => span.textContent)
-    expect(labels).toContain('Cap base (s)')
-    expect(labels).not.toContain('Std Dev (s)')
+    expect(labels).toContain('Cap base (ms)')
+    expect(labels).not.toContain('Standard deviation (ms)')
   })
 
   it('disables the settings while think time is ignored', () => {
@@ -74,4 +74,17 @@ describe('ThinkTimeRuntimeSection', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Enable think time"]')!.checked).toBe(false)
     expect(container.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true)
   })
+
+  it('edits think time in milliseconds, the unit every other surface uses, with a seconds hint', () => {
+    const onUpdateField = mount(script('http', { think_time: { type: 'fixed', mean_ms: 3000 } }))
+    const label = Array.from(container.querySelectorAll('label')).find(candidate => candidate.querySelector('span')?.textContent === 'Mean delay (ms)')!
+    expect(label).toBeTruthy()
+    const input = label.querySelector('input')!
+    expect(input.value).toBe('3000')
+    expect(label.querySelector('[data-duration-hint]')?.textContent).toBe('3 s')
+    change(input, '4500')
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.think_time', expect.objectContaining({ mean_ms: 4500 }))
+    expect(Array.from(container.querySelectorAll('label > span')).map(span => span.textContent).filter(text => /\((s|seconds)\)$/.test(text ?? ''))).toEqual([])
+  })
 })
+

@@ -125,6 +125,7 @@ import { useHasTopbarContributionProvider, useTopbarContribution } from '../hook
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
 import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
@@ -147,10 +148,8 @@ import { confirmAction } from './ux/confirmAction'
 import { settingsHref, workspaceHref } from './settingsNavigation'
 import { ApiError } from '../hooks/apiClient'
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
-import {
-  SECONDS_INPUT_STEP,
-} from './runtimeTiming'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import { parseMillisecondsInput } from './runtimeTiming'
+import MillisecondsInput, { DurationHint } from './MillisecondsInput'
 import { isLegacyApplicationId, isLegacyReleaseId } from '../utils/legacyPlacement'
 import { pacingConfigForSelection, pacingFromEdit, randomPacingDraft } from './pacingEditModel'
 import {
@@ -260,8 +259,8 @@ const GROUP_TEXT_SELECT_OPTIONS: Record<GroupInheritableTextField, Array<{ value
   ],
   auto_transactions: [
     { value: 'none', label: 'None' },
-    { value: 'per_action', label: 'Per Action' },
-    { value: 'per_iteration', label: 'Per Iteration' },
+    { value: 'per_action', label: 'Per action' },
+    { value: 'per_iteration', label: 'Per iteration' },
   ],
 }
 
@@ -276,53 +275,77 @@ function groupTextInheritLabel(field: GroupInheritableTextField, inherited: stri
  * layer and the group's script config. Every edit is a partial path written through the runtime
  * settings model; Apply hands back the group's complete row, or nothing when it is unchanged.
  */
-function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptStatus, scriptActions, engineDefaults, draftScope, onApply, onClose }: {
+function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptConfigState = 'loaded', onRetryScriptConfig, scriptActions, engineDefaults, draftScope, onApply, onPendingChange, onClose }: {
   label: string
   protocol?: string
   groupRow?: RuntimeSettingsOverride
   runLevelRow?: RuntimeSettingsOverride
   scriptConfig?: ScriptConfig
-  /** Whether the group's script settings were read: until they are, inherited values cannot name them. */
-  scriptStatus: 'loading' | 'failed' | 'loaded'
+  /** Whether the group's script config is still loading or could not be read. */
+  scriptConfigState?: 'loading' | 'failed' | 'loaded'
+  onRetryScriptConfig?: () => void
   /** Undefined while unknown: the editor then offers the LLM quota fields. */
   scriptActions?: ScriptActionDefinition[]
   engineDefaults?: ScriptConfig
   draftScope: string
   onApply: (row: RuntimeSettingsOverride) => void
+  /** The row Apply would hand back while the draft differs from the group's row, else undefined. */
+  onPendingChange?: (row: RuntimeSettingsOverride | undefined) => void
   onClose: () => void
 }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(() => (groupRow ? buildRuntimeSettingsDraft(groupRow) : undefined))
   const [touched, setTouched] = useState(false)
-  useModalDialog({ dialogRef, onClose })
-  const apply = () => {
-    if (!touched) { onClose(); return }
+  /** The row Apply hands back, or undefined when nothing changed. */
+  const pendingRow = (): RuntimeSettingsOverride | undefined => {
+    if (!touched) return undefined
     const payload = draft ? buildRuntimeSettingsPayload(draft) : undefined
     // An undone edit (in any path order, or a v1 row re-expressed as paths) is no change.
-    if (sameRuntimeOverrideRow(payload, groupRow)) { onClose(); return }
+    if (sameRuntimeOverrideRow(payload, groupRow)) return undefined
     // The model writes partial rows; a reset of everything leaves an explicit empty partial row.
     const row = draft && isPartialRuntimeDraft(draft)
       ? partialRuntimeOverrideFromDraft(draft)
       : partialRuntimeOverrideFromDraft(upgradeRuntimeDraftToPartial(draft))
-    onApply((row ?? { override_fields: [] }) as RuntimeSettingsOverride)
+    return (row ?? { override_fields: [] }) as RuntimeSettingsOverride
+  }
+  const pending = pendingRow()
+  const pendingKey = pending ? JSON.stringify(pending) : ''
+  const onPendingChangeRef = useRef(onPendingChange)
+  onPendingChangeRef.current = onPendingChange
+  // The page's leave guard sees an unapplied edit here, and can apply it on save.
+  useEffect(() => {
+    onPendingChangeRef.current?.(pendingKey ? JSON.parse(pendingKey) as RuntimeSettingsOverride : undefined)
+  }, [pendingKey])
+  useEffect(() => () => onPendingChangeRef.current?.(undefined), [])
+  const requestClose = discardGuardedClose(() => pendingRow() !== undefined, onClose)
+  useModalDialog({ dialogRef, onClose: requestClose })
+  const apply = () => {
+    const row = pendingRow()
+    if (!row) { onClose(); return }
+    onApply(row)
   }
   return (
-    <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(onClose)}>
+    <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(requestClose)}>
       <div ref={dialogRef} className="modal modal-wide run-group-runtime-editor-modal" role="dialog" aria-modal="true" aria-labelledby="new-test-run-group-runtime-title" data-testid="run-group-runtime-editor">
         <div className="modal-header">
           <h3 id="new-test-run-group-runtime-title">All runtime settings · {label}</h3>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>Close</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>Close</button>
         </div>
+        {scriptConfigState === 'loading' && <p className="new-test-inline-note" role="status" data-testid="run-group-runtime-script-loading">Loading the script's runtime settings…</p>}
+        {scriptConfigState === 'failed' && (
+          <p className="new-test-inline-note" role="alert" data-testid="run-group-runtime-script-failed">
+            The script's own runtime settings could not be loaded, so inherited values cannot show what the script sets.
+            {onRetryScriptConfig && <> <button type="button" className="btn btn-secondary btn-sm" onClick={onRetryScriptConfig}>Retry</button></>}
+          </p>
+        )}
         <div className="new-test-default-editor">
-          {scriptStatus === 'loading' && <p className="new-test-inline-note" role="status">Loading the script's runtime settings…</p>}
-          {scriptStatus === 'failed' && <p className="new-test-inline-note" role="alert">The script's own runtime settings could not be loaded, so inherited values cannot show what the script sets.</p>}
           <RuntimeSettingsGroupEditor
             draftScope={draftScope}
             title={`Run overrides · ${label}`}
             description="Overrides for this group in this run only. Unset fields inherit the run defaults, then the script and engine defaults. The scenario is not changed."
             overrideLabel="Group override"
             scenarioDefaultLabel="Run default"
-            scriptLayerUnknown={scriptStatus !== 'loaded'}
+            scriptLayerUnknown={scriptConfigState !== 'loaded'}
             hideApplyPanel
             hideGroupSelector
             groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions }]}
@@ -334,8 +357,9 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
             onChange={(_, next) => { setTouched(true); setDraft(next) }}
             onApplyToGroups={() => {}}
           />
+          <p className="new-test-inline-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides for this run. Nothing is saved until you queue or start the run.</p>
           <div className="modal-actions">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
             <button type="button" className="btn btn-primary" onClick={apply}>Apply for this run</button>
           </div>
         </div>
@@ -587,7 +611,7 @@ function normalizeDraftText(value?: string) {
 
 function thinkTimeFromEdit(mean: string, ignore: boolean, baseline?: RuntimeSettingsOverride['think_time']): RuntimeSettingsOverride['think_time'] | undefined {
   // No mode selected means the editor sits on its inherit option ('Script think time' /
-  // 'Inherit (script default)'), so there is no think-time section to build. A mean left behind in the
+  // 'Inherit (script value)'), so there is no think-time section to build. A mean left behind in the
   // draft must not reconstitute one — that is how the inherit option used to save a FIXED pin
   // instead of clearing the section. 'Ignore think time' is its own explicit pin, so it still
   // produces a section.
@@ -916,8 +940,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // Script configs (null: could not be read) and engine defaults, so the group dialog names the
   // value an inherit option really runs with.
   const [groupScriptConfigs, setGroupScriptConfigs] = useState<Record<string, ScriptConfig | null>>({})
-  // The scripts whose read failed (a script with no config of its own is also null above).
-  const [groupScriptReadFailed, setGroupScriptReadFailed] = useState<Record<string, true>>({})
+  // Scripts whose read failed. A failure is not cached as a config: the next
+  // open of the group (or Retry in the full editor) reads the script again.
+  const [groupScriptReadFailed, setGroupScriptReadFailed] = useState<Record<string, number>>({})
+  // The row the open full runtime editor would apply, so leaving the page asks first.
+  const [fullRuntimePendingRow, setFullRuntimePendingRow] = useState<RuntimeSettingsOverride | undefined>()
   // The same scripts' init, actions and teardown (absent: unknown), which gate the LLM quota editor.
   const [groupScriptActions, setGroupScriptActions] = useState<Record<string, ScriptActionDefinition[]>>({})
   const [runtimeEngineDefaults, setRuntimeEngineDefaults] = useState<ScriptConfig | undefined>()
@@ -1406,11 +1433,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (!editingGroupKey) setGroupRuntimeEditorOpen(false)
   }, [editingGroupKey])
   // The script behind the group being edited, read once per script for the inherit labels and the
-  // full runtime settings editor; a failed read leaves the inherit labels on the run defaults.
+  // full runtime settings editor; a failed read leaves the inherit labels on the run defaults
+  // until the group is opened again or the full editor's Retry reads it again.
   const editingGroupScriptId = editingGroup?.script_id
+  const editingGroupScriptFailed = editingGroupScriptId ? hasOwnKey(groupScriptReadFailed, editingGroupScriptId) : false
+  useEffect(() => {
+    if (!editingGroupKey) setGroupScriptReadFailed(current => (Object.keys(current).length > 0 ? {} : current))
+  }, [editingGroupKey])
   useEffect(() => {
     const scriptId = editingGroupScriptId
-    if (!scriptId || hasOwnKey(groupScriptConfigs, scriptId) || typeof api.getScript !== 'function') return undefined
+    if (!scriptId || editingGroupScriptFailed || hasOwnKey(groupScriptConfigs, scriptId) || typeof api.getScript !== 'function') return undefined
     let cancelled = false
     void Promise.resolve(api.getScript(scriptId))
       .then(full => {
@@ -1422,13 +1454,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         }
         setGroupScriptConfigs(current => ({ ...current, [scriptId]: definition?.config ?? null }))
       })
-      .catch(() => {
-        if (cancelled) return
-        setGroupScriptReadFailed(current => ({ ...current, [scriptId]: true }))
-        setGroupScriptConfigs(current => ({ ...current, [scriptId]: null }))
-      })
+      .catch(() => { if (!cancelled) setGroupScriptReadFailed(current => ({ ...current, [scriptId]: Date.now() })) })
     return () => { cancelled = true }
-  }, [api, editingGroupScriptId, groupScriptConfigs])
+  }, [api, editingGroupScriptFailed, editingGroupScriptId, groupScriptConfigs])
   useEffect(() => {
     if (!editingGroupKey || runtimeEngineDefaults || typeof api.getConfigDefaults !== 'function') return undefined
     let cancelled = false
@@ -1692,14 +1720,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           : estimateUnavailable ? 'Estimate unavailable' : 'Pending estimate'
 
     return [
-      { label: 'Run Name', value: runName.trim() || scenario?.name || 'Unnamed' },
+      { label: 'Run name', value: runName.trim() || scenario?.name || 'Unnamed' },
       { label: 'Scenario', value: scenario?.name || 'None selected' },
       { label: 'Release', value: release?.name || 'None selected' },
       { label: 'Duration', value: effectiveRunDuration || 'Not set' },
       { label: 'Total VUsers', value: String(totalVUsers) },
-      { label: 'Script Groups', value: scenario ? formatCount(effectiveScenarioGroups.length, 'group') : '0 groups' },
+      { label: 'Script groups', value: scenario ? formatCount(effectiveScenarioGroups.length, 'group') : '0 groups' },
       { label: 'Protocols', value: protocols.length ? protocols.join(', ') : 'None' },
-      { label: 'Run Overrides', value: formatCount(runOverridesCount, 'override') },
+      { label: 'Run overrides', value: formatCount(runOverridesCount, 'override') },
       { label: 'Host Placement', value: groupPlacementSummary(groupRunOverrides, scenario?.scripts) },
       { label: 'Data pools', value: dataPoolValue, tone: bindingSummaries.some(item => item.writesBack) ? 'warning' : 'normal' },
       { label: 'Capacity estimate', value: capacityValue, tone: capacityAdvisory?.requires_override ? 'warning' : 'normal' },
@@ -2282,7 +2310,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // not ask about unsaved changes.
   const releaseDirty = releaseChosenRef.current && releaseId !== defaultReleaseId
   const pendingDefaultDirty = Boolean(editingDefaultKey && hasDefaultEditChanges)
-  const pendingGroupDirty = Boolean(editingGroupKey && hasGroupEditChanges)
+  const pendingFullRuntimeDirty = Boolean(editingGroupKey && groupRuntimeEditorOpen && fullRuntimePendingRow)
+  const pendingGroupDirty = Boolean(editingGroupKey && hasGroupEditChanges) || pendingFullRuntimeDirty
   const newTestDirty = Boolean(
     runNameDirty
     || releaseDirty
@@ -2469,8 +2498,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           <select className="settings-input" value={defaultEditDraft.value} onChange={event => setDefaultEditDraft(prev => ({ ...prev, value: event.target.value }))}>
             <option value="">{INHERIT_SCRIPT_VALUE}</option>
             <option value="none">None</option>
-            <option value="per_action">Per Action</option>
-            <option value="per_iteration">Per Iteration</option>
+            <option value="per_action">Per action</option>
+            <option value="per_iteration">Per iteration</option>
           </select>
         </label>
       )
@@ -2500,15 +2529,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </label>
           {['fixed_delay', 'fixed_interval', 'tps'].includes(defaultEditDraft.pacingType) && (
             <label>
-              <span>{defaultEditDraft.pacingType === 'tps' ? 'Target TPS' : 'Seconds'}</span>
-              <input className="settings-input" type="number" min="0" step={defaultEditDraft.pacingType === 'tps' ? undefined : SECONDS_INPUT_STEP} value={defaultEditDraft.pacingAmount} onChange={event => setDefaultEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} placeholder="0" />
+              <span>{defaultEditDraft.pacingType === 'tps' ? 'Target TPS' : defaultEditDraft.pacingType === 'fixed_delay' ? 'Delay (ms)' : 'Interval (ms)'}</span>
+              <input className="settings-input" type="number" min="0" step={defaultEditDraft.pacingType === 'tps' ? undefined : 1} value={defaultEditDraft.pacingAmount} onChange={event => setDefaultEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} placeholder="0" />
+              {defaultEditDraft.pacingType !== 'tps' && <DurationHint valueMs={parseMillisecondsInput(defaultEditDraft.pacingAmount) ?? undefined} />}
             </label>
           )}
           {defaultEditDraft.pacingType === 'random_delay' && (
             <>
               <label>
-                <span>Minimum delay (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Minimum delay (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.min_delay_ms}
                   emptyWhenUndefined
                   onChangeMs={minDelayMs => setDefaultEditDraft(prev => ({
@@ -2520,8 +2550,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   }))} />
               </label>
               <label>
-                <span>Maximum delay (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Maximum delay (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.max_delay_ms}
                   emptyWhenUndefined
                   onChangeMs={maxDelayMs => setDefaultEditDraft(prev => ({
@@ -2537,8 +2567,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           {defaultEditDraft.pacingType === 'random_interval' && (
             <>
               <label>
-                <span>Minimum interval (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Minimum interval (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.min_interval_ms}
                   emptyWhenUndefined
                   onChangeMs={minIntervalMs => setDefaultEditDraft(prev => ({
@@ -2550,8 +2580,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   }))} />
               </label>
               <label>
-                <span>Maximum interval (seconds)</span>
-                <SecondsFromMillisecondsInput className="settings-input"
+                <span>Maximum interval (ms)</span>
+                <MillisecondsInput className="settings-input"
                   valueMs={defaultEditDraft.pacingConfig?.max_interval_ms}
                   emptyWhenUndefined
                   onChangeMs={maxIntervalMs => setDefaultEditDraft(prev => ({
@@ -2921,6 +2951,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 
   savePendingRunEditorsRef.current = () => {
     if (editingDefaultKey && hasDefaultEditChanges && !saveRunDefaultOverride()) return false
+    // The full editor only opens over a clean group dialog, so its row is the group's only pending edit.
+    if (pendingFullRuntimeDirty && fullRuntimePendingRow) {
+      applyFullGroupRuntime(fullRuntimePendingRow)
+      return true
+    }
     if (editingGroupKey && hasGroupEditChanges && !saveGroupOverride()) return false
     return true
   }
@@ -3709,7 +3744,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               {groupSaveNotice && <div className="new-test-default-notice" role="status">{groupSaveNotice}</div>}
               {!scenarioListOpen && <div className="new-test-scenario-groups-panel">
                 <div className="new-test-scenario-groups-header">
-                  <strong>Script Groups</strong>
+                  <strong>Script groups</strong>
                   <span>{formatCount(effectiveScenarioGroups.length, 'group')}</span>
                 </div>
                 <div className="data-table">
@@ -3812,7 +3847,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             <tr>
                               <th scope="col" aria-sort={scenarioAriaSort('name')} className="sortable"><button type="button" onClick={() => sortScenarios('name')}>Scenario <SortIndicator active={scenarioSortField === 'name'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('releases')} className="sortable"><button type="button" onClick={() => sortScenarios('releases')}>Releases <SortIndicator active={scenarioSortField === 'releases'} direction={scenarioSortDirection} /></button></th>
-                              <th scope="col" aria-sort={scenarioAriaSort('last_run_at')} className="sortable"><button type="button" onClick={() => sortScenarios('last_run_at')}>Most Recent Run <SortIndicator active={scenarioSortField === 'last_run_at'} direction={scenarioSortDirection} /></button></th>
+                              <th scope="col" aria-sort={scenarioAriaSort('last_run_at')} className="sortable"><button type="button" onClick={() => sortScenarios('last_run_at')}>Most recent run <SortIndicator active={scenarioSortField === 'last_run_at'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('vusers')} className="sortable"><button type="button" onClick={() => sortScenarios('vusers')}>VUsers <SortIndicator active={scenarioSortField === 'vusers'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('duration')} className="sortable"><button type="button" onClick={() => sortScenarios('duration')}>Duration <SortIndicator active={scenarioSortField === 'duration'} direction={scenarioSortDirection} /></button></th>
                               <th scope="col" aria-sort={scenarioAriaSort('groups')} className="sortable"><button type="button" onClick={() => sortScenarios('groups')}>Groups <SortIndicator active={scenarioSortField === 'groups'} direction={scenarioSortDirection} /></button></th>
@@ -3918,7 +3953,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 </div>
                 <div className="setting-row">
                   <div className="setting-info">
-                    <span className="setting-label" id="new-test-run-name-label">Run Name</span>
+                    <span className="setting-label" id="new-test-run-name-label">Run name</span>
                     <span className="setting-desc">Shown in results and monitoring</span>
                   </div>
                   <input className="settings-input" aria-labelledby="new-test-run-name-label" value={runName} onChange={event => { runNameEditedRef.current = true; setRunName(event.target.value) }} placeholder={scenario?.name || 'Run name'} />
@@ -4152,7 +4187,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           </section>
 
           <section className="new-test-summary">
-            <h3>Run Summary</h3>
+            <h3>Run summary</h3>
             <p>Capacity is an estimate. The proposed window is not reserved until you hold or schedule the run.</p>
             <p>{generatorInventoryError || (inventoryCheckedAt ? (generatorInventory.length > 0 ? `${generatorInventory.length} live inventory hosts · checked ${inventoryCheckedAt}` : `No live generator inventory (local or static mode); capacity uses the configured generator count · checked ${inventoryCheckedAt}`) : 'Live inventory not yet verified')}</p>
             <button type="button" className="btn btn-secondary btn-sm" disabled={generatorInventoryLoading} onClick={() => { setInventoryRefresh(value => value + 1); void refreshBindableTimeslots() }}>Refresh capacity and inventory</button>
@@ -4193,8 +4228,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               {renderRunDefaultEditorControl()}
               <div className="modal-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingDefaultKey(null)}>Cancel</button>
-                <button type="button" className="btn btn-secondary" onClick={clearRunDefaultOverride}>Use Scenario Default</button>
-                <button type="button" className="btn btn-primary" onClick={saveRunDefaultOverride}>Save Run Override</button>
+                <button type="button" className="btn btn-secondary" onClick={clearRunDefaultOverride}>Use scenario default</button>
+                <button type="button" className="btn btn-primary" onClick={saveRunDefaultOverride}>Save run override</button>
               </div>
             </div>
           </div>
@@ -4211,7 +4246,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             aria-labelledby="new-test-run-group-dialog-title"
           >
             <div className="modal-header">
-              <h3 id="new-test-run-group-dialog-title">Edit {editingGroup.name || editingGroup.script_name || 'Script Group'}</h3>
+              <h3 id="new-test-run-group-dialog-title">Edit {editingGroup.name || editingGroup.script_name || 'script group'}</h3>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingGroupKey(null)}>Close</button>
             </div>
             <div className="new-test-default-editor run-group-modal-body">
@@ -4278,7 +4313,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   </div>
                 </section>
                 <section>
-                  <h4>Load Generator Sharding <ChangedBadge changed={groupEditChanges.assignment} /></h4>
+                  <h4>Load generator sharding <ChangedBadge changed={groupEditChanges.assignment} /></h4>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => setInventoryRefresh(value => value + 1)}>Refresh host inventory</button>
                   <p className="new-test-inline-note">Saved host placement applies only to this run. Multiple hosts split this group by available capacity.</p>
                   {generatorInventoryLoading ? (
@@ -4302,7 +4337,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   )}
                 </section>
                 <section>
-                  <h4>Runtime Settings</h4>
+                  <h4>Runtime settings</h4>
                   <div className="new-test-group-full-runtime">
                     <button
                       type="button"
@@ -4370,15 +4405,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     )}
                     {['fixed_delay', 'fixed_interval', 'tps'].includes(groupEditDraft.pacingType) && (
                       <label className={changedFieldClass(groupEditChanges.pacing)}>
-                        <span>{groupEditDraft.pacingType === 'tps' ? 'Target TPS' : 'Seconds'} <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                        <input className="settings-input" type="number" min="0" step={groupEditDraft.pacingType === 'tps' ? undefined : SECONDS_INPUT_STEP} value={groupEditDraft.pacingAmount} onChange={event => setGroupEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} />
+                        <span>{groupEditDraft.pacingType === 'tps' ? 'Target TPS' : groupEditDraft.pacingType === 'fixed_delay' ? 'Delay (ms)' : 'Interval (ms)'} <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                        <input className="settings-input" type="number" min="0" step={groupEditDraft.pacingType === 'tps' ? undefined : 1} value={groupEditDraft.pacingAmount} onChange={event => setGroupEditDraft(prev => ({ ...prev, pacingAmount: event.target.value }))} />
+                        {groupEditDraft.pacingType !== 'tps' && <DurationHint valueMs={parseMillisecondsInput(groupEditDraft.pacingAmount) ?? undefined} />}
                       </label>
                     )}
                     {groupEditDraft.pacingType === 'random_delay' && (
                       <>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Minimum delay (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Minimum delay (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.min_delay_ms}
                             emptyWhenUndefined
                             onChangeMs={minDelayMs => setGroupEditDraft(prev => ({
@@ -4390,8 +4426,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             }))} />
                         </label>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Maximum delay (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Maximum delay (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.max_delay_ms}
                             emptyWhenUndefined
                             onChangeMs={maxDelayMs => setGroupEditDraft(prev => ({
@@ -4407,8 +4443,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     {groupEditDraft.pacingType === 'random_interval' && (
                       <>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Minimum interval (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Minimum interval (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.min_interval_ms}
                             emptyWhenUndefined
                             onChangeMs={minIntervalMs => setGroupEditDraft(prev => ({
@@ -4420,8 +4456,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             }))} />
                         </label>
                         <label className={changedFieldClass(groupEditChanges.pacing)}>
-                          <span>Maximum interval (seconds) <ChangedBadge changed={groupEditChanges.pacing} /></span>
-                          <SecondsFromMillisecondsInput className="settings-input"
+                          <span>Maximum interval (ms) <ChangedBadge changed={groupEditChanges.pacing} /></span>
+                          <MillisecondsInput className="settings-input"
                             valueMs={groupEditDraft.pacingConfig?.max_interval_ms}
                             emptyWhenUndefined
                             onChangeMs={maxIntervalMs => setGroupEditDraft(prev => ({
@@ -4550,7 +4586,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   </div>
                 </section>
                 {editingGroup?.protocol === 'browser' && <section>
-                  <h4>Browser Runtime</h4>
+                  <h4>Browser runtime</h4>
                   <div className="new-test-default-editor-grid">
                     <label className={changedFieldClass(groupEditChanges.browser_device_profile)}>
                       <span>Device profile <ChangedBadge changed={groupEditChanges.browser_device_profile} /></span>
@@ -4585,8 +4621,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               </div>
               <div className="modal-actions">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingGroupKey(null)}>Cancel</button>
-                <button type="button" className="btn btn-secondary" onClick={clearGroupOverride}>Use Scenario Defaults</button>
-                <button type="button" className="btn btn-primary" onClick={saveGroupOverride} disabled={(!hasGroupEditChanges && !invalidDurationFields.ramp_up && !invalidDurationFields.ramp_down) || Boolean(groupEditEnvelopeError)}>Save For This Run</button>
+                <button type="button" className="btn btn-secondary" onClick={clearGroupOverride}>Use scenario defaults</button>
+                <button type="button" className="btn btn-primary" onClick={saveGroupOverride} disabled={(!hasGroupEditChanges && !invalidDurationFields.ramp_up && !invalidDurationFields.ramp_down) || Boolean(groupEditEnvelopeError)}>Save for this run</button>
               </div>
             </div>
           </div>
@@ -4600,13 +4636,19 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
           groupRow={mergeRuntimeSettingsForRun(editingGroup.runtime_settings, groupRunOverrides[editingGroupKey]?.runtime_settings)}
           runLevelRow={runLevelRuntimeSettings(scenario, runDefaultOverrides)}
           scriptConfig={groupScriptConfigs[editingGroup.script_id] ?? undefined}
-          scriptStatus={groupScriptReadFailed[editingGroup.script_id]
-            ? 'failed'
-            : hasOwnKey(groupScriptConfigs, editingGroup.script_id) || typeof api.getScript !== 'function' ? 'loaded' : 'loading'}
+          scriptConfigState={!editingGroup.script_id || typeof api.getScript !== 'function' || hasOwnKey(groupScriptConfigs, editingGroup.script_id)
+            ? 'loaded'
+            : editingGroupScriptFailed ? 'failed' : 'loading'}
+          onRetryScriptConfig={() => setGroupScriptReadFailed(current => {
+            const next = { ...current }
+            delete next[editingGroup.script_id]
+            return next
+          })}
           scriptActions={groupScriptActions[editingGroup.script_id]}
           engineDefaults={runtimeEngineDefaults}
           draftScope={`${activeProjectID}:${scenarioId}:${editingGroupKey}:full-runtime`}
           onApply={applyFullGroupRuntime}
+          onPendingChange={setFullRuntimePendingRow}
           onClose={() => setGroupRuntimeEditorOpen(false)}
         />
       )}

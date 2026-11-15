@@ -3196,6 +3196,15 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	} else {
 		authoredDefinition = engine.BrowserOriginalAuthoredDefinition(script.Script)
 	}
+	// The script layer of the effective settings, from the script as saved (or
+	// the revision's immutable base), before any override reaches its copy. A
+	// revision that reuses its compiled script keeps the layer it recorded.
+	var scriptRuntime *groupScriptRuntime
+	if runtimeAlreadyApplied && revisionGroup != nil {
+		scriptRuntime = cloneGroupScriptRuntime(revisionGroup.scriptRuntime)
+	} else {
+		scriptRuntime = newGroupScriptRuntime(script.Script)
+	}
 	scriptCopy := *script.Script
 	credentialContextBase := cloneScriptDefinition(script.Script)
 	// Runtime HAR capture and retention must use the same centrally managed
@@ -3428,6 +3437,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	// execute, so snapshot them after runtime overrides and schedule authority.
 	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)
 	testGroup.baseScript = baseScriptSnapshot
+	testGroup.scriptRuntime = scriptRuntime
 	testGroup.sharedDataSources = cloneDataSources(sharedDataSources)
 	testGroup.RuntimeSettings = cloneRuntimeSettings(protectedGroupSettings)
 	testGroup.redactionRules = cloneRedactionRules(nilIfNoRules(effectiveRuntimeSettings))

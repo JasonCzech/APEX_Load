@@ -381,16 +381,17 @@ describe('SampleScriptImport', () => {
       .find(label => label.textContent?.includes('Pacing'))
       ?.querySelector('select')
     const pacingDelay = Array.from(container.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Pacing Delay (seconds)'))
+      .find(label => label.textContent?.includes('Pacing delay (ms)'))
       ?.querySelector('input')
     expect(pacingSelect).toBeTruthy()
     expect(pacingDelay).toBeTruthy()
     if (!pacingSelect || !pacingDelay) return
     await act(async () => {
       setControlValue(pacingSelect, 'fixed_delay')
-      setControlValue(pacingDelay, '2.5')
+      setControlValue(pacingDelay, '2500')
     })
-    expect(pacingDelay.value).toBe('2.5')
+    expect(pacingDelay.value).toBe('2500')
+    expect(pacingDelay.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('2.5 s')
 
     const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))
     expect(convertButton).toBeTruthy()
@@ -868,7 +869,7 @@ describe('SampleScriptImport', () => {
     })
     await flushPromises()
 
-    expect(container.textContent).toContain('Import Assets')
+    expect(container.textContent).toContain('Import assets')
     expect(container.textContent).toContain('Missing asset')
     expect(container.textContent).toContain('0/1 ready')
 
@@ -1179,7 +1180,7 @@ it('follows a pasted raw HTTP sample instead of parsing it as JSON', async () =>
     await act(async () => root.render(<SampleScriptImport projectId="project-1" />))
     const format = container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
     expect(format.value).toBe('rest_json')
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary Sample"]')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary sample"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'POST /api/orders HTTP/1.1\nHost: shop.example\n\n{"sku":"A1"}')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1202,7 +1203,7 @@ it('keeps HAR selected for a single pasted HAR entry', async () => {
     await act(async () => root.render(<SampleScriptImport projectId="project-1" />))
     const format = container.querySelector<HTMLSelectElement>('select[aria-label="Sample format"]')!
     await act(async () => setControlValue(format, 'har'))
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary Sample"]')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Primary sample"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '{"request":{"method":"GET","url":"https://shop.example/"},"response":{"status":200}}')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1299,7 +1300,7 @@ it('preserves converter-authored think_time, pacing, max_retries, request_timeou
       setControlValue(fieldInput('Think time (ms)'), '400')
       setControlValue(fieldInput('Pacing'), 'fixed_delay')
       setControlValue(fieldInput('Max retries'), '2')
-      setControlValue(fieldInput('Request Timeout (ms)'), '9000')
+      setControlValue(fieldInput('Request timeout (ms)'), '9000')
       continueCheckbox.click()
     })
 
@@ -1385,7 +1386,7 @@ describe('SampleScriptImport typed timeout and default headers', () => {
     try {
       apiMock.importSample.mockResolvedValueOnce(converterResult())
       await act(async () => {
-        setControlValue(view.field('Default Headers (JSON object, optional)'), '{"X-A":"1","x-trace":"typed"}')
+        setControlValue(view.field('Default headers (JSON object, optional)'), '{"X-A":"1","x-trace":"typed"}')
       })
       await view.convert()
       await view.openDraft()
@@ -1401,7 +1402,7 @@ describe('SampleScriptImport typed timeout and default headers', () => {
     const view = await renderImport()
     try {
       await act(async () => {
-        setControlValue(view.field('Request Timeout (ms)'), '0')
+        setControlValue(view.field('Request timeout (ms)'), '0')
       })
       await view.convert()
 

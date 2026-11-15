@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScriptConfig } from '../../types/scripts'
 import { effectiveRuntimeGroupSources, effectiveRuntimeSourcesFromManifest } from './effectiveRuntimeSources'
-import { buildEffectiveRuntimeSummary, effectiveRuntimeCategoryFor, effectiveRuntimeFieldLabel, effectiveRuntimeSummaryFor, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
+import { buildEffectiveRuntimeSummary, describeEffectiveRuntimeSection, effectiveRuntimeCategoryFor, effectiveRuntimeFieldLabel, effectiveRuntimeSummaryFor, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS, protocolOverrideFieldLabel } from './protocolOverrideFieldSpecs'
 import { RUNTIME_CATALOG_FIELDS } from './runtimeCatalogFieldMirror'
 import { runtimeSelectOptionLabel } from './scenarioOverrideOptions'
@@ -31,7 +31,7 @@ describe('buildEffectiveRuntimeSummary', () => {
 
     expect(entry(summary, 'http.tls.max_version')).toMatchObject({ provenance: 'group_override', text: '1.2', label: 'Maximum TLS version', category: 'security_proxy_auth', categoryLabel: 'Security, proxy & auth' })
     expect(entry(summary, 'http.tls.min_version')).toMatchObject({ provenance: 'scenario_default', text: '1.1' })
-    expect(entry(summary, 'http.request_timeout_ms')).toMatchObject({ provenance: 'scenario_default', text: '45000', category: 'transport_connections' })
+    expect(entry(summary, 'http.request_timeout_ms')).toMatchObject({ provenance: 'scenario_default', text: '45000 ms (45 s)', category: 'transport_connections' })
     // The v1 scenario section replaces the script's http section whole.
     expect(entry(summary, 'http')).toMatchObject({ kind: 'section', provenance: 'scenario_default' })
     expect(summary.overrideCount).toBe(4)
@@ -43,7 +43,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     const summary = buildEffectiveRuntimeSummary({ name: 'Checkout', row: group }, scenario)
 
     expect(entry(summary, 'http')).toMatchObject({ kind: 'section', provenance: 'group_override' })
-    expect(entry(summary, 'http.request_timeout_ms')).toMatchObject({ provenance: 'group_override', text: '10000' })
+    expect(entry(summary, 'http.request_timeout_ms')).toMatchObject({ provenance: 'group_override', text: '10000 ms (10 s)' })
     expect(entry(summary, 'http.tls.max_version')).toMatchObject({ provenance: 'group_override', kind: 'cleared' })
   })
 
@@ -227,7 +227,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     const withEmptyList = buildEffectiveRuntimeSummary({ name: 'Checkout', row: { ...http, override_fields: [] } })
     const v1 = buildEffectiveRuntimeSummary({ name: 'Checkout', row: http })
     expect(withEmptyList).toEqual(v1)
-    expect(entry(withEmptyList, 'http.request_timeout_ms')).toMatchObject({ provenance: 'group_override', text: '5000' })
+    expect(entry(withEmptyList, 'http.request_timeout_ms')).toMatchObject({ provenance: 'group_override', text: '5000 ms (5 s)' })
   })
 
   it('never lays an immutable initial run row under the current group rows', () => {
@@ -246,6 +246,16 @@ describe('buildEffectiveRuntimeSummary', () => {
       initial_configuration: { runtime_settings: { log: { level: 'debug' } }, groups: [{ name: 'Initial', script_id: 's', script_name: 'S', vusers: 1 }] },
     } as unknown as Parameters<typeof effectiveRuntimeSourcesFromManifest>[0]
     expect(effectiveRuntimeSourcesFromManifest(withGroups)).toMatchObject({ scenarioRow: { log: { level: 'debug' } }, immutable: true, groups: [{ name: 'Initial' }] })
+  })
+})
+
+describe('effective runtime values', () => {
+  it('writes millisecond and byte values with the readable hint every editor shows', () => {
+    expect(formatEffectiveRuntimeValue('pacing.delay_ms', 45000)).toBe('45000 ms (45 s)')
+    expect(formatEffectiveRuntimeValue('http.request_timeout_ms', 500)).toBe('500 ms')
+    expect(formatEffectiveRuntimeValue('log.error_buffer_bytes', 102400)).toBe('102400 bytes (100 KiB)')
+    expect(formatEffectiveRuntimeValue('run_logic.iterations', 5000)).toBe('5000')
+    expect(describeEffectiveRuntimeSection('pacing', { delay_ms: 5000 })).toBe('Post-iteration delay (ms): 5000 ms (5 s)')
   })
 })
 

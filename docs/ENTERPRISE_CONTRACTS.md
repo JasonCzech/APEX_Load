@@ -302,7 +302,7 @@ exception: a standby controller adopts it from its still-running generators,
 and the profile schedule jumps to the active point on the run clock (see
 [HA_RUN_CONTINUITY_PLAN.md](ENTERPRISE_PLATFORM_RUNBOOK.md#ha-controller-behavior)).
 
-Scripts can also set shared run goals in `config.run_logic`. The dashboard script editor exposes these fields in Runtime Settings > Run Logic:
+Scripts can also set shared run goals in `config.run_logic`. The dashboard script editor exposes these fields in Runtime settings › Run logic & pacing:
 
 - `global_iterations`: maximum total started iterations across all VUsers in the executing script group
 - `max_transactions`: maximum total protocol action attempts across all VUsers in the executing script group

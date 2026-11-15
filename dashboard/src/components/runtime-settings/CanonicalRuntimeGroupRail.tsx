@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './CanonicalRuntimeGroupRail.css'
 import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
 import {
@@ -158,6 +158,20 @@ export function CanonicalRuntimeGroupRail({
       ? canonicalGroupSearchFieldMatches(group, search, catalogFields, mode, searchFields)
       : overridePaths[group.id] ?? []
 
+  // At tablet width the pills scroll sideways in one row, so the active pill
+  // can sit past the edge: scroll the row (never the page) to show it.
+  const railRef = useRef<HTMLElement>(null)
+  const activePillKey = leadingEntry?.active ? '' : currentGroupId
+  useEffect(() => {
+    const rail = railRef.current
+    const pill = rail?.querySelector<HTMLElement>('.runtime-canonical-group-pill.active')
+    if (!rail || !pill || rail.scrollWidth <= rail.clientWidth) return
+    const railBox = rail.getBoundingClientRect()
+    const pillBox = pill.getBoundingClientRect()
+    if (pillBox.left < railBox.left) rail.scrollLeft -= railBox.left - pillBox.left
+    else if (pillBox.right > railBox.right) rail.scrollLeft += pillBox.right - railBox.right
+  }, [activePillKey])
+
   return (
     <div className="runtime-canonical-header">
       <div className="runtime-canonical-header-meta">
@@ -174,40 +188,53 @@ export function CanonicalRuntimeGroupRail({
         >
           {protocolBadgeLabel ?? formatScriptProtocolLabel(protocol)}
         </span>
-        {/* The group's description stays one click away, so the header does not push the first field down. */}
+        {/* The group's description and the value-source legend stay one click
+            away, so the header keeps to one line above the pills and does not
+            push the first field down (each field's badge names its source). */}
         <details className="runtime-canonical-group-about text-muted" data-testid="runtime-editor-active-group-summary">
           <summary>{leadingEntry?.active ? leadingEntry.label : currentGroup.label}</summary>
-          {!leadingEntry?.active && <span> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
+          {!leadingEntry?.active && <span className="runtime-canonical-group-description"> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
+          {showProvenance && (
+            <ul
+              className="runtime-canonical-provenance-legend"
+              aria-label="Where values come from"
+              data-testid="runtime-settings-provenance-legend"
+            >
+              {legendKinds.map(source => (
+                <li key={source} data-provenance={source}>
+                  <span className={`repository-status-pill provenance-${source}`}>
+                    {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </details>
       </div>
       <input
         type="search"
         autoComplete="off"
         className="runtime-canonical-group-search"
-        aria-label="Search runtime settings groups"
-        placeholder="Search groups and settings"
+        aria-label="Search runtime settings"
+        placeholder="Search settings"
         data-testid="runtime-settings-canonical-group-search"
         value={search}
+        data-escape-clears=""
         onChange={event => setSearch(event.target.value)}
+        onKeyDown={event => {
+          // The rail sits inside host forms (Create test): Enter searches, it never submits.
+          if (event.key === 'Enter') event.preventDefault()
+          // Escape clears a non-empty search before it closes the host dialog.
+          if (event.key === 'Escape' && search !== '') {
+            event.preventDefault()
+            setSearch('')
+          }
+        }}
       />
-      {showProvenance && (
-        <ul
-          className="runtime-canonical-provenance-legend"
-          aria-label="Value provenance"
-          data-testid="runtime-settings-provenance-legend"
-        >
-          {legendKinds.map(source => (
-            <li key={source} data-provenance={source}>
-              <span className={`repository-status-pill provenance-${source}`}>
-                {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
       <nav
+        ref={railRef}
         className="runtime-canonical-groups-rail"
-        aria-label="Canonical runtime settings groups"
+        aria-label="Runtime settings sections"
         data-testid="runtime-settings-canonical-groups"
       >
         {leadingEntry && (
@@ -257,7 +284,7 @@ export function CanonicalRuntimeGroupRail({
         })}
         {visibleGroups.length === 0 && (
           <span className="text-muted" role="status" data-testid="runtime-settings-canonical-group-search-empty">
-            No runtime settings groups match this search.
+            No settings match this search.
           </span>
         )}
       </nav>

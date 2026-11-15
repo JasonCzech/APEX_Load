@@ -34,6 +34,7 @@ import { BROWSER_OPTION_CARDS, SCENARIO_BROWSER_GRID_PATHS, browserSettingGroup 
 import { HttpSoapSpecOverrideFields, type HttpSoapSpecOverrideContext } from './HttpSoapSpecOverrideFields'
 import { HTTP_CACHE_PATHS, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
 import SoapInactiveBadge from '../runtime-settings/SoapInactiveBadge'
+import { DurationHint } from '../MillisecondsInput'
 
 type HTTPSettings = NonNullable<ScenarioRuntimeSettingsDraft['http']>
 type SOAPSettings = NonNullable<ScenarioRuntimeSettingsDraft['soap']>
@@ -399,6 +400,10 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
               {field('http.auth.hosts', catalogLabel('http.auth.hosts'), (
                 <AuthHostsField
                   hosts={effectiveHttp.auth?.hosts}
+                  // The field shows the effective hosts. Empty and not overridden, it
+                  // inherits none (credentials go to every host); empty and
+                  // overridden, this layer cleared the inherited hosts.
+                  inheritPlaceholder={overridden('http.auth.hosts') ? 'Every host (replaces the inherited hosts)' : 'Inherit (every host)'}
                   // Clearing the list over inherited hosts sends credentials to every host.
                   onChange={hosts => (hosts === undefined && !(inheritedHttp.auth?.hosts?.length) ? resetPaths('http.auth.hosts') : patchAuth({ hosts: hosts ?? [] }))}
                 />
@@ -463,7 +468,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
                 </label>
                 ))}
                 {browserField('browser.user_agent', catalogLabel('browser.user_agent'), <label><span>{catalogLabel('browser.user_agent')}</span><input className="settings-input" type="text" value={draft.browser_config?.user_agent || ''} onChange={event => patchBrowserConfig({ user_agent: event.target.value || undefined })} placeholder={inh(inheritedBrowser.user_agent)} /></label>)}
-                {browserField('browser.slow_mo_ms', catalogLabel('browser.slow_mo_ms'), <label><span>{catalogLabel('browser.slow_mo_ms')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /></label>)}
+                {browserField('browser.slow_mo_ms', catalogLabel('browser.slow_mo_ms'), <label><span>{catalogLabel('browser.slow_mo_ms')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.slow_mo_ms ?? ''} onChange={event => patchBrowserConfig({ slow_mo_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser.slow_mo_ms)} /><DurationHint valueMs={draft.browser_config?.slow_mo_ms} /></label>)}
                 {browserField('browser.system_language', catalogLabel('browser.system_language'), <label><span>{catalogLabel('browser.system_language')}</span><input className="settings-input" value={draft.browser_config?.system_language || ''} onChange={event => patchBrowserConfig({system_language: event.target.value || undefined})} placeholder={inh(inheritedBrowser.system_language)} /></label>)}
                 {(['available_screen_width', 'available_screen_height'] as const).map(leaf => browserField(`browser.${leaf}`, leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height', <label><span>{leaf === 'available_screen_width' ? 'Available screen width' : 'Available screen height'}</span><input className="settings-input" type="number" min={0} max={8192} value={draft.browser_config?.[leaf] ?? ''} onChange={event => patchBrowserConfig({ [leaf]: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedBrowser[leaf])} /></label>))}
                 {browserField('browser.viewport.width', catalogLabel('browser.viewport.width'), <label><span>{catalogLabel('browser.viewport.width')}</span><input className="settings-input" type="number" min={0} value={draft.browser_config?.viewport?.width ?? ''} onChange={event => patchBrowserConfig({ viewport: { width: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedBrowser.viewport?.width)} /></label>)}
@@ -516,7 +521,7 @@ export default function HttpTransportOverrideTab({ ctx, subTabs, protocol, scrip
           </section>
         )}
         {httpSummaryShown && (
-          <div className="http-settings-persistent-summary" role="status">
+          <div className="http-settings-persistent-summary">
             <strong>Effective HTTP settings</strong>
             <span>{formatHTTPSettingsSummary(
               httpSettingsValue,

@@ -299,7 +299,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
       group: 'Java over HTTP',
       removeOnly: true,
       unsupported: true,
-      removeOnlyNote: 'Embedded Java over HTTP does not support request mapping, so no entry can be added or edited here. This list only removes entries a lower layer supplies.',
+      removeOnlyNote: 'Embedded Java over HTTP does not support request mapping, so no entry can be added or edited here. You can remove an entry the script or a scenario default supplies.',
     },
     { path: 'java_http.response_mapping', label: 'Response field mapping', kind: 'map', group: 'Java over HTTP' },
     { path: 'java_http.extractor_type', label: 'Default response extractor type', kind: 'select', group: 'Java over HTTP', options: [''], unsupported: true },

@@ -52,7 +52,7 @@ import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { readImportedJavaVMParameters } from './scriptEditorImportModel'
 import GroupPlacementEditor from './GroupPlacementEditor'
-import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, isPartialRuntimeDraft, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import { ALL_RUNTIME_SECTION_PROTOCOLS, effectiveRuntimeSection, formatPacing, formatThinkTime, formatReviewErrorHandling, isPartialRuntimeDraft, resolveRuntimeOverrideFields, resolveRuntimeRowsValue, runtimeBrowserSettings, runtimeOverrideRowFromDraft, runtimeSectionSource, scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { applyEffectiveRuntimeSettingsToGroupsWithReport, type RuntimeApplyReport } from './runtimeSettingsApply'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'
 import { adaptScenarioShapeDefaults, availableScenarioModelFamilies, BROWSER_DEFAULT_GROUP_VUSERS, DEFAULT_GROUP_VUSERS, shapeFamilyFor, type ScenarioModelFamilyId,buildClosedVUserPlan, buildScenarioModelPreview, buildScenarioShapeCatalog, buildShapeStages, buildSteppedRampPlan, formatModelTimeLabel, getScenarioShapePreset, isGuidedClosedVUserOwned, MAX_STEPPED_RAMP_STEPS, remapClosedRampDownHistory, remapGoalDrivenIndexedState, ScenarioModelPreview, ScenarioSeed, ScenarioShapePreset, ScenarioSourceMode, ScenarioWizardStep, shapeStageStrategyFor, validateStageTimeline } from './scenarioWizardUtils'
@@ -165,6 +165,13 @@ interface ScenarioConflictState {
   reason: string
   loading: boolean
   current: { baseline: ScenarioAuthoringBaseline; scenario: StoredScenario; form: ScenarioFormState } | null
+}
+
+/** A group's entry in the Runtime scope select: how many paths its own row overrides, or that it inherits all. */
+function runtimeScopeGroupOptionLabel(name: string, runtimeSettings?: ScenarioRuntimeSettingsDraft): string {
+  const row = runtimeOverrideRowFromDraft(runtimeSettings)
+  const count = row ? resolveRuntimeOverrideFields(row).length : 0
+  return count > 0 ? `${name} — ${count} override${count === 1 ? '' : 's'}` : `${name} — inherits all`
 }
 
 function scenarioConflictReason(error: unknown): string {
@@ -5082,7 +5089,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </>)}
             {runSettingsTab === 'runtime' && (
               <>
-              <label className="scenario-field"><span>Runtime scope</span><select aria-label="Runtime scope" className="settings-input" value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)} onChange={event => { setRuntimeScope(event.target.value); if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value)) }}><option value="defaults">Scenario defaults</option>{formGroups.map((group, index) => <option key={index} value={index}>{group.name || `Group ${index + 1}`} — group overrides</option>)}</select></label>
+              <label className="scenario-field"><span>Runtime scope</span><select aria-label="Runtime scope" className="settings-input" value={runtimeScope === 'defaults' ? 'defaults' : String(runtimeGroupIndex)} onChange={event => { setRuntimeScope(event.target.value); if (event.target.value !== 'defaults') setRuntimeGroupIndex(Number(event.target.value)) }}><option value="defaults">Scenario defaults</option>{formGroups.map((group, index) => <option key={index} value={index}>{runtimeScopeGroupOptionLabel(group.name || `Group ${index + 1}`, group.runtimeSettings)}</option>)}</select></label>
               {/* Distinct keys: the group and defaults editors never share state (an open apply panel, a tab). */}
               {runtimeScope !== 'defaults' ? <RuntimeSettingsGroupEditor
                 key="group-overrides"

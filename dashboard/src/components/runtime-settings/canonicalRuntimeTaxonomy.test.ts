@@ -350,3 +350,14 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(canonicalGroupMatchesSearch(think, 'think_time.force', undefined, 'scenario')).toBe(false)
   })
 })
+
+describe('provenance vocabulary', () => {
+  it('names every value source with the same five words on every surface', async () => {
+    const { RUNTIME_VALUE_PROVENANCE_LABELS: badges } = await import('./canonicalRuntimeTaxonomy')
+    const { RUNTIME_FIELD_SOURCE_LABEL: summary } = await import('../runtimeSettingsModel')
+    const words = ['Session override', 'Group override', 'Scenario default', 'Script value', 'Engine default']
+    expect(Object.values(badges).sort()).toEqual([...words].sort())
+    // The summary rows add only the aggregate word for a partly overridden section.
+    expect(Object.values(summary).filter(label => !words.includes(label))).toEqual(['Partly overridden'])
+  })
+})

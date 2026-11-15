@@ -1150,6 +1150,9 @@ describe('ExecutionPlansPanel', () => {
       const dialog = await openEntryRuntime(1)
       expect(dialog.textContent).toContain("layer over the scenario's runtime defaults")
       expect(dialog.textContent).toContain("With no field set, the entry has no override")
+      // A scenario group's own overrides win over the entry's (the run merges the entry into its root row).
+      expect(dialog.textContent).toContain("group's own overrides still take precedence for that group")
+      expect(dialog.textContent).not.toMatch(/\breplace/i)
       await clickIn(dialog, 'Reset VUser log level to inherited')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
@@ -1231,6 +1234,36 @@ describe('ExecutionPlansPanel', () => {
       const dialog = await openEntryRuntime(1)
       // The scenario's log level is shown as the value the entry inherits.
       expect(dialog.querySelector('.runtime-source-badge.source-scenario')?.textContent).toBe('Scenario default')
+    })
+
+    it('asks before Escape, the backdrop, Close or Cancel drop an entry edit, and closes an untouched entry at once', async () => {
+      await openEditor([{ order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } }])
+      const pressEscape = async () => {
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+        await flush()
+      }
+      let dialog = await openEntryRuntime(1)
+      expect(dialog.querySelector('[data-testid="runtime-dialog-staging-note"]')?.textContent).toBe('Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.')
+      const asked = confirmActionMock.mock.calls.length
+      await pressEscape()
+      expect(confirmActionMock.mock.calls.length).toBe(asked)
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
+
+      dialog = await openEntryRuntime(1)
+      await clickIn(dialog, 'Reset HTTP transport to inherited')
+      confirmActionMock.mockResolvedValue(false)
+      await pressEscape()
+      await act(async () => { (dialog.parentElement as HTMLElement).click() })
+      await flush()
+      await clickIn(dialog, 'Close')
+      await clickIn(dialog, 'Cancel')
+      expect(confirmActionMock.mock.calls.length).toBe(asked + 4)
+      expect(String(confirmActionMock.mock.calls[asked][0])).toContain('Discard')
+      expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).not.toBeNull()
+      // The edit is still in the dialog: Apply hands it to the entry.
+      await clickIn(dialog, 'Apply to entry')
+      confirmActionMock.mockResolvedValue(true)
+      expect(document.querySelector('[data-testid="entry-1-runtime-overrides-badge"]')).toBeNull()
     })
 
     it('removes the overrides when every field is reset and Cancel discards edits', async () => {
@@ -1457,7 +1490,7 @@ describe('ExecutionPlansPanel', () => {
       // The field flags the value as it is typed; Apply names the field.
       expect(dialog.querySelector('[data-override-path="http.proxy.password"] [role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       await clickIn(dialog, 'Apply to entry')
-      expect(dialog.querySelector('.pp-error[role="alert"]')?.textContent).toContain('http.proxy.password')
+      expect(dialog.querySelector('.pp-error[role="alert"]')?.textContent).toContain('Proxy password')
     })
 
     it('offers the native protocol tabs and refuses a typed Kafka SASL password', async () => {
@@ -1470,7 +1503,7 @@ describe('ExecutionPlansPanel', () => {
       await flush()
       await typeLabelled(dialog, 'SASL password', 'hunter2')
       await clickIn(dialog, 'Apply to entry')
-      expect(dialog.querySelector('.pp-error[role="alert"]')?.textContent).toContain('kafka.sasl_password')
+      expect(dialog.querySelector('.pp-error[role="alert"]')?.textContent).toContain('SASL password')
       await clickIn(dialog, 'Cancel')
       const saved = await savePlan()
       expect(JSON.stringify(saved)).not.toContain('hunter2')

@@ -2,9 +2,9 @@
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { CheckboxField, IntegerField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
+import { CheckboxField, IntegerField, LineListField, SelectField, TextField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -51,5 +51,17 @@ describe('runtime config field controls', () => {
     const label = container.querySelector('label[data-catalog-path="config.kafka.tls.insecure_skip_verify"]')
     expect(label?.querySelector('span')?.textContent).toBe('Skip Kafka TLS certificate verification')
     expect(label?.querySelector('[data-testid="runtime-field-caution"]')?.textContent).toBe('Test brokers only: the broker certificate is not checked.')
+  })
+
+  it('announces an unsupported stored value without its Remove action inside the status region', () => {
+    const onClear = vi.fn()
+    act(() => root.render(<UnsupportedStoredValue label="Extractor type" path="config.java_http.extractor_type" value="regex" reason="The helper does not run it." onClear={onClear} />))
+    const notice = container.querySelector('[data-unsupported-stored-value="config.java_http.extractor_type"]')!
+    expect(notice.getAttribute('role')).toBeNull()
+    const status = notice.querySelector('[role="status"]')
+    expect(status?.textContent).toBe('Extractor type is set to regex. The helper does not run it.')
+    expect(status?.querySelector('button')).toBeNull()
+    act(() => notice.querySelector<HTMLButtonElement>('button')!.click())
+    expect(onClear).toHaveBeenCalledTimes(1)
   })
 })

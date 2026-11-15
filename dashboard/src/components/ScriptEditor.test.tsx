@@ -322,24 +322,24 @@ function findReadinessCard(root: ParentNode) {
 
 /** The canonical group that shows each Author runtime section or HTTP panel. */
 const RUNTIME_SECTION_GROUP: Record<string, string> = {
-  'Script Configuration': 'target_identity',
-  'Imported Source Runtime Settings': 'target_identity',
-  'Run Logic': 'run_logic_pacing',
-  'Iteration Pacing': 'run_logic_pacing',
-  'Think Time': 'think_time',
-  'Error Handling': 'errors_logging_diagnostics',
+  'Script configuration': 'target_identity',
+  'Imported source runtime settings': 'target_identity',
+  'Run logic': 'run_logic_pacing',
+  'Iteration pacing': 'run_logic_pacing',
+  'Think time': 'think_time',
+  'Error handling': 'errors_logging_diagnostics',
   Logging: 'errors_logging_diagnostics',
-  'HTTP Transport': 'protocol_behavior_session',
-  'Request Defaults': 'protocol_behavior_session',
-  'Session & Cache': 'protocol_behavior_session',
+  'HTTP transport': 'protocol_behavior_session',
+  'Request defaults': 'protocol_behavior_session',
+  'Session & cache': 'protocol_behavior_session',
   'Browser (Playwright)': 'protocol_behavior_session',
-  'Browser Emulation': 'protocol_behavior_session',
-  'Web HTTP/HTML Compatibility': 'protocol_behavior_session',
-  'SOAP Settings': 'protocol_behavior_session',
-  'Java HTTP Settings': 'protocol_behavior_session',
+  'Browser emulation': 'protocol_behavior_session',
+  'Web HTTP/HTML compatibility': 'protocol_behavior_session',
+  'SOAP settings': 'protocol_behavior_session',
+  'Java over HTTP settings': 'protocol_behavior_session',
   Connection: 'transport_connections',
   Timeouts: 'transport_connections',
-  'Database Runtime': 'transport_connections',
+  'Database runtime': 'transport_connections',
   'TLS / SSL': 'security_proxy_auth',
   Proxy: 'security_proxy_auth',
   Authentication: 'security_proxy_auth',
@@ -1242,14 +1242,14 @@ describe('ScriptEditor', () => {
     expectBlocked()
 
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
-      runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      runtimeGroupPill(container, 'Web HTTP/HTML compatibility')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     // Web HTTP/HTML compatibility points to the one proxy editor, on HTTP Transport > Proxy.
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const proxyModeSelect = () => Array.from(container.querySelectorAll('select')).find(select =>
       Array.from(select.options).some(option => option.value === 'system' && option.textContent?.includes('environment proxy')),
@@ -1304,14 +1304,14 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.script-secret-banner')?.textContent).toContain('Project secret status is unavailable')
 
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
-      runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      runtimeGroupPill(container, 'Web HTTP/HTML compatibility')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     // Web HTTP/HTML compatibility points to the one proxy editor, on HTTP Transport > Proxy.
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const chooseMode = async (mode: string) => {
       const select = Array.from(container.querySelectorAll('select')).find(candidate =>
@@ -2888,9 +2888,9 @@ describe('ScriptEditor', () => {
     expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute('data-tooltip')).toBe('Pay')
 
-    await act(async () => { findCenterTab(container, 'Runtime Settings')!.click() })
+    await act(async () => { findCenterTab(container, 'Runtime settings')!.click() })
     await pick('Search')
-    expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute('data-tooltip')).toBe('Search')
 
     // The step is the one the Action editor shows on return.
@@ -2948,30 +2948,30 @@ describe('ScriptEditor', () => {
     expect(namePanel?.textContent).toContain('Script name')
     expect(container.querySelectorAll('input[placeholder="My_Test_Script"]')).toHaveLength(1)
     const outline = container.querySelector('.actions-sidebar')
-    for (const destination of ['Script Configuration', 'Runtime Settings', 'Parameter Data', 'Parameters & data']) {
+    for (const destination of ['Script configuration', 'Runtime settings', 'Parameter Data', 'Parameters & data']) {
       expect(outline?.textContent).not.toContain(destination)
     }
 
     // The script's documents are always there and cannot be closed.
     const tabLabels = Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())
-    expect(tabLabels.slice(0, 4)).toEqual(['Action editor', 'DSL', 'Runtime Settings', 'Parameters'])
-    for (const label of ['Action editor', 'DSL', 'Runtime Settings', 'Parameters']) {
+    expect(tabLabels.slice(0, 4)).toEqual(['Action editor', 'DSL', 'Runtime settings', 'Parameters'])
+    for (const label of ['Action editor', 'DSL', 'Runtime settings', 'Parameters']) {
       const tab = findCenterTab(container, label)
       expect(tab?.closest('.center-tab-item')?.querySelector('.center-tab-close')).toBeNull()
       expect(tab?.getAttribute('aria-keyshortcuts')).toBeNull()
     }
 
-    const runtimeDialog = container.querySelector('[aria-label="Runtime Settings"]')
+    const runtimeDialog = container.querySelector('[aria-label="Runtime settings"]')
     expect(runtimeDialog?.className).toContain('center-document-runtime')
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
     expect(container.querySelector('[aria-label="Script Debugger"]')).toBeNull()
 
-    const runtimeTab = findCenterTab(container, 'Runtime Settings')!
+    const runtimeTab = findCenterTab(container, 'Runtime settings')!
     await act(async () => {
       runtimeTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(runtimeTab.getAttribute('aria-selected')).toBe('true')
-    expect(runtimeDialog?.textContent).toContain('Script Configuration')
+    expect(runtimeDialog?.textContent).toContain('Script configuration')
 
     // The tablist exposes only tabs, and Delete does not close a fixed one.
     const strip = container.querySelector('.center-tab-strip')!
@@ -2979,7 +2979,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
     })
-    expect(findCenterTab(container, 'Runtime Settings')).toBeDefined()
+    expect(findCenterTab(container, 'Runtime settings')).toBeDefined()
   })
 
   it('collapses the action list and shows a parameter\'s uses in script JSON', async () => {
@@ -3784,13 +3784,13 @@ describe('ScriptEditor', () => {
       'control_loop',
     ]))
 
-    const configButton = findCenterTab(container, 'Runtime Settings')
+    const configButton = findCenterTab(container, 'Runtime settings')
     expect(configButton).toBeTruthy()
     if (!configButton) return
     await act(async () => {
       configButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const transportToggle = runtimeGroupPill(container, 'HTTP Transport')
+    const transportToggle = runtimeGroupPill(container, 'HTTP transport')
     expect(transportToggle).toBeTruthy()
     if (!transportToggle) return
     await act(async () => {
@@ -3893,15 +3893,15 @@ describe('ScriptEditor', () => {
 
     // Script Configuration is a Runtime Settings section, not a tab of its own.
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
-    expect(findCenterTab(container, 'Script Configuration')).toBeUndefined()
-    expect(container.querySelector('[aria-label="Runtime Settings"]')?.textContent).toContain('Script Configuration')
+    expect(findCenterTab(container, 'Script configuration')).toBeUndefined()
+    expect(container.querySelector('[aria-label="Runtime settings"]')?.textContent).toContain('Script configuration')
 
-    const runtimeLauncher = findCenterTab(container, 'Runtime Settings')
+    const runtimeLauncher = findCenterTab(container, 'Runtime settings')
     expect(runtimeLauncher).toBeDefined()
     await act(async () => {
       runtimeLauncher?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
 
     const importedLauncher = findCenterTab(container, 'Source Mapping')
     expect(importedLauncher).toBeDefined()
@@ -3976,10 +3976,10 @@ describe('ScriptEditor', () => {
 
     // Right rail tabs contain only Variables and Run Configuration (no Request / Response).
     const rightRailTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
-    expect(rightRailTabs).toEqual(['Variables', 'Run Configuration'])
+    expect(rightRailTabs).toEqual(['Variables', 'Run configuration'])
 
     // Run Configuration tab displays all values without pagination.
-    const runConfigTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'Run Configuration')
+    const runConfigTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'Run configuration')
     await act(async () => { runConfigTab?.click() })
     const runConfigBody = container.querySelector('.debugger-run-config-body')
     expect(runConfigBody?.getAttribute('data-table-pagination')).toBe('off')
@@ -4138,7 +4138,7 @@ describe('ScriptEditor', () => {
     expect(Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())).toEqual([
       'Action editor',
       'DSL',
-      'Runtime Settings',
+      'Runtime settings',
       'Parameters',
       'Request body',
     ])
@@ -4354,7 +4354,7 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.script-code-status.invalid')?.textContent).toContain('Invalid JSON')
 
-    const configTab = findCenterTab(container, 'Runtime Settings')
+    const configTab = findCenterTab(container, 'Runtime settings')
     expect(configTab).toBeDefined()
     await act(async () => {
       configTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -4513,7 +4513,7 @@ describe('ScriptEditor', () => {
     expect(conversionDialog?.className).toContain('center-document-conversion')
     expect(conversionDialog?.textContent).toContain('Run browser replay before generating an HTTP draft.')
     expect(conversionDialog?.textContent).toContain('Generate HTTP Draft Preview')
-    expect(conversionDialog?.textContent).toContain('Review Runtime Settings')
+    expect(conversionDialog?.textContent).toContain('Review runtime settings')
   })
 
   it('generates a Web2 HTTP draft preview from browser replay network evidence', async () => {
@@ -4677,7 +4677,7 @@ describe('ScriptEditor', () => {
 
     const baseUrlInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'https://api.example.com')
     expect(baseUrlInput?.getAttribute('value')).toBe('https://api.example.com')
-    const configPanel = container.querySelector('[aria-label="Runtime Settings"]')
+    const configPanel = container.querySelector('[aria-label="Runtime settings"]')
     expect(configPanel?.textContent).toContain('Protocol')
     expect(configPanel?.textContent).toContain('HTTP API')
     expect(configPanel?.querySelector('select[aria-label="Protocol"]')).toBeNull()
@@ -5044,7 +5044,7 @@ describe('ScriptEditor', () => {
     root.render(<ScriptEditor initialScript={initialScript} />)
   })
 
-  const runtimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+  const runtimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
   expect(runtimeButton).toBeTruthy()
   if (!runtimeButton) {
     return
@@ -5054,7 +5054,7 @@ describe('ScriptEditor', () => {
     runtimeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 
-  const webRuntimeButton = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
+  const webRuntimeButton = runtimeGroupPill(container, 'Web HTTP/HTML compatibility')
   expect(webRuntimeButton).toBeTruthy()
   if (!webRuntimeButton) {
     return
@@ -5064,8 +5064,8 @@ describe('ScriptEditor', () => {
     webRuntimeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 
-  expect(container.textContent).toContain('Network Emulation')
-  expect(container.textContent).toContain('Jitter (s)')
+  expect(container.textContent).toContain('Network emulation')
+  expect(container.textContent).toContain('Simulated jitter (ms)')
   expect(container.textContent).toContain('Simulated packet loss (%)')
 
   const contentCheckArea = Array.from(container.querySelectorAll('textarea')).find(area =>
@@ -5104,7 +5104,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
 
-    const runtimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+    const runtimeButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeButton).toBeTruthy()
     if (!runtimeButton) return
 
@@ -5127,42 +5127,42 @@ describe('ScriptEditor', () => {
     }
     const subsections = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
 
-    await openGroup('Think Time')
+    await openGroup('Think time')
     const thinkTimeEnable = container.querySelector('input[aria-label="Enable think time"]') as HTMLInputElement
     expect(thinkTimeEnable).not.toBeNull()
     expect(thinkTimeEnable.checked).toBe(true)
     expect(container.querySelector('fieldset')?.disabled).toBe(false)
 
-    await openGroup('Error Handling')
+    await openGroup('Error handling')
     expect(subsections()).toEqual(['Error handling', 'Logging'])
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
     expect(errorCheckboxList?.textContent).toContain('Capture exchange snapshot on error')
     expect(errorCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(2)
 
-    await openGroup('Iteration Pacing')
+    await openGroup('Iteration pacing')
     expect(subsections()).toEqual(['Run logic', 'Iteration pacing'])
 
     // Transport & connections holds the HTTP connection and timeouts sub-sections.
     await openGroup('Timeouts')
     expect(subsections()).toEqual(['HTTP timeouts', 'HTTP connection'])
     expect(container.querySelector('.http-transport-tabs')).toBeNull()
-    expect(runtimeSectionText(container, 'http')).toContain('Connect timeout (s)')
+    expect(runtimeSectionText(container, 'http')).toContain('Connect timeout (ms)')
     expect(runtimeSectionText(container, 'http')).toContain('Maximum connections per host')
     expect(runtimeSectionText(container, 'think')).toBe('')
 
-    const connectTimeoutInput = findInputByLabelText(container, 'Connect timeout (s)')
-    expect(connectTimeoutInput?.value).toBe('30')
-    expect(connectTimeoutInput?.getAttribute('step')).toBe('0.001')
+    const connectTimeoutInput = findInputByLabelText(container, 'Connect timeout (ms)')
+    expect(connectTimeoutInput?.value).toBe('30000')
+    expect(connectTimeoutInput?.getAttribute('step')).toBe('1')
     expect(connectTimeoutInput).toBeTruthy()
     if (!connectTimeoutInput) return
 
     await act(async () => {
       connectTimeoutInput.focus()
-      changeInputValue(connectTimeoutInput, '60.001')
+      changeInputValue(connectTimeoutInput, '60001')
     })
 
-    expect(connectTimeoutInput.value).toBe('60.001')
+    expect(connectTimeoutInput.value).toBe('60001')
 
     const scriptJsonTab = findCenterTab(container, 'DSL')
     expect(scriptJsonTab).toBeTruthy()
@@ -5183,7 +5183,7 @@ describe('ScriptEditor', () => {
 
     // Protocol behavior & session: request defaults, session and cache,
     // browser emulation and Web HTTP/HTML compatibility.
-    await openGroup('HTTP Transport')
+    await openGroup('HTTP transport')
     expect(subsections()).toEqual(['HTTP request defaults', 'HTTP session and cache', 'Browser emulation', 'Web HTTP/HTML compatibility'])
 
     expect(container.querySelector('.runtime-settings-header-actions')).toBeNull()
@@ -7042,7 +7042,7 @@ describe('ScriptEditor', () => {
     // The default names what a test run of this script does (it opts out of continue-on-error).
     expect(afterFailure.selectedOptions[0].textContent).toBe('As a test run: stop this iteration')
     await act(async () => {
-      Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist button[role="tab"]')).find(button => button.textContent?.trim() === 'Run Configuration')?.click()
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist button[role="tab"]')).find(button => button.textContent?.trim() === 'Run configuration')?.click()
     })
     const failurePolicy = () => Array.from(container.querySelectorAll('.debugger-center .debug-effective-settings th[scope="row"]')).find(term => term.textContent === 'Failure policy')?.nextElementSibling?.textContent
     expect(failurePolicy()).toBe('Stop on error')
@@ -8780,7 +8780,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} />)
     })
 
-    const configPanel = container.querySelector('[aria-label="Runtime Settings"]')
+    const configPanel = container.querySelector('[aria-label="Runtime settings"]')
     expect(configPanel?.textContent).toContain('Protocol')
     expect(configPanel?.textContent).toContain('HTTP API')
     expect(configPanel?.querySelector('select[aria-label="Protocol"]')).toBeNull()
@@ -8791,7 +8791,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor />)
     })
 
-    const configPanel = container.querySelector('[aria-label="Runtime Settings"]')
+    const configPanel = container.querySelector('[aria-label="Runtime settings"]')
     const protocolSelect = configPanel?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
     expect(protocolSelect).not.toBeNull()
     expect(protocolSelect?.value).toBe('http')
@@ -8803,7 +8803,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={{ ...initialScript, actions: [], protocol: 'kafka' }} />)
     })
 
-    const configPanel = container.querySelector('[aria-label="Runtime Settings"]')
+    const configPanel = container.querySelector('[aria-label="Runtime settings"]')
     const protocolSelect = configPanel?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
     expect(protocolSelect).not.toBeNull()
     expect(protocolSelect?.value).toBe('kafka')
@@ -8825,7 +8825,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedDraft} />)
     })
 
-    const configPanel = container.querySelector('[aria-label="Runtime Settings"]')
+    const configPanel = container.querySelector('[aria-label="Runtime settings"]')
     expect(configPanel?.textContent).toContain('Protocol')
     expect(configPanel?.textContent).toContain('HTTP API')
     expect(configPanel?.querySelector('select[aria-label="Protocol"]')).toBeNull()
@@ -9286,7 +9286,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const approvalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
@@ -9323,7 +9323,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.click()
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
 
     const approvalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
@@ -9357,7 +9357,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.click()
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
     const approvalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
@@ -9388,7 +9388,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.click()
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
     const readyApprovalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
@@ -9410,7 +9410,7 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
     const approvalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
@@ -9442,7 +9442,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.click()
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
     const debugEvidenceItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Debug Evidence'))
@@ -9471,7 +9471,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.click()
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
     const readyApprovalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
@@ -9494,7 +9494,7 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
 
     const approvalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
@@ -9525,7 +9525,7 @@ describe('ScriptEditor', () => {
       findWorkspaceTab(container, 'Author')?.click()
     })
     await act(async () => {
-      findCenterTab(container, 'Runtime Settings')?.click()
+      findCenterTab(container, 'Runtime settings')?.click()
     })
     const validationStaleApprovalItem = Array.from(container.querySelectorAll<HTMLElement>('.utility-checklist-item'))
       .find(item => item.textContent?.includes('Approval readiness'))
@@ -9568,7 +9568,7 @@ describe('ScriptEditor', () => {
       await Promise.resolve()
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime Settings')
+    const configurationTab = findCenterTab(container, 'Runtime settings')
     expect(configurationTab).toBeDefined()
     await act(async () => {
       configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -10336,7 +10336,7 @@ describe('ScriptEditor', () => {
       name: 'Guarded Checkout Flow',
     }), undefined, undefined)
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
 
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Close script editor"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -10344,7 +10344,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(onClose).toHaveBeenCalledTimes(2)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('returns to its source through its own guard only, keeping the open source\'s', async () => {
@@ -10377,7 +10377,7 @@ describe('ScriptEditor', () => {
     // An unedited draft leaves at once.
     await act(async () => { backButton.click(); await Promise.resolve() })
     expect(onReturn).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
 
     const nameInput = container.querySelector<HTMLInputElement>('.side-panel-script-name input[placeholder="My_Test_Script"]')!
     await act(async () => { changeInputValue(nameInput, 'Edited Converted Flow'); await Promise.resolve() })
@@ -10393,7 +10393,7 @@ describe('ScriptEditor', () => {
     expect(onSave.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ id: 'script-saved-on-return' }))
     expect(onReturn).toHaveBeenCalledTimes(2)
     expect(returnedInLaterTurn).toEqual([false, false])
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
     expect(discardReview).not.toHaveBeenCalled()
   })
 
@@ -10431,7 +10431,7 @@ describe('ScriptEditor', () => {
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(onReturn).toHaveBeenCalledTimes(1)
     expect(container.textContent).not.toContain('Save did not complete')
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('keeps the prompt open when the running save it shared misses later edits', async () => {
@@ -10539,7 +10539,7 @@ describe('ScriptEditor', () => {
     })
 
     const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Runtime Settings'),
+      button.textContent?.includes('Runtime settings'),
     )
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
@@ -10562,13 +10562,13 @@ describe('ScriptEditor', () => {
     let shownSection = 'runlogic'
     const activeRuntimeBodyText = () => runtimeSectionText(container, shownSection)
 
-    await clickRuntimeCategory('Run Logic')
+    await clickRuntimeCategory('Run logic')
 
     expect(activeRuntimeBodyText()).not.toContain('Block Scheduling')
-    expect(activeRuntimeBodyText()).toContain('Imported Source Runtime Settings')
-    expect(activeRuntimeBodyText()).toContain('Global Iterations')
-    expect(activeRuntimeBodyText()).toContain('Max Transactions')
-    expect(activeRuntimeBodyText()).toContain('Workload Model')
+    expect(activeRuntimeBodyText()).toContain('Imported source runtime settings')
+    expect(activeRuntimeBodyText()).toContain('Shared iteration quota')
+    expect(activeRuntimeBodyText()).toContain('Shared transaction limit')
+    expect(activeRuntimeBodyText()).toContain('Workload arrival model')
     expect(activeRuntimeBodyText()).toContain('Open arrival-rate')
 
     await clickRuntimeCategory('Logging')
@@ -10582,7 +10582,7 @@ describe('ScriptEditor', () => {
     expect(activeRuntimeBodyText()).toContain('Redact script credentials in run evidence')
     expect(container.querySelectorAll('.logging-checkbox-group .checkbox-label')).toHaveLength(5)
 
-    await clickRuntimeCategory('Web HTTP/HTML Compatibility')
+    await clickRuntimeCategory('Web HTTP/HTML compatibility')
 
     const attributesArea = Array.from(container.querySelectorAll('textarea')).find(area =>
       area.getAttribute('placeholder') === 'env=perf\nregion=east',
@@ -10597,10 +10597,10 @@ describe('ScriptEditor', () => {
     expect(attributesArea?.value).toContain('env=perf')
     expect(checksArea?.value).toContain('Access Denied|any_response|true')
     expect(dfeArea?.value).toContain('base64')
-    expect(container.textContent).toContain('Network Emulation')
-    expect(container.textContent).toContain('Jitter (s)')
+    expect(container.textContent).toContain('Network emulation')
+    expect(container.textContent).toContain('Simulated jitter (ms)')
     expect(container.textContent).toContain('Simulated packet loss (%)')
-    expect(container.textContent).toContain('Data Formatting')
+    expect(container.textContent).toContain('Data formatting')
   })
 
   it('surfaces mobile browser authoring controls and forwards them to browser replay', async () => {
@@ -10640,7 +10640,7 @@ describe('ScriptEditor', () => {
     })
 
     const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Runtime Settings'),
+      button.textContent?.includes('Runtime settings'),
     )
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
@@ -10651,7 +10651,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const httpTransportButton = runtimeGroupPill(container, 'HTTP Transport') as HTMLButtonElement | undefined
+    const httpTransportButton = runtimeGroupPill(container, 'HTTP transport') as HTMLButtonElement | undefined
     expect(httpTransportButton).toBeTruthy()
     if (!httpTransportButton) {
       return
@@ -10903,7 +10903,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.script-browser-evidence')).not.toBeNull()
     expect(container.querySelector('.debugger-center [aria-label="Variable watches"]')).not.toBeNull()
     await act(async () => {
-      Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist button[role="tab"]')).find(button => button.textContent?.trim() === 'Run Configuration')?.click()
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist button[role="tab"]')).find(button => button.textContent?.trim() === 'Run configuration')?.click()
     })
     expect(container.querySelector('.debugger-center .debug-effective-settings')).not.toBeNull()
     expect(container.querySelector('.debug-session-disclosures .debug-effective-settings')).toBeNull()
@@ -11307,7 +11307,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={diagnosticScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime Settings')
+    const configurationTab = findCenterTab(container, 'Runtime settings')
     expect(configurationTab).toBeDefined()
     await act(async () => {
       configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -11338,7 +11338,7 @@ describe('ScriptEditor', () => {
       settingsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const runtimeDocument = container.querySelector('[aria-label="Runtime Settings"]')
+    const runtimeDocument = container.querySelector('[aria-label="Runtime settings"]')
     expect(runtimeDocument?.textContent).not.toContain('Preflight')
     expect(runtimeDocument?.textContent).not.toContain('Missing variable: account_id')
 
@@ -11571,7 +11571,7 @@ describe('ScriptEditor', () => {
     })
 
     const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Runtime Settings'),
+      button.textContent?.includes('Runtime settings'),
     )
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
@@ -11582,7 +11582,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
+    const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML compatibility')
     expect(compatibilityToggle).toBeTruthy()
     if (!compatibilityToggle) {
       return
@@ -11654,7 +11654,7 @@ describe('ScriptEditor', () => {
     })
 
     const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Runtime Settings'),
+      button.textContent?.includes('Runtime settings'),
     )
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
@@ -11665,7 +11665,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
+    const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML compatibility')
     expect(compatibilityToggle).toBeTruthy()
     if (!compatibilityToggle) {
       return
@@ -11675,13 +11675,13 @@ describe('ScriptEditor', () => {
       compatibilityToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Proxy Routing')
-    expect(container.textContent).toContain('Proxy Mode')
-    expect(container.textContent).toContain('Bypass Hosts')
+    expect(container.textContent).toContain('Proxy routing')
+    expect(container.textContent).toContain('proxy mode')
+    expect(container.textContent).toContain('bypass hosts')
 
     // The panel names the proxy settings and opens the one editor for them.
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const proxyModeSelect = Array.from(container.querySelectorAll('select')).find(select =>
@@ -12565,7 +12565,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('SOAPAction')
     expect(container.textContent).toContain('CreateOrder')
 
-    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
       return
@@ -12575,7 +12575,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const soapToggle = runtimeGroupPill(container, 'SOAP Settings')
+    const soapToggle = runtimeGroupPill(container, 'SOAP settings')
     expect(soapToggle).toBeTruthy()
     if (!soapToggle) {
       return
@@ -12638,7 +12638,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Bind Parameters')
     expect(container.textContent).toContain('First value equals …')
 
-    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) return
 
@@ -12646,7 +12646,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const databaseToggle = runtimeGroupPill(container, 'Database Runtime')
+    const databaseToggle = runtimeGroupPill(container, 'Database runtime')
     expect(databaseToggle).toBeTruthy()
     if (!databaseToggle) return
 
@@ -12654,13 +12654,13 @@ describe('ScriptEditor', () => {
       databaseToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Query Timeout (s)')
-    expect(container.textContent).not.toContain('HTTP Transport')
+    expect(container.textContent).toContain('Query timeout (ms)')
+    expect(container.textContent).not.toContain('HTTP transport')
     await act(async () => {
       runtimeGroupPill(container, 'protocol_behavior_session')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container.textContent).toContain('Read-only session mode')
-    expect(container.textContent).not.toContain('HTTP Transport')
+    expect(container.textContent).not.toContain('HTTP transport')
   })
 
   it('renders network protocol controls and protocol-specific assertion choices', async () => {
@@ -12697,7 +12697,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Protocol Controls')
     expect(container.textContent).toContain('Read response')
     expect(container.textContent).toContain('Transcript contains …')
-    expect(container.textContent).not.toContain('HTTP Transport')
+    expect(container.textContent).not.toContain('HTTP transport')
   })
 
   it('updates the default SOAP envelope namespace when the version changes and saves it', async () => {
@@ -12739,7 +12739,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={soapScript} />)
     })
 
-    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
       return
@@ -12749,7 +12749,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const soapToggle = runtimeGroupPill(container, 'SOAP Settings')
+    const soapToggle = runtimeGroupPill(container, 'SOAP settings')
     expect(soapToggle).toBeTruthy()
     if (!soapToggle) {
       return
@@ -12860,7 +12860,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={soapScript} />)
     })
 
-    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
       return
@@ -12870,7 +12870,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const soapToggle = runtimeGroupPill(container, 'SOAP Settings')
+    const soapToggle = runtimeGroupPill(container, 'SOAP settings')
     expect(soapToggle).toBeTruthy()
     if (!soapToggle) {
       return
@@ -13653,7 +13653,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedAuthoringScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime Settings')
+    const configurationTab = findCenterTab(container, 'Runtime settings')
     expect(configurationTab).toBeDefined()
     await act(async () => {
       configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -13719,7 +13719,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedAuthoringScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime Settings')
+    const configurationTab = findCenterTab(container, 'Runtime settings')
     expect(configurationTab).toBeDefined()
     await act(async () => {
       configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -13796,7 +13796,7 @@ describe('ScriptEditor', () => {
       await Promise.resolve()
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime Settings')
+    const configurationTab = findCenterTab(container, 'Runtime settings')
     expect(configurationTab).toBeDefined()
     await act(async () => {
       configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -13899,9 +13899,9 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('java_serialized_object_base64')
-    expect(container.textContent).toContain('support embedded or sidecar helper modes')
+    expect(container.textContent).toContain('run the embedded helper')
 
-    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime Settings'))
+    const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
       return
@@ -13911,7 +13911,7 @@ describe('ScriptEditor', () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const javaToggle = runtimeGroupPill(container, 'Java HTTP Settings')
+    const javaToggle = runtimeGroupPill(container, 'Java over HTTP settings')
     expect(javaToggle).toBeTruthy()
     if (!javaToggle) {
       return
@@ -14462,7 +14462,7 @@ describe('ScriptEditor', () => {
       await act(async () => { modeChip('Debug').click() })
       const options = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('Debug options'))!
       if (options.getAttribute('aria-expanded') !== 'true') await act(async () => { options.click() })
-      await act(async () => { changeTextareaValue(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Session Variables JSON"]')!, text) })
+      await act(async () => { changeTextareaValue(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Session variables JSON"]')!, text) })
       await flushReact()
     }
 
@@ -14809,7 +14809,7 @@ describe('ScriptEditor', () => {
         await flushReact()
         await act(async () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(1)) })
       } finally { requestFrame.mockRestore(); cancelFrame.mockRestore() }
-      expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+      expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
       expect(document.activeElement).toBe(container.querySelector('[data-author-field="base_url"]'))
       // Not "Store cart", whose use of host is only a placeholder.
       expect(selectionPath()).toContain('actions[1]')
@@ -14838,20 +14838,20 @@ describe('ScriptEditor', () => {
         await act(async () => { topbarDebug().click() })
         await flushReact()
         await runFrames()
-        expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+        expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
         expect(document.activeElement).toBe(baseUrl())
         expect(container.querySelector('[data-blocker-repair]')).toBeNull()
         expect(selectionPath()).toContain('actions[1]')
         // Its Author Problems row says where it is fixed, not the step, and opens the same place.
         await act(async () => { findCenterTab(container, 'Action editor')!.click() })
-        expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('false')
+        expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('false')
         await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
         const row = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent?.includes('Replace configuration reference: host'))
         expect(row?.querySelector('small')?.textContent).toBe('Replay readiness')
         await act(async () => { row!.click() })
         await flushReact()
         await runFrames()
-        expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+        expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
         expect(document.activeElement).toBe(baseUrl())
         // Checks & readiness lists the step's gate under the value, and opens it the same way.
         await act(async () => { findCenterTab(container, 'Action editor')!.click() })
@@ -14861,7 +14861,7 @@ describe('ScriptEditor', () => {
         await flushReact()
         await runFrames()
       } finally { requestFrame.mockRestore(); cancelFrame.mockRestore() }
-      expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+      expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
       expect(container.querySelector('[data-blocker-repair]')).toBeNull()
       expect(selectionPath()).toContain('actions[1]')
     })
@@ -14891,7 +14891,7 @@ describe('ScriptEditor', () => {
         await flushReact()
         await act(async () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(1)) })
       } finally { requestFrame.mockRestore(); cancelFrame.mockRestore() }
-      expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('true')
+      expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
       expect(document.activeElement).toBe(container.querySelector('[data-author-field="base_url"]'))
       expect(container.querySelector('[data-blocker-repair]')).toBeNull()
       expect(selectionPath()).toContain('actions[1]')
@@ -14900,7 +14900,7 @@ describe('ScriptEditor', () => {
       await act(async () => { findCenterTab(container, 'Action editor')!.click() })
       await act(async () => { gate('Choose supported TLS settings')!.click() })
       await flushReact()
-      expect(findCenterTab(container, 'Runtime Settings')?.getAttribute('aria-selected')).toBe('false')
+      expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('false')
       expect(selectionPath()).toContain('actions[0]')
     })
 
@@ -15447,7 +15447,7 @@ describe('ScriptEditor', () => {
       expect(debugOutlineRow(container, 'Confirm')).toBeDefined()
     })
 
-    it('disables Debug and surfaces an inline alert when Session Variables JSON is malformed', async () => {
+    it('disables Debug and surfaces an inline alert when Session variables JSON is malformed', async () => {
       await act(async () => { root.render(withTopbar(<ScriptEditor initialScript={initialScript} projectId="project-1" />)) })
       await flushReact()
       await setSessionVariables('{malformed')
@@ -15612,7 +15612,7 @@ describe('ScriptEditor', () => {
       // The run records the count it asked for, shown in the effective configuration.
       await returnToDebugger(container)
       await act(async () => {
-        Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist button[role="tab"]')).find(button => button.textContent?.trim() === 'Run Configuration')?.click()
+        Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist button[role="tab"]')).find(button => button.textContent?.trim() === 'Run configuration')?.click()
       })
       const effective = (term: string) => Array.from(container.querySelectorAll('.debugger-center .debug-effective-settings th[scope="row"]')).find(th => th.textContent === term)?.nextElementSibling?.textContent
       expect(effective('Iterations')).toBe('3')
@@ -15868,14 +15868,14 @@ describe('ScriptEditor', () => {
       })
       await flushReact()
 
-      const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML Compatibility')
+      const compatibilityToggle = runtimeGroupPill(container, 'Web HTTP/HTML compatibility')
       if (compatibilityToggle) {
         await act(async () => {
           compatibilityToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
         })
       }
       await act(async () => {
-        Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open canonical Proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Open proxy settings'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
 
       const proxyModeSelect = () => Array.from(container.querySelectorAll('select')).find(select =>
@@ -16247,9 +16247,9 @@ describe('ScriptEditor', () => {
     const debugOptionsToggle = Array.from(container.querySelectorAll<HTMLButtonElement>('.debug-session-bar button')).find(btn => btn.textContent?.includes('Debug options'))!
     await act(async () => { debugOptionsToggle.click() })
     await flushReact()
-    const overridesRegion = container.querySelector('[aria-label="Session Overrides"]')!
+    const overridesRegion = container.querySelector('[aria-label="Debug options"]')!
     expect(overridesRegion.querySelector<HTMLFieldSetElement>('fieldset.replay-options-grid')?.disabled).toBe(true)
-    expect(Array.from(overridesRegion.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Reset session options')?.disabled).toBe(true)
+    expect(Array.from(overridesRegion.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Reset all debug options')?.disabled).toBe(true)
     await act(async () => { debugOptionsToggle.click() })
     await flushReact()
 

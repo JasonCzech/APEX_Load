@@ -149,7 +149,7 @@ describe('CreateTestModal', () => {
         .find(label => label.textContent?.includes(labelText))
         ?.querySelector(selector) as T | undefined
 
-    await clickRuntimeTab('Iteration Pacing')
+    await clickRuntimeTab('Iteration pacing')
     const pacingSelect = controlByLabel<HTMLSelectElement>('Pacing mode', 'select')
     expect(pacingSelect).toBeTruthy()
     if (!pacingSelect) return
@@ -157,14 +157,14 @@ describe('CreateTestModal', () => {
       pacingSelect.value = 'fixed_delay'
       pacingSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const delayInput = controlByLabel<HTMLInputElement>('Post-iteration delay (seconds)', 'input')
+    const delayInput = controlByLabel<HTMLInputElement>('Post-iteration delay (ms)', 'input')
     expect(delayInput).toBeTruthy()
     if (!delayInput) return
     await act(async () => {
-      setInputValue(delayInput, '1.2')
+      setInputValue(delayInput, '1200')
     })
 
-    await clickRuntimeTab('Think Time')
+    await clickRuntimeTab('Think time')
     const distributionSelect = controlByLabel<HTMLSelectElement>('Think time mode', 'select')
     expect(distributionSelect).toBeTruthy()
     if (!distributionSelect) return
@@ -179,7 +179,7 @@ describe('CreateTestModal', () => {
       setInputValue(thinkTimeInput, '900')
     })
 
-    await clickRuntimeTab('Error Handling')
+    await clickRuntimeTab('Error handling')
     const continueOnErrorSelect = container.querySelector('select[aria-label="Continue iteration on action error"]') as HTMLSelectElement | null
     const snapshotOnErrorSelect = container.querySelector('[data-override-path="error_handling.snapshot_on_error"] select') as HTMLSelectElement | null
     expect(continueOnErrorSelect).toBeTruthy()
@@ -243,7 +243,7 @@ describe('CreateTestModal', () => {
     await act(async () => { open.click() })
     const drawer = document.querySelector('[data-testid="create-test-group-runtime-dialog"]') as HTMLElement
     expect(drawer).toBeTruthy()
-    const tab = runtimePanelButton(drawer, 'Iteration Pacing')
+    const tab = runtimePanelButton(drawer, 'Iteration pacing')
     await act(async () => { tab.click() })
     const pacing = Array.from(drawer.querySelectorAll('label')).find(label => label.textContent?.includes('Pacing mode'))?.querySelector('select') as HTMLSelectElement
     await act(async () => { pacing.value = 'fixed_delay'; pacing.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -298,7 +298,7 @@ describe('CreateTestModal', () => {
 
     it('keeps both the drawer edit and the runtime iteration', async () => {
       const drawer = await openDrawer()
-      await act(async () => { runtimePanelButton(drawer, 'Iteration Pacing').click() })
+      await act(async () => { runtimePanelButton(drawer, 'Iteration pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings?.override_fields).toEqual(['run_logic.iterations', 'log.level', 'pacing.type'])
@@ -312,7 +312,7 @@ describe('CreateTestModal', () => {
     it('resets the iteration alongside another drawer edit and keeps the other override', async () => {
       const drawer = await openDrawer()
       await clickIn(drawer, 'Reset Iterations per VUser to inherited')
-      await act(async () => { runtimePanelButton(drawer, 'Iteration Pacing').click() })
+      await act(async () => { runtimePanelButton(drawer, 'Iteration pacing').click() })
       await editPacing(drawer)
       const group = await applyAndSubmit(drawer)
       expect(group.runtime_settings?.override_fields).toEqual(['log.level', 'pacing.type'])
@@ -778,7 +778,7 @@ describe('CreateTestModal', () => {
       expect(container.textContent).not.toContain('Create queued run has unsaved changes')
     } else {
       expect(selected).toHaveBeenCalledExactlyOnceWith('test-1')
-      expect(container.textContent).not.toContain('Unsaved Changes')
+      expect(container.textContent).not.toContain('Unsaved changes')
     }
   })
 
@@ -1335,10 +1335,10 @@ describe('CreateTestModal', () => {
     await click('Cancel')
 
     expect(onClose).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Unsaved Changes')
+    expect(container.textContent).toContain('Unsaved changes')
 
     await click('Keep editing')
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
 
     await click('Cancel')
     await click('Discard changes')
@@ -1364,7 +1364,7 @@ describe('CreateTestModal', () => {
     await click('Cancel')
 
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('Unsaved Changes')
+    expect(container.textContent).not.toContain('Unsaved changes')
   })
 
   it('exposes a labelled modal, focuses the scenario name, and supports Escape', async () => {

@@ -11,6 +11,7 @@ import {
   type HttpSoapOverrideFieldSpec,
   type HttpSoapOverrideTab,
 } from '../runtime-settings/httpSoapOverrideFieldSpecs'
+import { DurationHint } from '../MillisecondsInput'
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
 const EXPLICIT_EMPTY_OPTION = '__explicit_empty__'
@@ -78,6 +79,7 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
               value={typeof value === 'number' && value ? value : ''}
               onChange={event => ctx.setPath(path, zeroInheritsValue(event.target.value))}
               placeholder={overridden && !value ? 'Engine default' : inh(inherited)} />
+            {path.endsWith('_ms') && <DurationHint valueMs={typeof value === 'number' ? value : undefined} />}
           </label>
         )
       }
@@ -87,6 +89,7 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
             value={typeof value === 'number' ? value : ''}
             onChange={event => ctx.setPath(path, event.target.value === '' ? undefined : Number(event.target.value))}
             placeholder={inh(inherited)} />
+          {path.endsWith('_ms') && <DurationHint valueMs={typeof value === 'number' ? value : undefined} />}
         </label>
       )
     case 'select': {
@@ -141,7 +144,8 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
               const entries = event.target.value.split(',').map(entry => entry.trim()).filter(Boolean)
               ctx.setPath(path, entries.length ? entries : undefined)
             }}
-            placeholder={inh(inheritedList, spec.placeholder)} />
+            placeholder={inh(inheritedList)} />
+          {spec.example && <small className="form-hint" data-field-example={path}>For example {spec.example}</small>}
         </label>
       )
     }
@@ -151,7 +155,8 @@ function specControl({ spec, label, ctx }: SpecControlProps): ReactNode {
         <label data-http-soap-spec={path}><span>{label}</span>
           <input className="settings-input" type="text" value={String(value ?? '')}
             onChange={event => ctx.setPath(path, event.target.value || undefined)}
-            placeholder={inh(inherited, spec.placeholder)} />
+            placeholder={inh(inherited)} />
+          {spec.example && <small className="form-hint" data-field-example={path}>For example {spec.example}</small>}
         </label>
       )
     default:

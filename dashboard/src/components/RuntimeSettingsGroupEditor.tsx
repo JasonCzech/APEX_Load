@@ -72,7 +72,7 @@ import {
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
-import { describeEffectiveRuntimeSection } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { describeEffectiveRuntimeSection, effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import {
   ResetToInheritedButton,
   RuntimeOverrideField,
@@ -89,6 +89,12 @@ import { AfterInlineFields } from './runtime-settings/AfterInlineFields'
 import { createInlineOverridePaths } from './runtime-settings/inlineOverridePaths'
 import { protocolsAreAllSoap } from './runtime-settings/soapInactiveSettings'
 import { editorRuntimeFieldLabel as catalogLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+// The editor's layout rules (field grid, sub-panels, summary, source badges,
+// apply panel, HTTP and Java sub-sections) live in these sheets. The editor
+// imports them itself so every host (New test, Create test, plans, Command
+// center, Test Hub) renders it styled, whichever page loaded first.
+import './TestHub.css'
+import './ScriptEditor.css'
 
 export interface RuntimeEditorGroup {
   name: string
@@ -132,7 +138,7 @@ export interface RuntimeSettingsGroupEditorProps {
   scenarioDefaultLabel?: string
   /** Badge label for values no override row sets. A mount that stands for many
    *  groups with no single script (test- or scenario-wide) defaults to
-   *  "Script or engine default", since each group's script still applies. */
+   *  "Script value", since each group's script still applies. */
   inheritedDefaultLabel?: string
   /** The focus group's script settings are not known (still loading, or the
    *  read failed): an inheriting field then resolves to a script value this
@@ -429,11 +435,14 @@ export default function RuntimeSettingsGroupEditor({
   const [resetAllPending, setResetAllPending] = useState(false)
   // The config paths a clicked pill stood for (search hits, else overridden
   // paths); once its group renders, the first one's control takes focus.
+  // An empty list moves focus to the view the pill opened, so keyboard and
+  // screen reader users land on its settings instead of staying on the rail.
   const [railFocusPaths, setRailFocusPaths] = useState<string[] | null>(null)
   const editorRootRef = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!railFocusPaths) return
-    focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)
+    if (!focusRuntimeSettingControl(editorRootRef.current, railFocusPaths)) viewRef.current?.focus()
     setRailFocusPaths(null)
   }, [railFocusPaths])
 
@@ -710,7 +719,7 @@ export default function RuntimeSettingsGroupEditor({
   // Where no row sets a field and the script is unknown, the engine value
   // applies only to groups whose script leaves it unset.
   const summaryValueText = (effective: { value: string; source: RuntimeFieldSource }): string =>
-    scriptValueUnknown && effective.source === 'engine' ? `Script default, else ${effective.value}` : effective.value
+    scriptValueUnknown && effective.source === 'engine' ? `Script value, else ${effective.value}` : effective.value
   const summarySourceLabel = (source: keyof typeof RUNTIME_FIELD_SOURCE_LABEL): string => {
     if (source === 'group') return groupBadgeLabel
     if (source === 'scenario') return scenarioBadgeLabel
@@ -968,7 +977,9 @@ export default function RuntimeSettingsGroupEditor({
         notices.push(`Not applied to ${missing.map(nameOf).join(', ')}: no SOAP WS-Security credentials of its own. Credentials are not copied between groups, so enter them for that group first.`)
       }
       for (const blocked of report?.uncopyableCredentialTargets ?? []) {
-        notices.push(`Not applied to ${nameOf(blocked.target)}: ${blocked.paths.join(', ')} carry credentials, which are never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
+        const fields = blocked.paths.map(effectiveRuntimeFieldLabel).join(', ')
+        const carry = blocked.paths.length === 1 ? 'carries a credential, which is' : 'carry credentials, which are'
+        notices.push(`Not applied to ${nameOf(blocked.target)}: ${fields} ${carry} never copied between groups. Use the section's secret fields in ${groupLabel(focusGroup, index)}, then apply again.`)
       }
       const keptCapture = report?.exchangeCaptureNotCopiedTargets ?? []
       if (keptCapture.length > 0) {
@@ -1026,7 +1037,7 @@ export default function RuntimeSettingsGroupEditor({
   const baseUrlLabels = new Set(scopeProtocols.map(protocol => baseUrlFieldLabel(protocol)))
   const baseUrlLabel = baseUrlLabels.size === 1 ? [...baseUrlLabels][0] : catalogLabel('base_url')
   // The legend lists the kinds this mount's fields can carry, in its own words.
-  // A field reads as Script default only when the mount has a script to read
+  // A field reads as Script value only when the mount has a script to read
   // (fieldSource); scope-wide mounts fold it into their inherited label. The
   // scenario-row kind shows only where that row is this layer or the host
   // passes one below it (fieldSource reads no other).
@@ -1046,7 +1057,7 @@ export default function RuntimeSettingsGroupEditor({
   const selectCanonicalGroup = (groupId: CanonicalRuntimeGroupId, focusPaths: string[]) => {
     setView(groupId)
     setLastGroup(groupId)
-    setRailFocusPaths(focusPaths.length > 0 ? focusPaths : null)
+    setRailFocusPaths(focusPaths)
   }
 
   // The panel's overridden paths that no control on it shows (sub-editor
@@ -1220,7 +1231,7 @@ export default function RuntimeSettingsGroupEditor({
   // overrides the script's Java VUser settings, with the action that clears it.
   const javaOverrideBanner = draft.java_vuser ? (
     <div className="runtime-override-active-banner">
-      <span>Overriding the script's Java VUser settings for this group.</span>
+      <span>Overriding the script's Java VUser settings.</span>
       <button type="button" className="link-button" aria-label="Reset Java VUser settings to inherited" onClick={() => clearField('java_vuser')}>
         Reset to inherited
       </button>
@@ -1520,12 +1531,12 @@ export default function RuntimeSettingsGroupEditor({
       {!hideGroupSelector && groups.length > 1 && (
         <div className="scenario-browser-grid">
           <label>
-            <span>Focus group</span>
+            <span>Script group</span>
             <select
               className="settings-input"
               value={index}
               onChange={event => onFocusChange(Number(event.target.value))}
-              aria-label="Focus group"
+              aria-label="Script group"
             >
               {groups.map((group, groupIndex) => (
                 <option key={`${group.scriptId}-${groupIndex}`} value={groupIndex}>
@@ -1563,10 +1574,12 @@ export default function RuntimeSettingsGroupEditor({
         overrideGroupForPath={railOverrideGroup}
         provenanceKinds={railProvenanceKinds}
         provenanceLabels={railProvenanceLabels}
-        leadingEntry={{ label: 'Summary', active: view === 'summary', onSelect: () => setView('summary'), testId: 'runtime-editor-summary-entry' }}
+        leadingEntry={{ label: 'Summary', active: view === 'summary', onSelect: () => { setView('summary'); setRailFocusPaths([]) }, testId: 'runtime-editor-summary-entry' }}
       />
 
       <div
+        ref={viewRef}
+        tabIndex={-1}
         className="scenario-run-settings-tab-panel runtime-override-tab-panel runtime-override-group-view"
         role="region"
         aria-label={viewGroup ? viewGroup.label : 'Summary'}
@@ -1663,7 +1676,7 @@ export default function RuntimeSettingsGroupEditor({
                 </label>
               )
             })}
-            <button type="button" className="primary-button" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
+            <button type="button" className="btn btn-sm btn-primary" onClick={applyNow} disabled={!applyTargets.some(target => target !== index && target < groups.length)}>
               Apply
             </button>
           </div>

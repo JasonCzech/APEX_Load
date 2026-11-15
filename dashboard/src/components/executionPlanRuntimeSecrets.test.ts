@@ -96,7 +96,9 @@ describe('planEntryRuntimeSecretError', () => {
     expect(planEntryRuntimeSecretError({ http: { auth: { password: ref } } })).toBe('')
     const message = planEntryRuntimeSecretError({ http: { proxy: { password: 'hunter2' } } })
     expect(message).toContain('{{secret.NAME}}')
-    expect(message).toContain('http.proxy.password')
+    // The setting is named as the editors label it, not by its config path.
+    expect(message).toContain('Proxy password')
+    expect(message).not.toContain('http.proxy.password')
     expect(message).not.toContain('hunter2')
   })
 })
@@ -217,6 +219,8 @@ describe('plan entry usernames, JVM arguments and the placeholder', () => {
     expect(planEntryJVMCredentialPaths(row(['-Dalert.mail=ops@example.com', '-Djava.security.krb5.principal=svc@EXAMPLE.COM']))).toEqual([])
     const message = planEntryRuntimeSecretError(row([`-Dkeystore.password=${ref}`]))
     expect(message).toContain('JVM arguments are passed to the Java process as written')
+    expect(message).toContain(', entry 1.')
+    expect(message).not.toContain('java_vuser.additional_vm_parameters')
     expect(message).not.toContain('Use a {{secret.NAME}} reference')
   })
 

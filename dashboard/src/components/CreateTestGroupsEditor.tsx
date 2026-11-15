@@ -9,6 +9,9 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import DialogLayer from './ux/DialogLayer'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import { sameRuntimeOverrideRow } from './scenarioDraftUtils'
+import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import {
   isFieldOverridden,
   isPartialRuntimeDraft,
@@ -128,7 +131,12 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>()
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(group?.runtimeSettings)
   const [touched, setTouched] = useState(false)
-  useModalDialog({ dialogRef, onClose })
+  // Escape, the backdrop, Close and Cancel ask before dropping an edit the group does not have yet.
+  const requestClose = discardGuardedClose(
+    () => touched && !sameRuntimeOverrideRow(draft ? buildRuntimeSettingsPayload(draft) : undefined, group?.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) : undefined),
+    onClose,
+  )
+  useModalDialog({ dialogRef, onClose: requestClose })
   const needsScriptFetch = Boolean(group?.scriptId && !scriptConfigOf(listed))
   useEffect(() => {
     if (!needsScriptFetch || !group?.scriptId) return undefined
@@ -162,10 +170,11 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   })
   const overrides = groups.map((candidate, candidateIndex) => (candidateIndex === index ? draft : candidate.runtimeSettings))
   return (
-    <DialogLayer><div className="modal-overlay create-test-group-runtime-overlay" {...dialogBackdropProps(onClose)}>
+    <DialogLayer><div className="modal-overlay create-test-group-runtime-overlay" {...dialogBackdropProps(requestClose)}>
       <div ref={dialogRef} className="modal modal-wide create-test-group-runtime-dialog" role="dialog" aria-modal="true" aria-labelledby="create-test-group-runtime-title" data-testid="create-test-group-runtime-dialog">
         <div className="modal-header">
           <h3 id="create-test-group-runtime-title">Runtime settings · {label}</h3>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>Close</button>
         </div>
         <div className="modal-form">
           {scriptLoading && <p className="groups-note" role="status">Loading the script's runtime settings…</p>}
@@ -187,8 +196,9 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
             onApplyToGroups={() => {}}
           />
         </div>
+        <p className="groups-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the group. Nothing is saved until you submit the test.</p>
         <div className="modal-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={() => (touched ? onApply(draft) : onClose())}>Apply to group</button>
         </div>
       </div>
@@ -386,8 +396,8 @@ export default function CreateTestGroupsEditor({
                 value={group.initialization}
                 onChange={(event) => onUpdateGroup(idx, { initialization: event.target.value as ScenarioDraftGroup['initialization'] })}
               >
-                <option value="at_runtime">At Runtime</option>
-                <option value="at_once">At Once</option>
+                <option value="at_runtime">At runtime</option>
+                <option value="at_once">At once</option>
               </select>
             </label>
             <label className="medium">

@@ -8,7 +8,7 @@ import { cloneElement, createContext, Fragment, isValidElement, useContext, type
 // inheritedScriptValue.tsx.
 
 /** What an inheriting field shows when its value comes from a script this mount does not know. */
-export const INHERIT_SCRIPT_VALUE = 'Inherit (script default)'
+export const INHERIT_SCRIPT_VALUE = 'Inherit (script value)'
 
 /**
  * Marks the field a host element inside a section-wide control renders, so

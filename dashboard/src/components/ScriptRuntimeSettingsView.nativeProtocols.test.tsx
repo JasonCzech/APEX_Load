@@ -163,7 +163,7 @@ describe('Kafka runtime section', () => {
 
   it('shows the engine fallbacks for an unset timeout and mock partition count', () => {
     render(script('kafka', { kafka: { topic: 'orders' } }), 'kafka')
-    expect(field('config.kafka.timeout_ms').value).toBe('5')
+    expect(field('config.kafka.timeout_ms').value).toBe('5000')
     expect(field('config.kafka.partitions').placeholder).toBe('4')
   })
 
@@ -222,7 +222,7 @@ describe('Database runtime fields', () => {
 
   it('describes the DSN the run uses when the script holds both a DSN and a secret name', () => {
     const summary = () => Array.from(container.querySelectorAll('.section-toggle'))
-      .find(toggle => toggle.querySelector('.section-label')?.textContent === 'Database Runtime')?.querySelector('.section-summary')?.textContent
+      .find(toggle => toggle.querySelector('.section-label')?.textContent === 'Database runtime')?.querySelector('.section-summary')?.textContent
     render(script('database', { database: { driver: 'postgres', dsn: 'postgres://app@db.example.test/orders', dsn_secret: 'ORDERS_DSN' } }), 'database')
     expect(summary()).toBe('DSN configured')
     openGroup('security_proxy_auth')
@@ -239,7 +239,7 @@ describe('Database runtime fields', () => {
     expect(checkbox('Read-only session mode').checked).toBe(false)
     expect(checkbox('Rollback uncommitted transactions on teardown').checked).toBe(false)
     expect(field('config.database.max_open_conns').value).toBe('')
-    type(field('config.database.conn_max_lifetime_ms'), '60')
+    type(field('config.database.conn_max_lifetime_ms'), '60000')
     expect(onUpdateField).toHaveBeenLastCalledWith('config.database', { driver: 'sqlite', conn_max_lifetime_ms: 60000 })
   })
 })
@@ -467,7 +467,7 @@ describe('WebSocket runtime section', () => {
     return label!.querySelector('input')!
   }
   const summary = () => Array.from(container.querySelectorAll('.section-toggle'))
-    .find(toggle => toggle.querySelector('.section-label')?.textContent === 'WebSocket Runtime')
+    .find(toggle => toggle.querySelector('.section-label')?.textContent === 'WebSocket runtime')
     ?.querySelector('.section-summary')?.textContent
 
   it('shows reconnect on when unset, as the engine runs it, in both the summary and the checkbox', () => {

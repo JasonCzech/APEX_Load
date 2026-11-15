@@ -73,7 +73,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
         <select className="settings-input" value={value?.alt_svc_cache ?? ''} aria-invalid={issues.alt_svc_cache ? true : undefined}
           aria-describedby={`${id}-alt-svc-hint${issues.alt_svc_cache ? ` ${id}-alt-svc-error` : ''}`}
           onChange={event => onChange({ alt_svc_cache: (event.target.value || undefined) as HTTPQUICConfig['alt_svc_cache'] })}>
-          <option value="">{overrideLayer ? inheritLabel(inherited?.alt_svc_cache || ALT_SVC_CACHE_OPTIONS[0].value, ALT_SVC_CACHE_OPTIONS) : 'Default (per virtual user)'}</option>
+          <option value="">{overrideLayer ? inheritLabel(inherited?.alt_svc_cache || ALT_SVC_CACHE_OPTIONS[0].value, ALT_SVC_CACHE_OPTIONS) : 'Default (per VUser)'}</option>
           {ALT_SVC_CACHE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           {value?.alt_svc_cache && !ALT_SVC_CACHE_OPTIONS.some(option => option.value === value.alt_svc_cache) && <option value={value.alt_svc_cache} disabled>Unsupported value ({value.alt_svc_cache})</option>}
         </select>

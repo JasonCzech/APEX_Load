@@ -74,8 +74,12 @@ export interface HttpSoapOverrideFieldSpec {
   defaultOn?: boolean
   enabledLabel?: string
   disabledLabel?: string
-  /** Placeholder while nothing is inherited. */
-  placeholder?: string
+  /**
+   * An example value, shown as a hint under the field. The placeholder always
+   * says what the field inherits ("Inherit (not set)"), never an example that
+   * reads like an inherited value.
+   */
+  example?: string
   /** A WS-Security UsernameToken leaf: an override needs a username on the token. */
   requiresUsernameToken?: boolean
   /** The debugger offers a session override for the field. */
@@ -153,16 +157,16 @@ export const HTTP_SOAP_OVERRIDE_FIELD_SPECS: readonly HttpSoapOverrideFieldSpec[
   // Proxy. Proxy mode offers PAC script, which validation refuses without a PAC URL.
   { path: 'http.proxy_mode', kind: 'select', tab: 'proxy', options: PROXY_MODE_OPTIONS, debug: true },
   { path: 'http.proxy.pac_url', kind: 'url', tab: 'proxy', debug: true },
-  { path: 'http.proxy.url', kind: 'text', tab: 'proxy', placeholder: 'http://proxy:8080', debug: true },
+  { path: 'http.proxy.url', kind: 'text', tab: 'proxy', example: 'http://proxy.example.test:8080', debug: true },
   { path: 'http.proxy.username', kind: 'username', tab: 'proxy', debug: true },
   { path: 'http.proxy.password', kind: 'secret', tab: 'proxy', debug: true },
-  { path: 'http.proxy.no_proxy', kind: 'list', tab: 'proxy', placeholder: 'localhost, 127.0.0.1' },
+  { path: 'http.proxy.no_proxy', kind: 'list', tab: 'proxy', example: 'localhost, 127.0.0.1' },
   // Authentication
   { path: 'http.auth.type', kind: 'select', tab: 'authentication', options: AUTH_TYPE_OPTIONS, explicitEmptyLabel: 'None', debug: true },
   { path: 'http.auth.username', kind: 'username', tab: 'authentication', debug: true },
   { path: 'http.auth.password', kind: 'secret', tab: 'authentication', debug: true },
   { path: 'http.auth.token', kind: 'secret', tab: 'authentication', debug: true },
-  { path: 'http.auth.domain', kind: 'text', tab: 'authentication', placeholder: 'NTLM / Negotiate domain', debug: true },
+  { path: 'http.auth.domain', kind: 'text', tab: 'authentication', example: 'CORP (the NTLM or Negotiate domain)', debug: true },
   { path: 'http.auth.hosts', kind: 'list', tab: 'authentication', editor: 'AuthHostsField' },
   // SOAP
   { path: 'soap.version', kind: 'select', tab: 'soap', editor: 'SoapOverrideTab', options: SOAP_VERSION_OPTIONS, debug: true },

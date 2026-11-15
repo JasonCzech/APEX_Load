@@ -451,7 +451,7 @@ describe('CreateTestGroupsEditor', () => {
       // The test-wide row is the layer below the group: its values read as the test's.
       expect(summarySource('Think time')).toBe('Test override')
       await click(dialog()!, 'Reset VUser log level to inherited')
-      expect(summarySource('VUser log level')).toBe('Script default')
+      expect(summarySource('VUser log level')).toBe('Script value')
       expect(onUpdateGroup).not.toHaveBeenCalled()
       await click(dialog()!, 'Apply to group')
       expect(dialog()).toBeNull()
@@ -506,13 +506,54 @@ describe('CreateTestGroupsEditor', () => {
           />,
         )
       })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       await click(container, 'Runtime settings for Buyers')
       await click(dialog()!, 'Reset Pacing to inherited')
       await click(dialog()!, 'Cancel')
+      expect(confirm).toHaveBeenCalledTimes(1)
       await click(container, 'Runtime settings for Buyers')
       expect(summarySource('Pacing')).toBe('Group override')
       await click(dialog()!, 'Apply to group')
       expect(onUpdateGroup).not.toHaveBeenCalled()
+    })
+
+    it('asks before Escape, the backdrop or Close drop an edit, and closes an untouched editor at once', async () => {
+      mockApi({})
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[draftGroup({ name: 'Buyers', runtimeSettings: { log_level: '', auto_transactions: '', pacing: { type: 'fixed_delay', delay_ms: 5 } } })]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={vi.fn()}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+      const pressEscape = async () => {
+        await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+        await flushAll()
+      }
+      await click(container, 'Runtime settings for Buyers')
+      expect(dialog()?.textContent).toContain('Apply keeps these overrides on the group. Nothing is saved until you submit the test.')
+      await pressEscape()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(dialog()).toBeNull()
+
+      await click(container, 'Runtime settings for Buyers')
+      await click(dialog()!, 'Reset Pacing to inherited')
+      await pressEscape()
+      await act(async () => { (document.querySelector('.create-test-group-runtime-overlay') as HTMLElement).click() })
+      await flushAll()
+      await click(dialog()!, 'Close')
+      expect(confirm).toHaveBeenCalledTimes(3)
+      expect(dialog()).not.toBeNull()
+      expect(summarySource('Pacing')).not.toBe('Group override')
+      confirm.mockReturnValue(true)
+      await pressEscape()
+      expect(dialog()).toBeNull()
     })
 
     it('keeps the compact iteration showing the row value when Apply changes another field', async () => {
@@ -591,7 +632,7 @@ describe('CreateTestGroupsEditor', () => {
 
     async function openPacingTab() {
       await click(container, 'Runtime settings for Buyers')
-      const tab = runtimePanelButton(dialog()!, 'Iteration Pacing')
+      const tab = runtimePanelButton(dialog()!, 'Iteration pacing')
       await act(async () => tab.click())
     }
 

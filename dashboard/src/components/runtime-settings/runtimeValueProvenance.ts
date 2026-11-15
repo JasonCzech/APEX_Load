@@ -14,7 +14,7 @@ export const RUNTIME_VALUE_PROVENANCE_LABELS: Readonly<Record<RuntimeValueProven
   session_override: 'Session override',
   group_override: 'Group override',
   scenario_default: 'Scenario default',
-  script: 'Script default',
+  script: 'Script value',
   engine_default: 'Engine default',
 }
 

@@ -69,14 +69,14 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
 
   it('lists only the layers this mount has, in its own words, and never the debug session layer', () => {
     mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://example.test' } }], overrideLabel: 'Test override', scenarioDefault: {} })
-    expect(legend()).toEqual(['Test override', 'Scenario default', 'Script default', 'Engine default'])
+    expect(legend()).toEqual(['Test override', 'Scenario default', 'Script value', 'Engine default'])
 
     // With no row below this layer, no field can read as Scenario default.
     mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http' }], overrideLabel: 'Test override' })
     expect(legend()).toEqual(['Test override', 'Engine default'])
 
     mount({ groups: [{ name: 'Scenario defaults', scriptId: 'scenario' }], applicableProtocols: ['http'], overrideLabel: 'Scenario default' })
-    expect(legend()).toEqual(['Scenario default', 'Script or engine default'])
+    expect(legend()).toEqual(['Scenario default', 'Script value'])
     expect(legend()).not.toContain('Session override')
 
     mount({ groups: [{ name: 'Entry overrides', scriptId: 'plan-entry-overrides' }], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS, overrideLabel: 'Entry override', scenarioDefault: { log_level: 'standard' } })
@@ -111,6 +111,20 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(Array.from(container.querySelectorAll('[data-http-subtab-panel]')).map(panel => panel.getAttribute('data-http-subtab-panel'))).toEqual(['timeouts', 'connection'])
   })
 
+  it('steps heading levels one at a time through every protocol sub-section of a group', () => {
+    const skips = () => {
+      const levels = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(heading => ({ level: Number(heading.tagName[1]), text: heading.textContent }))
+      return levels.filter((heading, index) => index > 0 && heading.level > levels[index - 1].level + 1)
+    }
+    for (const protocol of ['kafka', 'jms', 'grpc', 'soap', 'database', 'eventhubs']) {
+      mount({ groups: [{ name: 'Orders', scriptId: 'p1', protocol }] })
+      for (const id of CANONICAL_RUNTIME_GROUP_IDS) {
+        act(() => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!.click())
+        expect([protocol, id, skips()]).toEqual([protocol, id, []])
+      }
+    }
+  })
+
   it('shows a protocol under each group with that group\'s settings only, and no tab row', () => {
     mount({ groups: [{ name: 'Orders', scriptId: 'k1', protocol: 'kafka' }] })
     const pill = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="runtime-settings-canonical-group-${id}"]`)!
@@ -120,7 +134,7 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(pill('security_proxy_auth').getAttribute('aria-pressed')).toBe('true')
     expect(kafkaGroups()).toEqual(['security_proxy_auth'])
     // Inside the Kafka sub-section the protocol name is not repeated: real headings, short labels.
-    const headings = Array.from(container.querySelectorAll('[data-testid="runtime-kafka-overrides"] h6')).map(heading => heading.textContent)
+    const headings = Array.from(container.querySelectorAll('[data-testid="runtime-kafka-overrides"] h5')).map(heading => heading.textContent)
     expect(headings).toEqual(expect.arrayContaining(['Security', 'OAuth', 'TLS']))
     expect(Array.from(container.querySelectorAll('[data-testid="runtime-kafka-overrides"] label > span')).map(span => span.textContent)).toContain('Security protocol')
     act(() => pill('transport_connections').click())
@@ -271,6 +285,21 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(container.querySelector('[data-runtime-view] [data-override-panel="browser"] [data-override-path="browser.session.preflight_url"]')).toBeTruthy()
     openRuntimeView(container, 'protocol_behavior_session')
     expect(container.querySelector('[data-runtime-view] [data-override-path="browser.session.preflight_url"]')).toBeNull()
+  })
+
+  it('moves focus to the group it opens when a pill stands for no particular field', () => {
+    mount({ groups: [{ name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://example.test' } }], overrideLabel: 'Test override' })
+    const pill = container.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!
+    pill.focus()
+    act(() => pill.click())
+    const view = container.querySelector<HTMLElement>('[data-runtime-view]')!
+    expect(view.getAttribute('data-runtime-view')).toBe('security_proxy_auth')
+    expect(document.activeElement).toBe(view)
+    expect(view.getAttribute('aria-label')).toBe('Security, proxy & auth')
+    expect(view.tabIndex).toBe(-1)
+    // The Summary entry lands on its view too.
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="runtime-editor-summary-entry"]')!.click())
+    expect(document.activeElement).toBe(container.querySelector('[data-runtime-view="summary"]'))
   })
 
   it('opens the JVM sharing search hit in Transport & connections with the choice on screen', () => {

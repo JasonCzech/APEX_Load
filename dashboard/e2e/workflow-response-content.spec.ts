@@ -444,7 +444,7 @@ test('gzip SSE collection extracts sampled events and visibly qualifies the part
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
     await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
     await page.getByRole('button', { name: 'Debug options (0)', exact: true }).click()
-    const options = page.getByRole('region', { name: 'Session Overrides', exact: true })
+    const options = page.getByRole('region', { name: 'Debug options', exact: true })
     await options.getByRole('combobox', { name: 'Evidence capture', exact: true }).selectOption('diagnostic')
     await options.getByRole('button', { name: 'Done', exact: true }).click()
     await page.locator('.topbar-debug-action-run').click()

@@ -14,6 +14,7 @@ import {
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
 } from '../runtime-settings/scenarioOverrideOptions'
+import { DurationHint } from '../MillisecondsInput'
 
 /** log.error_buffer_bytes: its validator's bound, and the ring buffer 0 (unset) uses. */
 const LOG_ERROR_BUFFER_MAX_BYTES = 1048576
@@ -175,6 +176,7 @@ export default function ErrorsLoggingOverrideTab({
               onChange={event => patchErrorHandling({ retry_delay_ms: parseIntegerInput(event.target.value) })}
               placeholder={inh(inheritedError.retry_delay_ms)}
             />
+            <DurationHint valueMs={draft.retry_delay_ms} />
           </label>
         ))}
         {renderField('error_handling.retry_backoff', catalogLabel('error_handling.retry_backoff'), (
@@ -209,6 +211,7 @@ export default function ErrorsLoggingOverrideTab({
               onChange={event => patchErrorHandling({ retry_after_max_ms: event.target.value === '' ? undefined : Math.max(0, Number(event.target.value) || 0) })}
               placeholder={inh(inheritedError.retry_after_max_ms, inheritLabel(runtimeFieldEffectiveDefault('error_handling.retry_after_max_ms')))}
             />
+            <DurationHint valueMs={overridden('error_handling.retry_after_max_ms') ? Number(overrideValue('error_handling.retry_after_max_ms')) : undefined} />
           </label>
         ))}
         {renderField('error_handling.retry_on', catalogLabel('error_handling.retry_on'), (

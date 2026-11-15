@@ -52,11 +52,11 @@ describe('CreateTestRuntimeOverrides', () => {
 
     expect(container.textContent).toContain('Runtime settings overrides')
     expect(container.textContent).not.toMatch(/test-wide|Test-level/)
-    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['Target & identity', 'Think Time', 'Iteration Pacing', 'Run Logic', 'Error Handling', 'HTTP Transport', 'Browser Emulation', 'Web/HTTP']))
+    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['Target & identity', 'Think time', 'Iteration pacing', 'Run logic', 'Error handling', 'HTTP transport', 'Browser emulation', 'Web/HTTP']))
     expect(tabButton('Summary')).toBeTruthy()
     // Single settings object: no cross-group copy panel and no focus dropdown.
     expect(container.textContent).not.toContain('Apply to groups')
-    expect(container.querySelector('select[aria-label="Focus group"]')).toBeNull()
+    expect(container.querySelector('select[aria-label="Script group"]')).toBeNull()
   })
 
   it('shows every protocol-gated section when no group is selected yet', async () => {
@@ -69,7 +69,7 @@ describe('CreateTestRuntimeOverrides', () => {
         />,
       )
     })
-    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['HTTP Transport', 'Web/HTTP', 'Java VUser', 'SOAP', 'WebSocket', 'Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
+    expect(allRuntimePanelLabels(container)).toEqual(expect.arrayContaining(['HTTP transport', 'Web/HTTP', 'Java VUser', 'SOAP', 'WebSocket', 'Kafka', 'JMS', 'Event Hubs', 'gRPC', 'Database', 'Network', 'Appium', 'Java over HTTP']))
   })
 
   it('replaces the whole runtime settings object when a field changes', async () => {
@@ -94,7 +94,7 @@ describe('CreateTestRuntimeOverrides', () => {
     })
 
     await act(async () => {
-      tabButton('Iteration Pacing').click()
+      tabButton('Iteration pacing').click()
     })
     const pacingSelect = Array.from(container.querySelectorAll('select')).find(
       select => select.parentElement?.textContent?.includes('Pacing'),

@@ -21,6 +21,7 @@ import {
   thinkTimeUsesStdDeviation,
 } from '../thinkTimeConfig'
 import { hasRuntimeOverrideValue as hasValue, type RuntimeOverrideTabContext } from './runtimeOverrideTabContext'
+import { DurationHint } from '../MillisecondsInput'
 
 type ThinkTimeSettings = NonNullable<RuntimeSettingsOverride['think_time']>
 
@@ -161,13 +162,13 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
         {thinkTimeUsesMean(fieldMode) && field('think_time.mean_ms', catalogLabel('think_time.mean_ms'), (
           <label>
             <span>{catalogLabel('think_time.mean_ms')}</span>
-            <input className="settings-input" type="number" min={0} value={draft.think_time?.mean_ms ?? ''} disabled={Boolean(effectiveThink.ignore)} onChange={event => patchThinkTime({ mean_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.mean_ms)} />
+            <input className="settings-input" type="number" min={0} value={draft.think_time?.mean_ms ?? ''} disabled={Boolean(effectiveThink.ignore)} onChange={event => patchThinkTime({ mean_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.mean_ms)} /><DurationHint valueMs={draft.think_time?.mean_ms} />
           </label>
         ))}
         {thinkTimeUsesStdDeviation(fieldMode) && field('think_time.std_ms', catalogLabel('think_time.std_ms'), (
           <label>
             <span>{catalogLabel('think_time.std_ms')}</span>
-            <input className="settings-input" type="number" min={0} value={draft.think_time?.std_ms ?? ''} onChange={event => patchThinkTime({ std_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.std_ms)} />
+            <input className="settings-input" type="number" min={0} value={draft.think_time?.std_ms ?? ''} onChange={event => patchThinkTime({ std_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.std_ms)} /><DurationHint valueMs={draft.think_time?.std_ms} />
           </label>
         ))}
         {thinkTimeShowsBounds(fieldMode) && (
@@ -175,13 +176,13 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
             {field('think_time.min_ms', catalogLabel('think_time.min_ms'), (
               <label>
                 <span>{minLabel}</span>
-                <input className="settings-input" type="number" min={0} value={draft.think_time?.min_ms ?? ''} onChange={event => patchThinkTime({ min_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.min_ms)} />
+                <input className="settings-input" type="number" min={0} value={draft.think_time?.min_ms ?? ''} onChange={event => patchThinkTime({ min_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.min_ms)} /><DurationHint valueMs={draft.think_time?.min_ms} />
               </label>
             ))}
             {field('think_time.max_ms', catalogLabel('think_time.max_ms'), (
               <label>
                 <span>{maxLabel}</span>
-                <input className="settings-input" type="number" min={0} value={draft.think_time?.max_ms ?? ''} onChange={event => patchThinkTime({ max_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.max_ms)} />
+                <input className="settings-input" type="number" min={0} value={draft.think_time?.max_ms ?? ''} onChange={event => patchThinkTime({ max_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.max_ms)} /><DurationHint valueMs={draft.think_time?.max_ms} />
                 {effectiveMode === 'exponential' && (
                   // Mirrors engine computeThinkTime: the draw is capped at max_ms × 4, then the multiplier applies, then the cap.
                   <small className="form-hint" data-testid="think-time-exponential-cap-help">
@@ -207,13 +208,13 @@ export default function ThinkTimeOverrideTab({ ctx, effective, inherited, draftS
         {field('think_time.limit_ms', catalogLabel('think_time.limit_ms'), (
           <label>
             <span>{catalogLabel('think_time.limit_ms')}</span>
-            <input className="settings-input" type="number" min={0} value={draft.think_time?.limit_ms ?? ''} onChange={event => patchThinkTime({ limit_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.limit_ms)} />
+            <input className="settings-input" type="number" min={0} value={draft.think_time?.limit_ms ?? ''} onChange={event => patchThinkTime({ limit_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder={inh(inheritedThink.limit_ms)} /><DurationHint valueMs={draft.think_time?.limit_ms} />
           </label>
         ))}
         {field('think_time.ignore', catalogLabel('think_time.ignore'), (
           <TriStateOverrideSelect
             label={catalogLabel('think_time.ignore')}
-            hint="Bypass scripted think times for this group."
+            hint="Bypass scripted think times."
             value={boolOverride('think_time.ignore')}
             inheritedValue={triInherited('think_time.ignore', Boolean(inheritedThink.ignore), Boolean(effectiveThink.ignore))}
             onChange={next => (next === undefined ? resetPaths('think_time.ignore') : patchThinkTime({ ignore: next }))}

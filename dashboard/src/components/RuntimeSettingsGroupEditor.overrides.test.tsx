@@ -151,7 +151,7 @@ const SOAP_GROUP: RuntimeEditorGroup = {
 describe('RuntimeSettingsGroupEditor canonical rail', () => {
   it('mounts the 7-group rail in scenario mode and opens the tab holding each group', () => {
     mount({ group: HTTP_GROUP })
-    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Scenario VUsers runtime overrides')
+    expect(container.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Runtime overrides')
     const pills = Array.from(container.querySelectorAll('[data-testid^="runtime-settings-canonical-group-"][data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
     expect(pills).toEqual(['target_identity', 'run_logic_pacing', 'think_time', 'transport_connections', 'security_proxy_auth', 'protocol_behavior_session', 'errors_logging_diagnostics'])
 
@@ -171,7 +171,7 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     click(container.querySelector('[data-testid="runtime-editor-summary-entry"]')!)
     expect(container.querySelector('.runtime-override-summary')).toBeTruthy()
     expect(container.querySelector('.runtime-canonical-group-pill.active[data-canonical-group]')).toBeNull()
-    clickTab('Think Time')
+    clickTab('Think time')
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-think_time"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 
@@ -183,6 +183,42 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     // The pill stood for the overridden timeouts: the first one takes focus.
     expect(document.activeElement?.closest('[data-http-subtab-panel]')?.getAttribute('data-http-subtab-panel')).toBe('timeouts')
   })
+
+  it('keeps the persistent HTTP summary out of the live regions, so field edits do not re-announce it', () => {
+    mount({ group: HTTP_GROUP })
+    click(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')!)
+    const summary = container.querySelector('.http-settings-persistent-summary')
+    expect(summary?.textContent).toContain('Effective HTTP settings')
+    expect(summary?.getAttribute('role')).toBeNull()
+    expect(summary?.closest('[role="status"], [aria-live]')).toBeNull()
+  })
+})
+
+describe('RuntimeSettingsGroupEditor inherit placeholders', () => {
+  it('says what each override input inherits, never an example that reads like an inherited value', () => {
+    const allowed = /^(Inherit \(|Stored |Cleared|No value|No entries|Engine default|Required)/
+    for (const protocol of ['http', 'soap', 'kafka', 'jms', 'grpc', 'database', 'websocket', 'browser']) {
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount({ group: { name: 'Group', scriptId: `g-${protocol}`, protocol, scriptConfig: { base_url: '' } } })
+      for (const pill of Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid^="runtime-settings-canonical-group-"][data-canonical-group]')).map(item => item.getAttribute('data-canonical-group'))) {
+        click(container.querySelector(`[data-testid="runtime-settings-canonical-group-${pill}"]`)!)
+        const offending = Array.from(container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-override-path] input:not([type="checkbox"]):not([type="radio"]), [data-override-path] textarea'))
+          .filter(input => !input.closest('.runtime-override-kv-row'))
+          .filter(input => input.placeholder !== '' && !allowed.test(input.placeholder))
+          .map(input => `${input.closest('[data-override-path]')?.getAttribute('data-override-path')}: ${input.placeholder}`)
+        expect([protocol, pill, offending]).toEqual([protocol, pill, []])
+      }
+    }
+  })
+
+  it('moves the proxy examples into hints beside their fields', () => {
+    mount({ group: HTTP_GROUP })
+    click(container.querySelector('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!)
+    expect(control<HTMLInputElement>('Proxy server URL', 'input').placeholder).toBe('Inherit (not set)')
+    expect(container.querySelector('[data-field-example="http.proxy.url"]')?.textContent).toBe('For example http://proxy.example.test:8080')
+    expect(container.querySelector('[data-field-example="http.proxy.no_proxy"]')?.textContent).toBe('For example localhost, 127.0.0.1')
+  })
 })
 
 describe('RuntimeSettingsGroupEditor override fields', () => {
@@ -191,7 +227,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     clickTab('Target & identity')
     const input = control<HTMLInputElement>('Base URL', 'input')
     expect(input.placeholder).toBe('Inherit (https://script.example.com)')
-    expect(badgeText('base_url')).toBe('Script default')
+    expect(badgeText('base_url')).toBe('Script value')
     setInput(input, 'https://staging.example.com')
     expect(payload()).toEqual({ base_url: 'https://staging.example.com', override_fields: ['base_url'] })
     expect(badgeText('base_url')).toBe('Group override')
@@ -313,7 +349,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     clickTab('SOAP')
     const ttl = control<HTMLInputElement>('Timestamp TTL (seconds)', 'input')
     expect(ttl.min).toBe('1')
-    expect(ttl.placeholder).toBe('Not sent')
+    expect(ttl.placeholder).toBe('Inherit (not sent)')
     expect(container.textContent).toContain('A TTL override sends a wsu:Timestamp on every request')
     setInput(ttl, '0')
     // 0 is not "off" at run time (it means the 300 s default), so it is not written.
@@ -360,7 +396,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     }
     mount({ group: inheritedTimestamp })
     clickTab('SOAP')
-    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('300 (default)')
+    expect(control<HTMLInputElement>('Timestamp TTL (seconds)', 'input').placeholder).toBe('Inherit (default 300)')
   })
 
   it('round-trips a stored WS-Security password as [REDACTED], clears it with "", and replaces it when typed', () => {
@@ -439,7 +475,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
 
   it('adds TLS max version with the HTTP/3 incompatibility warning, auth domain and hosts', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { version: '3' } } } })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('TLS / SSL')
     expect(container.querySelector('[data-testid="tls-max-version-http3-warning"]')).toBeNull()
     setSelect(control<HTMLSelectElement>('Maximum TLS version', 'select'), '1.2')
@@ -475,9 +511,24 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
     expect(container.querySelector('[data-testid="tls-skip-verify-warning"]')).not.toBeNull()
   })
 
+  it('says an empty auth hosts field inherits every host only while this layer does not override it', () => {
+    mount({ group: HTTP_GROUP })
+    clickTab('Authentication')
+    const hosts = () => container.querySelector('input[aria-label="Auth hosts"]') as HTMLInputElement
+    expect(hosts().placeholder).toBe('Inherit (every host)')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { auth: { hosts: ['shop.example.com'] } } } } })
+    clickTab('Authentication')
+    setInput(hosts(), '')
+    expect(payload()?.override_fields).toEqual(['http.auth.hosts'])
+    expect(hosts().value).toBe('')
+    expect(hosts().placeholder).toBe('Every host (replaces the inherited hosts)')
+  })
+
   it('adds retry, logging and cache-for-new-user overrides with catalog option values', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', error_handling: { retry_on: ['5xx'] } } } })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     setSelect(control<HTMLSelectElement>('Retry backoff strategy', 'select'), 'retry_after')
     setSelect(control<HTMLSelectElement>('Honor HTTP Retry-After header', 'select'), 'true')
     // Nothing below sets the cap: the engine's built-in 60 s applies, not 0.
@@ -501,7 +552,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
       ],
     })
 
-    clickTab('Browser Emulation')
+    clickTab('Browser emulation')
     setSelect(control<HTMLSelectElement>('Clear cache when simulating a new user', 'select'), 'true')
     expect(payload()?.browser_emulation).toEqual({ cache: { clear_cache_for_new_user: true } })
   })
@@ -511,7 +562,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
 
   it('does not let the last inherited retry condition be unticked into a silent retry-on-everything', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', error_handling: { max_retries: 3, retry_on: ['5xx'] } } } })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const retryOn5xx = retryOnBox('5xx')
     const anyError = retryOnBox('Any error (no filter)')
     expect(retryOn5xx.checked).toBe(true)
@@ -532,7 +583,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
 
   it('shows no inherited filter as Any error and returns to it through Any error', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     expect(retryOnBox('Any error (no filter)').checked).toBe(true)
     click(retryOnBox('429'))
     expect(payload()).toEqual({ error_handling: { retry_on: ['429'] }, override_fields: ['error_handling.retry_on'] })
@@ -547,7 +598,7 @@ describe('RuntimeSettingsGroupEditor override fields', () => {
 describe('RuntimeSettingsGroupEditor three-state booleans', () => {
   it('overrides a script true to false and Inherit returns it to the script', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { keep_alive: true, cookies_enabled: false, tls: { insecure_skip_verify: true } } } } })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     const keepAlive = control<HTMLSelectElement>('Keep connections alive', 'select')
     expect(keepAlive.options[0].textContent).toBe('Inherit (Enabled)')
@@ -558,7 +609,7 @@ describe('RuntimeSettingsGroupEditor three-state booleans', () => {
     setSelect(control<HTMLSelectElement>('Keep connections alive', 'select'), '')
     expect(latest).toBeUndefined()
 
-    clickTab('Session & Cache')
+    clickTab('Session & cache')
     const cookies = control<HTMLSelectElement>('Enable cookie jar', 'select')
     expect(cookies.options[0].textContent).toBe('Inherit (Disabled)')
     setSelect(cookies, 'true')
@@ -570,14 +621,14 @@ describe('RuntimeSettingsGroupEditor three-state booleans', () => {
     setSelect(skip, 'false')
     expect(payload()?.http).toEqual({ cookies_enabled: true, tls: { insecure_skip_verify: false } })
 
-    clickTab('Request Defaults')
+    clickTab('Request defaults')
     setSelect(control<HTMLSelectElement>('Propagate W3C traceparent header', 'select'), 'false')
     expect(payload()?.override_fields).toEqual(['http.cookies_enabled', 'http.tls.insecure_skip_verify', 'http.traceparent'])
   })
 
   it('keeps continue-on-error on by default and lets the group disable it or inherit again', () => {
     mount({ group: HTTP_GROUP, engineDefaults: { base_url: '', error_handling: { continue_on_error: false } } })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     const select = control<HTMLSelectElement>('Continue iteration on action error', 'select')
     expect(select.options[0].textContent).toBe('Inherit (Enabled)')
     setSelect(select, 'false')
@@ -590,7 +641,7 @@ describe('RuntimeSettingsGroupEditor three-state booleans', () => {
 describe('RuntimeSettingsGroupEditor field names', () => {
   it('names an edited field the way the effective view, preview and run report do', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     setSelect(control<HTMLSelectElement>(effectiveRuntimeFieldLabel('error_handling.continue_on_error'), 'select'), 'false')
     setInput(control<HTMLInputElement>(effectiveRuntimeFieldLabel('error_handling.max_retries'), 'input'), '3')
     const summary = buildEffectiveRuntimeSummary({ name: 'Api', protocol: 'http', row: payload() as RuntimeSettingsOverride })
@@ -607,8 +658,8 @@ describe('RuntimeSettingsGroupEditor two-state HTTP controls', () => {
 
   it('shows only the three-state cookie, cache and trace context controls in override mode', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('HTTP Transport')
-    clickTab('Session & Cache')
+    clickTab('HTTP transport')
+    clickTab('Session & cache')
     const session = labelTexts()
     // The two-state checkboxes Author shows are not offered; each field is a three-state select.
     const checkboxLabels = Array.from(container.querySelectorAll('label'))
@@ -618,7 +669,7 @@ describe('RuntimeSettingsGroupEditor two-state HTTP controls', () => {
     expect(session).toEqual(expect.arrayContaining(['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache']))
     for (const label of ['Enable cookie jar', 'Clear cookies each iteration', 'Enable HTTP response cache']) control<HTMLSelectElement>(label, 'select')
 
-    clickTab('Request Defaults')
+    clickTab('Request defaults')
     const request = labelTexts()
     expect(request).not.toContain('Trace context')
     expect(request).not.toContain('Generated trace sampling')
@@ -636,7 +687,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
       applicableProtocols: ['http'],
     })
     clickTab('Target & identity')
-    expect(badgeText('base_url')).toBe('Script or engine default')
+    expect(badgeText('base_url')).toBe('Script value')
     setInput(control<HTMLInputElement>('Base URL', 'input'), 'https://staging.example.com')
     expect(badgeText('base_url')).toBe('Test override')
   })
@@ -661,11 +712,11 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
       engineDefaults: { base_url: '', http: { tls_timeout_ms: 10000 } },
       initial: runtimeDraftFromOverride({ http: { request_timeout_ms: 5000, max_redirects: 3 }, override_fields: ['http.request_timeout_ms', 'http.max_redirects'] }),
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     expect(badgeText('http.request_timeout_ms')).toBe('Group override')
     expect(badgeText('http.idle_timeout_ms')).toBe('Scenario default')
-    expect(badgeText('http.connect_timeout_ms')).toBe('Script default')
+    expect(badgeText('http.connect_timeout_ms')).toBe('Script value')
     expect(badgeText('http.tls_timeout_ms')).toBe('Engine default')
     expect(resetButton('http.idle_timeout_ms')).toBeNull()
     const reset = resetButton('http.request_timeout_ms')
@@ -689,7 +740,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
 
   it('gives a sub-editor field its badge and reset in place, not in the panel list', () => {
     mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride({ http: { page_timeout_ms: 30000, request_timeout_ms: 5000 }, override_fields: ['http.page_timeout_ms', 'http.request_timeout_ms'] }) })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     // The whole-page timeout lives in the shared replay-policy editor.
     expect(badgeText('http.page_timeout_ms')).toBe('Group override')
@@ -708,7 +759,8 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
     expect(list).toBeTruthy()
     const entry = list!.querySelector('li[data-override-path="http"]')!
     expect(entry.querySelector('.runtime-override-panel-label')?.textContent).toBe(effectiveRuntimeFieldLabel('http'))
-    expect(entry.querySelector('code')?.textContent).toBe('http')
+    // The config path stays on hover.
+    expect(entry.querySelector('.runtime-override-panel-label')?.getAttribute('title')).toBe('http')
     click(entry.querySelector(`button[aria-label="Reset ${effectiveRuntimeFieldLabel('http')} to inherited"]`)!)
     expect(container.querySelector('[data-testid="runtime-override-panel-list"]')).toBeNull()
   })
@@ -717,7 +769,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
 describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
   it('offers open-workload arrival settings only on an open TPS workload', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', run_logic: { workload_model: 'open' }, pacing: { type: 'tps', tps: 5 } } } })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-open-workload-notice"]')).toBeTruthy()
     setSelect(control<HTMLSelectElement>('Arrival process', 'select'), 'gamma')
     // Gamma arrivals fail validation without a burstiness above 0.
@@ -726,14 +778,14 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
     click(button('Add rate stage'))
     expect(payload()?.pacing).toEqual({ arrival_process: 'gamma', burstiness: 1, seed: 0, rate_stages: [{ duration_seconds: 30, target_tps: 5 }] })
 
-    clickTab('Run Logic')
+    clickTab('Run logic')
     setInput(control<HTMLInputElement>('Maximum in-flight iterations', 'input'), '40')
     expect(payload()?.run_logic).toEqual({ max_in_flight: 40 })
   })
 
   it('offers to clear leftover arrival settings on a closed workload with explicit empties', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', pacing: { type: 'tps', tps: 2, arrival_process: 'poisson', seed: 7 } as ScriptConfig['pacing'] } } })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('select[aria-label="Arrival process"]')).toBeNull()
     expect(container.querySelector('[data-testid="pacing-open-only-settings-notice"]')).toBeTruthy()
     click(button('Clear open-workload settings'))
@@ -742,7 +794,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
 
   it('choosing the open workload model also overrides pacing to TPS at a positive rate', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', pacing: { type: 'fixed_delay', delay_ms: 100 } } } })
-    clickTab('Run Logic')
+    clickTab('Run logic')
     expect(container.querySelector('input[aria-label="Maximum in-flight iterations"]')).toBeNull()
     setSelect(control<HTMLSelectElement>('Workload arrival model', 'select'), 'open')
     expect(payload()).toEqual({
@@ -754,38 +806,38 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
 
   it('edits termination mode and shows run logic blocks read-only', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', run_logic: { blocks: [{ name: 'Browse', mode: 'random', children: [{ action: 'a' }, { action: 'b' }] }] } } } })
-    clickTab('Run Logic')
+    clickTab('Run logic')
     const termination = control<HTMLSelectElement>('Termination mode', 'select')
     expect(Array.from(termination.options).map(option => option.value)).toEqual(['', 'duration', 'iterations'])
     setSelect(termination, 'iterations')
     expect(payload()).toEqual({ run_logic: { termination_mode: 'iterations' }, override_fields: ['run_logic.termination_mode'] })
     expect(container.querySelector('[data-testid="run-logic-termination-iterations-hint"]')?.textContent).toContain("the run itself ends by the scenario's own termination setting")
     expect(container.querySelector('[data-testid="run-logic-blocks-summary"]')?.textContent).toContain('Browse · random · 2 steps')
-    expect(badgeText('run_logic.blocks')).toBe('Script default')
+    expect(badgeText('run_logic.blocks')).toBe('Script value')
   })
 
   it('shows the LLM quota editor for a group with LLM actions', () => {
     mount({ group: { ...HTTP_GROUP, scriptActions: [{ name: 'chat', type: 'llm_request' } as NonNullable<RuntimeEditorGroup['scriptActions']>[number]] } })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeTruthy()
     setInput(control<HTMLInputElement>('Tokens per minute (TPM)', 'input'), '60000')
     expect(payload()).toEqual({ pacing: { quota: { tpm: 60000 } }, override_fields: ['pacing.quota.tpm'] })
     act(() => root.unmount())
     root = createRoot(container)
     mount({ group: { ...HTTP_GROUP, scriptActions: [] } })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
   })
 
   it('offers the LLM quota editor when the host does not know the script actions', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeTruthy()
   })
 
   it('Pacing Inherit keeps a quota TPM override, which applies in every pacing mode', () => {
     mount({ group: { ...HTTP_GROUP, scriptActions: [{ name: 'chat', type: 'llm_request' } as NonNullable<RuntimeEditorGroup['scriptActions']>[number]] } })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     setSelect(control<HTMLSelectElement>('Pacing mode', 'select'), 'fixed_delay')
     setInput(control<HTMLInputElement>('Tokens per minute (TPM)', 'input'), '60000')
     expect(payload()?.override_fields).toEqual(['pacing.type', 'pacing.quota.tpm'])
@@ -801,7 +853,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
         override_fields: ['pacing.type', 'pacing.delay_ms', 'pacing.tps', 'pacing.arrival_process', 'pacing.burstiness', 'pacing.seed', 'pacing.rate_stages'],
       }),
     })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     setSelect(control<HTMLSelectElement>('Pacing mode', 'select'), '')
     expect(payload()).toEqual({
       pacing: { arrival_process: 'poisson', burstiness: 2, seed: 7, rate_stages: [{ duration_seconds: 30, target_tps: 5 }] },
@@ -811,7 +863,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
 
   it('offers exponential think time through the one think time mode control', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Think Time')
+    clickTab('Think time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'exponential')
     expect(payload()?.think_time).toMatchObject({ type: 'exponential', distribution: 'exponential' })
     // The distribution has no select of its own, so no path can pair another type with it.
@@ -841,7 +893,7 @@ describe('RuntimeSettingsGroupEditor pacing and run logic', () => {
 describe('RuntimeSettingsGroupEditor review fixes', () => {
   it('drops the exponential distribution when think time moves to another type', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Think Time')
+    clickTab('Think time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'exponential')
     expect(payload()?.think_time).toMatchObject({ type: 'exponential', distribution: 'exponential' })
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'fixed')
@@ -853,7 +905,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
 
   it('writes an explicit empty distribution over an inherited exponential one', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', think_time: { type: 'exponential', distribution: 'exponential', mean_ms: 1000 } as NonNullable<ScriptConfig['think_time']> } } })
-    clickTab('Think Time')
+    clickTab('Think time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'gaussian')
     expect(payload()?.think_time?.type).toBe('gaussian')
     expect(payload()?.override_fields).toContain('think_time.distribution')
@@ -862,7 +914,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
 
   it('keeps a uniform distribution only for the uniform type', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', think_time: { type: 'uniform', distribution: 'uniform', min_ms: 10, max_ms: 20 } as NonNullable<ScriptConfig['think_time']> } } })
-    clickTab('Think Time')
+    clickTab('Think time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'fixed')
     expect(payload()?.override_fields).toContain('think_time.distribution')
     expect((payload()?.think_time as { distribution?: string } | undefined)?.distribution ?? '').toBe('')
@@ -870,14 +922,14 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
 
   it('shows clear cache for a new user as enabled when no layer sets it', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Browser Emulation')
+    clickTab('Browser emulation')
     expect(control<HTMLSelectElement>('Clear cache when simulating a new user', 'select').options[0].textContent).toBe('Inherit (Enabled)')
   })
 
   it('resets both cache paths from the HTTP cache field reset', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig } })
-    clickTab('HTTP Transport')
-    clickTab('Session & Cache')
+    clickTab('HTTP transport')
+    clickTab('Session & cache')
     setSelect(control<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'false')
     expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
     click(resetButton('http.cache_enabled')!)
@@ -891,8 +943,8 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },
       initial: runtimeDraftFromOverride({ pacing: { type: 'fixed_delay', delay_ms: 250 }, override_fields: ['pacing'] } as RuntimeSettingsOverride),
     })
-    clickTab('HTTP Transport')
-    clickTab('Session & Cache')
+    clickTab('HTTP transport')
+    clickTab('Session & cache')
     setSelect(control<HTMLSelectElement>('Enable HTTP response cache', 'select'), 'false')
     expect(payload()?.override_fields).toEqual(expect.arrayContaining(['http.cache_enabled', 'browser_emulation.cache.simulate_cache']))
     clickTab('Summary')
@@ -942,8 +994,8 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', browser_emulation: { cache: { simulate_cache: true } } } as ScriptConfig },
       initial: runtimeDraftFromOverride({ browser_emulation: { cache: { simulate_cache: false } }, override_fields: ['browser_emulation.cache.simulate_cache'] } as RuntimeSettingsOverride),
     })
-    clickTab('HTTP Transport')
-    clickTab('Session & Cache')
+    clickTab('HTTP transport')
+    clickTab('Session & cache')
     expect(badgeText('http.cache_enabled')).toBe('Group override')
     click(resetButton('http.cache_enabled')!)
     expect(latest).toBeUndefined()
@@ -967,7 +1019,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
 
   it('offers the LLM quota editor on scenario- and test-wide mounts', () => {
     mount({ group: { name: 'Scenario defaults', scriptId: 'defaults' }, applicableProtocols: ['http'] })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeTruthy()
     setInput(control<HTMLInputElement>('Tokens per minute (TPM)', 'input'), '60000')
     expect(payload()).toEqual({ pacing: { quota: { tpm: 60000 } }, override_fields: ['pacing.quota.tpm'] })
@@ -975,7 +1027,7 @@ describe('RuntimeSettingsGroupEditor review fixes', () => {
     root = createRoot(container)
     latest = undefined
     mount({ group: { name: 'Scenario defaults', scriptId: 'defaults' }, applicableProtocols: ['http'], scopeUsesLLMActions: false })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     expect(container.querySelector('[data-testid="pacing-quota-editor"]')).toBeNull()
   })
 })
@@ -991,7 +1043,7 @@ describe('RuntimeSettingsGroupEditor HTTP credential lifecycle', () => {
 
   it('shows masked HTTP credentials as placeholders and replaces them with only the typed text', () => {
     mount({ group: HTTP_GROUP, initial: storedAuth() })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Authentication')
     const password = control<HTMLInputElement>('Authentication password', 'input')
     expect(password.type).toBe('password')
@@ -1013,7 +1065,7 @@ describe('RuntimeSettingsGroupEditor HTTP credential lifecycle', () => {
 
   it('restores the mask when typed text over a stored HTTP credential is erased', () => {
     mount({ group: HTTP_GROUP, initial: storedAuth() })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Authentication')
     for (const label of ['Authentication password', 'Bearer token', 'Authentication username']) {
       setInput(control<HTMLInputElement>(label, 'input'), 'x')
@@ -1029,7 +1081,7 @@ describe('RuntimeSettingsGroupEditor HTTP credential lifecycle', () => {
 
   it('Clear stored secret sends an explicit empty HTTP credential', () => {
     mount({ group: HTTP_GROUP, initial: storedAuth() })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Authentication')
     const clear = fieldFor('http.auth.password').querySelector('.runtime-override-secret-clear') as HTMLButtonElement
     click(clear)
@@ -1051,7 +1103,7 @@ describe('RuntimeSettingsGroupEditor think time Inherit', () => {
         override_fields: ['think_time.type', 'think_time.mean_ms', 'think_time.multiplier'],
       }),
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), '')
     expect(payload()).toEqual({ think_time: { multiplier: 2 }, override_fields: ['think_time.multiplier'] })
   })
@@ -1064,7 +1116,7 @@ describe('RuntimeSettingsGroupEditor think time Inherit', () => {
         override_fields: ['think_time.type', 'think_time.min_ms', 'think_time.max_ms', 'think_time.distribution', 'think_time.limit_ms'],
       }),
     })
-    clickTab('Think Time')
+    clickTab('Think time')
     click(resetButton('think_time.type')!)
     expect(payload()).toEqual({
       think_time: { limit_ms: 5000 },
@@ -1074,7 +1126,7 @@ describe('RuntimeSettingsGroupEditor think time Inherit', () => {
 
   it('Distribution Inherit drops the distribution the exponential type forced', () => {
     mount({ group: HTTP_GROUP })
-    clickTab('Think Time')
+    clickTab('Think time')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), 'exponential')
     setSelect(control<HTMLSelectElement>('Think time mode', 'select'), '')
     expect(latest).toBeUndefined()
@@ -1087,13 +1139,13 @@ describe('RuntimeSettingsGroupEditor v1 whole-section rows', () => {
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { keep_alive: false, cookies_enabled: false } } },
       initial: runtimeDraftFromOverride({ http: { request_timeout_ms: 5000 } as RuntimeSettingsOverride['http'] }),
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     const keepAlive = control<HTMLSelectElement>('Keep connections alive', 'select')
     expect(keepAlive.value).toBe('')
     // The v1 section replaces the script's http, so the engine default (enabled) runs.
     expect(keepAlive.options[0].textContent).toBe('Inherit (Enabled)')
-    clickTab('Session & Cache')
+    clickTab('Session & cache')
     expect(control<HTMLSelectElement>('Enable cookie jar', 'select').options[0].textContent).toBe('Inherit (Enabled)')
   })
 
@@ -1102,14 +1154,14 @@ describe('RuntimeSettingsGroupEditor v1 whole-section rows', () => {
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { keep_alive: false, cookies_enabled: false } } },
       initial: runtimeDraftFromOverride({ http: { request_timeout_ms: 5000, max_redirects: 3 } as RuntimeSettingsOverride['http'] }),
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     click(resetButton('http.max_redirects')!)
     // The split lists keep_alive with no value; Go applies nil, which keeps it on.
     const keepAlive = control<HTMLSelectElement>('Keep connections alive', 'select')
     expect(keepAlive.value).toBe('')
     expect(keepAlive.options[0].textContent).toBe('Inherit (Enabled)')
-    clickTab('Session & Cache')
+    clickTab('Session & cache')
     const cookies = control<HTMLSelectElement>('Enable cookie jar', 'select')
     expect(cookies.value).toBe('')
     expect(cookies.options[0].textContent).toBe('Inherit (Enabled)')
@@ -1120,7 +1172,7 @@ describe('RuntimeSettingsGroupEditor v1 whole-section rows', () => {
       group: HTTP_GROUP,
       initial: runtimeDraftFromOverride({ error_handling: { max_retries: 2, retry_delay_ms: 100 } as RuntimeSettingsOverride['error_handling'] }),
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     click(resetButton('error_handling.max_retries')!)
     const select = control<HTMLSelectElement>('Continue iteration on action error', 'select')
     expect(select.value).toBe('')
@@ -1140,13 +1192,13 @@ describe('RuntimeSettingsGroupEditor plain-bool reload', () => {
       },
       initial: runtimeDraftFromOverride({ override_fields: ['error_handling.honor_retry_after', 'http.tls.insecure_skip_verify'] }),
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     expect(control<HTMLSelectElement>('Honor HTTP Retry-After header', 'select').value).toBe('false')
     expect(badgeText('error_handling.honor_retry_after')).toBe('Group override')
     // Inherit is a real change back to the script's Enabled.
     setSelect(control<HTMLSelectElement>('Honor HTTP Retry-After header', 'select'), '')
     expect(payload()?.override_fields).toEqual(['http.tls.insecure_skip_verify'])
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('TLS / SSL')
     expect(control<HTMLSelectElement>('Skip server certificate verification', 'select').value).toBe('false')
   })
@@ -1156,7 +1208,7 @@ describe('RuntimeSettingsGroupEditor plain-bool reload', () => {
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { keep_alive: false } } },
       initial: runtimeDraftFromOverride({ override_fields: ['http.keep_alive'] }),
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     expect(control<HTMLSelectElement>('Keep connections alive', 'select').value).toBe('')
   })
@@ -1176,7 +1228,7 @@ describe('RuntimeSettingsGroupEditor v1 section credentials', () => {
     } as ScriptConfig,
   }
   const expectCleared = () => {
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Authentication')
     for (const label of ['Authentication password', 'Bearer token', 'Authentication username']) {
       expect(control<HTMLInputElement>(label, 'input').placeholder).toBe('Cleared')
@@ -1203,21 +1255,21 @@ describe('RuntimeSettingsGroupEditor v1 section credentials', () => {
 
   it('does not echo a password typed into a v1 http row in the panel list', () => {
     mount({ group: HTTP_GROUP, initial: runtimeDraftFromOverride({ http: { request_timeout_ms: 5000 } as RuntimeSettingsOverride['http'] }) })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Authentication')
     setInput(control<HTMLInputElement>('Authentication password', 'input'), 'hunter2secret')
     clickTab('Proxy')
     setInput(control<HTMLInputElement>('Proxy password', 'input'), 'proxysecret')
     expect(payload()?.http?.auth?.password).toBe('hunter2secret')
-    for (const sub of ['Request Defaults', 'Authentication', 'Proxy', 'Connection', 'Timeouts']) {
+    for (const sub of ['Request defaults', 'Authentication', 'Proxy', 'Connection', 'Timeouts']) {
       clickTab(sub)
       const text = container.textContent || ''
       expect(text).not.toContain('hunter2secret')
       expect(text).not.toContain('proxysecret')
     }
-    clickTab('Request Defaults')
+    clickTab('Request defaults')
     const entry = container.querySelector('[data-testid="runtime-override-panel-list"] li[data-override-path="http"]')
-    expect(entry?.querySelector('.runtime-override-panel-value')?.textContent).toBe('Whole section (v1)')
+    expect(entry?.querySelector('.runtime-override-panel-value')?.textContent).toBe('Whole section replaced')
   })
 })
 
@@ -1230,7 +1282,7 @@ describe('RuntimeSettingsGroupEditor pacing field reset', () => {
         override_fields: ['pacing.type', 'pacing.min_delay_ms', 'pacing.max_delay_ms', 'pacing.arrival_process'],
       }),
     })
-    clickTab('Iteration Pacing')
+    clickTab('Iteration pacing')
     click(resetButton('pacing.type')!)
     expect(payload()).toEqual({ pacing: { arrival_process: 'poisson' }, override_fields: ['pacing.arrival_process'] })
   })
@@ -1243,7 +1295,7 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
       group: { ...HTTP_GROUP, scriptConfig: { base_url: '', error_handling: { max_retries: 3 }, web_runtime: { data_formatting: { auto_detect: true } } } },
       initial: runtimeDraftFromOverride({ error_handling: {}, web_runtime: { data_formatting: {} }, override_fields: ['error_handling.max_retries', 'web_runtime.data_formatting.auto_detect'] }),
     })
-    clickTab('Error Handling')
+    clickTab('Error handling')
     expect(control<HTMLInputElement>('Maximum action retries', 'input').value).toBe('0')
     expect(badgeText('error_handling.max_retries')).toBe('Group override')
     clickTab('Web/HTTP')
@@ -1274,8 +1326,8 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
 
   it('removes the last inherited header as an explicit empty list, not a return to the script headers', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { default_header_list: [{ name: 'X-Script', value: '1' }] } } } })
-    clickTab('HTTP Transport')
-    clickTab('Request Defaults')
+    clickTab('HTTP transport')
+    clickTab('Request defaults')
     click(container.querySelector('[aria-label="Remove header 1"]')!)
     expect(latest?.override_fields).toEqual(expect.arrayContaining(['http.default_header_list', 'http.default_headers']))
     expect(latest?.http?.default_header_list ?? []).toEqual([])
@@ -1284,8 +1336,8 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
 
   it('removes the last inherited pinned cookie as an explicit empty list', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { default_header_list: [{ name: 'Cookie', value: 'route=a', enabled: true }] } } } })
-    clickTab('HTTP Transport')
-    clickTab('Session & Cache')
+    clickTab('HTTP transport')
+    clickTab('Session & cache')
     click(container.querySelector('[aria-label="Remove pinned cookie 1"]')!)
     expect(latest?.override_fields).toEqual(expect.arrayContaining(['http.default_header_list']))
     expect(container.querySelector('[aria-label="Remove pinned cookie 1"]')).toBeNull()
@@ -1293,7 +1345,7 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
 
   it('turns a pinned HTTP version or auth scheme off with an explicit empty choice, and names what Inherit inherits', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { version: '2', auth: { type: 'ntlm' }, proxy_mode: 'pac', tls: { min_version: '1.2' } } } } })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     const version = control<HTMLSelectElement>('HTTP protocol version', 'select')
     expect(version.options[0].textContent).toBe('Inherit (HTTP/2 required (no fallback))')
@@ -1319,7 +1371,7 @@ describe('RuntimeSettingsGroupEditor explicit zero and empty overrides', () => {
 
   it('returns a timeout typed as 0 to inherited instead of storing an override the protocols ignore', () => {
     mount({ group: { ...HTTP_GROUP, scriptConfig: { base_url: '', http: { request_timeout_ms: 5000 } } } })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Timeouts')
     const timeout = control<HTMLInputElement>('Request timeout (ms)', 'input')
     expect(timeout.min).toBe('1')
@@ -1387,7 +1439,7 @@ describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
     mount({ group: checksGroup({ source_ips: ['10.1.1.1'], network_profiles: [{ name: 'lte', weight: 2 }] }) })
     clickTab('Web/HTTP')
     expect(container.querySelector('[data-testid="web-source-ips-inherited"]')?.textContent).toContain('Inherited source IPs (1)')
-    expect(control<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('10.1.1.1')
+    expect(control<HTMLInputElement>('Source IPs', 'input').placeholder).toBe('Inherit (10.1.1.1)')
     click(button('Add network profile'))
     // A new profile row starts in custom mode, so it shapes as entered.
     expect(payload()?.web_runtime?.network_profiles).toEqual([{ name: 'lte', weight: 2 }, { name: '', weight: 1, mode: 'custom' }])
@@ -1395,12 +1447,29 @@ describe('RuntimeSettingsGroupEditor inherited list and map units', () => {
     expect(payload()?.web_runtime?.source_ips).toEqual(['10.1.1.1'])
   })
 
+  it('names each inherited list\'s Reset to inherited and Edit inherited action and sizes them as tap targets', () => {
+    mount({
+      group: checksGroup({ source_ips: ['10.1.1.1'], content_checks: THREE_CHECKS, download_filters: { hosts: ['cdn.example.com'] } }),
+      initial: runtimeDraftFromOverride({
+        web_runtime: { source_ips: ['10.2.2.2'] },
+        override_fields: ['web_runtime.source_ips', 'web_runtime.content_checks'],
+      }),
+    })
+    clickTab('Web/HTTP')
+    // The inherited-list notes (the overridden-fields list has its own resets).
+    const resets = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid^="web-"] button')).filter(candidate => (candidate.textContent || '').trim() === 'Reset to inherited')
+    expect(resets.map(candidate => candidate.getAttribute('aria-label'))).toEqual(['Reset source IPs to inherited', 'Reset content checks to inherited'])
+    for (const reset of resets) expect(reset.classList.contains('runtime-override-reset')).toBe(true)
+    const edit = button('Edit inherited filter hosts here')
+    expect(edit.classList.contains('runtime-override-reset')).toBe(true)
+  })
+
   it('shows only this layer\'s socket attributes when it replaces the inherited map', () => {
     mount({
       group: checksGroup({ additional_attributes: { 'web_set_sockets_option.SCRIPT_ONLY': '1' } }),
       initial: runtimeDraftFromOverride({ web_runtime: { additional_attributes: { 'web_set_sockets_option.GROUP_ONLY': '2' } }, override_fields: ['web_runtime.additional_attributes'] }),
     })
-    clickTab('HTTP Transport')
+    clickTab('HTTP transport')
     clickTab('Connection')
     const panel = container.querySelector('.http-socket-compatibility')
     expect(panel?.textContent).toContain('GROUP_ONLY')
@@ -1435,6 +1504,7 @@ describe('RuntimeSettingsGroupEditor SOAP namespaces without a script', () => {
     expect(latest?.override_fields).toEqual(['soap.namespaces.ord'])
     expect(payload()?.soap?.namespaces?.ord).toBeUndefined()
     expect(container.querySelector('[data-override-path="soap.namespaces.ord"]')?.textContent).toContain('Removed for this layer')
+    expect(container.querySelector('button[aria-label="Reset namespace ord to inherited"]')?.classList.contains('runtime-override-reset')).toBe(true)
   })
 
   it('warns that a whole-map row replaces each script\'s namespaces', () => {
@@ -1513,7 +1583,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     clickTab('Summary')
     const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.runtime-override-summary tbody tr'))
     const transport = rows.find(row => row.cells[0].textContent === 'HTTP transport')!
-    expect(transport.cells[1].textContent).toMatch(/^Script default, else /)
+    expect(transport.cells[1].textContent).toMatch(/^Script value, else /)
     expect(transport.cells[2].textContent).toBe('Script or engine default')
   })
 

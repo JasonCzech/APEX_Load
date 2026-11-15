@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -139,6 +140,15 @@ type TestRunManifestScript struct {
 	RunLogicGoals   *RunLogicGoalSnapshot        `json:"run_logic_goals,omitempty"`
 	Initialization  string                       `json:"initialization,omitempty"`
 	ContinueOnError *ContinueOnErrorResolution   `json:"continue_on_error,omitempty"`
+	// ScriptConfig is the script's own runtime configuration as the run
+	// compiled it, before run, scenario and group overrides, masked as script
+	// reads mask it. With the recorded override rows it gives every setting's
+	// effective value and source. Absent on runs recorded before it existed.
+	ScriptConfig *dsl.ScriptConfig `json:"script_config,omitempty"`
+	// ScriptVersion and ScriptSavedAt identify the saved script content the run
+	// compiled: its authored version and when that content was saved.
+	ScriptVersion string     `json:"script_version,omitempty"`
+	ScriptSavedAt *time.Time `json:"script_saved_at,omitempty"`
 }
 
 type TestRunManifestLoadGenerators struct {
@@ -192,6 +202,7 @@ func maskTestRunManifest(manifest *TestRunManifest) *TestRunManifest {
 	masked.CurrentConfiguration = maskTestRunManifestConfiguration(masked.CurrentConfiguration)
 	for i := range masked.Scripts {
 		masked.Scripts[i].RuntimeSettings = maskRuntimeSettings(masked.Scripts[i].RuntimeSettings)
+		masked.Scripts[i].ScriptConfig = maskGroupScriptRuntimeConfig(masked.Scripts[i].Protocol, masked.Scripts[i].ScriptConfig)
 	}
 	return &masked
 }
@@ -570,6 +581,14 @@ func manifestScriptsFromGroups(groups []TestGroup) []TestRunManifestScript {
 	}
 	scripts := make([]TestRunManifestScript, 0, len(groups))
 	for _, group := range groups {
+		var scriptConfig *dsl.ScriptConfig
+		var scriptVersion string
+		var scriptSavedAt *time.Time
+		if runtime := group.scriptRuntime; runtime != nil {
+			scriptConfig = cloneScriptConfigValue(runtime.Config)
+			scriptVersion = runtime.Version
+			scriptSavedAt = cloneTimePtr(runtime.SavedAt)
+		}
 		scripts = append(scripts, TestRunManifestScript{
 			GroupName:       group.Name,
 			ScriptID:        group.ScriptID,
@@ -586,6 +605,9 @@ func manifestScriptsFromGroups(groups []TestGroup) []TestRunManifestScript {
 			RunLogicGoals:   cloneRunLogicGoalSnapshot(group.RunLogicGoals),
 			Initialization:  group.Initialization,
 			ContinueOnError: cloneContinueOnErrorResolution(group.ContinueOnError),
+			ScriptConfig:    scriptConfig,
+			ScriptVersion:   scriptVersion,
+			ScriptSavedAt:   scriptSavedAt,
 		})
 	}
 	return scripts

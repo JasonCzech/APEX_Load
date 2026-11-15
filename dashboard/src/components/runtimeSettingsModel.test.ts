@@ -181,7 +181,7 @@ describe('runtimeSettingsModel', () => {
     // A scenario v1 layer carrying the section wins over the script below it.
     expect(formatEffectiveRuntimeField('pacing', undefined, group, script)).toEqual({ value: 'None', source: 'scenario' })
     // A field the layer does not carry still falls through.
-    expect(formatEffectiveRuntimeField('think_time', group, undefined, script)).toEqual({ value: 'fixed · 750ms', source: 'script' })
+    expect(formatEffectiveRuntimeField('think_time', group, undefined, script)).toEqual({ value: 'Fixed · 750 ms', source: 'script' })
   })
 
   it('formats a partial group\'s listed leaves over the inherited section in the Summary', () => {
@@ -189,12 +189,12 @@ describe('runtimeSettingsModel', () => {
     const group = { http: { request_timeout_ms: 5000 }, override_fields: ['http.request_timeout_ms'] } as Row
     const scenario = { http: { version: '2', proxy_mode: 'custom' } } as Row
     const http = formatEffectiveRuntimeField('http', group, scenario)
-    expect(http.value).toContain('5000ms timeout')
+    expect(http.value).toContain('5000 ms (5 s) timeout')
     expect(http.value).toContain('proxy')
     expect(http.source).toBe('mixed')
     // A group listing the whole section still owns it.
     const whole = formatEffectiveRuntimeField('http', { http: { request_timeout_ms: 5000 }, override_fields: ['http'] } as Row, scenario)
-    expect(whole).toEqual({ value: '5000ms timeout', source: 'group' })
+    expect(whole).toEqual({ value: '5000 ms (5 s) timeout', source: 'group' })
     // A compact leaf reads its canonical path.
     expect(formatEffectiveRuntimeField('iterations', { run_logic: { iterations: 5 }, override_fields: ['run_logic.iterations'] } as Row, { iterations: 2 } as Row).source).toBe('group')
     const retries = formatEffectiveRuntimeField('error_handling', { error_handling: { max_retries: 3 }, override_fields: ['error_handling.max_retries'] } as Row, { error_handling: { continue_on_error: true } } as Row)
@@ -250,28 +250,29 @@ describe('runtimeSettingsModel', () => {
 
   it('formats pacing variants', () => {
     expect(formatPacing({ type: 'none' })).toBe('None')
-    expect(formatPacing({ type: 'fixed_delay', delay_ms: 250 })).toBe('Fixed delay · 0.25 seconds')
-    expect(formatPacing({ type: 'fixed_interval', interval_ms: 1000 })).toBe('Fixed interval · 1 second')
-    expect(formatPacing({ type: 'random_delay', min_delay_ms: 100, max_delay_ms: 300 })).toBe('Random delay · 0.1–0.3 seconds')
-    expect(formatPacing({ type: 'random_interval', min_interval_ms: 500, max_interval_ms: 900 })).toBe('Random interval · 0.5–0.9 seconds')
+    expect(formatPacing({ type: 'fixed_delay', delay_ms: 250 })).toBe('Fixed delay · 250 ms')
+    expect(formatPacing({ type: 'fixed_interval', interval_ms: 1000 })).toBe('Fixed interval · 1000 ms (1 s)')
+    expect(formatPacing({ type: 'random_delay', min_delay_ms: 100, max_delay_ms: 300 })).toBe('Random delay · 100–300 ms')
+    expect(formatPacing({ type: 'random_interval', min_interval_ms: 500, max_interval_ms: 900 })).toBe('Random interval · 500–900 ms')
     expect(formatPacing({ type: 'tps', tps: 50 })).toBe('Target TPS · 50')
     expect(formatPacing(undefined)).toBeNull()
   })
 
   it('formats think time, auto-transactions, and error handling', () => {
-    expect(formatThinkTime({ type: 'fixed', mean_ms: 500 })).toBe('fixed · 500ms')
+    expect(formatThinkTime({ type: 'fixed', mean_ms: 500 })).toBe('Fixed · 500 ms')
+    expect(formatThinkTime({ type: 'gaussian', mean_ms: 3000 })).toBe('Gaussian · 3000 ms (3 s)')
     expect(formatThinkTime({ type: 'recorded', mean_ms: 0, multiplier: 1 })).toBe('Replay recorded think time')
     expect(formatThinkTime({ type: 'fixed', mean_ms: 500, ignore: true })).toBe('Disabled')
   })
 
   it('formats think time as the engine samples it: the uniform range, an exponential distribution, no delay for an empty type', () => {
-    expect(formatThinkTime({ type: 'uniform', min_ms: 2000, max_ms: 5000 })).toBe('uniform · 2000–5000ms')
-    expect(formatThinkTime({ type: 'gaussian', distribution: 'exponential', mean_ms: 3000 })).toBe('exponential · 3000ms')
+    expect(formatThinkTime({ type: 'uniform', min_ms: 2000, max_ms: 5000 })).toBe('Uniform · 2000–5000 ms (2–5 s)')
+    expect(formatThinkTime({ type: 'gaussian', distribution: 'exponential', mean_ms: 3000 })).toBe('Exponential · 3000 ms (3 s)')
     // The engine derives an exponential mean from the bounds when none is set.
-    expect(formatThinkTime({ type: 'exponential', min_ms: 1000, max_ms: 3000 })).toBe('exponential · 2000ms')
-    expect(formatThinkTime({ type: 'normal', mean_ms: 800 })).toBe('gaussian · 800ms')
+    expect(formatThinkTime({ type: 'exponential', min_ms: 1000, max_ms: 3000 })).toBe('Exponential · 2000 ms (2 s)')
+    expect(formatThinkTime({ type: 'normal', mean_ms: 800 })).toBe('Gaussian · 800 ms')
     expect(formatThinkTime({ type: '', mean_ms: 3000 })).toBe('None')
-    expect(formatAutoTransactions('per_action')).toBe('per action')
+    expect(formatAutoTransactions('per_action')).toBe('Per action')
     expect(formatErrorHandling({ continue_on_error: true, snapshot_on_error: false })).toBe('Continue on error · No snapshot')
     expect(formatErrorHandling(undefined)).toBeNull()
     // Every field reads in the summary, an explicit zero included.
@@ -290,7 +291,7 @@ describe('runtimeSettingsModel', () => {
     expect(formatHTTPVersion('1.1')).toBe('HTTP/1.1 required')
     expect(formatHTTPVersion('2')).toBe('HTTP/2 required (no fallback)')
     expect(formatHTTPVersion('1.0')).toBe('Unsupported HTTP version 1.0')
-    expect(formatHTTP({ version: '2', request_timeout_ms: 5000 })).toBe('HTTP/2 required (no fallback) · 5000ms timeout')
+    expect(formatHTTP({ version: '2', request_timeout_ms: 5000 })).toBe('HTTP/2 required (no fallback) · 5000 ms (5 s) timeout')
   })
 
   it('formats the effective field value with the resolved source', () => {
@@ -300,7 +301,7 @@ describe('runtimeSettingsModel', () => {
     // group wins
     expect(formatEffectiveRuntimeField('pacing', group, scenario)).toEqual({ value: 'Target TPS · 100', source: 'group' })
     // falls back to scenario default
-    expect(formatEffectiveRuntimeField('log_level', group, scenario)).toEqual({ value: 'standard', source: 'scenario' })
+    expect(formatEffectiveRuntimeField('log_level', group, scenario)).toEqual({ value: 'Standard', source: 'scenario' })
     // when no group/scenario/script/engine layer carries the field, a descriptive
     // engine-default label is shown — never a blank placeholder.
     expect(formatEffectiveRuntimeField('think_time', group, scenario)).toEqual({ value: 'None', source: 'engine' })
@@ -322,8 +323,8 @@ describe('runtimeSettingsModel', () => {
     })
 
     expect(formatEffectiveRuntimeField('iterations', group, undefined, scriptDefault)).toEqual({ value: '5', source: 'group' })
-    expect(formatEffectiveRuntimeField('auto_transactions', group, undefined, scriptDefault)).toEqual({ value: 'per action', source: 'group' })
-    expect(formatEffectiveRuntimeField('log_level', group, undefined, scriptDefault)).toEqual({ value: 'extended', source: 'group' })
+    expect(formatEffectiveRuntimeField('auto_transactions', group, undefined, scriptDefault)).toEqual({ value: 'Per action', source: 'group' })
+    expect(formatEffectiveRuntimeField('log_level', group, undefined, scriptDefault)).toEqual({ value: 'Extended', source: 'group' })
   })
 
   it('resolves the script-config layer to the actual value below group/scenario', () => {
@@ -336,11 +337,11 @@ describe('runtimeSettingsModel', () => {
     })
 
     // No group, no scenario → the script's actual config value is shown (not a placeholder).
-    expect(formatEffectiveRuntimeField('pacing', undefined, undefined, scriptDefault)).toEqual({ value: 'Fixed delay · 0.5 seconds', source: 'script' })
-    expect(formatEffectiveRuntimeField('think_time', undefined, undefined, scriptDefault)).toEqual({ value: 'fixed · 750ms', source: 'script' })
+    expect(formatEffectiveRuntimeField('pacing', undefined, undefined, scriptDefault)).toEqual({ value: 'Fixed delay · 500 ms', source: 'script' })
+    expect(formatEffectiveRuntimeField('think_time', undefined, undefined, scriptDefault)).toEqual({ value: 'Fixed · 750 ms', source: 'script' })
     expect(formatEffectiveRuntimeField('iterations', undefined, undefined, scriptDefault)).toEqual({ value: '12', source: 'script' })
-    expect(formatEffectiveRuntimeField('auto_transactions', undefined, undefined, scriptDefault)).toEqual({ value: 'per action', source: 'script' })
-    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, scriptDefault)).toEqual({ value: 'extended', source: 'script' })
+    expect(formatEffectiveRuntimeField('auto_transactions', undefined, undefined, scriptDefault)).toEqual({ value: 'Per action', source: 'script' })
+    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, scriptDefault)).toEqual({ value: 'Extended', source: 'script' })
 
     // Group/scenario still win over the script layer.
     const group = { pacing: { type: 'tps' as const, tps: 40 } }
@@ -360,7 +361,7 @@ describe('runtimeSettingsModel', () => {
     // Engine config value shows when group/scenario/script are absent, attributed to 'engine'.
     expect(formatEffectiveRuntimeField('http', undefined, undefined, undefined, engineDefault)).toEqual({ value: expect.stringContaining('TLS 1.2'), source: 'engine' })
     expect(formatEffectiveRuntimeField('pacing', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'None', source: 'engine' })
-    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'standard', source: 'engine' })
+    expect(formatEffectiveRuntimeField('log_level', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Standard', source: 'engine' })
     // error_handling: no layer states continue-on-error, so the scenario's
     // enabled-by-default policy applies, never the engine's stop-on-error.
     expect(formatEffectiveRuntimeField('error_handling', undefined, undefined, undefined, engineDefault)).toEqual({ value: 'Continue on error', source: 'scenario' })
@@ -426,13 +427,13 @@ describe('runtimeSettingsModel', () => {
 
   it('formats redact_run_evidence as a tri-state so an explicit false is never an empty layer', () => {
     // Absent means "engine default (on)" — nothing was overridden, so nothing is summarized.
-    expect(formatLog({ level: 'extended' })).toBe('extended')
+    expect(formatLog({ level: 'extended' })).toBe('Extended')
     expect(formatLog({})).toBeNull()
     // Explicit true AND explicit false both format. A truthiness guard would make a
     // log layer whose only content is `redact_run_evidence: false` format to null.
     expect(formatLog({ redact_run_evidence: true })).toBe('redact run evidence')
     expect(formatLog({ redact_run_evidence: false })).toBe('no run-evidence redaction')
-    expect(formatLog({ level: 'extended', redact_run_evidence: false })).toBe('extended · no run-evidence redaction')
+    expect(formatLog({ level: 'extended', redact_run_evidence: false })).toBe('Extended · no run-evidence redaction')
   })
 
   it('attributes an explicit redact_run_evidence=false to the layer that set it', () => {

@@ -39,9 +39,9 @@ describe('RuntimeSettingsEditor', () => {
   }
 
   it.each([
-    ['author', 'Author VUsers runtime settings'],
-    ['debug', 'Debug VUsers session overrides'],
-    ['scenario', 'Scenario VUsers runtime overrides'],
+    ['author', 'Script runtime settings'],
+    ['debug', 'Debug session overrides'],
+    ['scenario', 'Runtime overrides'],
   ] as const)('renders canonical 7-group navigation in %s mode with VUsers terminology', (mode: RuntimeSettingsSurfaceMode, expectedBadge: string) => {
     act(() => {
       root.render(
@@ -186,7 +186,7 @@ describe('RuntimeSettingsEditor', () => {
     expect(Array.from(legend?.querySelectorAll('li') || []).map(item => item.textContent)).toEqual([
       'Group override',
       'Scenario default',
-      'Script default',
+      'Script value',
       'Engine default',
     ])
     expect(

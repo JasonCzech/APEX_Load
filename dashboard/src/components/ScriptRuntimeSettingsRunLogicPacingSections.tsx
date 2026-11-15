@@ -4,7 +4,7 @@ import type { QuotaPacingConfig, ScriptConfig } from '../types/scripts'
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeCountLimit } from './RuntimeCountLimit'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
-import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
+import MillisecondsInput from './MillisecondsInput'
 import { formatPacingTiming } from './runtimeTiming'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { RATE_STAGE_COLUMNS, canonicalPacingType, canonicalWorkloadModel, isOpenWorkloadModel } from './runtimeWorkspaceModel'
@@ -62,19 +62,19 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
   }
   return (
     <div className={`settings-section ${runtimeSectionIsActive('pacing') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('pacing')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('pacing')} onClick={() => selectRuntimeSettingsSection('pacing')}>
         <RuntimeSectionIcon section="pacing" />
-        <span className="section-label">Iteration Pacing</span>
+        <span className="section-label">Iteration pacing</span>
         <span className="section-summary">{formatPacingTiming(script.config.pacing) || 'None'}</span>
-        <span className="chevron">{runtimeSectionIsActive('pacing') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('pacing') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('pacing') && (
         <div className="section-body">
-          <p>TPS controls the group iteration rate: open mode schedules arrivals, and closed mode shares a limiter across virtual users. It is not the number of HTTP requests per second. Scenario distribution determines each generator&apos;s share.</p>
-          {pacingIsOpenWorkload && <p>Open workloads require TPS pacing. Change the workload model in Run Logic to choose a delay or interval mode.</p>}
+          <p>TPS controls the group iteration rate: open mode schedules arrivals, and closed mode shares a limiter across VUsers. It is not the number of HTTP requests per second. Scenario distribution determines each generator&apos;s share.</p>
+          {pacingIsOpenWorkload && <p>Open workloads require TPS pacing. Change the workload model in Run logic to choose a delay or interval mode.</p>}
           <div className="form-grid">
             <label className="full-width">
-              <span>Pacing Mode</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.pacing.type')}</span>
               <select disabled={pacingIsOpenWorkload} value={pacingType}
                 onChange={e => updateField('config.pacing', { ...script.config.pacing, type: e.target.value })}>
                 <option value="none">No delay (as fast as possible)</option>
@@ -93,37 +93,37 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
               </p>
             )}
             {pacingType === 'fixed_delay' && (
-              <label><span>Delay (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.pacing?.delay_ms}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.delay_ms')}</span>
+                <MillisecondsInput valueMs={script.config.pacing?.delay_ms}
                   onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, delay_ms: value ?? 0 })} />
               </label>
             )}
             {pacingType === 'random_delay' && (
               <>
-                <label><span>Min Delay (s)</span>
-                  <SecondsFromMillisecondsInput valueMs={script.config.pacing?.min_delay_ms}
+                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.min_delay_ms')}</span>
+                  <MillisecondsInput valueMs={script.config.pacing?.min_delay_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, min_delay_ms: value ?? 0 })} />
                 </label>
-                <label><span>Max Delay (s)</span>
-                  <SecondsFromMillisecondsInput valueMs={script.config.pacing?.max_delay_ms}
+                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.max_delay_ms')}</span>
+                  <MillisecondsInput valueMs={script.config.pacing?.max_delay_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, max_delay_ms: value ?? 0 })} />
                 </label>
               </>
             )}
             {pacingType === 'fixed_interval' && (
-              <label><span>Interval (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.pacing?.interval_ms}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.interval_ms')}</span>
+                <MillisecondsInput valueMs={script.config.pacing?.interval_ms}
                   onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, interval_ms: value ?? 0 })} />
               </label>
             )}
             {pacingType === 'random_interval' && (
               <>
-                <label><span>Min Interval (s)</span>
-                  <SecondsFromMillisecondsInput valueMs={script.config.pacing?.min_interval_ms}
+                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.min_interval_ms')}</span>
+                  <MillisecondsInput valueMs={script.config.pacing?.min_interval_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, min_interval_ms: value ?? 0 })} />
                 </label>
-                <label><span>Max Interval (s)</span>
-                  <SecondsFromMillisecondsInput valueMs={script.config.pacing?.max_interval_ms}
+                <label><span>{runtimeConfigFieldDisplayLabel('config.pacing.max_interval_ms')}</span>
+                  <MillisecondsInput valueMs={script.config.pacing?.max_interval_ms}
                     onChangeMs={value => updateField('config.pacing', { ...script.config.pacing, max_interval_ms: value ?? 0 })} />
                 </label>
               </>
@@ -158,7 +158,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                 </label>
                 {!pacingIsOpenWorkload && !closedWorkloadHasOpenArrivalSettings && (
                   <p className="full-width" data-testid="pacing-open-only-settings-hint">
-                    Arrival process, arrival seed and rate stages are available when Run Logic uses the open arrival-rate workload model.
+                    Arrival process, arrival seed and rate stages are available when Run logic uses the open arrival-rate workload model.
                   </p>
                 )}
                 {pacingIsOpenWorkload && <>
@@ -446,22 +446,22 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
   const pacingIsOpenWorkload = isOpenWorkloadModel(script.config)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('runlogic') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('runlogic')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('runlogic')} onClick={() => selectRuntimeSettingsSection('runlogic')}>
         <RuntimeSectionIcon section="runlogic" />
-        <span className="section-label">Run Logic</span>
+        <span className="section-label">Run logic</span>
         <span className="section-summary">
           {['iterations', 'global_iterations', 'max_transactions'].filter(field => Number(script.config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) > 0).length} active count limits
         </span>
-        <span className="chevron">{runtimeSectionIsActive('runlogic') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('runlogic') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('runlogic') && (
         <div className="section-body">
           <div className="form-grid">
-            <RuntimeCountLimit label="Iterations" value={script.config.run_logic?.iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, iterations: value })} help={pacingIsOpenWorkload ? 'Open workloads convert this to an arrival budget multiplied by the assigned worker count.' : 'Per virtual user. Zero means no per-user iteration cap.'} />
-            <RuntimeCountLimit label="Global Iterations" value={script.config.run_logic?.global_iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, global_iterations: value })} help="Shared execution budget. Already admitted work can finish when the budget is reached." />
-            <RuntimeCountLimit label="Max Transactions" value={script.config.run_logic?.max_transactions} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, max_transactions: value })} help="Counts explicit business transactions and enabled auto-transactions; this is not an HTTP request count." />
+            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.iterations')!} value={script.config.run_logic?.iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, iterations: value })} help={pacingIsOpenWorkload ? 'Open workloads convert this to an arrival budget multiplied by the assigned worker count.' : 'Per VUser. Zero means no per-VUser iteration cap.'} />
+            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.global_iterations')!} value={script.config.run_logic?.global_iterations} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, global_iterations: value })} help="Shared execution budget. Already admitted work can finish when the budget is reached." />
+            <RuntimeCountLimit label={runtimeConfigFieldDisplayLabel('config.run_logic.max_transactions')!} value={script.config.run_logic?.max_transactions} onChange={value => updateField('config.run_logic', { ...script.config.run_logic, max_transactions: value })} help="Counts explicit business transactions and enabled auto-transactions; this is not an HTTP request count." />
             <label>
-              <span>Workload Model</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.run_logic.workload_model')}</span>
               <select value={canonicalWorkloadModel(script.config.run_logic?.workload_model)}
                 onChange={e => updateField('config', { ...script.config, run_logic: { ...script.config.run_logic, workload_model: e.target.value }, ...(e.target.value === 'open' ? { pacing: { ...script.config.pacing, type: 'tps', tps: Number.isFinite(script.config.pacing?.tps) && (script.config.pacing?.tps ?? 0) > 0 ? script.config.pacing!.tps : 1 } } : {}) })}>
                 <option value="closed">Closed VUser</option>
@@ -620,7 +620,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
                 </div>
               ))}
             </div>
-            <p className="full-width">Lifecycle: init → authored actions → teardown. When run blocks are set, they decide each iteration&apos;s action order. Imported block scheduling and action sequence values are preserved under Imported Source Runtime Settings and do not change execution order.</p>
+            <p className="full-width">Lifecycle: init → authored actions → teardown. When run blocks are set, they decide each iteration&apos;s action order. Imported block scheduling and action sequence values are preserved under Imported source runtime settings and do not change execution order.</p>
 
           </div>
         </div>

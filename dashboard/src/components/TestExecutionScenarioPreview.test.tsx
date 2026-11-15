@@ -42,7 +42,7 @@ const effectiveLabelPaths: Record<string, string[]> = {
   'Auto transactions': ['run_logic.auto_transactions'],
   'Log level': ['log.level'],
   'Snapshot on error': ['error_handling.snapshot_on_error'],
-  'HTTP Runtime': ['http.version', 'http.max_conns_per_host'],
+  'HTTP runtime': ['http.version', 'http.max_conns_per_host'],
 }
 
 describe('TestExecutionScenarioPreview', () => {
@@ -196,10 +196,10 @@ describe('TestExecutionScenarioPreview', () => {
     expect(container.textContent).toContain('Stop On SLA Breach')
     expect(container.textContent).toContain('Stop On Max Errors')
     expect(container.textContent).toContain('Pacing')
-    expect(container.textContent).toContain('Fixed delay · 1.2 seconds')
+    expect(container.textContent).toContain('Fixed delay · 1200 ms (1.2 s)')
     expect(container.textContent).toContain('Think time')
-    expect(container.textContent).toContain('fixed · 900ms')
-    expect(container.textContent).toContain('Browser Runtime')
+    expect(container.textContent).toContain('Fixed · 900 ms')
+    expect(container.textContent).toContain('Browser runtime')
     expect(container.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
     expect(container.textContent).toContain('Continue on error')
     expect(container.textContent).toContain('Enabled')
@@ -258,7 +258,7 @@ describe('TestExecutionScenarioPreview', () => {
       queuedScenarioRows={[{ group, detail: detail as never, actionCount: 0, initCount: 0, teardownCount: 0, dataSourceCount: 0 }]}
       snapshotSource="immutable_manifest" snapshotLoading={false} snapshotError="" expandedScenarioScript="Version"
       onExpandedScenarioScriptChange={vi.fn()} onEditScript={vi.fn()} groupColors={['#0a84ff']} />))
-    const card = Array.from(container.querySelectorAll('.scenario-script-detail-card')).find(item => item.querySelector('.scenario-script-detail-label')?.textContent === 'HTTP Runtime')!
+    const card = Array.from(container.querySelectorAll('.scenario-script-detail-card')).find(item => item.querySelector('.scenario-script-detail-label')?.textContent === 'HTTP runtime')!
     expect(card.querySelector('.scenario-script-detail-value')?.textContent).toBe(`${expected} · 7 conns/host`)
     expect(detail.script.config.http.version).toBe(version)
   })
@@ -402,7 +402,7 @@ describe('TestExecutionScenarioPreview', () => {
     expect(cardValue('.scenario-setting-card', 'Iterations')).toBe('7')
     expect(cardValue('.scenario-setting-card', 'Log level')).toBe('Extended')
     expect(cardValue('.scenario-setting-card', 'Continue on error')).toBe('Enabled (default)')
-    expect(cardValue('.scenario-setting-card', 'Browser Runtime')).toBe('iphone-15')
+    expect(cardValue('.scenario-setting-card', 'Browser runtime')).toBe('iphone-15')
     const text = container.textContent || ''
     expect(text).toContain('5 (group override)')
     expect(text).toContain('debug (group override)')
@@ -450,7 +450,7 @@ describe('TestExecutionScenarioPreview', () => {
     const view = container.querySelector('[data-testid="effective-runtime-settings"]')
     const listedPaths = Array.from(view?.querySelectorAll('[data-runtime-path]') ?? []).map(entry => entry.getAttribute('data-runtime-path') ?? '')
     // The cards carry these settings, with their layer.
-    expect(cardValue('Think time')).toBe('fixed · 800ms (group override)')
+    expect(cardValue('Think time')).toBe('Fixed · 800 ms (group override)')
     expect(cardValue('Log level')).toBe('debug (group override)')
     expect(cardValue('Base URL')).toBe('https://script.example.test')
     // No list entry repeats a card.
@@ -506,12 +506,12 @@ describe('TestExecutionScenarioPreview', () => {
       ?.querySelector('.scenario-setting-value, .scenario-script-detail-value')
       ?.textContent
     // The group's think_time leaf lands on the run row's random section, not a defaulted 'fixed'.
-    expect(cardValue('.scenario-script-detail-card', 'Think time')).toBe('random · 800ms (group override)')
+    expect(cardValue('.scenario-script-detail-card', 'Think time')).toBe('Random · 800 ms (group override)')
     // The group's pacing leaf lands on the script's fixed_delay pacing instead of being skipped.
     expect(cardValue('.scenario-script-detail-card', 'Pacing')).toBe(`${formatPacingTiming({ type: 'fixed_delay', delay_ms: 500 })} (group override)`)
     // Run-level cards: the unlisted pacing.type never applies, so the script's own pacing runs.
     expect(cardValue('.scenario-setting-card', 'Pacing')).toBe('Script pacing with overridden fields')
-    expect(cardValue('.scenario-setting-card', 'Think time')).toBe('random · 200ms')
+    expect(cardValue('.scenario-setting-card', 'Think time')).toBe('Random · 200 ms')
   })
 
   it('discloses when the manifest preview was synthesized from retained run state', async () => {
@@ -879,7 +879,7 @@ describe('TestExecutionScenarioPreview', () => {
       )
     })
 
-    expect(cardValue('.scenario-script-detail-card', 'HTTP Runtime')).toBe('HTTP/3 required (no fallback) · 32 conns/host (group override)')
+    expect(cardValue('.scenario-script-detail-card', 'HTTP runtime')).toBe('HTTP/3 required (no fallback) · 32 conns/host (group override)')
   })
 
   it('shows group base_url, SOAP and TLS overrides in the shared effective runtime view, credentials masked', async () => {
@@ -1112,7 +1112,7 @@ describe('TestExecutionScenarioPreview', () => {
     await renderPreview({ groups: [group], runtime_settings: { think_time: { mean_ms: 500 }, override_fields: ['think_time.mean_ms'] } })
     expect(detailCard('Think time')).toBe('Script think time with overridden fields (group override)')
     expect(settingCard('Think time')).toBe('Script think time with overridden fields')
-    const http = detailCard('HTTP Runtime') ?? ''
+    const http = detailCard('HTTP runtime') ?? ''
     expect(http).not.toContain('100 conns/host')
     expect(http).toContain('script conns/host')
     // Each part names the layer that decides it; the script's own part names none.
@@ -1125,7 +1125,7 @@ describe('TestExecutionScenarioPreview', () => {
       runtime_settings: { think_time: { mean_ms: 800 }, override_fields: ['think_time.mean_ms'] },
     }
     await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { think_time: { type: 'random', mean_ms: 300 } }, actions: [] } })
-    expect(detailCard('Think time')).toBe('random · 800ms (group override)')
+    expect(detailCard('Think time')).toBe('Random · 800 ms (group override)')
   })
 
   it.each([
@@ -1134,7 +1134,7 @@ describe('TestExecutionScenarioPreview', () => {
   ])('shows the engine connection default, not the script value, for $name', async ({ runtime }) => {
     const group = { name: 'Checkout', script_id: 'script-1', script_name: 'Checkout', protocol: 'http', vusers: 1, runtime_settings: runtime }
     await renderPreview({ groups: [group] }, { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } })
-    expect(detailCard('HTTP Runtime')).toMatch(/ · 100 conns\/host \(group override\)$/)
+    expect(detailCard('HTTP runtime')).toMatch(/ · 100 conns\/host \(group override\)$/)
   })
 
   it.each([
@@ -1155,6 +1155,6 @@ describe('TestExecutionScenarioPreview', () => {
       { groups: [group], runtime_settings: { http: { max_conns_per_host: 12 }, override_fields: ['http.max_conns_per_host'] } },
       { id: 'script-1', name: 'Checkout', protocol: 'http', script: { config: { http: { max_conns_per_host: 7 } }, actions: [] } },
     )
-    expect(detailCard('HTTP Runtime')).toBe('HTTP/2 required (no fallback) (group override) · 12 conns/host (run default)')
+    expect(detailCard('HTTP runtime')).toBe('HTTP/2 required (no fallback) (group override) · 12 conns/host (run default)')
   })
 })

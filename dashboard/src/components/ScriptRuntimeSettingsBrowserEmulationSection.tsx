@@ -33,16 +33,16 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
   const { httpSettingsValue, updateBrowserEmulationCache } = scriptHTTPSettingsWriters(script, updateField)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('browser_emulation') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('browser_emulation')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('browser_emulation')} onClick={() => selectRuntimeSettingsSection('browser_emulation')}>
         <RuntimeSectionIcon section="browser_emulation" />
-        <span className="section-label">Browser Emulation</span>
+        <span className="section-label">Browser emulation</span>
         <span className="section-summary">{formatBrowserEmulationSummary(script.config.browser_emulation)}</span>
-        <span className="chevron">{runtimeSectionIsActive('browser_emulation') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('browser_emulation') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('browser_emulation') && (
         <div className="section-body">
           <div className="settings-sub-group">
-            <h5>Browser Selection</h5>
+            <h5>Browser selection</h5>
             <div className="form-grid">
               <div className="runtime-checkbox-list full-width" role="radiogroup" aria-label="Browser selection mode">
                 <label className="checkbox-label">
@@ -144,17 +144,17 @@ export function BrowserEmulationRuntimeSection({ script, sectionIsActive, onSele
           </div>
           <div className="settings-sub-group">
             <div className="sub-header">
-              <h5>Browser Cache</h5>
+              <h5>Browser cache</h5>
               {isSoapScript && (
                 <SoapInactiveBadge block="browser_emulation_cache" />
               )}
             </div>
             <div className="http-cache-canonical-note" role="note">
-              <span>Cache enablement and per-iteration cleanup are configured in HTTP Transport → Session &amp; Cache.</span>
+              <span>Cache enablement and per-iteration cleanup are configured in HTTP transport → Session &amp; cache.</span>
               <button type="button" className="link-button" onClick={() => {
                 selectRuntimeSettingsSection('http')
                 setActiveHTTPTransportTab('session_cache')
-              }}>Open Session &amp; Cache</button>
+              }}>Open Session &amp; cache</button>
             </div>
             <div className="runtime-checkbox-list" aria-label="Browser cache simulation">
               <label className="checkbox-label checkbox-label-indented">

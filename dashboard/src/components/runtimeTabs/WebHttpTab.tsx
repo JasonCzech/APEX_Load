@@ -13,6 +13,8 @@ import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../run
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
+import { DurationHint } from '../MillisecondsInput'
+import '../runtime-settings/ScenarioOverrideFields.css'
 
 // The options of each Web/HTTP select, so an inheriting option names the inherited value by its label.
 const DOWNLOAD_FILTER_MODE_OPTIONS = [
@@ -72,13 +74,15 @@ export interface WebHttpTabProps {
  * the inherited one whole. These helpers show what is inherited and what an
  * edit replaces, so adding one entry never silently drops the inherited ones.
  */
-function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, entries, onCopy, onReset }: {
+function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, entries, addStartsFromInherited, onCopy, onReset }: {
   testId: string
   inheritedCount: number
   noun: string
   listed: boolean
   ownCount: number
   entries?: ReactNode[]
+  /** A list edited with an Add button: the first Add starts from the inherited entries. A typed field starts empty. */
+  addStartsFromInherited?: boolean
   onCopy?: () => void
   onReset: () => void
 }) {
@@ -87,25 +91,27 @@ function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, ent
     return (
       <div className="runtime-inherited-unit" data-testid={`${testId}-inherited`}>
         <p className="form-hint">
-          Inherited {noun} ({inheritedCount}). Editing here replaces the inherited {noun} for this layer; the inherited entries are copied in first so you can keep them.
+          Inherited {noun} ({inheritedCount}). {addStartsFromInherited
+            ? `Adding here replaces the inherited ${noun} for this layer; the first Add starts from the inherited entries, so you can keep them.`
+            : `What you type here replaces the inherited ${noun} for this layer.${onCopy ? ` To keep them, use Edit inherited ${noun} here first.` : ''}`}
         </p>
         {entries && entries.length > 0 && (
           <ul className="runtime-inherited-unit-list" aria-label={`Inherited ${noun}`}>
             {entries.map((entry, index) => <li key={index}>{entry}</li>)}
           </ul>
         )}
-        {onCopy && <button type="button" className="link-button" onClick={onCopy}>Edit inherited {noun} here</button>}
+        {onCopy && <button type="button" className="link-button runtime-override-reset" onClick={onCopy}>Edit inherited {noun} here</button>}
       </div>
     )
   }
   if (ownCount > 0) {
     return inheritedCount > 0
-      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button" onClick={onReset}>Reset to inherited</button></p>
+      ? <p className="form-hint" data-testid={`${testId}-replaces`}>These {noun} replace the {inheritedCount} inherited for this layer. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${noun} to inherited`} onClick={onReset}>Reset to inherited</button></p>
       : null
   }
   return (
     <p className="form-hint" data-testid={`${testId}-none`}>
-      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button" onClick={onReset}>Reset to inherited</button>
+      No {noun} for this layer{inheritedCount > 0 ? `: this replaces the ${inheritedCount} inherited` : ''}. <button type="button" className="link-button runtime-override-reset" aria-label={`Reset ${noun} to inherited`} onClick={onReset}>Reset to inherited</button>
     </p>
   )
 }
@@ -234,20 +240,24 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
   return (
     <ScriptValueInheritText unknown={scriptValueUnknown} unknownAt={unknownAt}>
       <div className="scenario-browser-grid">
-        {wrap('source_ips', 'Source IPs', <label key="source_ips" data-inherit-path="web_runtime.source_ips">
-          <span>Source IPs</span>
-          <input
-            className="settings-input"
-            type="text"
-            value={formatList(web?.source_ips)}
-            aria-invalid={hasInvalidSourceIp}
-            onChange={event => {
-              const ips = parseList(event.target.value)
-              patchWeb({ source_ips: ips.length ? ips : undefined })
-            }}
-            placeholder={!sourceIpsListed && inheritedSourceIps.length ? formatList(inheritedSourceIps) : '10.0.0.1, 10.0.0.2'}
-          />
-          {hasInvalidSourceIp && <small className="settings-field-error" role="alert">Enter valid IPv4 or IPv6 addresses.</small>}
+        {/* Each unit's inherited note holds a list and buttons, so it sits beside the field's label, not inside it. */}
+        {wrap('source_ips', 'Source IPs', <div key="source_ips" className="runtime-inherited-unit-field" data-inherit-path="web_runtime.source_ips">
+          <label>
+            <span>Source IPs</span>
+            <input
+              className="settings-input"
+              type="text"
+              value={formatList(web?.source_ips)}
+              aria-invalid={hasInvalidSourceIp}
+              onChange={event => {
+                const ips = parseList(event.target.value)
+                patchWeb({ source_ips: ips.length ? ips : undefined })
+              }}
+              placeholder={sourceIpsListed ? undefined : inh(formatList(inheritedSourceIps))}
+            />
+            <small className="form-hint">Comma-separated IPv4 or IPv6 addresses, for example 10.0.0.1, 10.0.0.2.</small>
+            {hasInvalidSourceIp && <small className="settings-field-error" role="alert">Enter valid IPv4 or IPv6 addresses.</small>}
+          </label>
           <InheritedUnitNote
             testId="web-source-ips"
             noun="source IPs"
@@ -257,19 +267,22 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ source_ips: [...inheritedSourceIps] })}
             onReset={reset('source_ips', () => patchWeb({ source_ips: undefined }))}
           />
-        </label>)}
-        {wrap('additional_attributes', 'Additional attributes', <label key="additional_attributes" data-inherit-path="web_runtime.additional_attributes">
-          <span>Additional attributes</span>
-          <textarea
-            className="settings-input"
-            rows={3}
-            value={formatKeyValues(web?.additional_attributes)}
-            onChange={event => {
-              const map = parseKeyValues(event.target.value)
-              patchWeb({ additional_attributes: Object.keys(map).length ? map : undefined })
-            }}
-            placeholder={!attributesListed && Object.keys(inheritedAttributes).length ? formatKeyValues(inheritedAttributes) : 'key=value\none per line'}
-          />
+        </div>)}
+        {wrap('additional_attributes', 'Additional attributes', <div key="additional_attributes" className="runtime-inherited-unit-field" data-inherit-path="web_runtime.additional_attributes">
+          <label>
+            <span>Additional attributes</span>
+            <textarea
+              className="settings-input"
+              rows={3}
+              value={formatKeyValues(web?.additional_attributes)}
+              onChange={event => {
+                const map = parseKeyValues(event.target.value)
+                patchWeb({ additional_attributes: Object.keys(map).length ? map : undefined })
+              }}
+              placeholder={attributesListed ? undefined : inh(formatKeyValues(inheritedAttributes))}
+            />
+            <small className="form-hint">One key=value per line.</small>
+          </label>
           <InheritedUnitNote
             testId="web-additional-attributes"
             noun="additional attributes"
@@ -279,7 +292,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ additional_attributes: { ...inheritedAttributes } })}
             onReset={reset('additional_attributes', () => patchWeb({ additional_attributes: undefined }))}
           />
-        </label>)}
+        </div>)}
       </div>
 
       <div className="scenario-assignment-header">
@@ -297,18 +310,21 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             {DOWNLOAD_FILTER_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>)}
-        {wrap('download_filters.hosts', 'Filter hosts', <label key="download_filters.hosts" data-inherit-path="web_runtime.download_filters.hosts">
-          <span>Filter hosts</span>
-          <input
-            className="settings-input"
-            type="text"
-            value={formatList(web?.download_filters?.hosts)}
-            onChange={event => {
-              const hosts = parseList(event.target.value)
-              patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts.length ? hosts : undefined } })
-            }}
-            placeholder={!hostsListed && inheritedHosts.length ? formatList(inheritedHosts) : 'cdn.example.com, static.example.com'}
-          />
+        {wrap('download_filters.hosts', 'Filter hosts', <div key="download_filters.hosts" className="runtime-inherited-unit-field" data-inherit-path="web_runtime.download_filters.hosts">
+          <label>
+            <span>Filter hosts</span>
+            <input
+              className="settings-input"
+              type="text"
+              value={formatList(web?.download_filters?.hosts)}
+              onChange={event => {
+                const hosts = parseList(event.target.value)
+                patchWeb({ download_filters: { ...web?.download_filters, hosts: hosts.length ? hosts : undefined } })
+              }}
+              placeholder={hostsListed ? undefined : inh(formatList(inheritedHosts))}
+            />
+            <small className="form-hint">Comma-separated, for example cdn.example.com, static.example.com.</small>
+          </label>
           <InheritedUnitNote
             testId="web-filter-hosts"
             noun="filter hosts"
@@ -318,7 +334,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             onCopy={() => patchWeb({ download_filters: { ...web?.download_filters, hosts: [...inheritedHosts] } })}
             onReset={reset('download_filters.hosts', () => patchWeb({ download_filters: { ...web?.download_filters, hosts: undefined } }))}
           />
-        </label>)}
+        </div>)}
       </div>
 
       <div className="scenario-assignment-header">
@@ -343,8 +359,8 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
           </select>
         </label>)}
         {wrap('network_simulation.bandwidth_kbps', 'Bandwidth (kbps)', <label key="network_simulation.bandwidth_kbps" data-inherit-path="web_runtime.network_simulation.bandwidth_kbps"><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>)}
-        {wrap('network_simulation.latency_ms', 'Latency (ms)', <label key="network_simulation.latency_ms" data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /></label>)}
-        {wrap('network_simulation.jitter_ms', 'Jitter (ms)', <label key="network_simulation.jitter_ms" data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /></label>)}
+        {wrap('network_simulation.latency_ms', 'Latency (ms)', <label key="network_simulation.latency_ms" data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /><DurationHint valueMs={web?.network_simulation?.latency_ms} /></label>)}
+        {wrap('network_simulation.jitter_ms', 'Jitter (ms)', <label key="network_simulation.jitter_ms" data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /><DurationHint valueMs={web?.network_simulation?.jitter_ms} /></label>)}
         {wrap('network_simulation.packet_loss_pct', 'Packet loss (%)', <label key="network_simulation.packet_loss_pct" data-inherit-path="web_runtime.network_simulation.packet_loss_pct"><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>)}
       </div>
 
@@ -377,6 +393,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         <div className="runtime-override-unit">
       <InheritedUnitNote
         testId="web-content-checks"
+        addStartsFromInherited
         noun="content checks"
         inheritedCount={inheritedChecks.length}
         listed={checksListed}
@@ -420,6 +437,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         <div className="runtime-override-unit">
       <InheritedUnitNote
         testId="web-network-profiles"
+        addStartsFromInherited
         noun="network profiles"
         inheritedCount={inheritedProfiles.length}
         listed={profilesListed}
@@ -453,6 +471,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         <div className="runtime-override-unit">
       <InheritedUnitNote
         testId="web-transform-chain"
+        addStartsFromInherited
         noun="transforms"
         inheritedCount={inheritedChain.length}
         listed={chainListed}

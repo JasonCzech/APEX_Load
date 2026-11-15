@@ -207,13 +207,13 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
    </button>
   )}
   {unconfiguredCount > 0 && <label className="import-settings-hint"><input type="checkbox" checked={showUnconfigured} onChange={event => { setProvenanceFilter('custom'); setShowUnconfigured(event.target.checked) }} /> Show {unconfiguredCount} unconfigured APEX setting{unconfiguredCount === 1 ? '' : 's'}</label>}
-  <nav className="import-canonical-group-nav" aria-label="Canonical runtime groups">
+  <nav className="import-canonical-group-nav" aria-label="Imported runtime settings sections">
    <button
     type="button"
     aria-pressed={selectedCanonicalGroup === 'All groups' && !query}
     onClick={() => handleSelectCanonicalGroup('All groups')}
    >
-    All groups<small>{enabledRows.length}</small>
+    All sections<small>{enabledRows.length}</small>
    </button>
    {IMPORT_RUNTIME_GROUP_LABELS.map(group => {
     const groupCount = canonicalGroupRows.filter(row => row.group === group).length

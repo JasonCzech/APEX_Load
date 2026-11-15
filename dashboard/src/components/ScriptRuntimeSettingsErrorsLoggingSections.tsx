@@ -9,6 +9,7 @@ import { RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_NOTE } from './run
 import { DraftTextInput } from './RuntimeDraftTextInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
+import { DurationHint } from './MillisecondsInput'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsAsSecondsValue } from './runtimeTiming'
 import {
   MAX_SCRIPT_TRANSACTION_SLA_RULES,
@@ -71,9 +72,9 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
     : null
   return (
     <div className={`settings-section ${runtimeSectionIsActive('errors') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('errors')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('errors')} onClick={() => selectRuntimeSettingsSection('errors')}>
         <RuntimeSectionIcon section="errors" />
-        <span className="section-label">Error Handling</span>
+        <span className="section-label">Error handling</span>
         <span className="section-summary">
           {script.config.error_handling?.continue_on_error === undefined
             ? 'Defer to scenario'
@@ -81,7 +82,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
               ? 'Continue on error'
               : 'Stop on error'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('errors') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('errors') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('errors') && (
         <div className="section-body">
@@ -170,6 +171,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
                   retry_after_max_ms: e.target.value.trim() === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
                 })}
               />
+              <DurationHint valueMs={script.config.error_handling?.retry_after_max_ms} />
             </label>
             {(script.config.error_handling?.max_retries || 0) > 0 && (
               <>
@@ -341,11 +343,11 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
   const updateField = onUpdateField
   return (
     <div className={`settings-section ${runtimeSectionIsActive('log') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('log')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('log')} onClick={() => selectRuntimeSettingsSection('log')}>
         <RuntimeSectionIcon section="log" />
         <span className="section-label">Logging</span>
         <span className="section-summary">{script.config.log?.level || 'standard'}</span>
-        <span className="chevron">{runtimeSectionIsActive('log') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('log') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('log') && (
         <div className="section-body">

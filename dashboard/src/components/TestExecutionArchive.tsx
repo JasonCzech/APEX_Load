@@ -586,7 +586,7 @@ function buildArchiveCompactPanels(
         { label: 'Execution Profile', value: provenance ? `${provenance.scenario_mode || 'vuser_driven'} · ${provenance.total_vusers || test.total_vusers} VUsers · ${provenance.duration || test.duration}` : MISSING_VALUE },
         { label: 'Scope', value: provenance ? archiveScopeLabel(report) : MISSING_VALUE },
         { label: 'Runtime Flags', value: provenance ? `Shakeout ${formatArchiveFlag(provenance.script_shakeout)} · Baseline ${formatArchiveFlag(provenance.resource_baseline)}` : MISSING_VALUE },
-        { label: 'Browser Runtime', value: compactValue(runtimeBrowserSummary) },
+        { label: 'Browser runtime', value: compactValue(runtimeBrowserSummary) },
         { label: 'Metrics Interval', value: provenance?.execution_settings?.general?.metrics_interval_seconds !== undefined ? `${provenance.execution_settings.general.metrics_interval_seconds}s` : MISSING_VALUE },
         { label: 'Pinned Baseline', value: provenance?.baseline_pinned ? 'Pinned' : 'Not pinned' },
         { label: 'Scenario Groups', value: compactList((provenance?.groups || []).map(formatCompactGroup), 3) },
@@ -605,7 +605,7 @@ function buildArchiveCompactPanels(
         { label: 'Environment', value: compactValue(report.change_attribution?.environment) },
         { label: 'Generators', value: compactList(report.change_attribution?.generator_versions || []) },
         { label: 'Data', value: compactValue(archiveDataLabel(report.change_attribution?.data_revision, scriptNames)) },
-        { label: 'Runtime Overrides', value: runtimeOverrides },
+        { label: 'Runtime overrides', value: runtimeOverrides },
       ],
     },
   ]

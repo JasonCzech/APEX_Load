@@ -83,7 +83,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     // Protocol behavior & session holds Browser emulation for HTTP scripts only.
     render(httpScript(), { activeSection: 'browser_emulation' })
     expect(container.querySelector('[data-runtime-section="browser_emulation"]')).toBeTruthy()
-    expect(container.textContent).toContain('Browser Emulation')
+    expect(container.textContent).toContain('Browser emulation')
 
     act(() => root.unmount())
     root = createRoot(container)
@@ -93,7 +93,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     act(() => root.unmount())
     root = createRoot(container)
     render({ ...httpScript(), protocol: 'grpc' }, { activeSection: 'browser_emulation' })
-    expect(container.textContent).not.toContain('Browser Emulation')
+    expect(container.textContent).not.toContain('Browser emulation')
   })
 
   it('renders browser selection and cache controls with dependent enablement', () => {
@@ -245,7 +245,7 @@ describe('ScriptRuntimeSettingsView Browser Emulation', () => {
     expect(defaultsPanel?.textContent).toContain('User-Agent')
     expect(defaultsPanel?.textContent).toContain('Accept-Encoding')
     expect(defaultsPanel?.textContent).toContain('Accept-Language')
-    expect(defaultsPanel?.textContent).toContain('Typed Request Behavior')
+    expect(defaultsPanel?.textContent).toContain('Typed request behavior')
   })
 })
 

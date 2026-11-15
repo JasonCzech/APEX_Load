@@ -185,7 +185,7 @@ test('New Test exposes editable groups and saves a paused recurring schedule wit
   await page.getByRole('button', { name: 'Edit settings for orders', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await expect(editor).toBeVisible()
-  await expect(editor.getByText('Browser Runtime', { exact: true })).not.toBeVisible()
+  await expect(editor.getByText('Browser runtime', { exact: true })).not.toBeVisible()
   await expect(editor.getByRole('button', { name: 'Refresh host inventory' })).toBeVisible()
   await editor.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()
@@ -357,7 +357,7 @@ test('actual held-run serialization and an API-seeded queued copy preserve compl
   await page.getByRole('button', { name: 'Edit settings for orders', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit orders', exact: true })
   await editor.getByRole('spinbutton', { name: /^VUsers/ }).fill('4')
-  await editor.getByRole('button', { name: 'Save For This Run', exact: true }).click()
+  await editor.getByRole('button', { name: 'Save for this run', exact: true }).click()
   await page.getByRole('textbox', { name: 'Run Name', exact: true }).fill('Held fidelity serializer')
   await page.getByLabel('Release', { exact: true }).selectOption(workspace.releaseId)
   const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tests')
@@ -655,7 +655,7 @@ test('queued-copy joins a history-guard save to its actual submitted receipt and
     // A real hash/history route change reaches the app guard even while the
     // underlying page is inert. Save must join the already accepted POST.
     await page.evaluate(() => { window.location.hash = '#/dashboard' })
-    const pendingGuard = page.getByRole('dialog', { name: 'Unsaved Changes', exact: true })
+    const pendingGuard = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
     await expect(pendingGuard).toBeVisible()
     await pendingGuard.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(pendingGuard.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled()
@@ -673,7 +673,7 @@ test('queued-copy joins a history-guard save to its actual submitted receipt and
     expect(actualCreated.name).toBe('Submitted snapshot')
     await testInfo.attach('history-joined-single-flight-reopened', { body: JSON.stringify({ post_count: postCount, joined_count: joinedCount, receipt, reopened: actualCreated }, null, 2), contentType: 'application/json' })
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
-    const guard = page.getByRole('dialog', { name: 'Unsaved Changes', exact: true })
+    const guard = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
     await expect(guard).toBeVisible()
     await guard.getByRole('button', { name: 'Keep editing', exact: true }).click()
     await expect(name).toHaveValue('Later unsaved snapshot')
@@ -764,7 +764,7 @@ test('queued group dialogs retain inherited Results siblings and WebSocket zero 
     return dialog
   }
   const httpDialog = await open('orders')
-  await httpDialog.getByRole('tab', { name: 'Error Handling', exact: true }).click()
+  await httpDialog.getByRole('button', { name: /Errors, logging & diagnostics/ }).click()
   await httpDialog.getByRole('combobox', { name: /^Exchange capture/ }).selectOption('off')
   await httpDialog.getByRole('combobox', { name: /^Include fetched resources/ }).selectOption('false')
   await httpDialog.getByLabel('Retained exchange limit', { exact: true }).fill('0')

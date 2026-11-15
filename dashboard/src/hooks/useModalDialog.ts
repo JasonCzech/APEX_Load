@@ -143,6 +143,9 @@ export function useModalDialog({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isTopDialog(id)) return
       if (event.key === 'Escape') {
+        // A search box that clears itself on Escape takes the first press while
+        // it holds text; the next Escape closes the dialog.
+        if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-escape-clears') && event.target.value !== '') return
         event.preventDefault()
         event.stopImmediatePropagation()
         onCloseRef.current?.()

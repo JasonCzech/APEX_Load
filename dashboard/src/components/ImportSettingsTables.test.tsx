@@ -174,8 +174,10 @@ it('retains invalid category edits, applies one atomic request, and supports can
  const inputValue = (label: string, value: string) => { const input = container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) }
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onApplied={onApplied} onBusyChange={onBusyChange}><ImportRuntimeSettingsTable script={draft} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('3000 ms (3 s)')
   await act(async () => button('Edit HTTP').click())
   await act(async () => inputValue('HTTP: Request timeout (ms)', '2000'))
+  expect(container.querySelector<HTMLInputElement>('[aria-label="HTTP: Request timeout (ms)"]')?.parentElement?.querySelector('[data-unit-hint]')?.textContent).toBe('2 s')
   mocks.request.mockRejectedValueOnce(new ApiError('Invalid setting', 422, { field_errors: { 'config.http.request_timeout_ms': 'Timeout is invalid' } }))
   await act(async () => button('Apply HTTP').click())
   expect(container.textContent).toContain('Timeout is invalid')
@@ -743,7 +745,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
    button => button.textContent?.replace(/\d+$/, '').trim(),
   )
   expect(groupButtons).toEqual([
-   'All groups',
+   'All sections',
    'Target & identity',
    'Run logic & pacing',
    'Think time',
@@ -755,7 +757,7 @@ it('navigates all 7 canonical groups and edits SOAP and HTTP/3 runtime settings 
 
   await selectCanonicalGroup('Security, proxy & auth')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('WS-Security username')
-  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('PAC URL (bounded evaluator)')
+  expect(container.querySelector('.import-runtime-content')?.textContent).toContain('PAC URL')
   expect(container.querySelector('.import-runtime-content')?.textContent).toContain('Proxy bypass hosts (NO_PROXY)')
 
   await selectCanonicalGroup('Protocol behavior & session')

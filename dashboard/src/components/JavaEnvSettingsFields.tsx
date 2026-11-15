@@ -112,7 +112,7 @@ export function JavaEnvSettingsFields({
   return (
     <div className="java-env-settings-fields">
       {showBehavior && <div className="settings-sub-group">
-        <h5>Virtual Machine</h5>
+        <h5>Virtual machine</h5>
         {wrap('jdk_selection', 'Java VM selection', (
           <div>
         <div className="runtime-checkbox-list" role="radiogroup" aria-label="Java VM selection">
@@ -137,9 +137,9 @@ export function JavaEnvSettingsFields({
         </div>
         <div className="form-grid">
           <label className="full-width">
-            <span>JDK Home</span>
+            <span>JDK home</span>
             <input
-              aria-label="JDK Home"
+              aria-label="JDK home"
               value={value.jdk_home || ''}
               disabled={selection !== 'specified'}
               onChange={event => patch({ jdk_home: event.target.value })}
@@ -210,7 +210,7 @@ export function JavaEnvSettingsFields({
       </div>}
 
       {showBehavior && <div className="settings-sub-group">
-        <h5>Class Loading</h5>
+        <h5>Class loading</h5>
         {toggle('dedicated_class_loader', 'Load each VUser using a dedicated class loader')}
         {dedicatedClassLoaderNote && <div className="cell-muted">{dedicatedClassLoaderNote}</div>}
       </div>}
@@ -303,7 +303,7 @@ export function JavaEnvSettingsFields({
         {wrap('classpath', 'Classpath', (
           <div>
         <ExactStringListRows
-          ariaLabel="Java Vuser classpath"
+          ariaLabel="Java VUser classpath"
           values={value.classpath}
           placeholder="/opt/apexload/java-vuser/lib/application.jar"
           addLabel="Add classpath entry"

@@ -32,7 +32,7 @@ export function HTTPActionVersionFields({ action, index, protocol, scriptVersion
       {!settings.valid && <option value="invalid" disabled>Invalid authored HTTP version</option>}
     </select>
     {!settings.valid && <p role="alert">This request has an unsupported HTTP version value. Choose a supported policy or review the source JSON. Its original value is preserved until you edit it.</p>}
-    {settings.inherited === null && <p role="alert">The script HTTP version is unsupported. Review Runtime Settings before replay.</p>}
+    {settings.inherited === null && <p role="alert">The script HTTP version is unsupported. Choose a supported HTTP version in Runtime settings › Transport &amp; connections before replay.</p>}
     <p>Authored policy: {settings.present ? settings.effectiveLabel : `Inherit script setting (${settings.inheritedLabel})`}.</p>
     {http3PolicyIssues(settings.policy ?? undefined, { http: scriptContext?.http, web: scriptContext?.web_runtime, target: action.target, baseURL: scriptContext?.base_url }).map(issue => <p key={issue} className="http3-policy-issue" role="alert">{issue}</p>)}
     <HTTP3ExecutionNote as="p" policy={settings.policy ?? undefined} />

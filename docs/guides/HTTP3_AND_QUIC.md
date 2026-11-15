@@ -6,7 +6,7 @@ HTTP/3 carries HTTP over QUIC, a UDP transport with TLS 1.3 built into its hands
 
 ## Choose a policy
 
-Set the policy for the whole script in Runtime Settings → HTTP Transport → Connection (`config.http.version`), or for one request in the request editor (`http_version`). A request without its own policy inherits the script's.
+Set the policy for the whole script in Runtime settings › Transport & connections (`config.http.version`), or for one request in the request editor (`http_version`). A request without its own policy inherits the script's.
 
 | Policy | What it does | When the request cannot use HTTP/3 |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ export * from './types/timeAnatomy'
 // Compatibility barrel for dashboard domain contracts. New API/domain code
 // should import from ./types/<domain>; existing consumers can migrate without a
 // flag day while these re-exports preserve their public type names.
-import type { ScriptActionDefinition, ScriptDefinition, ScriptParameterDefinition } from './types/scripts'
+import type { ScriptActionDefinition, ScriptConfig, ScriptDefinition, ScriptParameterDefinition } from './types/scripts'
 import type { LibraryImportResultItem, LibraryRemote } from './types/library'
 import type { DashboardAuditEvent } from './types/auth'
 import type { DiagnosticDistribution, WebSocketDiagnostics, WebSocketSummary, ProtocolDiagnosticFinding } from './types/protocolDiagnostics'
@@ -1180,6 +1180,15 @@ export interface TestRunManifestScript {
   }
   initialization?: string
   continue_on_error?: ContinueOnErrorResolution
+  /**
+   * The script's own runtime config as the run compiled it, before run, scenario and group
+   * overrides, masked by the API. Absent on runs recorded before it existed.
+   */
+  script_config?: ScriptConfig
+  /** The authored version of the script content the run compiled. */
+  script_version?: string
+  /** When the script content the run compiled was saved. */
+  script_saved_at?: string
 }
 
 export interface TestRunManifestContinueOnErrorConflict {

@@ -2302,6 +2302,7 @@ func storedGroupsForLockedMarshal(groups []TestGroup) any {
 			TestGroup:                 group,
 			RuntimeScript:             group.script,
 			BaseScript:                group.baseScript,
+			ScriptRuntime:             group.scriptRuntime,
 			SharedDataSources:         group.sharedDataSources,
 			RedactionRules:            group.redactionRules,
 		})

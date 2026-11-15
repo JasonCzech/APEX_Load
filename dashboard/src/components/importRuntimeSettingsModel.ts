@@ -146,7 +146,7 @@ function webSocketSettingsApply(script: ScriptDefinition): boolean {
 
 const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.base_url': 'Sets the base target origin prepended to relative request URLs during replay.',
- 'config.run_logic.workload_model': 'Selects how virtual users or arrival rates are scheduled across the run.',
+ 'config.run_logic.workload_model': 'Selects how VUsers or arrival rates are scheduled across the run.',
  'config.run_logic.max_in_flight': 'Caps how many open-model iterations run at once when using arrival-rate scheduling; arrivals beyond it are shed.',
  'config.run_logic.auto_transactions': 'Wraps each top-level action in an automatic transaction for per-action SLA tracking.',
  'config.run_logic.termination_mode': 'Chooses whether the run duration or the iteration count stops execution.',
@@ -216,7 +216,7 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.browser_emulation.cache.new_user_each_iteration': 'Resets emulated browser session state and cookies at the start of each iteration.',
  'config.browser_emulation.cache.simulate_prefetch': 'Fetches HTML prefetch, preload, and prerender resource hints during replay.',
  'config.web_runtime.network_simulation.mode': 'Selects maximum throughput (no throttling), a preset profile, or custom network throttling parameters.',
- 'config.web_runtime.network_simulation.preset': 'Applies a named network bandwidth and latency profile per virtual user.',
+ 'config.web_runtime.network_simulation.preset': 'Applies a named network bandwidth and latency profile per VUser.',
  'config.web_runtime.network_simulation.bandwidth_kbps': 'Throttles combined upstream and downstream per-VUser bandwidth to this rate.',
  'config.web_runtime.network_simulation.latency_ms': 'Adds artificial network round-trip latency to every HTTP connection.',
  'config.web_runtime.network_simulation.jitter_ms': 'Adds randomized latency jitter in milliseconds to simulated network delays.',

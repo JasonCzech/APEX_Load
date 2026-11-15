@@ -1,9 +1,14 @@
 import './EffectiveRuntimeSettingsView.css'
-import { createElement, useId, type ReactNode } from 'react'
+import { createElement, useId, useState, type ReactNode } from 'react'
 import { RuntimeFieldProvenanceBadge } from './ScenarioOverrideFields'
 import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigGroupLabel } from '../../types/generated/runtimeConfigCatalog'
+import { effectiveRuntimeValue } from '../runtimeSettingsModel'
+import { CANONICAL_RUNTIME_GROUP_IDS, type CanonicalRuntimeGroupId } from './canonicalRuntimeTaxonomy'
 import {
+  effectiveRuntimeFieldLabel,
   effectiveRuntimeSummaryFor,
+  formatEffectiveRuntimeValue,
   type EffectiveRuntimeCategory,
   type EffectiveRuntimeEntry,
   type EffectiveRuntimeGroupSource,
@@ -32,8 +37,8 @@ export interface EffectiveRuntimeSettingsViewProps {
   showGroupNames?: boolean
   /**
    * The block heading. Defaults to "Effective runtime settings" when every group's script is
-   * known (the queued preview), and to "Runtime overrides" otherwise: a finished run records
-   * its overrides, not the script values it ran with.
+   * known (the queued preview, or a run whose manifest recorded the script config), and to
+   * "Runtime overrides" otherwise: an older run recorded its overrides, not its script values.
    */
   title?: string
   /** The title's heading level (default 4); group and category headings follow it. */
@@ -43,6 +48,15 @@ export interface EffectiveRuntimeSettingsViewProps {
    * entries are left out so each setting reads once.
    */
   omitPaths?: readonly string[]
+  /**
+   * Offers a toggle listing every setting the group's protocol has, not only the overridden
+   * ones. With the script's values (the queued preview's library script, or the script config
+   * a run manifest recorded) each row names its source ("Show all effective settings");
+   * without them (a run recorded before manifests carried the script config) a setting no
+   * override covers reads "Not recorded for this run" with its engine default and no source
+   * badge ("Show every setting").
+   */
+  showAllToggle?: boolean
 }
 
 function Heading({ level, id, className, children }: { level: number; id?: string; className?: string; children: ReactNode }) {
@@ -120,13 +134,60 @@ function GroupHeading({ group }: { group: EffectiveRuntimeGroupSource }) {
 
 const NO_OVERRIDES = "No group or scenario runtime overrides. This group runs with its script's runtime settings."
 
-export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowLabel = RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default, showGroupNames = true, title, headingLevel = 4, omitPaths }: EffectiveRuntimeSettingsViewProps) {
+/** The value a setting no override row lists runs with: the script's when the surface has it, else the catalog default. */
+function unlistedEntry(path: string, group: EffectiveRuntimeGroupSource): EffectiveRuntimeEntry {
+  const label = effectiveRuntimeFieldLabel(path)
+  if (group.scriptConfig) {
+    const script = effectiveRuntimeValue(path, { script: group.scriptConfig })
+    if (script.value !== undefined && script.value !== null && script.value !== '') {
+      return { path, label, kind: 'value', text: formatEffectiveRuntimeValue(path, script.value), provenance: 'script' }
+    }
+    const fallback = engineDefault(path)
+    return { path, label, kind: 'value', text: fallback === undefined ? 'Not set' : formatEffectiveRuntimeValue(path, fallback), provenance: 'engine_default' }
+  }
+  // A finished run records its overrides, not the script values it ran with, so
+  // the source is unknown: no badge, and the engine default the setting falls
+  // back to when the script sets none.
+  const fallback = engineDefault(path)
+  return { path, label, kind: 'value', text: fallback === undefined ? 'Not recorded for this run' : `Not recorded for this run; engine default ${formatEffectiveRuntimeValue(path, fallback)}` }
+}
+
+function engineDefault(path: string): unknown {
+  return RUNTIME_CONFIG_FIELDS.find(field => field.path === `config.${path}`)?.default
+}
+
+const UNRECORDED_SCRIPT_NOTE = "This run recorded its overrides, not its script's values. A setting without an override ran with the script's value, or with the engine default when the script sets none."
+
+
+/** The summary with every setting of the group's protocol added, each under its canonical group with its source. */
+function withEverySetting(summary: EffectiveRuntimeSummary, group: EffectiveRuntimeGroupSource): EffectiveRuntimeCategory[] {
+  const listed = new Set(summary.categories.flatMap(category => category.entries.map(entry => entry.path)))
+  const protocol = group.protocol?.trim().toLowerCase()
+  const categories = new Map<string, EffectiveRuntimeCategory>(summary.categories.map(category => [category.id, { ...category, entries: [...category.entries] }]))
+  for (const field of RUNTIME_CONFIG_FIELDS) {
+    if (!field.scopes.includes('scenario') || field.secret) continue
+    if (protocol && !field.protocols.includes('*') && !field.protocols.includes(protocol)) continue
+    const path = field.path.replace(/^config\./, '')
+    if (listed.has(path)) continue
+    const id = field.group as CanonicalRuntimeGroupId
+    const category = categories.get(id) ?? { id, label: runtimeConfigGroupLabel(id), entries: [] }
+    category.entries.push(unlistedEntry(path, group))
+    categories.set(id, category)
+  }
+  const order = [...CANONICAL_RUNTIME_GROUP_IDS, 'other']
+  return [...categories.values()].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+}
+
+export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowLabel = RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default, showGroupNames = true, title, headingLevel = 4, omitPaths, showAllToggle = false }: EffectiveRuntimeSettingsViewProps) {
+  const [showAll, setShowAll] = useState(false)
   // Reused across renders while the stored rows are the same objects (effectiveRuntimeSummaryFor).
   const omit = new Set(omitPaths ?? [])
   const fullSummaries = groups.map(group => effectiveRuntimeSummaryFor(group, scenarioRow))
   const summaries = fullSummaries.map(summary => withoutOmitted(summary, omit))
   const scriptKnown = groups.length > 0 && groups.every(group => Boolean(group.scriptConfig))
   const heading = title ?? (scriptKnown ? 'Effective runtime settings' : 'Runtime overrides')
+  // Without the script's values the full list names every setting but cannot say what each ran with.
+  const showAllLabel = scriptKnown ? 'Show all effective settings' : 'Show every setting'
   // With several named groups, the scenario defaults every group shares read once above them.
   const sharedMode = showGroupNames && groups.length > 1
   const shared = (() => {
@@ -144,6 +205,13 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowL
   return (
     <div className="effective-runtime-settings" data-testid="effective-runtime-settings">
       <Heading level={headingLevel}>{heading}</Heading>
+      {showAllToggle && groups.length > 0 && (
+        <label className="checkbox-label effective-runtime-show-all">
+          <input type="checkbox" checked={showAll} onChange={event => setShowAll(event.target.checked)} data-testid="effective-runtime-show-all" />
+          {showAllLabel}
+        </label>
+      )}
+      {showAll && !scriptKnown && <p className="effective-runtime-note" data-testid="effective-runtime-unrecorded-note">{UNRECORDED_SCRIPT_NOTE}</p>}
       {groups.length === 0 && <p className="empty-hint">No groups were recorded.</p>}
       {shared && shared.categories.length > 0 && (
         <div className="effective-runtime-group effective-runtime-shared" data-testid="effective-runtime-shared">
@@ -153,8 +221,11 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowL
       )}
       {groups.map((group, index) => {
         const summary = summaries[index]
-        const categories = shared ? withoutShared(summary, shared.keys) : summary.categories
-        const body = (
+        const listed = shared ? withoutShared(summary, shared.keys) : summary.categories
+        const categories = showAll ? withEverySetting({ ...summary, categories: listed }, group) : listed
+        const body = showAll ? (
+          <Categories categories={categories} groupName={group.name || undefined} level={categoryLevel} scenarioRowLabel={scenarioRowLabel} />
+        ) : (
           <>
             {fullSummaries[index].categories.length === 0 ? (
               <p className="empty-hint">{NO_OVERRIDES}</p>
@@ -166,7 +237,7 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowL
               <Categories categories={categories} groupName={group.name || undefined} level={categoryLevel} scenarioRowLabel={scenarioRowLabel} />
             )}
             {summary.categories.length > 0 && !summary.scriptKnown && (
-              <p className="effective-runtime-note">Settings not listed here run with the script&apos;s own values.</p>
+              <p className="effective-runtime-note">Settings not listed here run with the script&apos;s own values{showAllToggle ? `; choose ${showAllLabel} to list the rest` : ''}.</p>
             )}
           </>
         )

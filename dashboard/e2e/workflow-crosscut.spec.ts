@@ -11,7 +11,7 @@ test('missing Base URL is a local problem with a focused repair path', async ({ 
   const id = await seedScript(request, workspace)
   await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Runtime Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   const input = page.getByRole('textbox', { name: 'Base URL', exact: true })
   await expect(input).toHaveAttribute('required', '')
   await input.fill('')

@@ -26,6 +26,7 @@ import {
   type ProtocolOverrideFieldSpec,
   type ProtocolOverrideSpecSection,
 } from '../runtime-settings/protocolOverrideFieldSpecs'
+import { DurationHint } from '../MillisecondsInput'
 
 type Draft = ScenarioRuntimeSettingsDraft | undefined
 
@@ -321,6 +322,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
               placeholder={placeholderFor(spec)}
               onChange={event => setPaired(path, event.target.value === '' ? undefined : Math.max(0, Math.trunc(Number(event.target.value)) || 0))}
             />
+            {path.endsWith('_ms') && <DurationHint valueMs={Number(overridden(path) ? overrideValue(path) : inheritedAt(path)) || undefined} />}
             {issue && <span className="form-error" role="alert">{issue}</span>}
           </label>
         )
@@ -381,11 +383,11 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
             <ListOverrideTextarea
               label={label}
               listed={listed}
-              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? below.join('\n') : 'Inherit (not set; one per line)'}
+              placeholder={listed !== undefined && listed.length === 0 ? 'No entries (overrides inherited)' : below.length > 0 ? inh(below.join(', ')) : 'Inherit (not set; one per line)'}
               onList={next => setOrReset(path, next.length === 0 ? undefined : next)}
             />
             {clearable && listed === undefined && below.length > 0 && (
-              <button type="button" className="link-button runtime-override-secret-clear" onClick={() => setPath(path, [])}>
+              <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no entries`} onClick={() => setPath(path, [])}>
                 Override with no entries
               </button>
             )}
@@ -430,6 +432,9 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
     const subgroups: Array<{ name: string; specs: ProtocolOverrideFieldSpec[] }> = []
     for (const spec of specs) {
       if (protocolOverrideSpecGroup(spec) !== canonicalGroupId) continue
+      // A remove-only map can only take away what the layers below supply, so
+      // it is shown only while they supply (or this layer removed) an entry.
+      if (spec.removeOnly && Object.keys(asRecord(inheritedAt(spec.path))).length === 0 && Object.keys(asRecord(effectiveAt(spec.path))).length === 0 && !overridden(spec.path)) continue
       const name = groupId ? withoutProtocolPrefix(spec.group ?? '', protocolLabel) : spec.group ?? ''
       const existing = subgroups.find(subgroup => subgroup.name === name)
       if (existing) existing.specs.push(spec)
@@ -445,7 +450,10 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
           {!groupId && <h5>{runtimeConfigGroupLabel(group.id)}</h5>}
           {group.subgroups.map(subgroup => (
             <section key={subgroup.name || 'fields'}>
-              {subgroup.name && <h6 className="runtime-protocol-override-subheading">{subgroup.name}</h6>}
+              {/* One level below the sub-section heading above it: the canonical group heading when the tab shows several groups, else the protocol's panel heading. */}
+              {subgroup.name && (groupId
+                ? <h5 className="runtime-protocol-override-subheading">{subgroup.name}</h5>
+                : <h6 className="runtime-protocol-override-subheading">{subgroup.name}</h6>)}
               <div className="scenario-browser-grid">
                 {subgroup.specs.map(spec => {
                   const owns = spec.kind === 'map' || spec.kind === 'capabilities'

@@ -628056,9 +628056,1000 @@ paths:
                                   format: int64
                               nullable: true
                           nullable: true
+                        script_config:
+                          type: object
+                          properties:
+                            appium:
+                              type: object
+                              properties:
+                                capabilities:
+                                  type: object
+                                  additionalProperties: {}
+                                element_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                server_url:
+                                  type: string
+                                session_timeout_ms:
+                                  type: integer
+                                  format: int64
+                            base_url:
+                              type: string
+                            browser:
+                              type: object
+                              properties:
+                                available_screen_height:
+                                  type: integer
+                                  format: int64
+                                available_screen_width:
+                                  type: integer
+                                  format: int64
+                                cache_content_urls:
+                                  type: boolean
+                                  nullable: true
+                                cache_enabled:
+                                  type: boolean
+                                  nullable: true
+                                capture_document_metrics:
+                                  type: boolean
+                                  nullable: true
+                                capture_interactions:
+                                  type: boolean
+                                  nullable: true
+                                capture_screenshots:
+                                  type: string
+                                check_newer_versions:
+                                  type: boolean
+                                  nullable: true
+                                client_certificates:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: BrowserClientCertificate'
+                                    additionalProperties: true
+                                client_metrics:
+                                  type: boolean
+                                  nullable: true
+                                device_profile:
+                                  type: string
+                                download_resources:
+                                  type: string
+                                engine:
+                                  type: string
+                                ept_calibration:
+                                  type: boolean
+                                  nullable: true
+                                experience_canary:
+                                  type: boolean
+                                geolocation:
+                                  type: object
+                                  description: 'Go type: BrowserGeolocation'
+                                  additionalProperties: true
+                                har_artifact_dir:
+                                  type: string
+                                har_capture:
+                                  type: string
+                                har_capture_policy:
+                                  type: string
+                                har_sla_threshold_ms:
+                                  type: integer
+                                  format: int64
+                                headless:
+                                  type: boolean
+                                  nullable: true
+                                http_credentials:
+                                  type: object
+                                  description: 'Go type: BrowserHTTPCredentials'
+                                  additionalProperties: true
+                                locale:
+                                  type: string
+                                new_user_per_iteration:
+                                  type: boolean
+                                  nullable: true
+                                orientation:
+                                  type: string
+                                proxy:
+                                  type: object
+                                  description: 'Go type: BrowserProxyConfig'
+                                  additionalProperties: true
+                                quic:
+                                  type: string
+                                review_policy:
+                                  type: object
+                                  description: 'Go type: BrowserReviewPolicy'
+                                  additionalProperties: true
+                                session:
+                                  type: object
+                                  description: 'Go type: BrowserSessionConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                slow_mo_ms:
+                                  type: integer
+                                  format: int64
+                                storage_state:
+                                  type: string
+                                system_language:
+                                  type: string
+                                timezone:
+                                  type: string
+                                touch_mode:
+                                  type: boolean
+                                  nullable: true
+                                traceparent:
+                                  type: boolean
+                                  nullable: true
+                                user_agent:
+                                  type: string
+                                viewport:
+                                  type: object
+                                  description: 'Go type: BrowserViewport'
+                                  additionalProperties: true
+                            browser_emulation:
+                              type: object
+                              properties:
+                                browser_type:
+                                  type: string
+                                browser_version:
+                                  type: string
+                                cache:
+                                  type: object
+                                  description: 'Go type: BrowserCacheSimulationConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                custom_user_agent:
+                                  type: string
+                                language:
+                                  type: string
+                                mode:
+                                  type: string
+                                platform:
+                                  type: string
+                              nullable: true
+                            bruno:
+                              type: object
+                              properties:
+                                bundle_ref:
+                                  type: string
+                                bundle_sha256:
+                                  type: string
+                                compatibility_version:
+                                  type: string
+                                default_environment:
+                                  type: string
+                                default_global_environment:
+                                  type: string
+                                dependency_snapshot_ref:
+                                  type: string
+                                limits:
+                                  type: object
+                                  description: 'Go type: BrunoRuntimeLimits'
+                                  additionalProperties: true
+                                manifest_sha256:
+                                  type: string
+                                persist_session_across_iterations:
+                                  type: boolean
+                                runner_profile:
+                                  type: string
+                                sandbox:
+                                  type: string
+                                secret_bindings:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                source_format:
+                                  type: string
+                                source_revision:
+                                  type: string
+                            database:
+                              type: object
+                              properties:
+                                conn_max_lifetime_ms:
+                                  type: integer
+                                  format: int64
+                                driver:
+                                  type: string
+                                dsn:
+                                  type: string
+                                dsn_secret:
+                                  type: string
+                                max_idle_conns:
+                                  type: integer
+                                  format: int64
+                                max_open_conns:
+                                  type: integer
+                                  format: int64
+                                max_rows:
+                                  type: integer
+                                  format: int64
+                                query_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                read_only:
+                                  type: boolean
+                                rollback_on_teardown:
+                                  type: boolean
+                            error_handling:
+                              type: object
+                              properties:
+                                continue_on_error:
+                                  type: boolean
+                                  nullable: true
+                                fail_transaction_on_error_message:
+                                  type: boolean
+                                  nullable: true
+                                honor_retry_after:
+                                  type: boolean
+                                max_retries:
+                                  type: integer
+                                  format: int64
+                                retry_after_max_ms:
+                                  type: integer
+                                  format: int64
+                                retry_backoff:
+                                  type: string
+                                retry_delay_ms:
+                                  type: integer
+                                  format: int64
+                                retry_on:
+                                  type: array
+                                  items:
+                                    type: string
+                                snapshot_on_error:
+                                  type: boolean
+                            eventhubs:
+                              type: object
+                              properties:
+                                auth_type:
+                                  type: string
+                                checkpoint_container_url:
+                                  type: string
+                                connection_string:
+                                  type: string
+                                connection_string_secret:
+                                  type: string
+                                consumer_group:
+                                  type: string
+                                consumer_mode:
+                                  type: string
+                                event_hub:
+                                  type: string
+                                mock:
+                                  type: boolean
+                                namespace:
+                                  type: string
+                                observe_partition_tail:
+                                  type: boolean
+                                owner_level:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                partition_id:
+                                  type: string
+                                partition_key:
+                                  type: string
+                                processor_max_partitions:
+                                  type: integer
+                                  format: int64
+                                start_position:
+                                  type: string
+                                tail_poll_interval_ms:
+                                  type: integer
+                                  format: int64
+                                timeout_ms:
+                                  type: integer
+                                  format: int64
+                            grpc:
+                              type: object
+                              properties:
+                                authority:
+                                  type: string
+                                max_recv_msg_size:
+                                  type: integer
+                                  format: int64
+                                metadata:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                plain_text:
+                                  type: boolean
+                                proto_files:
+                                  type: array
+                                  items:
+                                    type: string
+                                timeout_ms:
+                                  type: integer
+                                  format: int64
+                                use_reflection:
+                                  type: boolean
+                            http:
+                              type: object
+                              properties:
+                                accept_encoding:
+                                  type: string
+                                accept_language:
+                                  type: string
+                                aura_recorded_failures:
+                                  type: string
+                                auth:
+                                  type: object
+                                  description: 'Go type: AuthConfig'
+                                  additionalProperties: true
+                                cache_enabled:
+                                  type: boolean
+                                  nullable: true
+                                cache_excluded_mime_types:
+                                  type: array
+                                  items:
+                                    type: string
+                                cache_max_unused_iterations:
+                                  type: integer
+                                  format: int64
+                                challenge_delay_ms:
+                                  type: integer
+                                  format: int64
+                                clear_cookies_per_iteration:
+                                  type: boolean
+                                  nullable: true
+                                connect_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                content_check_error_limit:
+                                  type: integer
+                                  format: int64
+                                cookies_enabled:
+                                  type: boolean
+                                  nullable: true
+                                default_header_list:
+                                  type: object
+                                  description: 'Go type: HeaderList'
+                                  additionalProperties: true
+                                default_headers:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                dns_cache:
+                                  type: boolean
+                                  nullable: true
+                                fail_noncritical_resources:
+                                  type: boolean
+                                  nullable: true
+                                html_excluded_mime_types:
+                                  type: array
+                                  items:
+                                    type: string
+                                html_parse_mode:
+                                  type: string
+                                http_errors_as_warnings:
+                                  type: boolean
+                                  nullable: true
+                                idle_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                ip_version:
+                                  type: string
+                                keep_alive:
+                                  type: boolean
+                                  nullable: true
+                                legacy_html_checks:
+                                  type: boolean
+                                  nullable: true
+                                max_conns_per_host:
+                                  type: integer
+                                  format: int64
+                                max_idle_conns:
+                                  type: integer
+                                  format: int64
+                                max_meta_refresh:
+                                  type: integer
+                                  format: int64
+                                max_redirects:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                page_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                proxy:
+                                  type: object
+                                  description: 'Go type: ProxyConfig'
+                                  additionalProperties: true
+                                proxy_mode:
+                                  type: string
+                                quic:
+                                  type: object
+                                  description: 'Go type: HTTPQUICConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                receive_buffer_bytes:
+                                  type: integer
+                                  format: int64
+                                request_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                resource_timeout_as_warning:
+                                  type: boolean
+                                  nullable: true
+                                tls:
+                                  type: object
+                                  description: 'Go type: TLSConfig'
+                                  additionalProperties: true
+                                tls_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                traceparent:
+                                  type: boolean
+                                  nullable: true
+                                traceparent_sampled:
+                                  type: boolean
+                                  nullable: true
+                                user_agent:
+                                  type: string
+                                version:
+                                  type: string
+                            java_http:
+                              type: object
+                              properties:
+                                accept:
+                                  type: string
+                                body_encoding:
+                                  type: string
+                                codec:
+                                  type: string
+                                content_type:
+                                  type: string
+                                extractor_type:
+                                  type: string
+                                helper_mode:
+                                  type: string
+                                object_schema:
+                                  type: string
+                                preserve_binary_result:
+                                  type: boolean
+                                request_mapping:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                response_mapping:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                            java_vuser:
+                              type: object
+                              properties:
+                                action_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                additional_vm_parameters:
+                                  type: array
+                                  items:
+                                    type: string
+                                classpath:
+                                  type: array
+                                  items:
+                                    type: string
+                                classpath_assets:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: JavaClasspathAsset'
+                                    additionalProperties: true
+                                dedicated_class_loader:
+                                  type: boolean
+                                  nullable: true
+                                enabled:
+                                  type: boolean
+                                harness_jar:
+                                  type: string
+                                jdk_home:
+                                  type: string
+                                jdk_selection:
+                                  type: string
+                                jvm_sharing:
+                                  type: string
+                                max_processes:
+                                  type: integer
+                                  format: int64
+                                param_left_brace:
+                                  type: string
+                                param_right_brace:
+                                  type: string
+                                runner_command:
+                                  type: string
+                                skip_parameter_evaluation:
+                                  type: boolean
+                                  nullable: true
+                                startup_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                use_xbootclasspath:
+                                  type: boolean
+                                  nullable: true
+                                vusers_per_jvm:
+                                  type: integer
+                                  format: int64
+                                work_dir:
+                                  type: string
+                            jmeter:
+                              type: object
+                              properties:
+                                configuration_id:
+                                  type: string
+                                context_confirmed:
+                                  type: boolean
+                                producer_lifecycle:
+                                  type: string
+                                profile:
+                                  type: string
+                                sample_timing:
+                                  type: string
+                                source_group_id:
+                                  type: string
+                                source_plan_id:
+                                  type: string
+                                timezone:
+                                  type: string
+                              required:
+                                - profile
+                                - source_group_id
+                                - source_plan_id
+                              nullable: true
+                            jms:
+                              type: object
+                              properties:
+                                acknowledgement:
+                                  type: string
+                                broker_url:
+                                  type: string
+                                client_id:
+                                  type: string
+                                delivery_mode:
+                                  type: string
+                                destination:
+                                  type: string
+                                destination_type:
+                                  type: string
+                                message_vpn:
+                                  type: string
+                                mock:
+                                  type: boolean
+                                password:
+                                  type: string
+                                properties:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                provider:
+                                  type: string
+                                reply_to:
+                                  type: string
+                                subscription:
+                                  type: string
+                                timeout_ms:
+                                  type: integer
+                                  format: int64
+                                tls:
+                                  type: object
+                                  description: 'Go type: JMSTLSConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                username:
+                                  type: string
+                            kafka:
+                              type: object
+                              properties:
+                                acks:
+                                  type: string
+                                auto_offset_reset:
+                                  type: string
+                                brokers:
+                                  type: array
+                                  items:
+                                    type: string
+                                client_id:
+                                  type: string
+                                compression:
+                                  type: string
+                                consumer_group:
+                                  type: string
+                                consumer_transactions:
+                                  type: boolean
+                                idempotence:
+                                  type: string
+                                isolation_level:
+                                  type: string
+                                max_message_bytes:
+                                  type: integer
+                                  format: int64
+                                mock:
+                                  type: boolean
+                                oauth:
+                                  type: object
+                                  description: 'Go type: KafkaOAuthConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                oauth_scope:
+                                  type: string
+                                partition_strategy:
+                                  type: string
+                                partitions:
+                                  type: integer
+                                  format: int64
+                                producer:
+                                  type: object
+                                  description: 'Go type: KafkaProducerConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                profile:
+                                  type: string
+                                properties:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                sasl_mechanism:
+                                  type: string
+                                sasl_password:
+                                  type: string
+                                sasl_password_secret:
+                                  type: string
+                                sasl_username:
+                                  type: string
+                                schema:
+                                  type: string
+                                schema_id:
+                                  type: integer
+                                  format: int64
+                                schema_registry_url:
+                                  type: string
+                                security_protocol:
+                                  type: string
+                                serialization:
+                                  type: string
+                                subject:
+                                  type: string
+                                timeout_ms:
+                                  type: integer
+                                  format: int64
+                                tls:
+                                  type: object
+                                  description: 'Go type: KafkaTLSConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                topic:
+                                  type: string
+                                transactional_id:
+                                  type: string
+                            log:
+                              type: object
+                              properties:
+                                error_buffer_bytes:
+                                  type: integer
+                                  format: int64
+                                extended_options:
+                                  type: array
+                                  items:
+                                    type: string
+                                level:
+                                  type: string
+                                max_response_bytes:
+                                  type: integer
+                                  format: int64
+                                on_error_only:
+                                  type: boolean
+                                redact_run_evidence:
+                                  type: boolean
+                                  nullable: true
+                            native_services:
+                              type: object
+                              properties:
+                                live_tables:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: NativeLiveTableRequirement'
+                                    additionalProperties: true
+                              nullable: true
+                            network:
+                              type: object
+                              properties:
+                                address:
+                                  type: string
+                                base_dn:
+                                  type: string
+                                from:
+                                  type: string
+                                host:
+                                  type: string
+                                password:
+                                  type: string
+                                port:
+                                  type: integer
+                                  format: int64
+                                subprotocol:
+                                  type: string
+                                timeout_ms:
+                                  type: integer
+                                  format: int64
+                                tls:
+                                  type: boolean
+                                to:
+                                  type: array
+                                  items:
+                                    type: string
+                                username:
+                                  type: string
+                            observability:
+                              type: object
+                              properties:
+                                external_metrics:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: ExternalMetricConfig'
+                                    additionalProperties: true
+                                trace_carrier:
+                                  type: string
+                            pacing:
+                              type: object
+                              properties:
+                                arrival_process:
+                                  type: string
+                                burstiness:
+                                  type: number
+                                  format: double
+                                delay_ms:
+                                  type: integer
+                                  format: int64
+                                interval_ms:
+                                  type: integer
+                                  format: int64
+                                max_delay_ms:
+                                  type: integer
+                                  format: int64
+                                max_interval_ms:
+                                  type: integer
+                                  format: int64
+                                min_delay_ms:
+                                  type: integer
+                                  format: int64
+                                min_interval_ms:
+                                  type: integer
+                                  format: int64
+                                quota:
+                                  type: object
+                                  description: 'Go type: QuotaPacingConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                rate_stages:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: PacingRateStage'
+                                    additionalProperties: true
+                                seed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                tps:
+                                  type: number
+                                  format: double
+                                type:
+                                  type: string
+                              required:
+                                - type
+                            results:
+                              type: object
+                              properties:
+                                csv_exports:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: CSVExport'
+                                    additionalProperties: true
+                                message_detail:
+                                  type: object
+                                  description: 'Go type: MessageDetailConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                                property_analytics:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: PropertyAnalytics'
+                                    additionalProperties: true
+                                protocol_mix:
+                                  type: object
+                                  description: 'Go type: ProtocolMixExpectation'
+                                  additionalProperties: true
+                                  nullable: true
+                            run_logic:
+                              type: object
+                              properties:
+                                action_sequence:
+                                  type: array
+                                  items:
+                                    type: string
+                                auto_transactions:
+                                  type: string
+                                block_scheduling:
+                                  type: string
+                                blocks:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: RunLogicBlock'
+                                    additionalProperties: true
+                                global_iterations:
+                                  type: integer
+                                  format: int64
+                                iterations:
+                                  type: integer
+                                  format: int64
+                                max_in_flight:
+                                  type: integer
+                                  format: int64
+                                max_transactions:
+                                  type: integer
+                                  format: int64
+                                termination_mode:
+                                  type: string
+                                workload_model:
+                                  type: string
+                            sampler_schedules:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sapgui:
+                              type: object
+                              properties:
+                                auto_logon:
+                                  type: boolean
+                                client:
+                                  type: string
+                                connection_string:
+                                  type: string
+                                language:
+                                  type: string
+                                password:
+                                  type: string
+                                session_behavior:
+                                  type: string
+                                sync_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                username:
+                                  type: string
+                            soap:
+                              type: object
+                              properties:
+                                fault_handling:
+                                  type: object
+                                  description: 'Go type: SOAPFaultHandlingConfig'
+                                  additionalProperties: true
+                                namespaces:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                version:
+                                  type: string
+                                ws_security:
+                                  type: object
+                                  description: 'Go type: SOAPWSSecurityConfig'
+                                  additionalProperties: true
+                                  nullable: true
+                            think_time:
+                              type: object
+                              properties:
+                                distribution:
+                                  type: string
+                                force:
+                                  type: boolean
+                                ignore:
+                                  type: boolean
+                                limit_ms:
+                                  type: number
+                                  format: double
+                                max_ms:
+                                  type: number
+                                  format: double
+                                max_percent:
+                                  type: number
+                                  format: double
+                                mean_ms:
+                                  type: number
+                                  format: double
+                                min_ms:
+                                  type: number
+                                  format: double
+                                min_percent:
+                                  type: number
+                                  format: double
+                                multiplier:
+                                  type: number
+                                  format: double
+                                std_ms:
+                                  type: number
+                                  format: double
+                                type:
+                                  type: string
+                              required:
+                                - mean_ms
+                                - type
+                            web_runtime:
+                              type: object
+                              properties:
+                                additional_attributes:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                content_checks:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: ContentCheckConfig'
+                                    additionalProperties: true
+                                data_formatting:
+                                  type: object
+                                  description: 'Go type: DataFormattingConfig'
+                                  additionalProperties: true
+                                download_filters:
+                                  type: object
+                                  description: 'Go type: DownloadFiltersConfig'
+                                  additionalProperties: true
+                                network_profiles:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: NetworkProfileWeight'
+                                    additionalProperties: true
+                                network_simulation:
+                                  type: object
+                                  description: 'Go type: NetworkSimulationConfig'
+                                  additionalProperties: true
+                                source_ips:
+                                  type: array
+                                  items:
+                                    type: string
+                                streaming:
+                                  type: object
+                                  description: 'Go type: StreamingConfig'
+                                  additionalProperties: true
+                            websocket:
+                              type: object
+                              properties:
+                                callback_interval_ms:
+                                  type: integer
+                                  format: int64
+                                compression:
+                                  type: boolean
+                                max_message_size:
+                                  type: integer
+                                  format: int64
+                                origin:
+                                  type: string
+                                read_timeout_ms:
+                                  type: integer
+                                  format: int64
+                                reconnect:
+                                  type: boolean
+                                  nullable: true
+                                subprotocol:
+                                  type: string
+                                write_timeout_ms:
+                                  type: integer
+                                  format: int64
+                          required:
+                            - base_url
+                          nullable: true
                         script_id:
                           type: string
                         script_name:
+                          type: string
+                        script_saved_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        script_version:
                           type: string
                         stages:
                           type: array

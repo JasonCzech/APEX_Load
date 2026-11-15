@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -418,5 +419,63 @@ func TestConfigCatalogExchangeCaptureIsHTTPFamilyOnly(t *testing.T) {
 	}
 	if !catalogPathsFor("soap", "")["config.results.message_detail.mode"] {
 		t.Error("soap catalog is missing exchange capture mode")
+	}
+}
+
+func TestConfigCatalogCopyUsesSentenceCaseAndTheVUserTerm(t *testing.T) {
+	vuserMisspelling := regexp.MustCompile(`\bVuser|\bvirtual users?\b|\bVirtual users?\b`)
+	for _, entry := range ConfigCatalog() {
+		if entry.Subgroup != "" {
+			subgroup := entry.Subgroup
+			// A subgroup may lead with a lower-case product name such as gRPC.
+			if first := strings.Fields(subgroup)[0]; allowedLabelAcronyms[first] {
+				subgroup = "X " + strings.Join(strings.Fields(subgroup)[1:], " ")
+			}
+			if !isSentenceCaseConfigLabel(subgroup) {
+				t.Errorf("%s: subgroup %q is not sentence case", entry.Path, entry.Subgroup)
+			}
+		}
+		for field, text := range map[string]string{"label": entry.Label, "short label": entry.ShortLabel, "subgroup": entry.Subgroup, "description": entry.Description} {
+			if vuserMisspelling.MatchString(text) {
+				t.Errorf("%s: %s %q does not use the product term VUser", entry.Path, field, text)
+			}
+		}
+	}
+	for _, group := range ConfigGroups() {
+		if !isSentenceCaseConfigLabel(group.Label) {
+			t.Errorf("group %s: label %q is not sentence case", group.ID, group.Label)
+		}
+		if vuserMisspelling.MatchString(group.Description) {
+			t.Errorf("group %s: description %q does not use the product term VUser", group.ID, group.Description)
+		}
+	}
+}
+
+func TestConfigCatalogDescribesJavaHTTPResponseMappingAsVariableToRegex(t *testing.T) {
+	entry, ok := ConfigFieldForPath("config.java_http.response_mapping")
+	if !ok {
+		t.Fatal("config.java_http.response_mapping is missing")
+	}
+	if !strings.Contains(entry.Description, "variable name") || !strings.Contains(entry.Description, "regular expression") {
+		t.Errorf("response mapping description %q must say the key is a variable name and the value a regular expression", entry.Description)
+	}
+	if strings.Contains(entry.Description, "property path") {
+		t.Errorf("response mapping description %q still calls the key a property path", entry.Description)
+	}
+}
+
+func TestConfigCatalogShowsNoDefaultWhereZeroMeansUnset(t *testing.T) {
+	for _, path := range []string{"config.network.port", "config.java_vuser.max_processes"} {
+		entry, ok := ConfigFieldForPath(path)
+		if !ok {
+			t.Fatalf("%s is missing", path)
+		}
+		if entry.Default != nil {
+			t.Errorf("%s: default %v reads as a value; zero means unset", path, entry.Default)
+		}
+	}
+	proto, _ := ConfigFieldForPath("config.grpc.proto_files")
+	if strings.Contains(proto.Description, "reflection is disabled") {
+		t.Errorf("proto_files description %q says descriptor files load only without reflection; they always load at start", proto.Description)
 	}
 }

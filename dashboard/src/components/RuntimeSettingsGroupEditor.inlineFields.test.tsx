@@ -135,7 +135,7 @@ describe('RuntimeSettingsGroupEditor on/off settings', () => {
     // The script enables it and the group inherits that.
     expect(select().value).toBe('')
     expect(select().options[0].textContent).toBe('Inherit (Enabled)')
-    expect(badgeText(path)).toBe('Script default')
+    expect(badgeText(path)).toBe('Script value')
     expect(resetButton(path)).toBeNull()
 
     // Disabled is this layer's own explicit false.
@@ -265,14 +265,14 @@ describe('RuntimeSettingsGroupEditor sub-editor provenance', () => {
     const userAgent = fieldFor('http.user_agent').querySelector('input') as HTMLInputElement
     expect(userAgent.value).toBe('')
     expect(userAgent.placeholder).toBe('Inherit (ScriptAgent/1)')
-    expect(badgeText('http.user_agent')).toBe('Script default')
-    expect(badgeText('http.default_header_list')).toBe('Script default')
+    expect(badgeText('http.user_agent')).toBe('Script value')
+    expect(badgeText('http.default_header_list')).toBe('Script value')
     const panel = container.querySelector('[data-http-subtab-panel="request_defaults"]')!
-    expect(panel.querySelector('.http-settings-summary .http-setting-origin')?.textContent).toBe('Script default')
+    expect(panel.querySelector('.http-settings-summary .http-setting-origin')?.textContent).toBe('Script value')
     click(Array.from(panel.querySelectorAll('button')).find(button => button.textContent === 'Show preview')!)
     const preview = Array.from(panel.querySelectorAll('[aria-label="Effective request headers"] [role="listitem"]'))
       .find(item => item.querySelector('code')?.textContent === 'X-Script')
-    expect(preview?.querySelector('.http-preview-origin')?.textContent).toBe('Script default')
+    expect(preview?.querySelector('.http-preview-origin')?.textContent).toBe('Script value')
     // The whole HTTP section is partly this group's.
     expect(container.querySelector('.http-settings-persistent-summary .http-setting-origin')?.textContent).toBe('Partly overridden')
 

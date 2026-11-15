@@ -140,7 +140,7 @@ test('[U09] canceling unsaved navigation keeps the scenario draft in the builder
   await page.getByPlaceholder('Scenario name').fill(draftName)
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
 
-  const dialog = page.getByRole('dialog', { name: 'Unsaved Changes' })
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
   await expect(dialog).toContainText('Scenario builder has unsaved changes')
   await dialog.getByRole('button', { name: 'Keep editing' }).click()
 
@@ -174,11 +174,11 @@ test('[U09] source switching, runtime scope and save recovery keep the scenario 
   await steps.getByRole('button', { name: /^Run settings/ }).click()
   await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   await expect(page.getByLabel('Runtime scope', { exact: true })).toHaveValue('defaults')
-  await expect(page.getByRole('navigation', { name: 'Canonical runtime settings groups' })).toHaveCount(1)
+  await expect(page.getByRole('navigation', { name: 'Runtime settings sections' })).toHaveCount(1)
   await expect(page.locator('.runtime-override-summary')).toHaveAttribute('data-table-pagination', 'off')
   await page.getByLabel('Runtime scope', { exact: true }).selectOption('0')
   await expect(page.getByRole('heading', { name: /Runtime overrides · Tier_0/ })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Canonical runtime settings groups' })).toHaveCount(1)
+  await expect(page.getByRole('navigation', { name: 'Runtime settings sections' })).toHaveCount(1)
   await steps.getByRole('button', { name: /^Review/ }).click()
   await page.route('**/api/v1/scenarios', async route => {
     if (route.request().method() === 'POST') await route.fulfill({ status: 503, json: { error: 'Fixture: scenario save unavailable' } })

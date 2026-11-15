@@ -9,6 +9,7 @@ import {
   applyRuntimeOverrideDiff,
   effectiveRuntimeSection,
   effectiveRuntimeValue,
+  formatThinkTime,
   resolveRuntimeRowsValue,
   isFieldOverridden,
   isPartialRuntimeDraft,
@@ -25,7 +26,8 @@ import {
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import { canonicalThinkTimeType } from './thinkTimeConfig'
-import { formatMillisecondsAsSecondsValue, formatPacingTiming } from './runtimeTiming'
+import { formatPacingTiming, formatRuntimeUnitValue } from './runtimeTiming'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { trafficProfileMappingForGroup, trafficProfileTargetAt, trafficProfileTimelineSeconds, trafficProfileTpsStatistics } from './trafficProfilePreviewModel'
 import { initialStageLevel, maxStageVUsers, stageBoundarySeconds, stageLevelAt, stageRampStepSeconds } from './workloadStages'
 import { engineLevelAtDeadline, engineRampDownLevel, engineRampDownSeconds, engineRampUpLevel, engineRampUpSeconds } from './loadPlanSteps'
@@ -241,30 +243,34 @@ export function groupOverrideCount(overrides: Record<string, GroupRunOverride>) 
  * A section partial rows set only some leaves of, over a script section this page never loads:
  * without a listed type the timing is the script's own, adjusted by the listed leaves.
  */
-function formatPartialTiming(prefix: string, section?: object | null) {
+function formatPartialTiming(prefix: string, sectionKey: 'pacing' | 'think_time', section?: object | null) {
   const leaves = Object.entries(section || {})
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([key, value]) => `${key.replace(/_/g, ' ')} ${String(value)}`)
+    .map(([key, value]) => {
+      // Each leaf by its catalog label and in its catalog unit, as the editors name it.
+      const field = runtimeConfigField(`${sectionKey}.${key}`)
+      const label = field?.short_label || field?.label || key.replace(/_/g, ' ')
+      return `${label} ${typeof value === 'number' ? formatRuntimeUnitValue(value, field?.unit) : String(value)}`
+    })
   return leaves.length ? `${prefix} · ${leaves.join(', ')}` : prefix
 }
 
 function formatRuntimePacingConfig(pacing?: RuntimeSettingsOverride['pacing'] | null, partial = false) {
-  if (partial && !pacing?.type) return formatPartialTiming('Script pacing', pacing)
-  return formatPacingTiming(pacing) || 'Script default'
+  if (partial && !pacing?.type) return formatPartialTiming('Script pacing', 'pacing', pacing)
+  return formatPacingTiming(pacing) || 'Script value'
 }
 
 function formatRuntimePacingTableValue(pacing?: RuntimeSettingsOverride['pacing'] | null, partial = false) {
-  if (partial && !pacing?.type) return formatPartialTiming('Script timing', pacing)
+  if (partial && !pacing?.type) return formatPartialTiming('Script timing', 'pacing', pacing)
   if (!pacing?.type) return 'Script timing'
   return formatRuntimePacingConfig(pacing)
 }
 
 function formatRuntimeThinkTimeConfig(thinkTime?: RuntimeSettingsOverride['think_time'] | null, partial = false) {
-  if (!thinkTime) return 'Script default'
+  if (!thinkTime) return 'Script value'
   if (thinkTime.ignore) return 'Disabled'
-  if (partial && !thinkTime.type) return formatPartialTiming('Script think time', thinkTime)
-  if (thinkTime.type === 'recorded') return 'Replay recorded think time'
-  return `${thinkTime.type || 'fixed'} · ${thinkTime.mean_ms || 0}ms`
+  if (partial && !thinkTime.type) return formatPartialTiming('Script think time', 'think_time', thinkTime)
+  return formatThinkTime(thinkTime) ?? 'Script value'
 }
 
 function formatRuntimeThinkTimeTableValue(thinkTime?: RuntimeSettingsOverride['think_time'] | null, partial = false) {
@@ -273,7 +279,7 @@ function formatRuntimeThinkTimeTableValue(thinkTime?: RuntimeSettingsOverride['t
 }
 
 function formatRuntimeBooleanValue(value?: boolean | null) {
-  if (value === undefined || value === null) return 'Script default'
+  if (value === undefined || value === null) return 'Script value'
   return value ? 'Enabled' : 'Disabled'
 }
 
@@ -301,7 +307,7 @@ function formatRuntimeText(value: string | undefined | null, fallback: string) {
 //   1. ANY section a level transmits — a retry-only one that names neither boolean, or the
 //      literally EMPTY `{}` the API returns for a section with no set field, since every field
 //      is omitempty behind a pointer — pins the snapshot half, driving it to false when unnamed.
-//      'Script default' is therefore keyed off section PRESENCE (errorHandlingSectionIsPinned),
+//      'Script value' is therefore keyed off section PRESENCE (errorHandlingSectionIsPinned),
 //      never off the two booleans and never off whether the section has content: only when
 //      nothing in the group-overlay -> scenario/run-default chain transmits a section does the
 //      run inherit the script's own config.error_handling, which this page never loads.
@@ -313,10 +319,10 @@ function formatRuntimeText(value: string | undefined | null, fallback: string) {
 function formatRuntimeErrorHandlingTableValue(continueOnError?: boolean, snapshotOnError?: boolean, sectionPinned = false, scriptContinueOnError?: boolean) {
   // No row states continue-on-error: the script's own value, else the enabled policy.
   const continueValue = continueOnError ?? scriptContinueOnError ?? true
-  if (!sectionPinned && snapshotOnError === undefined) return `${continueValue ? 'Continue' : 'Stop'} / Script default snapshot`
+  if (!sectionPinned && snapshotOnError === undefined) return `${continueValue ? 'Continue' : 'Stop'} / Script value snapshot`
   // A snapshot half no layer lists (partial rows resolve per path) inherits the script's own setting.
   const continueLabel = continueValue ? 'Continue' : 'Stop'
-  const snapshotLabel = snapshotOnError === undefined ? 'Script default snapshot' : snapshotOnError ? 'Snapshot' : 'No snapshot'
+  const snapshotLabel = snapshotOnError === undefined ? 'Script value snapshot' : snapshotOnError ? 'Snapshot' : 'No snapshot'
   return `${continueLabel} / ${snapshotLabel}`
 }
 
@@ -377,7 +383,7 @@ export type ErrorHandlingHalf = keyof GroupErrorHandlingDraftHalves
  * `script.Config.ErrorHandling = *overrides.ErrorHandling`), so a group can only stop pinning ONE
  * half by transmitting no section at all. Selecting it on either select therefore moves BOTH to
  * inherit — otherwise the surviving half keeps the section alive and the half just released
- * executes as false, which is the opposite of the "Scenario default"/"Script default" the option
+ * executes as false, which is the opposite of the "Scenario default"/"Script value" the option
  * names. Picking an explicit value leaves the sibling alone: a section that omits a half executes
  * it as false, exactly as the dialog already displays it.
  */
@@ -1249,24 +1255,24 @@ export function buildRunDefaultCards(scenario: StoredScenario | undefined, overr
     {
       key: 'iterations',
       label: 'Iterations',
-      value: effectiveRuntime.iterations === undefined ? 'Script default' : String(effectiveRuntime.iterations),
-      scenarioValue: String(scenarioResolved.iterations ?? 'Script default'),
+      value: effectiveRuntime.iterations === undefined ? 'Script value' : String(effectiveRuntime.iterations),
+      scenarioValue: String(scenarioResolved.iterations ?? 'Script value'),
       isDefault: effectiveRuntime.iterations === undefined,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'iterations'),
     },
     {
       key: 'log_level',
       label: 'Log level',
-      value: effectiveRuntime.log_level || 'Script default',
-      scenarioValue: scenarioResolved.log_level || 'Script default',
+      value: effectiveRuntime.log_level || 'Script value',
+      scenarioValue: scenarioResolved.log_level || 'Script value',
       isDefault: !effectiveRuntime.log_level,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'log_level'),
     },
     {
       key: 'auto_transactions',
       label: 'Auto transactions',
-      value: effectiveRuntime.auto_transactions || 'Script default',
-      scenarioValue: scenarioResolved.auto_transactions || 'Script default',
+      value: effectiveRuntime.auto_transactions || 'Script value',
+      scenarioValue: scenarioResolved.auto_transactions || 'Script value',
       isDefault: !effectiveRuntime.auto_transactions,
       isOverridden: hasOwnKey(overrides.runtime_settings, 'auto_transactions'),
     },
@@ -1289,7 +1295,7 @@ export function buildRunDefaultCards(scenario: StoredScenario | undefined, overr
     {
       key: 'continue_on_error',
       label: 'Continue on error',
-      // No row stating it leaves the scenario's enabled-by-default policy, never 'Script default'.
+      // No row stating it leaves the scenario's enabled-by-default policy, never 'Script value'.
       value: formatEnabledValue(effectiveRuntime.continue_on_error ?? true),
       scenarioValue: formatEnabledValue(scenarioResolved.continue_on_error ?? true),
       isDefault: effectiveRuntime.continue_on_error === undefined,
@@ -1340,9 +1346,9 @@ export function buildRunDefaultEditDraft(key: RunDefaultKey, scenario: StoredSce
   if (key === 'pacing') {
     const pacing = effectiveRuntime.pacing
     const amount = pacing?.type === 'fixed_delay'
-      ? formatMillisecondsAsSecondsValue(pacing.delay_ms, 0, true)
+      ? millisecondsAmount(pacing.delay_ms)
       : pacing?.type === 'fixed_interval'
-        ? formatMillisecondsAsSecondsValue(pacing.interval_ms, 0, true)
+        ? millisecondsAmount(pacing.interval_ms)
         : pacing?.type === 'tps'
           ? pacing.tps
           : ''
@@ -1533,9 +1539,14 @@ export function emptyGroupEditDraft(): GroupEditDraft {
   }
 }
 
+/** A pacing amount in the milliseconds the New Test pacing field takes. */
+function millisecondsAmount(valueMs: number | undefined): string {
+  return valueMs === undefined || valueMs === null || !Number.isFinite(valueMs) ? '' : String(valueMs)
+}
+
 function runtimePacingAmount(pacing?: RuntimeSettingsOverride['pacing']) {
-  if (pacing?.type === 'fixed_delay') return formatMillisecondsAsSecondsValue(pacing.delay_ms, 0, true)
-  if (pacing?.type === 'fixed_interval') return formatMillisecondsAsSecondsValue(pacing.interval_ms, 0, true)
+  if (pacing?.type === 'fixed_delay') return millisecondsAmount(pacing.delay_ms)
+  if (pacing?.type === 'fixed_interval') return millisecondsAmount(pacing.interval_ms)
   if (pacing?.type === 'tps') return pacing.tps
   return ''
 }
@@ -1567,7 +1578,7 @@ function buildRuntimeGroupEditDraftValues(runtime: ReturnType<typeof effectiveGr
       ? { ...runtime.think_time, type: canonicalThinkTimeType(runtime.think_time.type) }
       : undefined,
     // A pinned section resolves snapshot to a real boolean (an omitted half executes false), so
-    // the dialog pre-fills Enabled/Disabled; '' ('Script default') is reserved for the only
+    // the dialog pre-fills Enabled/Disabled; '' ('Script value') is reserved for the only
     // case that really inherits the script's own config.error_handling. continue_on_error is ''
     // whenever no row states it: the run resolves it through the continue-on-error policy.
     continue_on_error: runtime.continue_on_error === undefined ? '' : String(runtime.continue_on_error),

@@ -45,7 +45,7 @@ export default function TargetIdentityOverrideTab({ ctx, baseURLApplicable, base
           </label>
         ), true)}
       </div>}
-      {baseURLApplicable && <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP Transport → Request Defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser Emulation' : ''}.</p>}
+      {baseURLApplicable && <p className="form-hint">Requests with relative URLs resolve against this base URL. User agent and language are under HTTP transport → Request defaults{browserEmulationApplicable ? '; the emulated browser identity is under Browser emulation' : ''}.</p>}
       {children}
     </>
   )

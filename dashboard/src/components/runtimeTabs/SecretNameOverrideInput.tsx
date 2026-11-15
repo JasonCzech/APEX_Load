@@ -36,7 +36,7 @@ export default function SecretNameOverrideInput({ label, path, value, inheritPla
         onChange={event => onChange(emitFor(event.target.value))}
       />
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}

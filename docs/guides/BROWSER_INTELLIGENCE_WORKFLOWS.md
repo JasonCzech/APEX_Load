@@ -62,7 +62,7 @@ Selecting a document or opening the resource inspector displays per-request phas
 
 ## Document and navigation evidence
 
-Enable document lifecycle capture explicitly on a browser script—in the dashboard under **Runtime Settings › Browser › Capture page timings and Web Vitals** (or **Page timings and Web Vitals** on a scenario group, where group/scenario browser settings replace the script's browser block), or in DSL JSON:
+Enable document lifecycle capture explicitly on a browser script—in the dashboard under Runtime settings › Errors, logging & diagnostics › Browser diagnostics, **Capture document navigation metrics** (or **Page timings and Web Vitals** in the same group on a scenario group, where group/scenario browser settings replace the script's browser block), or in DSL JSON:
 
 ```json
 {

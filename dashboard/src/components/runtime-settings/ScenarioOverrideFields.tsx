@@ -52,7 +52,7 @@ export interface RuntimeOverrideFieldProps {
 /**
  * A control with its provenance badge and, when this layer overrides it, a
  * reset action. Where the value below this layer comes from a script the
- * mount does not know, its inherit text says "Inherit (script default)".
+ * mount does not know, its inherit text says "Inherit (script value)".
  */
 export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, error, alsoPaths, children }: RuntimeOverrideFieldProps) {
   const paths = alsoPaths && alsoPaths.length > 0 ? [path, ...alsoPaths] : [path]
@@ -183,8 +183,10 @@ export const STORED_CREDENTIAL_REFERENCE_ONLY_HINT = `A stored value cannot be k
  * action does. A reference-only mount refuses a kept or restored mask, so
  * there it offers no restore and says what the field takes instead.
  */
-function StoredValueActions({ value, restorable: restorableValue, noun, onChange }: {
+function StoredValueActions({ value, restorable: restorableValue, noun, label, onChange }: {
   value: string | undefined
+  /** The field's label, so each action names the field it acts on. */
+  label: string
   restorable: boolean
   noun: 'secret' | 'value'
   onChange: (next: string | undefined) => void
@@ -196,12 +198,12 @@ function StoredValueActions({ value, restorable: restorableValue, noun, onChange
   return (
     <>
       {stored && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Clear stored ${label}`} onClick={() => onChange('')}>
           Clear stored {noun}
         </button>
       )}
       {restorable && (
-        <button type="button" className="link-button runtime-override-secret-restore" onClick={() => onChange(REDACTED_SECRET)}>
+        <button type="button" className="link-button runtime-override-secret-restore" aria-label={`Restore stored ${label}`} onClick={() => onChange(REDACTED_SECRET)}>
           Restore stored {noun}
         </button>
       )}
@@ -256,11 +258,11 @@ export function SecretOverrideInput({ label, ariaLabel, path, value, inheritsVal
       {issue && <span className="form-error" role="alert">{issue}</span>}
       {boundSecret && <span className="runtime-override-secret-reference">Uses project secret {boundSecret}</span>}
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
-      <StoredValueActions value={value} restorable={restorable} noun="secret" onChange={onChange} />
+      <StoredValueActions value={value} restorable={restorable} noun="secret" label={label} onChange={onChange} />
       {!referencesOnly && <RunSecretEvidenceHint value={value} />}
     </label>
   )
@@ -311,11 +313,11 @@ export function MaskedTextOverrideInput({ label, path, value, inheritPlaceholder
         onChange={event => onChange(emitFor(event.target.value))}
       />
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
-      <StoredValueActions value={value} restorable={restorable} noun="value" onChange={onChange} />
+      <StoredValueActions value={value} restorable={restorable} noun="value" label={label} onChange={onChange} />
       <RunSecretEvidenceHint value={value} sealsValue={sealsValue} />
     </label>
   )
@@ -359,7 +361,7 @@ export function ClearableTextOverrideInput({ label, path, value, inheritsValue, 
       <span>{label}</span>
       {multiline ? <textarea rows={4} {...common} /> : <input {...common} />}
       {inheritsValue && value === undefined && (
-        <button type="button" className="link-button runtime-override-secret-clear" onClick={() => onChange('')}>
+        <button type="button" className="link-button runtime-override-secret-clear" aria-label={`Override ${label} with no value`} onClick={() => onChange('')}>
           Override with no value
         </button>
       )}
@@ -385,11 +387,11 @@ export function RuntimeOverridePanelList({ entries, provenance, badgeLabel, onRe
       <strong>Other overrides in this section</strong>
       <ul>
         {entries.map(entry => {
+          // The name on screen is the setting's label; its path stays on hover for support.
           const label = effectiveRuntimeFieldLabel(entry.path)
           return (
             <li key={entry.path} data-override-path={entry.path}>
-              <span className="runtime-override-panel-label">{label}</span>
-              <code>{entry.path}</code>
+              <span className="runtime-override-panel-label" title={entry.path}>{label}</span>
               <span className="runtime-override-panel-value">{formatOverrideEntryValue(entry.path, entry.value)}</span>
               <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
               <ResetToInheritedButton fieldLabel={label} onReset={() => onReset(entry.path)} />

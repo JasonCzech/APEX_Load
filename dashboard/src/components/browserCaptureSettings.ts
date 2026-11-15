@@ -6,9 +6,9 @@ import { resolveRuntimeRowsValue } from './runtimeSettingsModel'
 // chooses them (config.browser.capture_document_metrics and
 // capture_interactions).
 
-export const DOCUMENT_CAPTURE_SETTING_HINT = "Page timings and Web Vitals are recorded only when they are turned on in the browser script's or scenario group's Runtime Settings › Browser."
+export const DOCUMENT_CAPTURE_SETTING_HINT = "Page timings and Web Vitals are recorded only when they are turned on in the browser script's or scenario group's Runtime settings › Errors, logging & diagnostics."
 
-export const INTERACTION_CAPTURE_SETTING_HINT = "Interaction evidence is recorded only when it is turned on in the browser script's or scenario group's Runtime Settings › Browser."
+export const INTERACTION_CAPTURE_SETTING_HINT = "Interaction evidence is recorded only when it is turned on in the browser script's or scenario group's Runtime settings › Errors, logging & diagnostics."
 
 type ScenarioCapture = Pick<StoredScenario, 'scripts' | 'runtime_settings'>
 type ScenarioGroup = ScenarioCapture['scripts'][number]

@@ -3,6 +3,7 @@ import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfig
 import { useState } from 'react'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
+import MillisecondsInput from './MillisecondsInput'
 import SecondsFromMillisecondsInput from './SecondsFromMillisecondsInput'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
 import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
@@ -88,15 +89,15 @@ export function SoapRuntimeSection({ script, sectionIsActive, onSelectSection, o
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('soap') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('soap')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('soap')} onClick={() => selectRuntimeSettingsSection('soap')}>
         <RuntimeSectionIcon section="soap" />
-        <span className="section-label">SOAP Settings</span>
+        <span className="section-label">SOAP settings</span>
         <span className="section-summary">
           {token?.username
             ? 'WS-Security configured'
             : script.config.soap?.version || '1.1'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('soap') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('soap') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('soap') && (
         <div className="section-body">
@@ -269,11 +270,11 @@ export function JavaHTTPRuntimeSection({ script, sectionIsActive, onSelectSectio
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('java_http') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('java_http')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('java_http')} onClick={() => selectRuntimeSettingsSection('java_http')}>
         <RuntimeSectionIcon section="java_http" />
-        <span className="section-label">Java HTTP Settings</span>
+        <span className="section-label">Java over HTTP settings</span>
         <span className="section-summary">{`${javaHTTP?.codec || 'java_serialized_object_base64'} · ${javaHTTP?.helper_mode || 'embedded'}`}</span>
-        <span className="chevron">{runtimeSectionIsActive('java_http') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('java_http') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('java_http') && (
         <div className="section-body">
@@ -322,9 +323,10 @@ export function JavaHTTPRuntimeSection({ script, sectionIsActive, onSelectSectio
             label="Response mapping"
             path="config.java_http.response_mapping"
             value={javaHTTP?.response_mapping}
-            keyPlaceholder="serialized property path"
-            valuePlaceholder="replay variable or logical field"
+            keyPlaceholder="variable name"
+            valuePlaceholder="regular expression (first capture group)"
             addLabel="Add mapping"
+            hint="Each entry stores the first capture group (or the whole match) of the regular expression, evaluated over the raw response body, in the named replay variable."
             onChange={updateResponseMapping}
           />
           </CanonicalSubGroup>
@@ -347,13 +349,13 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
   }
   return (
     <div className={`settings-section ${sectionIsActive('jms') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => onSelectSection('jms')}>
+      <button className="section-toggle" aria-expanded={sectionIsActive('jms')} onClick={() => onSelectSection('jms')}>
         <RuntimeSectionIcon section="jms" />
         <span className="section-label">{formatScriptProtocolLabel(script.protocol)}</span>
         <span className="section-summary">
           {script.config.jms?.mock ? 'Mock broker' : script.config.jms?.broker_url ? 'Broker configured' : 'Not configured'}
         </span>
-        <span className="chevron">{sectionIsActive('jms') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{sectionIsActive('jms') ? '▾' : '▸'}</span>
       </button>
       {sectionIsActive('jms') && (
         <div className="section-body">
@@ -379,8 +381,8 @@ export function JmsRuntimeSection({ script, sectionIsActive, onSelectSection, on
           </CanonicalSubGroup>
           <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
             <div className="form-grid">
-              <label><span>Timeout (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
+              <label><span>{runtimeConfigFieldDisplayLabel('config.jms.timeout_ms', { short: true })}</span>
+                <MillisecondsInput valueMs={script.config.jms?.timeout_ms} fallbackMs={5000}
                   onChangeMs={value => patchJms({ timeout_ms: value ?? 0 })} /></label>
             </div>
           </CanonicalSubGroup>
@@ -465,9 +467,9 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('web_runtime') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('web_runtime')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('web_runtime')} onClick={() => selectRuntimeSettingsSection('web_runtime')}>
         <RuntimeSectionIcon section="web_runtime" />
-        <span className="section-label">Web HTTP/HTML Compatibility</span>
+        <span className="section-label">Web HTTP/HTML compatibility</span>
         <span className="section-summary">
           {httpProxySummary !== 'Default'
             ? httpProxySummary
@@ -475,7 +477,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             ? `${script.config.web_runtime.content_checks.length} content checks`
             : effectiveNetworkSimulationMode(script.config.web_runtime?.network_simulation) || 'Compatibility settings'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('web_runtime') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('web_runtime') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('web_runtime') && (
         <div className="section-body">
@@ -484,11 +486,11 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
           </div>
           <div className="http-cache-canonical-note" role="note" data-testid="web-runtime-canonical-proxy-note" style={{ marginBottom: 12 }}>
             <span>
-              Canonical Proxy Routing (Proxy Mode, PAC URL, Proxy URL, and Bypass Hosts) is managed in Security, proxy &amp; auth → HTTP Transport → Proxy ({httpProxySummary}).
+              Proxy routing (proxy mode, PAC URL, proxy URL and bypass hosts) is managed in Security, proxy &amp; auth → HTTP transport → Proxy ({httpProxySummary}).
             </span>
             {onOpenCanonicalProxy && (
               <button type="button" className="link-button" onClick={onOpenCanonicalProxy}>
-                Open canonical Proxy settings
+                Open proxy settings
               </button>
             )}
           </div>
@@ -551,7 +553,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             </label>
           </div>
           <div className="settings-sub-group">
-            <h5>Network Emulation</h5>
+            <h5>Network emulation</h5>
             <div className="form-grid">
               <label>
                 <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.mode')}</span>
@@ -596,8 +598,8 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   })} />
               </label>
               <label>
-                <span>Latency (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.web_runtime?.network_simulation?.latency_ms}
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.latency_ms')}</span>
+                <MillisecondsInput valueMs={script.config.web_runtime?.network_simulation?.latency_ms}
                   onChangeMs={value => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     network_simulation: {
@@ -607,8 +609,8 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                   })} />
               </label>
               <label>
-                <span>Jitter (s)</span>
-                <SecondsFromMillisecondsInput valueMs={script.config.web_runtime?.network_simulation?.jitter_ms}
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.jitter_ms')}</span>
+                <MillisecondsInput valueMs={script.config.web_runtime?.network_simulation?.jitter_ms}
                   onChangeMs={value => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
                     network_simulation: {
@@ -687,7 +689,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 </select>
               </label>
               <label>
-                <span>Buffer size (s)</span>
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.streaming.buffer_size_seconds')}</span>
                 <SecondsFromMillisecondsInput valueMs={(script.config.web_runtime?.streaming?.buffer_size_seconds || 0) * 1000}
                   onChangeMs={value => updateField('config.web_runtime', {
                     ...script.config.web_runtime,
@@ -725,7 +727,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
             </div>
           </div>
           <div className="settings-sub-group">
-            <h5>Data Formatting</h5>
+            <h5>Data formatting</h5>
             <div className="form-grid">
               <label className="checkbox-label">
                 <input type="checkbox" checked={script.config.web_runtime?.data_formatting?.auto_detect || false}
@@ -815,15 +817,15 @@ export function ImportedSourceRuntimeSection({
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('imported_source') ? 'open' : ''}`}>
-      <button className="section-toggle" onClick={() => selectRuntimeSettingsSection('imported_source')}>
+      <button className="section-toggle" aria-expanded={runtimeSectionIsActive('imported_source')} onClick={() => selectRuntimeSettingsSection('imported_source')}>
         <RuntimeSectionIcon section="imported_source" />
-        <span className="section-label">Imported Source Runtime Settings</span>
+        <span className="section-label">Imported source runtime settings</span>
         <span className="section-summary">
           {importedDispositionSummary.total > 0
             ? `${importedDispositionSummary.mapped} mapped · ${importedDispositionSummary.compatibility} compatibility-only · ${importedDispositionSummary.nonApplicable} not applicable${importedDispositionSummary.unclassified > 0 ? ` · ${importedDispositionSummary.unclassified} unclassified` : ''}`
             : 'Preserved source files'}
         </span>
-        <span className="chevron">{runtimeSectionIsActive('imported_source') ? '▾' : '▸'}</span>
+        <span className="chevron" aria-hidden="true">{runtimeSectionIsActive('imported_source') ? '▾' : '▸'}</span>
       </button>
       {runtimeSectionIsActive('imported_source') && (
         <div className="section-body">

@@ -1,4 +1,5 @@
 import type { TestRunManifest } from '../../types'
+import type { ScriptConfig } from '../../types/scripts'
 import type { TestGroup } from '../../types/testConfiguration'
 import type { EffectiveRuntimeGroupSource, StoredRuntimeRow } from './effectiveRuntimeSummaryModel'
 
@@ -27,6 +28,28 @@ export function effectiveRuntimeGroupSources(groups: readonly TestGroup[] | unde
 }
 
 /**
+ * Each group's script layer as the manifest recorded it (the script's own config before
+ * overrides), by group name. Runs recorded before the manifest carried it have none, and
+ * their views say the script values were not recorded.
+ */
+export function manifestScriptConfigs(manifest: TestRunManifest | null | undefined): Map<string, ScriptConfig> {
+  const configs = new Map<string, ScriptConfig>()
+  for (const script of manifest?.scripts ?? []) {
+    if (script.script_config) configs.set(script.group_name, script.script_config)
+  }
+  return configs
+}
+
+/** The group sources with the script layer the manifest recorded for each, where it did. */
+export function withManifestScriptConfigs(groups: readonly EffectiveRuntimeGroupSource[], manifest: TestRunManifest | null | undefined): EffectiveRuntimeGroupSource[] {
+  const configs = manifestScriptConfigs(manifest)
+  return groups.map(group => {
+    const scriptConfig = configs.get(group.name)
+    return scriptConfig ? { ...group, scriptConfig } : group
+  })
+}
+
+/**
  * The manifest's rows: its immutable initial configuration when preserved (what the run started
  * with), otherwise its current configuration. An older configuration that carries no groups falls
  * back to the manifest's script list, which the backend builds from the CURRENT groups, so the
@@ -37,7 +60,7 @@ export function effectiveRuntimeSourcesFromManifest(manifest: TestRunManifest): 
   const immutable = manifest.initial_configuration_provenance?.immutable === true
   const config = immutable ? manifest.initial_configuration : manifest.current_configuration
   if (config?.groups && config.groups.length > 0) {
-    return { groups: effectiveRuntimeGroupSources(config.groups), scenarioRow: config.runtime_settings, immutable }
+    return { groups: withManifestScriptConfigs(effectiveRuntimeGroupSources(config.groups), manifest), scenarioRow: config.runtime_settings, immutable }
   }
   if (!manifest.scripts || manifest.scripts.length === 0) {
     return { groups: [], scenarioRow: config?.runtime_settings, immutable }
@@ -48,6 +71,7 @@ export function effectiveRuntimeSourcesFromManifest(manifest: TestRunManifest): 
     row: script.runtime_settings,
     iterations: script.iterations,
     continueOnError: script.continue_on_error,
+    ...(script.script_config ? { scriptConfig: script.script_config } : {}),
   }))
   return { groups, scenarioRow: manifest.current_configuration?.runtime_settings, immutable: false }
 }

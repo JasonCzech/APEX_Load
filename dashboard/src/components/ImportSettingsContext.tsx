@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, request } from '../hooks/apiClient'
 import type { ScriptDefinition, ThinkTimeConfig } from '../types/scripts'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { EnterpriseArchiveFidelityReport, SecretBindingRequirement } from '../types/scriptImports'
 import type { ImportFinding } from './importReviewIssues'
 import { IMPORT_RUNTIME_GROUP_ID_BY_LABEL, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
@@ -10,6 +11,7 @@ import { importedSelectOptionLabel, parseLines } from './protocolRuntimeOptions'
 import { KeyValueMapField } from './RuntimeConfigFieldControls'
 import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import { defaultValueLabel } from './runtime-settings/runtimeEffectiveDefaults'
+import { formatRuntimeUnitValue, runtimeUnitReadableHint } from './runtimeTiming'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
@@ -257,7 +259,8 @@ export function SettingValue({ category, path, parameter, value, label, type = '
   return <SoapTimestampSettingInput label={label} value={value} draftPresent={draftPresent} pending={editor.changes[key]} error={editor.errors[key]}
    disabled={context?.disabled || context?.busy} original={context?.original} change={next => context?.change(activeCategory, { path, value: next })} />
  }
- if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValue(currentValue, path)}</span>
+ const unit = parameter ? undefined : runtimeConfigField(path)?.unit
+ if (!editor || readOnly) return <span className="import-setting-value">{formatSettingValueInUnit(currentValue, unit, path)}</span>
  const change = (next: unknown) => context?.change(activeCategory, { path, parameter, value: next })
  const structured = type === 'key_value_map' || type === 'object_list' || type === 'object'
  const nonEmptyOptions = options?.filter(option => option !== '')
@@ -274,7 +277,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
    : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">{importDefaultLabel(path)}</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
    : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">{importDefaultLabel(path)}</option>{preservedOption ? <option value={preservedOption}>{importedSelectOptionLabel(path, preservedOption)}</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{runtimeSelectOptionLabel(path, option) ?? option.replace(/_/g, ' ')}</option>)}</select>
    : type === 'lines' ? <LinesSettingInput {...props} value={currentValue} onChange={change} />
-   : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} value={currentValue} placeholder={importDefaultLabel(path)} onChange={change} />
+   : type === 'number' || type === 'signed' ? <NumberSettingInput {...props} signed={type === 'signed'} unit={unit} value={currentValue} placeholder={importDefaultLabel(path)} onChange={change} />
    : <input {...props} type="text" value={String(currentValue ?? '')} placeholder={importDefaultLabel(path)} onChange={e => change(e.target.value === '' ? null : e.target.value)} />}
   {credentialReference && <small className="import-settings-hint">{credentialReferenceHint(path)}</small>}
   {clearOnly && <small className="import-settings-hint">{clearOnlyHint(path)}</small>}
@@ -286,7 +289,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
 /** Why a clear-only setting takes no new value, for the protocol it belongs to. */
 function clearOnlyHint(path: string): string {
  if (path.startsWith('config.kafka.')) return 'Raw Kafka client properties are not executable, and validation rejects any value. A stored value can only be removed. Use the typed Kafka settings instead.'
- if (path.startsWith('config.java_http.')) return 'Embedded java_http does not support this setting, and validation rejects any value. A stored value can only be removed.'
+ if (path.startsWith('config.java_http.')) return 'Embedded Java over HTTP does not support this setting, and validation rejects any value. A stored value can only be removed.'
  return 'Validation rejects any value for this setting. A stored value can only be removed.'
 }
 
@@ -301,14 +304,17 @@ type InputProps = { 'aria-label': string; disabled?: boolean; 'aria-invalid': bo
  * "1e") queues nothing, so Apply never clears the value over it; the field
  * says it is invalid until the text is a number or empty.
  */
-function NumberSettingInput({ value, onChange, signed, placeholder, ...props }: InputProps & { value: unknown; signed: boolean; placeholder: string; onChange: (next: unknown) => void }) {
+function NumberSettingInput({ value, onChange, signed, unit, placeholder, ...props }: InputProps & { value: unknown; signed: boolean; unit?: string; placeholder: string; onChange: (next: unknown) => void }) {
  const [badInput, setBadInput] = useState(false)
+ // A millisecond or byte value reads at a glance beside the field ("45 s", "1 MiB").
+ const hint = typeof value === 'number' ? runtimeUnitReadableHint(value, unit) : ''
  return <>
   <input {...props} aria-invalid={props['aria-invalid'] || badInput} type="number" min={signed ? undefined : 0} step="any" value={String(value ?? '')} placeholder={placeholder} onChange={e => {
    if (e.target.validity?.badInput) { setBadInput(true); return }
    setBadInput(false)
    onChange(e.target.value === '' ? null : Number(e.target.value))
   }} />
+  {hint && !badInput && <small className="import-settings-hint" data-unit-hint aria-hidden="true">{hint}</small>}
   {badInput && <small className="import-settings-hint" role="alert">Enter a number, or clear the field for the default.</small>}
  </>
 }
@@ -450,6 +456,11 @@ function SettingResetActions({ path, label, draftValue, currentValue, onChange, 
 /** What an unset setting runs with, in its option's words: "Default (60000)", "Default (Enabled)", else "Default". */
 function importDefaultLabel(path: string): string {
  return defaultValueLabel(path, value => typeof value === 'boolean' ? (value ? 'Enabled' : 'Disabled') : runtimeSelectOptionLabel(path, String(value)) ?? String(value))
+}
+
+/** A stored value as the table shows it; a millisecond or byte number carries its unit and readable hint. */
+export function formatSettingValueInUnit(value: unknown, unit: string | undefined, path?: string): string {
+ return typeof value === 'number' && Number.isFinite(value) && unit ? formatRuntimeUnitValue(value, unit) : formatSettingValue(value, path)
 }
 
 /** A setting's value as review text; an unset one names the default it runs with when the path is given. */

@@ -262,7 +262,7 @@ test('scenario prerequisite saves retain archive siblings and later editor chang
   await expect(page.getByText('sibling.zip', { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('region', { name: 'Create prerequisite script' })).toBeVisible()
   await page.getByRole('button', { name: 'Back to scenario draft', exact: true }).click()
-  const leave = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Unsaved Changes', exact: true }) })
+  const leave = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Unsaved changes', exact: true }) })
   await expect(leave).toContainText('LoadRunner import review')
   await leave.getByRole('button', { name: 'Keep editing', exact: true }).click()
   await page.getByRole('button', { name: /^sibling\.zip / }).click()
