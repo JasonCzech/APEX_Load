@@ -184,6 +184,27 @@ func TestImportSettingsAcceptsUnchangedImportedSelectValue(t *testing.T) {
 	}
 }
 
+// The served list is authoritative for the review's categories, so it files
+// the script's target where the offline list does, and the POST still takes
+// the setting under the HTTP category older clients send.
+func TestImportSettingsServeBaseURLUnderTargetAndIdentity(t *testing.T) {
+	category := ""
+	for _, f := range widenedImportSettingFields("http") {
+		if f.Path == "config.base_url" {
+			category = f.Category
+		}
+	}
+	if category != "Target & identity" {
+		t.Fatalf("config.base_url category = %q, want Target & identity", category)
+	}
+	for _, sent := range []string{category, "target_identity", "HTTP"} {
+		draft, errs := applyImportSettings(settingsTestScript(), sent, []ImportSettingsChange{settingChange("config.base_url", `"https://edited.example.test"`)})
+		if len(errs) != 0 || draft == nil || draft.Config.BaseURL != "https://edited.example.test" {
+			t.Fatalf("base_url under %q: errs=%v", sent, errs)
+		}
+	}
+}
+
 func TestImportSettingsSAPGUIAndNativeServicesCategories(t *testing.T) {
 	categories := map[string]string{}
 	for _, f := range widenedImportSettingFields("") {

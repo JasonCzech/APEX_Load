@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { type HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
@@ -213,7 +213,9 @@ export function ScriptRuntimeSettingsView({
   const mode: RuntimeSettingsSurfaceMode = editorMode ?? 'author'
   const timingIssues = runtimeTimingIssueEntries(script.config)
   const ignoredSoapOnHttpNotice = hasIgnoredSoapConfigOnHttpScript(script.protocol, script.config)
-  const webSocketSteps = scriptUsesWebSocketSteps(script)
+  // Settings edits keep the step lists, so the walk reruns only when the steps change.
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const webSocketSteps = useMemo(() => scriptUsesWebSocketSteps({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
   const capabilities = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps })
   const {
     database: isDatabaseScript,
@@ -280,14 +282,25 @@ export function ScriptRuntimeSettingsView({
   const hasImportedRuntimeFiles = importedRuntimeFileNames.length > 0
   const importedDispositionSummary = summarizeImportedRuntimeDispositions(importedRuntimeDispositions)
 
-  const transactionRules = script.goal_config?.transaction_rules || []
-
-  const categoryModified = (category: typeof RUNTIME_WORKSPACE_CATEGORIES[number]) => category.id === 'imported_source'
-    ? ['block_scheduling', 'action_sequence', 'blocks'].some(field => JSON.stringify(script.config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) !== JSON.stringify(baselineConfig?.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]))
-    : category.fields.some(field => JSON.stringify(script.config[field]) !== JSON.stringify(baselineConfig?.[field]))
-      || (category.id === 'errors' && (baselineConfig
-        ? JSON.stringify(transactionRules) !== JSON.stringify(baselineGoalConfig?.transaction_rules || [])
-        : transactionRules.length > 0))
+  const config = script.config
+  const goalTransactionRules = script.goal_config?.transaction_rules
+  // Which sections differ from the saved script, compared once per edit
+  // rather than per section on every render.
+  const modifiedCategoryIds = useMemo(() => {
+    const transactionRules = goalTransactionRules || []
+    const modified = new Set<string>()
+    for (const category of RUNTIME_WORKSPACE_CATEGORIES) {
+      const differs = category.id === 'imported_source'
+        ? ['block_scheduling', 'action_sequence', 'blocks'].some(field => JSON.stringify(config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) !== JSON.stringify(baselineConfig?.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]))
+        : category.fields.some(field => JSON.stringify(config[field]) !== JSON.stringify(baselineConfig?.[field]))
+          || (category.id === 'errors' && (baselineConfig
+            ? JSON.stringify(transactionRules) !== JSON.stringify(baselineGoalConfig?.transaction_rules || [])
+            : transactionRules.length > 0))
+      if (differs) modified.add(category.id)
+    }
+    return modified
+  }, [config, goalTransactionRules, baselineConfig, baselineGoalConfig])
+  const categoryModified = (category: typeof RUNTIME_WORKSPACE_CATEGORIES[number]) => modifiedCategoryIds.has(category.id)
   // A section matches the search by its own name, group and keywords, or by
   // the on-screen (catalog) label of a setting it holds.
   // An HTTP script edits WebSocket settings only once it has WebSocket steps,

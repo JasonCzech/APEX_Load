@@ -953,11 +953,27 @@ export function mergeImportRuntimeFields(
    // to the versions the guided migration supports, and the database driver to
    // the drivers the runtime registers (pkg/protocol/database: pgx and sqlite).
    const keepRestrictedOptions = IMPORT_NARROWED_SELECT_PATHS.has(remote.path)
-   const mergedOptions = keepRestrictedOptions || !remoteOptions?.length ? existing.options : remoteOptions
    const remoteGroup = remote.group || remote.group_id
    const resolvedGroup = remoteGroup ? resolveCanonicalRuntimeGroup(remoteGroup, remote.path) : existing.group
+   // The served category and type are the ones the POST validates against,
+   // so they replace the offline ones. A setting the generated catalog names
+   // keeps that catalog's label (the server's own source), so every surface
+   // names it alike; otherwise the served label wins. Two offline narrowings stay:
+   // a select of the values DSL validation accepts for a setting served as
+   // free text, and the offline editor of a setting served as another
+   // structured type (a map is also an object).
+   const servedType = remote.type ? normalizeRemoteFieldType(remote.type) : existing.type
+   const keepsOfflineType = (servedType === 'text' && existing.type === 'select' && !!existing.options?.length)
+    || (STRUCTURED_IMPORT_TYPES.has(servedType) && STRUCTURED_IMPORT_TYPES.has(existing.type))
+   const type = keepsOfflineType ? existing.type : servedType
+   const mergedOptions = type !== existing.type
+    ? remoteOptions
+    : keepRestrictedOptions || !remoteOptions?.length ? existing.options : remoteOptions
    byPath.set(remote.path, {
     ...existing,
+    category: remote.category ? (remote.category === 'Proxy' ? 'HTTP' : remote.category) : existing.category,
+    label: importFieldLabel(remote.path, remote.label ? runtimeConfigLabelWithUnit(remote.label, remote.unit) : existing.label),
+    type,
     group: resolvedGroup,
     groupId: IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resolvedGroup],
     options: mergedOptions,

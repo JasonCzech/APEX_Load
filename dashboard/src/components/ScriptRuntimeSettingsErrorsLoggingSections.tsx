@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useMemo } from 'react'
 
 import type { TransactionSLARule } from '../types/goals'
 import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
@@ -178,7 +178,9 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
   const updateField = onUpdateField
   const transactionDatalistId = useId()
   const transactionRules = script.goal_config?.transaction_rules || []
-  const knownTransactionNames = collectScriptTransactionNames(script)
+  // Settings edits keep the step lists, so the walk reruns only when the steps change.
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const knownTransactionNames = useMemo(() => collectScriptTransactionNames({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
   const commitTransactionRules = (nextRules: TransactionSLARule[]) => {
     updateField('goal_config', {
       ...(script.goal_config || {}),

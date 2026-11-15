@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import type { QuotaPacingConfig, ScriptConfig } from '../types/scripts'
 import { DraftTextInput } from './RuntimeDraftTextInput'
@@ -39,7 +40,9 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
   }
   // The engine builds the quota pacer whenever config.pacing.quota is set,
   // independent of pacing.type, and it throttles only LLM actions.
-  const scriptUsesLLMActions = scriptHasLLMActions(script)
+  // Settings edits keep the step lists, so the walk reruns only when the steps change.
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const scriptUsesLLMActions = useMemo(() => scriptHasLLMActions({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
   // dsl.CanonicalPacingType: a stored "TPS" or " tps " is TPS pacing at runtime.
   const pacingType = canonicalPacingType(pacingConfig?.type)
   const showQuotaEditor = scriptUsesLLMActions || pacingConfig?.quota !== undefined || pacingType === 'quota'
@@ -423,7 +426,9 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
-  const isJavaVuserScript = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps: scriptUsesWebSocketSteps(script) }).javaVuser
+  const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
+  const webSocketSteps = useMemo(() => scriptUsesWebSocketSteps({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
+  const isJavaVuserScript = getRuntimeProtocolCapabilities(script.protocol, { webSocketSteps }).javaVuser
   const pacingIsOpenWorkload = isOpenWorkloadModel(script.config)
   return (
     <div className={`settings-section ${runtimeSectionIsActive('runlogic') ? 'open' : ''}`}>

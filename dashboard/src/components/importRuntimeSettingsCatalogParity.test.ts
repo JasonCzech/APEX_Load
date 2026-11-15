@@ -246,6 +246,28 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   // A served map keeps its key/value editor whatever type spelling arrives.
   expect(merged.find(field => field.path === 'config.soap.namespaces')).toMatchObject({ type: 'key_value_map', category: 'SOAP' })
  })
+
+ it('takes the served category and type of a known setting over the offline ones', () => {
+  const offline = new Map(importRuntimeFields.map(field => [field.path, field]))
+  expect(offline.get('config.http.max_redirects')).toMatchObject({ type: 'signed' })
+  const served: RemoteImportRuntimeField[] = [
+   { path: 'config.http.max_redirects', category: 'Transport', group: 'transport_connections', type: 'int', label: 'Redirect limit' },
+   { path: 'config.http.request_timeout_ms', category: 'HTTP', group: 'transport_connections', type: 'int', label: 'Whole request timeout', unit: 'ms' },
+   { path: 'config.http.proxy.url', category: 'Proxy', group: 'security_proxy_auth', type: 'text', label: 'Proxy address' },
+   { path: 'config.http.user_agent', category: 'HTTP', group: 'target_identity', type: 'text' },
+  ]
+  const merged = new Map(mergeImportRuntimeFields(served).map(field => [field.path, field]))
+  // A server that refuses a negative value serves number, and the editor follows.
+  expect(merged.get('config.http.max_redirects')).toMatchObject({ type: 'number', category: 'Transport' })
+  // The legacy Proxy category still folds into HTTP.
+  expect(merged.get('config.http.proxy.url')).toMatchObject({ category: 'HTTP' })
+  // Labels come from the generated catalog, the same Go source the server
+  // reads, so every surface names a setting alike.
+  for (const path of ['config.http.max_redirects', 'config.http.request_timeout_ms', 'config.http.proxy.url', 'config.http.user_agent']) {
+   expect(merged.get(path)?.label).toBe(offline.get(path)!.label)
+  }
+  expect(merged.get('config.http.user_agent')?.type).toBe('text')
+ })
 })
 
 describe('import setting effects', () => {

@@ -50,9 +50,11 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
  const [showUnconfigured, setShowUnconfigured] = useState(false)
  const [search, setSearch] = useState('')
  const groups = useMemo(() => {
-  const working = structuredClone(script)
+  // Pending edits change only settings, so only the config is copied; the
+  // steps and metadata are read as they are.
+  const working: ScriptDefinition = { ...script, config: structuredClone(script.config) }
   for (const editor of Object.values(context?.editors || {})) for (const change of Object.values(editor.changes)) {
-   if (change.parameter) continue
+   if (change.parameter || !change.path.startsWith('config.')) continue
    const parts = change.path.split('.')
    let object = working as unknown as Record<string, unknown>
    parts.slice(0, -1).forEach(key => {

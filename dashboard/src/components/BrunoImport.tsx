@@ -39,6 +39,8 @@ import { BRUNO_DROP_ARCHIVE_EXTENSIONS, filesFromDroppedEntries, nativeFileReadE
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop';
 import DropIngestOverlay from './DropIngestOverlay';
 import { describeAccepted, describeWorking, useDropIngestFeedback } from './dropIngestFeedback';
+import { ImportSettingsProvider, type SettingChange } from './ImportSettingsContext';
+import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable';
 import './BrunoImport.css';
 interface Props {
     initialFiles?: File[] | null;
@@ -398,6 +400,12 @@ function SkippedFilesList({ files, total }: {
       </ul>
     </details>);
 }
+// Runtime settings the review applied to one request: the endpoint's answer,
+// shown in the evidence tabs, and the changes the commit replays.
+type BrunoRuntimeEdit = {
+    script?: ScriptDefinition;
+    changes: Record<string, { path: string; value: unknown }>;
+};
 // The converted settings of one request, in the terms a load tester checks.
 const AUTH_MODE_LABELS = new Map<string, string>([
     ['', 'None'], ['none', 'None'], ['noauth', 'None'], ['no_auth', 'None'],
@@ -610,6 +618,12 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const [generatedValueChoices, setGeneratedValueChoices] = useState<Record<string, boolean>>({});
     // Inputs read from a data pool or generated, by shared-value candidate ID.
     const [inputBindings, setInputBindings] = useState<Record<string, BrunoInputBinding>>({});
+    // Runtime settings applied in review, per native candidate, for the
+    // inspection that holds them. The settings endpoint validates each edit
+    // against a display copy; the commit replays the changes on the server's
+    // own candidate.
+    const [runtimeEdits, setRuntimeEdits] = useState<{ sessionId: string; candidates: Record<string, BrunoRuntimeEdit> }>({ sessionId: '', candidates: {} });
+    const [runtimeSettingsEditing, setRuntimeSettingsEditing] = useState(false);
     const [loading, setLoading] = useState(false);
     // Set only while the source is inspected; loading also covers saving.
     const [inspecting, setInspecting] = useState(false);
@@ -779,6 +793,18 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         capabilities.has_bruno_apps ? 'Bruno Apps' : '',
     ].filter(Boolean) : [];
     const evidenceCandidate = nativeCandidates.find(candidate => candidate.candidate_id === evidenceCandidateId) || nativeCandidates[0];
+    const reviewedRuntime = runtimeEdits.sessionId && runtimeEdits.sessionId === inspection?.import_session_id ? runtimeEdits.candidates : {};
+    // The evidence tabs show the request as its applied runtime edits leave it.
+    const evidenceScript = evidenceCandidate ? reviewedRuntime[evidenceCandidate.candidate_id]?.script ?? evidenceCandidate.script : null;
+    const recordRuntimeEdit = (sessionId: string, candidateId: string, changes: SettingChange[], script?: ScriptDefinition) => setRuntimeEdits(previous => {
+        const candidates = previous.sessionId === sessionId ? previous.candidates : {};
+        const current = candidates[candidateId];
+        const merged = { ...current?.changes };
+        for (const change of changes)
+            if (!change.parameter)
+                merged[change.path] = { path: change.path, value: change.value ?? null };
+        return { sessionId, candidates: { ...candidates, [candidateId]: { script: script ?? current?.script, changes: merged } } };
+    });
     const errorIntent = useMemo(() => {
         const statuses = new Set<number>();
         let requests = 0;
@@ -1023,6 +1049,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const replayBlocked = replayBlockingFindingCount > 0 || readiness.inputsUnresolved > 0
         || readiness.secretsNotConfigured > 0 || readiness.credentialsPending;
     const saveBlockers: string[] = [];
+    if (runtimeSettingsEditing)
+        saveBlockers.push('Apply or cancel the runtime setting edits in Runtime settings.');
     if (protectedSessionExpired) {
         saveBlockers.push('This import session expired. Re-inspect the source to create a fresh review session.');
     }
@@ -1382,6 +1410,9 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             // An unfinished binding leaves its input unsupplied, as a blank value does.
             const completeInputBindings = Object.fromEntries(Object.entries(inputBindings)
                 .filter(([id, binding]) => brunoInputBindingComplete(binding) && !sharedValueSelections[id]?.trim()));
+            const runtimeSettings = Object.fromEntries(selectedNativeCandidates
+                .map(candidate => [candidate.candidate_id, Object.values(reviewedRuntime[candidate.candidate_id]?.changes ?? {})] as const)
+                .filter(([, changes]) => changes.length > 0));
             const response = await api.commitBrunoImport({
                 project_id: projectId,
                 import_session_id: inspection.import_session_id,
@@ -1414,6 +1445,9 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                     : {}),
                 ...(Object.keys(completeInputBindings).length > 0
                     ? { input_bindings: completeInputBindings }
+                    : {}),
+                ...(Object.keys(runtimeSettings).length > 0
+                    ? { runtime_settings: runtimeSettings }
                     : {}),
             });
             const importedScripts = validatedNativeCommitScripts(response, selectedNativeCandidates, Object.fromEntries(selectedNativeUpdates.map(candidate => [candidate.candidate_id, candidate.existing_script!.script_id])));
@@ -2031,9 +2065,14 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                     ? <>
                       <label className="bruno-evidence-picker">API<select value={evidenceCandidate.candidate_id} onChange={event => setEvidenceCandidateId(event.target.value)}>{nativeCandidates.map(candidate => <option key={candidate.candidate_id} value={candidate.candidate_id}>{candidate.source_path}</option>)}</select></label>
                       {section === 'runtime'
-                        ? <BrunoRuntimeSettings candidate={evidenceCandidate} scriptName={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name} limits={conversionLimits} onReview={() => goToReviewTab('review')}/>
+                        ? <>
+                          <BrunoRuntimeSettings candidate={{ ...evidenceCandidate, script: evidenceScript ?? evidenceCandidate.script }} scriptName={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name} limits={conversionLimits} onReview={() => goToReviewTab('review')}/>
+                          {!committed && <ImportSettingsProvider key={`${inspection.import_session_id}:${evidenceCandidate.candidate_id}`} script={evidenceScript ?? evidenceCandidate.script} identity={evidenceCandidate.candidate_id} disabled={loading || protectedSessionExpired} onBusyChange={setRuntimeSettingsEditing} onChangesApplied={changes => recordRuntimeEdit(inspection.import_session_id || '', evidenceCandidate.candidate_id, changes)} onApplied={result => recordRuntimeEdit(inspection.import_session_id || '', evidenceCandidate.candidate_id, [], result.script)}>
+                            <ImportRuntimeSettingsTable script={evidenceScript ?? evidenceCandidate.script} scriptLabel={nativeScriptName(evidenceCandidate) || evidenceCandidate.script.name}/>
+                          </ImportSettingsProvider>}
+                        </>
                         : section === 'dsl'
-                            ? <BrunoDSLPreview script={evidenceCandidate.script}/>
+                            ? <BrunoDSLPreview script={evidenceScript ?? evidenceCandidate.script}/>
                             : <BrunoSourceMappings candidate={evidenceCandidate} onInspect={() => setNativeSourceCandidateId(evidenceCandidate.candidate_id)}/>}
                     </>
                     : <p>No API evidence was generated.</p>)}

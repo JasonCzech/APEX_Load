@@ -84,8 +84,14 @@ function resolveActiveEditorCategory(
  return category
 }
 
-export function ImportSettingsProvider({ script, identity, importSessionId, disabled, onApplied, onBusyChange, children }: {
+export function ImportSettingsProvider({ script, identity, importSessionId, disabled, onApplied, onChangesApplied, onBusyChange, children }: {
  script: ScriptDefinition; disabled: boolean; onApplied?: (result: SettingsResult) => void; onBusyChange: (busy: boolean) => void; children: ReactNode
+ /**
+  * Receives the changes each successful apply sent, just before onApplied,
+  * for a host that replays the reviewed changes on its own save (Bruno's
+  * native commit builds the saved scripts server side).
+  */
+ onChangesApplied?: (changes: SettingChange[]) => void
  /**
   * Names the script under review (archive item and script index, say). A change
   * starts a new baseline even when two scripts share a name; without it the
@@ -164,6 +170,7 @@ export function ImportSettingsProvider({ script, identity, importSessionId, disa
    if (!isCurrent()) return
    cancel(category)
    appliedScript.current = result.script
+   onChangesApplied?.(changes)
    onApplied(result)
    setAnnouncement('Settings applied to the draft. Review checks refreshed; replay must be run again.')
   } catch (error) {
@@ -241,7 +248,11 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  credentialReference?: boolean
  /** Validation rejects any value: a stored value can only be removed. */
  clearOnly?: boolean
- /** Shown while the draft leaves the setting unset; never treated as the draft's value. */
+ /**
+  * Shown, outside editing, while the draft leaves the setting unset; never
+  * treated as the draft's value. A host that offers it as the value to apply
+  * queues it when editing begins, so the control shows only what is queued.
+  */
  fallbackValue?: unknown
 }) {
  const context = useImportSettings()
@@ -249,7 +260,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  const activeCategory = resolveActiveEditorCategory(context?.editors, category, path)
  const editor = context?.editors[activeCategory]
  const pendingValue = editor?.changes[key] ? editor.changes[key].value : value
- const currentValue = editor?.changes[key] ? pendingValue : value ?? fallbackValue
+ const currentValue = editor?.changes[key] ? pendingValue : editor && !readOnly ? value : value ?? fallbackValue
  if (path === SOAP_TIMESTAMP_TTL && !parameter) {
   const draftPresent = !!context && isSettingObject(readSetting(context.script, SOAP_TIMESTAMP))
   if (!editor || readOnly) return <span className="import-setting-value">{soapTimestampSummary(draftPresent, value)}</span>

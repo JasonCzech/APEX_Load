@@ -718,7 +718,36 @@ it.each(['legacy_tls_replacement', 'diagnostic:warnings:tls', 'diagnostic:warnin
   mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
   await act(async () => button('Apply HTTP changes').click())
   expect(settingsCalls()[0][0]).toBe('/scripts/import/settings')
-  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual([{path:'config.http.tls.min_version', value:'1.3'}])
+  // The maximum the editor showed is applied with the chosen minimum.
+  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual([{path:'config.http.tls.min_version', value:'1.3'}, {path:'config.http.tls.max_version', value:'1.3'}])
+ } finally { await act(async () => root.unmount()); container.remove(); mock.request.mockReset() }
+})
+
+it.each([
+ ['an unset range', undefined, [{ path: 'config.http.tls.min_version', value: '1.2' }, { path: 'config.http.tls.max_version', value: '1.3' }]],
+ ['a draft minimum', { min_version: '1.3' }, [{ path: 'config.http.tls.max_version', value: '1.3' }]],
+])('applies the TLS range the inline editor shows for %s without touching a select', async (_case, tls, expected) => {
+ const { ImportSettingsProvider } = await import('./ImportSettingsContext')
+ const script = { name: 'TLS draft', version: '1', protocol: 'http', config: { base_url: 'https://example.test', ...(tls ? { http: { tls } } : {}) }, actions: [], metadata: { import: { preserved: { server_import_attestation_v1: 'signed:tls' } } } } as unknown as ScriptDefinition
+ const issue = groupImportFindings([{ code: 'legacy_tls_replacement', action_path: 'init[0]', detail: 'web_set_sockets_option SSL_VERSION="AUTO" is unsupported; select a supported TLS range', gate: 'execution' }], script)[0]
+ const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
+ const button = (text: string) => [...container.querySelectorAll('button')].find(b => b.textContent === text)!
+ const settingsCalls = () => mock.request.mock.calls.filter(([endpoint]) => !String(endpoint).startsWith('/scripts/import/settings/fields'))
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={script} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportGuidedRepair script={script} projectId="p" issues={[issue]} regroup={() => []} onApplied={vi.fn()} /></ImportSettingsProvider>))
+  await act(async () => container.querySelector<HTMLButtonElement>('.lr-issue-row')!.click())
+  await act(async () => button('Edit HTTP here').click())
+  expect(container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Minimum TLS version"]')!.value).toBe(tls?.min_version ?? '1.2')
+  expect(container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Maximum TLS version"]')!.value).toBe('1.3')
+  // Cancel discards the queued range; editing again queues it again.
+  await act(async () => button('Cancel HTTP edits').click())
+  await act(async () => button('Edit HTTP here').click())
+  expect(button('Preview HTTP changes').disabled).toBe(false)
+  await act(async () => button('Preview HTTP changes').click())
+  mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
+  await act(async () => button('Apply HTTP changes').click())
+  expect(settingsCalls()).toHaveLength(1)
+  expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual(expected)
  } finally { await act(async () => root.unmount()); container.remove(); mock.request.mockReset() }
 })
 
