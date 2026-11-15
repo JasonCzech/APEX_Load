@@ -373,6 +373,14 @@ func parseRuntimeOverridesJSONWithOptions(data []byte, allowUnknown bool) (*cliR
 		overrides.unknownFields = unknown
 	}
 	overrides.unvaluedFields = cliUnvaluedOverrideFields(&parsed, document)
+	// A listed env key with no value is refused, as the controller refuses it
+	// on every write: {{env.KEY}} has no fallback, so the run would send an
+	// empty string. An explicit "" still clears it.
+	for _, field := range overrides.unvaluedFields {
+		if key, ok := strings.CutPrefix(field, "env."); ok {
+			return nil, fmt.Errorf("override_fields lists %s but the runtime overrides give env no %q entry; give the value (an empty string clears it)", field, key)
+		}
+	}
 	credentials, err := runtimeOverrideCredentials(&parsed)
 	if err != nil {
 		return nil, err
@@ -547,8 +555,9 @@ func cliJSONStructField(t reflect.Type, key string) (reflect.StructField, bool) 
 // cliUnvaluedOverrideFields lists the override_fields entries the object
 // gives no value at or under. The controller copies such an absence into the
 // run (applyConfigOverrideField), clearing the script's value; that is how a
-// field is cleared, so it is reported, not refused. A listed whole env with no
-// env entries applies nothing and is not listed.
+// field is cleared, so it is reported, not refused, except a listed env key,
+// which parseRuntimeOverridesJSON refuses. A listed whole env with no env
+// entries applies nothing and is not listed.
 func cliUnvaluedOverrideFields(o *cliRuntimeSettingsOverride, document map[string]any) []string {
 	if o == nil || len(o.OverrideFields) == 0 {
 		return nil

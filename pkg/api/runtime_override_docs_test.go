@@ -134,16 +134,17 @@ func TestRuntimeOverrideReferenceStatesListedEnvKeyAndV1PairMergeRules(t *testin
 	reference := docSection(t, readRepoDoc(t, "docs/RUNTIME_SETTINGS_PARITY.md"), "## Runtime Override Rows")
 	flat := strings.Join(strings.Fields(reference), " ")
 	for _, phrase := range []string{
-		"A listed `env.KEY` with no `env` entry for `KEY` sets `{{env.KEY}}` empty",
-		"Scenario, group, run and plan entry rows accept such a row",
-		"only debug and replay session starts refuse it with 400",
+		"A listed `env.KEY` needs an `env` entry for `KEY`",
+		"Every write refuses a row without one with 400",
+		"Send `\"\"` to clear it on purpose",
+		"A row stored before this rule still runs",
 	} {
 		if !strings.Contains(flat, phrase) {
 			t.Errorf("runtime override reference does not say %q", phrase)
 		}
 	}
-	if strings.Contains(flat, "without one the write is refused with 400") {
-		t.Errorf("runtime override reference claims every write refuses a listed env.KEY without a value; only session starts do")
+	if strings.Contains(flat, "accept such a row") {
+		t.Errorf("runtime override reference still says stored writes accept a listed env.KEY without a value; every write refuses it")
 	}
 	layerOrder := strings.Join(strings.Fields(docSection(t, reference, "### Layer order")), " ")
 	for _, phrase := range []string{"When both rows of a pair are v1 rows", "`web_runtime`", "`java_vuser`", "the compact `browser` block", "`log` (`redact_run_evidence`)"} {

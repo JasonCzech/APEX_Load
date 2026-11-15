@@ -388,6 +388,15 @@ leniently. Check automation that sends runtime settings for misspelled or
 retired keys before upgrading; see "Unknown keys are refused" in
 [RUNTIME_SETTINGS_PARITY.md](RUNTIME_SETTINGS_PARITY.md#unknown-keys-are-refused).
 
+Release note, listed env keys need a value: the same writes now refuse a row
+whose `override_fields` lists `env.KEY` with no `env` entry for `KEY` (400
+naming where the row is), as debug and replay starts already did. Send `""`
+to clear a variable on purpose. Rows stored before still run as they did
+(the run blanks the value), a plan update may send such a stored entry row
+back unchanged, and the dashboard saves them with an explicit empty value.
+apexctl refuses such `--runtime-overrides` before uploading (exit 2) instead
+of warning.
+
 Run manifests record `script_content_revision` beside `script_version` and
 `script_saved_at` for each group: the durable content revision (`scr-v1-...`)
 of the saved script the run compiled, when the controller could read it. Runs

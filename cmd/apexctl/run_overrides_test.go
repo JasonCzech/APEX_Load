@@ -71,7 +71,10 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 		{name: "field names match in any case, as the controller decodes them", inline: `{"Think_Time":{"Type":"none"}}`, wantRaw: `{"Think_Time":{"Type":"none"}}`},
 		{name: "map keys are free", inline: `{"env":{"anything.goes":"x"},"kafka":{"properties":{"any.key":"v"}},"appium":{"capabilities":{"cloud:options":{"deep":{"x":1}}}}}`, wantRaw: `{"env":{"anything.goes":"x"},"kafka":{"properties":{"any.key":"v"}},"appium":{"capabilities":{"cloud:options":{"deep":{"x":1}}}}}`},
 		{name: "unknown fields sent when allowed", allowUnknown: true, inline: `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`, wantRaw: `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`, wantUnknown: []string{"http.request_timeout", "thinktime"}},
-		{name: "a listed field with no value is reported", inline: `{"override_fields":["think_time.type","http.request_timeout_ms","env.REGION","env"],"http":{"request_timeout_ms":5000}}`, wantRaw: `{"override_fields":["think_time.type","http.request_timeout_ms","env.REGION","env"],"http":{"request_timeout_ms":5000}}`, wantFields: []string{"think_time.type", "http.request_timeout_ms", "env.REGION", "env"}, wantUnvalued: []string{"think_time.type", "env.REGION"}},
+		{name: "a listed field with no value is reported", inline: `{"override_fields":["think_time.type","http.request_timeout_ms","env.REGION","env"],"http":{"request_timeout_ms":5000},"env":{"REGION":""}}`, wantRaw: `{"override_fields":["think_time.type","http.request_timeout_ms","env.REGION","env"],"http":{"request_timeout_ms":5000},"env":{"REGION":""}}`, wantFields: []string{"think_time.type", "http.request_timeout_ms", "env.REGION", "env"}, wantUnvalued: []string{"think_time.type"}},
+		// An env template has no fallback, so a listed env key needs its value
+		// (the controller refuses the row on every write); "" clears it.
+		{name: "a listed env key with no value is refused", inline: `{"override_fields":["env.REGION"],"env":{"region":"west"}}`, wantErr: `override_fields lists env.REGION but the runtime overrides give env no "REGION" entry; give the value (an empty string clears it)`},
 		{name: "a listed field given under an alias has a value", inline: `{"override_fields":["browser_config.locale","run_logic.iterations"],"browser_config":{"locale":"fr-FR"},"iterations":2}`, wantRaw: `{"override_fields":["browser_config.locale","run_logic.iterations"],"browser_config":{"locale":"fr-FR"},"iterations":2}`, wantFields: []string{"browser_config.locale", "run_logic.iterations"}},
 		{name: "UTF-8 byte-order mark", file: "\xEF\xBB\xBF{\"log\":{\"level\":\"info\"}}", wantRaw: `{"log":{"level":"info"}}`},
 		{name: "UTF-16 file", file: "\xFF\xFE{\x00}\x00", wantErr: "save them as UTF-8"},
@@ -201,12 +204,14 @@ func TestParseRunArgsRuntimeOverridesFlags(t *testing.T) {
 		{name: "base-url beside base_url outside override_fields", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"override_fields":["log.level"],"log":{"level":"info"},"base_url":"https://b.example.com"}`), wantRaw: `{"override_fields":["log.level"],"log":{"level":"info"},"base_url":"https://b.example.com"}`},
 		{name: "base-url beside a listed base_url", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"override_fields":["config.base_url"],"base_url":"https://b.example.com"}`), wantErr: "--base-url and base_url in the runtime overrides differ"},
 		// A listed field with no value is still kept: the controller copies
-		// the empty value (applyConfigOverrideField, and an empty value for a
-		// listed env key), so it conflicts with a flag that sets one.
+		// the empty value (applyConfigOverrideField), so it conflicts with a
+		// flag that sets one. A listed env key needs its value; an empty one
+		// conflicts the same way.
 		{name: "base-url beside a listed empty base_url", args: append(append([]string{}, api...), "--base-url", "https://a.example.com", "--runtime-overrides", `{"override_fields":["base_url"]}`), wantErr: "--base-url and base_url in the runtime overrides differ"},
 		{name: "listed empty base_url without base-url", args: append(append([]string{}, api...), "--runtime-overrides", `{"override_fields":["base_url"]}`), wantRaw: `{"override_fields":["base_url"]}`},
-		{name: "env flag beside a listed env key with no value", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.REGION"]}`), wantErr: "--env REGION and env.REGION in the runtime overrides differ"},
-		{name: "empty env flag beside a listed env key with no value", args: append(append([]string{}, api...), "--env", "REGION=", "--runtime-overrides", `{"override_fields":["env.REGION"]}`), wantRaw: `{"override_fields":["env.REGION"]}`},
+		{name: "env flag beside a listed env key with no value", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.REGION"]}`), wantErr: `override_fields lists env.REGION but the runtime overrides give env no "REGION" entry`},
+		{name: "env flag beside a listed empty env key", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env.REGION"],"env":{"REGION":""}}`), wantErr: "--env REGION and env.REGION in the runtime overrides differ"},
+		{name: "empty env flag beside a listed empty env key", args: append(append([]string{}, api...), "--env", "REGION=", "--runtime-overrides", `{"override_fields":["env.REGION"],"env":{"REGION":""}}`), wantRaw: `{"override_fields":["env.REGION"],"env":{"REGION":""}}`},
 		// A listed whole env with no env map applies nothing.
 		{name: "env flag beside a listed empty env", args: append(append([]string{}, api...), "--env", "REGION=west", "--runtime-overrides", `{"override_fields":["env"]}`), wantRaw: `{"override_fields":["env"]}`},
 		// Without override_fields an empty base_url leaves the script's.

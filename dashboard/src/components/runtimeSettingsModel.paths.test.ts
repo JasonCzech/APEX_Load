@@ -6,6 +6,7 @@ import {
   overrideFieldValue,
   resetOverrideField,
   runtimeOverrideFieldPaths,
+  runtimeDraftFromOverride,
   runtimeOverrideRowFromDraft,
   setOverrideField,
   unrecognizedRuntimeOverrideFields,
@@ -96,6 +97,18 @@ describe('effective fields of hand-written partial rows', () => {
 })
 
 describe('environment variables edited name by name', () => {
+  // The API refuses a row that lists env.KEY with no value; a row stored
+  // before that rule still loads, and saving it sends the empty value the run
+  // already used.
+  it('saves a stored row that lists an env name with no value as an explicit empty value', () => {
+    const stored: PartialRuntimeSettingsOverride = { override_fields: ['env.Region', 'log.level'], log: { level: 'debug' } }
+    expect(runtimeOverrideRowFromDraft(runtimeDraftFromOverride(stored))).toEqual({
+      override_fields: ['env.Region', 'log.level'],
+      env: { Region: '' },
+      log: { level: 'debug' },
+    })
+  })
+
   it('resolves the env map from the names each layer lists, a name listed with no value running empty', () => {
     const scenario: PartialRuntimeSettingsOverride = { env: { Region: 'west', Tier: 'gold' }, override_fields: ['env.Region', 'env.Tier'] }
     const group: PartialRuntimeSettingsOverride = { env: { Region: 'east' }, override_fields: ['env.Region', 'env.Tier'] }
