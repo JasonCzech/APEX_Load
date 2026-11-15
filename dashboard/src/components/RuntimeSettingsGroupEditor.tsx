@@ -405,7 +405,8 @@ function plainRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-const MULTI_GROUP_INHERITED_LABEL = 'Script or engine default'
+/** Values no row sets on a mount whose groups' scripts decide them (each group's script value, else the engine default). */
+const MULTI_GROUP_INHERITED_LABEL = RUNTIME_FIELD_SOURCE_LABEL.script
 /** The rail's protocol badge on a mount whose groups run more than one protocol. */
 const MULTI_PROTOCOL_BADGE_LABEL = 'Multiple protocols'
 
@@ -1049,7 +1050,7 @@ export default function RuntimeSettingsGroupEditor({
       const applied = report?.appliedTargets ?? applyTargets.filter(target => !skippedTargets.has(target))
       if (applied.length > 0) notices.unshift(`Applied to ${applied.map(nameOf).join(', ')}.`)
       for (const withheld of report?.withheldCredentialTargets ?? []) {
-        notices.push(`Credentials are not copied between groups: ${nameOf(withheld.target)} keeps its own ${withheld.paths.join(', ')}.`)
+        notices.push(`Credentials are not copied between groups: ${nameOf(withheld.target)} keeps its own ${withheld.paths.map(effectiveRuntimeFieldLabel).join(', ')}.`)
       }
     }
     const notice = notices.length > 0 ? notices.join(' ') : null

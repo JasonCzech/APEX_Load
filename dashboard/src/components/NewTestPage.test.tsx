@@ -2756,7 +2756,7 @@ describe('NewTestPage', () => {
       await flushPromises()
       const failed = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
       expect(failed.querySelector('[role="alert"]')?.textContent).toContain("script's own runtime settings could not be loaded")
-      expect(sourceBadges(failed)).toContain('Script or engine default')
+      expect(sourceBadges(failed)).toContain('Script value')
       expect(sourceBadges(failed)).not.toContain('Engine default')
     })
 
