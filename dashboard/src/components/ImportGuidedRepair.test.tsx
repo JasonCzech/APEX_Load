@@ -707,16 +707,16 @@ it.each(['legacy_tls_replacement', 'diagnostic:warnings:tls', 'diagnostic:warnin
   await act(async () => container.querySelector<HTMLButtonElement>('.lr-issue-row')!.click())
   expect(container.querySelector('[aria-label="TLS settings"]')).toBeTruthy()
   expect(container.textContent).not.toContain('Open all runtime settings')
-  await act(async () => button('Edit HTTP here').click())
+  await act(async () => button('Edit Security, proxy & auth here').click())
   const minimum = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Minimum TLS version"]')!
   await choose(minimum, '1.3')
-  await act(async () => button('Preview HTTP changes').click())
+  await act(async () => button('Preview Security, proxy & auth changes').click())
   // The editor loads the served field list; nothing is applied before the preview.
   const settingsCalls = () => mock.request.mock.calls.filter(([endpoint]) => !String(endpoint).startsWith('/scripts/import/settings/fields'))
   expect(settingsCalls()).toEqual([])
-  expect(container.querySelector('[aria-label="HTTP change preview"]')?.textContent).toContain('1.3')
+  expect(container.querySelector('[aria-label="Security, proxy & auth change preview"]')?.textContent).toContain('1.3')
   mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
-  await act(async () => button('Apply HTTP changes').click())
+  await act(async () => button('Apply Security, proxy & auth changes').click())
   expect(settingsCalls()[0][0]).toBe('/scripts/import/settings')
   // The maximum the editor showed is applied with the chosen minimum.
   expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual([{path:'config.http.tls.min_version', value:'1.3'}, {path:'config.http.tls.max_version', value:'1.3'}])
@@ -736,16 +736,16 @@ it.each([
  try {
   await act(async () => root.render(<ImportSettingsProvider script={script} disabled={false} onApplied={vi.fn()} onBusyChange={vi.fn()}><ImportGuidedRepair script={script} projectId="p" issues={[issue]} regroup={() => []} onApplied={vi.fn()} /></ImportSettingsProvider>))
   await act(async () => container.querySelector<HTMLButtonElement>('.lr-issue-row')!.click())
-  await act(async () => button('Edit HTTP here').click())
+  await act(async () => button('Edit Security, proxy & auth here').click())
   expect(container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Minimum TLS version"]')!.value).toBe(tls?.min_version ?? '1.2')
   expect(container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Maximum TLS version"]')!.value).toBe('1.3')
   // Cancel discards the queued range; editing again queues it again.
-  await act(async () => button('Cancel HTTP edits').click())
-  await act(async () => button('Edit HTTP here').click())
-  expect(button('Preview HTTP changes').disabled).toBe(false)
-  await act(async () => button('Preview HTTP changes').click())
+  await act(async () => button('Cancel Security, proxy & auth edits').click())
+  await act(async () => button('Edit Security, proxy & auth here').click())
+  expect(button('Preview Security, proxy & auth changes').disabled).toBe(false)
+  await act(async () => button('Preview Security, proxy & auth changes').click())
   mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
-  await act(async () => button('Apply HTTP changes').click())
+  await act(async () => button('Apply Security, proxy & auth changes').click())
   expect(settingsCalls()).toHaveLength(1)
   expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual(expected)
  } finally { await act(async () => root.unmount()); container.remove(); mock.request.mockReset() }

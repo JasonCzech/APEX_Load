@@ -1626,7 +1626,7 @@ describe('ProtocolAssetImport', () => {
 
     await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
       .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
     const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
     expect(thinkTimeInput).toBeDefined()
@@ -1670,7 +1670,7 @@ describe('ProtocolAssetImport', () => {
 
     await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
       .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!, '1750'))
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
@@ -1709,7 +1709,7 @@ describe('ProtocolAssetImport', () => {
       expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All sections', 'Think time']))
       await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
         .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
-      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
       await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
       await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!, '1750'))
       await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply Think time')!.click())
@@ -1752,7 +1752,7 @@ describe('ProtocolAssetImport', () => {
 
     await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
       .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
     const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
     await act(async () => setInputValue(thinkTimeInput, '1750'))
@@ -2585,6 +2585,8 @@ describe('ProtocolAssetImport', () => {
     expect(container.textContent).toContain('Generated Scripts')
     expect(container.textContent).toContain('kafka · Orders Kafka')
     expect(container.textContent).toContain('jms-solace · Orders JMS')
+    // The review opens on one canonical group; All sections lists every configured setting.
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('All sections'))!.click())
     expect(container.textContent).toContain('Brokers (one per line)')
     expect(container.textContent).toContain('Kafka')
   })
@@ -3305,6 +3307,8 @@ describe('ProtocolAssetImport', () => {
       jmsTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container.textContent).toContain('JMS replay readiness')
+    // The review opens on one canonical group; All sections lists every configured setting.
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('All sections'))!.click())
     expect(container.textContent).toContain('Broker URL')
     expect(container.textContent).toContain('Destination type')
 
@@ -4273,7 +4277,7 @@ describe('ProtocolAssetImport', () => {
     await completeReplay()
     await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
       .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
     const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
     expect(thinkTimeInput).toBeDefined()
@@ -4799,7 +4803,7 @@ describe('ProtocolAssetImport', () => {
 
     await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
       .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())
     await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Think time')!.click())
     const thinkTimeInput = container.querySelector<HTMLInputElement>('[aria-label="Think time: Mean delay (ms)"]')!
     await act(async () => setInputValue(thinkTimeInput, '1750'))

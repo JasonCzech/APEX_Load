@@ -1359,11 +1359,6 @@ const PROTOCOL_CATEGORIES: Record<string, string> = {
  browser: 'Browser',
 }
 
-/** The runtime category a review of this protocol opens on when nothing needs a decision. */
-export function preferredRuntimeCategory(protocol?: string): string {
- if (protocol?.startsWith('jms')) return 'JMS'
- return (protocol && protocol !== 'java_http' && PROTOCOL_CATEGORIES[protocol]) || 'HTTP'
-}
 
 // Protocol-specific sections an unconfigured setting is offered for. A
 // configured value is always shown, whatever the protocol.

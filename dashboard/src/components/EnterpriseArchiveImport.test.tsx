@@ -1627,11 +1627,11 @@ describe('EnterpriseArchiveImport', () => {
       await clickImportAction(container, 'Validate Only')
       const issue = Array.from(container.querySelectorAll<HTMLButtonElement>('.lr-issue-row')).find(row => row.textContent?.includes('Choose supported TLS settings'))!
       await clickButton(issue)
-      await clickButton(findButton(container, 'Edit HTTP here')!)
+      await clickButton(findButton(container, 'Edit Security, proxy & auth here')!)
       const minimum = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Minimum TLS version"]')!
       await act(async () => { minimum.value = '1.3'; minimum.dispatchEvent(new Event('change', { bubbles: true })) })
-      await clickButton(findButton(container, 'Preview HTTP changes')!)
-      await clickButton(findButton(container, 'Apply HTTP changes')!)
+      await clickButton(findButton(container, 'Preview Security, proxy & auth changes')!)
+      await clickButton(findButton(container, 'Apply Security, proxy & auth changes')!)
       await settle(() => container.textContent?.includes('Settings applied to the reviewed draft.') === true)
       expect(container.querySelector('.lr-tab-readiness')?.textContent).toContain('0 block replay')
       await clickButton(container.querySelector<HTMLButtonElement>('[aria-label="Review generated script Sibling"]')!)
@@ -6977,7 +6977,8 @@ describe('EnterpriseArchiveImport', () => {
       .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')
     expect(showUnconfigured).toBeTruthy()
     await act(async () => showUnconfigured!.click())
-    const editHTTP = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')
+    // The runtime table's edit action for the canonical group it opened on.
+    const editHTTP = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-editbar button')).find(button => button.textContent?.startsWith('Edit '))
     expect(editHTTP).toBeTruthy()
     await clickButton(editHTTP!)
     // Nothing is running; the open edit is what holds the options.
@@ -8036,7 +8037,8 @@ describe('EnterpriseArchiveImport', () => {
     await act(async () => showUnconfigured?.click())
     const additional = container.querySelector<HTMLInputElement>('.import-runtime-summary input[aria-label="Additional APEX settings"]')
     if (additional && !additional.checked) await act(async () => additional.click())
-    const editHTTP = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit HTTP')
+    // The runtime table's edit action for the canonical group it opened on.
+    const editHTTP = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-editbar button')).find(button => button.textContent?.startsWith('Edit '))
     expect(editHTTP?.disabled).toBe(true)
     expect(onEdit).not.toHaveBeenCalled()
   })
