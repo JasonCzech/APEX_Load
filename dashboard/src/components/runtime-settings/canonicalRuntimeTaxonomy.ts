@@ -49,17 +49,6 @@ export interface CanonicalCatalogFieldRef {
   label?: string
 }
 
-export interface CanonicalRuntimeFieldMeta {
-  path: string
-  label: string
-  groupId: CanonicalRuntimeGroupId
-  sectionId: RuntimeSettingsSectionId
-  httpTransportTab?: HTTPTransportTabId
-  protocols?: readonly string[]
-  modes: readonly RuntimeSettingsEditorMode[]
-  readOnlyCompatibility?: boolean
-}
-
 export interface CanonicalRuntimeGroupDefinition {
   id: CanonicalRuntimeGroupId
   label: string
@@ -792,10 +781,6 @@ export function getCanonicalGroupDestinationForPaths(
   }
   return locations[0]
 }
-
-/** Plan 6.2 names for the shared primitives. */
-export const getCanonicalGroupsForProtocol = getCanonicalRuntimeGroupsForProtocol
-export const mapLegacySectionToCanonicalGroup = getCanonicalGroupForSection
 
 /**
  * True when TLS max version is below 1.3 while the script's effective HTTP

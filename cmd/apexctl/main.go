@@ -156,13 +156,7 @@ func runTest() {
 		}
 	} else {
 
-		eng, err := engine.New(engine.Config{
-			Script:          script,
-			VUsers:          args.vusers,
-			Duration:        args.duration,
-			RampUp:          args.rampUp,
-			RedactionConfig: cliRedaction,
-		})
+		eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error creating engine: %s\n", scrubCLIText(err.Error(), cliRedaction))
 			os.Exit(exitCodeUsageOrConfiguration)
@@ -358,6 +352,20 @@ func scrubRunError(err error, rc *engine.RedactionConfig) error {
 		return &cliInputError{cause: scrubbed}
 	}
 	return scrubbed
+}
+
+// newCLIRunEngine builds the engine for a run on this machine (apexctl run
+// without --api, and local apexctl ci). The CLI redaction config goes to the
+// engine so run evidence redacts script and --env literals exactly when
+// config.log.redact_run_evidence is on.
+func newCLIRunEngine(script *dsl.Script, vusers int, duration, rampUp time.Duration, cliRedaction *engine.RedactionConfig) (*engine.Engine, error) {
+	return engine.New(engine.Config{
+		Script:          script,
+		VUsers:          vusers,
+		Duration:        duration,
+		RampUp:          rampUp,
+		RedactionConfig: cliRedaction,
+	})
 }
 
 type runArgs struct {

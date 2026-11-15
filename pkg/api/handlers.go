@@ -981,7 +981,7 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := validateJavaVMParameterSafety(script, true); err != nil {
+	if err := validateJavaVMParameterSafety(script); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

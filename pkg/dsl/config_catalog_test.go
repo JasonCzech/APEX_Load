@@ -2,7 +2,6 @@ package dsl
 
 import (
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -95,11 +94,7 @@ func TestConfigCatalogReflectionCoverageAndInvariants(t *testing.T) {
 				t.Errorf("%s: invalid scope %q", entry.Path, s)
 			}
 		}
-		if strings.HasPrefix(entry.Path, "config.jmeter.") || entry.Path == "config.sampler_schedules" {
-			if slices.Contains(entry.Scopes, ConfigScopeScenario) {
-				t.Errorf("%s: compatibility field must not include scenario scope", entry.Path)
-			}
-		}
+		// Source-owned compatibility fields: TestConfigCatalogSourceOwnedFieldsAreNotImportEditable.
 		if lookedUp, ok := ConfigFieldForPath(entry.Path); !ok || lookedUp.Path != entry.Path {
 			t.Errorf("ConfigFieldForPath(%q) failed", entry.Path)
 		}

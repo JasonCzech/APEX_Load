@@ -1723,11 +1723,24 @@ func (vu *VUser) handleSourceParameterAction(function string, action dsl.Action)
 		}
 	case "lr_param_sprintf":
 		if len(args) >= 2 {
+			// Like LoadRunner, the format applies to resolved values, so a
+			// precision (%.Ns) slices the value rather than its template text.
+			// The result is not interpolated again: resolved bytes that look
+			// like a template stay as they are.
+			format := vu.interpolate(values[1])
+			inputs := []string{format}
 			formatted := make([]any, 0, len(values)-2)
 			for _, arg := range values[2:] {
-				formatted = append(formatted, arg)
+				resolved := vu.interpolate(arg)
+				inputs = append(inputs, resolved)
+				formatted = append(formatted, resolved)
 			}
-			vu.setSourceVariable(args[0], renderPrintfLikeMessage(values[1], formatted))
+			rendered := renderPrintfLikeMessage(format, formatted)
+			// Register the result before the variable can reach evidence: a
+			// slice of a secret-store value is not one of the spellings the
+			// matcher derives.
+			vu.registerSecretDerivedValues("var:"+strings.ToLower(strings.TrimSpace(args[0])), strings.Join(inputs, "\x00"), []string{rendered})
+			vu.setResolvedSourceVariable(args[0], rendered)
 		}
 	case "lr_param_increment":
 		if len(args) >= 1 {
@@ -1895,7 +1908,8 @@ func (vu *VUser) handleWebConvertParamAction(action dsl.Action, args []string) {
 	}
 	sourceEncoding := sourceActionParamString(action, "source_encoding", args)
 	targetEncoding := sourceActionParamString(action, "target_encoding", args)
-	value := vu.interpolate(source)
+	resolved := vu.interpolate(source)
+	value := resolved
 	switch strings.ToLower(strings.TrimSpace(sourceEncoding)) {
 	case "html":
 		value = html.UnescapeString(value)
@@ -1906,6 +1920,8 @@ func (vu *VUser) handleWebConvertParamAction(action dsl.Action, args []string) {
 	case "html":
 		value = html.EscapeString(value)
 	}
+	// A re-encoding of a secret-store value is derived from it.
+	vu.registerSecretDerivedValues("var:"+strings.ToLower(strings.TrimSpace(saveName)), resolved, []string{value})
 	vu.setSourceVariable(saveName, value)
 }
 

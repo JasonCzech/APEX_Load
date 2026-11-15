@@ -13,7 +13,7 @@ import (
 func TestDiagnosticRuntimeOverridePreservesFalseAndIsolation(t *testing.T) {
 	off := false
 	source := &RuntimeSettingsOverride{Results: &dsl.ResultsConfig{MessageDetail: &dsl.MessageDetailConfig{Mode: "sampled", SampleRate: 1, IncludeResources: &off}}}
-	projected := projectRuntimeFields(source, []string{"results"})
+	projected := replaceRuntimeFields(nil, source, []string{"results"})
 	if projected == nil || runtimeSettingsOverrideEmpty(projected) {
 		t.Fatal("results override dropped")
 	}
@@ -29,7 +29,7 @@ func TestDiagnosticRuntimeOverridePreservesFalseAndIsolation(t *testing.T) {
 	if *source.Results.MessageDetail.IncludeResources {
 		t.Fatal("override aliases source")
 	}
-	if projectRuntimeFields(source, []string{"http"}) != nil {
+	if replaceRuntimeFields(nil, source, []string{"http"}) != nil {
 		t.Fatal("unrequested results copied")
 	}
 }

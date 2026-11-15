@@ -507,6 +507,11 @@ func TestConvertCurlSOAP(t *testing.T) {
 	if action.Target != "/services/quotes" {
 		t.Fatalf("target = %q, want /services/quotes", action.Target)
 	}
+	// New SOAP scripts fail an action that returns a SOAP Fault; the runtime
+	// default (nil) passes it.
+	if failOnFault := result.Script.Config.SOAP.FaultHandling.FailOnFault; failOnFault == nil || !*failOnFault {
+		t.Fatalf("fault_handling.fail_on_fault = %v, want explicit true", failOnFault)
+	}
 }
 
 func TestConvertCurlMultipartFormReportsFileAndUnsupportedFlags(t *testing.T) {

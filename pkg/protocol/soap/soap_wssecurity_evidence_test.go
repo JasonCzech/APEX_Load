@@ -273,3 +273,33 @@ func TestSOAPSecretStorePasswordWithDollarIsLiteralOnWireAndWithheld(t *testing.
 		}
 	}
 }
+
+// The PasswordDigest is Base64(SHA-1(nonce + created + password)), the
+// UsernameToken profile's order, checked against a fixed vector; the wire
+// token carries that digest, the base64 nonce and the same Created value.
+func TestSOAPPasswordDigestMatchesKnownVector(t *testing.T) {
+	nonce := make([]byte, 16)
+	for i := range nonce {
+		nonce[i] = byte(i)
+	}
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	security := soapSecurityConfig{username: "svc", password: "digest-pass", passwordType: "digest", includeNonce: true, includeCreated: true}
+	wire, evidence, err := buildSecurityHeaders(security, now, func() ([]byte, error) { return nonce, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantDigest = "HOE1XFhoiyIgXrPHphI+v3CjJV4="
+	for _, want := range []string{
+		`#PasswordDigest">` + wantDigest + `</wsse:Password>`,
+		`<wsse:Nonce>AAECAwQFBgcICQoLDA0ODw==</wsse:Nonce>`,
+		`<wsu:Created>2026-01-02T03:04:05Z</wsu:Created>`,
+	} {
+		if !strings.Contains(wire, want) {
+			t.Fatalf("wire header lacks %q: %s", want, wire)
+		}
+	}
+	// A script-sourced digest password is not a secret: evidence keeps it.
+	if evidence != wire {
+		t.Fatalf("evidence differs from the wire header for a script-sourced password:\nwire: %s\nevidence: %s", wire, evidence)
+	}
+}

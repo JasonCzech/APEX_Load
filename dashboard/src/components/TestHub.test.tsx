@@ -19,7 +19,7 @@ import {
   runtimeSettingsFromForm,
   scenarioFormStateFromStoredScenario,
 } from './scenarioFormModel'
-import { applyEffectiveRuntimeSettingsToGroups, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
+import { applyEffectiveRuntimeSettingsToGroupsWithReport, copyRuntimeSettingsForProtocol } from './runtimeSettingsApply'
 import { scenarioAuthoringDraftFromScripts } from './scenarioAuthoringDraft'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -691,7 +691,7 @@ describe('TestHub', () => {
       },
     ]
 
-    const result = applyEffectiveRuntimeSettingsToGroups(
+    const result = applyEffectiveRuntimeSettingsToGroupsWithReport(
       groups,
       scripts,
       {
@@ -713,7 +713,7 @@ describe('TestHub', () => {
       },
       0,
       [1],
-    )
+    ).groups
 
     expect(result[0].runtimeSettings).toBeUndefined()
     expect(result[1].runtimeSettings).toMatchObject({
@@ -737,7 +737,7 @@ describe('TestHub', () => {
     expect(result[1].runtimeSettings?.base_url).toBeUndefined()
     expect(result[1].iterations).toBeUndefined()
 
-    const emptyProtected = applyEffectiveRuntimeSettingsToGroups(
+    const emptyProtected = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [groups[0], {
         ...groups[1],
         runtimeSettings: { http: { request_timeout_ms: 777 }, log_level: '', auto_transactions: '', env: {}, redaction_rules: [] },
@@ -747,11 +747,11 @@ describe('TestHub', () => {
       undefined,
       0,
       [1],
-    )
+    ).groups
     expect(emptyProtected[1].runtimeSettings?.env).toEqual({})
     expect(emptyProtected[1].runtimeSettings?.redaction_rules).toEqual([])
 
-    const absentProtected = applyEffectiveRuntimeSettingsToGroups(
+    const absentProtected = applyEffectiveRuntimeSettingsToGroupsWithReport(
       [groups[0], {
         ...groups[1],
         runtimeSettings: { http: { request_timeout_ms: 777 }, log_level: '', auto_transactions: '' },
@@ -761,7 +761,7 @@ describe('TestHub', () => {
       undefined,
       0,
       [1],
-    )
+    ).groups
     expect(absentProtected[1].runtimeSettings?.env).toBeUndefined()
     expect(absentProtected[1].runtimeSettings?.redaction_rules).toBeUndefined()
   })

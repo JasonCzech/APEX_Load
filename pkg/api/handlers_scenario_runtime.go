@@ -55,10 +55,9 @@ type ApplyRuntimeToGroupsResponse struct {
 	fields []string
 }
 
-// runtimeOverrideFieldKeys is the set of Phase 1 override fields apply-to-groups can
+// runtimeOverrideFieldKeys is the set of override fields apply-to-groups can
 // copy. Env/RedactionRules are intentionally excluded — secrets and PII rules stay
-// per-group and are never copied across groups. The set widens with the contract in
-// Phase 2.
+// per-group and are never copied across groups.
 var runtimeOverrideFieldKeys = map[string]bool{
 	"results":           true,
 	"iterations":        true,
@@ -825,119 +824,6 @@ func normalizeRuntimeFieldKeys(fields []string) ([]string, error) {
 	return out, nil
 }
 
-// projectRuntimeFields returns a clone of src carrying only the requested fields.
-// Env and redaction rules are always dropped (never copied across groups). Returns
-// nil if no requested field is present in src.
-func projectRuntimeFields(src *RuntimeSettingsOverride, fields []string) *RuntimeSettingsOverride {
-	if src == nil || len(fields) == 0 {
-		return nil
-	}
-	requested := map[string]bool{}
-	for _, f := range fields {
-		requested[f] = true
-	}
-	clone := cloneRuntimeSettings(src)
-	if clone == nil {
-		return nil
-	}
-	if !requested["iterations"] {
-		clone.Iterations = nil
-	}
-	if !requested["pacing"] {
-		clone.Pacing = nil
-	}
-	if !requested["think_time"] {
-		clone.ThinkTime = nil
-	}
-	if !requested["error_handling"] {
-		clone.ErrorHandling = nil
-	}
-	if !requested["browser"] {
-		clone.Browser = nil
-	}
-	if !requested["log_level"] {
-		clone.LogLevel = ""
-	}
-	if !requested["auto_transactions"] {
-		clone.AutoTransactions = ""
-	}
-	if !requested["base_url"] {
-		clone.BaseURL = ""
-	}
-	if !requested["results"] {
-		clone.Results = nil
-	}
-	if !requested["log"] {
-		clone.Log = nil
-	}
-	if !requested["run_logic"] {
-		clone.RunLogic = nil
-	}
-	if !requested["http"] {
-		clone.HTTP = nil
-	}
-	if !requested["websocket"] {
-		clone.WebSocket = nil
-	}
-	if !requested["web_runtime"] {
-		clone.WebRuntime = nil
-	}
-	if !requested["soap"] {
-		clone.SOAP = nil
-	}
-	if !requested["browser_config"] {
-		clone.BrowserConfig = nil
-	}
-	if !requested["browser_emulation"] {
-		clone.BrowserEmulation = nil
-	}
-	if !requested["java_vuser"] {
-		clone.JavaVuser = nil
-	}
-	clearUnrequestedRuntimeProtocolSections(clone, requested)
-	clone.Env = nil
-	clone.RedactionRules = nil
-	clone.OverrideFields = filterOverrideFieldsForSections(clone.OverrideFields, requested)
-	if clone.Iterations == nil && clone.Pacing == nil && clone.ThinkTime == nil &&
-		clone.ErrorHandling == nil && clone.Browser == nil && clone.LogLevel == "" &&
-		clone.AutoTransactions == "" && clone.BaseURL == "" &&
-		clone.Results == nil && clone.Log == nil && clone.RunLogic == nil &&
-		clone.WebSocket == nil && clone.HTTP == nil && clone.WebRuntime == nil && clone.SOAP == nil && clone.BrowserConfig == nil &&
-		clone.BrowserEmulation == nil && clone.JavaVuser == nil && len(presentRuntimeProtocolSections(clone)) == 0 &&
-		len(clone.OverrideFields) == 0 {
-		return nil
-	}
-	return clone
-}
-
-func filterOverrideFieldsForSections(overrideFields []string, requested map[string]bool) []string {
-	if len(overrideFields) == 0 {
-		return nil
-	}
-	normalized, err := normalizeRuntimeOverrideFields(overrideFields)
-	if err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(normalized))
-	for _, path := range normalized {
-		section := overrideFieldTopSection(path)
-		matchSection := requested[section]
-		if section == "browser" {
-			matchSection = requested["browser_config"] || (requested["browser"] && isCompactBrowserOverridePath(path))
-		}
-		if matchSection ||
-			(path == "run_logic.iterations" && requested["iterations"]) ||
-			(path == "log.level" && requested["log_level"]) ||
-			(path == "run_logic.auto_transactions" && requested["auto_transactions"]) {
-			out = append(out, path)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // replaceRuntimeFields returns a deep copy of target with each selected field
 // replaced by the corresponding field from source. Unlike mergeRuntimeSettings,
 // this intentionally copies nil and empty values so an inherited/default source
@@ -1161,16 +1047,12 @@ func runtimeSettingsOverrideEmpty(settings *RuntimeSettingsOverride) bool {
 			len(settings.Env) == 0 && len(settings.RedactionRules) == 0 && len(settings.OverrideFields) == 0)
 }
 
-func hasRuntimeSettingsOverrides(settings *RuntimeSettingsOverride) bool {
-	return !runtimeSettingsOverrideEmpty(settings)
-}
-
 // fieldApplicableForProtocol reports whether a runtime override field is meaningful
-// for a group running the given script protocol. Phase 1: browser device/runtime
-// settings apply only to the browser protocol; every other field is universal.
-// Phase 2 extends this into the full field-to-protocol applicability matrix; both the
-// apply path here and the editor's "Not applicable" rows must consume the same
-// predicate to avoid drift.
+// for a group running the given script protocol. Native protocol sections apply
+// only to their protocol family and browser device/runtime settings only to the
+// browser protocol; every other field is universal. Both the apply path here and
+// the editor's "Not applicable" rows must consume the same predicate to avoid
+// drift.
 func fieldApplicableForProtocol(field, protocol string) bool {
 	if applies, ok := runtimeProtocolFieldApplies(field, protocol); ok {
 		return applies

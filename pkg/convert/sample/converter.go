@@ -742,7 +742,7 @@ func Convert(req ImportRequest) (*ConvertResult, error) {
 		if len(action.Headers) == 0 {
 			action.Headers = nil
 		}
-		applySOAPSampleHints(&action)
+		convertutil.ApplySOAPActionHints(&action)
 
 		if ex.Response != nil {
 			if includeAssertions && ex.Response.Status > 0 {

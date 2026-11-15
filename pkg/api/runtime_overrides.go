@@ -804,10 +804,9 @@ func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOv
 		script.Config.SOAP = *cloneViaJSON(overrides.SOAP)
 	}
 	if overrides.JavaVuser != nil {
-		// Scenario overrides are authored at execution time and are not covered
-		// by a source-import attestation. Keep strict credential rejection here
-		// even when the durable base script legitimately preserves imported
-		// credential-bearing JVM arguments.
+		// Override JVM arguments get the same structural and process-control
+		// checks as the durable script's (validateJavaVMParameterDisclosureSafety);
+		// a literal credential-like value is accepted like any script value.
 		overrideProbe := &dsl.Script{}
 		overrideProbe.Config.JavaVuser.AdditionalVMParameters =
 			append([]string(nil), overrides.JavaVuser.AdditionalVMParameters...)

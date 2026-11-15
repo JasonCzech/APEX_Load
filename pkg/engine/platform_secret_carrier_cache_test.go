@@ -63,7 +63,7 @@ func TestPlatformSecretCarrierDoesNotMemoizeLargeValues(t *testing.T) {
 	if !vu.platformSecretCarrier()(large) {
 		t.Fatal("large value carrying a platform value not reported")
 	}
-	if strings.Repeat("y", 64<<10) == "" || vu.platformSecretCarrier()(strings.Repeat("y", 64<<10)) {
+	if vu.platformSecretCarrier()(strings.Repeat("y", 64<<10)) {
 		t.Fatal("large plain value reported as a carrier")
 	}
 	for key := range vu.platformCarrier.results {

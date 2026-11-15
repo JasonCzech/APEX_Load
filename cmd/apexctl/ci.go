@@ -684,7 +684,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 			localGoals.MaxErrorCount == nil)) {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "MISSING_SLA"}, ciConfigurationErrorf("no SLA threshold was configured")
 	}
-	eng, err := engine.New(engine.Config{Script: script, VUsers: args.vusers, Duration: args.duration, RampUp: args.rampUp, RedactionConfig: cliRedaction})
+	eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
 	if err != nil {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("create engine: %w", err), cliRedaction)
 	}

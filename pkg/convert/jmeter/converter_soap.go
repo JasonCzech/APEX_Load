@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/convert/convertutil"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
@@ -68,7 +69,7 @@ func (counts *soapSamplerCounts) visit(actions []dsl.Action) {
 			continue
 		}
 		counts.soap++
-		if version := detectSOAPVersionFromAction(action); version == "1.2" {
+		if version := convertutil.SOAPMessageVersion(action.Headers, action.Body); version == "1.2" {
 			counts.version = "1.2"
 		} else if counts.version == "" {
 			counts.version = "1.1"
@@ -86,83 +87,4 @@ func jmeterSamplerPlaceholder(action dsl.Action) bool {
 		}
 	}
 	return false
-}
-
-func applySOAPSamplerHints(action *dsl.Action) {
-	if action == nil || !isSOAPAction(action) {
-		return
-	}
-	if action.Method == "" || strings.EqualFold(action.Method, "GET") {
-		action.Method = "POST"
-		action.Type = "POST"
-	}
-	soapAction := strings.TrimSpace(firstHeaderValue(action.Headers, "SOAPAction"))
-	operation := action.Name
-	if soapAction != "" {
-		operation = strings.Trim(soapAction, `"`)
-	}
-	bodyMode := "generated"
-	if strings.TrimSpace(action.Body) != "" {
-		bodyMode = "raw_xml"
-	}
-	action.SOAP = &dsl.SOAPActionConfig{
-		Action:    strings.Trim(soapAction, `"`),
-		Operation: operation,
-		BodyMode:  bodyMode,
-	}
-	if action.Headers == nil {
-		action.Headers = map[string]string{}
-	}
-	if firstHeaderValue(action.Headers, "Content-Type") == "" {
-		if detectSOAPVersionFromAction(*action) == "1.2" {
-			action.Headers["Content-Type"] = "application/soap+xml"
-		} else {
-			action.Headers["Content-Type"] = "text/xml"
-		}
-	}
-}
-
-func isSOAPAction(action *dsl.Action) bool {
-	if action == nil {
-		return false
-	}
-	if strings.TrimSpace(firstHeaderValue(action.Headers, "SOAPAction")) != "" {
-		return true
-	}
-	contentType := strings.ToLower(strings.TrimSpace(firstHeaderValue(action.Headers, "Content-Type")))
-	if strings.Contains(contentType, "application/soap+xml") {
-		return true
-	}
-	body := strings.ToLower(strings.TrimSpace(action.Body))
-	if strings.Contains(body, ":envelope") || strings.Contains(body, "<envelope") {
-		return true
-	}
-	if strings.Contains(contentType, "text/xml") && body != "" {
-		return strings.Contains(body, "soap") || strings.Contains(body, "<envelope")
-	}
-	return false
-}
-
-func detectSOAPVersionFromAction(action dsl.Action) string {
-	contentType := strings.ToLower(strings.TrimSpace(firstHeaderValue(action.Headers, "Content-Type")))
-	if strings.Contains(contentType, "application/soap+xml") {
-		return "1.2"
-	}
-	body := strings.ToLower(strings.TrimSpace(action.Body))
-	if strings.Contains(body, "http://www.w3.org/2003/05/soap-envelope") {
-		return "1.2"
-	}
-	if isSOAPAction(&action) {
-		return "1.1"
-	}
-	return ""
-}
-
-func firstHeaderValue(headers map[string]string, key string) string {
-	for headerKey, value := range headers {
-		if strings.EqualFold(headerKey, key) {
-			return value
-		}
-	}
-	return ""
 }

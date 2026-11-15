@@ -402,12 +402,6 @@ func TestImportSettingsSelectsTLSRequiresAnExplicitTLSValue(t *testing.T) {
 	}
 }
 
-func init() {
-	const viewerGolden = "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID="
-	accessRequirementGolden["GET /api/v1/dsl/config-catalog"] = viewerGolden
-	accessRequirementGolden["GET /api/v1/scripts/import/settings/fields"] = viewerGolden
-}
-
 func TestConfigCatalogEndpointAndImportSettingsFields(t *testing.T) {
 	server := NewServer(ServerConfig{})
 

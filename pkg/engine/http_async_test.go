@@ -585,7 +585,7 @@ func TestHTTPAsyncOnceRepeatsAndStopsCleanly(t *testing.T) {
 func TestAsyncReplayPublishesDebugExtractions(t *testing.T) {
 	const secret = "async-private-value"
 	const protocolName = "http-async-replay-debug-extractions"
-	protocol.Register(protocolName, func() protocol.Protocol { return &httpprotocol.HTTP{} })
+	registerTestProtocol(protocolName, func() protocol.Protocol { return &httpprotocol.HTTP{} })
 	for _, success := range []bool{false, true} {
 		for _, debug := range []bool{false, true} {
 			t.Run(fmt.Sprintf("success=%t/debug=%t", success, debug), func(t *testing.T) {

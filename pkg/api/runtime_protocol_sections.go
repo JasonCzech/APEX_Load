@@ -179,16 +179,6 @@ func presentRuntimeProtocolSections(o *RuntimeSettingsOverride) []string {
 	return keys
 }
 
-// clearUnrequestedRuntimeProtocolSections drops every section not requested
-// (projectRuntimeFields).
-func clearUnrequestedRuntimeProtocolSections(o *RuntimeSettingsOverride, requested map[string]bool) {
-	for _, key := range runtimeProtocolOverrideSections {
-		if !requested[key] {
-			runtimeProtocolOverrideField(o, key).Set(reflect.Zero(runtimeProtocolOverrideField(o, key).Type()))
-		}
-	}
-}
-
 // runtimeProtocolFieldApplies reports whether a native protocol section key
 // applies to a group running protocol; ok is false for other keys.
 func runtimeProtocolFieldApplies(field, protocol string) (applies, ok bool) {

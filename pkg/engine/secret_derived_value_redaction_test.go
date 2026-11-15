@@ -80,6 +80,91 @@ func TestReplaySecretDerivedSourceVariableStaysRedacted(t *testing.T) {
 	}
 }
 
+// lr_param_sprintf formats resolved values, as LoadRunner does: a precision
+// slice of a secret-store value (%.Ns) is derived from it and stays hidden in
+// every mode, while the same slice of a script literal follows
+// config.log.redact_run_evidence (visible with it off).
+func TestReplaySecretDerivedSprintfSliceStaysRedacted(t *testing.T) {
+	registerScriptRequestScope()
+	const platformToken = "PLATTOKEN-DDDD-EEEE-FFFF-9932"
+	const prefix = "PLATTOKEN-DDDD-EEEE"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	sprintfScript := func(source string, redact bool) *dsl.Script {
+		script := secretDerivedSliceScript(server.URL, source, 0, redact)
+		script.Actions[0] = dsl.Action{Name: "Format", Type: "source_parameter", Params: map[string]any{"function": "lr_param_sprintf", "args": []any{"part", fmt.Sprintf("%%.%ds", len(prefix)), source}}}
+		return script
+	}
+	for _, mode := range secretDerivedRedactionModes {
+		t.Run(mode.name, func(t *testing.T) {
+			report, err := ReplayScript(context.Background(), sprintfScript("{{secret.tok}}", mode.redact), platformDerivedReplayOptions("sprintf-"+mode.name, mode.unredacted, map[string]string{"tok": platformToken}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), prefix) {
+				t.Fatalf("formatted slice of a secret-store value published: %s", encoded)
+			}
+		})
+	}
+
+	const literal = "SCRIPTLIT-DDDD-EEEE-FFFF-4411"
+	const literalPrefix = "SCRIPTLIT-DDDD-EEEE"
+	report, err := ReplayScript(context.Background(), sprintfScript(literal, false), platformDerivedReplayOptions("sprintf-literal", false, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), literalPrefix) || strings.Contains(string(encoded), literal) {
+		t.Fatalf("formatted slice of a script literal not sent as the slice with redact_run_evidence off: %s", encoded)
+	}
+}
+
+// lr_param_sprintf and web_convert_param register what they derive from an
+// input carrying a secret-store value; from a literal they register nothing.
+func TestSourceFormattingActionsRegisterSecretDerivedValues(t *testing.T) {
+	const platform = "PLAT<FORM>&DERIVED-6612"
+	config, err := WithSecretValueRedactionChecked(nil, []string{platform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, variable string
+		action         dsl.Action
+		want           string
+	}{
+		{"sprintf slice", "part", dsl.Action{Type: "source_parameter", Params: map[string]any{"function": "lr_param_sprintf", "args": []any{"part", "id=%.12s", "{{var.tok}}"}}}, "id=PLAT<FORM>&D"},
+		{"html conversion", "html", dsl.Action{Type: "source_parameter", Params: map[string]any{"function": "web_convert_param", "args": []any{"html", "SourceString={{var.tok}}", "SourceEncoding=PLAIN", "TargetEncoding=HTML"}}}, "PLAT&lt;FORM&gt;&amp;DERIVED-6612"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vu := &VUser{RedactionConfig: config, Script: &dsl.Script{Name: "derived"}, Variables: map[string]string{"tok": platform}}
+			vu.handleSourceParameterAction(tc.action.Params["function"].(string), tc.action)
+			if got := vu.Variables[tc.variable]; got != tc.want {
+				t.Fatalf("%s = %q, want %q", tc.variable, got, tc.want)
+			}
+			if got := scrubRuntimeSecretText("value: "+tc.want, vu.RedactionConfig); strings.Contains(got, tc.want) {
+				t.Fatalf("derived value not registered: %q", got)
+			}
+
+			literal := &VUser{RedactionConfig: config, Script: &dsl.Script{Name: "derived"}, Variables: map[string]string{"tok": "script-literal-value-77"}}
+			literal.handleSourceParameterAction(tc.action.Params["function"].(string), tc.action)
+			derived := literal.Variables[tc.variable]
+			if got := scrubRuntimeSecretText(derived, literal.RedactionConfig); got != derived {
+				t.Fatalf("value derived from a literal registered: %q", got)
+			}
+		})
+	}
+}
+
 // Re-assigning a variable from a value that carries no platform value drops
 // the earlier secret-derived registration, and a slice shorter than the
 // minimum is never registered (it would shred unrelated evidence).

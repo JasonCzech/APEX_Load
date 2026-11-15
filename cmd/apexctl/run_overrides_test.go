@@ -988,10 +988,9 @@ func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
 		for _, value := range []string{typed, "https://ops:" + typed + "@leaf.example.test/"} {
 			overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, value))
 			if err != nil {
-				// The CLI refuses what the controller would refuse too.
-				if class == "plain" {
-					t.Errorf("%s=%q: refused a plain leaf: %v", path, value, err)
-				}
+				// The controller seals every inventoried leaf for a run, so
+				// the CLI must list it, never refuse it.
+				t.Errorf("%s (%s) = %q: refused instead of listed: %v", path, class, value, err)
 				continue
 			}
 			listed := false
@@ -1161,6 +1160,27 @@ func TestRuntimeOverrideProtocolURLLeavesMatchController(t *testing.T) {
 		}
 		if got := runtimeOverrideServiceAccountWarning(runArgs{apiKey: "k", runtimeOverrides: overrides}); got != "" {
 			t.Errorf("%s: false service-account warning", name)
+		}
+	}
+}
+
+// The CLI canonicalizes every shared override_fields vector as the controller
+// does (pkg/api/testdata/runtime_override_field_paths.json, which has a
+// mixed-case key for every map-typed override field).
+func TestCLICanonicalOverrideFieldMatchesControllerVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "api", "testdata", "runtime_override_field_paths.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Paths []struct{ Raw, Want string } `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.Paths) == 0 {
+		t.Fatalf("decode override field path vectors: %v", err)
+	}
+	for _, vector := range vectors.Paths {
+		if got := cliCanonicalOverrideField(vector.Raw); got != vector.Want {
+			t.Errorf("cliCanonicalOverrideField(%q) = %q, want the controller's %q", vector.Raw, got, vector.Want)
 		}
 	}
 }

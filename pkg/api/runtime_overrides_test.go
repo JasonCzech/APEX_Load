@@ -524,7 +524,7 @@ func TestMergeRuntimeSettings_PartialOverrideFieldsPreservesBaseAndScriptSibling
 }
 
 func TestRuntimeSettingsHelpers_HasAndCloneSOAPAndOverrideFields(t *testing.T) {
-	if hasRuntimeSettingsOverrides(nil) || hasRuntimeSettingsOverrides(&RuntimeSettingsOverride{}) {
+	if !runtimeSettingsOverrideEmpty(nil) || !runtimeSettingsOverrideEmpty(&RuntimeSettingsOverride{}) {
 		t.Fatal("expected empty RuntimeSettingsOverride to report false")
 	}
 	orig := &RuntimeSettingsOverride{
@@ -534,7 +534,7 @@ func TestRuntimeSettingsHelpers_HasAndCloneSOAPAndOverrideFields(t *testing.T) {
 		},
 		OverrideFields: []string{"soap.version"},
 	}
-	if !hasRuntimeSettingsOverrides(orig) {
+	if runtimeSettingsOverrideEmpty(orig) {
 		t.Fatal("expected non-empty RuntimeSettingsOverride to report true")
 	}
 	cloned := cloneRuntimeSettings(orig)

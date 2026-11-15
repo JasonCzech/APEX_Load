@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScriptConfig } from '../../types/scripts'
 import { effectiveRuntimeGroupSources, effectiveRuntimeSourcesFromManifest } from './effectiveRuntimeSources'
-import { buildEffectiveRuntimeSummary, effectiveRuntimeCategoryFor, effectiveRuntimeFieldLabel, effectiveRuntimeSummaryFor, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
+import { buildEffectiveRuntimeSummary, effectiveRuntimeCategoryFor, effectiveRuntimeFieldLabel, effectiveRuntimeSummaryFor, formatEffectiveRuntimeValue, hasCuratedRuntimeFieldLabel, PROTOCOL_SCRIPT_KEY_PATHS, SCRIPT_KEY_PATHS, type EffectiveRuntimeSummary } from './effectiveRuntimeSummaryModel'
 import { PROTOCOL_OVERRIDE_FIELD_SPECS, protocolOverrideFieldLabel } from './protocolOverrideFieldSpecs'
 import { RUNTIME_CATALOG_FIELDS } from './runtimeCatalogFieldMirror'
 import { runtimeSelectOptionLabel } from './scenarioOverrideOptions'
@@ -14,6 +14,11 @@ function entry(summary: EffectiveRuntimeSummary, path: string) {
     if (found) return { ...found, category: category.id, categoryLabel: category.label }
   }
   return undefined
+}
+
+/** Entries an override layer (group or scenario) supplies. */
+function overrideEntryCount(summary: EffectiveRuntimeSummary): number {
+  return summary.categories.flatMap(category => category.entries).filter(item => item.provenance === 'group_override' || item.provenance === 'scenario_default').length
 }
 
 function allText(summary: EffectiveRuntimeSummary): string {
@@ -34,7 +39,7 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(entry(summary, 'http.request_timeout_ms')).toMatchObject({ provenance: 'scenario_default', text: '45000', category: 'transport_connections' })
     // The v1 scenario section replaces the script's http section whole.
     expect(entry(summary, 'http')).toMatchObject({ kind: 'section', provenance: 'scenario_default' })
-    expect(summary.overrideCount).toBe(4)
+    expect(overrideEntryCount(summary)).toBe(4)
   })
 
   it('keeps v1 whole-section semantics: a v1 group section hides the scenario leaves it omits', () => {
@@ -187,6 +192,22 @@ describe('buildEffectiveRuntimeSummary', () => {
     expect(entry(iterationScript, 'run_logic.iterations')).toMatchObject({ text: '1' })
   })
 
+  it('shows no script cap for a script that sets none (0) under a duration schedule', () => {
+    const summary = buildEffectiveRuntimeSummary({ name: 'Checkout', iterationOverrideKnown: true, scriptConfig: { run_logic: { iterations: 0 } } as ScriptConfig, scheduleTerminationMode: 'duration' })
+    expect(entry(summary, 'run_logic.iterations')).toBeUndefined()
+    expect(allText(summary)).not.toContain('Script cap 0')
+  })
+
+  it('shows a native protocol group its own script settings', () => {
+    const scriptConfig = { kafka: { brokers: ['broker-1:9092'], topic: 'orders' }, http: { request_timeout_ms: 45000 } } as ScriptConfig
+    const kafka = buildEffectiveRuntimeSummary({ name: 'Producer', protocol: 'kafka', scriptConfig })
+    expect(entry(kafka, 'kafka.topic')).toMatchObject({ provenance: 'script', text: 'orders' })
+    expect(entry(kafka, 'kafka.brokers')).toMatchObject({ provenance: 'script' })
+    const http = buildEffectiveRuntimeSummary({ name: 'Browse', protocol: 'http', scriptConfig })
+    expect(entry(http, 'kafka.topic')).toBeUndefined()
+    expect(entry(http, 'http.request_timeout_ms')).toMatchObject({ provenance: 'script' })
+  })
+
   it('carries the API iteration override and continue-on-error resolution from stored groups and manifest scripts', () => {
     const resolution = { effective: false, source: 'scenario', scenario_value: false, scenario_explicit: true }
     const [group] = effectiveRuntimeGroupSources([{ name: 'Checkout', script_id: 's', script_name: 'S', protocol: 'http', vusers: 1, iterations: 5, iteration_override_known: true, continue_on_error: resolution }])
@@ -250,6 +271,7 @@ describe('buildEffectiveRuntimeSummary', () => {
 describe('effective runtime field labels', () => {
   it('names every always-shown script key path with a curated label', () => {
     for (const path of SCRIPT_KEY_PATHS) expect(hasCuratedRuntimeFieldLabel(path), path).toBe(true)
+    for (const path of Object.values(PROTOCOL_SCRIPT_KEY_PATHS).flat()) expect(hasCuratedRuntimeFieldLabel(path), path).toBe(true)
   })
 
   it('uses the config catalog names, with the unit, for the paths every read-only view shows', () => {
@@ -391,7 +413,7 @@ describe('effective runtime summary cost', () => {
     const envClones = clone.mock.calls.filter(([value]) => value !== null && typeof value === 'object' && Object.keys(value as object).length >= 2000).length
     clone.mockRestore()
 
-    expect(summary.overrideCount).toBe(2000)
+    expect(overrideEntryCount(summary)).toBe(2000)
     expect(envClones).toBeLessThanOrEqual(4)
     expect(elapsed).toBeLessThan(1000)
   })

@@ -750,8 +750,8 @@ func TestImportSettingsEditKeepsImportedLiteralMaskPlaceholder(t *testing.T) {
 		})
 	}
 
-	// A placeholder sent over a leaf the safe projection withholds writes the
-	// mask over the hidden value, even when the imported value carried one.
+	// A placeholder sent over a leaf a projection withholds writes the mask
+	// over the hidden value, even when the imported value carried one.
 	path := []string{"config", "http", "proxy", "url"}
 	tree := map[string]any{"config": map[string]any{"http": map[string]any{"proxy": map[string]any{"url": "http://svc:hidden@proxy.example.test/[REDACTED]"}}}}
 	withheld := map[string]any{"config": map[string]any{"http": map[string]any{"proxy": map[string]any{"url": "http://svc:[REDACTED]@proxy.example.test/[REDACTED]"}}}}
@@ -766,6 +766,23 @@ func TestImportSettingsEditKeepsImportedLiteralMaskPlaceholder(t *testing.T) {
 	}
 	if !importSettingOverwritesProtectedValue(next, prior, path, tree, visible) {
 		t.Fatal("edit adding a mask placeholder accepted")
+	}
+}
+
+// The placeholder lock reads the masking placeholder itself: on a config
+// string and on a list element it is refused as a protected value, not only by
+// the later credential checks.
+func TestImportSettingsRefusesAddedMaskPlaceholderAsProtectedValue(t *testing.T) {
+	for _, tc := range []struct{ name, path, value string }{
+		{"config string", "config.base_url", `"https://h.example.test/[REDACTED]"`},
+		{"list element", "config.http.cache_excluded_mime_types", `["text/xml","[REDACTED]"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft, errs := applyImportSettings(settingsTestScript(), "all", []ImportSettingsChange{settingChange(tc.path, tc.value)})
+			if draft != nil || errs[tc.path] != "Protected values must be managed in Credentials" {
+				t.Fatalf("placeholder edit: draft=%v errs=%v, want the protected-value refusal", draft != nil, errs)
+			}
+		})
 	}
 }
 

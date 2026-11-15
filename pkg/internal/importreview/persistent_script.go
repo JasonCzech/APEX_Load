@@ -66,7 +66,7 @@ func preparePersistentLibraryScript(
 	StripImportDraftAttestation(candidate)
 	script = candidate
 
-	if err := ValidateJavaVMParameterSafety(script, true); err != nil {
+	if err := ValidateJavaVMParameterSafety(script); err != nil {
 		return nil, err
 	}
 
@@ -289,7 +289,7 @@ func maybeGraduateCredentialPreservingImport(script, prior *dsl.Script) bool {
 			return false
 		}
 	}
-	if ValidateJavaVMParameterSafety(script, false) != nil {
+	if ValidateJavaVMParameterSafety(script) != nil {
 		return false
 	}
 	if retained, err := engine.ImportedCredentialValues(script); err != nil || len(retained) > 0 {

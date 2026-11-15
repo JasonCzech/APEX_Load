@@ -221,12 +221,12 @@ func TestCloneRuntimeSettingsDeepClonesBrowserEmulation(t *testing.T) {
 	}
 }
 
-func TestProjectAndReplaceRuntimeFieldsBrowserEmulation(t *testing.T) {
+func TestReplaceRuntimeFieldsBrowserEmulation(t *testing.T) {
 	src := &RuntimeSettingsOverride{
 		BrowserEmulation: &dsl.BrowserEmulationConfig{Mode: "custom", CustomUserAgent: "Copy/1.0"},
 		HTTP:             &dsl.HTTPConfig{Version: "1.1"},
 	}
-	projected := projectRuntimeFields(src, []string{"browser_emulation"})
+	projected := replaceRuntimeFields(nil, src, []string{"browser_emulation"})
 	if projected == nil || projected.BrowserEmulation == nil || projected.HTTP != nil {
 		t.Fatalf("projected = %#v, want browser_emulation only", projected)
 	}

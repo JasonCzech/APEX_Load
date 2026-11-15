@@ -752,13 +752,3 @@ export function applyEffectiveRuntimeSettingsToGroupsWithReport<T extends Runtim
   return { groups: next, report }
 }
 
-export function applyEffectiveRuntimeSettingsToGroups<T extends RuntimeApplyGroup>(
-  groups: T[],
-  scripts: StoredScript[],
-  engineDefaults: ScriptConfig | undefined,
-  scenarioDraft: ScenarioRuntimeSettingsDraft | undefined,
-  sourceIndex: number,
-  targetIndexes: number[],
-): RuntimeApplyResult<T>[] {
-  return applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, engineDefaults, scenarioDraft, sourceIndex, targetIndexes).groups
-}

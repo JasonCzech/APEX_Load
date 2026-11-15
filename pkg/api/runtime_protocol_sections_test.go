@@ -50,8 +50,8 @@ func TestRuntimeProtocolSectionsAreWiredEverywhere(t *testing.T) {
 	if runtimeSettingsOverrideEmpty(&RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{}}) {
 		t.Error("an override carrying only an empty kafka section is not empty (v1 clears the section)")
 	}
-	if projectRuntimeFields(o, []string{"database"}).Database == nil || projectRuntimeFields(o, []string{"database"}).Kafka != nil {
-		t.Error("projectRuntimeFields must keep only the requested section")
+	if copied := replaceRuntimeFields(nil, o, []string{"database"}); copied == nil || copied.Database == nil || copied.Kafka != nil {
+		t.Error("replaceRuntimeFields must copy only the requested section")
 	}
 }
 

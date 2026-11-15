@@ -441,9 +441,6 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 	_ = decodeImportSettingJSON(raw, &wire)
 	var original map[string]any
 	_ = decodeImportSettingJSON(raw, &original)
-	safeRaw, _ := json.Marshal(repairDisclosure(source))
-	var safe map[string]any
-	_ = decodeImportSettingJSON(safeRaw, &safe)
 	seen := map[string]bool{}
 	var applied []appliedImportSetting
 	for _, change := range changes {
@@ -528,14 +525,14 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 				continue
 			}
 		}
-		// Only a value the disclosure projection withholds (a protected import
-		// credential) is locked here. Every other imported leaf is
-		// script-sourced, never a secret, so it stays editable: it may be
-		// replaced with a {{secret.*}} reference, cleared, or re-sent
-		// unchanged. A new typed credential literal is refused by the checks
-		// below and after the change, against the masking projections of the
-		// new tree.
-		if importSettingOverwritesProtectedValue(value, importSettingValue(wire, path), path, wire, safe) {
+		// Only an edit that adds the masking placeholder is locked here: it
+		// would write the mask over the protected value the placeholder hid.
+		// Every imported leaf is script-sourced, never a secret, so it stays
+		// editable: it may be replaced with a {{secret.*}} reference, cleared,
+		// or re-sent unchanged. A new typed credential literal is refused by
+		// the checks below and after the change, against the masking
+		// projection of the new tree.
+		if importSettingOverwritesProtectedValue(value, importSettingValue(wire, path), path, wire) {
 			errors[key] = "Protected values must be managed in Credentials"
 			continue
 		}
@@ -594,9 +591,7 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 			}
 		}
 	}
-	projectSafe := func(script *dsl.Script) any { return repairDisclosure(script) }
 	projectMasked := func(script *dsl.Script) any { return maskScriptSecrets(&dsl.Script{Config: script.Config}) }
-	afterSafe := importSettingProjectTree(&draft, projectSafe)
 	afterRaw, _ := json.Marshal(&draft)
 	var after map[string]any
 	_ = decodeImportSettingJSON(afterRaw, &after)
@@ -609,21 +604,14 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 	}
 	budget := newImportSettingProbeBudget(ctx)
 	for _, change := range changes {
+		// The masking projection covers Config alone; a parameter setting's
+		// values are script-sourced and have no projection to differ from.
+		if change.Parameter != "" {
+			continue
+		}
 		path := strings.Split(change.Path, ".")
 		key := change.Path
-		if change.Parameter != "" {
-			key = change.Parameter + "." + change.Path
-			for i, p := range draft.Parameters {
-				if p.Name == change.Parameter {
-					path = []string{"parameters", fmt.Sprint(i), change.Path}
-					break
-				}
-			}
-		}
-		projections := []importSettingProjection{{tree: afterSafe, project: projectSafe, budget: budget}}
-		if change.Parameter == "" {
-			projections = append(projections, importSettingProjection{tree: maskedAfter, project: projectMasked, budget: budget})
-		}
+		projections := []importSettingProjection{{tree: maskedAfter, project: projectMasked, budget: budget}}
 		if importSettingChangedLeafDiffers(importSettingValue(after, path), importSettingValue(original, path), path, after, projections...) {
 			errors[key] = "Use Credentials for sensitive values"
 		}
@@ -697,18 +685,11 @@ func validImportSettingValue(f importSettingField, v any) bool {
 		number, ok := v.(json.Number)
 		n, err := number.Float64()
 		return ok && err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0
-	case "int":
-		number, ok := v.(json.Number)
-		if !ok {
-			return false
-		}
-		_, err := number.Int64()
-		return err == nil
-	case "signed", "float":
+	case "signed":
 		number, ok := v.(json.Number)
 		n, err := number.Float64()
 		return ok && err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
-	case "text", "string":
+	case "text":
 		s, ok := v.(string)
 		return ok && len(s) <= 65536
 	case "select":
@@ -731,7 +712,7 @@ func validImportSettingValue(f importSettingField, v any) bool {
 			}
 		}
 		return false
-	case "lines", "string_list":
+	case "lines":
 		values, ok := v.([]any)
 		if !ok || len(values) > 10000 {
 			return false
@@ -773,24 +754,6 @@ func validImportSettingValue(f importSettingField, v any) bool {
 	return false
 }
 
-// importSettingChangedLeaves lists, relative to the setting, the leaves of
-// next that are new or changed against prior. A value is unchanged when it
-// equals an imported value at the same place: map entries match the same key,
-// and a list element matches any imported element of that list (so reordering,
-// inserting or removing imported elements adds nothing). A map element of a
-// list is not compared with the prior element at its index, which an insert,
-// remove or reorder would shift; each of its leaves instead matches the same
-// key of every imported element, as importSettingValueCarriesCredential does.
-// So editing one field of a moved element (toggling enabled, renaming) leaves
-// its other, imported fields unchanged. Removed entries are not listed.
-func importSettingChangedLeaves(next, prior any) [][]string {
-	var out [][]string
-	for _, leaf := range importSettingChangedLeavesWithPools(next, prior) {
-		out = append(out, leaf.at)
-	}
-	return out
-}
-
 // importSettingChangedLeaf is a changed leaf with the pool of imported values
 // it was compared against.
 type importSettingChangedLeaf struct {
@@ -798,6 +761,17 @@ type importSettingChangedLeaf struct {
 	pool *importSettingPriorPool
 }
 
+// importSettingChangedLeavesWithPools lists, relative to the setting, the
+// leaves of next that are new or changed against prior. A value is unchanged
+// when it equals an imported value at the same place: map entries match the
+// same key, and a list element matches any imported element of that list (so
+// reordering, inserting or removing imported elements adds nothing). A map
+// element of a list is not compared with the prior element at its index,
+// which an insert, remove or reorder would shift; each of its leaves instead
+// matches the same key of every imported element, as
+// importSettingValueCarriesCredential does. So editing one field of a moved
+// element (toggling enabled, renaming) leaves its other, imported fields
+// unchanged. Removed entries are not listed.
 func importSettingChangedLeavesWithPools(next, prior any) []importSettingChangedLeaf {
 	var out []importSettingChangedLeaf
 	var walk func(next any, pool *importSettingPriorPool, at []string)
@@ -896,10 +870,9 @@ func (b *importSettingProbeBudget) charge(size int) bool {
 }
 
 // importSettingProbeBase returns the serialized tree a probe for the leaf at
-// full starts from. Both masking projections read only the section that holds
-// an editable setting (the masked one projects Config alone; the safe one
-// changes only import metadata), so a probe carries just that section rather
-// than the whole script with its actions.
+// full starts from. The masking projection reads only the section that holds
+// an editable setting (it projects Config alone), so a probe carries just that
+// section rather than the whole script with its actions.
 func importSettingProbeBase(tree map[string]any, full []string, budget *importSettingProbeBudget) ([]byte, bool) {
 	base := tree
 	section := ""
@@ -1615,18 +1588,11 @@ func importSettingNameByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.' || b == '-'
 }
 
-// importSettingTokenCarriesUserinfo reports literal userinfo in a token. After
-// a scheme (https://...) a literal password, or a lone user part, counts;
-// without one only a user:password@ form counts, so a bare email address or image digest does
-// not.
-func importSettingTokenCarriesUserinfo(token string) bool {
-	_, found := importSettingTokenUserinfoMaterial(token)
-	return found
-}
-
 // importSettingTokenUserinfoMaterial returns the literal userinfo material in
-// a token (see importSettingTokenCarriesUserinfo): each literal password, or
-// lone userinfo part, it carries.
+// a token: each literal password, or lone userinfo part, it carries. After a
+// scheme (https://...) a literal password, or a lone user part, counts;
+// without one only a user:password@ form counts, so a bare email address or
+// image digest does not.
 func importSettingTokenUserinfoMaterial(token string) ([]string, bool) {
 	schemes := importSettingURLScheme.FindAllStringIndex(token, -1)
 	if len(schemes) == 0 {
@@ -1817,7 +1783,7 @@ func defaultImportCategoryForCatalogMeta(meta dsl.ConfigFieldMeta) string {
 		return "HTTP"
 	case strings.HasPrefix(meta.Path, "config.http.proxy."):
 		return "Proxy"
-	case strings.HasPrefix(meta.Path, "config.http.") || meta.Path == "config.base_url" || meta.Path == "config.headers" || meta.Path == "config.cookies":
+	case strings.HasPrefix(meta.Path, "config.http.") || meta.Path == "config.base_url":
 		return "HTTP"
 	case strings.HasPrefix(meta.Path, "config.run_logic."):
 		return "Run logic"
@@ -1907,9 +1873,9 @@ func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string
 	}
 	switch strings.ToLower(strings.TrimSpace(category)) {
 	case "http", "internet_protocol:preferences":
-		return strings.HasPrefix(meta.Path, "config.http.") || strings.HasPrefix(meta.Path, "config.web_runtime.") || meta.Path == "config.base_url" || meta.Path == "config.headers" || meta.Path == "config.cookies" || strings.HasPrefix(meta.Path, "config.bandwidth.") || strings.HasPrefix(meta.Path, "config.streaming.")
+		return strings.HasPrefix(meta.Path, "config.http.") || strings.HasPrefix(meta.Path, "config.web_runtime.") || meta.Path == "config.base_url"
 	case "soap":
-		return strings.HasPrefix(meta.Path, "config.soap.") || meta.Subgroup == "soap"
+		return strings.HasPrefix(meta.Path, "config.soap.")
 	case "web_runtime", "web runtime", "internet_protocol:download_filters", "internet_protocol:content_check":
 		return strings.HasPrefix(meta.Path, "config.web_runtime.")
 	case "tls", "http_tls":
@@ -1923,13 +1889,13 @@ func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string
 	case "base_url", "target", "target_identity":
 		return meta.Path == "config.base_url" || meta.Group == dsl.ConfigGroupTargetIdentity
 	case "run_logic", "run logic":
-		return strings.HasPrefix(meta.Path, "config.run_logic.") || meta.Subgroup == "iterations"
+		return strings.HasPrefix(meta.Path, "config.run_logic.")
 	case "pacing":
-		return strings.HasPrefix(meta.Path, "config.pacing.") || meta.Subgroup == "pacing"
+		return strings.HasPrefix(meta.Path, "config.pacing.")
 	case "think_time", "think time":
 		return strings.HasPrefix(meta.Path, "config.think_time.") || meta.Group == dsl.ConfigGroupThinkTime
 	case "log", "logging":
-		return strings.HasPrefix(meta.Path, "config.log.") || meta.Subgroup == "logging"
+		return strings.HasPrefix(meta.Path, "config.log.")
 	case "error_handling", "error handling", "miscellaneous":
 		return strings.HasPrefix(meta.Path, "config.error_handling.") || strings.HasPrefix(meta.Path, "config.transaction_granularity.")
 	case "diagnostics":
@@ -1938,10 +1904,6 @@ func importCatalogFieldMatchesCategory(meta dsl.ConfigFieldMeta, category string
 		return strings.HasPrefix(meta.Path, "config.browser_emulation.") || strings.HasPrefix(meta.Path, "config.browser.")
 	case "browser":
 		return strings.HasPrefix(meta.Path, "config.browser.") || strings.HasPrefix(meta.Path, "config.browser_emulation.")
-	case "network:speed_simulation", "bandwidth":
-		return strings.HasPrefix(meta.Path, "config.bandwidth.") || meta.Subgroup == "bandwidth"
-	case "streaming":
-		return strings.HasPrefix(meta.Path, "config.streaming.") || meta.Subgroup == "streaming_media"
 	}
 	return false
 }

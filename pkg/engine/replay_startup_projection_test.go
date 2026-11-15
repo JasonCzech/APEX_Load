@@ -24,7 +24,7 @@ func TestReplayStartupErrorsRespectAuthorizedDebugMode(t *testing.T) {
 	const secret = "private-startup-value"
 	for _, panicInit := range []bool{false, true} {
 		name := fmt.Sprintf("replay-debug-init-%t", panicInit)
-		protocol.Register(name, func() protocol.Protocol {
+		registerTestProtocol(name, func() protocol.Protocol {
 			if panicInit {
 				return &replayInitPanicProtocol{value: secret}
 			}
