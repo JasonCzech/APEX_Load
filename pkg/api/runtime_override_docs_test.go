@@ -93,7 +93,10 @@ func TestRuntimeOverrideGuidesLinkTheReference(t *testing.T) {
 // runtime_overrides start field.
 func TestRuntimeOverrideGuidesDescribeSessionAndPlanEntryOverrides(t *testing.T) {
 	debugger := readRepoDoc(t, "docs/SCRIPT_DEBUGGER_GUIDE.md")
-	for _, phrase := range []string{"## Session runtime overrides", "**Promote session overrides to script**", "Debug options win over session runtime overrides", "Native browser replay applies the overrides"} {
+	if strings.Contains(debugger, "that setting governs test-run evidence only") {
+		t.Errorf("SCRIPT_DEBUGGER_GUIDE.md says config.log.redact_run_evidence governs test-run evidence only; it also governs apexctl's own text")
+	}
+	for _, phrase := range []string{"governs test-run evidence and the text apexctl prints itself", "## Session runtime overrides", "**Promote session overrides to script**", "Debug options win over session runtime overrides", "Native browser replay applies the overrides"} {
 		if !strings.Contains(debugger, phrase) {
 			t.Errorf("SCRIPT_DEBUGGER_GUIDE.md does not say %q", phrase)
 		}
@@ -150,6 +153,27 @@ func TestRuntimeOverrideReferenceStatesListedEnvKeyAndV1PairMergeRules(t *testin
 	for _, phrase := range []string{"When both rows of a pair are v1 rows", "`web_runtime`", "`java_vuser`", "the compact `browser` block", "`log` (`redact_run_evidence`)"} {
 		if !strings.Contains(layerOrder, phrase) {
 			t.Errorf("layer order section does not say %q", phrase)
+		}
+	}
+}
+
+// An echoed [REDACTED] value keeps the saved credential on scenario, run and
+// Command Center writes (reconcileGroupRuntimeSecretsReporting), so the
+// reference must not say every write refuses it.
+func TestRuntimeOverrideReferenceStatesEchoedMaskKeepsSavedCredential(t *testing.T) {
+	reference := docSection(t, readRepoDoc(t, "docs/RUNTIME_SETTINGS_PARITY.md"), "## Runtime Override Rows")
+	flat := strings.Join(strings.Fields(reference), " ")
+	if strings.Contains(flat, "Every write refuses a `[REDACTED]` value") {
+		t.Errorf("runtime override reference says every write refuses an echoed [REDACTED] value; scenario, run and Command Center writes keep the saved credential")
+	}
+	for _, phrase := range []string{
+		"keeps the credential saved at that place",
+		"refuses it when nothing is saved there",
+		"Execution plan entry rows and runs apexctl creates refuse",
+		"Every write refuses a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference",
+	} {
+		if !strings.Contains(flat, phrase) {
+			t.Errorf("runtime override reference does not say %q", phrase)
 		}
 	}
 }
