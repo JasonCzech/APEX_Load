@@ -1269,6 +1269,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 			InitStrategy:                 group.Initialization,
 			runtimeSecretScope:           test.ID,
+			literalRuntimeIdentities:     test.ExecutionPlan != nil,
 		})
 	}
 	tr.mu.Lock()
@@ -1406,7 +1407,9 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 		}
 		// A restore classifies env keys by the rule the row was stored under,
 		// like the repair before it, so a literal it kept stays a literal.
-		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsWithOptions(test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true)
+		// A plan entry's run kept its plain usernames literal at compile
+		// (protectPlanEntryRuntimeOverrideSecrets), so its restore does too.
+		_, projectedRuntimeSecrets, _, err := protectRuntimeOverrideSecretsSealingIdentities(test.ID, test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, false, true, test.ExecutionPlan != nil)
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credentials: %w", index, err)
 		}

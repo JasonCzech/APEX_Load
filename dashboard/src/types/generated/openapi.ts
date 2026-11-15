@@ -20274,6 +20274,8 @@ export interface operations {
       content: {
         "application/json": {
           "bindings"?: Record<string, Record<string, unknown>>;
+          "import_session_id"?: string;
+          "import_session_ids"?: Array<string>;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -21627,6 +21629,7 @@ export interface operations {
       content: {
         "application/json": {
           "edits"?: Array<Record<string, unknown>>;
+          "import_session_id"?: string;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -125671,6 +125674,7 @@ export interface operations {
             "path"?: string;
             "value"?: unknown;
           }>;
+          "import_session_id"?: string;
           "script"?: ({
             "actions"?: Array<{
               "assertions"?: Array<Record<string, unknown>>;
@@ -126416,9 +126420,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "expires_at"?: (string) | null;
             "fidelity_report"?: Record<string, unknown>;
             "findings": Array<Record<string, unknown>>;
             "import_draft_expires_at"?: (string) | null;
+            "import_session_id"?: string;
             "readiness": Record<string, unknown>;
             "script": ({
               "actions": Array<{

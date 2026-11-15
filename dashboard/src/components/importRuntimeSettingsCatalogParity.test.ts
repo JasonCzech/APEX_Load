@@ -94,9 +94,10 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   const secretFields = [...httpOrSoapImport, ...protocolImport].filter(entry => entry.secret && editableField(entry))
   expect(secretFields.length).toBeGreaterThan(10)
   expect(secretFields.filter(entry => !offered.get(entry.path)?.credentialReference).map(entry => entry.path)).toEqual([])
-  // Only a catalog secret (or the proxy username, which the import refuses as
-  // a typed literal) takes a reference; every other field accepts typed values.
-  expect(importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path)).toEqual(['config.http.proxy.username'])
+  // Only a catalog secret (or a proxy username, which the import's masking
+  // refuses as a typed literal) takes a reference; every other field accepts
+  // typed values.
+  expect(importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path).sort()).toEqual(['config.browser.proxy.username', 'config.http.proxy.username'])
  })
 
  it('offers settings that validation always rejects only as clear-only, offline and after the served list merges', () => {

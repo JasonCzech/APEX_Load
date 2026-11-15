@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -790,6 +791,127 @@ func TestImportSettingsResendMaskedURLNeedsEveryUnaccountedPart(t *testing.T) {
 		draft, errs := applyImportSettings(source, "all", []ImportSettingsChange{settingChange(tc.path, encode(tc.imported))})
 		if refused := draft == nil || len(errs) != 0; refused != tc.refused {
 			t.Errorf("%s: resend %q over %q refused=%v, want %v (%v)", tc.path, tc.imported, tc.draft, refused, tc.refused, errs)
+		}
+	}
+}
+
+// importedCallbackHeaders is a draft with extraActions requests and n imported
+// default headers that each carry the same access token, plus the header map
+// with every host changed and the token kept.
+func importedCallbackHeaders(t *testing.T, n, extraActions int) (*dsl.Script, map[string]string) {
+	t.Helper()
+	script := settingsTestScript()
+	for i := 0; i < extraActions; i++ {
+		script.Actions = append(script.Actions, dsl.Action{Name: fmt.Sprintf("request-%d", i), Type: "http_request", Method: "GET", Target: fmt.Sprintf("/item/%d", i), Headers: map[string]string{"X-Trace": "abcdefghijklmnopqrstuvwxyz0123456789"}})
+	}
+	const token = "access_token=Recorded1234567890abcdef"
+	script.Config.HTTP.DefaultHeaders = map[string]string{}
+	changed := map[string]string{}
+	for i := 0; i < n; i++ {
+		key := fmt.Sprintf("x-callback-%d", i)
+		script.Config.HTTP.DefaultHeaders[key] = fmt.Sprintf("https://h%d.test/p?%s", i, token)
+		changed[key] = fmt.Sprintf("https://g%d.test/p?%s", i, token)
+	}
+	return script, changed
+}
+
+func headerChange(t *testing.T, headers map[string]string) []ImportSettingsChange {
+	t.Helper()
+	raw, err := json.Marshal(headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []ImportSettingsChange{settingChange("config.http.default_headers", string(raw))}
+}
+
+// The credential post-check probes each candidate leaf against the masking
+// projections. Its cost is bounded per request: a script's actions do not
+// enter the probes, a hand-built request with very many credential-bearing
+// leaves is refused quickly instead of holding a core, and a cancelled
+// request stops.
+func TestImportSettingsCredentialPostCheckWorkIsBounded(t *testing.T) {
+	small, changed := importedCallbackHeaders(t, 20, 2000)
+	start := time.Now()
+	if draft, errs := applyImportSettings(small, "all", headerChange(t, changed)); draft == nil || len(errs) != 0 {
+		t.Fatalf("kept imported token rejected: %v", errs)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("20 header probes on a 2000-action script took %v", elapsed)
+	}
+	raw, _ := json.Marshal(small)
+	var tree map[string]any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	base, ok := importSettingProbeBase(tree, []string{"config", "http", "default_headers", "x-callback-1"}, nil)
+	if !ok || strings.Contains(string(base), "request-1999") || !strings.Contains(string(base), "x-callback-1") {
+		t.Fatalf("probe base carries the script's actions (%d bytes)", len(base))
+	}
+	typed, changed := importedCallbackHeaders(t, 20, 0)
+	changed["x-callback-3"] = "https://g3.test/p?access_token=TypedNew0987654321fedcba"
+	if draft, errs := applyImportSettings(typed, "all", headerChange(t, changed)); draft != nil || errs["config.http.default_headers"] != "Use Credentials for sensitive values" {
+		t.Fatalf("newly typed token accepted: draft=%v errs=%v", draft != nil, errs)
+	}
+
+	large, changed := importedCallbackHeaders(t, 1000, 2000)
+	start = time.Now()
+	draft, errs := applyImportSettings(large, "all", headerChange(t, changed))
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("1000 credential-bearing header changes took %v", elapsed)
+	}
+	if draft != nil || !strings.Contains(errs["config.http.default_headers"], "Too many credential-bearing values") {
+		t.Fatalf("oversized post-check = draft %v errs %v, want the bounded refusal", draft != nil, errs)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled, changed := importedCallbackHeaders(t, 20, 0)
+	if draft, errs := applyImportSettingsWithContext(ctx, cancelled, "all", headerChange(t, changed)); draft != nil || errs["category"] == "" {
+		t.Fatalf("cancelled request still applied: draft=%v errs=%v", draft != nil, errs)
+	}
+}
+
+// The probe byte cap charges a probe its whole section, so it must not refuse
+// a one-field apply on a script whose config section alone exceeds the cap.
+func TestImportSettingsOneFieldApplyOnLargeConfigIsChecked(t *testing.T) {
+	pad := strings.Repeat("plain text ", 5800)
+	padded := func() (*dsl.Script, map[string]string) {
+		script, changed := importedCallbackHeaders(t, 1, 0)
+		for i := 0; i < 40; i++ {
+			key := fmt.Sprintf("x-pad-%d", i)
+			script.Config.HTTP.DefaultHeaders[key] = pad
+			changed[key] = pad
+		}
+		return script, changed
+	}
+	script, changed := padded()
+	if draft, errs := applyImportSettings(script, "all", headerChange(t, changed)); draft == nil || len(errs) != 0 {
+		t.Fatalf("one kept imported token on a large config rejected: %v", errs)
+	}
+	typed, changed := padded()
+	changed["x-callback-0"] = "https://g0.test/p?access_token=TypedNew0987654321fedcba"
+	if draft, errs := applyImportSettings(typed, "all", headerChange(t, changed)); draft != nil || errs["config.http.default_headers"] != "Use Credentials for sensitive values" {
+		t.Fatalf("newly typed token on a large config = draft %v errs %v, want the credential refusal", draft != nil, errs)
+	}
+}
+
+// The browser proxy username, like the HTTP one, is hidden by the import's
+// masking projection, so the editor offers it as a Credentials reference: a
+// typed username is refused, a reference is accepted, and the imported
+// username resubmits unchanged.
+func TestImportSettingsBrowserProxyUsernameTakesOnlyAReference(t *testing.T) {
+	imported := func() *dsl.Script {
+		script := settingsTestScript()
+		script.Protocol = "browser"
+		script.Config.Browser.Proxy = dsl.BrowserProxyConfig{Server: "http://proxy.example.test:8080", Username: "svc"}
+		return script
+	}
+	if _, errs := applyImportSettings(imported(), "all", []ImportSettingsChange{settingChange("config.browser.proxy.username", `"alice"`)}); errs["config.browser.proxy.username"] != "Use Credentials for sensitive values" {
+		t.Fatalf("typed browser proxy username accepted: %v", errs)
+	}
+	for _, value := range []string{`"{{secret.PU}}"`, `"svc"`} {
+		if draft, errs := applyImportSettings(imported(), "all", []ImportSettingsChange{settingChange("config.browser.proxy.username", value)}); draft == nil || len(errs) != 0 {
+			t.Fatalf("browser proxy username %s rejected: %v", value, errs)
 		}
 	}
 }

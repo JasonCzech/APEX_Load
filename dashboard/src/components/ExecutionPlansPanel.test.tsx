@@ -1097,6 +1097,31 @@ describe('ExecutionPlansPanel', () => {
     }
     afterEach(() => vi.restoreAllMocks())
 
+    it('sends back the schema each stored row was saved under so the server can refuse rewriting a newer row', async () => {
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { http: { request_timeout_ms: 5000 } }, runtime_overrides_schema: 2 },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { http: { request_timeout_ms: 6000 } }, runtime_overrides_schema: 1 },
+        { order: 2, scenario_id: 's3', enabled: true, runtime_overrides: { http: { request_timeout_ms: 7000 } } },
+      ])
+      const saved = await savePlan()
+      expect(saved.entries[0].runtime_overrides_schema).toBe(2)
+      expect(saved.entries[1].runtime_overrides_schema).toBe(1)
+      expect(saved.entries[2].runtime_overrides_schema).toBeUndefined()
+    })
+
+    it('says when a legacy row holds native protocol settings its runs ignore', async () => {
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } } },
+        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' } }, runtime_overrides_schema: 1 },
+      ])
+      const legacy = await openEntryRuntime(1)
+      expect(legacy.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')?.textContent)
+        .toBe('This entry was saved before plan runs applied kafka, so its runs ignore that setting. Save the plan to apply it.')
+      await clickIn(legacy, 'Cancel')
+      const current = await openEntryRuntime(2)
+      expect(current.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')).toBeNull()
+    })
+
     it('edits one entry as a partial row and keeps every other entry exactly as saved', async () => {
       const partial = { log: { level: 'extended' }, http: { request_timeout_ms: 5000 }, override_fields: ['log.level', 'http.request_timeout_ms'] }
       const emptyRow = {}
@@ -1208,28 +1233,38 @@ describe('ExecutionPlansPanel', () => {
       await openEditor([
         { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { soap: structuredClone(soap), pacing: { type: 'fixed_delay', delay_ms: 5 } } },
         // A plan read returns a legacy row's typed password as the mask.
-        { order: 1, scenario_id: 's2', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } } },
+        { order: 1, scenario_id: 's2', scenario_name: 'Checkout', enabled: true, runtime_overrides: { soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } } },
       ])
+      // The masked entry is flagged in the list before anything is opened.
+      expect(document.querySelector('[data-testid="entry-1-masked-credential-badge"]')).toBeNull()
+      expect(document.querySelector('[data-testid="entry-2-masked-credential-badge"]')?.textContent).toBe('Masked credential')
       let dialog = await openEntryRuntime(1)
       await clickIn(dialog, 'Clear Pacing override')
       await clickIn(dialog, 'Apply to entry')
       dialog = await openEntryRuntime(2)
+      // The dialog says what to replace as soon as it opens.
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('soap.ws_security.username_token.password still hold the [REDACTED] placeholder')
       await clickIn(dialog, 'Clear Pacing override')
       await clickIn(dialog, 'Apply to entry')
       expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
       await clickIn(dialog, 'Cancel')
       // The server refuses a row that still holds the placeholder
-      // (validateExecutionPlanRuntimeOverrideRedactions), so the save fails
-      // until the masked password is replaced, and the editor says why.
-      const refusal = 'entry runtime_overrides soap.ws_security.username_token.password still hold the [REDACTED] placeholder from a masked read; enter a {{secret.NAME}} reference or clear the value'
-      plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError(refusal, 400))
-      const saved = await savePlan()
-      expect(saved.entries[0].runtime_overrides).toEqual({ soap, override_fields: ['soap'] })
-      // The refused edit was not applied; the stored row is sent as it was read.
-      expect(saved.entries[1].runtime_overrides).toEqual({ soap: { ws_security: { username_token: { username: 'svc', password: '[REDACTED]' } } }, pacing: { type: 'fixed_delay', delay_ms: 5 } })
+      // (validateExecutionPlanRuntimeOverrideRedactions), so Save is blocked
+      // before any request and names the entry to open.
+      await clickIn(document, 'Save')
+      expect(plansApiMock.updateExecutionPlan).not.toHaveBeenCalled()
       const editor = document.querySelector('[aria-labelledby="execution-plan-editor-title"]')
       expect(editor, 'the editor stays open after a refused save').not.toBeNull()
-      expect(editor?.querySelector('[role="alert"]')?.textContent).toContain('still hold the [REDACTED] placeholder')
+      const alert = editor?.querySelector('[role="alert"]')?.textContent ?? ''
+      expect(alert).toContain('Entry 2 (Checkout)')
+      expect(alert).toContain('soap.ws_security.username_token.password still hold the [REDACTED] placeholder')
+      // Without the masked entry the plan saves, the reference round-tripped.
+      const remove = document.querySelector<HTMLButtonElement>('[aria-label="Remove entry 2"]')
+      await act(async () => remove!.click())
+      await flush()
+      const saved = await savePlan()
+      expect(saved.entries).toHaveLength(1)
+      expect(saved.entries[0].runtime_overrides).toEqual({ soap, override_fields: ['soap'] })
     })
 
     it('shows the SOAP tab so a typed SOAP password can be replaced with a reference', async () => {

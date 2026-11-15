@@ -70,8 +70,9 @@ describe('runtime credential vectors shared with the server', () => {
   })
 
   // The plan write rule refuses a typed value at a secret leaf and a URL with
-  // literal userinfo at a secret or url leaf of the controller's HTTP, SOAP
-  // and browser leaf inventory, and nothing at an identity or plain leaf.
+  // literal userinfo at any credential leaf of the controller's HTTP, SOAP
+  // and browser leaf inventory (a credential-shaped username included), and
+  // nothing at a plain leaf or for a plain username.
   it('flags the leaves of the server\'s leaf inventory like the plan write rule', async () => {
     // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
@@ -88,7 +89,7 @@ describe('runtime credential vectors shared with the server', () => {
     const typed = 'typed-leaf-4471'
     for (const [path, leafClass] of Object.entries(leaves)) {
       expect(planEntryTypedCredentialPaths(rowWith(path, typed)).length > 0, `${path} (${leafClass}) typed`).toBe(leafClass === 'secret')
-      expect(planEntryTypedCredentialPaths(rowWith(path, `https://ops:${typed}@leaf.example.test/`)).length > 0, `${path} (${leafClass}) url`).toBe(leafClass === 'secret' || leafClass === 'url')
+      expect(planEntryTypedCredentialPaths(rowWith(path, `https://ops:${typed}@leaf.example.test/`)).length > 0, `${path} (${leafClass}) url`).toBe(leafClass !== 'plain')
     }
   })
 

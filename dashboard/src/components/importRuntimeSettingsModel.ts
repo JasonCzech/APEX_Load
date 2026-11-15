@@ -733,7 +733,7 @@ const PROTOCOL_FIELDS: Array<Omit<ImportRuntimeField, 'groupId' | 'subgroup'>> =
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.http_credentials.send', label: 'Browser HTTP auth send mode', type: 'select', options: ['unauthorized', 'always'], protocols: ['browser'] },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.server', label: 'Browser proxy server URL', type: 'text', protocols: ['browser'] },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.bypass', label: 'Browser proxy bypass list', type: 'text', protocols: ['browser'] },
- { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username', label: 'Browser proxy username', type: 'text', protocols: ['browser'] },
+ { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.username', label: 'Browser proxy username', type: 'text', credentialReference: true, protocols: ['browser'] },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.proxy.password', label: 'Browser proxy password', type: 'text', credentialReference: true, protocols: ['browser'] },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_reviewed_javascript', label: 'Allow reviewed custom JavaScript', type: 'boolean', protocols: ['browser'] },
  { category: 'Browser', group: 'Security, proxy & auth', path: 'config.browser.review_policy.allow_review_required', label: 'Allow review-gated browser steps', type: 'boolean', protocols: ['browser'] },

@@ -203,7 +203,14 @@ const (
 	// runtimeCredentialSecret is always secret material (catalog Secret).
 	runtimeCredentialSecret runtimeCredentialKind = iota
 	// runtimeCredentialIdentity is a username: secret only beside an active
-	// credential (or when credential-shaped), as http.auth.username.
+	// credential (or when credential-shaped), as http.auth.username. Whether
+	// the credential is active is read from the override row alone, never
+	// from the script it is applied to: a username alone is an identity, not
+	// a secret, so a row that lists only the username (its password staying
+	// in the script) keeps it readable, and a row that also carries the
+	// password or mechanism seals it with that credential. An execution plan
+	// entry keeps a plain username literal whatever the row's shape
+	// (protectPlanEntryRuntimeOverrideSecrets).
 	runtimeCredentialIdentity
 	// runtimeCredentialURL is a URL whose userinfo or credential query and
 	// fragment values are secret, as http.proxy.url.
@@ -285,26 +292,37 @@ func stringMapLeaves(prefix string, kind runtimeCredentialKind, values map[strin
 // capability name and the nested spelling it joins to never share a path and
 // therefore never share a derived runtime secret or a reconcile match.
 func anyMapLeafPath(path, key string) string {
+	return path + anyMapLeafSegment(key)
+}
+
+// anyMapLeafSegment is the path text anyMapLeafPath appends for key.
+func anyMapLeafSegment(key string) string {
 	if strings.ContainsAny(key, `.[]"\`) {
-		return path + "[" + strconv.Quote(key) + "]"
+		return "[" + strconv.Quote(key) + "]"
 	}
-	return path + "." + key
+	return "." + key
 }
 
 // anyMapLeaves walks a map[string]any (Appium capabilities, which nest
 // vendor option objects) and returns every string it holds. fieldPath is the
 // top-level key, the finest path override_fields can address.
+//
+// The walk is linear in the nesting depth: one path buffer and one location
+// stack are shared by every level and copied only when a string is emitted,
+// so a deeply nested stored row costs no more than its size to mask.
 func anyMapLeaves(prefix string, values map[string]any, location ...any) []runtimeCredentialLeaf {
 	var leaves []runtimeCredentialLeaf
-	var walk func(path, fieldPath string, key string, node any, location []any, set func(any), remove func(), inList bool)
-	walk = func(path, fieldPath string, key string, node any, location []any, set func(any), remove func(), inList bool) {
+	path := []byte(prefix)
+	stack := slices.Clone(location)
+	var walk func(fieldPath string, key string, node any, set func(any), remove func(), inList bool)
+	walk = func(fieldPath string, key string, node any, set func(any), remove func(), inList bool) {
 		switch typed := node.(type) {
 		case string:
 			current := typed
 			leaves = append(leaves, runtimeCredentialLeaf{
-				path:      path,
+				path:      string(path),
 				fieldPath: fieldPath,
-				location:  location,
+				location:  slices.Clone(stack),
 				kind:      runtimeCredentialFreeText,
 				key:       key,
 				get:       func() string { return current },
@@ -324,16 +342,26 @@ func anyMapLeaves(prefix string, values map[string]any, location ...any) []runti
 			sort.Strings(keys)
 			for _, childKey := range keys {
 				mapKey := childKey
-				walk(anyMapLeafPath(path, mapKey), fieldPath, mapKey, typed[mapKey], append(slices.Clone(location), executionPlanMapKey(mapKey)),
+				pathLen := len(path)
+				path = append(path, anyMapLeafSegment(mapKey)...)
+				stack = append(stack, executionPlanMapKey(mapKey))
+				walk(fieldPath, mapKey, typed[mapKey],
 					func(next any) { typed[mapKey] = next },
 					func() { delete(typed, mapKey) }, inList)
+				path = path[:pathLen]
+				stack = stack[:len(stack)-1]
 			}
 		case []any:
 			for index := range typed {
 				position := index
-				walk(path+"."+strconv.Itoa(position), fieldPath, key, typed[position], append(slices.Clone(location), position),
+				pathLen := len(path)
+				path = append(append(path, '.'), strconv.Itoa(position)...)
+				stack = append(stack, position)
+				walk(fieldPath, key, typed[position],
 					func(next any) { typed[position] = next },
 					nil, true)
+				path = path[:pathLen]
+				stack = stack[:len(stack)-1]
 			}
 		}
 	}
@@ -344,9 +372,14 @@ func anyMapLeaves(prefix string, values map[string]any, location ...any) []runti
 	sort.Strings(keys)
 	for _, key := range keys {
 		mapKey := key
-		walk(anyMapLeafPath(prefix, mapKey), prefix+"."+mapKey, mapKey, values[mapKey], append(slices.Clone(location), executionPlanMapKey(mapKey)),
+		pathLen := len(path)
+		path = append(path, anyMapLeafSegment(mapKey)...)
+		stack = append(stack, executionPlanMapKey(mapKey))
+		walk(prefix+"."+mapKey, mapKey, values[mapKey],
 			func(next any) { values[mapKey] = next },
 			func() { delete(values, mapKey) }, false)
+		path = path[:pathLen]
+		stack = stack[:len(stack)-1]
 	}
 	return leaves
 }
@@ -604,7 +637,9 @@ func runtimeCredentialLeafSecretBearingUnder(rule runtimeCredentialRule, leaf ru
 // controller-owned reference through protect (the caller's closure, which
 // records the value) and refuses literals in secret-name fields. rule
 // classifies the leaves (runtimeCredentialRuleStored for stored-row repair).
-func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCredentialRule, protect func(path, value string, sensitive bool) (string, error)) error {
+// literalIdentities keeps a plain (not credential-shaped) username literal,
+// as for an execution plan entry (protectPlanEntryRuntimeOverrideSecrets).
+func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCredentialRule, literalIdentities bool, protect func(path, value string, sensitive bool) (string, error)) error {
 	for _, leaf := range runtimeProtocolCredentialLeaves(o) {
 		value := leaf.get()
 		if leaf.kind == runtimeCredentialSecretName {
@@ -617,6 +652,9 @@ func protectRuntimeProtocolSecrets(o *RuntimeSettingsOverride, rule runtimeCrede
 			return fmt.Errorf("runtime override %s is a masked credential broker that no longer matches a saved broker because the broker list changed; re-enter the credential brokers", leaf.path)
 		}
 		sensitive := runtimeCredentialLeafSecretBearingUnder(rule, leaf)
+		if leaf.kind == runtimeCredentialIdentity && literalIdentities {
+			sensitive = rule.envValue(value)
+		}
 		if leaf.kind == runtimeCredentialHeader {
 			// The plan write rule's header classifier: an Authorization
 			// scheme followed by one project reference is stored verbatim.

@@ -291,6 +291,58 @@ describe('SharedImportValues', () => {
     expect(onApplied).toHaveBeenCalledWith(scripts, [], undefined, [null, '2026-08-19T20:00:00Z'])
   })
 
+  // A protected commit uses the server's candidate, not the browser draft, so a
+  // single credential-free draft names its session and gets the replacement back.
+  it('names the protected session of a single draft and forwards the replacement', async () => {
+    const single = [script('get-users')]
+    applyMock.mockResolvedValue({ scripts: single, diffs: [], applied_count: 1, import_session_id: 'session-2', expires_at: '2099-01-01T00:00:00Z' })
+    const onApplied = render(buildSharedValues([candidate({})]), { scripts: single, importSessionId: 'session-1' })
+
+    type(inputFor('sv_base'), 'https://prod.example.com')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.shared-values-actions button')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(applyMock).toHaveBeenCalledWith({
+      scripts: single,
+      values: { sv_base: 'https://prod.example.com' },
+      import_session_id: 'session-1',
+    })
+    expect(onApplied).toHaveBeenCalledWith(single, [], undefined, undefined, { import_session_id: 'session-2', expires_at: '2099-01-01T00:00:00Z' })
+  })
+
+  it('does not name a session for a multi-script apply', async () => {
+    applyMock.mockResolvedValue({ scripts, diffs: [], applied_count: 1 })
+    render(buildSharedValues([candidate({})]), { importSessionId: 'session-1' })
+
+    type(inputFor('sv_base'), 'https://prod.example.com')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.shared-values-actions button')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(applyMock).toHaveBeenCalledWith({ scripts, values: { sv_base: 'https://prod.example.com' } })
+  })
+
+  it('names each script\'s protected session of a multi-script draft and forwards the replacements', async () => {
+    applyMock.mockResolvedValue({ scripts, diffs: [], applied_count: 1, import_session_ids: ['session-2', ''], expires_at: '2099-01-01T00:00:00Z' })
+    const onApplied = render(buildSharedValues([candidate({})]), { importSessionIds: ['session-1', ''] })
+
+    type(inputFor('sv_base'), 'https://prod.example.com')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.shared-values-actions button')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(applyMock).toHaveBeenCalledWith({
+      scripts,
+      values: { sv_base: 'https://prod.example.com' },
+      import_session_ids: ['session-1', ''],
+    })
+    expect(onApplied).toHaveBeenCalledWith(scripts, [], undefined, undefined, { import_session_ids: ['session-2', ''], expires_at: '2099-01-01T00:00:00Z' })
+  })
+
   it('supplies a credential-shaped input as either a literal value or an optional project secret', async () => {
     applyMock.mockResolvedValue({ scripts, diffs: [], applied_count: 1 })
     render(buildSharedValues([candidate({

@@ -10,7 +10,7 @@ import { parseLines } from './protocolRuntimeOptions'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
-export type SettingsResult = { fidelity_report?: EnterpriseArchiveFidelityReport; script: ScriptDefinition; import_draft_expires_at?: string; validation_issues: string[]; findings: ImportFinding[]; readiness: { replay_ready: boolean; promotion_ready: boolean; unresolved_bindings?: number }; secret_binding_requirements: SecretBindingRequirement[] }
+export type SettingsResult = { fidelity_report?: EnterpriseArchiveFidelityReport; script: ScriptDefinition; import_draft_expires_at?: string; import_session_id?: string; expires_at?: string; validation_issues: string[]; findings: ImportFinding[]; readiness: { replay_ready: boolean; promotion_ready: boolean; unresolved_bindings?: number }; secret_binding_requirements: SecretBindingRequirement[] }
 export type SettingChange = { path: string; parameter?: string; value: unknown }
 /** `derived` names the think-time companions a Mode change queued, which the user did not type. */
 type Editor = { changes: Record<string, SettingChange>; errors: Record<string, string>; derived?: Record<string, true> }
@@ -83,7 +83,7 @@ function resolveActiveEditorCategory(
  return category
 }
 
-export function ImportSettingsProvider({ script, identity, disabled, onApplied, onBusyChange, children }: {
+export function ImportSettingsProvider({ script, identity, importSessionId, disabled, onApplied, onBusyChange, children }: {
  script: ScriptDefinition; disabled: boolean; onApplied?: (result: SettingsResult) => void; onBusyChange: (busy: boolean) => void; children: ReactNode
  /**
   * Names the script under review (archive item and script index, say). A change
@@ -91,6 +91,12 @@ export function ImportSettingsProvider({ script, identity, disabled, onApplied, 
   * provider falls back to the script's name, project, protocol and source.
   */
  identity?: string
+ /**
+  * The protected import session of a draft without a draft capability. The
+  * apply replaces it and answers the new session, so a protected commit still
+  * keeps the uploaded source.
+  */
+ importSessionId?: string
 }) {
  const [editors, setEditors] = useState<Record<string, Editor>>({})
  const [viewGeneration, setViewGeneration] = useState(0)
@@ -153,7 +159,7 @@ export function ImportSettingsProvider({ script, identity, disabled, onApplied, 
     ? CANONICAL_RUNTIME_GROUP_IDS[category as CanonicalRuntimeGroup]
     : category
   try {
-   const result = await request<SettingsResult>('/scripts/import/settings', { method: 'POST', body: JSON.stringify({ script, category: apiCategory, changes }) })
+   const result = await request<SettingsResult>('/scripts/import/settings', { method: 'POST', body: JSON.stringify({ script, ...(importSessionId ? { import_session_id: importSessionId } : {}), category: apiCategory, changes }) })
    if (!isCurrent()) return
    cancel(category)
    appliedScript.current = result.script
@@ -282,7 +288,7 @@ function LinesSettingInput({ value, onChange, ...props }: { value: unknown; onCh
  * unchanged; only a newly typed literal is refused.
  */
 export function credentialReferenceHint(path: string): string {
- if (path === 'config.http.proxy.username') return 'Enter a Credentials reference such as {{secret.PROXY_USER}}. The import refuses a typed username.'
+ if (path === 'config.http.proxy.username' || path === 'config.browser.proxy.username') return 'Enter a Credentials reference such as {{secret.PROXY_USER}}. The import refuses a typed username.'
  return 'Enter a Credentials reference such as {{secret.NAME}} to change this value. The import refuses a newly typed value; the imported value can stay as it is.'
 }
 

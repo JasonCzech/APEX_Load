@@ -2564,9 +2564,13 @@ type CreateTestRequest struct {
 	// replacement. Set by execution-plan entries; run-only editors submit a
 	// complete clone and keep replacement semantics.
 	runtimeLayersOverScenario bool
-	projectQuotaEvidence      projectQuotaEvidence
-	releaseContextEvidence    createTestReleaseEvidence
-	deferRunRefKey            bool
+	// planEntryRuntimeSettings marks RuntimeSettings as an execution plan
+	// entry's row (buildPlanEntryCreateRequest), whose plain usernames stay
+	// literal instead of being sealed (protectPlanEntryRuntimeOverrideSecrets).
+	planEntryRuntimeSettings bool
+	projectQuotaEvidence     projectQuotaEvidence
+	releaseContextEvidence   createTestReleaseEvidence
+	deferRunRefKey           bool
 }
 
 type CreateScenarioRequest struct {
@@ -2766,6 +2770,9 @@ type CreateGroupEntry struct {
 	preserveJMeterDraft bool
 	runtimeSecretScope  string
 	iterationCompletion bool
+	// literalRuntimeIdentities protects the run's root runtime settings as an
+	// execution plan entry's row (CreateTestRequest.planEntryRuntimeSettings).
+	literalRuntimeIdentities bool
 }
 
 type StartTestOptions struct {

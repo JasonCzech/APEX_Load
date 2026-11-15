@@ -149,6 +149,7 @@ type oasSchema struct {
 	Format               string               `yaml:"format,omitempty"`
 	Description          string               `yaml:"description,omitempty"`
 	Deprecated           bool                 `yaml:"deprecated,omitempty"`
+	ReadOnly             bool                 `yaml:"readOnly,omitempty"`
 	Properties           map[string]oasSchema `yaml:"properties,omitempty"`
 	Items                *oasSchema           `yaml:"items,omitempty"`
 	AdditionalProperties any                  `yaml:"additionalProperties,omitempty"`

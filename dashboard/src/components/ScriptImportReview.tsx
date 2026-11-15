@@ -25,7 +25,7 @@ import { ImportTransportPanel } from './ImportTransportPanel'
 import ImportExistingScripts from './ImportExistingScripts'
 import type { ImportSaveChoices } from './importReimport'
 import SharedImportValues from './SharedImportValues'
-import { importDraftExpiryStatus, protectedImportExpiryLabel } from './protectedImportSession'
+import { importDraftExpiryStatus, protectedImportExpiryLabel, type ReplacedImportSessions } from './protectedImportSession'
 import SecretBindingReview, {
   type PreparedSecretBindings,
   type SecretBindingReviewHandle,
@@ -153,6 +153,8 @@ interface Props {
   onSettingsApplied?: (result: SettingsResult) => void
   /** Names the script under review so a switch between same-named scripts starts a new settings baseline. */
   settingsIdentity?: string
+  /** The protected import session a settings, collection-values or transport apply replaces (see ImportSettingsProvider). */
+  settingsImportSessionId?: string
   settingsDisabled?: boolean
   onSettingsBusyChange?: (busy: boolean) => void
   runtimeContent?: ReactNode
@@ -196,14 +198,17 @@ interface Props {
     diffs: SharedValueDiff[],
     refreshed?: SharedValues,
     importDraftExpiresAt?: (string | null)[],
+    replacedSession?: ReplacedImportSessions,
   ) => void
+  /** Per-script protected sessions of a multi-script draft that a collection-values apply replaces. */
+  sharedValuesImportSessionIds?: string[]
   parameterization?: Parameterization
   /**
    * Applies Transport panel choices (HTTP version per origin). The panel shows
    * for HTTP-family drafts only when this is set; the callback receives the
    * server-edited draft and its rotated import-draft expiry.
    */
-  onTransportApplied?: (script: ScriptDefinition, importDraftExpiresAt?: string) => void
+  onTransportApplied?: (script: ScriptDefinition, importDraftExpiresAt?: string, replacedSession?: { import_session_id: string; expires_at?: string }) => void
   /** Findings the Transport panel reads (origin_advertises_h3); defaults to diagnostics. */
   transportDiagnostics?: ReadonlyArray<{ code?: string; location?: string }>
   onParameterizationApplied?: (
@@ -272,6 +277,8 @@ export default function ScriptImportReview({
   runtimeContent,
   onSettingsApplied,
   settingsIdentity,
+  settingsImportSessionId,
+  sharedValuesImportSessionIds,
   settingsDisabled = false,
   onSettingsBusyChange,
   dataContent,
@@ -874,9 +881,9 @@ export default function ScriptImportReview({
       {!tabbed && onSettingsApplied && <div hidden={!showDataReview}><ImportParameterInventory script={script} /></div>}
       {showOriginalDiagnostics && actionableReviewIssues.length > 0 && <div hidden={tabbed && activeReviewTab !== 'review'}><ImportIssueWorkspace normalizedEvidence={Boolean(normalizedDiagnostics)} issues={actionableReviewIssues} issueAction={issueAction} onNavigate={(tab, issue) => { if (tab === 'source' && issue) focusIssueSource(issue); setActiveReviewTab(tab) }} navigableTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} onSourceSelect={focusIssueSource} /></div>}
       <div hidden={tabbed && activeReviewTab !== 'review'}>{children}</div>
-      {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <ImportRuntimeSettingsTable script={script} />}{!runtimeContent && !onSettingsApplied && !onTransportApplied && <p className="import-review-empty">No editable runtime settings were supplied by this importer. Review effective settings in the saved script before debugging.</p>}</div>}
+      {tabbed && <div hidden={activeReviewTab !== 'runtime'}>{onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} importSessionId={settingsImportSessionId} onApplied={onTransportApplied} />}{runtimeContent}{onSettingsApplied && <ImportRuntimeSettingsTable script={script} />}{!runtimeContent && !onSettingsApplied && !onTransportApplied && <p className="import-review-empty">No editable runtime settings were supplied by this importer. Review effective settings in the saved script before debugging.</p>}</div>}
       {!tabbed && runtimeContent}
-      {!tabbed && onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} onApplied={onTransportApplied} />}
+      {!tabbed && onTransportApplied && <ImportTransportPanel script={script} diagnostics={transportDiagnostics ?? diagnostics} disabled={credentialEditing || settingsBusy || importDraftExpired || saving || parameterizationApplying || sharedValuesApplying || reviewBusy || credentialAction !== null} onApplyingChange={handleTransportApplyingChange} importSessionId={settingsImportSessionId} onApplied={onTransportApplied} />}
 
       <ImportCredentialPlacement target={credentialTarget} visible={showCredentials}>
       {tabbed && !hasUnresolvedSecretBindings && <p className="import-review-empty">No unresolved credential bindings were reported for this draft. Runtime credentials are verified when debugging starts.</p>}
@@ -931,6 +938,8 @@ export default function ScriptImportReview({
           disabled={credentialEditing || settingsBusy || importDraftExpired || saving || reviewBusy || credentialAction !== null}
           onApplyingChange={handleSharedValuesApplyingChange}
           previousInputs={existingScripts?.choices.previousInputs}
+          importSessionId={settingsImportSessionId}
+          importSessionIds={sharedValuesImportSessionIds}
           onApplied={onSharedValuesApplied}
         />
       )}
@@ -968,5 +977,5 @@ export default function ScriptImportReview({
     ? <ImportExistingScripts choices={existingScripts.choices} labels={existingScripts.labels} disabled={saving || reviewBusy || sharedValuesApplying || credentialAction !== null} />
     : null
   const reviewContent = tabbed ? <>{reimportControl}{batchControls}<ImportReviewTabs active={activeReviewTab} onChange={setActiveReviewTab} visibleTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} counts={{ review: groupedReviewIssueCount, ...(credentialsTabHidden ? {} : { credentials: secretBindingRequirements.length }) }}>{content}</ImportReviewTabs></> : <>{reimportControl}{content}</>
-  return <ImportSourceIssueFocusContext.Provider value={sourceIssueFocus}><ImportSettingsProvider script={script} identity={settingsIdentity} disabled={credentialEditing || settingsDisabled || saving || reviewBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || credentialAction !== null} onApplied={onSettingsApplied} onBusyChange={handleSettingsBusyChange}>{reviewContent}</ImportSettingsProvider></ImportSourceIssueFocusContext.Provider>
+  return <ImportSourceIssueFocusContext.Provider value={sourceIssueFocus}><ImportSettingsProvider script={script} identity={settingsIdentity} importSessionId={settingsImportSessionId} disabled={credentialEditing || settingsDisabled || saving || reviewBusy || importDraftExpired || parameterizationApplying || sharedValuesApplying || transportApplying || credentialAction !== null} onApplied={onSettingsApplied} onBusyChange={handleSettingsBusyChange}>{reviewContent}</ImportSettingsProvider></ImportSourceIssueFocusContext.Provider>
 }

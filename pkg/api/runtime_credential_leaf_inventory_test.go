@@ -72,14 +72,23 @@ func runtimeOverrideRowWithLeaf(t *testing.T, path, value string) *RuntimeSettin
 // masked read (masked) and the plan write rule (plan) treat a typed value
 // and a URL with literal userinfo at a leaf. Only these combinations are
 // coherent: plan refuses exactly what a run seals and a read masks, except
-// for usernames, which a run seals and a read masks as identities while a
-// plan may hold them typed (they are not credentials, decision 8).
+// for plain usernames, which a run seals and a read masks as identities while
+// a plan may hold them typed (they are not credentials, decision 8). A
+// credential-shaped username (the URL probe) must be a reference in a plan
+// too, so a shaped identity reads like a url leaf on these probes
+// (runtimeLeafClassEquivalent).
 var runtimeLeafClasses = map[[6]bool]string{
 	{true, true, true, true, true, true}:       "secret",
 	{false, false, false, true, true, true}:    "url",
-	{true, true, false, true, true, false}:     "identity",
-	{false, false, false, true, true, false}:   "shaped_identity",
+	{true, true, false, true, true, true}:      "identity",
 	{false, false, false, false, false, false}: "plain",
+}
+
+// runtimeLeafClassEquivalent reports whether the inventory's class for a leaf
+// matches the class the probes derived: a shaped identity (sealed only when
+// credential-shaped) answers both probes exactly like a url leaf.
+func runtimeLeafClassEquivalent(inventory, derived string) bool {
+	return inventory == derived || inventory == "shaped_identity" && derived == "url"
 }
 
 // Every string leaf of the HTTP, SOAP and browser sections is classified,
@@ -148,7 +157,7 @@ func TestRuntimeOverrideStringLeavesAreClassifiedAlike(t *testing.T) {
 	}
 	want := loadRuntimeLeafInventory(t)
 	for path, class := range got {
-		if want[path] != class {
+		if !runtimeLeafClassEquivalent(want[path], class) {
 			t.Errorf("%s: classified %q, inventory lists %q", path, class, want[path])
 		}
 	}
