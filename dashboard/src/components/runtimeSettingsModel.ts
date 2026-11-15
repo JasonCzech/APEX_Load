@@ -350,7 +350,6 @@ function draftFromOverrideRow(override: PartialRuntimeSettingsOverride): Scenari
 }
 
 /** Deep copies of the native protocol sections a row carries (a null section reads as absent). */
-
 export function protocolSectionsOf(source: RuntimeProtocolOverrideSections): RuntimeProtocolOverrideSections {
   const out: Record<string, unknown> = {}
   for (const section of RUNTIME_PROTOCOL_OVERRIDE_SECTIONS) {

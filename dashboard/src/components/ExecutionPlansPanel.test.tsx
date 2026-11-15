@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ExecutionPlansPanel from './ExecutionPlansPanel'
+import { planEntryServerCredentialRefusal } from './executionPlanRuntimeSecrets'
 import { ApiError } from '../hooks/apiClient'
 import { ExecutionPlan } from '../types'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
@@ -1122,6 +1123,15 @@ describe('ExecutionPlansPanel', () => {
       expect(current.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')).toBeNull()
     })
 
+    it('says a legacy partial row naming a native protocol setting is refused at run', async () => {
+      await openEditor([
+        { order: 0, scenario_id: 's1', enabled: true, runtime_overrides: { kafka: { client_id: 'apex' }, override_fields: ['kafka.client_id'] } },
+      ])
+      const legacy = await openEntryRuntime(1)
+      expect(legacy.querySelector('[data-testid="plan-entry-runtime-legacy-notice"]')?.textContent)
+        .toBe('This entry was saved before plan runs applied kafka.client_id, so plan runs refuse it while it sets that setting. Save the plan to apply it.')
+    })
+
     it('edits one entry as a partial row and keeps every other entry exactly as saved', async () => {
       const partial = { log: { level: 'extended' }, http: { request_timeout_ms: 5000 }, override_fields: ['log.level', 'http.request_timeout_ms'] }
       const emptyRow = {}
@@ -1131,6 +1141,7 @@ describe('ExecutionPlansPanel', () => {
       ])
       const dialog = await openEntryRuntime(1)
       expect(dialog.textContent).toContain("layer over the scenario's runtime defaults")
+      expect(dialog.textContent).toContain("With no field set, the entry has no override")
       await clickIn(dialog, 'Clear Log level override')
       await clickIn(dialog, 'Apply to entry')
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
@@ -1325,6 +1336,30 @@ describe('ExecutionPlansPanel', () => {
       expect(document.querySelector('[data-testid="plan-entry-runtime-dialog"]')).toBeNull()
       const saved = await savePlan()
       expect(saved.entries[0].runtime_overrides).toEqual({ http: { auth: { password: '{{secret.API_PASSWORD}}' } }, override_fields: ['http.auth.password'] })
+    })
+
+    // A JWT is a shape only the server refuses; its 400 names the field, and
+    // the entry editor shows the reason beside that field.
+    it('shows a server credential refusal beside the refused field', async () => {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzdmMifQ.c2lnbmF0dXJlLXZhbHVlLXNlcnZlcg'
+      await openEditor([{ order: 0, scenario_id: 's1', scenario_name: 'Checkout', enabled: true, runtime_overrides: { http: { auth: { username: jwt } }, override_fields: ['http.auth.username'] } }])
+      plansApiMock.updateExecutionPlan.mockRejectedValue(new ApiError('entry 1 (Checkout): runtime_overrides http.auth.username must be {{secret.NAME}} references to project credentials; typed passwords, tokens, URL credentials and credential-shaped usernames are not stored in execution plans', 400))
+      await clickIn(document, 'Save')
+      expect(plansApiMock.updateExecutionPlan).toHaveBeenCalledTimes(1)
+      const dialog = await openEntryRuntime(1)
+      await openHttpSubTab(dialog, 'Authentication')
+      const field = dialog.querySelector('[data-override-path="http.auth.username"]')
+      expect(field?.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}}')
+      expect(dialog.querySelector('[data-override-path="http.auth.password"] [role="alert"]')).toBeNull()
+      // Editing the row clears the stale refusal.
+      await act(async () => setValue(inputLabelled(dialog, 'Auth username'), '{{secret.API_USER}}'))
+      expect(dialog.querySelector('[data-override-path="http.auth.username"] [role="alert"]')).toBeNull()
+    })
+
+    it('maps a plan save refusal to its entry and fields', () => {
+      expect(planEntryServerCredentialRefusal('entry 2 (Checkout (EU)): runtime_overrides env.BUILD_SHA, http.auth.username must be {{secret.NAME}} references to project credentials; typed ...'))
+        .toEqual({ entryIndex: 1, paths: ['env.BUILD_SHA', 'http.auth.username'] })
+      expect(planEntryServerCredentialRefusal('entry 1 (Checkout): runtime_overrides exceeds the 65536-byte limit')).toBeNull()
     })
 
     it('refuses a controller-reserved credential reference for the HTTP proxy password', async () => {

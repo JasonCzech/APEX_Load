@@ -168,3 +168,40 @@ func TestProtectedSharedValuesApplyReplacesEachBatchSession(t *testing.T) {
 		t.Fatal("the replaced session can still be claimed")
 	}
 }
+
+// When a script's protected session cannot be replaced, the apply still
+// succeeds and names that script, so the review can say its uploaded source
+// will not be kept.
+func TestProtectedSharedValuesApplyNamesTheScriptsWhoseSourceIsNotKept(t *testing.T) {
+	server, _, _ := newImportSourceLifecycleServer(t)
+	source := `<Repository><Clip name="One"><HTTP/></Clip><Clip name="Two"><HTTP/></Clip></Repository>`
+	inspection := inspectProtectedCloudTest(t, server, source)
+	candidateID := ""
+	for _, candidate := range buildImportSharedValues(inspection.Scripts).Candidates {
+		if !candidate.CredentialShaped && slices.Contains(candidate.ScriptIndexes, 0) && slices.Contains(candidate.ScriptIndexes, 1) {
+			candidateID = candidate.ID
+			break
+		}
+	}
+	if candidateID == "" {
+		t.Fatal("the two-clip draft offers no collection-wide value")
+	}
+	apply := postLifecycleJSON(t, server, "/api/v1/scripts/import/shared-values/apply", map[string]any{
+		"scripts":            inspection.Scripts,
+		"values":             map[string]string{candidateID: "https://shared-zebra-78.example.test"},
+		"import_session_ids": []string{"00000000-0000-4000-8000-000000000000", ""},
+	})
+	if apply.Code != http.StatusOK {
+		t.Fatalf("apply status = %d body=%s", apply.Code, apply.Body.String())
+	}
+	var applied struct {
+		ImportSessionIDs     []string `json:"import_session_ids"`
+		ImportSourcesNotKept []int    `json:"import_sources_not_kept"`
+	}
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.ImportSessionIDs) != 2 || applied.ImportSessionIDs[0] != "" || !slices.Equal(applied.ImportSourcesNotKept, []int{0}) {
+		t.Fatalf("apply = %s, want the first script reported as not keeping its source", apply.Body.String())
+	}
+}

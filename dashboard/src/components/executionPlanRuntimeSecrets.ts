@@ -176,6 +176,24 @@ export function planEntryRuntimeSecretError(overrides?: PartialRuntimeSettingsOv
   return `Use a {{secret.NAME}} reference to a project credential for ${paths.join(', ')}. Execution plans store runtime overrides as written, so typed passwords, tokens, URL credentials and credential-shaped usernames are not accepted.`
 }
 
+/** The reason shown beside a field whose typed value the server refused as a credential. */
+export const PLAN_ENTRY_SERVER_CREDENTIAL_REASON = 'The server refused this value as a credential (it has the shape of a token or key). Use a {{secret.NAME}} reference to a project credential.'
+
+/**
+ * The entry and fields a plan save's 400 names when the server refuses typed
+ * credentials ("entry 2 (Checkout): runtime_overrides http.auth.username, env.BUILD_SHA
+ * must be {{secret.NAME}} references ..."; validateExecutionPlanRuntimeOverrideSecrets),
+ * or null for any other error. The server also refuses shapes the dashboard
+ * does not mirror (a JWT, a high-entropy token), so its paths are mapped back
+ * to the fields.
+ */
+export function planEntryServerCredentialRefusal(message: string): { entryIndex: number, paths: string[] } | null {
+  const match = /^entry (\d+) \(.*\): runtime_overrides (.+?) must be \{\{secret\.NAME\}\} references/s.exec(message)
+  if (!match) return null
+  const paths = match[2].split(', ').map(path => path.trim()).filter(Boolean)
+  return paths.length > 0 ? { entryIndex: Number(match[1]) - 1, paths } : null
+}
+
 const PROTOCOL_SECTIONS = new Set(['kafka', 'jms', 'eventhubs', 'grpc', 'database', 'network', 'appium', 'java_http'])
 
 /**
@@ -214,8 +232,25 @@ export function planEntryRedactedPaths(row: unknown): string[] {
   return paths.sort()
 }
 
-/** java_vuser fields plan entry rows gained with runtime overrides schema 1. */
-const SCHEMA1_JAVA_VUSER_FIELDS = ['startup_timeout_ms', 'action_timeout_ms', 'param_left_brace', 'param_right_brace']
+/**
+ * java_vuser fields plan entry rows gained with runtime overrides schema 1.
+ * PARITY: executionPlanSchema1JavaVuserFields in pkg/api/execution_plan_runtime_secrets.go.
+ */
+export const SCHEMA1_JAVA_VUSER_FIELDS = ['startup_timeout_ms', 'action_timeout_ms', 'param_left_brace', 'param_right_brace']
+
+const legacyOverrideFields = (row: unknown): string[] => {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return []
+  const fields = (row as Record<string, unknown>).override_fields
+  return Array.isArray(fields) ? fields.filter((field): field is string => typeof field === 'string' && field.trim() !== '') : []
+}
+
+/** Whether an override_fields path names a setting schema 1 added (a native protocol section or a newer java_vuser field). */
+function namesSchema1Setting(field: string): boolean {
+  const segments = field.trim().split('.')
+  const top = segments[0]?.toLowerCase() ?? ''
+  if (PROTOCOL_SECTIONS.has(top)) return true
+  return top === 'java_vuser' && SCHEMA1_JAVA_VUSER_FIELDS.includes(segments[1]?.toLowerCase() ?? '')
+}
 
 /**
  * planEntryLegacyIgnoredPaths: the settings a stored plan entry row saved
@@ -223,10 +258,13 @@ const SCHEMA1_JAVA_VUSER_FIELDS = ['startup_timeout_ms', 'action_timeout_ms', 'p
  * ignore: the native protocol sections and the java_vuser fields schema 1
  * added (prepareExecutionPlanEntryRuntimeOverrides in
  * pkg/api/execution_plan_runtime_secrets.go). Saving the plan again stamps
- * the current schema, and the run then applies them.
+ * the current schema, and the run then applies them. A partial row (one with
+ * override_fields) applies only the fields it names, so it ignores nothing
+ * here; one naming such a setting is refused (planEntryLegacyRefusedFields).
  */
 export function planEntryLegacyIgnoredPaths(row: unknown, schema: number | undefined): string[] {
   if ((schema ?? 0) > 0 || !row || typeof row !== 'object' || Array.isArray(row)) return []
+  if (legacyOverrideFields(row).length > 0) return []
   const paths: string[] = []
   for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
     if (PROTOCOL_SECTIONS.has(key) && value !== null && value !== undefined) paths.push(key)
@@ -241,6 +279,21 @@ export function planEntryLegacyIgnoredPaths(row: unknown, schema: number | undef
   return paths.sort()
 }
 
+/**
+ * planEntryLegacyRefusedFields: the override_fields of a legacy partial row
+ * (schema 0 or omitted) that name a setting schema 1 added. The run refuses
+ * such a row (prepareExecutionPlanEntryRuntimeOverrides) until the plan is
+ * saved again under the current schema.
+ */
+export function planEntryLegacyRefusedFields(row: unknown, schema: number | undefined): string[] {
+  if ((schema ?? 0) > 0) return []
+  return legacyOverrideFields(row).filter(namesSchema1Setting).map(field => field.trim()).sort()
+}
+
 export function planEntryLegacyIgnoredMessage(paths: readonly string[]): string {
   return `This entry was saved before plan runs applied ${paths.join(', ')}, so its runs ignore ${paths.length === 1 ? 'that setting' : 'those settings'}. Save the plan to apply ${paths.length === 1 ? 'it' : 'them'}.`
+}
+
+export function planEntryLegacyRefusedMessage(fields: readonly string[]): string {
+  return `This entry was saved before plan runs applied ${fields.join(', ')}, so plan runs refuse it while it sets ${fields.length === 1 ? 'that setting' : 'those settings'}. Save the plan to apply ${fields.length === 1 ? 'it' : 'them'}.`
 }

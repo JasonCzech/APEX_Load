@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -253,7 +254,32 @@ type runtimeCredentialLeaf struct {
 	capability bool
 }
 
+// runtimeCatalogSecretPaths is the set of override paths whose config
+// catalog field is flagged Secret (config.<section>.<leaf> is the override's
+// <section>.<leaf>; the script's browser section is browser_config).
+var runtimeCatalogSecretPaths = sync.OnceValue(func() map[string]bool {
+	paths := make(map[string]bool)
+	for _, entry := range dsl.ConfigCatalog() {
+		rest, ok := strings.CutPrefix(entry.Path, "config.")
+		if !entry.Secret || !ok {
+			continue
+		}
+		if tail, isBrowser := strings.CutPrefix(rest, "browser."); isBrowser {
+			rest = "browser_config." + tail
+		}
+		paths[rest] = true
+	}
+	return paths
+})
+
+// stringLeaf binds one string field of a protocol section. A leaf whose
+// catalog field is flagged Secret is a secret whatever kind the caller
+// names, so the catalog flag alone makes seal, mask, reconcile and the plan
+// rule treat it as a credential.
 func stringLeaf(path string, kind runtimeCredentialKind, value *string, location ...any) runtimeCredentialLeaf {
+	if runtimeCatalogSecretPaths()[path] {
+		kind = runtimeCredentialSecret
+	}
 	return runtimeCredentialLeaf{
 		path:      path,
 		fieldPath: path,
@@ -694,16 +720,33 @@ func runtimeURLCredentialPlace(raw string) string {
 		userinfo = executionPlanURLCarriesTypedCredential(value[:match[3]+1] + "host")
 		rest = value[:match[2]] + value[match[3]+1:]
 	}
-	query := executionPlanURLCarriesTypedCredential(rest)
-	switch {
-	case userinfo && query:
-		return "in its user info and query"
-	case userinfo:
-		return "in its user info"
-	case query:
-		return "in its query"
+	beforeFragment, fragment, hasFragment := strings.Cut(rest, "#")
+	query := executionPlanURLCarriesTypedCredential(beforeFragment)
+	inFragment := false
+	if hasFragment {
+		base, _, _ := strings.Cut(beforeFragment, "?")
+		inFragment = executionPlanURLCarriesTypedCredential(base + "#" + fragment)
 	}
-	return "in its text"
+	if !query && !inFragment && executionPlanURLCarriesTypedCredential(rest) {
+		query = true
+	}
+	var places []string
+	for _, place := range []struct {
+		name    string
+		carries bool
+	}{{"user info", userinfo}, {"query", query}, {"fragment", inFragment}} {
+		if place.carries {
+			places = append(places, place.name)
+		}
+	}
+	switch len(places) {
+	case 0:
+		return "in its text"
+	case 1:
+		return "in its " + places[0]
+	default:
+		return "in its " + strings.Join(places[:len(places)-1], ", ") + " and " + places[len(places)-1]
+	}
 }
 
 // maskedRuntimeBroker reports whether a kafka broker is (or carries) the

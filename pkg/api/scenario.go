@@ -7,6 +7,7 @@ package api
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -300,6 +301,26 @@ func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*Stor
 	return source, nil
 }
 
+// scenarioRequestCarriesRedactionMasks reports whether any runtime row of a
+// scenario save still holds the placeholder of a masked read (a redaction
+// rule's replacement text is not one).
+func scenarioRequestCarriesRedactionMasks(req CreateScenarioRequest) bool {
+	rows := []*RuntimeSettingsOverride{req.RuntimeSettings}
+	for _, group := range req.Groups {
+		rows = append(rows, group.RuntimeSettings)
+	}
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		raw, err := json.Marshal(row)
+		if err != nil || len(executionPlanRedactedPaths(raw)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenarioRequest, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
 	return tr.storeScenarioLockedWithSources(id, req, nil, writer)
 }
@@ -332,8 +353,10 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	// empty credential.
 	prior := existing
 	if prior == nil {
+		// The source matters only to restore a copy's masked credentials;
+		// a copy that carries none saves without it.
 		source, err := tr.scenarioCopySourceLocked(req)
-		if err != nil {
+		if err != nil && scenarioRequestCarriesRedactionMasks(req) {
 			return nil, err
 		}
 		prior = source

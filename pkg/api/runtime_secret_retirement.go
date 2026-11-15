@@ -74,13 +74,22 @@ func managedTestRuntimeSecretNames(test *ManagedTest) map[string]struct{} {
 	return names
 }
 
+// runtimeTextReferenceTestPersistence reads only the stored runs that mention
+// given text in their runtime settings or groups, so checking a few names does
+// not load every run of the project.
+type runtimeTextReferenceTestPersistence interface {
+	ListTestsMentioningRuntimeText(projectID string, needles []string) ([]*storage.TestRecord, error)
+}
+
 // runtimeSecretNamesStillReferenced returns the reserved names that any
 // scenario or run of the project still references. The scenario named by
 // excludeScenarioID is read from durable storage instead of the cache, because
 // the caller has just committed (or deleted) it; keep adds the references of
-// that committed row for runners without durable scenario storage. Any read
-// failure is returned so the caller keeps every candidate.
-func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenarioID string, keep map[string]struct{}) (map[string]struct{}, error) {
+// that committed row for runners without durable scenario storage. Durable
+// runs are read by the candidate names when the store supports it, so the scan
+// is bounded by the runs that mention them. Any read failure is returned so
+// the caller keeps every candidate.
+func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenarioID string, keep map[string]struct{}, candidates []string) (map[string]struct{}, error) {
 	projectID = normalizeProjectID(projectID)
 	excludeScenarioID = strings.TrimSpace(excludeScenarioID)
 	referenced := map[string]struct{}{}
@@ -107,7 +116,13 @@ func (tr *TestRunner) runtimeSecretNamesStillReferenced(projectID, excludeScenar
 	tr.mu.RUnlock()
 	testStore, scenarioStore := tr.testStore, tr.scenarioStore
 	if testStore != nil {
-		records, err := testStore.ListTests(projectID, nil)
+		var records []*storage.TestRecord
+		var err error
+		if targeted, ok := testStore.(runtimeTextReferenceTestPersistence); ok {
+			records, err = targeted.ListTestsMentioningRuntimeText(projectID, candidates)
+		} else {
+			records, err = testStore.ListTests(projectID, nil)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("list runs for runtime credential references: %w", err)
 		}
@@ -165,6 +180,51 @@ func (tr *TestRunner) retireRuntimeOverrideSecrets(projectID string, candidates 
 	if !secretstore.SupportsCreatedValueRollback(store) {
 		return
 	}
+	if resourceType == "scenario" && !tr.holdsExecutionLeadership() {
+		// Runs are created on the execution leader, which may have read the
+		// previous scenario version and not yet stored its run: a follower
+		// cannot see that reference, so it hands the names to the leader.
+		tr.deferRuntimeOverrideSecretRetirement(projectID, names, resourceID, auditActor)
+		return
+	}
+	tr.retireRuntimeOverrideSecretNames(projectID, names, resourceType, resourceID, auditActor, trigger, keep)
+}
+
+// runtimeOverrideSecretRetirementGrace is how long a deferred retirement
+// waits before the leader checks the names, so a run the leader was creating
+// from the previous scenario version when the change committed has stored its
+// reference by then.
+const runtimeOverrideSecretRetirementGrace = runtimeOverrideSecretRecoveryRetry
+
+// deferRuntimeOverrideSecretRetirement journals names for the execution
+// leader's recovery sweep to retire after the grace period
+// (reconcileRuntimeOverrideSecretAttempt). If the journal cannot be written
+// the names are kept: a leaked value is safe, a retired one a run still
+// needs is not.
+func (tr *TestRunner) deferRuntimeOverrideSecretRetirement(projectID string, names []string, scenarioID string, auditActor testCreationActor) {
+	if tr.secretAttemptStore == nil {
+		slog.Warn("governed runtime credential retirement skipped on a follower without a recovery journal", "scenario_id", scenarioID)
+		return
+	}
+	auditActor = normalizeTestCreationActor(auditActor)
+	now := time.Now().UTC()
+	id := uuid.NewString()
+	record := &storage.RuntimeSecretProvisioningAttempt{
+		ID: id, ProjectID: normalizeProjectID(projectID), ResourceType: "scenario_retirement",
+		TestID: "retire:" + id, RefKey: strings.TrimSpace(scenarioID), Actor: "runtime-retirement:" + id,
+		AuditActorType: auditActor.Type, AuditActorSubject: auditActor.Subject, AuditActorDisplayName: auditActor.DisplayName,
+		SecretNames:    append([]string(nil), names...),
+		LeaseExpiresAt: now.Add(runtimeOverrideSecretRetirementGrace), CreatedAt: now,
+	}
+	if created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(record); err != nil || !created {
+		slog.Warn("governed runtime credential retirement could not be handed to the leader; the values are kept", "scenario_id", scenarioID, "error", err)
+	}
+}
+
+// retireRuntimeOverrideSecretNames is retireRuntimeOverrideSecrets on this
+// replica, for the sorted reserved names.
+func (tr *TestRunner) retireRuntimeOverrideSecretNames(projectID string, names []string, resourceType, resourceID string, auditActor testCreationActor, trigger string, keep map[string]struct{}) {
+	store := tr.projectSecretStore
 	rollback, ok := store.(secretstore.CreatedValueRollbackStore)
 	if !ok {
 		return
@@ -173,7 +233,7 @@ func (tr *TestRunner) retireRuntimeOverrideSecrets(projectID string, candidates 
 	if resourceType == "scenario" {
 		excludeScenarioID = resourceID
 	}
-	referenced, err := tr.runtimeSecretNamesStillReferenced(projectID, excludeScenarioID, keep)
+	referenced, err := tr.runtimeSecretNamesStillReferenced(projectID, excludeScenarioID, keep, names)
 	if err != nil {
 		slog.Warn("governed runtime credential retirement deferred", "resource_type", resourceType, "resource_id", resourceID, "error", err)
 		return

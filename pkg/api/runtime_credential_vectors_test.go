@@ -40,6 +40,10 @@ type runtimeCredentialVectors struct {
 		Value     string `json:"value"`
 		Sensitive bool   `json:"sensitive"`
 	} `json:"env_values"`
+	MaskSentinels []struct {
+		Value   string `json:"value"`
+		Carries bool   `json:"carries"`
+	} `json:"mask_sentinels"`
 }
 
 func loadRuntimeCredentialVectors(t *testing.T) runtimeCredentialVectors {
@@ -52,7 +56,7 @@ func loadRuntimeCredentialVectors(t *testing.T) runtimeCredentialVectors {
 	if err := json.Unmarshal(raw, &vectors); err != nil {
 		t.Fatal(err)
 	}
-	if len(vectors.PlanRows) == 0 || len(vectors.HeaderNames) == 0 || len(vectors.EnvNames) == 0 || len(vectors.FreeText) == 0 || len(vectors.EnvValues) == 0 {
+	if len(vectors.PlanRows) == 0 || len(vectors.HeaderNames) == 0 || len(vectors.EnvNames) == 0 || len(vectors.FreeText) == 0 || len(vectors.EnvValues) == 0 || len(vectors.MaskSentinels) == 0 {
 		t.Fatal("runtime credential vectors are empty")
 	}
 	return vectors
@@ -340,4 +344,19 @@ func mapValues(values map[string]string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+// The draft guard drops exactly the strings the shared vectors call a
+// redaction placeholder, in a member and in a list.
+func TestRuntimeCredentialVectorsMaskSentinels(t *testing.T) {
+	for _, vector := range loadRuntimeCredentialVectors(t).MaskSentinels {
+		if got := containsRedactionSentinel(vector.Value); got != vector.Carries {
+			t.Errorf("containsRedactionSentinel(%q) = %v, want %v", vector.Value, got, vector.Carries)
+		}
+		stripped := withoutRedactionMasks(map[string]any{"leaf": vector.Value, "list": []any{vector.Value}}).(map[string]any)
+		_, kept := stripped["leaf"]
+		if kept == vector.Carries || (stripped["list"].([]any)[0] == "") != vector.Carries {
+			t.Errorf("withoutRedactionMasks(%q) = %#v, placeholder %v", vector.Value, stripped, vector.Carries)
+		}
+	}
 }

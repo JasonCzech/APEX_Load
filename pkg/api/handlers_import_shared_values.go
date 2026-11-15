@@ -283,6 +283,7 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 	}
 	if len(sessionIDs) > 0 {
 		replaced := make([]string, len(sessionIDs))
+		sourcesNotKept := []int{}
 		var earliest time.Time
 		for index, id := range sessionIDs {
 			if !replaceSessions[index] {
@@ -295,6 +296,7 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 				// The draft stays saveable through the legacy path; the client
 				// drops the session it sent, and the uploaded source is not kept.
 				slog.Warn("shared values could not replace the protected import candidate", "script_index", index, "error", err)
+				sourcesNotKept = append(sourcesNotKept, index)
 				continue
 			}
 			replaced[index] = newID
@@ -309,6 +311,11 @@ func (s *Server) handleApplyImportSharedValues(w http.ResponseWriter, r *http.Re
 		}
 		if !earliest.IsZero() {
 			response["expires_at"] = earliest
+		}
+		if len(sourcesNotKept) > 0 {
+			// By script position: the scripts whose uploaded source will not
+			// be kept with the saved script.
+			response["import_sources_not_kept"] = sourcesNotKept
 		}
 	}
 

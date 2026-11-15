@@ -154,6 +154,8 @@ export interface RuntimeSettingsGroupEditorProps {
   /** Scenario- or test-wide mounts: whether any member group runs LLM actions,
    *  which gates the LLM quota editor. Unset offers the editor. */
   scopeUsesLLMActions?: boolean
+  /** Server refusals keyed by override path, each shown beside its field. */
+  fieldErrors?: Readonly<Record<string, string>>
 }
 
 const FIELD_LABELS: Record<RuntimeFieldKey, string> = {
@@ -475,6 +477,7 @@ export default function RuntimeSettingsGroupEditor({
   inheritedDefaultLabel,
   applicableProtocols,
   scopeUsesLLMActions,
+  fieldErrors,
 }: RuntimeSettingsGroupEditorProps) {
   const tabPrefix = useId()
   const [applyOpen, setApplyOpen] = useState(false)
@@ -721,6 +724,7 @@ export default function RuntimeSettingsGroupEditor({
         overridden={overriddenPath !== undefined}
         onReset={onReset ?? (() => resetPaths(path))}
         wide={wide}
+        error={fieldErrors?.[path]}
       >
         {control}
       </RuntimeOverrideField>

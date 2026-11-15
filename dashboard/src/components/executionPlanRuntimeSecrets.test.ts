@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
-import { planEntryJVMCredentialPaths, planEntryLegacyIgnoredMessage, planEntryLegacyIgnoredPaths, planEntryRedactedPaths, planEntryRuntimeSecretError, planEntryTypedCredentialPaths } from './executionPlanRuntimeSecrets'
+import { SCHEMA1_JAVA_VUSER_FIELDS, planEntryJVMCredentialPaths, planEntryLegacyIgnoredMessage, planEntryLegacyIgnoredPaths, planEntryLegacyRefusedFields, planEntryLegacyRefusedMessage, planEntryRedactedPaths, planEntryRuntimeSecretError, planEntryTypedCredentialPaths } from './executionPlanRuntimeSecrets'
 
 const ref = '{{secret.PROJECT_CRED}}'
 
@@ -251,5 +251,27 @@ describe('planEntryLegacyIgnoredPaths', () => {
 
   it('names the settings and how to apply them', () => {
     expect(planEntryLegacyIgnoredMessage(['kafka'])).toBe('This entry was saved before plan runs applied kafka, so its runs ignore that setting. Save the plan to apply it.')
+  })
+
+  // The run refuses a legacy partial row whose override_fields name such a
+  // setting, so the notice says refused rather than ignored.
+  it('lists the override fields of a legacy partial row the run refuses', () => {
+    const row = { kafka: { client_id: 'apex' }, java_vuser: { action_timeout_ms: 5000 }, http: { request_timeout_ms: 1 }, override_fields: ['kafka.client_id', 'java_vuser.action_timeout_ms', 'http.request_timeout_ms'] }
+    expect(planEntryLegacyRefusedFields(row, 0)).toEqual(['java_vuser.action_timeout_ms', 'kafka.client_id'])
+    expect(planEntryLegacyIgnoredPaths(row, 0)).toEqual([])
+    expect(planEntryLegacyRefusedFields(row, 1)).toEqual([])
+    expect(planEntryLegacyRefusedFields({ kafka: { client_id: 'apex' } }, 0)).toEqual([])
+    expect(planEntryLegacyRefusedMessage(['kafka.client_id'])).toBe('This entry was saved before plan runs applied kafka.client_id, so plan runs refuse it while it sets that setting. Save the plan to apply it.')
+  })
+
+  // PARITY: the server's executionPlanSchema1JavaVuserFields.
+  it('lists the schema 1 java_vuser fields the server lists', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../../../pkg/api/execution_plan_runtime_secrets.go', import.meta.url), 'utf8') as string
+    const match = /var executionPlanSchema1JavaVuserFields = \[\]string\{([^}]*)\}/.exec(source)
+    expect(match).not.toBeNull()
+    const server = [...match![1].matchAll(/"([^"]+)"/g)].map(entry => entry[1])
+    expect([...SCHEMA1_JAVA_VUSER_FIELDS].sort()).toEqual([...server].sort())
   })
 })

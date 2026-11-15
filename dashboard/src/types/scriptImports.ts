@@ -330,6 +330,9 @@ export interface ApplySharedValuesResponse {
   // '' where none was replaced.
   import_session_ids?: string[]
   expires_at?: string
+  // Positions of the scripts whose protected session could not be replaced:
+  // their uploaded source will not be kept when they are saved.
+  import_sources_not_kept?: number[]
 }
 
 // A credential location presented for operator review. Most imports expose a

@@ -192,6 +192,8 @@ export default function SharedImportValues({
   const [projectSecrets, setProjectSecrets] = useState<string[]>([])
   const [applying, setApplying] = useState(false)
   const [appliedCount, setAppliedCount] = useState(0)
+  // Scripts whose protected session the last apply could not replace.
+  const [sourcesNotKept, setSourcesNotKept] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const [error, setError] = useState('')
@@ -418,6 +420,7 @@ export default function SharedImportValues({
     setApplying(true)
     onApplyingChangeRef.current?.(true)
     setError('')
+    setSourcesNotKept([])
     try {
       const payload: Record<string, string> = {}
       for (const id of selectedIds) payload[id] = values[id]
@@ -433,6 +436,9 @@ export default function SharedImportValues({
       })
       if (!mountedRef.current) return
       setAppliedCount(response.applied_count ?? selectedIds.length + boundIds.length)
+      setSourcesNotKept((response.import_sources_not_kept ?? [])
+        .filter(index => index >= 0 && index < scripts.length)
+        .map(index => scripts[index]?.name?.trim() || `Script ${index + 1}`))
       const applied: Parameters<NonNullable<Props['onApplied']>> = [
         response.scripts ?? [],
         response.diffs ?? [],
@@ -470,6 +476,11 @@ export default function SharedImportValues({
       </div>
 
       {error && <p className="shared-values-error" role="alert">{error}</p>}
+      {sourcesNotKept.length > 0 && (
+        <p className="shared-values-warning" role="alert" data-testid="shared-values-sources-not-kept">
+          The uploaded source of {sourcesNotKept.join(', ')} will not be kept: its protected import session could not be updated with these values. The script itself still saves; inspect the source again to keep it.
+        </p>
+      )}
       {(sharedValues.warnings ?? []).map(warning => (
         <p className="shared-values-warning" key={warning} role="status">{warning}</p>
       ))}

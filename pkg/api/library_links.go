@@ -415,6 +415,20 @@ func (s *Server) annotateRemoteCatalogItem(remoteID string, projectID string, it
 			remoteChanged = false
 		}
 	}
+	var localScenario *StoredScenario
+	if normalizeLibraryKind(item.Kind) == "scenario" {
+		if stored, ok := s.runner.GetScenario(link.LocalItemID); ok && stored != nil {
+			localScenario = stored
+		}
+		// A remote hash recorded under an earlier credential rule and the
+		// remote's current hash of the same content both match the local
+		// scenario: the content did not change.
+		if remoteChanged && localScenario != nil &&
+			libraryScenarioHashMatches(localScenario, item.ContentHash) &&
+			libraryScenarioHashMatches(localScenario, link.RemoteContentHash) {
+			remoteChanged = false
+		}
+	}
 	if remoteChanged {
 		item.SyncStatus = "stale"
 	}
@@ -423,6 +437,9 @@ func (s *Server) annotateRemoteCatalogItem(remoteID string, projectID string, it
 		!s.localLibraryItemHashMatches(item.Kind, link.LocalItemID, link.LocalContentHash) {
 		localMatchesRemote := localHash == item.ContentHash
 		if localScript != nil && libraryScriptHashMatches(localScript, item.ContentHash) {
+			localMatchesRemote = true
+		}
+		if localScenario != nil && libraryScenarioHashMatches(localScenario, item.ContentHash) {
 			localMatchesRemote = true
 		}
 		if localMatchesRemote {

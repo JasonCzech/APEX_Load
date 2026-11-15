@@ -8,6 +8,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // storedRuleLiteralRows are stored runtime rows whose literal was legal under
@@ -124,5 +125,47 @@ func TestStoredRuleLibraryHashFormKeepsLiteralsLegalWhenWritten(t *testing.T) {
 				t.Fatal("an edited scenario matches the recorded hash")
 			}
 		})
+	}
+}
+
+// A sync link recorded both hashes of a linked scenario under the earlier
+// credential rule; after the upgrade the remote reports its current hash of
+// the same content. Both match the unchanged local scenario, so the item stays
+// synced instead of reading as changed on the remote.
+func TestLibrarySyncStatusAcceptsAScenarioRemoteHashRecordedUnderTheStoredRule(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	server.runner.StoreScript(httpScript("library-rule-script", "Library rule"))
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Linked", Duration: "1m",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "library-rule-script", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	stored := decodeStoredRuleRow(t, storedRuleLiteralRows["lower-case vendor api key header"])
+	server.runner.mu.Lock()
+	server.runner.scenarios[scenario.ID].RuntimeSettings = stored
+	local := cloneStoredScenarioForReadLocked(server.runner.scenarios[scenario.ID])
+	server.runner.mu.Unlock()
+	recorded := hashLibraryScenarioWith(local, maskStoredScenarioUnderStoredRule)
+	current := hashLibraryScenario(local)
+	if recorded == current {
+		t.Fatal("the stored-rule and current hashes agree; the fixture does not reproduce the upgrade")
+	}
+	if err := server.rememberLibraryLink("remote", storage.DefaultProjectID, "scenario", "source-controller", "source-scenario",
+		scenario.ID, "source-scenario", recorded, recorded); err != nil {
+		t.Fatalf("rememberLibraryLink: %v", err)
+	}
+	item := server.annotateRemoteCatalogItem("remote", storage.DefaultProjectID, LibraryCatalogItem{
+		Kind: "scenario", SourceInstanceID: "source-controller", SourceItemID: "source-scenario", ContentHash: current,
+	})
+	if item.SyncStatus != "synced" {
+		t.Fatalf("sync status = %q, want synced for unchanged content", item.SyncStatus)
+	}
+	changed := server.annotateRemoteCatalogItem("remote", storage.DefaultProjectID, LibraryCatalogItem{
+		Kind: "scenario", SourceInstanceID: "source-controller", SourceItemID: "source-scenario", ContentHash: "sha256:remote-edited",
+	})
+	if changed.SyncStatus != "stale" {
+		t.Fatalf("sync status after a remote edit = %q, want stale", changed.SyncStatus)
 	}
 }

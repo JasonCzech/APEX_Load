@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -175,6 +176,26 @@ func TestScenarioCopyRefusesASourceOutsideTheCopysProject(t *testing.T) {
 		if _, err := server.runner.StoreScenario(req); err == nil || !strings.Contains(err.Error(), "source_scenario_id") {
 			t.Fatalf("%s: StoreScenario = %v, want a source_scenario_id refusal", name, err)
 		}
+	}
+}
+
+// The source of a copy is needed only to restore the copy's masked
+// credentials: a copy without any saves even when its source is gone, and a
+// redaction rule's [REDACTED] replacement is not a mask.
+func TestScenarioCopyWithoutMasksSavesWhenItsSourceIsGone(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	copied, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Copy", Duration: "1m", ScenarioMode: "vuser_driven",
+		SourceScenarioID: "deleted-source",
+		RuntimeSettings: &RuntimeSettingsOverride{
+			Pacing:         &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 100},
+			RedactionRules: []engine.RedactionRule{{Name: "ssn", Pattern: `\d{3}-\d{2}-\d{4}`, Replacement: "[REDACTED]"}},
+		},
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1}},
+	})
+	if err != nil || copied == nil {
+		t.Fatalf("copy without masks and a missing source = %v, want saved", err)
 	}
 }
 

@@ -343,6 +343,19 @@ describe('SharedImportValues', () => {
     expect(onApplied).toHaveBeenCalledWith(scripts, [], undefined, undefined, { import_session_ids: ['session-2', ''], expires_at: '2099-01-01T00:00:00Z' })
   })
 
+  it('says which script keeps no uploaded source when its protected session could not be replaced', async () => {
+    applyMock.mockResolvedValue({ scripts, diffs: [], applied_count: 1, import_session_ids: ['', ''], import_sources_not_kept: [0] })
+    render(buildSharedValues([candidate({})]), { importSessionIds: ['session-1', ''] })
+    type(inputFor('sv_base'), 'https://prod.example.com')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.shared-values-actions button')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const notice = container.querySelector('[data-testid="shared-values-sources-not-kept"]')?.textContent ?? ''
+    expect(notice).toContain(`The uploaded source of ${scripts[0].name} will not be kept`)
+    expect(notice).not.toContain(scripts[1].name)
+  })
+
   it('supplies a credential-shaped input as either a literal value or an optional project secret', async () => {
     applyMock.mockResolvedValue({ scripts, diffs: [], applied_count: 1 })
     render(buildSharedValues([candidate({

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -203,6 +204,15 @@ func (tr *TestRunner) reconcileRuntimeOverrideSecretAttempt(record *storage.Runt
 		},
 		Names:          append([]string(nil), record.SecretNames...),
 		LeaseExpiresAt: record.LeaseExpiresAt,
+	}
+	if resourceType == "scenario_retirement" {
+		// A follower's deferred retirement (deferRuntimeOverrideSecretRetirement):
+		// the leader retires the names nothing references now, and runs
+		// created from the previous scenario version keep theirs.
+		names := append([]string(nil), record.SecretNames...)
+		sort.Strings(names)
+		tr.retireRuntimeOverrideSecretNames(record.ProjectID, names, "scenario", strings.TrimSpace(record.RefKey), attempt.AuditActor, "deferred_scenario_retirement", nil)
+		return tr.completeRuntimeOverrideSecretAttempt(attempt)
 	}
 	for _, name := range record.SecretNames {
 		attempt.Candidates = append(attempt.Candidates, runtimeOverrideSecretRollbackCandidate{

@@ -38,14 +38,17 @@ export interface RuntimeOverrideFieldProps {
   overridden: boolean
   onReset: () => void
   wide?: boolean
+  /** Why the server refused this field's value, shown beside the control. */
+  error?: string
   children: ReactNode
 }
 
 /** A control with its provenance badge and, when this layer overrides it, a reset action. */
-export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, children }: RuntimeOverrideFieldProps) {
+export function RuntimeOverrideField({ path, label, provenance, badgeLabel, overridden, onReset, wide, error, children }: RuntimeOverrideFieldProps) {
   return (
     <div className={`runtime-override-field${wide ? ' scenario-browser-grid-wide' : ''}`} data-override-path={path} data-provenance={provenance}>
       {children}
+      {error && <p className="runtime-override-field-error" role="alert">{error}</p>}
       <div className="runtime-override-field-meta">
         <RuntimeFieldProvenanceBadge provenance={provenance} label={badgeLabel} />
         {overridden && <ResetToInheritedButton fieldLabel={label} onReset={onReset} />}

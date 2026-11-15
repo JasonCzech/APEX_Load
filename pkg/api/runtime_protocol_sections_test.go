@@ -692,6 +692,23 @@ func TestKafkaOAuthTokenURLCredentialQueryIsRefusedByName(t *testing.T) {
 		t.Fatalf("referenced user info with a query credential error = %v", err)
 	}
 
+	fragment := &RuntimeSettingsOverride{
+		OverrideFields: []string{"kafka.oauth.token_url"},
+		Kafka:          &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://idp.example.test/token?audience=orders#access_token=" + protocolSecret}},
+	}
+	_, _, err = protectRuntimeOverrideSecrets("scope", 0, nil, fragment, true)
+	if err == nil || !strings.Contains(err.Error(), "in its fragment;") || strings.Contains(err.Error(), "query") {
+		t.Fatalf("fragment credential error = %v", err)
+	}
+	queryAndFragment := &RuntimeSettingsOverride{
+		OverrideFields: []string{"kafka.oauth.token_url"},
+		Kafka:          &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://idp.example.test/token?client_secret=" + protocolSecret + "#access_token=" + protocolSecret}},
+	}
+	_, _, err = protectRuntimeOverrideSecrets("scope", 0, nil, queryAndFragment, true)
+	if err == nil || !strings.Contains(err.Error(), "in its query and fragment;") {
+		t.Fatalf("query and fragment credential error = %v", err)
+	}
+
 	plain := &RuntimeSettingsOverride{Kafka: &dsl.KafkaConfig{OAuth: &dsl.KafkaOAuthConfig{TokenURL: "https://idp.example.test/token?audience=orders"}}}
 	if _, _, err := protectRuntimeOverrideSecrets("scope", 0, nil, plain, true); err != nil {
 		t.Fatalf("a token URL without credentials was refused: %v", err)

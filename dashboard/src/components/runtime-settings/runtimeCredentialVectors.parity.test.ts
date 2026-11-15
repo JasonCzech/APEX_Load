@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
+import { draftTypedCredentialPaths, scenarioFormRuntimeRows, withoutRedactionMasks } from '../draftCredentialGuard'
 import { planEntryTypedCredentialPaths } from '../executionPlanRuntimeSecrets'
 import { freeTextSecretBearing, isCredentialShapedValue } from './protocolCredentialLeaves'
 import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
@@ -11,6 +12,7 @@ interface CredentialVectors {
   env_names: { name: string, sensitive: boolean }[]
   free_text: { key: string, value: string, capability?: boolean, carries: boolean }[]
   env_values: { value: string, sensitive: boolean, server_only?: boolean }[]
+  mask_sentinels: { value: string, carries: boolean }[]
 }
 
 // The server's vectors are read at run time (pkg/api reads the same file), so
@@ -77,8 +79,10 @@ describe('runtime credential vectors shared with the server', () => {
     // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
     const source = readFileSync(new URL('../../../../pkg/api/testdata/runtime_credential_leaves.json', import.meta.url), 'utf8') as string
-    const leaves = (JSON.parse(source) as { leaves: Record<string, string> }).leaves
+    const inventory = JSON.parse(source) as { leaves: Record<string, string>, catalog_secrets: string[] }
+    const leaves = inventory.leaves
     expect(Object.keys(leaves).length).toBeGreaterThan(20)
+    expect(inventory.catalog_secrets.length).toBeGreaterThan(10)
     const rowWith = (path: string, value: string): PartialRuntimeSettingsOverride => {
       let leaf: unknown = value
       for (const segment of path.split('.').reverse()) {
@@ -90,6 +94,33 @@ describe('runtime credential vectors shared with the server', () => {
     for (const [path, leafClass] of Object.entries(leaves)) {
       expect(planEntryTypedCredentialPaths(rowWith(path, typed)).length > 0, `${path} (${leafClass}) typed`).toBe(leafClass === 'secret')
       expect(planEntryTypedCredentialPaths(rowWith(path, `https://ops:${typed}@leaf.example.test/`)).length > 0, `${path} (${leafClass}) url`).toBe(leafClass !== 'plain')
+    }
+    // Every config catalog field flagged Secret, native protocol sections
+    // included, is refused typed.
+    for (const path of inventory.catalog_secrets) {
+      expect(planEntryTypedCredentialPaths(rowWith(path, typed)).length > 0, `${path} (catalog secret) typed`).toBe(true)
+    }
+    // The draft guard refuses, in the scenario's row and in a group's,
+    // exactly what the plan rule refuses.
+    for (const path of [...Object.keys(leaves), ...inventory.catalog_secrets]) {
+      for (const value of [typed, `https://ops:${typed}@leaf.example.test/`]) {
+        const planRefuses = planEntryTypedCredentialPaths(rowWith(path, value)).length > 0
+        for (const form of [{ runtime_settings: rowWith(path, value), groups: [] }, { groups: [{ name: 'g', runtimeSettings: rowWith(path, value) }] }]) {
+          expect(draftTypedCredentialPaths(scenarioFormRuntimeRows(form)).length > 0, `${path}=${value} draft`).toBe(planRefuses)
+        }
+      }
+    }
+  })
+
+  // The draft guard drops exactly the strings the server calls a redaction
+  // placeholder, in a member and in a list.
+  it('drops the redaction placeholder like the server', async () => {
+    const vectors = await loadVectors()
+    expect(vectors.mask_sentinels.length).toBeGreaterThan(0)
+    for (const vector of vectors.mask_sentinels) {
+      const stripped = withoutRedactionMasks({ leaf: vector.value, list: [vector.value] })
+      expect('leaf' in stripped, vector.value).toBe(!vector.carries)
+      expect(stripped.list[0] === '', vector.value).toBe(vector.carries)
     }
   })
 

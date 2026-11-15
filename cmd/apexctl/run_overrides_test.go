@@ -675,12 +675,28 @@ func TestRuntimeOverrideCredentialsMatchControllerLeafInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inventory struct {
-		Leaves map[string]string `json:"leaves"`
+		Leaves         map[string]string `json:"leaves"`
+		CatalogSecrets []string          `json:"catalog_secrets"`
 	}
-	if err := json.Unmarshal(raw, &inventory); err != nil || len(inventory.Leaves) < 20 {
-		t.Fatalf("decode leaf inventory: %v (%d leaves)", err, len(inventory.Leaves))
+	if err := json.Unmarshal(raw, &inventory); err != nil || len(inventory.Leaves) < 20 || len(inventory.CatalogSecrets) < 10 {
+		t.Fatalf("decode leaf inventory: %v (%d leaves, %d catalog secrets)", err, len(inventory.Leaves), len(inventory.CatalogSecrets))
 	}
 	const typed = "typed-leaf-4471"
+	// Every config catalog field flagged Secret (any section) is a credential
+	// the CLI lists when typed.
+	for _, path := range inventory.CatalogSecrets {
+		overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, typed))
+		if err != nil {
+			continue
+		}
+		listed := false
+		for _, credential := range overrides.credentials {
+			listed = listed || strings.Contains(credential, typed)
+		}
+		if !listed {
+			t.Errorf("%s: catalog secret typed value not listed as a credential", path)
+		}
+	}
 	for path, class := range inventory.Leaves {
 		for _, value := range []string{typed, "https://ops:" + typed + "@leaf.example.test/"} {
 			overrides, err := parseRuntimeOverridesJSON(runtimeLeafRow(path, value))

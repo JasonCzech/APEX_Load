@@ -511,57 +511,189 @@ func TestScenarioRuntimeCredentialsAreGovernedAndPersistOnlyReferences(t *testin
 	}
 }
 
-func TestLegacyScenarioRuntimeCredentialsAreDeferredWithoutProviderWrites(t *testing.T) {
-	const secret = "legacy-scenario-plaintext"
+// legacyRuntimeCredentialFixture stores a scenario row written before
+// runtime credentials were sealed: the root env carries a literal credential
+// and, with sentinel, the group row a bare [REDACTED]. It then opens a controller
+// with a governed secret store over that row and returns the token the target
+// saw for each request.
+func legacyRuntimeCredentialFixture(t *testing.T, secret string, sentinel bool) (*Server, *storage.SQLiteStore, *runtimeProjectionSecretStore, *dsl.Script, string, chan string) {
+	t.Helper()
 	records, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = records.Close() })
+	observed := make(chan string, 8)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		observed <- r.URL.Query().Get("token")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(target.Close)
 	bootstrap := NewServer(ServerConfig{Store: records, MaxConcurrent: 2})
 	script := httpScript("legacy-scenario-runtime-script", "Legacy scenario runtime")
+	script.Config.BaseURL = target.URL
+	script.Config.RunLogic.Iterations = 1
+	script.Actions[0].Target = "/resource?token={{env.API_TOKEN}}"
 	if _, err := bootstrap.runner.StoreScriptDurable(script); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap.runner.beginShutdown()
 	const scenarioID = "legacy-scenario-runtime"
 	now := time.Now().UTC()
+	group := storage.ScenarioScript{ScenarioID: scenarioID, ScriptID: script.ID, VUsers: 1}
+	if sentinel {
+		group.RuntimeSettings = &RuntimeSettingsOverride{
+			HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Password: "[REDACTED]"}},
+		}
+	}
 	if err := records.SaveScenario(&storage.Scenario{
-		ID: scenarioID, Name: "Legacy scenario runtime", Duration: "1m",
+		ID: scenarioID, Name: "Legacy scenario runtime", Duration: "250ms",
 		RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"API_TOKEN": secret}},
 		CreatedAt:       now, UpdatedAt: now,
-	}, []storage.ScenarioScript{{
-		ScenarioID: scenarioID, ScriptID: script.ID, VUsers: 1,
-		RuntimeSettings: &RuntimeSettingsOverride{
-			HTTP: &dsl.HTTPConfig{Auth: dsl.AuthConfig{Password: "[REDACTED]"}},
-		},
-	}}); err != nil {
+	}, []storage.ScenarioScript{group}); err != nil {
 		t.Fatalf("SaveScenario(legacy): %v", err)
 	}
-
 	secrets := &runtimeProjectionSecretStore{values: make(map[string]string), attemptStore: records}
 	server := NewServer(ServerConfig{Store: records, MaxConcurrent: 2, ProjectSecretStore: secrets})
 	t.Cleanup(server.runner.beginShutdown)
-	secrets.mu.Lock()
-	createCalls := secrets.createCalls
-	secrets.mu.Unlock()
-	if createCalls != 0 {
-		t.Fatalf("legacy scenario repair made %d provider writes", createCalls)
-	}
+	return server, records, secrets, script, scenarioID, observed
+}
+
+func storedScenarioPayload(t *testing.T, records *storage.SQLiteStore, scenarioID string) string {
+	t.Helper()
 	full, scripts, err := records.GetScenario(scenarioID)
 	if err != nil {
 		t.Fatalf("GetScenario: %v", err)
 	}
-	payload, _ := json.Marshal(struct {
+	payload, err := json.Marshal(struct {
 		Scenario *storage.Scenario
 		Scripts  []storage.ScenarioScript
 	}{full, scripts})
-	if strings.Contains(string(payload), secret) || strings.Contains(string(payload), "[REDACTED]") {
-		t.Fatalf("legacy scenario repair retained credential material: %s", payload)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(payload), "{{secret."+runtimeOverrideSecretName(scenarioID, -1, "env.API_TOKEN")+"}}") ||
-		!strings.Contains(string(payload), "{{secret."+runtimeOverrideSecretName(scenarioID, 0, "http.auth.password")+"}}") {
-		t.Fatalf("legacy scenario repair did not persist deferred references: %s", payload)
+	return string(payload)
+}
+
+// runScenarioOnceForToken creates a run from the scenario, runs it and returns
+// the token the target received.
+func runScenarioOnceForToken(t *testing.T, server *Server, scenarioID string, observed chan string) string {
+	t.Helper()
+	testRun, err := server.runner.CreateTest(CreateTestRequest{
+		ScenarioID:    scenarioID,
+		creationActor: testCreationActor{Type: "user", Subject: "scenario-runner"},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest(scenario): %v", err)
+	}
+	server.runner.mu.RLock()
+	managed := server.runner.tests[testRun.ID]
+	server.runner.mu.RUnlock()
+	runEngine, err := server.runner.buildRunEngine(managed, nil)
+	if err != nil {
+		t.Fatalf("buildRunEngine: %v", err)
+	}
+	if _, err := runEngine.Run(context.Background()); err != nil {
+		t.Fatalf("run scenario test: %v", err)
+	}
+	select {
+	case value := <-observed:
+		return value
+	case <-time.After(2 * time.Second):
+		t.Fatal("scenario run did not reach target")
+	}
+	return ""
+}
+
+func TestLegacyScenarioRuntimeLiteralCredentialSurvivesReloadUnchangedAndMasked(t *testing.T) {
+	const secret = "legacy-scenario-plaintext"
+	server, records, secrets, _, scenarioID, observed := legacyRuntimeCredentialFixture(t, secret, false)
+	secrets.mu.Lock()
+	createCalls := secrets.createCalls
+	secrets.mu.Unlock()
+	if createCalls != 0 {
+		t.Fatalf("legacy scenario reload made %d provider writes", createCalls)
+	}
+	if err := server.runner.reloadStoredScenarios(); err != nil {
+		t.Fatalf("reloadStoredScenarios: %v", err)
+	}
+	payload := storedScenarioPayload(t, records, scenarioID)
+	// The literal row is left as stored: rewriting it to a reference the
+	// secret store does not hold would lose the credential.
+	if !strings.Contains(payload, `"API_TOKEN":"`+secret+`"`) || strings.Contains(payload, runtimeOverrideSecretName(scenarioID, -1, "env.API_TOKEN")) {
+		t.Fatalf("reload rewrote the literal root credential: %s", payload)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/scenarios/"+scenarioID, nil)
+	request.SetPathValue("id", scenarioID)
+	response := httptest.NewRecorder()
+	server.handleGetScenario(response, request)
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), secret) || !strings.Contains(response.Body.String(), "[REDACTED]") {
+		t.Fatalf("legacy literal read is not masked: %d %s", response.Code, response.Body.String())
+	}
+
+	if token := runScenarioOnceForToken(t, server, scenarioID, observed); token != secret {
+		t.Fatalf("run from the unsealed legacy row sent token %q, want the stored literal", token)
+	}
+}
+
+func TestLegacyScenarioRuntimeSentinelOnlyRowKeepsItsDeferredReference(t *testing.T) {
+	const secret = "legacy-scenario-plaintext"
+	_, records, _, _, scenarioID, _ := legacyRuntimeCredentialFixture(t, secret, true)
+	payload := storedScenarioPayload(t, records, scenarioID)
+	// A row holding only a [REDACTED] sentinel has no value to lose: it is
+	// rewritten to its deferred reference while the literal row stays as is.
+	if strings.Contains(payload, "[REDACTED]") || !strings.Contains(payload, "{{secret."+runtimeOverrideSecretName(scenarioID, 0, "http.auth.password")+"}}") {
+		t.Fatalf("reload did not repair the sentinel-only group row: %s", payload)
+	}
+	if !strings.Contains(payload, `"API_TOKEN":"`+secret+`"`) {
+		t.Fatalf("reload rewrote the literal root credential: %s", payload)
+	}
+}
+
+func TestLegacyScenarioRuntimeLiteralCredentialIsSealedOnNextSave(t *testing.T) {
+	const secret = "legacy-scenario-plaintext"
+	server, records, secrets, script, scenarioID, observed := legacyRuntimeCredentialFixture(t, secret, false)
+	stored, ok := server.runner.GetScenario(scenarioID)
+	if !ok {
+		t.Fatal("legacy scenario not loaded")
+	}
+	masked := maskStoredScenario(stored)
+	if masked.RuntimeSettings == nil || masked.RuntimeSettings.Env["API_TOKEN"] != "[REDACTED]" {
+		t.Fatalf("editor read of the legacy row = %#v, want a masked credential", masked.RuntimeSettings)
+	}
+	// The editor saves the masked body it read back unchanged.
+	if _, found, err := server.runner.UpdateScenario(scenarioID, CreateScenarioRequest{
+		Name: masked.Name, Duration: masked.Duration,
+		RuntimeSettings: masked.RuntimeSettings,
+		Groups:          []CreateGroupEntry{{ScriptID: script.ID, VUsers: 1}},
+		creationActor:   testCreationActor{Type: "user", Subject: "scenario-editor"},
+	}); err != nil || !found {
+		t.Fatalf("UpdateScenario(masked echo) = %t, %v", found, err)
+	}
+	payload := storedScenarioPayload(t, records, scenarioID)
+	if strings.Contains(payload, secret) || strings.Contains(payload, "[REDACTED]") {
+		t.Fatalf("save kept credential material in the row: %s", payload)
+	}
+	full, _, err := records.GetScenario(scenarioID)
+	if err != nil || full.RuntimeSettings == nil {
+		t.Fatalf("GetScenario after save: %#v, %v", full, err)
+	}
+	root := decodeStoredRuntimeSettings(full.RuntimeSettings)
+	if root == nil {
+		t.Fatal("saved scenario lost its root runtime settings")
+	}
+	reference := root.Env["API_TOKEN"]
+	name := strings.TrimSuffix(strings.TrimPrefix(reference, "{{secret."), "}}")
+	if !strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+		t.Fatalf("saved root credential = %q, want a controller reference", reference)
+	}
+	value, _, err := secrets.Get(context.Background(), storage.DefaultProjectID, name)
+	if err != nil || value != secret {
+		t.Fatalf("sealed legacy value %s = %q, %v; want the stored literal", name, value, err)
+	}
+	if token := runScenarioOnceForToken(t, server, scenarioID, observed); token != secret {
+		t.Fatalf("run from the sealed row sent token %q, want the stored literal", token)
 	}
 }
 

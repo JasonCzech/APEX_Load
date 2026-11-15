@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -341,5 +342,102 @@ func TestRuntimeCredentialRetirementKeepsAValueTheControllerDidNotCreate(t *test
 	f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "second")))
 	if _, kept := f.governed()[name]; !kept {
 		t.Fatalf("an operator-owned value %s was retired", name)
+	}
+}
+
+// listCountingTestStore counts full run listings.
+type listCountingTestStore struct {
+	*storage.SQLiteStore
+	lists int
+}
+
+func (s *listCountingTestStore) ListTests(projectID string, folderID *string) ([]*storage.TestRecord, error) {
+	s.lists++
+	return s.SQLiteStore.ListTests(projectID, folderID)
+}
+
+// The reference check before a superseded credential is retired reads only
+// the runs that mention it, not every run of the project, and still keeps a
+// value a stored run references.
+func TestScenarioCredentialRetirementReadsOnlyRunsThatMentionTheName(t *testing.T) {
+	f := newRotationFixture(t, "script-a")
+	scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "old-secret")))
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+	oldName, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+	for index, reference := range []string{"{{secret." + oldName + "}}", "unrelated"} {
+		run := &storage.TestRecord{
+			ID: fmt.Sprintf("33333333-3333-4333-8333-33333333333%d", index), Name: "stored run", Status: "COMPLETED",
+			ProjectID: storage.DefaultProjectID, ScenarioID: scenario.ID, StartTime: time.Now().UTC(),
+			Groups: []map[string]any{{"script_id": "script-a", "runtime_settings": map[string]any{"env": map[string]any{"API_TOKEN": reference}}}},
+		}
+		if err := f.records.SaveTest(run); err != nil {
+			t.Fatalf("SaveTest: %v", err)
+		}
+	}
+	counting := &listCountingTestStore{SQLiteStore: f.records.(*storage.SQLiteStore)}
+	f.server.runner.mu.Lock()
+	f.server.runner.testStore = counting
+	f.server.runner.mu.Unlock()
+
+	f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "new-secret")))
+	if counting.lists != 0 {
+		t.Fatalf("retirement listed every run of the project %d time(s)", counting.lists)
+	}
+	if value, ok := f.governed()[oldName]; !ok || value != "old-secret" {
+		t.Fatalf("credential a stored run references was removed: %q, %v", value, ok)
+	}
+}
+
+// A follower's scenario change cannot see a run the leader is creating from
+// the previous version, so it never retires a superseded credential itself:
+// it hands the name to the leader, which retires it after the grace period
+// unless a run stored by then references it.
+func TestFollowerScenarioChangeDefersCredentialRetirementToTheLeader(t *testing.T) {
+	for _, runReferences := range []bool{false, true} {
+		f := newRotationFixture(t, "script-a")
+		scenario, err := f.server.runner.StoreScenario(rotationScenario(tokenGroup("Group A", "script-a", "old-secret")))
+		if err != nil {
+			t.Fatalf("StoreScenario: %v", err)
+		}
+		oldName, _ := f.groupCredential(scenario.ID, "Group A", envToken)
+		f.server.runner.leadership = newExecutionLeadership(f.records.(*storage.SQLiteStore), "follower")
+		f.update(scenario.ID, rotationScenario(tokenGroup("Group A", "script-a", "new-secret")))
+		if value, ok := f.governed()[oldName]; !ok || value != "old-secret" {
+			t.Fatalf("a follower retired the superseded credential: %q, %v", value, ok)
+		}
+		attempts, err := f.records.(*storage.SQLiteStore).ListRuntimeSecretProvisioningAttempts()
+		if err != nil || len(attempts) != 1 || attempts[0].ResourceType != "scenario_retirement" || attempts[0].RefKey != scenario.ID {
+			t.Fatalf("follower retirement journal = %#v, %v", attempts, err)
+		}
+		if runReferences {
+			// The leader stored a run from the previous version meanwhile.
+			run := &storage.TestRecord{
+				ID: "44444444-4444-4444-8444-444444444444", Name: "leader run", Status: "QUEUED",
+				ProjectID: storage.DefaultProjectID, ScenarioID: scenario.ID, StartTime: time.Now().UTC(),
+				Groups: []map[string]any{{"script_id": "script-a", "runtime_settings": map[string]any{"env": map[string]any{"API_TOKEN": "{{secret." + oldName + "}}"}}}},
+			}
+			if err := f.records.SaveTest(run); err != nil {
+				t.Fatalf("SaveTest: %v", err)
+			}
+		}
+		f.server.runner.leadership = nil
+		if err := f.server.runner.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
+			t.Fatalf("reconcile before the grace period: %v", err)
+		}
+		if _, ok := f.governed()[oldName]; !ok {
+			t.Fatal("the leader retired the credential before the grace period ended")
+		}
+		if err := f.server.runner.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC().Add(runtimeOverrideSecretRetirementGrace + time.Second)); err != nil {
+			t.Fatalf("reconcile after the grace period: %v", err)
+		}
+		_, kept := f.governed()[oldName]
+		if kept != runReferences {
+			t.Fatalf("run references=%v: superseded credential kept=%v", runReferences, kept)
+		}
+		if attempts, err := f.records.(*storage.SQLiteStore).ListRuntimeSecretProvisioningAttempts(); err != nil || len(attempts) != 0 {
+			t.Fatalf("deferred retirement journal left behind: %#v, %v", attempts, err)
+		}
 	}
 }
