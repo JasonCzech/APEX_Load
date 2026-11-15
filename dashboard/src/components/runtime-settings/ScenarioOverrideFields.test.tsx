@@ -14,7 +14,6 @@ import {
   SecretOverrideInput,
   TriStateOverrideSelect,
 } from './ScenarioOverrideFields'
-import { effectiveRuntimeFieldLabel } from './effectiveRuntimeSummaryModel'
 import { formatOverrideEntryValue, formatOverrideValue, REDACTED_SECRET } from './scenarioOverrideValues'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

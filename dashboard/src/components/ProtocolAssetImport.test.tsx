@@ -1704,9 +1704,9 @@ describe('ProtocolAssetImport', () => {
       expect(container.textContent).toContain('This import review expires at')
       expect(container.textContent).toContain('(in 10 min)')
       // The runtime settings table with its canonical group navigation.
-      const groups = container.querySelector('nav[aria-label="Canonical runtime groups"]')
+      const groups = container.querySelector('nav[aria-label="Imported runtime settings sections"]')
       expect(groups).not.toBeNull()
-      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All groups', 'Think time']))
+      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All sections', 'Think time']))
       await act(async () => Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
         .find(label => label.textContent?.includes('unconfigured APEX settings'))?.querySelector('input')?.click())
       await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.import-category-nav button')).find(button => button.textContent?.startsWith('Think time'))!.click())

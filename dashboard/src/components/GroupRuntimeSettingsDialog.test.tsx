@@ -983,17 +983,16 @@ describe('GroupRuntimeSettingsDialog', () => {
     await flush()
 
     const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
-    const pacingTab = Array.from(dialog.querySelectorAll('button'))
-      .find(button => button.textContent?.trim() === 'Iteration Pacing') as HTMLButtonElement
+    const pacingTab = runtimePanelButton(dialog, 'Iteration pacing')
     await act(async () => {
       pacingTab.click()
     })
     const delayInput = Array.from(dialog.querySelectorAll('label'))
-      .find(label => label.textContent?.includes('Post-iteration delay (seconds)'))
+      .find(label => label.textContent?.includes('Post-iteration delay (ms)'))
       ?.querySelector('input') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-      setter?.call(delayInput, '9')
+      setter?.call(delayInput, '9000')
       delayInput.dispatchEvent(new Event('input', { bubbles: true }))
       delayInput.dispatchEvent(new Event('change', { bubbles: true }))
     })

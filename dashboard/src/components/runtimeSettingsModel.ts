@@ -1359,7 +1359,8 @@ export function sameRuntimeValue(left: unknown, right: unknown): boolean {
 }
 
 function cloneRuntimeValue<T>(value: T): T {
-  return value === undefined ? value : structuredClone(value)
+  // A primitive is immutable: only objects and arrays need a copy.
+  return value === null || typeof value !== 'object' ? value : structuredClone(value)
 }
 
 /** The wire key of a top-level override section (`browser` paths live in browser_config). */

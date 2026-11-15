@@ -1881,9 +1881,9 @@ describe('JMeterImport runtime settings for each generated script', () => {
     try {
       const only = generated('Browse')
       await review({ scripts: [only], script: only })
-      const groups = container.querySelector('nav[aria-label="Canonical runtime groups"]')
+      const groups = container.querySelector('nav[aria-label="Imported runtime settings sections"]')
       expect(groups).not.toBeNull()
-      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All groups', 'Target & identity', 'Run logic & pacing', 'Transport & connections']))
+      expect(Array.from(groups!.querySelectorAll('button')).map(item => item.firstChild?.textContent)).toEqual(expect.arrayContaining(['All sections', 'Target & identity', 'Run logic & pacing', 'Transport & connections']))
       expect(container.querySelector('nav[aria-label="Runtime categories"]')).not.toBeNull()
 
       await act(async () => button('Edit HTTP')!.click())
