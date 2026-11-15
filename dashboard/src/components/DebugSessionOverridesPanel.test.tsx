@@ -458,6 +458,13 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="debug-session-overrides-empty-group"]')?.textContent).toContain('Session overrides cover the base URL, HTTP, SOAP, think time, error handling and logging settings.')
     await render(<Harness script={{ ...SCRIPT, protocol: 'grpc' }} />)
     expect(field('base_url')).toBeTruthy()
+    // JMS scripts carry their provider variant; none reads a base URL.
+    for (const protocol of ['jms-solace', 'jms-ibmmq', 'jms-servicebus']) {
+      await render(<Harness script={{ ...SCRIPT, protocol }} />)
+      expect([protocol, field('base_url')]).toEqual([protocol, null])
+    }
+    await render(<Harness script={{ ...SCRIPT, protocol: 'http/2' }} />)
+    expect(field('base_url')).toBeTruthy()
   })
 
   it('clears every session override at once', async () => {

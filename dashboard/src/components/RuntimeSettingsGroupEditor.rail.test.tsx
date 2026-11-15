@@ -76,11 +76,11 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     expect(legend()).toEqual(['Test override', 'Engine default'])
 
     mount({ groups: [{ name: 'Scenario defaults', scriptId: 'scenario' }], applicableProtocols: ['http'], overrideLabel: 'Scenario default' })
-    expect(legend()).toEqual(['Scenario default', 'Script or engine default'])
+    expect(legend()).toEqual(['Scenario default', 'Script value'])
     expect(legend()).not.toContain('Session override')
 
     mount({ groups: [{ name: 'Entry overrides', scriptId: 'plan-entry-overrides' }], applicableProtocols: ALL_RUNTIME_SECTION_PROTOCOLS, overrideLabel: 'Entry override', scenarioDefault: { log_level: 'standard' } })
-    expect(legend()).toEqual(['Entry override', 'Scenario default', 'Script or engine default'])
+    expect(legend()).toEqual(['Entry override', 'Scenario default', 'Script value'])
   })
 
   it('finds a field by its on-screen label', () => {
@@ -352,5 +352,17 @@ describe('RuntimeSettingsGroupEditor canonical rail', () => {
     // render; equal content must not lay it over the script again.
     const keystroke = { ...props, scenarioDefault: largeLayer() as unknown as RuntimeSettingsOverride, overrides: [{ think_time: { mean_ms: 10 }, override_fields: ['think_time.mean_ms'] } as unknown as ScenarioRuntimeSettingsDraft] }
     expect(countSectionClones(() => mount(keystroke))).toBeLessThanOrEqual(6)
+  })
+})
+
+describe('rail search on a JMS group', () => {
+  it('does not offer the broker provider, which the override editor does not render', () => {
+    mount({ groups: [{ name: 'Orders', scriptId: 'j1', protocol: 'jms-solace' }] })
+    const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'JMS broker provider')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).toHaveLength(0)
   })
 })

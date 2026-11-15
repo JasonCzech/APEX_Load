@@ -174,9 +174,12 @@ func sensitiveEnvValue(value string) bool {
 	return sensitiveEnvValueUnder(runtimeCredentialRuleCurrent, value)
 }
 
-// sensitiveEnvValueUnder is sensitiveEnvValue with the names inside the value
-// (query parameters, JSON fields, name=value assignments) classified by rule.
-func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
+// credentialShapedEnvText reports the shape rules sensitiveEnvValue applies
+// first: an Authorization scheme prefix, a connection-string key marker, or
+// an AWS access key id (16 bytes or more). The dashboard mirrors exactly these
+// (hasCredentialShapedText); testdata/runtime_credential_vectors.json
+// credential_shaped_text pins both sides.
+func credentialShapedEnvText(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return false
@@ -186,7 +189,17 @@ func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
 		strings.Contains(lower, "sharedaccesskey=") || strings.Contains(lower, "accountkey=") || strings.Contains(lower, "sig=") {
 		return true
 	}
-	if (strings.HasPrefix(trimmed, "AKIA") || strings.HasPrefix(trimmed, "ASIA")) && len(trimmed) >= 16 {
+	return (strings.HasPrefix(trimmed, "AKIA") || strings.HasPrefix(trimmed, "ASIA")) && len(trimmed) >= 16
+}
+
+// sensitiveEnvValueUnder is sensitiveEnvValue with the names inside the value
+// (query parameters, JSON fields, name=value assignments) classified by rule.
+func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false
+	}
+	if credentialShapedEnvText(trimmed) {
 		return true
 	}
 	scrubbed := scrub.Value(trimmed, scrub.Policy{})

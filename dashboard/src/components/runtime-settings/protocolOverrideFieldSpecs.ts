@@ -238,7 +238,7 @@ export const PROTOCOL_OVERRIDE_FIELD_SPECS: Readonly<Record<ProtocolOverrideSpec
     { path: 'jms.client_id', label: 'JMS durable client ID', kind: 'text', group: 'JMS' },
     { path: 'jms.destination', label: 'Default JMS destination', kind: 'text', group: 'JMS' },
     { path: 'jms.destination_type', label: 'JMS destination type', kind: 'select', group: 'JMS', options: ['queue', 'topic'], defaultValue: 'queue' },
-    { path: 'jms.subscription', label: 'Topic subscription name', kind: 'text', group: 'JMS', shownWhen: jmsProviderIs('servicebus') },
+    { path: 'jms.subscription', label: 'Topic subscription name', kind: 'text', group: 'JMS' },
     { path: 'jms.reply_to', label: 'Default JMSReplyTo destination', kind: 'text', group: 'JMS' },
     { path: 'jms.acknowledgement', label: 'Session acknowledgement mode', kind: 'select', group: 'JMS', options: ['auto', 'dups_ok', 'client', 'transacted'], defaultValue: 'auto' },
     { path: 'jms.delivery_mode', label: 'Message delivery mode', kind: 'select', group: 'JMS', options: ['persistent', 'non_persistent'], defaultValue: 'persistent' },

@@ -315,6 +315,23 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(dialog.querySelector('[data-testid="redaction-rules-editor"]')).toBeNull()
   })
 
+  it('saves a group whose row lists environment variables without sending env or its paths', async () => {
+    let patchBody: PatchBody | undefined
+    mockGroupView({
+      test_id: 'env-row-run', group: 'G', protocol: 'http', status: 'QUEUED', editable: true,
+      runtime_settings: { override_fields: ['env.REGION', 'redaction_rules', 'pacing.type', 'pacing.delay_ms'], env: { REGION: 'west' }, redaction_rules: [{ name: 'card', pattern: '\\d{16}' }], pacing: { type: 'fixed_delay', delay_ms: 500 } },
+    }, body => { patchBody = body })
+    await act(async () => root.render(<GroupRuntimeSettingsDialog testId="env-row-run" groupName="G" onClose={() => {}} onSaved={() => {}} />))
+    await flush()
+    const dialog = document.querySelector('.group-run-settings-dialog') as HTMLElement
+    await act(async () => (dialog.querySelector('button[aria-label="Reset Pacing to inherited"]') as HTMLButtonElement).click())
+    await clickSave(dialog)
+    expect(patchBody?.fields).toEqual(['pacing'])
+    expect(patchBody?.runtime_settings.env).toBeUndefined()
+    expect(patchBody?.runtime_settings.redaction_rules).toBeUndefined()
+    expect((patchBody?.runtime_settings.override_fields ?? []).filter(path => path.startsWith('env') || path === 'redaction_rules')).toEqual([])
+  })
+
   it('names both pacing and kafka when a save edits both', async () => {
     let patchBody: PatchBody | undefined
     mockGroupView({ test_id: 'mixed-run', group: 'Orders', protocol: 'kafka', status: 'QUEUED', editable: true, runtime_settings: { pacing: { type: 'fixed_delay', delay_ms: 500 } } }, body => { patchBody = body })

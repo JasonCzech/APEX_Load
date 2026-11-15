@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
 import { draftTypedCredentialPaths, scenarioFormRuntimeRows, withoutRedactionMasks } from '../draftCredentialGuard'
 import { planEntryTypedCredentialPaths } from '../executionPlanRuntimeSecrets'
-import { freeTextSecretBearing, isCredentialShapedValue } from './protocolCredentialLeaves'
+import { freeTextSecretBearing, hasCredentialShapedText, isCredentialShapedValue } from './protocolCredentialLeaves'
 import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
 
 interface CredentialVectors {
@@ -13,6 +13,7 @@ interface CredentialVectors {
   free_text: { key: string, value: string, capability?: boolean, carries: boolean }[]
   env_values: { value: string, sensitive: boolean, server_only?: boolean }[]
   mask_sentinels: { value: string, carries: boolean }[]
+  credential_shaped_text: { value: string, shaped: boolean }[]
 }
 
 // The server's vectors are read at run time (pkg/api reads the same file), so
@@ -58,6 +59,16 @@ describe('runtime credential vectors shared with the server', () => {
     expect(vectors.free_text.length).toBeGreaterThan(0)
     for (const vector of vectors.free_text) {
       expect(freeTextSecretBearing(vector.key, vector.value, vector.capability ?? false), `${vector.key}=${vector.value}`).toBe(vector.carries)
+    }
+  })
+
+  // Go trimming (U+0085 trimmed, U+FEFF kept), Go case folding (U+0130 is i),
+  // one ASCII space after a scheme and byte lengths, as credentialShapedEnvText.
+  it('classifies credential-shaped text exactly like the server\'s first env value rules', async () => {
+    const vectors = await loadVectors()
+    expect(vectors.credential_shaped_text.length).toBeGreaterThan(0)
+    for (const vector of vectors.credential_shaped_text) {
+      expect(hasCredentialShapedText(vector.value), JSON.stringify(vector.value)).toBe(vector.shaped)
     }
   })
 

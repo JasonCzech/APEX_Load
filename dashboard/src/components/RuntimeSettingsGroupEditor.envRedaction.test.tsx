@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
-import { openRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
+import { openRuntimeView, shownRuntimeView } from './runtimeTabs/groupEditorTestNavigation'
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { runtimeDraftFromOverride } from './runtimeSettingsModel'
@@ -34,9 +34,9 @@ afterEach(() => {
 
 const HTTP_GROUP: RuntimeEditorGroup = { name: 'Checkout', scriptId: 's1', protocol: 'http', scriptConfig: { base_url: 'https://shop.example.test' } }
 
-interface HarnessProps { scenarioDefault?: RuntimeSettingsOverride; editsEnvAndRedaction?: boolean; credentialReferencesOnly?: boolean; initial?: ScenarioRuntimeSettingsDraft }
+interface HarnessProps { scenarioDefault?: RuntimeSettingsOverride; editsEnvAndRedaction?: boolean; credentialReferencesOnly?: boolean; initial?: ScenarioRuntimeSettingsDraft; focusRequest?: { paths: readonly string[] } }
 
-function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOnly, initial }: HarnessProps) {
+function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOnly, initial, focusRequest }: HarnessProps) {
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(initial)
   return (
     <RuntimeSettingsGroupEditor
@@ -47,6 +47,7 @@ function Harness({ scenarioDefault, editsEnvAndRedaction, credentialReferencesOn
       overrides={[draft]}
       editsEnvAndRedaction={editsEnvAndRedaction}
       credentialReferencesOnly={credentialReferencesOnly}
+      focusRequest={focusRequest}
       onChange={(_, next) => {
         latest = next
         setDraft(next)
@@ -263,5 +264,64 @@ describe('reset all to inherited', () => {
     expect(confirm()?.textContent).toContain('Environment variables and redaction rules are kept.')
     act(() => button('Reset all').click())
     expect(payload()).toEqual({ env: { FOO: 'bar' }, redaction_rules: [{ pattern: 'token=[^&]+' }], override_fields: ['env.FOO', 'redaction_rules'] })
+  })
+})
+
+describe('environment variables and redaction rules on the rail and in the summary', () => {
+  const ROW = { env: { REGION: 'west' }, redaction_rules: [{ pattern: 'token=[^&]+' }], override_fields: ['env.REGION', 'redaction_rules'] } as RuntimeSettingsOverride
+  const pillOverrides = (id: string) => container.querySelector(`[data-testid="runtime-settings-canonical-group-overrides-${id}"]`)?.textContent ?? ''
+  const search = (text: string) => {
+    const field = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
+    type(field, text)
+    return Array.from(container.querySelectorAll('[data-testid="runtime-settings-canonical-groups"] button[data-canonical-group]')).map(pill => pill.getAttribute('data-canonical-group'))
+  }
+
+  it('counts them on the pills of the groups that edit them and finds them in search', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW) })
+    expect(pillOverrides('target_identity')).toContain('1')
+    expect(pillOverrides('errors_logging_diagnostics')).toContain('1')
+    expect(search('Environment variables')).toEqual(['target_identity'])
+    expect(search('Redaction rules')).toEqual(['errors_logging_diagnostics'])
+  })
+
+  it('lists redaction rules in the summary with a reset', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW) })
+    openRuntimeView(container, 'summary')
+    const row = container.querySelector('[data-testid="runtime-summary-row-redaction_rules"]')
+    expect(row?.textContent).toContain('1 rule')
+    act(() => (row!.querySelector('button') as HTMLButtonElement).click())
+    expect(payload()).toEqual({ env: { REGION: 'west' }, override_fields: ['env.REGION'] })
+  })
+
+  it('offers no reset and says where to edit them on a host that cannot save them', () => {
+    mount({ initial: runtimeDraftFromOverride(ROW), editsEnvAndRedaction: false })
+    openRuntimeView(container, 'summary')
+    for (const testId of ['runtime-summary-row-env', 'runtime-summary-row-redaction_rules']) {
+      const row = container.querySelector(`[data-testid="${testId}"]`)
+      expect(row?.querySelector('button')).toBeNull()
+      expect(row?.textContent).toContain('Edit in the scenario editor')
+    }
+    expect(search('Environment variables')).toEqual([])
+  })
+
+  it('opens the group that edits a refused environment variable or the redaction rules on a plan entry focus request', () => {
+    const initial = runtimeDraftFromOverride({ env: { API_TOKEN: 'abc123' }, redaction_rules: [{ pattern: 'x' }], override_fields: ['env.API_TOKEN', 'redaction_rules'] } as RuntimeSettingsOverride)
+    mount({ credentialReferencesOnly: true, initial })
+    openRuntimeView(container, 'summary')
+    mount({ credentialReferencesOnly: true, initial, focusRequest: { paths: ['env.API_TOKEN'] } })
+    expect(shownRuntimeView(container)).toBe('target_identity')
+    mount({ credentialReferencesOnly: true, initial, focusRequest: { paths: ['redaction_rules'] } })
+    expect(shownRuntimeView(container)).toBe('errors_logging_diagnostics')
+  })
+
+  it('flags a typed credential-named variable on a plan entry and says the reference rule', () => {
+    mount({ credentialReferencesOnly: true, initial: runtimeDraftFromOverride({ env: { API_TOKEN: 'abc123' }, override_fields: ['env.API_TOKEN'] } as RuntimeSettingsOverride) })
+    openRuntimeView(container, 'target_identity')
+    const editor = container.querySelector('[data-testid="scenario-env-overrides"]')!
+    expect(editor.textContent).toContain('{{secret.NAME}} reference')
+    expect(editor.textContent).not.toContain('stored as a project secret')
+    expect(editor.querySelector('[role="alert"]')?.textContent).toContain('{{secret.NAME}} reference')
+    type(input('Environment variables API_TOKEN value'), '{{secret.API_TOKEN}}')
+    expect(editor.querySelector('[role="alert"]')).toBeNull()
   })
 })

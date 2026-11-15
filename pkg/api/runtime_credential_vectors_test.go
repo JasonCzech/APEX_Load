@@ -44,6 +44,10 @@ type runtimeCredentialVectors struct {
 		Value   string `json:"value"`
 		Carries bool   `json:"carries"`
 	} `json:"mask_sentinels"`
+	CredentialShapedText []struct {
+		Value  string `json:"value"`
+		Shaped bool   `json:"shaped"`
+	} `json:"credential_shaped_text"`
 }
 
 func loadRuntimeCredentialVectors(t *testing.T) runtimeCredentialVectors {
@@ -140,6 +144,24 @@ func TestRuntimeCredentialVectorsEnvValues(t *testing.T) {
 	for _, vector := range loadRuntimeCredentialVectors(t).EnvValues {
 		if got := sensitiveEnvValue(vector.Value); got != vector.Sensitive {
 			t.Errorf("sensitiveEnvValue(%q) = %v, want %v", vector.Value, got, vector.Sensitive)
+		}
+	}
+}
+
+// The shape rules sensitiveEnvValue applies first classify each vector as
+// the dashboard's hasCredentialShapedText does (Go trimming and case folding,
+// byte lengths).
+func TestRuntimeCredentialVectorsCredentialShapedText(t *testing.T) {
+	vectors := loadRuntimeCredentialVectors(t).CredentialShapedText
+	if len(vectors) == 0 {
+		t.Fatal("credential_shaped_text vectors are empty")
+	}
+	for _, vector := range vectors {
+		if got := credentialShapedEnvText(vector.Value); got != vector.Shaped {
+			t.Errorf("credentialShapedEnvText(%q) = %v, want %v", vector.Value, got, vector.Shaped)
+		}
+		if vector.Shaped && !sensitiveEnvValue(vector.Value) {
+			t.Errorf("sensitiveEnvValue(%q) = false for a credential-shaped value", vector.Value)
 		}
 	}
 }

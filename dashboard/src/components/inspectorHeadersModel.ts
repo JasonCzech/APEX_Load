@@ -1,5 +1,6 @@
 import type { HTTPConfig, ScriptActionDefinition, ScriptHeaderEntry } from '../types/scripts'
 import { isSensitiveCredentialPreviewKey, isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
+import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
 
 // Rows for the Request/Response inspector's header and form-field tables.
 // Values are shown exactly as the event carries them: a value the engine
@@ -77,7 +78,7 @@ const RUNTIME_SETTING_HEADERS: ReadonlyArray<[string, keyof HTTPConfig]> = [
 
 const UNKNOWN: InspectorValueSource = { kind: 'unknown', label: 'Unknown' }
 const COOKIE_JAR: InspectorValueSource = { kind: 'jar', label: 'Cookie jar' }
-const SCRIPT_DEFAULT: InspectorValueSource = { kind: 'default', label: 'Script default' }
+const SCRIPT_DEFAULT: InspectorValueSource = { kind: 'default', label: RUNTIME_VALUE_PROVENANCE_LABELS.script }
 
 // Form field names that hold a password but that the shared credential
 // classifier does not list (Salesforce's login form posts "pw").

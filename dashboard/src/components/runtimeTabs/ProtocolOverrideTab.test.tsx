@@ -111,8 +111,12 @@ describe('renderProtocolOverrideFields provider and mode fields', () => {
     expect(shownPaths('jms', ['jms-solace'])).toContain('jms.message_vpn')
     expect(shownPaths('jms', ['jms-servicebus'])).not.toContain('jms.message_vpn')
     expect(shownPaths('jms', ['jms-servicebus'], {}, ['jms.message_vpn'])).toContain('jms.message_vpn')
-    expect(shownPaths('jms', ['jms-servicebus'])).toContain('jms.subscription')
-    expect(shownPaths('jms', ['jms-solace'])).not.toContain('jms.subscription')
+  })
+
+  it('offers the topic subscription name to every JMS provider, whose topic consumers need one', () => {
+    for (const protocol of ['jms-solace', 'jms-ibmmq', 'jms-servicebus']) {
+      expect([protocol, shownPaths('jms', [protocol])]).toEqual([protocol, expect.arrayContaining(['jms.subscription'])])
+    }
   })
 
   it('offers Event Hubs processor and exclusive fields only in their consumer mode', () => {
