@@ -62,7 +62,7 @@ func (tr *TestRunner) EstimateDraftCapacity(req CreateTestRequest) (*DraftCapaci
 		TotalVUsers:           preview.TotalVUsers,
 		Duration:              preview.DurationStr,
 		ResourceBaseline:      preview.ResourceBaseline,
-		Groups:                preview.Groups,
+		Groups:                maskTestGroupsRuntimeSettings(preview.Groups),
 		Assignment:            cloneGeneratorAssignmentSettings(preview.Assignment),
 		Footprint:             buildScenarioFootprint(preview),
 		Recommendation:        snapshot.buildAssignmentRecommendation(preview),
