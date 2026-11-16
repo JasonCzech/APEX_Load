@@ -388,6 +388,10 @@ describe('ParameterDataDialog readOnly', () => {
     const btn = (label: string) =>
       Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === label)
 
+    expect(container.querySelector('[role="region"][aria-label="Data and parameters"]')).not.toBeNull()
+    expect(container.querySelector('.parameter-workspace-toolbar h3')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-toolbar p')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-toolbar [aria-label="Data workspace section"]')).not.toBeNull()
     expect(btn('+ Add parameter')).toBeUndefined()
     expect(btn('Delete parameter')).toBeUndefined()
     expect(btn('Add dataset')).toBeUndefined()
@@ -546,6 +550,12 @@ describe('ParameterDataDialog readOnly', () => {
     }
 
     await act(async () => renderWorkspace())
+
+    expect(container.querySelector('[role="region"][aria-label="Data and parameters"]')).not.toBeNull()
+    expect(container.querySelector('.parameter-workspace-toolbar h3')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-toolbar p')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-toolbar')?.textContent).not.toContain('Define parameters')
+    expect(container.querySelector('.parameter-workspace-toolbar [aria-label="Data workspace section"]')).not.toBeNull()
 
     expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
     expect(container.querySelector('.parameter-workspace-detail .parameter-data-selected-heading')).toBeNull()

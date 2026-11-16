@@ -390,7 +390,6 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
       >
         <div className="parameter-workspace-toolbar">
           <div className="parameter-workspace-toolbar-lead">
-            <div><h3>Data and parameters</h3><p>Define parameters, edit this script&apos;s datasets, and see the shared data its scenarios supply.</p></div>
             <div className="ux-segmented-control" role="group" aria-label="Data workspace section">
               <button
                 type="button"
