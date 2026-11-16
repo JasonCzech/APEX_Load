@@ -301,7 +301,12 @@ func buildAIAuthoringContract(now time.Time) AIAuthoringContractResponse {
 
 func (s *Server) handleAIPolicy(w http.ResponseWriter, r *http.Request) {
 	projectID := normalizeProjectID(r.URL.Query().Get("project_id"))
-	writeJSON(w, http.StatusOK, buildAIPolicyResponse(projectID, time.Now().UTC()))
+	var agentSettings *AIAgentSettings
+	if s != nil {
+		settings := s.systemSettingsDomainService().Get().AIAgent
+		agentSettings = &settings
+	}
+	writeJSON(w, http.StatusOK, buildAIPolicyResponseWithAgent(projectID, agentSettings, time.Now().UTC()))
 }
 
 // enforceAIPolicy verifies AI assistance is enabled and the provider is allowed by
@@ -320,6 +325,10 @@ func enforceAIPolicy(w http.ResponseWriter, policy AIPolicyResponse, provider st
 }
 
 func buildAIPolicyResponse(projectID string, now time.Time) AIPolicyResponse {
+	return buildAIPolicyResponseWithAgent(projectID, nil, now)
+}
+
+func buildAIPolicyResponseWithAgent(projectID string, agent *AIAgentSettings, now time.Time) AIPolicyResponse {
 	allowed := aiAllowedProvidersFromEnv()
 	redaction := strings.TrimSpace(os.Getenv("APEXLOAD_AI_REDACTION_POSTURE"))
 	if redaction == "" {
@@ -343,6 +352,27 @@ func buildAIPolicyResponse(projectID string, now time.Time) AIPolicyResponse {
 	if !enabled && status == "enabled" {
 		status = "disabled"
 	}
+	providerCards := []AIProviderCapabilityCard{
+		{Provider: defaultAIProvider, Status: "enabled", Capabilities: []string{"draft_generation", "repair_suggestions", "explain", "root_cause_summary", "golden_fixtures"}, Notes: []string{"No external network dependency.", "Deterministic local provider for governed authoring."}},
+		{Provider: mockedAIProvider, Status: "test_fixture", Capabilities: []string{"draft_generation", "repair_suggestions", "explain"}, Notes: []string{"Use in tests to prove provider contract stability."}},
+	}
+	if agent != nil && agent.Enabled {
+		norm := normalizeAIAgentSettings(*agent)
+		cardStatus := "enabled"
+		notes := []string{"Configured by system administrator under Settings -> AI agent.", "Receives only minimized runtime configuration with credentials and hostnames removed."}
+		if !enabled {
+			cardStatus = status
+		} else if !aiAgentProviderAllowedByPolicy(norm.Provider) {
+			cardStatus = "provider_not_allowed"
+			notes = append(notes, "Blocked by APEXLOAD_AI_ALLOWED_PROVIDERS policy.")
+		}
+		providerCards = append(providerCards, AIProviderCapabilityCard{
+			Provider:     norm.Provider,
+			Status:       cardStatus,
+			Capabilities: []string{"runtime_settings_chat"},
+			Notes:        notes,
+		})
+	}
 	return AIPolicyResponse{
 		SchemaVersion:         aiPolicySchemaVersion,
 		GeneratedAt:           now,
@@ -363,11 +393,8 @@ func buildAIPolicyResponse(projectID string, now time.Time) AIPolicyResponse {
 			{Key: "audit", Status: "enforced", Summary: "Draft, repair, explanation, and root-cause actions are auditable through the standard audit export."},
 			{Key: "deterministic_fixtures", Status: "available", Summary: "The deterministic local provider and mocked provider keep generated output stable for golden tests."},
 		},
-		ExportEndpoints: []string{"/api/v1/auth/audit-events", "/api/v1/auth/audit-events/export"},
-		ProviderCapabilities: []AIProviderCapabilityCard{
-			{Provider: defaultAIProvider, Status: "enabled", Capabilities: []string{"draft_generation", "repair_suggestions", "explain", "root_cause_summary", "golden_fixtures"}, Notes: []string{"No external network dependency.", "Designed for deterministic test coverage."}},
-			{Provider: mockedAIProvider, Status: "test_fixture", Capabilities: []string{"draft_generation", "repair_suggestions", "explain"}, Notes: []string{"Use in tests to prove provider contract stability."}},
-		},
+		ExportEndpoints:      []string{"/api/v1/auth/audit-events", "/api/v1/auth/audit-events/export"},
+		ProviderCapabilities: providerCards,
 	}
 }
 
@@ -734,12 +761,66 @@ func envBoolDisabled(key string) bool {
 	}
 }
 
+func aiAllowedProvidersEnvExplicit() ([]string, bool) {
+	raw := strings.TrimSpace(os.Getenv("APEXLOAD_AI_ALLOWED_PROVIDERS"))
+	if raw == "" {
+		return nil, false
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if provider := normalizeAIProvider(part); provider != "" && strings.TrimSpace(part) != "" {
+			out = append(out, provider)
+		}
+	}
+	return sortedUniqueStrings(out), true
+}
+
+func aiAgentProviderAllowedByPolicy(provider string) bool {
+	explicit, ok := aiAllowedProvidersEnvExplicit()
+	if !ok {
+		return true
+	}
+	target := normalizeAIAgentProvider(provider)
+	for _, allowed := range explicit {
+		if normalizeAIAgentProvider(allowed) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func enforceAIAgentPolicy(w http.ResponseWriter, projectID string, settings AIAgentSettings) bool {
+	if envBoolDisabled("APEXLOAD_AI_ENABLED") {
+		writeError(w, http.StatusForbidden, "AI assistance is disabled by policy")
+		return false
+	}
+	if projectID != "" && stringSliceContainsFold(aiDisabledProjectsFromEnv(), projectID) {
+		writeError(w, http.StatusForbidden, "AI assistance is disabled for this project by policy")
+		return false
+	}
+	normalized := normalizeAIAgentSettings(settings)
+	if !normalized.Enabled || normalized.Model == "" {
+		writeError(w, http.StatusServiceUnavailable, "AI agent is not configured by the system administrator")
+		return false
+	}
+	if !aiAgentProviderAllowedByPolicy(normalized.Provider) {
+		writeError(w, http.StatusForbidden, "configured AI agent provider is not allowed by APEXLOAD_AI_ALLOWED_PROVIDERS")
+		return false
+	}
+	return true
+}
+
 func aiWorkflowAuditEvents() []string {
 	return []string{
 		"ai.draft.generate",
 		"ai.repair.suggest",
 		"ai.explain",
 		"ai.root_cause.summarize",
+		"ai.agent.credentials.update",
+		"ai.agent.credentials.delete",
+		"ai.agent.test_connection",
+		"ai.agent.chat",
 		"script.authoring_session.approve",
 		"auth.audit_events.export",
 	}

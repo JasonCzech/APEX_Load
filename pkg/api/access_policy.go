@@ -585,7 +585,8 @@ func projectFilterNarrowsGlobalCollection(path string) bool {
 		"/api/v1/scenarios/load-models/support-matrix",
 		"/api/v1/scenarios/load-models/templates",
 		"/api/v1/scripts/authoring/templates",
-		"/api/v1/scripts/authoring/components":
+		"/api/v1/scripts/authoring/components",
+		"/api/v1/ai/agent/status":
 		return true
 	default:
 		return false

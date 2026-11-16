@@ -1861,9 +1861,10 @@ GitHub.com with OIDC and GHES with a scoped API key.
 | **Dynatrace** | Native SaaS Classic/Grail test monitoring; separate webhook notifications | [Monitoring setup](DYNATRACE.md), [Settings → Notification routes](#/settings?setting=notifications) |
 | **OpenTelemetry** | Opt-in OTLP traces from standalone controller and generators; metrics remain Prometheus, with no native OTLP metrics/log export | Deployment configuration |
 | **GitHub / GHES** | Script sync between a repository and a project, plus pull-request checks | [Settings → GitHub](#/settings?setting=github) |
+| **AI agent** | Advisory Runtime settings assistant backed by an admin-configured OpenAI-compatible model endpoint | [Settings → AI agent](#/settings?setting=ai-agent) |
 | **Kubernetes clusters** | Register AKS/EKS/generic control planes so an administrator can place generator pools on them with per-pool CPU, memory, and node placement | Admin cluster registry |
 
-Each has its own reference document: [Prometheus metrics](OBSERVABILITY_INTEGRATIONS.md#prometheus-scrape-endpoint), [Power BI](OBSERVABILITY_INTEGRATIONS.md#power-bi-publishing-workflow), [Dynatrace webhooks and monitoring](DYNATRACE.md), [OpenTelemetry](OBSERVABILITY_INTEGRATIONS.md#opentelemetry-tracing), [GitHub integration](CICD_INTEGRATION.md#github-enterprise-integration), and [Cluster connections](CLUSTERS_AND_CLOUD.md#cluster-connections--host-resource-allocation).
+Each has its own reference document: [Prometheus metrics](OBSERVABILITY_INTEGRATIONS.md#prometheus-scrape-endpoint), [Power BI](OBSERVABILITY_INTEGRATIONS.md#power-bi-publishing-workflow), [Dynatrace webhooks and monitoring](DYNATRACE.md), [OpenTelemetry](OBSERVABILITY_INTEGRATIONS.md#opentelemetry-tracing), [GitHub integration](CICD_INTEGRATION.md#github-enterprise-integration), [AI-assisted workflows](AI_ASSISTED_WORKFLOWS.md#runtime-settings-ai-agent), and [Cluster connections](CLUSTERS_AND_CLOUD.md#cluster-connections--host-resource-allocation).
 
 ## Troubleshooting And FAQ
 

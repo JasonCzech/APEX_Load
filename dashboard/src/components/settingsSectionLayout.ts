@@ -73,6 +73,7 @@ export const INTEGRATION_SETTINGS_SUBSECTIONS = [
   { id: 'dashboards', title: 'Dashboards' },
   { id: 'powerbi', title: 'Power BI' },
   { id: 'confluence', title: 'Confluence' },
+  { id: 'ai-agent', title: 'AI agent' },
   { id: 'notifications', title: 'Notifications' },
 ] as const
 

@@ -423,4 +423,55 @@ describe('settingsPageModel', () => {
     const passthrough = describeSettingsSaveError(400, 'general.api_endpoint is required')
     expect(passthrough).toEqual({ message: 'general.api_endpoint is required' })
   })
+
+  it('normalizes and validates ai_agent settings', () => {
+    const missing = normalizeDashboardSystemSettings({
+      ...DEFAULT_SETTINGS,
+      ai_agent: undefined,
+    })
+    expect(missing.ai_agent).toMatchObject({
+      enabled: false,
+      provider: 'openai_compatible',
+      base_url: 'https://api.openai.com/v1',
+      timeout_seconds: 30,
+      max_tokens: 2048,
+    })
+
+    const invalid = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      ai_agent: {
+        enabled: true,
+        provider: 'openai_compatible',
+        base_url: 'ftp://user:pass@llm.example.test/v1?x=1',
+        model: '',
+        api_key_env_var: 'NOT_APEXLOAD_PREFIX',
+        timeout_seconds: 200,
+        max_tokens: 12,
+        temperature: 2.5,
+      },
+    })
+    expect(invalid.map(i => i.field)).toEqual(expect.arrayContaining([
+      'ai_agent.base_url',
+      'ai_agent.timeout_seconds',
+      'ai_agent.max_tokens',
+      'ai_agent.temperature',
+      'ai_agent.api_key_env_var',
+      'ai_agent.model',
+    ]))
+
+    const valid = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      ai_agent: {
+        enabled: true,
+        provider: 'openai_compatible',
+        base_url: 'https://llm.example.test/v1',
+        model: 'gpt-4o-mini',
+        api_key_env_var: 'APEXLOAD_AI_KEY',
+        timeout_seconds: 45,
+        max_tokens: 2048,
+        temperature: 0,
+      },
+    })
+    expect(valid).toEqual([])
+  })
 })

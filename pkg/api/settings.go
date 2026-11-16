@@ -46,6 +46,7 @@ type SystemSettings struct {
 	OpenSearch       OpenSearchSettings       `json:"opensearch"`
 	Grafana          GrafanaSettings          `json:"grafana"`
 	PowerBI          PowerBISettings          `json:"powerbi"`
+	AIAgent          AIAgentSettings          `json:"ai_agent"`
 	ClientApp        ClientAppSettings        `json:"client_app"`
 	ClientDownloads  ClientDownloadsSettings  `json:"client_downloads"`
 	ScriptImports    ScriptImportSettings     `json:"script_imports"`
@@ -783,6 +784,7 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 		OpenSearch:       normalizeOpenSearchSettings(OpenSearchSettings{}),
 		Grafana:          normalizeGrafanaSettings(GrafanaSettings{}),
 		PowerBI:          defaultPowerBISettings(),
+		AIAgent:          defaultAIAgentSettings(),
 		ClientApp:        defaultClientAppSettings(),
 		ClientDownloads:  defaultClientDownloadsSettings(),
 		ScriptImports:    ScriptImportSettings{},
@@ -863,6 +865,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.OpenSearch = in.OpenSearch
 	out.Grafana = in.Grafana
 	out.PowerBI = in.PowerBI
+	out.AIAgent = cloneAIAgentSettings(in.AIAgent)
 	out.ClientApp = in.ClientApp
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
@@ -921,6 +924,7 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.OpenSearch = normalizeOpenSearchSettings(out.OpenSearch)
 	out.Grafana = normalizeGrafanaSettings(out.Grafana)
 	out.PowerBI = normalizePowerBISettings(out.PowerBI)
+	out.AIAgent = normalizeAIAgentSettings(out.AIAgent)
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
 
@@ -1083,6 +1087,9 @@ func validateSystemSettings(settings SystemSettings) error {
 		return err
 	}
 	if err := validatePowerBISettings(settings.PowerBI); err != nil {
+		return err
+	}
+	if err := validateAIAgentSettings(settings.AIAgent); err != nil {
 		return err
 	}
 	if err := validateClientAppSettings(settings.ClientApp); err != nil {
@@ -2072,6 +2079,7 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.OpenSearch = normalizeOpenSearchSettings(normalized.OpenSearch)
 	normalized.Grafana = normalizeGrafanaSettings(normalized.Grafana)
 	normalized.PowerBI = normalizePowerBISettings(normalized.PowerBI)
+	normalized.AIAgent = normalizeAIAgentSettings(normalized.AIAgent)
 	normalized.ClientApp = normalizeClientAppSettings(normalized.ClientApp)
 	normalized.ClientDownloads = normalizeClientDownloadsSettings(normalized.ClientDownloads)
 	if err := validateSystemSettings(normalized); err != nil {

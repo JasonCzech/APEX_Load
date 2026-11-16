@@ -256,6 +256,7 @@ type Server struct {
 	telemetryNotificationSlots        chan struct{}
 	accessReviewNotifyCancel          context.CancelFunc
 	authAudit                         auditThrottle
+	aiAgentRequests                   *aiAgentLimiter
 	fanoutCancel                      context.CancelFunc
 	fanoutSub                         FanoutSubscription
 	generatorInventoryCancel          context.CancelFunc
@@ -898,6 +899,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	s.reverseGenerators = generatorrpc.DefaultReverseRegistry
 	s.reverseTargetSessions = make(map[string]map[string]struct{})
+	s.aiAgentRequests = newAIAgentLimiter()
 	s.configureImportAssetObjectStore()
 
 	// Apply a persisted metadata cordon to the live drain state when a generator
@@ -1210,6 +1212,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(runArchiveAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(archiveRetentionAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(powerBIAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(aiAgentAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(confluenceAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(recordingProfileAPIRouteCatalog, standardRouteMiddleware)
 

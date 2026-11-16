@@ -820,6 +820,7 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 		schema,
 		"True when a write-only Dynatrace API token is stored for this webhook.",
 	)
+	addSystemSettingsAIAgentProjectionFields(schema, false)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -838,6 +839,7 @@ func addSystemSettingsUpdateCompatibilityFields(schema *oasSchema) {
 		schema,
 		"Response projection accepted and ignored when echoing system settings.",
 	)
+	addSystemSettingsAIAgentProjectionFields(schema, true)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -906,6 +908,36 @@ func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description
 		Type:        "boolean",
 		Description: description,
 	}
+}
+
+func addSystemSettingsAIAgentProjectionFields(schema *oasSchema, compatibilityOnly bool) {
+	if schema == nil {
+		return
+	}
+	aiAgent, ok := schema.Properties["ai_agent"]
+	if !ok {
+		return
+	}
+	if aiAgent.Properties == nil {
+		aiAgent.Properties = map[string]oasSchema{}
+	}
+	suffix := ""
+	if compatibilityOnly {
+		suffix = " (Response projection accepted and ignored when echoing system settings.)"
+	}
+	aiAgent.Properties["has_stored_api_key"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an encrypted AI agent API key is stored for the active provider and endpoint." + suffix,
+	}
+	aiAgent.Properties["has_env_api_key"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when api_key_env_var resolves to a non-empty environment variable value on the controller." + suffix,
+	}
+	aiAgent.Properties["key_storage_available"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when controller key wrapping is available to store write-only AI agent API keys." + suffix,
+	}
+	schema.Properties["ai_agent"] = aiAgent
 }
 
 // closeStructuredOpenAPISchema mirrors json.Decoder.DisallowUnknownFields for

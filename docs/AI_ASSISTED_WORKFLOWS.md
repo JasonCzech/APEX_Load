@@ -97,12 +97,21 @@ The bridge's default toolset, `agent`, is the curated result tools (`apex_run_br
 - **Browser intelligence and RCA v2 narration verification**: Agents query finalized browser findings, interaction patterns, journey accounting, synthetic/native HAR entries, and revisioned analysis policies (`run_archive_browser_findings`, `run_archive_browser_interactions`, `run_archive_journeys`, `run_archive_browser_har_entry`, `analysis_policy_*`). For root-cause analysis, agents trigger or read v2 assessments (`run_rca_analyze`, `run_rca_status`, `run_rca_assessment`), fetch the bounded `apexload.rca_bundle.v2` evidence bundle (`run_rca_bundle`), verify narrative citations and numeric rounding against that bundle (`run_rca_check_narration`), and persist immutable sidecar critiques (`run_rca_critique_add`, `run_rca_critiques`) without altering the underlying deterministic assessment.
 - **Two-tier agent safety fence**: Controller RBAC and token scopes remain authoritative, while the `mcp/` bridge enforces `confirm: true` on mutating tools and both `confirm: true` and a non-empty `reason` on destructive or administrative tools before any HTTP request is sent.
 
+## Runtime Settings AI Agent
+
+System administrators can configure an optional advisory LLM companion under **Settings → AI agent** (`openai_compatible` endpoints). The integration is disabled by default (`enabled: false`), remains subject to `APEXLOAD_AI_ENABLED` and `APEXLOAD_AI_DISABLED_PROJECTS` policy controls (`APEXLOAD_AI_ALLOWED_PROVIDERS` permits `openai_compatible` unless an explicit allowlist omits it), and uses direct HTTP/HTTPS transport without reading proxy environment variables (`https` required in production unless `APEXLOAD_AI_AGENT_ALLOW_INSECURE_HTTP=true`, custom CAs supported via `ca_cert_file`, cross-origin redirects blocked).
+
+- **Sealed credentials**: A write-only API key stored via **Settings → AI agent** is envelope-encrypted with `pkg/keywrap` outside `system_settings`, AAD-bound to provider and normalized `base_url`, and takes precedence over `APEXLOAD_*` controller environment variables (`api_key_env_var`).
+- **Context minimization**: Runtime-settings chat requests send only selected catalog field metadata/help, active protocol/group context, host-masked script `config` structure (`<host>` preserving scheme and ports, header/capability values redacted to `[present]`, credentials stripped via `pkg/scriptdisclosure`), and scrubbed config validation warnings—never action paths or bodies, parameters, CSV datasets, or environment values.
+- **Route contracts and RBAC**: Project-editor chat, global viewer status availability, and admin-only credential/connection-test endpoints are declared in the generated API reference (`docs/swagger.yaml` and `GET /api/v1/docs/endpoint-catalog`).
+
 ## Verification
 
 Current backend evidence:
 
 - `pkg/api/ai_assistance.go`
 - `pkg/api/ai_assistance_test.go`
+- `pkg/api/ai_agent_settings.go`, `pkg/api/ai_agent_credentials.go`, `pkg/api/ai_agent_provider.go`, `pkg/api/ai_agent_context.go`, `pkg/api/ai_agent_handlers.go`, `pkg/api/ai_agent_test.go`
 - `pkg/api/authoring_ai_guardrails.go`
 - `pkg/api/c4_analysis_integrations_test.go`
 

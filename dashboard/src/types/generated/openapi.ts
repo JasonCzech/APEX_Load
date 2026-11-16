@@ -646,6 +646,73 @@ export interface components {
 }
 
 export interface operations {
+  "handleAIAgentChat": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "model": string;
+            "provider": string;
+            "reply": string;
+            "usage"?: ({
+              "completion_tokens"?: number;
+              "prompt_tokens"?: number;
+              "total_tokens"?: number;
+            }) | null;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "502": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleAIAuthoringContract": {
     parameters?: never;
     requestBody?: never;
@@ -63147,6 +63214,39 @@ export interface operations {
       };
     };
   };
+  "handleDeleteAIAgentCredentials": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "has_stored_api_key": boolean;
+            "ok": boolean;
+            "updated_at"?: (string) | null;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleDeleteAnalysisPolicy": {
     parameters: {
       "path": {
@@ -76235,6 +76335,45 @@ export interface operations {
         };
       };
       "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetAIAgentStatus": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "configured": boolean;
+            "enabled": boolean;
+            "model"?: string;
+            "provider"?: string;
+            "status_reason": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -112551,6 +112690,21 @@ export interface operations {
         };
         content: {
           "application/json": {
+            "ai_agent": {
+              "api_key_env_var"?: string;
+              "base_url"?: string;
+              "ca_cert_file"?: string;
+              "enabled": boolean;
+              "has_env_api_key"?: boolean;
+              "has_stored_api_key"?: boolean;
+              "key_storage_available"?: boolean;
+              "max_tokens"?: number;
+              "model"?: string;
+              "provider"?: string;
+              "system_prompt"?: string;
+              "temperature"?: (number) | null;
+              "timeout_seconds"?: number;
+            };
             "archive_retention": {
               "default_retention_days": number;
               "enabled": boolean;
@@ -161342,6 +161496,58 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handlePutAIAgentCredentials": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "has_stored_api_key": boolean;
+            "ok": boolean;
+            "updated_at"?: (string) | null;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -215143,6 +215349,46 @@ export interface operations {
       };
     };
   };
+  "handleTestAIAgentConnection": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "error"?: string;
+            "latency_ms"?: number;
+            "model"?: string;
+            "ok": boolean;
+            "provider"?: string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleTestCloudConnection": {
     parameters: {
       "path": {
@@ -236486,6 +236732,21 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
+          "ai_agent"?: {
+            "api_key_env_var"?: string;
+            "base_url"?: string;
+            "ca_cert_file"?: string;
+            "enabled"?: boolean;
+            "has_env_api_key"?: boolean;
+            "has_stored_api_key"?: boolean;
+            "key_storage_available"?: boolean;
+            "max_tokens"?: number;
+            "model"?: string;
+            "provider"?: string;
+            "system_prompt"?: string;
+            "temperature"?: (number) | null;
+            "timeout_seconds"?: number;
+          };
           "archive_retention"?: {
             "default_retention_days"?: number;
             "enabled"?: boolean;
@@ -236673,6 +236934,21 @@ export interface operations {
         };
         content: {
           "application/json": {
+            "ai_agent": {
+              "api_key_env_var"?: string;
+              "base_url"?: string;
+              "ca_cert_file"?: string;
+              "enabled": boolean;
+              "has_env_api_key"?: boolean;
+              "has_stored_api_key"?: boolean;
+              "key_storage_available"?: boolean;
+              "max_tokens"?: number;
+              "model"?: string;
+              "provider"?: string;
+              "system_prompt"?: string;
+              "temperature"?: (number) | null;
+              "timeout_seconds"?: number;
+            };
             "archive_retention": {
               "default_retention_days": number;
               "enabled": boolean;
@@ -243090,6 +243366,12 @@ export interface paths {
   "/.well-known/apexload-ci": {
     "get": operations["handleCIWellKnown"];
   };
+  "/api/v1/ai/agent/chat": {
+    "post": operations["handleAIAgentChat"];
+  };
+  "/api/v1/ai/agent/status": {
+    "get": operations["handleGetAIAgentStatus"];
+  };
   "/api/v1/ai/authoring/contract": {
     "get": operations["handleAIAuthoringContract"];
   };
@@ -243700,6 +243982,13 @@ export interface paths {
   };
   "/api/v1/generator-gateway/connect": {
     "get": operations["handleGeneratorGatewayConnect"];
+  };
+  "/api/v1/integrations/ai-agent/credentials": {
+    "put": operations["handlePutAIAgentCredentials"];
+    "delete": operations["handleDeleteAIAgentCredentials"];
+  };
+  "/api/v1/integrations/ai-agent/test-connection": {
+    "post": operations["handleTestAIAgentConnection"];
   };
   "/api/v1/integrations/apm/profiles": {
     "get": operations["handleListAPMIntegrationProfiles"];

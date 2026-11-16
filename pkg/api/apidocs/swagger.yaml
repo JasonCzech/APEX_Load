@@ -2179,6 +2179,170 @@ paths:
       tags:
         - .well Known
       x-handler: handleCIWellKnown
+  /api/v1/ai/agent/chat:
+    post:
+      summary: AI Agent Chat
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleAIAgentChat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Handler-defined JSON request object.
+              additionalProperties: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model:
+                    type: string
+                  provider:
+                    type: string
+                  reply:
+                    type: string
+                  usage:
+                    type: object
+                    properties:
+                      completion_tokens:
+                        type: integer
+                        format: int64
+                      prompt_tokens:
+                        type: integer
+                        format: int64
+                      total_tokens:
+                        type: integer
+                        format: int64
+                    nullable: true
+                required:
+                  - model
+                  - provider
+                  - reply
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "502":
+          description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      tags:
+        - Ai
+      x-handler: handleAIAgentChat
+  /api/v1/ai/agent/status:
+    get:
+      summary: Get AI Agent Status
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetAIAgentStatus
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured:
+                    type: boolean
+                  enabled:
+                    type: boolean
+                  model:
+                    type: string
+                  provider:
+                    type: string
+                  status_reason:
+                    type: string
+                required:
+                  - configured
+                  - enabled
+                  - status_reason
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: project_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Ai
+      x-handler: handleGetAIAgentStatus
   /api/v1/ai/authoring/contract:
     get:
       summary: AI Authoring Contract
@@ -74011,6 +74175,195 @@ paths:
       tags:
         - Generator Gateway
       x-handler: handleGeneratorGatewayConnect
+  /api/v1/integrations/ai-agent/credentials:
+    delete:
+      summary: Delete AI Agent Credentials
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: write'
+      operationId: handleDeleteAIAgentCredentials
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  has_stored_api_key:
+                    type: boolean
+                  ok:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                required:
+                  - has_stored_api_key
+                  - ok
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: write'
+      tags:
+        - Integrations
+      x-handler: handleDeleteAIAgentCredentials
+    put:
+      summary: Put AI Agent Credentials
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: write'
+      operationId: handlePutAIAgentCredentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Handler-defined JSON request object.
+              additionalProperties: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  has_stored_api_key:
+                    type: boolean
+                  ok:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                required:
+                  - has_stored_api_key
+                  - ok
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: write'
+      tags:
+        - Integrations
+      x-handler: handlePutAIAgentCredentials
+  /api/v1/integrations/ai-agent/test-connection:
+    post:
+      summary: Test AI Agent Connection
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: write'
+      operationId: handleTestAIAgentConnection
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  latency_ms:
+                    type: integer
+                    format: int64
+                  model:
+                    type: string
+                  ok:
+                    type: boolean
+                  provider:
+                    type: string
+                required:
+                  - ok
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: write'
+      tags:
+        - Integrations
+      x-handler: handleTestAIAgentConnection
   /api/v1/integrations/apm/profiles:
     get:
       summary: List APM Integration Profiles
@@ -434836,6 +435189,44 @@ paths:
                 type: object
                 description: System settings document. notifications.webhooks[].api_token is always redacted to an empty string; a has_api_token boolean reports whether a token is stored.
                 properties:
+                  ai_agent:
+                    type: object
+                    properties:
+                      api_key_env_var:
+                        type: string
+                      base_url:
+                        type: string
+                      ca_cert_file:
+                        type: string
+                      enabled:
+                        type: boolean
+                      has_env_api_key:
+                        type: boolean
+                        description: True when api_key_env_var resolves to a non-empty environment variable value on the controller.
+                      has_stored_api_key:
+                        type: boolean
+                        description: True when an encrypted AI agent API key is stored for the active provider and endpoint.
+                      key_storage_available:
+                        type: boolean
+                        description: True when controller key wrapping is available to store write-only AI agent API keys.
+                      max_tokens:
+                        type: integer
+                        format: int64
+                      model:
+                        type: string
+                      provider:
+                        type: string
+                      system_prompt:
+                        type: string
+                      temperature:
+                        type: number
+                        format: double
+                        nullable: true
+                      timeout_seconds:
+                        type: integer
+                        format: int64
+                    required:
+                      - enabled
                   archive_retention:
                     type: object
                     properties:
@@ -435290,6 +435681,7 @@ paths:
                             - percentile
                             - phase
                 required:
+                  - ai_agent
                   - archive_retention
                   - auth
                   - capacity_planning
@@ -435344,6 +435736,43 @@ paths:
             schema:
               type: object
               properties:
+                ai_agent:
+                  type: object
+                  properties:
+                    api_key_env_var:
+                      type: string
+                    base_url:
+                      type: string
+                    ca_cert_file:
+                      type: string
+                    enabled:
+                      type: boolean
+                    has_env_api_key:
+                      type: boolean
+                      description: True when api_key_env_var resolves to a non-empty environment variable value on the controller. (Response projection accepted and ignored when echoing system settings.)
+                    has_stored_api_key:
+                      type: boolean
+                      description: True when an encrypted AI agent API key is stored for the active provider and endpoint. (Response projection accepted and ignored when echoing system settings.)
+                    key_storage_available:
+                      type: boolean
+                      description: True when controller key wrapping is available to store write-only AI agent API keys. (Response projection accepted and ignored when echoing system settings.)
+                    max_tokens:
+                      type: integer
+                      format: int64
+                    model:
+                      type: string
+                    provider:
+                      type: string
+                    system_prompt:
+                      type: string
+                    temperature:
+                      type: number
+                      format: double
+                      nullable: true
+                    timeout_seconds:
+                      type: integer
+                      format: int64
+                  additionalProperties: false
                 archive_retention:
                   type: object
                   properties:
@@ -435778,6 +436207,44 @@ paths:
                 type: object
                 description: 'Updated system settings document. Top-level sections omitted from the request body are preserved from the stored settings; send a section explicitly (e.g. "thresholds": {}) to reset it. notifications.webhooks[].api_token is always redacted in the response.'
                 properties:
+                  ai_agent:
+                    type: object
+                    properties:
+                      api_key_env_var:
+                        type: string
+                      base_url:
+                        type: string
+                      ca_cert_file:
+                        type: string
+                      enabled:
+                        type: boolean
+                      has_env_api_key:
+                        type: boolean
+                        description: True when api_key_env_var resolves to a non-empty environment variable value on the controller.
+                      has_stored_api_key:
+                        type: boolean
+                        description: True when an encrypted AI agent API key is stored for the active provider and endpoint.
+                      key_storage_available:
+                        type: boolean
+                        description: True when controller key wrapping is available to store write-only AI agent API keys.
+                      max_tokens:
+                        type: integer
+                        format: int64
+                      model:
+                        type: string
+                      provider:
+                        type: string
+                      system_prompt:
+                        type: string
+                      temperature:
+                        type: number
+                        format: double
+                        nullable: true
+                      timeout_seconds:
+                        type: integer
+                        format: int64
+                    required:
+                      - enabled
                   archive_retention:
                     type: object
                     properties:
@@ -436232,6 +436699,7 @@ paths:
                             - percentile
                             - phase
                 required:
+                  - ai_agent
                   - archive_retention
                   - auth
                   - capacity_planning
