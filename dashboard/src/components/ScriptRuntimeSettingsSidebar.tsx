@@ -1,75 +1,280 @@
-import type { ReactNode } from 'react'
-import type { ScriptDefinition } from '../types/scripts'
-import { formatScriptHTTPVersion } from './httpVersionModel'
-import { isHTTPFamilyProtocol, runtimeProtocolFamily } from './runtimeSettingsModel'
-import { buildScriptRuntimeSummary, formatRuntimeSettingStatusLabel } from './scriptEditorRuntimeSettingsModel'
+import { useEffect, useState } from 'react'
+import {
+  RUNTIME_CONFIG_GROUPS,
+  runtimeConfigField,
+  runtimeConfigFieldDisplayLabel,
+  type RuntimeConfigFieldMeta,
+} from '../types/generated/runtimeConfigCatalog'
+import type { RuntimeConfigFieldRichHelp } from '../types/generated/runtimeConfigHelp'
+import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
+import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
+import {
+  catalogFieldsForScript,
+  getCanonicalGroupForSection,
+  type CanonicalRuntimeGroupId,
+} from './runtime-settings/canonicalRuntimeTaxonomy'
+import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import './ScriptRuntimeSettingsSidebar.css'
 
-interface RuntimeParityEntry {
+type RichHelpLookup = (path: string) => RuntimeConfigFieldRichHelp | undefined
+
+let cachedRichHelpLookup: RichHelpLookup | null = null
+let pendingRichHelpLookup: Promise<RichHelpLookup> | null = null
+
+function loadRichHelpLookup(): Promise<RichHelpLookup> {
+  if (cachedRichHelpLookup) return Promise.resolve(cachedRichHelpLookup)
+  if (!pendingRichHelpLookup) {
+    pendingRichHelpLookup = import('../types/generated/runtimeConfigHelp').then(module => {
+      cachedRichHelpLookup = module.runtimeConfigRichHelp
+      return cachedRichHelpLookup
+    })
+  }
+  return pendingRichHelpLookup
+}
+
+export interface RuntimeParityEntry {
   area: string
   id: string
   status: string
 }
 
-interface ScriptRuntimeSettingsSidebarProps {
-  parityEntries: RuntimeParityEntry[]
+export interface ScriptRuntimeSettingsSidebarProps {
+  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol' | 'init' | 'actions' | 'teardown'>>
+  selectedFieldPath?: string | null
+  activeGroupId?: CanonicalRuntimeGroupId
+  activeSection?: RuntimeSettingsSectionId
+  activeHTTPTransportTab?: HTTPTransportTabId
+  onClearSelection?: () => void
+  parityEntries?: RuntimeParityEntry[]
   paritySummary?: string
-  readiness: ReactNode
-  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol'>>
   /** Opens the Imported Source Runtime Settings section for the full per-key list. */
   onOpenImportedSource?: () => void
 }
 
+function readConfigValueAtPath(config: ScriptConfig | undefined, path: string): unknown {
+  const trimmed = path.replace(/^config\./, '')
+  if (!trimmed) return undefined
+  let current: unknown = config
+  for (const segment of trimmed.split('.')) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined
+    if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined
+    current = (current as Record<string, unknown>)[segment]
+  }
+  return current
+}
+
+function isUnsetConfigValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true
+  if (Array.isArray(value)) return value.length === 0
+  if (typeof value === 'object') return Object.keys(value).length === 0
+  return false
+}
+
+function formatHelpValue(value: unknown, unit?: string, emptyLabel = 'Not set'): string {
+  if (value === undefined || value === null || value === '') return emptyLabel
+  if (typeof value === 'string' && value.trim() === '') return JSON.stringify(value)
+  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
+  if (Array.isArray(value)) return value.length === 0 ? emptyLabel : `${value.length} item${value.length === 1 ? '' : 's'}`
+  if (typeof value === 'object') return `${Object.keys(value).length} key${Object.keys(value).length === 1 ? '' : 's'}`
+  const raw = String(value)
+  if (unit === 'pct') return `${raw}%`
+  return unit ? `${raw} ${unit}` : raw
+}
+
+function formatRangeBounds(field: RuntimeConfigFieldMeta): string | null {
+  if (field.min === undefined && field.max === undefined) return null
+  const unitSuffix = field.unit ? (field.unit === 'pct' ? '%' : ` ${field.unit}`) : ''
+  const minText = field.min !== undefined
+    ? `${field.exclusive_min ? '>' : '≥'} ${field.min}${unitSuffix}`
+    : undefined
+  const maxText = field.max !== undefined
+    ? `${field.exclusive_max ? '<' : '≤'} ${field.max}${unitSuffix}`
+    : undefined
+  if (minText && maxText) return `${minText} to ${maxText}`
+  return minText ?? maxText ?? null
+}
+
+function resolveActiveOptionValue(
+  field: RuntimeConfigFieldMeta,
+  rawValue: unknown,
+  sensitive: boolean,
+): string | undefined {
+  const options = field.options ?? []
+  if (options.length === 0 || sensitive) return undefined
+  if (typeof rawValue === 'string' && options.includes(rawValue)) return rawValue
+  if (typeof rawValue === 'boolean' && options.includes(String(rawValue))) return String(rawValue)
+  if (rawValue === undefined || rawValue === null || rawValue === '') {
+    if (field.default !== undefined && options.includes(String(field.default))) return String(field.default)
+    if (options.includes('')) return ''
+  }
+  return undefined
+}
+
 export function ScriptRuntimeSettingsSidebar({
-  parityEntries,
-  paritySummary,
-  readiness,
   script,
+  selectedFieldPath,
+  activeGroupId,
+  activeSection = 'script_config',
+  activeHTTPTransportTab = 'request_defaults',
+  onClearSelection,
+  parityEntries = [],
+  paritySummary,
   onOpenImportedSource,
 }: ScriptRuntimeSettingsSidebarProps) {
-  const { httpProxySummary, logLevelLabel, runLogicLabel, thinkTimeLabel } = buildScriptRuntimeSummary(script)
-  const httpVersionSummary = formatScriptHTTPVersion(script.protocol, script.config.http?.version)
-  // HTTP version and the HTTP proxy are HTTP replay settings (an unset protocol
-  // is HTTP). A browser script takes its proxy from its browser settings;
-  // other protocols read neither.
-  const httpLike = isHTTPFamilyProtocol(script.protocol?.trim() || 'http')
-  const isBrowser = runtimeProtocolFamily(script.protocol) === 'browser'
-  const browserProxySummary = script.config.browser?.proxy?.server?.trim() ? 'Browser proxy configured' : 'Default'
-  return (
-    <>
-      <div className="utility-card">
-        <div className="utility-card-header">
-          <strong>Runtime summary</strong>
-          <span>{runLogicLabel}</span>
-        </div>
-        <ul className="utility-list">
-          <li className="utility-list-item">Think time: {thinkTimeLabel}</li>
-          <li className="utility-list-item">Log level: {logLevelLabel}</li>
-          {httpLike && <li className="utility-list-item">HTTP version: {httpVersionSummary}</li>}
-          {httpLike && <li className="utility-list-item">Proxy: {httpProxySummary}</li>}
-          {isBrowser && <li className="utility-list-item">Proxy: {browserProxySummary}</li>}
-        </ul>
+  const [richHelpLookup, setRichHelpLookup] = useState<RichHelpLookup | null>(() => cachedRichHelpLookup)
+
+  useEffect(() => {
+    if (richHelpLookup) return
+    let active = true
+    void loadRichHelpLookup()
+      .then(lookup => {
+        if (active) setRichHelpLookup(() => lookup)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [richHelpLookup])
+
+  const selectedField = selectedFieldPath ? runtimeConfigField(selectedFieldPath) : undefined
+  const resolvedGroupId = activeGroupId ?? getCanonicalGroupForSection(activeSection, activeHTTPTransportTab)
+  const group = RUNTIME_CONFIG_GROUPS.find(candidate => candidate.id === resolvedGroupId) ?? RUNTIME_CONFIG_GROUPS[0]
+  const parityNotice = parityEntries.length > 0 ? (
+    <div className="utility-subsection" data-testid="runtime-help-parity-notice">
+      <div className="utility-card-header">
+        <strong>Runtime parity</strong>
+        <span>{paritySummary || `${parityEntries.length} imported entries`}</span>
       </div>
-      {readiness}
-      {parityEntries.length > 0 && (
-        <div className="utility-card">
-          <div className="utility-card-header">
-            <strong>Runtime parity</strong>
-            <span>{paritySummary || 'No parity issues'}</span>
-          </div>
-          <ul className="utility-list">
-            {parityEntries.slice(0, 6).map(entry => (
-              <li key={`${entry.id}:runtime-sidebar`} className="utility-list-item">
-                {formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}
-              </li>
-            ))}
-          </ul>
-          {onOpenImportedSource && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenImportedSource}>
-              {parityEntries.length > 6 ? `View all ${parityEntries.length} in imported source settings` : 'View imported source settings'}
-            </button>
-          )}
+      {onOpenImportedSource && (
+        <div className="utility-inline-actions">
+          <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenImportedSource}>
+            View imported source settings
+          </button>
         </div>
       )}
-    </>
+    </div>
+  ) : null
+
+  if (!selectedField) {
+    const protocol = script.protocol || 'http'
+    const webSocketSteps = scriptUsesWebSocketSteps({
+      init: script.init ?? [],
+      actions: script.actions ?? [],
+      teardown: script.teardown ?? [],
+    })
+    const applicableCount = catalogFieldsForScript(protocol, 'author', { webSocketSteps })
+      .filter(field => field.group === group.id)
+      .length
+
+    return (
+      <div className="utility-card runtime-help-card" data-testid="runtime-help-overview">
+        <div className="utility-card-header">
+          <strong>{group.label}</strong>
+          <span className="ux-type-chip">{applicableCount} {applicableCount === 1 ? 'setting' : 'settings'}</span>
+        </div>
+        <p className="runtime-help-copy">{group.description}</p>
+        <p className="utility-empty-state">
+          Select or focus any setting in the main panel to view what it controls, its engine default, and the trade-offs of its options.
+        </p>
+        {parityNotice}
+      </div>
+    )
+  }
+
+  const sensitive = isSensitiveCatalogField(selectedField)
+  const rawValue = readConfigValueAtPath(script.config, selectedField.path)
+  const currentValueDisplay = sensitive
+    ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
+    : formatHelpValue(rawValue, selectedField.unit, 'Unset (uses default)')
+  const defaultValueDisplay = sensitive
+    ? 'None (sensitive)'
+    : selectedField.default !== undefined
+      ? formatHelpValue(selectedField.default, selectedField.unit)
+      : 'Protocol / automatic default'
+  const richHelp = richHelpLookup?.(selectedField.path)
+  const whatItDoes = richHelp?.what_it_does || selectedField.description || 'Configures this runtime setting for script execution.'
+  const activeOption = resolveActiveOptionValue(selectedField, rawValue, sensitive)
+  const rangeBounds = formatRangeBounds(selectedField)
+  const title = runtimeConfigFieldDisplayLabel(selectedField.path) ?? selectedField.label
+
+  return (
+    <div className="utility-card runtime-help-card" data-testid="runtime-field-help">
+      <div className="utility-card-header">
+        <div>
+          <strong>{title}</strong>
+          <div className="runtime-help-path">
+            <code>{selectedField.path}</code>
+          </div>
+        </div>
+        {onClearSelection && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClearSelection}>
+            Group overview
+          </button>
+        )}
+      </div>
+
+      <dl className="runtime-help-kv">
+        <div>
+          <dt>Current value</dt>
+          <dd data-testid="runtime-help-current-value">{currentValueDisplay}</dd>
+        </div>
+        {!sensitive && (
+          <div>
+            <dt>Engine default</dt>
+            <dd data-testid="runtime-help-engine-default">{defaultValueDisplay}</dd>
+          </div>
+        )}
+        {rangeBounds && (
+          <div>
+            <dt>Bounds</dt>
+            <dd>{rangeBounds}</dd>
+          </div>
+        )}
+      </dl>
+
+      <div className="utility-subsection">
+        <strong>What it does</strong>
+        <p className="runtime-help-copy">{whatItDoes}</p>
+      </div>
+
+      {richHelp?.implications && (
+        <div className="utility-subsection">
+          <strong>Implications</strong>
+          <p className="runtime-help-copy">{richHelp.implications}</p>
+        </div>
+      )}
+
+      {selectedField.options && selectedField.options.length > 0 && (
+        <div className="utility-subsection">
+          <strong>Available choices</strong>
+          <div className="utility-stack" data-testid="runtime-help-options">
+            {selectedField.options.map(option => {
+              const isCurrent = activeOption === option
+              const optionLabel = option === '' ? 'Unset (default)' : option
+              const note = richHelp?.option_notes?.[option]
+              return (
+                <div
+                  key={option || '__empty__'}
+                  className={`utility-suggestion-card runtime-help-option${isCurrent ? ' current' : ''}`}
+                  data-testid={`runtime-help-option-${option || 'unset'}`}
+                  data-current={isCurrent ? 'true' : undefined}
+                >
+                  <div className="runtime-help-option-head">
+                    <strong>{optionLabel}</strong>
+                    {isCurrent && <span className="ux-type-chip">Active</span>}
+                  </div>
+                  {note && <p>{note}</p>}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {parityNotice}
+    </div>
   )
 }
+
+export default ScriptRuntimeSettingsSidebar

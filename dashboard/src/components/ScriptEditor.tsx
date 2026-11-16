@@ -332,7 +332,7 @@ import {
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
 import { useEditorDialogRef } from './useEditorDialogRef'
-import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
+import { useRuntimeSettingsCompanionState } from './useRuntimeSettingsCompanionState'
 import { withScriptFieldValue } from './scriptFieldPath'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
@@ -359,6 +359,7 @@ const RecordingDiffPanel = lazy(() => import('./RecordingDiffPanel'))
 // The Runtime Settings document (every protocol's section editors) also loads
 // on demand; the editor preloads it on mount so the tab normally opens at once.
 const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
+const ScriptRuntimeSettingsSidebar = lazy(() => import('./ScriptRuntimeSettingsSidebar'))
 const DebugRuntimeSettingsWorkspace = lazy(() => import('./DebugRuntimeSettingsWorkspace'))
 const ScriptReplayDebuggerView = lazy(() => import('./ScriptReplayDebuggerView').then(module => ({ default: module.ScriptReplayDebuggerView })))
 // The Data and parameters document (dataset workspace, parameter form and
@@ -1781,6 +1782,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     selectHTTPTransportTab: setActiveHTTPTransportTab,
     selectSection: selectRuntimeSettingsSection,
   } = runtimeSettingsController
+  const runtimeCompanion = useRuntimeSettingsCompanionState(
+    scriptId || 'draft',
+    workspaceTab === 'author' && centerTabsState.activeTabId === 'runtime-settings',
+  )
   const [assistantChangeLog, setAssistantChangeLog] = useState<AssistantChangeLogItem[]>([])
   const [authoringComponents, setAuthoringComponents] = useState<AuthoringComponent[]>([])
   const [, setComponentLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -8877,6 +8882,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   useEffect(() => {
     void import('./RecordingDiffPanel').catch(() => {})
     void import('./ScriptRuntimeSettingsView').catch(() => {})
+    void import('./ScriptRuntimeSettingsSidebar').catch(() => {})
     void import('./DebugRuntimeSettingsWorkspace').catch(() => {})
     void import('./ScriptReplayDebuggerView').catch(() => {})
     void import('./ScriptEditorParameterDataDialog').catch(() => {})
@@ -9389,7 +9395,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case BROWSER_REPLAY_TAB_ID:
         return { kind: 'browser-replay', title: 'Browser Replay', railLabel: 'Replay' }
       case 'runtime-settings':
-        return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
+        return { kind: 'runtime-settings', title: 'Help', railLabel: 'Help' }
       default:
         return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
     }
@@ -9690,20 +9696,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         )
       case 'runtime-settings':
         return (
-          <ScriptRuntimeSettingsSidebar
-            parityEntries={importSummary.runtimeSettingsParity}
-            paritySummary={runtimeSettingParitySummary}
-            readiness={renderReadyToRunCard({ showChecklist: true })}
-            script={script}
-            // Only imported scripts have the read-only source panel; an authored
-            // script's parity entries are config-derived with no source rows to show.
-            onOpenImportedSource={script.metadata?.import?.preserved?.runtime_files
-              ? () => {
-                  openCenterTab('runtime-settings')
-                  selectRuntimeSettingsSection('imported_source')
-                }
-              : undefined}
-          />
+          <LazyLoadBoundary title="Runtime help could not be loaded.">
+            <Suspense fallback={<LoadingState what="runtime help" />}>
+              <ScriptRuntimeSettingsSidebar
+                activeGroupId={runtimeCompanion.activeGroupId}
+                activeHTTPTransportTab={activeHTTPTransportTab}
+                activeSection={activeRuntimeSettingsSection}
+                onClearSelection={runtimeCompanion.clearSelectedField}
+                parityEntries={importSummary.runtimeSettingsParity}
+                paritySummary={runtimeSettingParitySummary}
+                script={script}
+                selectedFieldPath={runtimeCompanion.selectedFieldPath}
+                // Only imported scripts have the read-only source panel; an authored
+                // script's parity entries are config-derived with no source rows to show.
+                onOpenImportedSource={script.metadata?.import?.preserved?.runtime_files
+                  ? () => {
+                      openCenterTab('runtime-settings')
+                      selectRuntimeSettingsSection('imported_source')
+                    }
+                  : undefined}
+              />
+            </Suspense>
+          </LazyLoadBoundary>
         )
       default:
         return null
@@ -10149,7 +10163,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           </div>
         </div>
       )}
-      {workspaceTab === 'author' && (authorRightSidebarCollapsed || !['signals', 'runtime-settings', 'browser-replay'].includes(authorRightSidebarContext.kind)) && (
+      {workspaceTab === 'author' && (authorRightSidebarCollapsed || !['signals', 'browser-replay'].includes(authorRightSidebarContext.kind)) && (
         <div className="script-readiness-proxy" hidden>
           {renderReadyToRunCard({ showChecklist: true })}
         </div>
@@ -10591,6 +10605,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         onSave={handleSave}
                         onSelectHTTPTransportTab={setActiveHTTPTransportTab}
                         onSelectSection={selectRuntimeSettingsSection}
+                        onActiveGroupChange={runtimeCompanion.setActiveGroupId}
+                        onSelectField={runtimeCompanion.setSelectedFieldPath}
                         onOpenDataAlias={alias => {
                           setDataWorkspaceSection('shared')
                           setSelectedSharedAlias(alias)

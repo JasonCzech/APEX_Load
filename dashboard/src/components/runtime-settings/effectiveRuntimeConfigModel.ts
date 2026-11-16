@@ -57,10 +57,11 @@ export interface EffectiveRuntimeConfigModel {
 
 export const SECRET_MASK = '••••••'
 
-function isSensitiveCatalogField(field: RuntimeConfigFieldMeta): boolean {
+export function isSensitiveCatalogField(field: RuntimeConfigFieldMeta): boolean {
   return Boolean(
     field.secret
     || field.sealed
+    || field.import_reference
     || isSensitiveCredentialPreviewName(field.path)
     || isSensitiveCredentialPreviewName(field.label)
     || isPasswordLikeFieldName(field.path)

@@ -13991,14 +13991,20 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedAuthoringScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime settings')
-    expect(configurationTab).toBeDefined()
+    const dslTab = findCenterTab(container, 'DSL')
+    expect(dslTab).toBeDefined()
     await act(async () => {
-      configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      dslTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    const insightsCompanionTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Script JSON companion panel"] button[role="tab"]'),
+    ).find(tab => tab.textContent === 'Insights')
+    if (insightsCompanionTab && insightsCompanionTab.getAttribute('aria-selected') !== 'true') {
+      await act(async () => {
+        insightsCompanionTab.click()
+      })
+    }
 
-    expect(container.querySelector('.actions-sidebar .editor-outline-nav')).not.toBeNull()
-    expect(container.querySelector('.actions-sidebar')?.textContent).not.toContain('Starter Blocks')
     expect(container.textContent).toContain('Ready for debug?')
     expect(container.textContent).not.toContain('Guided History')
     expect(container.textContent).not.toContain('Flow Assembly')
@@ -14008,6 +14014,22 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Correlation Inspector')
     expect(container.textContent).toContain('Parameter Source Inspector')
     expect(container.textContent).toContain('0 errors • 2 warnings')
+
+    const configurationTab = findCenterTab(container, 'Runtime settings')
+    expect(configurationTab).toBeDefined()
+    await act(async () => {
+      configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 25))
+    })
+
+    expect(container.querySelector('.actions-sidebar .editor-outline-nav')).not.toBeNull()
+    expect(container.querySelector('.actions-sidebar')?.textContent).not.toContain('Starter Blocks')
+    expect(container.textContent).toContain('Ready for debug?')
+    expect(container.querySelector('#script-details-panel .side-pane-header')?.textContent).toContain('Help')
+    expect(container.querySelector('#script-details-panel [data-testid="runtime-help-overview"]')?.textContent).toContain('Target & identity')
 
     // Imported parameter files are reviewed from the Parameters tab.
     await act(async () => {
@@ -14062,11 +14084,17 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedAuthoringScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime settings')
-    expect(configurationTab).toBeDefined()
     await act(async () => {
-      configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    const insightsCompanionTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Script JSON companion panel"] button[role="tab"]'),
+    ).find(tab => tab.textContent === 'Insights')
+    if (insightsCompanionTab && insightsCompanionTab.getAttribute('aria-selected') !== 'true') {
+      await act(async () => {
+        insightsCompanionTab.click()
+      })
+    }
 
     const normalizeButton = Array.from(container.querySelectorAll('button')).find(button =>
       button.textContent?.includes('Normalize Names'),
@@ -14084,6 +14112,9 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Login_Request')
     expect(container.textContent).toContain('Login_Request_2')
 
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === '+ Add Action')?.click() })
     expect(Array.from(document.querySelectorAll('button')).some(button => button.textContent?.includes('GET request'))).toBe(true)
     expect(Array.from(document.querySelectorAll('button')).some(button => button.textContent?.includes('Poll status'))).toBe(true)

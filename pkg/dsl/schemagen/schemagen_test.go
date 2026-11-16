@@ -82,6 +82,38 @@ func TestGeneratedConfigCatalogTSCarriesEveryRow(t *testing.T) {
 	}
 }
 
+// TestGeneratedConfigRichHelpTSIsFresh fails when the dashboard's generated
+// runtime settings rich-help module no longer matches pkg/dsl/config_catalog_help.go —
+// run `go run ./cmd/dslschema` to regenerate.
+func TestGeneratedConfigRichHelpTSIsFresh(t *testing.T) {
+	generated, err := GenerateConfigRichHelpTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(ConfigRichHelpTSPath)))
+	if err != nil {
+		t.Fatalf("read committed config rich help: %v (run `go run ./cmd/dslschema`)", err)
+	}
+	if !bytes.Equal(generated, committed) {
+		t.Fatalf("%s is stale — run `go run ./cmd/dslschema`", ConfigRichHelpTSPath)
+	}
+}
+
+// TestGeneratedConfigRichHelpTSCarriesEveryRow fails when a rich-help row is
+// missing from the generated TypeScript module.
+func TestGeneratedConfigRichHelpTSCarriesEveryRow(t *testing.T) {
+	generated, err := GenerateConfigRichHelpTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(generated)
+	for _, entry := range dsl.ConfigRichHelp() {
+		if !strings.Contains(text, `{"path":"`+entry.Path+`"`) {
+			t.Errorf("rich help %s missing from generated module", entry.Path)
+		}
+	}
+}
+
 // TestGeneratedReferenceTablesKeepTheirColumns fails when a field name or
 // description writes an unescaped pipe, which splits its row into extra cells.
 func TestGeneratedReferenceTablesKeepTheirColumns(t *testing.T) {

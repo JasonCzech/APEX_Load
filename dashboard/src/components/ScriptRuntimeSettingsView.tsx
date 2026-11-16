@@ -1,5 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { type HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import { KafkaRuntimeSection } from './KafkaRuntimeSection'
@@ -95,10 +96,6 @@ const RUNTIME_SUBSECTION_HEADINGS: Readonly<Record<RuntimeSettingsSectionId, str
   web_runtime: 'Web HTTP/HTML compatibility',
 }
 
-// The editor's right-sidebar summary lives in its own module so the editor can
-// load this view on demand while the sidebar stays in its own chunk.
-export { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
-
 export interface ScriptRuntimeSettingsViewProps {
   debugContext?: DebugRuntimeContext
   baselineConfig?: ScriptConfig
@@ -115,6 +112,8 @@ export interface ScriptRuntimeSettingsViewProps {
   onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
   onSelectHTTPTransportTab: (tab: HTTPTransportTabId) => void
   onSelectSection: (section: RuntimeSettingsSectionId) => void
+  onSelectField?: (fieldPath: string | null) => void
+  onActiveGroupChange?: (groupId: CanonicalRuntimeGroupId) => void
   onUpdateField?: (path: string, value: unknown) => void
   onUpdateProtocol?: (protocol: string) => void
   onUpdateScript?: (updater: (prev: ScriptDefinition) => ScriptDefinition) => void
@@ -127,6 +126,13 @@ export interface ScriptRuntimeSettingsViewProps {
   script: ScriptDefinition
   /** Show the script's settings without changing them (Debug). */
   readOnly?: boolean
+}
+
+function ActiveGroupSync({ groupId, onActiveGroupChange }: { groupId: CanonicalRuntimeGroupId; onActiveGroupChange?: (groupId: CanonicalRuntimeGroupId) => void }) {
+  useEffect(() => {
+    onActiveGroupChange?.(groupId)
+  }, [groupId, onActiveGroupChange])
+  return null
 }
 
 function ReadOnlyFieldset({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
@@ -148,6 +154,8 @@ export function ScriptRuntimeSettingsView({
   onAddHTTPRuntimeAction,
   onSelectHTTPTransportTab,
   onSelectSection,
+  onSelectField,
+  onActiveGroupChange,
   onUpdateField,
   onUpdateProtocol,
   onUpdateScript,
@@ -353,8 +361,25 @@ export function ScriptRuntimeSettingsView({
         section: panel.section,
         httpTransportTab: panel.httpTransportTab,
       })
+      onSelectField?.(null)
       selectRuntimeSettingsSection(panel.section)
       if (panel.httpTransportTab) setActiveHTTPTransportTab(panel.httpTransportTab)
+    }
+    const handleDetailInteraction = (target: EventTarget | null) => {
+      if (!onSelectField || !(target instanceof Element)) return
+      if (target.closest('.runtime-subcategory-tablist, .runtime-group-pointer, .runtime-field-evidence')) {
+        return
+      }
+      const tagged = target.closest('[data-catalog-path], [data-override-path]')
+      if (tagged) {
+        const rawPath = tagged.getAttribute('data-catalog-path') ?? tagged.getAttribute('data-override-path') ?? ''
+        const field = runtimeConfigField(rawPath)
+        onSelectField(field ? field.path : null)
+        return
+      }
+      if (target.closest('input, select, textarea, button, [role="radio"], [role="checkbox"], [role="switch"]')) {
+        onSelectField(null)
+      }
     }
     const subsection = (section: RuntimeSettingsSectionId, body: ReactNode, isHidden = false) => (
       <section
@@ -458,7 +483,14 @@ export function ScriptRuntimeSettingsView({
       </ReadOnlyFieldset>
     )
     return (
-      <div className="runtime-settings-detail" role="region" aria-labelledby="runtime-settings-active-heading" data-active-canonical-group={groupId}>
+      <div
+        className="runtime-settings-detail"
+        role="region"
+        aria-labelledby="runtime-settings-active-heading"
+        data-active-canonical-group={groupId}
+        onFocusCapture={event => handleDetailInteraction(event.target)}
+        onClickCapture={event => handleDetailInteraction(event.target)}
+      >
         <h3 id="runtime-settings-active-heading" className="runtime-active-heading">
           {group.label}
           {groupTimingIssueCount > 0 && <span className="runtime-settings-heading-issues">{` · ${groupTimingIssueCount} timing ${groupTimingIssueCount === 1 ? 'issue' : 'issues'}`}</span>}
@@ -553,10 +585,12 @@ export function ScriptRuntimeSettingsView({
   const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
     editorMode === 'debug' ? (
       <div className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }}>
+        <ActiveGroupSync groupId={groupId} onActiveGroupChange={onActiveGroupChange} />
         {workspaceContent(groupId)}
       </div>
     ) : (
       <section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime settings">
+        <ActiveGroupSync groupId={groupId} onActiveGroupChange={onActiveGroupChange} />
         {workspaceContent(groupId)}
       </section>
     )
@@ -577,7 +611,10 @@ export function ScriptRuntimeSettingsView({
       protocol={script.protocol}
       script={script}
       activeGroupId={lockedGroupId}
-      onSelectGroup={() => setSubcategoryGroupLock(null)}
+      onSelectGroup={() => {
+        setSubcategoryGroupLock(null)
+        onSelectField?.(null)
+      }}
       activeSection={activeSection}
       activeHTTPTransportTab={effectiveHTTPTransportTab}
       onSelectSection={selectRuntimeSettingsSection}
