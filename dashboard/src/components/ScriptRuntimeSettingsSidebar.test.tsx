@@ -6,10 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RUNTIME_CONFIG_GROUPS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { RuntimeSettingsCompanionHeader } from './RuntimeSettingsCompanionHeader'
 import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { useRuntimeSettingsCompanionState } from './useRuntimeSettingsCompanionState'
+
+const mockAgentApi = vi.hoisted(() => ({
+  getAIAgentStatus: vi.fn(),
+  getEffectiveAccess: vi.fn(),
+  sendAIAgentChat: vi.fn(),
+}))
+
+vi.mock('../hooks/api/useAIAgentApi', () => ({
+  useAIAgentApi: () => mockAgentApi,
+}))
 
 async function flushLazyHelp() {
   await act(async () => {
@@ -35,6 +46,29 @@ describe('ScriptRuntimeSettingsSidebar', () => {
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    mockAgentApi.getAIAgentStatus.mockReset().mockResolvedValue({
+      enabled: true,
+      configured: true,
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      status_reason: 'ready',
+    })
+    mockAgentApi.getEffectiveAccess.mockReset().mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'proj-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: true }] },
+        { id: 'system_configuration', name: 'System', description: '', operations: [{ id: 'manage_system', label: 'Manage system', allowed: true }] },
+      ],
+    })
+    mockAgentApi.sendAIAgentChat.mockReset().mockResolvedValue({
+      reply: 'TLS 1.2 is the engine default.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      usage: { prompt_tokens: 80, completion_tokens: 40, total_tokens: 120 },
+    })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -340,5 +374,311 @@ describe('ScriptRuntimeSettingsSidebar', () => {
       expectedElement?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(onSelectField).toHaveBeenCalledWith(expectedPath)
+  })
+
+  it('supports keyboard navigation across Help and Agent companion tabs', () => {
+    function HeaderHarness() {
+      const [tab, setTab] = useState<'help' | 'agent'>('help')
+      return <RuntimeSettingsCompanionHeader activeTab={tab} title={tab === 'agent' ? 'Agent' : 'Help'} onChange={setTab} />
+    }
+    act(() => {
+      root.render(<HeaderHarness />)
+    })
+
+    const helpTab = container.querySelector('#runtime-companion-tab-help') as HTMLButtonElement
+    const agentTab = container.querySelector('#runtime-companion-tab-agent') as HTMLButtonElement
+    expect(helpTab.getAttribute('aria-selected')).toBe('true')
+    expect(helpTab.tabIndex).toBe(0)
+    expect(agentTab.tabIndex).toBe(-1)
+
+    act(() => {
+      helpTab.focus()
+      helpTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(agentTab.getAttribute('aria-selected')).toBe('true')
+    expect(agentTab.tabIndex).toBe(0)
+    expect(helpTab.tabIndex).toBe(-1)
+
+    act(() => {
+      agentTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    })
+    expect(helpTab.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('lazily loads status only when Agent opens, seeds/focuses composer from Help, preserves state across tab switches, and clears cleanly', async () => {
+    let resolveChat!: (value: { reply: string; provider: string; model: string; usage: { total_tokens: number } }) => void
+    mockAgentApi.sendAIAgentChat.mockImplementationOnce(() => new Promise(resolve => {
+      resolveChat = resolve
+    }))
+
+    function CompanionHarness() {
+      const companion = useRuntimeSettingsCompanionState('script-1', true)
+      return (
+        <div>
+          <RuntimeSettingsCompanionHeader
+            activeTab={companion.activeTab}
+            title={companion.activeTab === 'agent' ? 'Agent' : 'Help'}
+            onChange={companion.setActiveTab}
+          />
+          <ScriptRuntimeSettingsSidebar
+            activeGroupId="security_proxy_auth"
+            activeTab={companion.activeTab}
+            onAskAgentAboutSetting={companion.askAgentAboutSetting}
+            onClearSelection={companion.clearSelectedField}
+            onSelectTab={companion.setActiveTab}
+            pendingPromptSeed={companion.pendingPromptSeed}
+            projectId="proj-1"
+            script={baseScript}
+            scriptId="script-1"
+            selectedFieldPath="config.http.tls.min_version"
+          />
+        </div>
+      )
+    }
+
+    act(() => {
+      root.render(<CompanionHarness />)
+    })
+    await flushLazyHelp()
+
+    // Status is not fetched while only Help has been viewed.
+    expect(mockAgentApi.getAIAgentStatus).not.toHaveBeenCalled()
+
+    const askButton = container.querySelector('[data-testid="runtime-help-ask-agent"]') as HTMLButtonElement
+    expect(askButton).toBeTruthy()
+    act(() => {
+      askButton.click()
+    })
+    await flushLazyHelp()
+
+    expect(mockAgentApi.getAIAgentStatus).toHaveBeenCalledWith('proj-1', expect.any(AbortSignal))
+    const agentPanel = container.querySelector('#runtime-companion-panel-agent') as HTMLDivElement
+    const helpPanel = container.querySelector('#runtime-companion-panel-help') as HTMLDivElement
+    expect(agentPanel.hidden).toBe(false)
+    expect(helpPanel.hidden).toBe(true)
+
+    const composer = agentPanel.querySelector('textarea') as HTMLTextAreaElement
+    expect(composer.value).toContain('Minimum TLS version')
+    expect(composer.value).toContain('config.http.tls.min_version')
+    expect(document.activeElement).toBe(composer)
+
+    const form = agentPanel.querySelector('form') as HTMLFormElement
+    act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(mockAgentApi.sendAIAgentChat).toHaveBeenCalledTimes(1)
+
+    // Switch back to Help while request is in flight, resolve, then return to Agent.
+    const helpTabBtn = container.querySelector('#runtime-companion-tab-help') as HTMLButtonElement
+    const agentTabBtn = container.querySelector('#runtime-companion-tab-agent') as HTMLButtonElement
+    act(() => {
+      helpTabBtn.click()
+    })
+    expect(helpPanel.hidden).toBe(false)
+    expect(agentPanel.hidden).toBe(true)
+
+    await act(async () => {
+      resolveChat({
+        reply: 'Use `1.2` for baseline TLS compatibility.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        usage: { total_tokens: 145 },
+      })
+      await Promise.resolve()
+    })
+
+    act(() => {
+      agentTabBtn.click()
+    })
+    const transcript = container.querySelector('[data-testid="runtime-agent-transcript"]')
+    expect(transcript?.textContent).toContain('Use 1.2 for baseline TLS compatibility.')
+    expect(transcript?.textContent).toContain('145 tokens')
+
+    const clearBtn = Array.from(agentPanel.querySelectorAll('button')).find(b => b.textContent === 'Clear') as HTMLButtonElement
+    act(() => {
+      clearBtn.click()
+    })
+    expect(container.querySelectorAll('[data-testid^="runtime-agent-turn-"]').length).toBe(0)
+  })
+
+  it.each([
+    { reason: 'not_configured', canAdmin: true, expectAdminLink: true, expectedText: 'not configured' },
+    { reason: 'not_configured', canAdmin: false, expectAdminLink: false, expectedText: 'not configured' },
+    { reason: 'disabled_by_policy', canAdmin: true, expectAdminLink: false, expectedText: 'APEXLOAD_AI_ENABLED' },
+    { reason: 'disabled_for_project', canAdmin: true, expectAdminLink: false, expectedText: 'APEXLOAD_AI_DISABLED_PROJECTS' },
+    { reason: 'provider_not_allowed', canAdmin: true, expectAdminLink: true, expectedText: 'APEXLOAD_AI_ALLOWED_PROVIDERS' },
+    { reason: 'missing_credential', canAdmin: true, expectAdminLink: true, expectedText: 'No usable API key' },
+  ])('renders status-driven barrier state for $reason (admin=$canAdmin)', async ({ reason, canAdmin, expectAdminLink, expectedText }) => {
+    mockAgentApi.getAIAgentStatus.mockResolvedValue({
+      enabled: false,
+      configured: reason !== 'not_configured',
+      status_reason: reason,
+    })
+    mockAgentApi.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', allowed: true }] },
+        { id: 'system_configuration', name: 'System', description: '', operations: [{ id: 'manage_system', allowed: canAdmin }] },
+      ],
+    })
+
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          activeTab="agent"
+          projectId="proj-1"
+          script={baseScript}
+          scriptId="script-1"
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    const banner = container.querySelector('[data-testid="runtime-agent-status-banner"]')
+    expect(banner?.textContent).toContain(expectedText)
+    expect(container.querySelector('#runtime-companion-panel-agent textarea')).toBeNull()
+    const adminLink = banner?.querySelector('a')
+    if (expectAdminLink) {
+      expect(adminLink?.getAttribute('href')).toContain('#/settings?setting=ai-agent')
+    } else {
+      expect(adminLink).toBeNull()
+    }
+  })
+
+  it('blocks composer for read-only viewers even when AI agent status is ready', async () => {
+    mockAgentApi.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', allowed: false }] },
+      ],
+    })
+
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          activeTab="agent"
+          projectId="proj-1"
+          script={baseScript}
+          scriptId="script-1"
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    expect(container.querySelector('[data-testid="runtime-agent-readonly-notice"]')?.textContent).toContain('Editor access required')
+    expect(container.querySelector('#runtime-companion-panel-agent textarea')).toBeNull()
+  })
+
+  it('renders assistant prose as safe plain-text nodes refusing raw HTML, images, and links', async () => {
+    mockAgentApi.sendAIAgentChat.mockResolvedValue({
+      reply: [
+        'Use `1.2` as baseline <script>alert(1)</script> and avoid [click](https://evil.test).',
+        '',
+        '- Check `max_version`',
+        '- Avoid <img src=x onerror=alert(1)> tags',
+        '',
+        '```json',
+        '{"min_version": "1.2"}',
+        '```',
+      ].join('\n'),
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      usage: { total_tokens: 120 },
+    })
+
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          activeTab="agent"
+          projectId="proj-1"
+          script={baseScript}
+          scriptId="script-1"
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    const composer = container.querySelector('#runtime-companion-panel-agent textarea') as HTMLTextAreaElement
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+    act(() => {
+      nativeSetter?.call(composer, 'Is 1.2 safe?')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      container.querySelector('#runtime-companion-panel-agent form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+
+    const transcript = container.querySelector('[data-testid="runtime-agent-transcript"]')!
+    expect(transcript.querySelectorAll('script, img, a').length).toBe(0)
+    expect(transcript.querySelectorAll('p').length).toBeGreaterThan(0)
+    expect(transcript.querySelectorAll('ul li').length).toBe(2)
+    expect(transcript.querySelectorAll('pre code').length).toBe(1)
+    expect(transcript.textContent).toContain('<script>alert(1)</script>')
+    expect(transcript.textContent).toContain('[click](https://evil.test)')
+    expect(transcript.textContent).toContain('120 tokens')
+  })
+
+  it('guards composer Enter submission against Shift+Enter and IME composition', async () => {
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          activeTab="agent"
+          projectId="proj-1"
+          script={baseScript}
+          scriptId="script-1"
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    const composer = container.querySelector('#runtime-companion-panel-agent textarea') as HTMLTextAreaElement
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+    act(() => {
+      nativeSetter?.call(composer, 'Explain timeout')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Shift+Enter does not submit.
+    act(() => {
+      composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }))
+    })
+    expect(mockAgentApi.sendAIAgentChat).not.toHaveBeenCalled()
+
+    // Active IME composition (isComposing / keyCode 229) does not submit.
+    const composingEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    Object.defineProperty(composingEvent, 'isComposing', { value: true })
+    act(() => {
+      composer.dispatchEvent(composingEvent)
+    })
+    expect(mockAgentApi.sendAIAgentChat).not.toHaveBeenCalled()
+
+    const key229 = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true })
+    act(() => {
+      composer.dispatchEvent(key229)
+    })
+    expect(mockAgentApi.sendAIAgentChat).not.toHaveBeenCalled()
+
+    // Enter immediately (<50ms) after compositionend does not submit.
+    const compEnd = new Event('compositionend', { bubbles: true })
+    Object.defineProperty(compEnd, 'timeStamp', { value: 1000 })
+    const soonEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    Object.defineProperty(soonEnter, 'timeStamp', { value: 1020 })
+    act(() => {
+      composer.dispatchEvent(compEnd)
+      composer.dispatchEvent(soonEnter)
+    })
+    expect(mockAgentApi.sendAIAgentChat).not.toHaveBeenCalled()
+
+    // Enter >= 50ms after compositionend submits cleanly.
+    const laterEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    Object.defineProperty(laterEnter, 'timeStamp', { value: 1100 })
+    await act(async () => {
+      composer.dispatchEvent(laterEnter)
+      await Promise.resolve()
+    })
+    expect(mockAgentApi.sendAIAgentChat).toHaveBeenCalledTimes(1)
   })
 })

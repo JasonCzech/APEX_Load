@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   RUNTIME_CONFIG_GROUPS,
   runtimeConfigField,
@@ -15,6 +15,8 @@ import {
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { RuntimeSettingsAgentPanel } from './RuntimeSettingsAgentPanel'
+import type { RuntimeAgentPromptSeed, RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
 import './ScriptRuntimeSettingsSidebar.css'
 
 type RichHelpLookup = (path: string) => RuntimeConfigFieldRichHelp | undefined
@@ -40,7 +42,13 @@ export interface RuntimeParityEntry {
 }
 
 export interface ScriptRuntimeSettingsSidebarProps {
-  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol' | 'init' | 'actions' | 'teardown'>>
+  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol' | 'init' | 'actions' | 'teardown' | 'name' | 'version' | 'parameters' | 'data_sources'>>
+  scriptId?: string | null
+  projectId?: string | null
+  activeTab?: RuntimeSettingsCompanionTab
+  onSelectTab?: (tab: RuntimeSettingsCompanionTab) => void
+  pendingPromptSeed?: RuntimeAgentPromptSeed | null
+  onAskAgentAboutSetting?: (promptText: string) => void
   selectedFieldPath?: string | null
   activeGroupId?: CanonicalRuntimeGroupId
   activeSection?: RuntimeSettingsSectionId
@@ -113,6 +121,12 @@ function resolveActiveOptionValue(
 
 export function ScriptRuntimeSettingsSidebar({
   script,
+  scriptId,
+  projectId,
+  activeTab: controlledActiveTab,
+  onSelectTab,
+  pendingPromptSeed: controlledPromptSeed,
+  onAskAgentAboutSetting,
   selectedFieldPath,
   activeGroupId,
   activeSection = 'script_config',
@@ -123,6 +137,10 @@ export function ScriptRuntimeSettingsSidebar({
   onOpenImportedSource,
 }: ScriptRuntimeSettingsSidebarProps) {
   const [richHelpLookup, setRichHelpLookup] = useState<RichHelpLookup | null>(() => cachedRichHelpLookup)
+  const [internalTab, setInternalTab] = useState<RuntimeSettingsCompanionTab>('help')
+  const [internalPromptSeed, setInternalPromptSeed] = useState<RuntimeAgentPromptSeed | null>(null)
+  const activeTab = controlledActiveTab ?? internalTab
+  const effectivePromptSeed = controlledPromptSeed ?? internalPromptSeed
 
   useEffect(() => {
     if (richHelpLookup) return
@@ -156,6 +174,19 @@ export function ScriptRuntimeSettingsSidebar({
     </div>
   ) : null
 
+  const triggerAskAgent = (promptText: string) => {
+    if (onAskAgentAboutSetting) {
+      onAskAgentAboutSetting(promptText)
+      return
+    }
+    onSelectTab?.('agent')
+    setInternalTab('agent')
+    setInternalPromptSeed(prev => ({ nonce: (prev?.nonce ?? 0) + 1, text: promptText }))
+  }
+
+  let helpContent: ReactNode
+  let selectedFieldTitle: string | undefined
+
   if (!selectedField) {
     const protocol = script.protocol || 'http'
     const webSocketSteps = scriptUsesWebSocketSteps({
@@ -167,7 +198,7 @@ export function ScriptRuntimeSettingsSidebar({
       .filter(field => field.group === group.id)
       .length
 
-    return (
+    helpContent = (
       <div className="utility-card runtime-help-card" data-testid="runtime-help-overview">
         <div className="utility-card-header">
           <strong>{group.label}</strong>
@@ -180,100 +211,158 @@ export function ScriptRuntimeSettingsSidebar({
         {parityNotice}
       </div>
     )
+  } else {
+    const sensitive = isSensitiveCatalogField(selectedField)
+    const rawValue = readConfigValueAtPath(script.config, selectedField.path)
+    const currentValueDisplay = sensitive
+      ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
+      : formatHelpValue(rawValue, selectedField.unit, 'Unset (uses default)')
+    const defaultValueDisplay = sensitive
+      ? 'None (sensitive)'
+      : selectedField.default !== undefined
+        ? formatHelpValue(selectedField.default, selectedField.unit)
+        : 'Protocol / automatic default'
+    const richHelp = richHelpLookup?.(selectedField.path)
+    const whatItDoes = richHelp?.what_it_does || selectedField.description || 'Configures this runtime setting for script execution.'
+    const activeOption = resolveActiveOptionValue(selectedField, rawValue, sensitive)
+    const rangeBounds = formatRangeBounds(selectedField)
+    const title = runtimeConfigFieldDisplayLabel(selectedField.path) ?? selectedField.label
+    selectedFieldTitle = title
+    const askPrompt = `Explain ${title} (${selectedField.path}) and the trade-offs of its options for this ${script.protocol || 'http'} script.`
+
+    helpContent = (
+      <div className="utility-card runtime-help-card" data-testid="runtime-field-help">
+        <div className="utility-card-header">
+          <div>
+            <strong>{title}</strong>
+            <div className="runtime-help-path">
+              <code>{selectedField.path}</code>
+            </div>
+          </div>
+          {onClearSelection && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onClearSelection}>
+              Group overview
+            </button>
+          )}
+        </div>
+
+        <dl className="runtime-help-kv">
+          <div>
+            <dt>Current value</dt>
+            <dd data-testid="runtime-help-current-value">{currentValueDisplay}</dd>
+          </div>
+          {!sensitive && (
+            <div>
+              <dt>Engine default</dt>
+              <dd data-testid="runtime-help-engine-default">{defaultValueDisplay}</dd>
+            </div>
+          )}
+          {rangeBounds && (
+            <div>
+              <dt>Bounds</dt>
+              <dd>{rangeBounds}</dd>
+            </div>
+          )}
+        </dl>
+
+        <div className="utility-subsection">
+          <strong>What it does</strong>
+          <p className="runtime-help-copy">{whatItDoes}</p>
+        </div>
+
+        {richHelp?.implications && (
+          <div className="utility-subsection">
+            <strong>Implications</strong>
+            <p className="runtime-help-copy">{richHelp.implications}</p>
+          </div>
+        )}
+
+        {selectedField.options && selectedField.options.length > 0 && (
+          <div className="utility-subsection">
+            <strong>Available choices</strong>
+            <div className="utility-stack" data-testid="runtime-help-options">
+              {selectedField.options.map(option => {
+                const isCurrent = activeOption === option
+                const optionLabel = option === '' ? 'Unset (default)' : option
+                const note = richHelp?.option_notes?.[option]
+                return (
+                  <div
+                    key={option || '__empty__'}
+                    className={`utility-suggestion-card runtime-help-option${isCurrent ? ' current' : ''}`}
+                    data-testid={`runtime-help-option-${option || 'unset'}`}
+                    data-current={isCurrent ? 'true' : undefined}
+                  >
+                    <div className="runtime-help-option-head">
+                      <strong>{optionLabel}</strong>
+                      {isCurrent && <span className="ux-type-chip">Active</span>}
+                    </div>
+                    {note && <p>{note}</p>}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="utility-subsection">
+          <div className="utility-inline-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              data-testid="runtime-help-ask-agent"
+              onClick={() => triggerAskAgent(askPrompt)}
+            >
+              Ask agent about this setting
+            </button>
+          </div>
+        </div>
+
+        {parityNotice}
+      </div>
+    )
   }
 
-  const sensitive = isSensitiveCatalogField(selectedField)
-  const rawValue = readConfigValueAtPath(script.config, selectedField.path)
-  const currentValueDisplay = sensitive
-    ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
-    : formatHelpValue(rawValue, selectedField.unit, 'Unset (uses default)')
-  const defaultValueDisplay = sensitive
-    ? 'None (sensitive)'
-    : selectedField.default !== undefined
-      ? formatHelpValue(selectedField.default, selectedField.unit)
-      : 'Protocol / automatic default'
-  const richHelp = richHelpLookup?.(selectedField.path)
-  const whatItDoes = richHelp?.what_it_does || selectedField.description || 'Configures this runtime setting for script execution.'
-  const activeOption = resolveActiveOptionValue(selectedField, rawValue, sensitive)
-  const rangeBounds = formatRangeBounds(selectedField)
-  const title = runtimeConfigFieldDisplayLabel(selectedField.path) ?? selectedField.label
-
   return (
-    <div className="utility-card runtime-help-card" data-testid="runtime-field-help">
-      <div className="utility-card-header">
-        <div>
-          <strong>{title}</strong>
-          <div className="runtime-help-path">
-            <code>{selectedField.path}</code>
-          </div>
-        </div>
-        {onClearSelection && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClearSelection}>
-            Group overview
-          </button>
-        )}
+    <>
+      <div
+        id="runtime-companion-panel-help"
+        role="tabpanel"
+        aria-labelledby="runtime-companion-tab-help"
+        hidden={activeTab !== 'help'}
+      >
+        {helpContent}
       </div>
-
-      <dl className="runtime-help-kv">
-        <div>
-          <dt>Current value</dt>
-          <dd data-testid="runtime-help-current-value">{currentValueDisplay}</dd>
-        </div>
-        {!sensitive && (
-          <div>
-            <dt>Engine default</dt>
-            <dd data-testid="runtime-help-engine-default">{defaultValueDisplay}</dd>
-          </div>
-        )}
-        {rangeBounds && (
-          <div>
-            <dt>Bounds</dt>
-            <dd>{rangeBounds}</dd>
-          </div>
-        )}
-      </dl>
-
-      <div className="utility-subsection">
-        <strong>What it does</strong>
-        <p className="runtime-help-copy">{whatItDoes}</p>
+      <div
+        id="runtime-companion-panel-agent"
+        role="tabpanel"
+        aria-labelledby="runtime-companion-tab-agent"
+        hidden={activeTab !== 'agent'}
+        className="runtime-agent-tabpanel"
+      >
+        <RuntimeSettingsAgentPanel
+          active={activeTab === 'agent'}
+          script={{
+            name: script.name || 'Untitled script',
+            version: script.version || '1.0.0',
+            protocol: script.protocol || 'http',
+            config: script.config,
+            init: script.init,
+            actions: script.actions ?? [],
+            teardown: script.teardown,
+            parameters: script.parameters,
+            data_sources: script.data_sources,
+          }}
+          scriptId={scriptId}
+          projectId={projectId}
+          activeGroupId={group.id}
+          activeGroupLabel={group.label}
+          activeSection={activeSection}
+          selectedFieldPath={selectedFieldPath}
+          selectedFieldTitle={selectedFieldTitle}
+          pendingPromptSeed={effectivePromptSeed}
+        />
       </div>
-
-      {richHelp?.implications && (
-        <div className="utility-subsection">
-          <strong>Implications</strong>
-          <p className="runtime-help-copy">{richHelp.implications}</p>
-        </div>
-      )}
-
-      {selectedField.options && selectedField.options.length > 0 && (
-        <div className="utility-subsection">
-          <strong>Available choices</strong>
-          <div className="utility-stack" data-testid="runtime-help-options">
-            {selectedField.options.map(option => {
-              const isCurrent = activeOption === option
-              const optionLabel = option === '' ? 'Unset (default)' : option
-              const note = richHelp?.option_notes?.[option]
-              return (
-                <div
-                  key={option || '__empty__'}
-                  className={`utility-suggestion-card runtime-help-option${isCurrent ? ' current' : ''}`}
-                  data-testid={`runtime-help-option-${option || 'unset'}`}
-                  data-current={isCurrent ? 'true' : undefined}
-                >
-                  <div className="runtime-help-option-head">
-                    <strong>{optionLabel}</strong>
-                    {isCurrent && <span className="ux-type-chip">Active</span>}
-                  </div>
-                  {note && <p>{note}</p>}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {parityNotice}
-    </div>
+    </>
   )
 }
 

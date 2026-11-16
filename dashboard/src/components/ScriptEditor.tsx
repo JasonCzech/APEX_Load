@@ -333,6 +333,7 @@ import {
 } from './scriptEditorParameterDataModel'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import { useRuntimeSettingsCompanionState } from './useRuntimeSettingsCompanionState'
+import { RuntimeSettingsCompanionHeader } from './RuntimeSettingsCompanionHeader'
 import { withScriptFieldValue } from './scriptFieldPath'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
@@ -9395,7 +9396,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case BROWSER_REPLAY_TAB_ID:
         return { kind: 'browser-replay', title: 'Browser Replay', railLabel: 'Replay' }
       case 'runtime-settings':
-        return { kind: 'runtime-settings', title: 'Help', railLabel: 'Help' }
+        return runtimeCompanion.activeTab === 'agent'
+          ? { kind: 'runtime-settings', title: 'Agent', railLabel: 'Agent' }
+          : { kind: 'runtime-settings', title: 'Help', railLabel: 'Help' }
       default:
         return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
     }
@@ -9696,16 +9699,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         )
       case 'runtime-settings':
         return (
-          <LazyLoadBoundary title="Runtime help could not be loaded.">
-            <Suspense fallback={<LoadingState what="runtime help" />}>
+          <LazyLoadBoundary title="Runtime companion could not be loaded.">
+            <Suspense fallback={<LoadingState what="runtime companion" />}>
               <ScriptRuntimeSettingsSidebar
                 activeGroupId={runtimeCompanion.activeGroupId}
                 activeHTTPTransportTab={activeHTTPTransportTab}
                 activeSection={activeRuntimeSettingsSection}
+                activeTab={runtimeCompanion.activeTab}
+                onAskAgentAboutSetting={runtimeCompanion.askAgentAboutSetting}
                 onClearSelection={runtimeCompanion.clearSelectedField}
+                onSelectTab={runtimeCompanion.setActiveTab}
                 parityEntries={importSummary.runtimeSettingsParity}
                 paritySummary={runtimeSettingParitySummary}
+                pendingPromptSeed={runtimeCompanion.pendingPromptSeed}
+                projectId={projectId}
                 script={script}
+                scriptId={scriptId}
                 selectedFieldPath={runtimeCompanion.selectedFieldPath}
                 // Only imported scripts have the read-only source panel; an authored
                 // script's parity entries are config-derived with no source rows to show.
@@ -10780,6 +10789,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       hasDetailsTab={hasScriptJsonDetailsTab}
                       title={authorRightSidebarContext.title}
                       onChange={setScriptJsonSidebarTab}
+                    />
+                  ) : centerTabsState.activeTabId === 'runtime-settings' ? (
+                    <RuntimeSettingsCompanionHeader
+                      activeTab={runtimeCompanion.activeTab}
+                      title={authorRightSidebarContext.title}
+                      onChange={runtimeCompanion.setActiveTab}
                     />
                   ) : (
                     <span>{authorRightSidebarContext.title}</span>
