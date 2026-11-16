@@ -95,7 +95,7 @@ func TestLiveTableFrozenSeedIgnoresLaterPoolEdits(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer release()
-			rows, _, err := liveTableExportRows(table, table.Stats().Revision)
+			rows, _, err := liveTableExportRows(context.Background(), table, table.Stats().Revision)
 			if err != nil {
 				t.Fatal(err)
 			}

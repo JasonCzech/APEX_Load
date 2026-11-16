@@ -3,18 +3,17 @@ import { useMemo, useState } from 'react'
 import { useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import type { Application, Project } from '../types'
 import CorrelationRulesetPanel from './CorrelationRulesetPanel'
-import DataPoolsManager from './DataPoolsManager'
 import ObjectRepositoryPanel from './ObjectRepositoryPanel'
-import ProjectLiveTablesPanel from './ProjectLiveTablesPanel'
 import ProjectSecretsPanel from './ProjectSecretsPanel'
 import SavedBlocksPanel from './SavedBlocksPanel'
-import { DEFAULT_SHARED_ASSETS_SECTION, SHARED_ASSET_SECTIONS, sharedAssetsHref, type SharedAssetsSection } from './sharedAssetsNavigation'
+import TestDataSection from './TestDataSection'
+import { DEFAULT_SHARED_ASSETS_SECTION, SHARED_ASSET_SECTIONS, sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 import './SharedAssetsPage.css'
 
 /** What the viewer may change, by the API's own operations. */
 export interface SharedAssetsPermissions {
-  /** Pools and live tables: editors and up. */
+  /** Data pools and project live tables (Test data): editors and up. */
   manageDataPools: boolean
   /** Secrets to add, rule sets, object repositories and saved blocks: editors and up. */
   manageScripts: boolean
@@ -26,13 +25,15 @@ export interface SharedAssetsPermissions {
  * Shared assets: what a project's scripts and scenarios share, one section
  * per kind, each editable as the viewer's role allows.
  */
-export default function SharedAssetsPage({ activeProject, applications = [], section, resourceId, permissions }: {
+export default function SharedAssetsPage({ activeProject, applications = [], section, resourceId, kind, permissions }: {
   activeProject?: Project | null
   /** The project's applications, whose secrets override the project's. */
   applications?: Application[]
   section?: SharedAssetsSection
   /** A row the address names: a pool, a live table or an application. */
   resourceId?: string
+  /** Test data's filter on arrival. */
+  kind?: TestDataKind
   permissions: SharedAssetsPermissions
 }) {
   const current = section ?? DEFAULT_SHARED_ASSETS_SECTION
@@ -63,19 +64,17 @@ export default function SharedAssetsPage({ activeProject, applications = [], sec
         {entry.usage && <p id="shared-assets-usage" className="shared-assets-usage">{entry.usage}</p>}
         {!activeProject
           ? <p>Select a project to see what its scripts and scenarios share.</p>
-          : <SharedAssetSection key={`${activeProject.id}:${current}:${resourceId || ''}`} section={current} project={activeProject} applications={applications} resourceId={resourceId} permissions={permissions} />}
+          : <SharedAssetSection key={`${activeProject.id}:${current}:${kind || ''}:${resourceId || ''}`} section={current} project={activeProject} applications={applications} resourceId={resourceId} kind={kind} permissions={permissions} />}
       </section>
     </div>
   </div>
 }
 
 /** One section's panel, on the page or in a dialog over the page that asked for it. */
-export function SharedAssetSection({ section, project, applications, resourceId, permissions }: { section: SharedAssetsSection; project: Project; applications: Application[]; resourceId?: string; permissions: SharedAssetsPermissions }) {
+export function SharedAssetSection({ section, project, applications, resourceId, kind, permissions }: { section: SharedAssetsSection; project: Project; applications: Application[]; resourceId?: string; kind?: TestDataKind; permissions: SharedAssetsPermissions }) {
   switch (section) {
     case 'test-data':
-      return <DataPoolsManager activeProject={project} projects={[project]} preferredPoolId={resourceId} canManage={permissions.manageDataPools} />
-    case 'live-tables':
-      return <ProjectLiveTablesPanel projectId={project.id} projectName={project.name} canCreate={permissions.manageDataPools} selectedId={resourceId} />
+      return <TestDataSection project={project} canManage={permissions.manageDataPools} resourceId={resourceId} initialKind={kind} />
     case 'secrets':
       return <SecretsSection project={project} applications={applications} applicationId={resourceId} canCreate={permissions.manageScripts} canRotate={permissions.manageProjects} />
     case 'correlation-rules':

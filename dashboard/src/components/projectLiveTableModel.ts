@@ -1,4 +1,10 @@
+import { secureRandomUuid } from '../utils/secureUuid'
 import type { ProjectLiveTableCreate, ProjectLiveTableView } from '../types/projectLiveTables'
+
+/** The navigation guard id of a project's "New project live table" draft. */
+export function projectLiveTableCreateGuardId(projectId: string | undefined): string {
+  return `project-live-table-create-${projectId || 'none'}`
+}
 
 export function projectTableCreateErrors(value: ProjectLiveTableCreate): string[] {
   const errors: string[] = []
@@ -24,3 +30,10 @@ export function projectTableLifecycleBlock(table: ProjectLiveTableView, action: 
 
 /** Revisions remain strings, including values beyond JavaScript’s safe integer range. */
 export function decimalInteger(value: string): boolean { return value.length <= 20 && /^-?(0|[1-9]\d*)$/.test(value) && value !== '-0' && BigInt(value) >= -(2n ** 63n) && BigInt(value) <= 2n ** 63n - 1n }
+
+/** A random version-4 UUID for a request identity, also over plain HTTP. */
+export function randomRequestKey(): string {
+  const key = secureRandomUuid()
+  if (!key) throw new Error('This browser has no secure random source for a request identity.')
+  return key
+}

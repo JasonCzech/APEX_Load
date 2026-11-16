@@ -1464,6 +1464,7 @@ func explicitRequestRequiredFields(method, path string, properties map[string]oa
 		"POST /api/v1/projects/{id}/live-tables":                                                        {"name", "columns"},
 		"POST /api/v1/projects/{id}/live-tables/{tableID}/mutations":                                    {"idempotency_key", "issued_at", "expected_instance_id", "expected_revision", "operation"},
 		"POST /api/v1/projects/{id}/live-tables/{tableID}/lifecycle":                                    {"action", "expected_config_revision", "expected_instance_id", "expected_revision", "reason"},
+		"POST /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool":                                 {"idempotency_key", "expected_instance_id", "output_pool_name"},
 		"PUT /api/v1/data-pools/{id}":                                                                   {"updated_at"},
 		"POST /api/v1/data-pools/{id}/rows":                                                             {"data"},
 		"PUT /api/v1/data-pools/{id}/rows/{row_id}":                                                     {"data", "version"},

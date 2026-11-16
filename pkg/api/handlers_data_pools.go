@@ -109,13 +109,52 @@ type dataPoolRowsResponse struct {
 	NextCursor string                       `json:"next_cursor"`
 }
 
+// dataPoolListEntry is a pool as the list shows it. RowCount is the pool's
+// stored row count, every row included (also rows a run skips); it is absent
+// when the storage backend cannot report it. It lives on this list-only type,
+// not on storage.SharedDataPool, so a create request cannot set it and a
+// single-pool read never reports a stale zero.
+type dataPoolListEntry struct {
+	*storage.SharedDataPool
+	RowCount *int64 `json:"row_count,omitempty" openapi:"readonly"`
+}
+
+type dataPoolListResponse struct {
+	DataPools []dataPoolListEntry `json:"data_pools"`
+	Count     int                 `json:"count"`
+}
+
+// dataPoolEntryLister reads pools with their row counts in one query.
+type dataPoolEntryLister interface {
+	ListDataPoolEntries(includeArchived bool, projectID string) ([]storage.DataPoolListEntry, error)
+}
+
 func (s *Server) handleListDataPools(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"data_pools": []*storage.SharedDataPool{}, "count": 0})
+		writeJSON(w, http.StatusOK, dataPoolListResponse{DataPools: []dataPoolListEntry{}})
 		return
 	}
 	includeArchived := r.URL.Query().Get("include_archived") == "true"
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	if lister, ok := s.store.(dataPoolEntryLister); ok {
+		entries, err := lister.ListDataPoolEntries(includeArchived, projectID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out := dataPoolListResponse{DataPools: make([]dataPoolListEntry, 0, len(entries))}
+		normalizedProjectID := normalizeProjectID(projectID)
+		for _, entry := range entries {
+			if projectID != "" && normalizeProjectID(entry.Pool.ProjectID) != normalizedProjectID {
+				continue
+			}
+			rowCount := entry.RowCount
+			out.DataPools = append(out.DataPools, dataPoolListEntry{SharedDataPool: entry.Pool, RowCount: &rowCount})
+		}
+		out.Count = len(out.DataPools)
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	var pools []*storage.SharedDataPool
 	var err error
 	if projectID != "" {
@@ -144,10 +183,12 @@ func (s *Server) handleListDataPools(w http.ResponseWriter, r *http.Request) {
 		}
 		pools = filtered
 	}
-	if pools == nil {
-		pools = []*storage.SharedDataPool{}
+	out := dataPoolListResponse{DataPools: make([]dataPoolListEntry, 0, len(pools))}
+	for _, pool := range pools {
+		out.DataPools = append(out.DataPools, dataPoolListEntry{SharedDataPool: pool})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data_pools": pools, "count": len(pools)})
+	out.Count = len(out.DataPools)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleCreateDataPool(w http.ResponseWriter, r *http.Request) {

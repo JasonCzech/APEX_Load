@@ -49,6 +49,22 @@ export interface ProjectLiveTableLifecycle {
   expected_revision: string
   reason: string
 }
+/** Save one consistent snapshot of an instance as a new data pool; the table is not changed. */
+export interface ProjectLiveTableSaveAsPool {
+  /** Canonical UUID; the same key, table and instance always name the same new pool. */
+  idempotency_key: string
+  expected_instance_id: string
+  output_pool_name: string
+}
+export interface ProjectLiveTableSaveAsPoolResponse {
+  data_pool: import('./dataPools').SharedDataPool
+  row_count: number
+  /** Rows workers held leased when the table was read; saved as disabled rows, which runs skip. */
+  leased_rows?: number
+  /** The revision saved; absent when an earlier attempt with the same key had already saved. */
+  revision?: string
+  replayed: boolean
+}
 export interface ProjectLiveTableRows {
   rows: ProjectLiveTableRow[]
   columns: string[]

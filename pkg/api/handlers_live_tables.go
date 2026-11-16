@@ -239,7 +239,7 @@ func (s *Server) handleExportLiveTable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rows, columns, err := liveTableExportRows(table, revision)
+	rows, columns, err := liveTableExportRows(r.Context(), table, revision)
 	current := readCurrent()
 	release()
 	if err != nil {
@@ -268,22 +268,55 @@ func (s *Server) handleExportLiveTable(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(200)
 	_, _ = w.Write(body)
 }
-func liveTableExportRows(table *livetable.Table, revision uint64) ([]livetable.Row, []string, error) {
+
+var (
+	// errLiveTableExportTooLarge: the rows exceed what one export or saved pool may hold.
+	errLiveTableExportTooLarge = errors.New("live table export budget exceeded")
+	// errLiveTableExportChanged: the table moved to another revision during the read.
+	errLiveTableExportChanged = errors.New("live table changed")
+)
+
+// The export budget: values and rows one export, finalization or saved pool
+// may hold. Variables only so a test can reach them with a small table.
+var (
+	liveTableExportMaxBytes = 8 << 20
+	liveTableExportMaxRows  = 100000
+)
+
+// liveTableExportRows reads every row of table at one revision, within the
+// export budget. It never mixes revisions: a change during the read is
+// errLiveTableExportChanged. It stops between pages when ctx ends.
+func liveTableExportRows(ctx context.Context, table *livetable.Table, revision uint64) ([]livetable.Row, []string, error) {
 	rows := []livetable.Row{}
 	var columns []string
 	bytes := 0
+	// A page that had to shrink to fit the result budget sets the size of the
+	// next, so the failing scans are not repeated on every page; a page that
+	// fits lets the size grow back, so one run of large cells does not slow the
+	// rest of the read.
+	const pageRows = 100
+	limit := pageRows
 	for offset := 0; ; {
-		page, err := liveTableInspectPage(table, offset, 100, revision)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		page, err := liveTableInspectPage(table, offset, limit, revision)
+		if livetable.CodeOf(err) == livetable.CodeConflict {
+			return nil, nil, errLiveTableExportChanged
+		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if page.Revision != revision {
+			return nil, nil, errLiveTableExportChanged
 		}
 		columns = page.Columns
 		for _, row := range page.Rows {
 			for k, v := range row.Values {
 				bytes += len(k) + len(v)
 			}
-			if bytes > 8<<20 || len(rows) >= 100000 {
-				return nil, nil, errors.New("live table export budget exceeded")
+			if bytes > liveTableExportMaxBytes || len(rows) >= liveTableExportMaxRows {
+				return nil, nil, errLiveTableExportTooLarge
 			}
 			rows = append(rows, row)
 		}
@@ -291,11 +324,42 @@ func liveTableExportRows(table *livetable.Table, revision uint64) ([]livetable.R
 			break
 		}
 		offset += len(page.Rows)
+		if len(page.Rows) < limit {
+			limit = len(page.Rows)
+		} else {
+			limit = min(pageRows, limit*2)
+		}
 	}
+	// Revision 0 is not checked page by page, so check the whole read once.
 	if table.Stats().Revision != revision {
-		return nil, nil, errors.New("live table changed")
+		return nil, nil, errLiveTableExportChanged
 	}
 	return rows, columns, nil
+}
+
+// poolRowsFromLiveTable turns a live table's rows into data pool rows. Work a
+// run may still be processing (leased) and quarantined work are saved as
+// disabled rows, which runs skip; a closed run table has no leased rows. It
+// also returns how many rows were leased.
+func poolRowsFromLiveTable(rows []livetable.Row) ([]*storage.SharedDataPoolRow, int) {
+	out := make([]*storage.SharedDataPoolRow, 0, len(rows))
+	leased := 0
+	for _, row := range rows {
+		status := "available"
+		switch row.State {
+		case "leased":
+			leased++
+			status = "disabled"
+		case "quarantined":
+			status = "disabled"
+		}
+		values := make(map[string]string, len(row.Values))
+		for key, value := range row.Values {
+			values[key] = value
+		}
+		out = append(out, &storage.SharedDataPoolRow{ID: row.ID, Data: values, Status: status, Version: int(row.Version)})
+	}
+	return out, leased
 }
 
 func (tr *TestRunner) liveTableReadGuard(testID string) func() bool {
@@ -426,7 +490,7 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 			release()
 		}
 	}()
-	rows, columns, err := liveTableExportRows(table, table.Stats().Revision)
+	rows, columns, err := liveTableExportRows(r.Context(), table, table.Stats().Revision)
 	release()
 	if err != nil {
 		writeError(w, 409, "live table output snapshot could not be read")
@@ -452,13 +516,7 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 	for _, column := range columns {
 		input.Schema[column] = "string"
 	}
-	for _, row := range rows {
-		status := "available"
-		if row.State == "quarantined" {
-			status = "disabled"
-		}
-		input.Rows = append(input.Rows, &storage.SharedDataPoolRow{ID: row.ID, Data: row.Values, Status: status, Version: int(row.Version)})
-	}
+	input.Rows, _ = poolRowsFromLiveTable(rows)
 	if err := validateExecutableDataPoolRows(input.Rows); err != nil {
 		writeError(w, http.StatusConflict, "live table output exceeds executable data pool limits")
 		return
@@ -503,7 +561,9 @@ func liveTableInspectPage(table *livetable.Table, offset, limit int, revision ui
 	limit = min(limit, table.Limits().MaxRows)
 	for {
 		result, err := table.Inspect(offset, limit, revision)
-		if err == nil || livetable.CodeOf(err) != livetable.CodeCapacity || limit <= 1 {
+		// A page of large cells may not fit the result budget (capacity), and a
+		// wide table admits fewer rows per scan (invalid range): ask for fewer.
+		if err == nil || (livetable.CodeOf(err) != livetable.CodeCapacity && livetable.CodeOf(err) != livetable.CodeInvalid) || limit <= 1 {
 			return result, err
 		}
 		limit = max(1, limit/2)

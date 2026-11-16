@@ -42,7 +42,7 @@ func TestLiveTableInterruptedFinalizationRestoresFrozenRun(t *testing.T) {
 			}
 			var committed *storage.LiveTableFinalizationResult
 			if stage == "committed_output" {
-				rows, _, err := liveTableExportRows(first.table, first.table.Stats().Revision)
+				rows, _, err := liveTableExportRows(context.Background(), first.table, first.table.Stats().Revision)
 				if err != nil {
 					t.Fatal(err)
 				}

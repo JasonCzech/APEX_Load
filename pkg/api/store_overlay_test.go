@@ -4570,6 +4570,15 @@ func (o *sqliteStoreOverlay) ListDashboardDefinitions(a0 string, a1 int, a2 int)
 	return o.base().ListDashboardDefinitions(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListDataPoolEntries(a0 bool, a1 string) ([]storage.DataPoolListEntry, error) {
+	if fake, ok := o.fake.(interface {
+		ListDataPoolEntries(bool, string) ([]storage.DataPoolListEntry, error)
+	}); ok {
+		return fake.ListDataPoolEntries(a0, a1)
+	}
+	return o.base().ListDataPoolEntries(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListDataPoolRows(a0 string) ([]*storage.SharedDataPoolRow, error) {
 	if fake, ok := o.fake.(interface {
 		ListDataPoolRows(string) ([]*storage.SharedDataPoolRow, error)
@@ -6945,6 +6954,15 @@ func (o *sqliteStoreOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) error 
 		return fake.SaveHistory(a0, a1, a2)
 	}
 	return o.base().SaveHistory(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveLiveTableSnapshotAsPool(a0 context.Context, a1 storage.LiveTableSnapshotPoolRequest, a2 storage.LiveTableExecutionTerm) (*storage.LiveTableSnapshotPoolResult, error) {
+	if fake, ok := o.fake.(interface {
+		SaveLiveTableSnapshotAsPool(context.Context, storage.LiveTableSnapshotPoolRequest, storage.LiveTableExecutionTerm) (*storage.LiveTableSnapshotPoolResult, error)
+	}); ok {
+		return fake.SaveLiveTableSnapshotAsPool(a0, a1, a2)
+	}
+	return o.base().SaveLiveTableSnapshotAsPool(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) SaveLocalAuthSession(a0 *storage.LocalAuthSession) error {

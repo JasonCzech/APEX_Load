@@ -23,6 +23,13 @@ describe('SharedAssetUsedBy', () => {
   })
   const links = () => [...container.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])
 
+  it('counts a scenario that binds the asset under two aliases once, naming both', async () => {
+    await act(async () => root.render(<SharedAssetUsedBy kind="scenario" projectId="p1" none="Unused" uses={[{ id: 's1', name: 'Checkout run', alias: 'customers' }, { id: 's1', name: 'Checkout run', alias: 'buyers' }, { id: 's2', name: 'Refunds', alias: 'customers' }]} />))
+    expect(container.querySelector('ul')?.getAttribute('aria-label')).toBe('Used by 2 scenarios')
+    expect(container.querySelectorAll('li')).toHaveLength(2)
+    expect(container.querySelector('li')?.textContent).toContain('as customers, buyers')
+  })
+
   it('links each scenario to its Data step and names the alias it binds', async () => {
     await act(async () => root.render(<SharedAssetUsedBy kind="scenario" projectId="p1" none="Unused" uses={[{ id: 's1', name: 'Checkout run', alias: 'customers' }, { id: 's2', name: 'Old run', alias: 'users', archived: true }]} />))
     expect(container.querySelector('ul')?.getAttribute('aria-label')).toBe('Used by 2 scenarios')

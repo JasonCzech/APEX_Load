@@ -15,6 +15,7 @@ import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '..
 import type {
   ScenarioDataPoolBinding,
   SharedDataPool,
+  SharedDataPoolListEntry,
   SharedDataPoolRow,
 } from '../../types/dataPools'
 import type {
@@ -149,7 +150,7 @@ type ScenarioUpsertRequest = Omit<Partial<ScenarioUpsertPayload>, 'name' | 'dura
 }
 
 type DataPoolListResponse = {
-  data_pools: SharedDataPool[]
+  data_pools: SharedDataPoolListEntry[]
   count: number
 }
 

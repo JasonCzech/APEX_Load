@@ -603,3 +603,32 @@ func TestProjectLiveTableCreateRejectsSeedPoolBeyondColumnLimit(t *testing.T) {
 		t.Fatalf("expected 400 body to name data pool column overflow, got %s", bodyText)
 	}
 }
+
+// A seed pool can be deleted or archived after the handler checked it and
+// before the service reads it. Both are the caller's to fix: a 404 or 400
+// that names the seed, never the generic table 404 or the 503 that would mark
+// this controller as unable to serve live tables.
+func TestProjectLiveTableCreateNamesASeedThatVanishedOrWasArchived(t *testing.T) {
+	server, store, base := newProjectOperatorServer(t)
+	ctx := context.Background()
+	write := func(err error) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		writeProjectTableError(response, err)
+		return response
+	}
+
+	_, err := server.runner.projectLiveTableService().Create(ctx, ProjectLiveTableCreateInput{ProjectID: base.ProjectID, Name: "gone-seed", ActorSubject: "dev-mode", SeedPoolID: "pool-that-was-deleted", Config: storage.ProjectLiveTableConfig{Columns: []string{"value"}}})
+	if response := write(err); response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "seed pool not found in this project") {
+		t.Fatalf("deleted seed answered %d %s, want 404 naming the seed", response.Code, response.Body.String())
+	}
+
+	archivedAt := time.Now().UTC()
+	pool := &storage.SharedDataPool{ID: uuid.NewString(), ProjectID: base.ProjectID, Name: "Archived source", Schema: map[string]string{"value": "string"}, ArchivedAt: &archivedAt}
+	if err := store.SaveDataPool(pool); err != nil {
+		t.Fatal(err)
+	}
+	_, err = server.runner.projectLiveTableService().Create(ctx, ProjectLiveTableCreateInput{ProjectID: base.ProjectID, Name: "archived-seed", ActorSubject: "dev-mode", SeedPoolID: pool.ID, Config: storage.ProjectLiveTableConfig{Columns: []string{"value"}}})
+	if response := write(err); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "seed data pool is archived") {
+		t.Fatalf("archived seed answered %d %s, want 400 naming the archived seed", response.Code, response.Body.String())
+	}
+}

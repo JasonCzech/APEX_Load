@@ -35,7 +35,8 @@ function helpTarget(view: AppView, scriptsSubView?: string): HelpTarget | undefi
   }
   if (view.page === 'tests' && view.scenarioView === 'plans') return userGuide('execution', 'chaining-runs-with-execution-plans')
   if (view.page === 'test' && isArchiveTestWorkspaceTab(view.tab)) return userGuide('results')
-  if (view.page === 'shared-assets' && view.section === 'live-tables') return userGuide('project-live-tables')
+  // Test data on its live tables, or opened on one (table ids carry this prefix).
+  if (view.page === 'shared-assets' && (view.section ?? 'test-data') === 'test-data' && (view.kind === 'live' || view.resourceId?.startsWith('project-table-'))) return userGuide('project-live-tables')
   if (view.page === 'settings' && view.setting === 'clusters') return adminGuide('clusters')
   // A report's Diagnostics section leads with the root-cause panel.
   if (view.page === 'report' && view.section === 'diagnostics') return userGuide('root-cause')

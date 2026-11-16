@@ -1,4 +1,4 @@
-import { sharedAssetsHref, type SharedAssetsSection } from './sharedAssetsNavigation'
+import { sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
 import type { SettingsSectionId } from './settingsSectionLayout'
 
 export interface SettingsDestination {
@@ -12,6 +12,8 @@ export interface SettingsDestination {
   resource?: 'cloud' | 'clusters' | 'pools' | 'allocation' | 'generators'
   /** Lives on the Shared assets page: Settings search and Access list it, and its links open that section. */
   sharedAssets?: SharedAssetsSection
+  /** Test data's filter on arrival, for a destination that names one kind. */
+  sharedAssetsKind?: TestDataKind
 }
 
 export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
@@ -56,7 +58,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   { id: 'scheduling', group: 'Alerts & Scheduling', title: 'Schedule defaults', section: 'general', subsection: 'governance', governance: 'schedule-defaults', scope: 'deployment' },
   { id: 'retention', group: 'Data & Retention', title: 'Archive & HAR retention', section: 'capacity', subsection: 'retention', scope: 'deployment' },
   { id: 'test-data', group: 'Test Data', title: 'Shared data pools', section: 'projects', scope: 'project', sharedAssets: 'test-data' },
-  { id: 'live-tables', group: 'Test Data', title: 'Project live tables', section: 'projects', scope: 'project', sharedAssets: 'live-tables' },
+  { id: 'live-tables', group: 'Test Data', title: 'Project live tables', section: 'projects', scope: 'project', sharedAssets: 'test-data', sharedAssetsKind: 'live' },
 ]
 
 export function settingsDestination(id?: string): SettingsDestination | undefined {
@@ -74,6 +76,11 @@ export function sharedAssetsSectionForSetting(id: string | undefined): SharedAss
   return settingsDestination(id)?.sharedAssets
 }
 
+/** Test data's filter for a setting's address that moved there, if it names one kind. */
+export function sharedAssetsKindForSetting(id: string | undefined): TestDataKind | undefined {
+  return settingsDestination(id)?.sharedAssetsKind
+}
+
 /** A destination's one name, reused by both section lists and its page card. */
 export function destinationTitle(id: string): string {
   return settingsDestination(id)?.title ?? id
@@ -87,7 +94,7 @@ export function settingsOwner(id: string): 'settings' | 'access' | 'shared-asset
 
 export function settingsHref(id: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, resourceId?: string): string {
   const shared = sharedAssetsSectionForSetting(id)
-  if (shared) return sharedAssetsHref(shared, resourceId, currentHash)
+  if (shared) return sharedAssetsHref(shared, resourceId, currentHash, sharedAssetsKindForSetting(id))
   const current = new URLSearchParams(currentHash.split('?')[1] || '')
   const params = new URLSearchParams({ setting: settingsDestination(id)?.id || 'platform' })
   const origin = /^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(currentHash) && !current.has('setting') ? currentHash : current.get('returnTo') || ''

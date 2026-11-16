@@ -305,6 +305,7 @@ export type { ActiveLoadLevel, ClientMetrics } from './types/metrics'
 export type {
   ScenarioDataPoolBinding,
   SharedDataPool,
+  SharedDataPoolListEntry,
   SharedDataPoolRow,
 } from './types/dataPools'
 export type {

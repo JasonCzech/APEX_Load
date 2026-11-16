@@ -5,14 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Application, Project } from '../types'
 import SharedAssetsPage, { type SharedAssetsPermissions } from './SharedAssetsPage'
-import type { SharedAssetsSection } from './sharedAssetsNavigation'
+import type { SharedAssetsSection, TestDataKind } from './sharedAssetsNavigation'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // Each section's panel is tested on its own; here, what the page hands it.
 const { stub } = vi.hoisted(() => ({ stub: (name: string) => ({ default: (props: Record<string, unknown>) => <div data-testid={name} data-props={JSON.stringify(props, (_key, value) => typeof value === 'object' && value && 'created_at' in value ? (value as { id: string }).id : value)} /> }) }))
-vi.mock('./DataPoolsManager', () => stub('pools'))
-vi.mock('./ProjectLiveTablesPanel', () => stub('live-tables'))
+vi.mock('./TestDataSection', () => stub('test-data'))
 vi.mock('./ProjectSecretsPanel', () => stub('secrets'))
 vi.mock('./CorrelationRulesetPanel', () => stub('correlation-rules'))
 vi.mock('./ObjectRepositoryPanel', () => stub('object-repositories'))
@@ -41,20 +40,22 @@ describe('SharedAssetsPage', () => {
     container.remove()
     window.location.hash = ''
   })
-  const render = async (props: { section?: SharedAssetsSection; resourceId?: string; permissions?: SharedAssetsPermissions; activeProject?: Project | null } = {}) => {
-    await act(async () => root.render(<SharedAssetsPage activeProject={'activeProject' in props ? props.activeProject : project} applications={applications} section={props.section} resourceId={props.resourceId} permissions={props.permissions ?? editor} />))
+  const render = async (props: { section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind; permissions?: SharedAssetsPermissions; activeProject?: Project | null } = {}) => {
+    await act(async () => root.render(<SharedAssetsPage activeProject={'activeProject' in props ? props.activeProject : project} applications={applications} section={props.section} resourceId={props.resourceId} kind={props.kind} permissions={props.permissions ?? editor} />))
   }
   const propsOf = (name: string) => JSON.parse(container.querySelector(`[data-testid="${name}"]`)!.getAttribute('data-props')!) as Record<string, unknown>
 
   it('lists every section, marks the open one and says how scripts read it', async () => {
-    await render({ section: 'live-tables' })
+    await render({ section: 'test-data', kind: 'live' })
     const links = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Shared assets"] a')]
-    expect(links.map(link => link.textContent)).toEqual(['Test data', 'Live tables', 'Secrets', 'Correlation rules', 'Object repositories', 'Saved blocks'])
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['test-data', 'live-tables', 'secrets', 'correlation-rules', 'object-repositories', 'saved-blocks'].map(section => `#/shared-assets?section=${section}&projectId=project-1`))
-    expect(links.find(link => link.getAttribute('aria-current') === 'page')?.textContent).toBe('Live tables')
-    expect(container.querySelector('h2')?.textContent).toBe('Live tables')
+    // Data pools and project live tables share one Test data section.
+    expect(links.map(link => link.textContent)).toEqual(['Test data', 'Secrets', 'Correlation rules', 'Object repositories', 'Saved blocks'])
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['test-data', 'secrets', 'correlation-rules', 'object-repositories', 'saved-blocks'].map(section => `#/shared-assets?section=${section}&projectId=project-1`))
+    expect(links.find(link => link.getAttribute('aria-current') === 'page')?.textContent).toBe('Test data')
+    expect(container.querySelector('h2')?.textContent).toBe('Test data')
     // Outside the Settings-style heading, which only screen readers get.
-    expect(container.querySelector('.settings-task-heading')?.textContent).toBe('Live tables')
+    expect(container.querySelector('.settings-task-heading')?.textContent).toBe('Test data')
+    expect(container.querySelector('#shared-assets-usage')?.textContent).toContain('a data pool or a project live table')
     expect(container.querySelector('#shared-assets-usage')?.textContent).toContain('{{data.alias.column}}')
     expect(container.querySelector('section')?.getAttribute('aria-describedby')).toBe('shared-assets-usage')
     // The panels of the other kinds say what they hold; nothing repeats it.
@@ -66,14 +67,14 @@ describe('SharedAssetsPage', () => {
   it('opens Test data first', async () => {
     await render()
     expect(container.querySelector('h2')?.textContent).toBe('Test data')
-    expect(propsOf('pools')).toMatchObject({ activeProject: 'project-1', canManage: true })
+    expect(propsOf('test-data')).toMatchObject({ project: 'project-1', canManage: true })
   })
 
   it('hands each section the row the address names and what the role may change', async () => {
     await render({ section: 'test-data', resourceId: 'pool-1', permissions: viewer })
-    expect(propsOf('pools')).toMatchObject({ preferredPoolId: 'pool-1', canManage: false })
-    await render({ section: 'live-tables', resourceId: 'table-1' })
-    expect(propsOf('live-tables')).toMatchObject({ projectId: 'project-1', selectedId: 'table-1', canCreate: true })
+    expect(propsOf('test-data')).toMatchObject({ project: 'project-1', resourceId: 'pool-1', canManage: false })
+    await render({ section: 'test-data', kind: 'live', resourceId: 'project-table-1' })
+    expect(propsOf('test-data')).toMatchObject({ project: 'project-1', resourceId: 'project-table-1', initialKind: 'live', canManage: true })
     await render({ section: 'correlation-rules', permissions: viewer })
     expect(propsOf('correlation-rules')).toMatchObject({ projectId: 'project-1', canManage: false })
     await render({ section: 'object-repositories' })
@@ -120,6 +121,6 @@ describe('SharedAssetsPage', () => {
   it('asks for a project when none is active', async () => {
     await render({ activeProject: null })
     expect(container.textContent).toContain('Select a project to see what its scripts and scenarios share.')
-    expect(container.querySelector('[data-testid="pools"]')).toBeNull()
+    expect(container.querySelector('[data-testid="test-data"]')).toBeNull()
   })
 })

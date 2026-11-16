@@ -11,13 +11,17 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// notFound is what the handler answers for the absent run or project: seeing
+// it proves the request got past the scope gate to the handler.
 var liveTableScopeRoutes = []struct {
-	method, path, scope, poolPath string
+	method, path, scope, poolPath, notFound string
 }{
-	{http.MethodGet, "/api/v1/tests/missing-run/live-tables", "read", "/api/v1/data-pools/pool"},
-	{http.MethodGet, "/api/v1/tests/missing-run/live-tables/table/rows", "read", "/api/v1/data-pools/pool/rows"},
-	{http.MethodGet, "/api/v1/tests/missing-run/live-tables/table/export", "read", "/api/v1/data-pools/pool/rows/export"},
-	{http.MethodPost, "/api/v1/tests/missing-run/live-tables/table/finalize", "scripts:write", "/api/v1/data-pools"},
+	{http.MethodGet, "/api/v1/tests/missing-run/live-tables", "read", "/api/v1/data-pools/pool", "run not found"},
+	{http.MethodGet, "/api/v1/tests/missing-run/live-tables/table/rows", "read", "/api/v1/data-pools/pool/rows", "run not found"},
+	{http.MethodGet, "/api/v1/tests/missing-run/live-tables/table/export", "read", "/api/v1/data-pools/pool/rows/export", "run not found"},
+	{http.MethodPost, "/api/v1/tests/missing-run/live-tables/table/finalize", "scripts:write", "/api/v1/data-pools", "run not found"},
+	// Saving a project table as a pool creates a pool, as finalize does.
+	{http.MethodPost, "/api/v1/projects/missing-project/live-tables/table/save-as-pool", "scripts:write", "/api/v1/data-pools", "project not found"},
 }
 
 func TestLiveTableRouteScopesMatchSharedDataPools(t *testing.T) {
@@ -61,8 +65,8 @@ func TestLiveTableRoutesRejectNarrowRunScopesThroughMiddleware(t *testing.T) {
 				allowed := scope == route.scope || scope == "*" || scope == "automation:*"
 				if allowed {
 					// The admitted request reaches the real handler, which reports
-					// the absent run without touching live state or reusable pools.
-					if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "run not found") {
+					// the absent run or project without touching live state or reusable pools.
+					if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), route.notFound) {
 						t.Fatalf("explicit pool scope did not reach handler: %d %s", response.Code, response.Body.String())
 					}
 				} else if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "token scope") {

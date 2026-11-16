@@ -15,13 +15,16 @@ test('a pool lists the scenario that binds it, refuses a delete it would break, 
   await page.goto(`/#/shared-assets?section=test-data&resourceId=${pool}&${scopeQuery(workspace)}`)
   const bound = page.locator('.settings-release-row').filter({ hasText: 'Bound customers' })
   await expect(bound).toContainText('Used by 1 scenario')
+  // A pool is a snapshot runs copy, with its stored row count.
+  await expect(bound.locator('.test-data-badge')).toHaveText('Snapshot')
+  await expect(bound).toContainText('0 rows')
   await expect(page.locator('.settings-release-row').filter({ hasText: 'Idle customers' })).toContainText('Not bound by a scenario')
   const usedBy = page.locator('.settings-manager-summary .shared-asset-used-by')
   await expect(usedBy.getByRole('link', { name: 'Customer journey', exact: true })).toBeVisible()
   await expect(usedBy).toContainText('(as customers)')
 
   // Deleting it would fail, so the confirmation lists what to change first.
-  await bound.getByRole('button', { name: 'Delete', exact: true }).click()
+  await bound.getByRole('button', { name: 'Delete Bound customers', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete data pool' })
   await expect(dialog).toContainText('cannot be deleted while scenarios bind it')
   await expect(dialog.getByRole('link', { name: 'Customer journey', exact: true })).toBeVisible()
