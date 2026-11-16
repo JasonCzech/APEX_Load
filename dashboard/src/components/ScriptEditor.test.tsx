@@ -3958,8 +3958,8 @@ describe('ScriptEditor', () => {
       parameterLauncher?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('[aria-label="Data and parameters"]')?.textContent).toContain('Parameter: session_id')
-    expect(container.querySelector('[aria-label="Data and parameters"]')?.textContent).toContain('{{param.session_id}}')
+    expect(container.querySelector('[aria-label="Data and parameters"] nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
+    expect((container.querySelector('[aria-label="Data and parameters"] input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
   })
 
   it('only exposes the Source Mapping and Metadata JSON center tabs for scripts with actual import metadata', async () => {
@@ -4970,8 +4970,11 @@ describe('ScriptEditor', () => {
 
     expect(document.body.querySelector('.add-parameter-dialog')).toBeNull()
     expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('customer_email')
-    expect(container.textContent).toContain('{{param.customer_email}}')
-    expect(container.textContent).toContain('customers.csv')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('customer_email')
+    expect((container.querySelector('.parameter-info-panel select[aria-label="Data source for customer_email"]') as HTMLSelectElement | null)?.value).toBe('customers')
+    expect((container.querySelector('.parameter-info-panel select[aria-label="Column for customer_email"]') as HTMLSelectElement | null)?.value).toBe('email')
+    expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('customers')
+    expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('2 rows · 2 cols · 1 parameter')
   })
 
   it('creating a uuid parameter stores no inert fields', async () => {
@@ -6206,7 +6209,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).not.toContain('Named Parameters')
     expect(container.querySelector('.parameter-workspace-nav')?.textContent).toContain('COUNTER')
     expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('session_id')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.session_id}}')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
   })
 
   it('groups parameters by type and shows the selected file parameter data source', async () => {
@@ -6304,7 +6307,7 @@ describe('ScriptEditor', () => {
       usernameItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('username')
-    expect(container.querySelector('.editor-dialog-subtitle')?.textContent).toContain('users.csv')
+    expect((container.querySelector('.parameter-info-panel select[aria-label="Data source for username"]') as HTMLSelectElement | null)?.value).toBe('users')
   })
 
   it('summarizes record counts and edits behavior in the parameter information panel', async () => {
@@ -6354,10 +6357,11 @@ describe('ScriptEditor', () => {
     expect(infoPanel?.textContent).toContain('Allocation')
     expect(infoPanel?.textContent).toContain('Open the dataset')
     expect(infoPanel?.querySelectorAll('.parameter-form-field .parameter-info-help')).toHaveLength(0)
-    const headerStats = container.querySelector('.parameter-header-stats')
-    // three records (Paris, Lyon, Paris); two distinct values in the mapped column; 2 columns
-    expect(headerStats?.textContent).toContain('3 records · 2 distinct · 2 cols')
-    expect(findButtonByText(container, 'View rows →')).toBeDefined()
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
+    expect(container.querySelector('.parameter-header-stats')).toBeNull()
+    expect(findButtonByText(container, 'View rows →')).toBeUndefined()
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('city')
+    expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('3 rows · 2 cols')
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
     const cadence = container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null
@@ -6452,8 +6456,9 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.querySelector('.parameter-info-stats-table')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
     expect(container.querySelector('.parameter-header-stats')).toBeNull()
-    expect(container.querySelector('.editor-dialog-subtitle')?.textContent).toContain('users.csv')
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('.parameter-info-panel')?.textContent).toContain('belong to the dataset users')
 
     await activateParameterDataTab(container)
@@ -6624,8 +6629,13 @@ describe('ScriptEditor', () => {
       button.textContent?.trim() === 'Remove',
     )
     expect(removeButton).toBeUndefined()
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: session_id')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.session_id}}')
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail')?.textContent).not.toContain('Parameter: session_id')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
+    const toolbarActionLabels = Array.from(container.querySelectorAll('.parameter-workspace-toolbar .parameter-workspace-actions button'))
+      .map(button => button.textContent?.trim())
+    expect(toolbarActionLabels).toEqual(expect.arrayContaining(['+ Add parameter', 'Delete parameter']))
+    expect(toolbarActionLabels.indexOf('Delete parameter')).toBe(toolbarActionLabels.indexOf('+ Add parameter') + 1)
   })
 
   it('keeps the current parameter selected when its data source changes', async () => {
@@ -6653,7 +6663,7 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('username')
     expect((container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement)?.value).toBe('passwords')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: username')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('username')
   })
 
   it('opens the requested data source when a draft opens with a data source focus hint', async () => {
@@ -18019,7 +18029,8 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: session_id')
+    expect(container.querySelector('.parameter-data-dialog nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
   })
 
   it('opens a dataset from an imported source review in the Datasets section', async () => {

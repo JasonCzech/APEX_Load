@@ -33,7 +33,6 @@ import type {
 import { dialogBackdropProps } from './dialogBackdropProps'
 import {
   EMPTY_DATA_SOURCE,
-  countUniqueColumnValues,
   ensureUniqueParameterName,
   parseInlineData,
   sanitizeVarName,
@@ -78,82 +77,12 @@ type ScriptData = ScriptDefinition
 type DataSourceConfig = ScriptDataSource
 type ParameterConfig = ScriptParameterDefinition
 
-function getDataSourceFileName(source?: DataSourceConfig | null): string | null {
-  if (!source) return null
-  const path = (source.path || '').trim()
-  if (path) {
-    const parts = path.split(/[\\/]+/).filter(Boolean)
-    return parts[parts.length - 1] || path
-  }
-  const sourceName = (source.name || '').trim()
-  if (!sourceName) return null
-  if (/\.[A-Za-z0-9]+$/.test(sourceName)) return sourceName
-  const extension = (source.type || '').trim().toLowerCase()
-  return extension === 'csv' || extension === 'dat' ? `${sourceName}.${extension}` : sourceName
-}
-
 function getExternalDataSourceReference(source?: DataSourceConfig | null): string | null {
   if (!source || source.inline_data?.trim()) return null
   return source.path?.trim()
     || source.storage_ref?.trim()
     || source.staged_asset?.trim()
     || null
-}
-
-function getSelectedParameterHeaderDetails(
-  script: ScriptData,
-  selectedParameter: ParameterConfig | null,
-  selectedParameterIdx: number | null,
-) {
-  if (!selectedParameter || selectedParameterIdx === null) {
-    return {
-      title: 'Parameters',
-      typeChip: '',
-      token: '',
-      inlineStats: '',
-      hasDataRows: false,
-      details: ['Select a parameter from the Parameters list.'],
-    }
-  }
-
-  const parameterType = selectedParameter.type || 'list'
-  const parameterName = selectedParameter.name || `Parameter ${selectedParameterIdx + 1}`
-  const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const selectedSourceIndex = isDataBacked
-    ? findDataSourceIndexByName(script.data_sources, selectedParameter.data_source)
-    : null
-  const selectedSource = selectedSourceIndex !== null ? script.data_sources?.[selectedSourceIndex] || null : null
-  const fileName = getDataSourceFileName(selectedSource)
-  const usages = selectedParameter.name ? parameterUsages(script, selectedParameter.name) : []
-  const actionCount = new Set(
-    usages.map(u => /^(init|actions|teardown)\[\d+\]/.exec(u.path)?.[0] || u.path),
-  ).size
-  const refSummary = usages.length === 0
-    ? '0 refs'
-    : `${usages.length} ref${usages.length === 1 ? '' : 's'} · ${actionCount} action${actionCount === 1 ? '' : 's'}`
-  const parsed = selectedSource ? parseInlineData(selectedSource) : null
-  const summary = selectedSource ? summarizeInlineData(selectedSource) : null
-  const columnIndexes = parsed ? getParameterDataColumnIndexes(selectedParameter, parsed.columns) : []
-  const uniqueCount = parsed ? countUniqueColumnValues(parsed, columnIndexes) : 0
-  const delimited = isDelimitedDataSource(selectedSource)
-  const inlineStats = isDataBacked && selectedSource && delimited && !getExternalDataSourceReference(selectedSource) && summary
-    ? `${summary.rows} record${summary.rows === 1 ? '' : 's'} · ${uniqueCount} distinct · ${summary.columns} col${summary.columns === 1 ? '' : 's'}`
-    : ''
-  const details = [
-    refSummary,
-    fileName,
-    selectedSource?.name && selectedSource.name !== fileName ? `Source ${selectedSource.name}` : '',
-    selectedParameter.column ? `Column ${selectedParameter.column}` : '',
-  ].filter(Boolean)
-
-  return {
-    title: `Parameter: ${parameterName}`,
-    typeChip: parameterType.toUpperCase(),
-    token: selectedParameter.name ? `{{param.${selectedParameter.name}}}` : '',
-    inlineStats,
-    hasDataRows: isDataBacked && Boolean(selectedSource || (parameterType === 'list' && (selectedParameter.values?.length || 0) > 0)),
-    details,
-  }
 }
 
 export interface ParameterDataDialogProps {
@@ -311,7 +240,6 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
   const [userChoseSection, setUserChoseSection] = useState(false)
   const [parameterSearch, setParameterSearch] = useState('')
-  const [copiedToken, setCopiedToken] = useState(false)
   const [fallbackDetailTab, setFallbackDetailTab] = useState<ParameterDetailTab | undefined>(undefined)
   const activeDetailTab = controlledDetailTab ?? fallbackDetailTab
   const handleDetailTabChange = (next: ParameterDetailTab) => {
@@ -359,14 +287,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     latestProps.current.onRemoveParameter?.(name, index)
   }
   const selectedParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] || null : null
-  useEffect(() => {
-    setCopiedToken(false)
-  }, [selectedParameterIdx, selectedParameter?.name])
   const previousSelectedSourceRef = useRef<{ index: number; source: string } | null>(null)
-  const headerDetails = useMemo(
-    () => getSelectedParameterHeaderDetails(script, selectedParameter, selectedParameterIdx),
-    [script, selectedParameter, selectedParameterIdx],
-  )
   useEffect(() => {
     if (openDataEditor === null) return
     const sourceName = script.data_sources?.[openDataEditor]?.name
@@ -504,6 +425,15 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               <>
                 <button type="button" className="btn btn-sm btn-ghost" disabled={!props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
                 <button type="button" className="btn btn-sm btn-primary" onClick={openAddParameterModal}>+ Add parameter</button>
+                {selection.section === 'parameters' && selectedParameter && props.onRemoveParameter && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => void requestRemoveParameter(selectedParameter.name, selectedParameterIdx ?? undefined)}
+                  >
+                    Delete parameter
+                  </button>
+                )}
                 {selection.section === 'datasets' && props.onAddDataset && (
                   <button type="button" className="btn btn-sm btn-secondary" onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
                     Add dataset
@@ -521,6 +451,9 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 )}
                 {props.toolbarActions}
               </>
+            )}
+            {onClose && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
             )}
           </div>
         </div>
@@ -576,49 +509,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           </div>
           <div className="parameter-workspace-detail">
             {selection.section === 'parameters' && (
-              <>
-        <div className="editor-dialog-header">
-          <div className="parameter-data-selected-heading">
-            <h3 className="panel-title">
-              <span>{headerDetails.title}</span>
-              {headerDetails.typeChip && <span className="ux-type-chip">{headerDetails.typeChip}</span>}
-              {headerDetails.token && (
-                <button
-                  type="button"
-                  className="parameter-token-copy-chip"
-                  title="Copy parameter token"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(headerDetails.token)
-                    setCopiedToken(true)
-                  }}
-                >
-                  {copiedToken ? 'Copied' : headerDetails.token}
-                </button>
-              )}
-            </h3>
-            <p className="editor-dialog-subtitle">
-              {headerDetails.details.join(' · ')}
-              {headerDetails.inlineStats && <span className="parameter-header-stats">{` · ${headerDetails.inlineStats}`}</span>}
-              {headerDetails.hasDataRows && activeDetailTab !== 'data' && (
-                <>
-                  {' '}
-                  <button type="button" className="link-button" onClick={() => handleDetailTabChange('data')}>View rows →</button>
-                </>
-              )}
-            </p>
-          </div>
-          {!readOnly && selectedParameter && props.onRemoveParameter && (
-            <div className="parameter-dialog-actions">
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => void requestRemoveParameter(selectedParameter.name, selectedParameterIdx ?? undefined)}>Delete parameter</button>
-            </div>
-          )}
-          {onClose && (
-            <div className="parameter-dialog-actions">
-              <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-            </div>
-          )}
-        </div>
-        <div className="editor-dialog-body">
+              <div className="editor-dialog-body">
           {!readOnly && pendingParameterDraft && (
             <ParameterDraftPanel
               draft={pendingParameterDraft}
@@ -672,7 +563,6 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             script={script}
           />
         </div>
-              </>
             )}
             {selection.section === 'datasets' && (
               selection.datasetIndex === null

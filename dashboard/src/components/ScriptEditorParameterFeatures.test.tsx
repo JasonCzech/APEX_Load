@@ -389,6 +389,7 @@ describe('ParameterDataDialog readOnly', () => {
       Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === label)
 
     expect(btn('+ Add parameter')).toBeUndefined()
+    expect(btn('Delete parameter')).toBeUndefined()
     expect(btn('Add dataset')).toBeUndefined()
     expect(btn('Undo structural edit')).toBeUndefined()
     expect(btn('Move to a data pool')).toBeUndefined()
@@ -506,5 +507,83 @@ describe('ParameterDataDialog readOnly', () => {
     expect(css).toMatch(/\.dataset-workspace\s*\{[^}]*overflow:\s*visible\b/)
     expect(css).toMatch(/\.parameter-workspace-detail\s*\{[^}]*overflow:\s*auto[^}]*min-height:\s*0\b/)
     expect(css).toMatch(/\.dataset-read-channel\s*\{[^}]*display:\s*grid[^}]*gap:\s*4px\b/)
+  })
+
+  it('omits the redundant parameter detail header above detail tabs and co-locates Delete parameter with + Add parameter', async () => {
+    const onRemoveParameter = vi.fn()
+    const onClose = vi.fn()
+    const script: ScriptDefinition = {
+      name: 'param-toolbar',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'p_ctn', type: 'dat', path: 'p_ctn.dat', strategy: 'sequential', first_row_header: true, inline_data: 'p_CTN\n5550101\n5550102' },
+      ],
+      parameters: [
+        { name: 'p_ctn', type: 'file', data_source: 'p_ctn', column: 'p_CTN' },
+      ],
+    }
+
+    let section: 'parameters' | 'datasets' | 'shared' = 'parameters'
+    const renderWorkspace = (variant: 'document' | 'modal' = 'document', includeClose = false) => {
+      root.render(
+        <ParameterDataDialog
+          {...dialogProps(script, {
+            section,
+            openDataEditor: 0,
+            selectedParameterIdx: 0,
+            variant,
+            onRemoveParameter,
+            onClose: includeClose ? onClose : undefined,
+            onSectionChange: next => {
+              section = next
+            },
+          })}
+        />,
+      )
+    }
+
+    await act(async () => renderWorkspace())
+
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail .parameter-data-selected-heading')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail .parameter-token-copy-chip')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail .parameter-header-stats')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail')?.textContent).not.toContain('Parameter: p_ctn')
+    expect(container.querySelector('.parameter-workspace-detail')?.textContent).not.toContain('View rows →')
+
+    const detailFirstChild = container.querySelector('.parameter-workspace-detail')?.firstElementChild
+    expect(detailFirstChild?.classList.contains('editor-dialog-body')).toBe(true)
+
+    const toolbarLabels = Array.from(container.querySelectorAll('.parameter-workspace-toolbar .parameter-workspace-actions button'))
+      .map(button => button.textContent?.trim())
+    expect(toolbarLabels).toContain('+ Add parameter')
+    expect(toolbarLabels).toContain('Delete parameter')
+    expect(toolbarLabels.indexOf('Delete parameter')).toBe(toolbarLabels.indexOf('+ Add parameter') + 1)
+
+    const deleteButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-toolbar .parameter-workspace-actions button'))
+      .find(button => button.textContent?.trim() === 'Delete parameter')
+    await act(async () => {
+      deleteButton?.click()
+    })
+    expect(onRemoveParameter).toHaveBeenCalledWith('p_ctn', 0)
+
+    section = 'datasets'
+    await act(async () => renderWorkspace())
+    const datasetToolbarLabels = Array.from(container.querySelectorAll('.parameter-workspace-toolbar .parameter-workspace-actions button'))
+      .map(button => button.textContent?.trim())
+    expect(datasetToolbarLabels).not.toContain('Delete parameter')
+
+    section = 'parameters'
+    await act(async () => renderWorkspace('modal', true))
+    const modalToolbarButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-toolbar .parameter-workspace-actions button'))
+    const closeButton = modalToolbarButtons.find(button => button.textContent?.trim() === 'Close')
+    expect(closeButton).toBeTruthy()
+    await act(async () => {
+      closeButton?.click()
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
