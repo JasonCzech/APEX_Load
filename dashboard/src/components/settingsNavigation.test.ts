@@ -5,7 +5,8 @@ import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 describe('settings task navigation', () => {
   it('sends test data, live tables and project secrets to Shared assets, still found by name', () => {
     expect(settingsOwner('live-tables')).toBe('shared-assets')
-    expect(parseAppViewFromHash(settingsHref('live-tables', '#/repository?projectId=p'))).toEqual({ page: 'shared-assets', section: 'live-tables', projectId: 'p' })
+    expect(parseAppViewFromHash(settingsHref('live-tables', '#/repository?projectId=p'))).toEqual({ page: 'shared-assets', section: 'test-data', kind: 'live', projectId: 'p' })
+    expect(settingsHref('live-tables', '#/repository?projectId=p')).toBe('#/shared-assets?section=test-data&kind=live&projectId=p')
     expect(parseAppViewFromHash(settingsHref('test-data', '#/tests?projectId=p', 'pool-1'))).toEqual({ page: 'shared-assets', section: 'test-data', resourceId: 'pool-1', projectId: 'p' })
     expect(parseAppViewFromHash(settingsHref('secrets', '#/access?projectId=p'))).toEqual({ page: 'shared-assets', section: 'secrets', projectId: 'p' })
     expect(settingsDestination('test-data')?.title).toBe('Shared data pools')

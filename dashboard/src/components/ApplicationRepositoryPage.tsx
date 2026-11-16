@@ -441,7 +441,8 @@ export default function ApplicationRepositoryPage({
       }, limitTask),
       loadProjectAssets(scopedProjects, 'Data pools', async project => {
         const response = await scriptApi.listDataPools(project.id, true)
-        return response.data_pools || []
+        const pools: SharedDataPool[] = response.data_pools || []
+        return pools
       }, limitTask),
     ])
 

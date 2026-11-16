@@ -4,7 +4,7 @@ import { takeMonitoringTabFocus } from './components/monitoringWorkspaceModel';
 import { contextualHelpHash } from './contextualHelp';
 import { scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
 import PageHeader from './components/ux/PageHeader'
-import { settingsOwner, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
+import { settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
 import {
   Suspense,
   lazy,
@@ -3886,6 +3886,7 @@ function AppShell({
                     applications={applications}
                     section={view.section}
                     resourceId={view.resourceId}
+                    kind={view.kind}
                     permissions={sharedAssetsPermissions} />
                   // Until access is known, do not tell an editor they cannot change anything.
                   : <p className="page" role="status">Checking access…</p>
@@ -3898,7 +3899,8 @@ function AppShell({
                   onFocusHandled={clearSettingsFocusRequest}
                   onDestinationChange={(setting, control) => {
                     const section = sharedAssetsSectionForSetting(setting);
-                    if (section) setGuardedView({ page: "shared-assets", section });
+                    const kind = sharedAssetsKindForSetting(setting);
+                    if (section) setGuardedView({ page: "shared-assets", section, ...(kind ? { kind } : {}) });
                     else setGuardedView({ page: settingsOwner(setting) as "settings" | "access", setting, returnTo: "returnTo" in view ? view.returnTo : undefined }, () => setSettingsFocusRequest(control ? { destination: setting, control } : null));
                   }}
                   theme={theme}

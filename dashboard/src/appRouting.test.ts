@@ -142,7 +142,17 @@ describe('appRouting', () => {
     expect(navPageForAppView({ page: 'shared-assets' })).toBe('shared-assets')
     // Repository › Shared test data and Live tables, Project secrets (Access or Settings), the Scripts tab.
     expect(parseAppViewFromHash('#/repository?setting=test-data&resourceId=pool-1&projectId=p1')).toEqual({ page: 'shared-assets', section: 'test-data', resourceId: 'pool-1', projectId: 'p1' })
-    expect(parseAppViewFromHash('#/repository?setting=live-tables&resourceId=t1&projectId=p1')).toEqual({ page: 'shared-assets', section: 'live-tables', resourceId: 't1', projectId: 'p1' })
+    expect(parseAppViewFromHash('#/repository?setting=live-tables&resourceId=t1&projectId=p1')).toEqual({ page: 'shared-assets', section: 'test-data', kind: 'live', resourceId: 't1', projectId: 'p1' })
+    // Live tables were their own section; their addresses open Test data on its live tables, in one canonical form.
+    const legacy = parseAppViewFromHash('#/shared-assets?section=live-tables&resourceId=project-table-1&projectId=p1')
+    expect(legacy).toEqual({ page: 'shared-assets', section: 'test-data', kind: 'live', resourceId: 'project-table-1', projectId: 'p1' })
+    expect(viewToLocationHash(legacy)).toBe('#/shared-assets?section=test-data&kind=live&resourceId=project-table-1&projectId=p1')
+    expect(viewToLocationHash(parseAppViewFromHash(viewToLocationHash(legacy)))).toBe(viewToLocationHash(legacy))
+    // Only Test data reads kind; nonsense is dropped.
+    expect(parseAppViewFromHash('#/shared-assets?kind=snapshot')).toEqual({ page: 'shared-assets', section: 'test-data', kind: 'snapshot' })
+    expect(parseAppViewFromHash('#/shared-assets?section=secrets&kind=live')).toEqual({ page: 'shared-assets', section: 'secrets' })
+    expect(parseAppViewFromHash('#/shared-assets?section=test-data&kind=other')).toEqual({ page: 'shared-assets', section: 'test-data' })
+    expect(viewToLocationHash({ page: 'shared-assets', kind: 'live' })).toBe('#/shared-assets?section=test-data&kind=live')
     expect(parseAppViewFromHash('#/access?setting=secrets&projectId=p1')).toEqual({ page: 'shared-assets', section: 'secrets', projectId: 'p1' })
     expect(parseAppViewFromHash('#/settings?setting=secrets')).toEqual({ page: 'shared-assets', section: 'secrets' })
     expect(parseAppViewFromHash('#/scripts?mode=assets&projectId=p1')).toEqual({ page: 'shared-assets', section: 'object-repositories', projectId: 'p1' })
@@ -378,9 +388,10 @@ describe('appRouting', () => {
     })
     expect(resetProjectScopedAssetView({ page: 'test', testId: 'run-a', tab: 'archive' }, 'project-b')).toEqual({ page: 'results' })
     // A Shared assets section stays open; the pool, table or application it named was the old project's.
-    expect(resetProjectScopedAssetView({ page: 'shared-assets', section: 'live-tables', resourceId: 'table-a', projectId: 'project-a' }, 'project-b')).toEqual({
+    expect(resetProjectScopedAssetView({ page: 'shared-assets', section: 'test-data', kind: 'live', resourceId: 'project-table-a', projectId: 'project-a' }, 'project-b')).toEqual({
       page: 'shared-assets',
-      section: 'live-tables',
+      section: 'test-data',
+      kind: 'live',
       projectId: 'project-b',
     })
     expect(resetProjectScopedAssetView({ page: 'test', testId: 'run-a', tab: 'load-impact' }, 'project-b')).toEqual({ page: 'results' })

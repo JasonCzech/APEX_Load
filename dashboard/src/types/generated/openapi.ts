@@ -131022,7 +131022,21 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": Record<string, unknown>;
+          "application/json": {
+            "count": number;
+            "data_pools": Array<{
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "row_count"?: (number) | null;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }>;
+          };
         };
       };
       "401": {

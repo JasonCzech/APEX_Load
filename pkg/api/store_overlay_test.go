@@ -4570,6 +4570,15 @@ func (o *sqliteStoreOverlay) ListDashboardDefinitions(a0 string, a1 int, a2 int)
 	return o.base().ListDashboardDefinitions(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListDataPoolEntries(a0 bool, a1 string) ([]storage.DataPoolListEntry, error) {
+	if fake, ok := o.fake.(interface {
+		ListDataPoolEntries(bool, string) ([]storage.DataPoolListEntry, error)
+	}); ok {
+		return fake.ListDataPoolEntries(a0, a1)
+	}
+	return o.base().ListDataPoolEntries(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListDataPoolRows(a0 string) ([]*storage.SharedDataPoolRow, error) {
 	if fake, ok := o.fake.(interface {
 		ListDataPoolRows(string) ([]*storage.SharedDataPoolRow, error)

@@ -12,9 +12,13 @@ test('project table operator reconciles conflicts and lost responses before gove
   const request = page.context().request
   const workspace = await createWorkspace(request)
   const collection = `/api/v1/projects/${workspace.projectId}/live-tables`
+  // The old Live tables address still opens Test data, filtered to live tables.
   await page.goto(`/#/shared-assets?section=live-tables&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByText('Create project live table', { exact: true }).click()
+  await expect(page).toHaveURL(/#\/shared-assets\?section=test-data&kind=live/)
+  await expect(page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  await page.getByRole('group', { name: 'Kind of test data' }).getByRole('button', { name: 'Live table', exact: true }).click()
   const create = page.getByRole('group', { name: 'Starting definition' })
   await create.getByLabel('Name', { exact: true }).fill('Project work')
   await create.getByLabel('Columns', { exact: true }).fill('id,note')
@@ -226,7 +230,7 @@ test('a project-only run keeps attachment provenance and links to its table afte
   }).toBe(1)
   await page.screenshot({ path: testInfo.outputPath('project-table-run-reference.png'), fullPage: true })
   await refs.getByRole('link', { name: 'work · Worker', exact: true }).click()
-  await expect(page).toHaveURL(/#\/shared-assets\?section=live-tables&resourceId=/)
+  await expect(page).toHaveURL(/#\/shared-assets\?section=test-data&resourceId=/)
   await expect(page.getByRole('region', { name: 'Project live table details' }).getByRole('heading', { name: 'Shared across runs' })).toBeVisible()
   await json(await request.post(`/api/v1/tests/${run}/abort`))
   await expect.poll(async () => (await json(await request.get(`/api/v1/tests/${run}`))).status).toBe('ABORTED')

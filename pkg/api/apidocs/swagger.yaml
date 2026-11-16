@@ -64247,7 +64247,55 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: {}
+                properties:
+                  count:
+                    type: integer
+                    format: int64
+                  data_pools:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        archived_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        columns:
+                          type: array
+                          description: Display and export order of the pool's columns.
+                          items:
+                            type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        description:
+                          type: string
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        project_id:
+                          type: string
+                        row_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
+                          nullable: true
+                        schema:
+                          type: object
+                          additionalProperties:
+                            type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                      required:
+                        - created_at
+                        - id
+                        - name
+                        - updated_at
+                required:
+                  - count
+                  - data_pools
         "401":
           description: Authentication required or invalid.
           content:

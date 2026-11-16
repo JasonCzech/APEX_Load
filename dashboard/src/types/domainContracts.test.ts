@@ -72,6 +72,7 @@ import type {
 import type {
   ScenarioDataPoolBinding,
   SharedDataPool,
+  SharedDataPoolListEntry,
   SharedDataPoolRow,
 } from './dataPools'
 import type {
@@ -145,6 +146,8 @@ type GetCollectorBody = NonNullable<
 type GetDataPoolBody = JsonSuccessResponseBody<'handleGetDataPool', '200'>
 type GeneratedDataPool = NonNullable<GetDataPoolBody['data_pool']>
 type GeneratedDataPoolRow = NonNullable<GetDataPoolBody['rows'][number]>
+type ListDataPoolsBody = JsonSuccessResponseBody<'handleListDataPools', '200'>
+type GeneratedDataPoolListEntry = ListDataPoolsBody['data_pools'][number]
 type GeneratedPoolBinding = NonNullable<
   JsonRequestBody<'handleUpdateScenarioDataPools'>['data_pools']
 >[number]
@@ -349,6 +352,10 @@ describe('hand-written domain types versus the generated Go contract', () => {
   it('keeps shared data-pool types aligned with the data-pool API', () => {
     expectTypeOf<Invented<SharedDataPool, GeneratedDataPool>>().toEqualTypeOf<never>()
     expectTypeOf<Unmodelled<SharedDataPool, GeneratedDataPool>>().toEqualTypeOf<never>()
+    // The list adds the stored row count, and only the list does.
+    expectTypeOf<IsUntypedJsonObject<ListDataPoolsBody>>().toEqualTypeOf<false>()
+    expectTypeOf<Invented<SharedDataPoolListEntry, GeneratedDataPoolListEntry>>().toEqualTypeOf<never>()
+    expectTypeOf<Unmodelled<SharedDataPoolListEntry, GeneratedDataPoolListEntry>>().toEqualTypeOf<never>()
     expectTypeOf<Invented<SharedDataPoolRow, GeneratedDataPoolRow>>().toEqualTypeOf<never>()
     expectTypeOf<Unmodelled<SharedDataPoolRow, GeneratedDataPoolRow>>().toEqualTypeOf<never>()
     expectTypeOf<
@@ -360,6 +367,9 @@ describe('hand-written domain types versus the generated Go contract', () => {
     // Names line up; now the scalar field *types* have to line up too.
     expectTypeOf<HandwrittenScalars<SharedDataPool, GeneratedDataPool>>().toMatchTypeOf<
       GeneratedScalars<SharedDataPool, GeneratedDataPool>
+    >()
+    expectTypeOf<HandwrittenScalars<SharedDataPoolListEntry, GeneratedDataPoolListEntry>>().toMatchTypeOf<
+      GeneratedScalars<SharedDataPoolListEntry, GeneratedDataPoolListEntry>
     >()
     expectTypeOf<HandwrittenScalars<SharedDataPoolRow, GeneratedDataPoolRow>>().toMatchTypeOf<
       GeneratedScalars<SharedDataPoolRow, GeneratedDataPoolRow>

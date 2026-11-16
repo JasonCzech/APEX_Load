@@ -135,7 +135,7 @@ func writeProjectTableError(w http.ResponseWriter, err error) {
 	var seedErr *projectTableSeedError
 	switch {
 	case errors.As(err, &seedErr):
-		writeError(w, 400, seedErr.Error())
+		writeError(w, seedErr.httpStatus(), seedErr.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		writeError(w, 404, "project live table not found")
 	case errors.Is(err, storage.ErrLiveTableConflict):

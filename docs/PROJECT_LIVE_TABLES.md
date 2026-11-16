@@ -1,6 +1,6 @@
 # Project live tables
 
-Project live tables share runtime data between concurrent runs in one project and retain that data after a run finishes. Open **Shared assets → Live tables** in the intended project. Existing data pools (**Shared assets → Test data**) keep their snapshot behavior; creating a project table does not convert or modify a data pool.
+Project live tables share runtime data between concurrent runs in one project and retain that data after a run finishes. Open **Shared assets → Test data** in the intended project: it lists data pools (badged **Snapshot**) and project live tables (badged **Live**) together, and its **Live** filter shows only the tables. Existing data pools keep their snapshot behavior; creating a project table does not convert or modify a data pool.
 
 | Choice | Data lifetime |
 | --- | --- |
@@ -12,9 +12,9 @@ The [runtime guide](LIVE_DATA_TABLES_RUNTIME.md) describes table operations and 
 
 ## Create and bind a table
 
-1. Select **Create project live table**, name the table and declare its columns.
+1. Select **New**, then **Live table**, name the table and declare its columns. Or select **Create live table** on a data pool to start from that pool as the seed. A project live table cannot be deleted later; a project administrator can archive it.
 2. Choose **Work queue** for records with stable IDs, versions and optional leases, or **Shared columns** for positional cells. A missing cell differs from a present empty string. Project schemas are fixed after creation.
-3. Choose **Start empty**, or select a seed data pool in the same project. The seed is read once. Subsequent edits to that data pool do not change the live table, and recovery does not reread the data pool.
+3. Choose **Start empty**, or select a seed data pool in the same project. The seed is read once. Subsequent edits to that data pool do not change the live table, recovery does not reread the data pool, and scenarios bound to the pool keep using the pool. A seed is limited to 512 KiB, counted with per-row overhead and including rows that runs skip, so it suits pools of up to a few thousand short rows. Every column of the pool is copied, and a pool with more than 128 columns cannot seed a table. Archived pools cannot seed a table, and the page withholds **Create live table** from pools that are too wide or too long.
 4. Set the row and byte limits, then choose **Create table**. Project tables require durable storage and a configured wrapping key for encrypted recovery. The controller refuses creation or admission when these prerequisites or its bounded capacity are unavailable.
 5. In the scenario's **Data** step, choose live access and **Project** table scope, then select the table and an alias. Choose explicit script actions, read-next, pop, or a work-queue iteration lease. Configure the empty-row policy and operation timeout as needed.
 

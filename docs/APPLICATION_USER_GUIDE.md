@@ -1710,11 +1710,16 @@ editors and project admins create and change data pools, live tables, correlatio
 object repositories, delete saved blocks, and add secrets; project admins also rotate
 secrets; viewers see everything and can export data pools.
 
-- **Test data** holds the data pools: rows that scenarios bind by alias and scripts read
-  as `{{data.alias.column}}`. Edit a row in place, paste rows from a spreadsheet, or
-  import and export CSV.
-- **Live tables** holds project tables whose rows runs read and change, and which keep
-  their rows from one run to the next.
+- **Test data** lists the data pools and the project live tables together, each badged
+  **Snapshot** or **Live**. Scenarios bind either by alias and scripts read its rows as
+  `{{data.alias.column}}`. A data pool's rows are copied by each run when it starts
+  (unless a scenario binds the pool as a live table for one run); edit a row in place,
+  paste rows from a spreadsheet, or import and export CSV. A project live table's rows
+  are read and changed by runs while they run and stay from one run to the next. Filter
+  the list to one kind, use **Show archived** to list archived items (hidden by default),
+  and **New** to create either kind. **Create live table** on a data pool starts a live
+  table seeded once from that pool; a seed is limited to 512 KiB, so it suits pools of up
+  to a few thousand short rows.
 - **Secrets** holds the values scripts read as `{{secret.NAME}}`, for the project or one
   of its applications (an application's secret overrides the project's of the same
   name). A value is never shown once it is saved.
@@ -1750,8 +1755,9 @@ reason, or a pending command whose outcome is unknown — and the page underneat
 asset as it is now: the data pool's rows, the blocks that are left, the secrets the
 import still needs. **Open in Shared assets** leaves for the full page instead.
 
-Old addresses for these (Repository › Shared test data and Live tables, Project
-secrets, the Scripts page's Shared assets tab) open the matching section.
+Old addresses for these (Repository › Shared test data and Live tables, Shared assets ›
+Live tables, Project secrets, the Scripts page's Shared assets tab) open the matching
+section; a live-tables address opens Test data showing its live tables.
 
 ## Settings Reference
 

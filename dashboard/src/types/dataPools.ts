@@ -12,6 +12,15 @@ export interface SharedDataPool {
   archived_at?: string
 }
 
+/** A pool as the pool list reports it (GET /data-pools). */
+export interface SharedDataPoolListEntry extends SharedDataPool {
+  /**
+   * Every stored row, also rows a run skips: the rows read's total. Only the
+   * list reports it, so a page keeps the listed value across single-pool reads.
+   */
+  row_count?: number | null
+}
+
 export interface SharedDataPoolRow {
   id: string
   pool_id: string

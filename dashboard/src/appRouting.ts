@@ -2,9 +2,9 @@ import { isAccessView, type AccessView } from './components/accessDestinations'
 import { API_GUIDE_DEFAULT_PAGE, isApiGuideContentPageID, type ApiGuideContentPageID } from './apiGuideNavigation'
 import type { NavPage } from './components/Sidebar'
 import { isScriptImportLauncher, isScriptImportMode, LEGACY_IMPORT_ROUTE_LAUNCHER } from './scriptImportLaunchers'
-import { isSharedAssetsSection, type SharedAssetsSection } from './components/sharedAssetsNavigation'
+import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
 import type { ScenarioWizardStep } from './components/scenarioWizardUtils'
-import { sharedAssetsSectionForSetting } from './components/settingsNavigation'
+import { sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
 
 export type AppWorkspaceScope = {
   projectId?: string
@@ -14,7 +14,7 @@ export type AppWorkspaceScope = {
 
 export type AppView = AppWorkspaceScope & (
   | { page: Exclude<NavPage, 'command-center' | 'new-test' | 'scripts' | 'shared-assets' | 'tests' | 'docs' | 'monitoring' | 'settings' | 'access' | 'repository' | 'activity'> }
-  | { page: 'shared-assets'; section?: SharedAssetsSection; resourceId?: string }
+  | { page: 'shared-assets'; section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind }
   | { page: 'activity'; activityQuery?: string }
   | { page: 'settings' | 'access' | 'repository'; setting?: string; returnTo?: string; resourceId?: string; accessView?: AccessView }
   | { page: 'monitoring'; category?: MonitoringCategoryID }
@@ -308,9 +308,15 @@ export function parseAppViewFromHash(hash: string): AppView {
   }
 
   if (page === 'shared-assets') {
-    const section = params.get('section')
+    const rawSection = params.get('section')
+    // Live tables were a section of their own; their addresses open Test data on its live tables.
+    const legacyLiveTables = rawSection === LEGACY_LIVE_TABLES_SECTION
+    const section: SharedAssetsSection | undefined = legacyLiveTables ? 'test-data' : isSharedAssetsSection(rawSection) ? rawSection : undefined
+    const rawKind = params.get('kind')
+    // Only Test data (the default section) reads kind; it then names the section.
+    const kind: TestDataKind | undefined = legacyLiveTables ? 'live' : (section ?? 'test-data') === 'test-data' && isTestDataKind(rawKind) ? rawKind : undefined
     const resourceId = params.get('resourceId') || undefined
-    return { page: 'shared-assets', ...(isSharedAssetsSection(section) ? { section } : {}), ...(resourceId ? { resourceId } : {}), ...workspaceScope }
+    return { page: 'shared-assets', ...(kind ? { section: 'test-data' as const, kind } : section ? { section } : {}), ...(resourceId ? { resourceId } : {}), ...workspaceScope }
   }
 
   if (page === 'scripts') {
@@ -366,7 +372,8 @@ export function parseAppViewFromHash(hash: string): AppView {
     const resourceId = params.get('resourceId') || ''
     // What scripts and scenarios share moved to Shared assets; old addresses open its section there.
     const sharedAssetSection = sharedAssetsSectionForSetting(setting)
-    if (sharedAssetSection) return { page: 'shared-assets', section: sharedAssetSection, ...(resourceId ? { resourceId } : {}), ...workspaceScope }
+    const sharedAssetKind = sharedAssetsKindForSetting(setting)
+    if (sharedAssetSection) return { page: 'shared-assets', section: sharedAssetSection, ...(sharedAssetKind ? { kind: sharedAssetKind } : {}), ...(resourceId ? { resourceId } : {}), ...workspaceScope }
     return { page, ...(page === 'access' && isAccessView(params.get('accessView')) ? { accessView: params.get('accessView') as AccessView } : {}), ...(resourceId ? { resourceId } : {}), ...(setting ? { setting } : {}), ...(/^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(returnTo) ? { returnTo } : {}), ...workspaceScope }
   }
 
@@ -470,7 +477,9 @@ export function parseDesktopDeepLink(raw: string): AppView | null {
 export function viewToLocationHash(view: AppView): string {
   if (view.page === 'shared-assets') {
     const params = new URLSearchParams()
-    if (view.section) params.set('section', view.section)
+    // The same order as sharedAssetsHref, so a link and the address it becomes match.
+    if (view.section || view.kind) params.set('section', view.section ?? 'test-data')
+    if (view.kind && (view.section ?? 'test-data') === 'test-data') params.set('kind', view.kind)
     if (view.resourceId) params.set('resourceId', view.resourceId)
     appendWorkspaceScope(params, view)
     return params.size ? `#/shared-assets?${params}` : '#/shared-assets'
@@ -759,8 +768,8 @@ export function resetProjectScopedAssetView(view: AppView, projectId?: string): 
   if (view.page === 'report') return { page: 'results' }
   // Activity filters and paging belong to the project they were set in.
   if (view.page === 'activity') return { page: 'activity', ...(projectId ? { projectId } : {}) }
-  // The section stays; the pool, table or application it named belongs to the previous project.
-  if (view.page === 'shared-assets') return { page: 'shared-assets', ...(view.section ? { section: view.section } : {}), ...(projectId ? { projectId } : {}) }
+  // The section and Test data's filter stay; the pool, table or application it named belongs to the previous project.
+  if (view.page === 'shared-assets') return { page: 'shared-assets', ...(view.section ? { section: view.section } : {}), ...(view.kind ? { kind: view.kind } : {}), ...(projectId ? { projectId } : {}) }
   return view
 }
 

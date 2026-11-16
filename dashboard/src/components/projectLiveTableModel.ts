@@ -1,5 +1,10 @@
 import type { ProjectLiveTableCreate, ProjectLiveTableView } from '../types/projectLiveTables'
 
+/** The navigation guard id of a project's "New project live table" draft. */
+export function projectLiveTableCreateGuardId(projectId: string | undefined): string {
+  return `project-live-table-create-${projectId || 'none'}`
+}
+
 export function projectTableCreateErrors(value: ProjectLiveTableCreate): string[] {
   const errors: string[] = []
   if (!value.name.trim()) errors.push('Enter a table name.')

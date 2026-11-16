@@ -65,6 +65,9 @@ type LiveTableSeedStore interface {
 
 var _ LiveTableSeedStore = (*SQLiteStore)(nil)
 
+// ErrLiveTableSeedArchived is returned when a live table's seed pool is archived.
+var ErrLiveTableSeedArchived = errors.New("live table seed pool is archived")
+
 func (s *SQLiteStore) GetLiveTableFinalization(ctx context.Context, id, projectID string) (*LiveTableFinalizationResult, error) {
 	var raw string
 	if err := s.db.QueryRowContext(ctx, `SELECT result_json FROM live_table_finalizations WHERE table_id=? AND project_id=?`, id, projectID).Scan(&raw); err != nil {
@@ -123,7 +126,7 @@ func (s *SQLiteStore) ReadLiveDataPoolSeed(ctx context.Context, poolID, projectI
 		return nil, err
 	}
 	if archived.Valid {
-		return nil, errors.New("live table seed pool is archived")
+		return nil, ErrLiveTableSeedArchived
 	}
 	if schema != "" {
 		if err := json.Unmarshal([]byte(schema), &seed.Identity.Schema); err != nil {
