@@ -1,3 +1,4 @@
+import { secureRandomUuid } from '../utils/secureUuid'
 import { jsonLanguage } from '@codemirror/lang-json'
 import type { SyntaxNode } from '@lezer/common'
 import { downloadTextFile as downloadTextFileBlob } from '../utils/fileUtils'
@@ -538,19 +539,9 @@ export function hasBrowserReplayArtifacts(event: ReplayActionEvent): boolean {
 }
 
 export function createReplaySessionId(cryptoSource: Crypto | null | undefined = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined): string {
-  if (typeof cryptoSource?.randomUUID === 'function') {
-    return cryptoSource.randomUUID()
-  }
-  if (typeof cryptoSource?.getRandomValues === 'function') {
-    const bytes = cryptoSource.getRandomValues(new Uint8Array(16))
-    bytes[6] = (bytes[6] & 0x0f) | 0x40
-    bytes[8] = (bytes[8] & 0x3f) | 0x80
-    const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-  }
-  // Without a cryptographically secure source, let the server allocate the
-  // capability instead of sending a predictable client-selected identifier.
-  return ''
+  // Without a cryptographically secure source this is '': the server then
+  // allocates the capability instead of a predictable client-selected one.
+  return secureRandomUuid(cryptoSource)
 }
 
 export function isDefiniteReplayStartRejection(error: unknown): boolean {

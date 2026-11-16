@@ -65,7 +65,7 @@ func TestLiveTableQueuedRevisionPreservesSeedIntentAndStaticSnapshot(t *testing.
 					t.Fatal(err)
 				}
 				table := runner.liveRun(revised.ID).tables[liveTableID(revised.ID, "work")].table
-				rows, _, err := liveTableExportRows(table, table.Stats().Revision)
+				rows, _, err := liveTableExportRows(context.Background(), table, table.Stats().Revision)
 				if err != nil {
 					t.Fatal(err)
 				}

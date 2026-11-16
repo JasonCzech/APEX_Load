@@ -10,6 +10,7 @@ import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { ProjectLiveTableView } from '../types/projectLiveTables'
 import type { Project } from '../types'
+import { onProjectLiveTablesChanged } from './projectLiveTablesEvents'
 
 const { api } = vi.hoisted(() => ({ api: { listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), listDataPools: vi.fn(), getDataPool: vi.fn(), createProjectLiveTable: vi.fn(), getProjectLiveTableRows: vi.fn(), mutateProjectLiveTable: vi.fn(), changeProjectLiveTableLifecycle: vi.fn(), exportProjectLiveTable: vi.fn(), saveProjectLiveTableAsPool: vi.fn() } }))
 vi.mock('../hooks/useApi', () => ({ useApi: () => api }))
@@ -427,6 +428,10 @@ it('saves the table as a new data pool, keeps one request identity through an un
   await click('Save again')
   expect(api.saveProjectLiveTableAsPool.mock.calls[1][2]).toEqual(first[2])
   expect(details.textContent).toContain('Already saved 1 row as data pool "Shared work snapshot".')
+  // A replay cannot count what was leased at the first save, so it says what happened to such rows.
+  expect(details.textContent).toContain('Rows that workers held leased then, if any, were saved as disabled rows.')
+  // The answer clears the uncertain request but leaves the form open, showing it.
+  expect(details.open).toBe(true)
   await click('Open Shared work snapshot')
   expect(container.querySelector('[aria-label="Data pool details"]')).not.toBeNull()
 })
@@ -497,3 +502,135 @@ it('keeps naming an uncertain save when its resend is refused for another reason
   expect(api.saveProjectLiveTableAsPool.mock.calls[2][2]).toEqual(first)
 })
 
+it('keeps an uncertain save through a failed metadata read, and asks before it is lost', async () => {
+  leaveProceed.mockReset()
+  api.saveProjectLiveTableAsPool.mockRejectedValueOnce(new TypeError('Network disconnected'))
+  await act(async () => root.render(<NavigationGuardProvider><LiveTableLeaveHarness /></NavigationGuardProvider>))
+  await selectRow('Shared work')
+  await click('Save as data pool')
+  const first = api.saveProjectLiveTableAsPool.mock.calls[0][2]
+  // The same outage fails the metadata poll: the detail loses its table and the form goes away.
+  api.getProjectLiveTable.mockRejectedValueOnce(new TypeError('Network disconnected'))
+  await click('Refresh table')
+  expect(container.querySelector('.project-live-table-save-as-pool')).toBeNull()
+  await click('Try again')
+  // The form comes back still holding the request, open, and resends it unchanged.
+  const details = container.querySelector<HTMLDetailsElement>('.project-live-table-save-as-pool')!
+  expect(details.open).toBe(true)
+  // The earlier answer is still shown: the detail, not the form, holds it.
+  expect(details.textContent).toContain('The data pool may have been created.')
+  await click('Leave')
+  expect(document.body.textContent).toContain('Save as data pool')
+  expect(document.body.textContent).toContain('saving again can make a second data pool')
+  await act(async () => {
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(element => element.textContent === 'Keep editing')!.click()
+  })
+  expect(leaveProceed).not.toHaveBeenCalled()
+  api.saveProjectLiveTableAsPool.mockResolvedValueOnce({ data_pool: { id: 'p', name: 'Shared work snapshot', created_at: '', updated_at: '' }, row_count: 1, replayed: true })
+  await click('Save again')
+  expect(api.saveProjectLiveTableAsPool.mock.calls[1][2]).toEqual(first)
+})
+
+it('replaces what an earlier Create live table filled in, but keeps what was typed', async () => {
+  api.listProjectLiveTables.mockResolvedValue({ tables: [] })
+  api.listDataPools.mockResolvedValue({ data_pools: [
+    { id: 'pool-a', name: 'Alpha', columns: ['a1', 'a2'], created_at: '', updated_at: '' },
+    { id: 'pool-b', name: 'Beta', columns: ['b1'], created_at: '', updated_at: '' },
+  ] })
+  await act(async () => root.render(<Section />))
+  const promote = async (name: string) => act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(element => element.getAttribute('aria-label') === `Create live table from ${name}`)!.click())
+  const field = (prefix: string) => [...container.querySelectorAll('.project-live-table-create label')].find(element => element.textContent?.startsWith(prefix))!.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!
+  await promote('Alpha')
+  expect(field('Name').value).toBe('Alpha (live)')
+  expect(field('Columns').value).toBe('a1, a2')
+  await promote('Beta')
+  expect(field('Seed from').value).toBe('pool-b')
+  expect(field('Name').value).toBe('Beta (live)')
+  expect(field('Columns').value).toBe('b1')
+  // A typed name stays.
+  await act(async () => changeInput(field('Name') as HTMLInputElement, 'Orders'))
+  await promote('Alpha')
+  expect(field('Name').value).toBe('Orders')
+  expect(field('Columns').value).toBe('a1, a2')
+})
+
+it('renames an auto-filled table when another seed is chosen from the list', async () => {
+  api.listProjectLiveTables.mockResolvedValue({ tables: [] })
+  api.listDataPools.mockResolvedValue({ data_pools: [
+    { id: 'pool-a', name: 'Alpha', columns: ['a1', 'a2'], created_at: '', updated_at: '' },
+    { id: 'pool-b', name: 'Beta', columns: ['b1'], created_at: '', updated_at: '' },
+  ] })
+  await act(async () => root.render(<Section />))
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(element => element.getAttribute('aria-label') === 'Create live table from Alpha')!.click())
+  const field = (prefix: string) => [...container.querySelectorAll('.project-live-table-create label')].find(element => element.textContent?.startsWith(prefix))!.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!
+  const chooseSeed = async (value: string) => act(async () => { const seed = field('Seed from') as HTMLSelectElement; seed.value = value; seed.dispatchEvent(new Event('change', { bubbles: true })) })
+  await chooseSeed('pool-b')
+  expect(field('Name').value).toBe('Beta (live)')
+  expect(field('Columns').value).toBe('b1')
+  // Starting empty drops the name a seed filled in.
+  await chooseSeed('')
+  expect(field('Name').value).toBe('')
+  // A typed name is never replaced from the list.
+  await act(async () => changeInput(field('Name') as HTMLInputElement, 'Orders'))
+  await chooseSeed('pool-a')
+  expect(field('Name').value).toBe('Orders')
+})
+
+it('keeps a save that is out across a remount of its form, and shows its answer there', async () => {
+  let answer!: (value: unknown) => void
+  api.saveProjectLiveTableAsPool.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+  await open()
+  await click('Save as data pool')
+  // The metadata poll fails while the save is out: the form goes away and comes back.
+  api.getProjectLiveTable.mockRejectedValueOnce(new TypeError('Network disconnected'))
+  await click('Refresh table')
+  expect(container.querySelector('.project-live-table-save-as-pool')).toBeNull()
+  await click('Try again')
+  const details = container.querySelector<HTMLDetailsElement>('.project-live-table-save-as-pool')!
+  expect(details.open).toBe(true)
+  // Still out: no second request can be sent beside it.
+  expect(button('Saving…').closest('fieldset')!.disabled).toBe(true)
+  await act(async () => answer({ data_pool: { id: 'p', name: 'Shared work snapshot', created_at: '', updated_at: '' }, row_count: 1, revision: '1', replayed: false }))
+  expect(details.textContent).toContain('Saved 1 row as data pool "Shared work snapshot"')
+  expect(button('Save as data pool')).toBeDefined()
+  expect(api.saveProjectLiveTableAsPool).toHaveBeenCalledTimes(1)
+})
+
+
+it('holds a save as uncertain while its request is out, so leaving asks first', async () => {
+  leaveProceed.mockReset()
+  let answer!: (value: unknown) => void
+  api.saveProjectLiveTableAsPool.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+  await act(async () => root.render(<NavigationGuardProvider><LiveTableLeaveHarness /></NavigationGuardProvider>))
+  await selectRow('Shared work')
+  await click('Save as data pool')
+  // A first save that is still out is not yet an earlier save with an unknown outcome.
+  expect(container.querySelector('.project-live-table-save-as-pool')!.textContent).not.toContain('has an unknown outcome')
+  await click('Leave')
+  expect(document.body.textContent).toContain('saving again can make a second data pool')
+  await act(async () => {
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(element => element.textContent === 'Keep editing')!.click()
+  })
+  // The answer arrives: nothing is pending any more, so leaving goes ahead.
+  await act(async () => answer({ data_pool: { id: 'p', name: 'Shared work snapshot', created_at: '', updated_at: '' }, row_count: 1, revision: '1', replayed: false }))
+  expect(container.textContent).toContain('Saved 1 row as data pool "Shared work snapshot"')
+  await click('Leave')
+  expect(leaveProceed).toHaveBeenCalledOnce()
+})
+
+it('tells every list to reload after an uncertain create reloads its own', async () => {
+  api.listProjectLiveTables.mockResolvedValue({ tables: [] })
+  api.createProjectLiveTable.mockRejectedValueOnce(new TypeError('Network disconnected'))
+  const announced: string[] = []
+  const stop = onProjectLiveTablesChanged(projectId => announced.push(projectId))
+  try {
+    await act(async () => root.render(<Section />))
+    await newLiveTable()
+    const field = (prefix: string) => [...container.querySelectorAll('label')].find(element => element.textContent?.startsWith(prefix))!.querySelector('input')!
+    await act(async () => changeInput(field('Name'), 'Orders'))
+    await act(async () => changeInput(field('Columns'), 'id'))
+    await click('Create table')
+    expect(container.textContent).toContain('The list was reloaded and shows no table of that name.')
+    expect(announced).toContain('project')
+  } finally { stop() }
+})

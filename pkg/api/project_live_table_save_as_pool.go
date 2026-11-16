@@ -30,20 +30,16 @@ type ProjectLiveTableSaveAsPoolRequest struct {
 type ProjectLiveTableSaveAsPoolResponse struct {
 	DataPool *storage.SharedDataPool `json:"data_pool"`
 	RowCount int                     `json:"row_count"`
-	Revision string                  `json:"revision,omitempty"`
-	Replayed bool                    `json:"replayed"`
+	// LeasedRows were held by workers when the table was read. They are saved
+	// as disabled rows, which runs skip, so in-flight work is not done twice.
+	LeasedRows int    `json:"leased_rows,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	Replayed   bool   `json:"replayed"`
 }
 
 // The snapshot reads at one revision. A table that changes between pages is
 // read again from the start, a bounded number of times.
 const projectTableSnapshotAttempts = 3
-
-var (
-	errProjectTableSnapshotTooLarge = errors.New("project live table snapshot exceeds the data pool bounds")
-	// errProjectTableSnapshotChanged is the only error a save retries: the
-	// table moved to another revision while it was read.
-	errProjectTableSnapshotChanged = errors.New("project live table changed while it was read")
-)
 
 // projectTableSnapshotPoolID is the pool a save request creates. The same
 // table, instance and idempotency key always name the same pool, so a retry
@@ -52,78 +48,19 @@ func projectTableSnapshotPoolID(tableID, instanceID, key string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload:project-live-table-pool:"+tableID+":"+instanceID+":"+key)).String()
 }
 
-// readProjectTableSnapshot reads every row of the instance at one revision.
-// It never mixes rows of two revisions: a change during the read is a conflict.
-func readProjectTableSnapshot(ctx context.Context, core *livetable.Table) ([]livetable.Row, []string, uint64, error) {
+// readProjectTableSnapshot reads every row of an instance at its current
+// revision. A variable so tests can stand in for a table that keeps changing.
+var readProjectTableSnapshot = func(ctx context.Context, core *livetable.Table) ([]livetable.Row, []string, uint64, error) {
 	revision := core.Stats().Revision
-	rows := []livetable.Row{}
-	var columns []string
-	bytes := 0
-	limit := 100
-	for offset := 0; ; {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, 0, err
-		}
-		page, err := core.Inspect(offset, limit, revision)
-		if livetable.CodeOf(err) == livetable.CodeConflict {
-			return nil, nil, 0, errProjectTableSnapshotChanged
-		}
-		if livetable.CodeOf(err) == livetable.CodeCapacity && limit > 1 {
-			// Large cells may not fit a full page; keep the revision and offset.
-			limit = max(1, limit/2)
-			continue
-		}
-		if livetable.CodeOf(err) == livetable.CodeInvalid && limit > 1 {
-			// A table with a small row limit or many columns admits smaller pages.
-			limit = max(1, limit/2)
-			continue
-		}
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		if page.Revision != revision {
-			return nil, nil, 0, errProjectTableSnapshotChanged
-		}
-		columns = page.Columns
-		for _, row := range page.Rows {
-			for key, value := range row.Values {
-				bytes += len(key) + len(value)
-			}
-			if bytes > 8<<20 || len(rows) >= storage.MaxLiveTableSeedRows {
-				return nil, nil, 0, errProjectTableSnapshotTooLarge
-			}
-			rows = append(rows, row)
-		}
-		if len(page.Rows) == 0 || offset+len(page.Rows) >= int(page.Count) {
-			break
-		}
-		offset += len(page.Rows)
-	}
-	// Revision 0 is not checked page by page, so check the whole read once.
-	if core.Stats().Revision != revision {
-		return nil, nil, 0, errProjectTableSnapshotChanged
-	}
-	return rows, columns, revision, nil
+	rows, columns, err := liveTableExportRows(ctx, core, revision)
+	return rows, columns, revision, err
 }
 
-// projectTableSnapshotRows turns table rows into pool rows. Rows a worker had
-// leased are copied as available rows; quarantined work stays out of runs.
-func projectTableSnapshotRows(rows []livetable.Row) []*storage.SharedDataPoolRow {
-	out := make([]*storage.SharedDataPoolRow, 0, len(rows))
-	for _, row := range rows {
-		status := "available"
-		if row.State == "quarantined" {
-			status = "disabled"
-		}
-		values := make(map[string]string, len(row.Values))
-		for key, value := range row.Values {
-			values[key] = value
-		}
-		out = append(out, &storage.SharedDataPoolRow{ID: row.ID, Data: values, Status: status, Version: 1})
-	}
-	return out
-}
-
+// handleSaveProjectLiveTableAsPool saves one consistent snapshot of a
+// project live table as a new data pool. Missing tables and instances, and
+// shared live-table refusals, answer through writeProjectTableError.
+//
+// OpenAPI-Responses: 404, 409, 429, 503
 func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), projectLiveTableServiceTimeout)
 	defer cancel()
@@ -154,7 +91,7 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	readAccess := withServiceAccountScope(viewerProjectAccess(resolveProjectIDFromPath), "read")
 	// Copying rows reads the table and writes a pool: both grants, before any
 	// audit or read. They are checked again just before the write.
-	if !s.reauthorizeProjectTableAccess(w, r, project, writeAccess) || !s.reauthorizeProjectTableAccess(w, r, project, readAccess) || !s.requireProjectTableSaveScopes(w, r) {
+	if !s.reauthorizeProjectTableAccess(w, r, project, writeAccess, readAccess) {
 		return
 	}
 
@@ -209,17 +146,17 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 			rows, columns, revision, readErr = readProjectTableSnapshot(ctx, core)
 			return readErr
 		})
-		if !errors.Is(err, errProjectTableSnapshotChanged) {
+		if !errors.Is(err, errLiveTableExportChanged) {
 			break
 		}
 	}
 	switch {
-	case errors.Is(err, errProjectTableSnapshotTooLarge):
+	case errors.Is(err, errLiveTableExportTooLarge):
 		if fail("too_large", nil) {
 			writeError(w, 409, "the table holds more than a data pool saved from it may (8 MiB of values or 100,000 rows)")
 		}
 		return
-	case errors.Is(err, errProjectTableSnapshotChanged):
+	case errors.Is(err, errLiveTableExportChanged):
 		if fail("changing", nil) {
 			writeError(w, 409, "the table kept changing while it was read; quiesce it or try again")
 		}
@@ -230,7 +167,7 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 		}
 		return
 	}
-	poolRows := projectTableSnapshotRows(rows)
+	poolRows, leasedRows := poolRowsFromLiveTable(rows)
 	if err := validateExecutableDataPoolRows(poolRows); err != nil {
 		if fail("invalid_rows", nil) {
 			writeError(w, 409, "the table's rows exceed executable data pool limits")
@@ -239,7 +176,7 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	}
 	// The audit and the reads can take a while. Copying values into a pool both
 	// reads the table and writes a pool, so both grants must still hold now.
-	if !s.reauthorizeProjectTableAccess(w, r, project, writeAccess) || !s.reauthorizeProjectTableAccess(w, r, project, readAccess) || !s.requireProjectTableSaveScopes(w, r) {
+	if !s.reauthorizeProjectTableAccess(w, r, project, writeAccess, readAccess) {
 		// The re-check has already answered the request; only the audit is left.
 		outcome := "forbidden"
 		if r.Context().Err() != nil {
@@ -271,19 +208,21 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	if result.Replayed {
 		// Another request with this identity committed first: describe its pool,
 		// not the rows this request read.
-		rowCount, savedRevision = s.projectTableSnapshotPoolRowCount(result.Pool.ID), ""
+		rowCount, savedRevision, leasedRows = s.projectTableSnapshotPoolRowCount(result.Pool.ID), "", 0
 	}
-	details := map[string]any{"instance_id": input.ExpectedInstanceID, "output_pool_id": result.Pool.ID, "row_count": rowCount, "revision": savedRevision, "replayed": result.Replayed}
+	details := map[string]any{"instance_id": input.ExpectedInstanceID, "output_pool_id": result.Pool.ID, "row_count": rowCount, "leased_rows": leasedRows, "revision": savedRevision, "replayed": result.Replayed}
 	if err := s.completeRequiredAuditOperation(r, auditID, "project_live_table.save_as_pool", "success", "success", "project_live_table", table, project, details); err != nil {
 		// The pool exists; a retry with the same key answers from it.
 		writeError(w, 503, "save audit is unavailable; retry with the same idempotency key")
 		return
 	}
-	status := 201
+	response := ProjectLiveTableSaveAsPoolResponse{DataPool: result.Pool, RowCount: rowCount, LeasedRows: leasedRows, Revision: savedRevision, Replayed: result.Replayed}
+	// Literal statuses, so the generated contract types both answers.
 	if result.Replayed {
-		status = 200
+		writeJSON(w, 200, response)
+		return
 	}
-	writeJSON(w, status, ProjectLiveTableSaveAsPoolResponse{DataPool: result.Pool, RowCount: rowCount, Revision: savedRevision, Replayed: result.Replayed})
+	writeJSON(w, 201, response)
 }
 
 // respondProjectTableSnapshotReplay answers a retry whose pool already exists.
@@ -312,24 +251,4 @@ func (s *Server) projectTableSnapshotPoolRowCount(poolID string) int {
 		}
 	}
 	return 0
-}
-
-// requireProjectTableSaveScopes holds a service account to both scopes a save
-// needs. The route admits scripts:write; the re-checks above match scopes to
-// the route, not to their requirement, so the read scope is checked here.
-func (s *Server) requireProjectTableSaveScopes(w http.ResponseWriter, r *http.Request) bool {
-	settings := s.authSettingsForRequest()
-	if _, _, ok := devPreviewResolutionForRequest(settings, r); ok || isAuthBypassMode(settings.Mode) {
-		return true
-	}
-	resolution, err := resolveRequestAuth(r, settings, s.store, s.activeLocalAuthGeneration())
-	if err != nil {
-		writeError(w, 403, "project table permission is no longer available")
-		return false
-	}
-	if !serviceAccountAllowsScopes(resolution.ServiceAccount, []string{liveTablePersistenceServiceAccountScope, "read"}) {
-		writeError(w, http.StatusForbidden, "service account token scope does not allow this operation; saving a table needs scripts:write and read")
-		return false
-	}
-	return true
 }

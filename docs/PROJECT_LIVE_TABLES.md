@@ -38,7 +38,7 @@ Archived instances remain available for authorized inspection during retention. 
 
 ## Save the rows as a data pool
 
-**Save as data pool** in the table details copies every row of the shown instance, as it is at one revision, into a new data pool in the same project. The table is not changed. It requires data management permission; service accounts need both the `scripts:write` and the `read` scope. Rows a worker holds leased are saved as available rows and quarantined rows as disabled rows. Absent cells stay absent and empty strings stay empty strings.
+**Save as data pool** in the table details copies every row of the shown instance, as it is at one revision, into a new data pool in the same project. The table is not changed. It requires data management permission; service accounts need both the `scripts:write` and the `read` scope. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip, so work in progress is not done twice; the page says how many rows were leased, so you can enable them in the data pool once that work is settled. Absent cells stay absent and empty strings stay empty strings.
 
 The new pool is an ordinary data pool: anyone who can view the project can read its rows, without the audit that previews and exports of the table record. Each save, and each retry answered from an earlier save, is audited. If the table keeps changing while it is read, the save is refused; quiesce the table or try again. An archived table can be saved while it is retained. Through the API, a reset table's retained former instance can also be saved by naming it.
 

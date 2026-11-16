@@ -1,3 +1,4 @@
+import { secureRandomUuid } from '../utils/secureUuid'
 import type { ProjectLiveTableCreate, ProjectLiveTableView } from '../types/projectLiveTables'
 
 /** The navigation guard id of a project's "New project live table" draft. */
@@ -30,18 +31,9 @@ export function projectTableLifecycleBlock(table: ProjectLiveTableView, action: 
 /** Revisions remain strings, including values beyond JavaScript’s safe integer range. */
 export function decimalInteger(value: string): boolean { return value.length <= 20 && /^-?(0|[1-9]\d*)$/.test(value) && value !== '-0' && BigInt(value) >= -(2n ** 63n) && BigInt(value) <= 2n ** 63n - 1n }
 
-/**
- * A random version-4 UUID for a request identity. crypto.randomUUID exists
- * only in secure contexts; getRandomValues also works over plain HTTP.
- */
+/** A random version-4 UUID for a request identity, also over plain HTTP. */
 export function randomRequestKey(): string {
-  const cryptoApi = globalThis.crypto
-  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID()
-  const bytes = new Uint8Array(16)
-  cryptoApi.getRandomValues(bytes)
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  const key = secureRandomUuid()
+  if (!key) throw new Error('This browser has no secure random source for a request identity.')
+  return key
 }
-

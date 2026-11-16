@@ -89511,7 +89511,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: One JSON object of at most 1 MiB. Unknown fields are rejected. Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased are saved as available rows, quarantined rows as disabled rows. The new pool's rows are readable by every project viewer without an audit.
+              description: One JSON object of at most 1 MiB. Unknown fields are rejected. Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip; leased_rows in the answer counts the leased ones. The new pool's rows are readable by every project viewer without an audit.
               properties:
                 expected_instance_id:
                   type: string
@@ -89529,12 +89529,120 @@ paths:
                 - idempotency_key
                 - output_pool_name
       responses:
-        2XX:
-          description: Successful response; exact status is selected by the handler.
+        "200":
+          description: OK
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: object
+                properties:
+                  data_pool:
+                    type: object
+                    properties:
+                      archived_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      columns:
+                        type: array
+                        description: Display and export order of the pool's columns.
+                        items:
+                          type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      description:
+                        type: string
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      project_id:
+                        type: string
+                      schema:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - created_at
+                      - id
+                      - name
+                      - updated_at
+                    nullable: true
+                  leased_rows:
+                    type: integer
+                    format: int64
+                  replayed:
+                    type: boolean
+                  revision:
+                    type: string
+                  row_count:
+                    type: integer
+                    format: int64
+                required:
+                  - data_pool
+                  - replayed
+                  - row_count
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data_pool:
+                    type: object
+                    properties:
+                      archived_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      columns:
+                        type: array
+                        description: Display and export order of the pool's columns.
+                        items:
+                          type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      description:
+                        type: string
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      project_id:
+                        type: string
+                      schema:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - created_at
+                      - id
+                      - name
+                      - updated_at
+                    nullable: true
+                  leased_rows:
+                    type: integer
+                    format: int64
+                  replayed:
+                    type: boolean
+                  revision:
+                    type: string
+                  row_count:
+                    type: integer
+                    format: int64
+                required:
+                  - data_pool
+                  - replayed
+                  - row_count
         "400":
           description: Bad Request
           content:
@@ -89557,6 +89665,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "409":
           description: Conflict
           content:

@@ -66,7 +66,7 @@ func applyProjectLiveTableRequestContract(route discoveredRoute, analysis *handl
 		setDescription("expected_revision", "Current table revision as a canonical unsigned decimal string, including zero.")
 		setDescription("reason", "Required audit reason: nonblank and at most 1024 bytes.")
 	case "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool":
-		schema.Description += " Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased are saved as available rows, quarantined rows as disabled rows. The new pool's rows are readable by every project viewer without an audit."
+		schema.Description += " Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip; leased_rows in the answer counts the leased ones. The new pool's rows are readable by every project viewer without an audit."
 		setDescription("idempotency_key", "Nonzero canonical UUID. The same key, table and instance always name the same new pool, so a retry after a lost response returns it (replayed) instead of creating another.")
 		key := schema.Properties["idempotency_key"]
 		key.Format = "uuid"

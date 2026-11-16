@@ -10,6 +10,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { DataPoolCreateForm, DataPoolDeleteDialog, DataPoolDetail } from './DataPoolsManager'
 import { ProjectLiveTableCreateForm, ProjectTableDetail, type LiveTableSeedRequest } from './ProjectLiveTablesPanel'
 import { projectLiveTableCreateGuardId } from './projectLiveTableModel'
+import { announceProjectLiveTablesChanged } from './projectLiveTablesEvents'
 import type { TestDataKind } from './sharedAssetsNavigation'
 import { dataPoolDraftGuardId, useDataPoolsController } from './useDataPoolsController'
 import { dataPoolColumnNames } from './scenarioDataBindingModel'
@@ -374,10 +375,15 @@ export default function TestDataSection({ project, canManage, resourceId, initia
           pools={seedPools}
           isNameTaken={isNameTaken}
           seedRequest={seedRequest}
-          onCreated={table => { setLiveUnservable(false); live.addTable(table); void live.load(); refreshUsage(); afterCreate('live', table.id) }}
+          onCreated={table => { setLiveUnservable(false); live.addTable(table); void live.load(); refreshUsage(); announceProjectLiveTablesChanged(project.id); afterCreate('live', table.id) }}
           onUnavailable={() => setLiveUnservable(true)}
           onSeedGone={() => { void c.reload() }}
-          reloadTables={live.load}
+          reloadTables={async () => {
+            // An uncertain create may have made a table: every list of them should look.
+            const tables = await live.load()
+            announceProjectLiveTablesChanged(project.id)
+            return tables
+          }}
         />
       </div>}
     </div>}
@@ -429,7 +435,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
           tableId={selected.id}
           uses={tableUses(selected.id)}
           archived={selectedRow?.kind === 'live' && selectedRow.archived}
-          onChanged={() => { void live.load(); refreshUsage() }}
+          onChanged={() => { void live.load(); refreshUsage(); announceProjectLiveTablesChanged(project.id) }}
           onTable={table => { live.patchTable(table); setLiveUnservable(false) }}
           onUnavailable={() => setLiveUnservable(true)}
           onPoolSaved={() => { void c.reload(); refreshUsage() }}

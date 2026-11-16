@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -715,7 +716,7 @@ func scopedLookupFailureResponse(status int, msg string) (int, string) {
 // passed, enforcing that any service-account token scope permits the operation.
 // It writes a 403 and returns false when the scope disallows the request.
 func grantIfScopeAllows(w http.ResponseWriter, r *http.Request, store storage.Store, resolution authResolution, requirement accessRequirement) bool {
-	if !serviceAccountAllowsRequest(resolution.ServiceAccount, r) {
+	if !serviceAccountAllowsScopes(resolution.ServiceAccount, scopesForRequirement(r, requirement)) {
 		writeError(w, http.StatusForbidden, "service account token scope does not allow this operation")
 		return false
 	}
@@ -723,6 +724,29 @@ func grantIfScopeAllows(w http.ResponseWriter, r *http.Request, store storage.St
 		return false
 	}
 	return true
+}
+
+// scopesForRequirement is what a service account must hold for requirement
+// on r: the route's scopes, and the requirement's own static scope. They are
+// the same when the middleware checks a route against its own requirement. A
+// handler that re-checks access with another requirement (copying a table's
+// rows also needs the read scope, say) is held to that scope as well; matching
+// the route alone would let the requirement's scope pass unchecked.
+//
+// A request built only to carry a check (no route matches it) is held to the
+// requirement's scope alone: the route fallback would invent a "write" scope.
+func scopesForRequirement(r *http.Request, requirement accessRequirement) []string {
+	scope := strings.TrimSpace(requirement.ServiceAccountScope)
+	if scope != "" && requirement.ServiceAccountScopeLookup == nil {
+		if _, routed := accessRequirementForRequest(r); !routed {
+			return []string{scope}
+		}
+	}
+	required := requiredServiceAccountScopes(r)
+	if scope == "" || requirement.ServiceAccountScopeLookup != nil || slices.Contains(required, scope) {
+		return required
+	}
+	return append(append([]string(nil), required...), scope)
 }
 
 func decodeRequestBody(r *http.Request, target any) error {

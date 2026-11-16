@@ -59,6 +59,8 @@ export interface ProjectLiveTableSaveAsPool {
 export interface ProjectLiveTableSaveAsPoolResponse {
   data_pool: import('./dataPools').SharedDataPool
   row_count: number
+  /** Rows workers held leased when the table was read; saved as disabled rows, which runs skip. */
+  leased_rows?: number
   /** The revision saved; absent when an earlier attempt with the same key had already saved. */
   revision?: string
   replayed: boolean

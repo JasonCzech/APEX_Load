@@ -483,22 +483,28 @@ func (s *Server) reauthorizeProjectTableRead(w http.ResponseWriter, r *http.Requ
 	return s.reauthorizeProjectTableAccess(w, r, project, withServiceAccountScope(viewerProjectAccess(resolveProjectIDFromPath), "read"))
 }
 
-func (s *Server) reauthorizeProjectTableAccess(w http.ResponseWriter, r *http.Request, project string, requirement accessRequirement) bool {
+// reauthorizeProjectTableAccess resolves the caller once and checks every
+// requirement, service-account scopes included, against current grants.
+func (s *Server) reauthorizeProjectTableAccess(w http.ResponseWriter, r *http.Request, project string, requirements ...accessRequirement) bool {
 	if r.Context().Err() != nil {
 		writeError(w, 503, "project table request is no longer active")
 		return false
 	}
 	settings := s.authSettingsForRequest()
+	var resolution authResolution
 	if preview, _, ok := devPreviewResolutionForRequest(settings, r); ok {
-		if !authorizeAccessRequirement(w, r, s.store, preview, requirement) {
-			return false
-		}
+		resolution = preview
 	} else if !isAuthBypassMode(settings.Mode) {
-		resolution, err := resolveRequestAuth(r, settings, s.store, s.activeLocalAuthGeneration())
+		resolved, err := resolveRequestAuth(r, settings, s.store, s.activeLocalAuthGeneration())
 		if err != nil {
 			writeError(w, 403, "project table permission is no longer available")
 			return false
 		}
+		resolution = resolved
+	} else {
+		requirements = nil
+	}
+	for _, requirement := range requirements {
 		if !authorizeAccessRequirement(w, r, s.store, resolution, requirement) {
 			return false
 		}

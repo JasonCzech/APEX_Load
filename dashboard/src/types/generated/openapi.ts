@@ -195461,9 +195461,46 @@ export interface operations {
       };
     };
     responses: {
-      "2XX": {
+      "200": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "data_pool": ({
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }) | null;
+            "leased_rows"?: number;
+            "replayed": boolean;
+            "revision"?: string;
+            "row_count": number;
+          };
+        };
+      };
+      "201": {
+        content: {
+          "application/json": {
+            "data_pool": ({
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }) | null;
+            "leased_rows"?: number;
+            "replayed": boolean;
+            "revision"?: string;
+            "row_count": number;
+          };
         };
       };
       "400": {
@@ -195477,6 +195514,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

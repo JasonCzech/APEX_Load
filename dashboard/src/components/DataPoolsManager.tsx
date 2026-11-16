@@ -74,7 +74,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
           </h3>
           <p className="test-data-banner">{archived
             ? 'This data pool is archived. Scenarios cannot bind it, and runs do not read it.'
-            : 'Runs copy these rows when they start. A scenario can also bind this pool as a live table for one run and write that run\'s rows back.'}</p>
+            : 'Runs copy these rows when they start. A scenario can also bind this data pool as a live table for one run and write that run\'s rows back.'}</p>
           <span className="setting-desc">{canManage ? 'Each column is a parameter that scripts read by name. Edit a cell and press Enter, or move to another cell, to save it.' : 'Each column is a parameter that scripts read by name.'}</span>
           {activeProject && uses && <SharedAssetUsedBy kind="scenario" projectId={activeProject.id} uses={uses} none="No scenario binds this data pool yet." />}
         </div>

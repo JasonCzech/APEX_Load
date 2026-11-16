@@ -118,9 +118,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
   const currentDetails = scriptDetails?.scope === scriptScope ? scriptDetails : null
   const requirements = useMemo(() => scenarioDataRequirements(currentDetails?.scripts || []), [currentDetails])
   const needs = useMemo(() => scenarioDataNeeds(currentDetails?.scripts || []), [currentDetails])
-  // Shared assets › Test data opens over this step and can create a project live table there.
-  const [projectTablesRevision, setProjectTablesRevision] = useState(0)
-  const projectTables = useProjectLiveTables(projectId, bindings.some(binding => binding.scope === 'project'), projectTablesRevision)
+  const projectTables = useProjectLiveTables(projectId, bindings.some(binding => binding.scope === 'project'))
   const update = (index: number, patch: Partial<ScenarioDataPoolBinding>) => onChange(bindings.map((binding, i) => i === index ? { ...binding, ...patch } : binding))
   const poolColumns = (binding: ScenarioDataPoolBinding) => dataPoolColumnNames(pools.find(pool => pool.id === binding.pool_id))
   // Picking a pool names the binding after it, unless the alias was typed.
@@ -161,7 +159,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
         </>
       )}
       <button type="button" className="btn btn-ghost" onClick={() => onChange(bindings.filter((_, i) => i !== index))}>Remove binding {index + 1}</button>
-      {binding.pool_id && !(binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || '')) && <PoolPreview canManage={canManage} canEditPool={canManageLiveOutput} key={binding.pool_id} binding={binding} poolColumns={columns} required={[...(requirements.get(binding.alias) || [])]} projectId={projectId} onPoolChanged={() => { onPoolsChanged?.(); setProjectTablesRevision(value => value + 1) }} />}
+      {binding.pool_id && !(binding.access_mode === 'live' && ['empty', 'original_seed'].includes(binding.live_options?.seed_policy || '')) && <PoolPreview canManage={canManage} canEditPool={canManageLiveOutput} key={binding.pool_id} binding={binding} poolColumns={columns} required={[...(requirements.get(binding.alias) || [])]} projectId={projectId} onPoolChanged={onPoolsChanged} />}
     </fieldset>
     })}
     <button type="button" className="btn btn-secondary" onClick={() => onChange([...bindings, { pool_id: '', alias: '', access_mode: 'read_only', selection_strategy: 'sequential' }])}>{addLabel}</button>

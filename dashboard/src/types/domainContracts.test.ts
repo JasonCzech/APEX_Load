@@ -101,6 +101,7 @@ import type {
   FleetProjectSlotAccounting,
 } from './fleet'
 import type { GoalTargetStatus } from './goals'
+import type { ProjectLiveTableSaveAsPoolResponse } from './projectLiveTables'
 import type { MonitoringCollector } from './monitoring'
 import type {
   ScenarioSchedule,
@@ -148,6 +149,7 @@ type GeneratedDataPool = NonNullable<GetDataPoolBody['data_pool']>
 type GeneratedDataPoolRow = NonNullable<GetDataPoolBody['rows'][number]>
 type ListDataPoolsBody = JsonSuccessResponseBody<'handleListDataPools', '200'>
 type GeneratedDataPoolListEntry = ListDataPoolsBody['data_pools'][number]
+type SaveProjectLiveTableAsPoolBody = JsonSuccessResponseBody<'handleSaveProjectLiveTableAsPool', '201'>
 type GeneratedPoolBinding = NonNullable<
   JsonRequestBody<'handleUpdateScenarioDataPools'>['data_pools']
 >[number]
@@ -346,6 +348,16 @@ describe('hand-written domain types versus the generated Go contract', () => {
       GeneratedScalars<MonitoringCollector, GetCollectorBody>
     >()
 
+    expect(true).toBe(true)
+  })
+
+  it('keeps the save-as-data-pool answer aligned with the live-table API', () => {
+    expectTypeOf<IsUntypedJsonObject<SaveProjectLiveTableAsPoolBody>>().toEqualTypeOf<false>()
+    expectTypeOf<Invented<ProjectLiveTableSaveAsPoolResponse, SaveProjectLiveTableAsPoolBody>>().toEqualTypeOf<never>()
+    expectTypeOf<Unmodelled<ProjectLiveTableSaveAsPoolResponse, SaveProjectLiveTableAsPoolBody>>().toEqualTypeOf<never>()
+    expectTypeOf<HandwrittenScalars<ProjectLiveTableSaveAsPoolResponse, SaveProjectLiveTableAsPoolBody>>().toMatchTypeOf<
+      GeneratedScalars<ProjectLiveTableSaveAsPoolResponse, SaveProjectLiveTableAsPoolBody>
+    >()
     expect(true).toBe(true)
   })
 

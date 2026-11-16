@@ -53,23 +53,38 @@ export function ProjectLiveTableCreateForm({ projectId, pools, isNameTaken, seed
   const [attempted, setAttempted] = useState(false)
   const [error, setError] = useState('')
   const [seedError, setSeedError] = useState('')
+  // What choosing a seed last filled in. Choosing another seed replaces those
+  // values, but never a name or columns the user typed.
+  const autoFilled = useRef<{ name: string; columnsText: string }>({ name: '', columnsText: '' })
   const createGuardId = projectLiveTableCreateGuardId(projectId)
   const createDirty = Boolean(create.name.trim() || columnsText.trim() || create.seed_pool_id)
   useUnsavedWorkGuard(createGuardId, 'New project live table', createDirty, () => {
     setCreate(NEW_TABLE)
     setColumnsText(''); setAttempted(false); setError(''); setSeedError('')
+    autoFilled.current = { name: '', columnsText: '' }
   })
   const chooseSeed = (poolId: string, fillName: boolean) => {
     const pool = pools.find(candidate => candidate.id === poolId)
     setSeedError('')
-    const seedColumns = poolId && !create.columns.length ? dataPoolColumnNames(pool) : null
-    if (seedColumns) setColumnsText(seedColumns.join(', '))
+    const columnsReplaceable = !create.columns.length || (autoFilled.current.columnsText !== '' && columnsText === autoFilled.current.columnsText)
+    const nameReplaceable = !create.name.trim() || (autoFilled.current.name !== '' && create.name === autoFilled.current.name)
+    const seedColumns = poolId && pool && columnsReplaceable ? dataPoolColumnNames(pool) : null
+    // A new name, never the pool's unchanged: the two would read the same in the
+    // list. Choosing in the seed list names the table only to replace a name an
+    // earlier seed filled in, and starting empty clears that name.
+    const nameAutoFilled = autoFilled.current.name !== '' && create.name === autoFilled.current.name
+    const seedName = pool && nameReplaceable && (fillName || nameAutoFilled) ? `${pool.name} (live)` : !pool && nameAutoFilled ? '' : null
+    if (seedColumns) {
+      const text = seedColumns.join(', ')
+      setColumnsText(text)
+      autoFilled.current.columnsText = text
+    }
+    if (seedName !== null) autoFilled.current.name = seedName
     setCreate({
       ...create,
       seed_pool_id: poolId || undefined,
       ...(seedColumns ? { columns: seedColumns } : {}),
-      // A new name, never the pool's unchanged: the two would read the same in the list.
-      ...(fillName && pool && !create.name.trim() ? { name: `${pool.name} (live)` } : {}),
+      ...(seedName !== null ? { name: seedName } : {}),
     })
   }
   const seedNonce = seedRequest?.nonce
@@ -88,6 +103,7 @@ export function ProjectLiveTableCreateForm({ projectId, pools, isNameTaken, seed
     try {
       const result = await api.createProjectLiveTable(projectId, { ...create, name, seed_pool_id: create.seed_pool_id || undefined })
       setCreate({ ...create, name: '', columns: [], seed_pool_id: undefined }); setColumnsText(''); setAttempted(false)
+      autoFilled.current = { name: '', columnsText: '' }
       onCreated(result)
     } catch (cause) {
       const status = cause instanceof ApiError ? cause.status : 0
@@ -127,7 +143,7 @@ export function ProjectLiveTableCreateForm({ projectId, pools, isNameTaken, seed
     {seedPool ? <ul className="project-live-table-seed-terms" aria-label="What seeding from a data pool does">
       <li>{`${seedPool.name} is copied once. Later edits to it do not reach the table, and scenarios bound to it keep using the data pool.`}</li>
       <li>A seed is limited to 512 KiB, counted with per-row overhead and including rows that runs skip: roughly a few thousand short rows.</li>
-      <li>Every column of the data pool comes along, even if fewer are typed, and a pool with more than 128 columns cannot seed a table. The columns and the table behavior cannot change afterwards.</li>
+      <li>Every column of the data pool comes along, even if fewer are typed, and a data pool with more than 128 columns cannot seed a table. The columns and the table behavior cannot change afterwards.</li>
       {typeof seedPool.row_count === 'number' && seedPool.row_count > create.limits.max_rows && <li role="alert">{`${seedPool.name} has ${seedPool.row_count.toLocaleString()} rows, more than the table's maximum of ${create.limits.max_rows.toLocaleString()}, so the create will be refused.`}</li>}
     </ul> : <p>The columns and the table behavior cannot change after the table is created.</p>}
     {nameTaken && <p role="status">A data pool or live table in this project already has this name. Both would appear in the list under it.</p>}
@@ -179,6 +195,14 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [pending, setPending] = useState<ProjectLiveTableMutation | null>(null)
+  // A save as data pool: its request while the outcome is unknown, whether it
+  // is out, and what came back. Kept here, not in the save form, because the
+  // form unmounts whenever a metadata read fails and a late answer must still
+  // land where the next form will show it.
+  const [pendingSave, setPendingSave] = useState<ProjectLiveTableSaveAsPool | null>(null)
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [saveResult, setSaveResult] = useState<ProjectLiveTableSaveAsPoolResponse | null>(null)
   const [pendingExpired, setPendingExpired] = useState(false)
   const [reconciliationReviewed, setReconciliationReviewed] = useState(false)
   const mounted = useRef(true)
@@ -199,6 +223,57 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
     undefined,
     `A command sent to ${table?.name || 'this table'} has an unknown outcome. Its retry key is kept only on this page: if you leave, the same command can no longer be retried and its original outcome can no longer be recovered here. Keep editing to retry it, or discard it and review the table before sending a new command.`,
   )
+  useUnsavedWorkGuard(
+    `project-live-table-save-${tableId}`,
+    'Save as data pool',
+    Boolean(pendingSave),
+    () => { setPendingSave(null); setSaveError('') },
+    undefined,
+    `A save of ${table?.name || 'this table'} as data pool "${pendingSave?.output_pool_name || ''}" has an unknown outcome. Its request is kept only on this page: if you leave, saving again can make a second data pool. Keep editing to save again, or discard it and check the data pool list first.`,
+  )
+  const discardPendingSave = (message: string) => { setPendingSave(null); setSaveResult(null); setSaveError(message) }
+  const saveAsPool = async (saveTable: ProjectLiveTableView, name: string) => {
+    if (saveBusy) return
+    const previous = pendingSave
+    if (previous && previous.expected_instance_id !== saveTable.instance_id) {
+      // The table was reset since: the same request would read the old instance,
+      // and a new one could make a second pool. Say so before anything is sent.
+      discardPendingSave(`The table was reset since the earlier save, which may have created a data pool named "${previous.output_pool_name}". Check the list, then save again to copy the current rows.`)
+      return
+    }
+    const body = previous ?? { idempotency_key: randomRequestKey(), expected_instance_id: saveTable.instance_id, output_pool_name: name }
+    // Uncertain until answered, so leaving while it is out asks first.
+    setPendingSave(body)
+    setSaveBusy(true); setSaveError(''); setSaveResult(null)
+    try {
+      const result = await api.saveProjectLiveTableAsPool(projectId, saveTable.id, body)
+      // The page learns of the new pool even if this detail has gone away.
+      onPoolSaved?.(result.data_pool)
+      if (!mounted.current) return
+      setPendingSave(null); setSaveResult(result)
+    } catch (cause) {
+      if (!mounted.current) return
+      const status = cause instanceof ApiError ? cause.status : 0
+      const message = getErrorMessage(cause, 'The table was not saved.')
+      // No answer, a server failure, or a success whose body could not be read
+      // can all follow the commit; only a 4xx says nothing was saved.
+      if (status === 0 || status < 400 || status >= 500) {
+        setSaveError(`${message} The data pool may have been created. Select Save again without changing the name: the same request never makes a second data pool.`)
+      } else if (status === 429) {
+        // Busy or out of room: nothing was saved by this attempt, and an earlier
+        // uncertain one stays as it was.
+        setPendingSave(previous)
+        setSaveError(/busy/i.test(message) ? 'Another preview, export or save is running. Try again in a moment.' : message)
+      } else if (previous) {
+        // A refusal of the resend (signed out, access changed, table gone) says
+        // nothing about the earlier attempt, which may still have saved.
+        setSaveError(`${message} The earlier attempt may still have created the data pool "${body.output_pool_name}". Save again sends the same request once this is resolved.`)
+      } else {
+        setPendingSave(null)
+        setSaveError(message)
+      }
+    } finally { if (mounted.current) setSaveBusy(false) }
+  }
   // Callbacks change identity on every render; the poll reads the latest without restarting.
   const onTableRef = useRef(onTable)
   onTableRef.current = onTable
@@ -319,7 +394,7 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
       <h4>Attached runs</h4>{!table.attachments?.length ? <EmptyState compact title="No runs attached." hint="Runs that bind this table are listed here while they are attached." /> : <ul>{table.attachments.map((attachment, index) => <li key={attachment.id || index}><a href={`#/test/${encodeURIComponent(attachment.run_id)}?projectId=${encodeURIComponent(projectId)}`}>{attachment.run_id}</a> · {attachment.group_name} · {attachment.alias} · {attachment.state}</li>)}</ul>}
       <p>Preview and export reveal test data and are audited. Each preview is bound to the instance and revision shown above.</p>
       <div className="project-live-table-actions"><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void loadRows()}>Preview up to 100 rows</button><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void exportRows()}>Export table</button><button type="button" className="btn btn-ghost" onClick={() => { previewEpoch.current++; setRows(null); setReconciliationReviewed(false); setEdit(null); setValues({}); setOperation('append') }}>Hide row values</button><button type="button" className="btn btn-ghost" onClick={() => setRefresh(value => value + 1)}>Refresh table</button></div>
-      {table.permissions.can_mutate && table.permissions.can_view && <SaveTableAsPool projectId={projectId} table={table} onSaved={pool => onPoolSaved?.(pool)} onOpenPool={onOpenPool} />}
+      {table.permissions.can_mutate && table.permissions.can_view && <SaveTableAsPool table={table} pending={pendingSave} busy={saveBusy} error={saveError} saved={saveResult} onSave={name => void saveAsPool(table, name)} onDiscardPending={discardPendingSave} onOpenPool={onOpenPool} />}
       {rows && <><p>Preview revision {rows.revision} · {rows.total ? offset + 1 : 0}–{Math.min(offset + rows.rows.length, rows.total)} of {rows.total} rows.</p><DataRowGrid label="Project live table rows" columns={rows.columns} firstRowNumber={offset + 1} markEmpty rows={rows.rows.map((row, index) => ({ id: row.id || `position-${offset + index + 1}`, values: row.values, status: row.state && row.state !== 'available' ? row.state : undefined }))} rowActions={(_gridRow, rowNumber) => {
         const index = rowNumber - offset - 1
         const row = rows.rows[index]
@@ -353,75 +428,44 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
  * finished or been refused, so trying again after an uncertain failure finds
  * the pool the first attempt made instead of making a second one.
  */
-function SaveTableAsPool({ projectId, table, onSaved, onOpenPool }: { projectId: string; table: ProjectLiveTableView; onSaved: (pool: SharedDataPool) => void; onOpenPool?: (poolId: string) => void }) {
-  const api = useApi()
-  const [name, setName] = useState(`${table.name} snapshot`)
-  // The request whose outcome is unknown, kept verbatim so trying again is the same request.
-  const [pending, setPending] = useState<ProjectLiveTableSaveAsPool | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [saved, setSaved] = useState<ProjectLiveTableSaveAsPoolResponse | null>(null)
-  const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+function SaveTableAsPool({ table, pending, busy, error, saved, onSave, onDiscardPending, onOpenPool }: {
+  table: ProjectLiveTableView
+  /** The request whose outcome is unknown, kept verbatim so trying again is the same request. */
+  pending: ProjectLiveTableSaveAsPool | null
+  /** A request is out; after a remount too, so it is never sent twice at once. */
+  busy: boolean
+  error: string
+  saved: ProjectLiveTableSaveAsPoolResponse | null
+  onSave: (name: string) => void
+  /** Drops the pending request, showing why. */
+  onDiscardPending: (message: string) => void
+  onOpenPool?: (poolId: string) => void
+}) {
+  // After a remount the pending request's name is the one to save again.
+  const [name, setName] = useState(() => pending?.output_pool_name ?? `${table.name} snapshot`)
+  const [open, setOpen] = useState(Boolean(pending || busy))
+  useEffect(() => { if (pending) setOpen(true) }, [pending])
   const rename = (next: string) => {
     setName(next)
     // Another name is another save. An earlier one whose outcome is unknown may
     // still have created its pool, so say which name to look for.
-    if (pending) {
-      setPending(null)
-      setError(`The earlier save may have created a data pool named "${pending.output_pool_name}". Check the list before saving again.`)
-    }
+    if (pending) onDiscardPending(`The earlier save may have created a data pool named "${pending.output_pool_name}". Check the list before saving again.`)
   }
-  const save = async () => {
+  const save = () => {
     const trimmed = name.trim()
-    if (!trimmed || busy) return
-    if (pending && pending.expected_instance_id !== table.instance_id) {
-      // The table was reset since: the same request would read the old instance,
-      // and a new one could make a second pool. Say so before anything is sent.
-      setPending(null)
-      setError(`The table was reset since the earlier save, which may have created a data pool named "${pending.output_pool_name}". Check the list, then save again to copy the current rows.`)
-      return
-    }
-    const resend = pending !== null
-    const body = pending ?? { idempotency_key: randomRequestKey(), expected_instance_id: table.instance_id, output_pool_name: trimmed }
-    setBusy(true); setError(''); setSaved(null)
-    try {
-      const result = await api.saveProjectLiveTableAsPool(projectId, table.id, body)
-      // The page lists the pool even if this form has gone away meanwhile.
-      onSaved(result.data_pool)
-      if (!mounted.current) return
-      setSaved(result); setPending(null)
-    } catch (cause) {
-      if (!mounted.current) return
-      const status = cause instanceof ApiError ? cause.status : 0
-      const message = getErrorMessage(cause, 'The table was not saved.')
-      // No answer, a server failure, or a success whose body could not be read
-      // can all follow the commit; only a 4xx says nothing was saved.
-      if (status === 0 || status < 400 || status >= 500) {
-        setPending(body)
-        setError(`${message} The data pool may have been created. Select Save again without changing the name: the same request never makes a second pool.`)
-      } else if (status === 429) {
-        // Busy or out of room: nothing was saved by this attempt, and an earlier
-        // uncertain one stays as it was.
-        setError(/busy/i.test(message) ? 'Another preview, export or save is running. Try again in a moment.' : message)
-      } else if (resend) {
-        // A refusal of the resend (signed out, access changed, table gone) says
-        // nothing about the earlier attempt, which may still have saved.
-        setError(`${message} The earlier attempt may still have created the data pool "${body.output_pool_name}". Save again sends the same request once this is resolved.`)
-      } else {
-        setPending(null)
-        setError(message)
-      }
-    } finally { if (mounted.current) setBusy(false) }
+    if (trimmed && !busy) onSave(trimmed)
   }
-  return <details className="project-live-table-save-as-pool"><summary>Save as data pool</summary>
+  // The form opens for an unknown outcome, also after a remount, and otherwise
+  // stays as the user leaves it: clearing the outcome never closes it.
+  return <details className="project-live-table-save-as-pool" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>Save as data pool</summary>
     <fieldset disabled={busy}><legend>Save the rows as a new data pool</legend>
-      <p>Copies every row of this instance, as it is at one revision, into a new data pool. The table is not changed. Rows a worker holds leased are saved as available rows, and quarantined rows as disabled rows.</p>
+      <p>Copies every row of this instance, as it is at one revision, into a new data pool. The table is not changed. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip, so work in progress is not done twice.</p>
       <p>Anyone who can view the project can read the new data pool&apos;s rows, without the audit that previews and exports of this table record.</p>
       <label>Data pool name<input value={name} maxLength={256} onChange={event => rename(event.target.value)} /></label>
       {error && <p role="alert">{error}</p>}
-      {saved && <p role="status">{`${saved.replayed ? 'Already saved' : 'Saved'} ${saved.row_count.toLocaleString()} ${saved.row_count === 1 ? 'row' : 'rows'} as data pool "${saved.data_pool.name}"${saved.revision ? ` (table revision ${saved.revision})` : ''}.`} {onOpenPool && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenPool(saved.data_pool.id)}>{`Open ${saved.data_pool.name}`}</button>}</p>}
-      <button type="button" className="btn btn-secondary" disabled={!name.trim() || !table.stats?.revision} onClick={() => void save()}>{busy ? 'Saving…' : pending ? 'Save again' : 'Save as data pool'}</button>
+      {!error && !busy && pending && <p role="status">{`An earlier save as data pool "${pending.output_pool_name}" has an unknown outcome. Select Save again: the same request never makes a second data pool.`}</p>}
+      {saved && <p role="status">{`${saved.replayed ? 'Already saved' : 'Saved'} ${saved.row_count.toLocaleString()} ${saved.row_count === 1 ? 'row' : 'rows'} as data pool "${saved.data_pool.name}"${saved.revision ? ` (table revision ${saved.revision})` : ''}.${saved.leased_rows ? ` ${saved.leased_rows.toLocaleString()} ${saved.leased_rows === 1 ? 'row was' : 'rows were'} leased by workers and saved as disabled rows; enable them in the data pool once that work is settled.` : saved.replayed ? ' Rows that workers held leased then, if any, were saved as disabled rows.' : ''}`} {onOpenPool && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenPool(saved.data_pool.id)}>{`Open ${saved.data_pool.name}`}</button>}</p>}
+      <button type="button" className="btn btn-secondary" disabled={!name.trim() || !table.stats?.revision} onClick={save}>{busy ? 'Saving…' : pending ? 'Save again' : 'Save as data pool'}</button>
     </fieldset>
   </details>
 }

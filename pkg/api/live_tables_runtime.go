@@ -825,7 +825,7 @@ func (tr *TestRunner) finalizeRunLiveTables(ctx context.Context, test *ManagedTe
 		}
 		req := storage.LiveTableFinalizationRequest{TableID: rt.record.ID, ProjectID: run.projectID, Revision: stats.Revision, Mode: mode, OutputPoolName: rt.binding.LiveOptions.OutputPoolName, Seed: rt.seed, Schema: map[string]string{}}
 		if mode != "discard" {
-			rows, columns, err := liveTableExportRows(rt.table, stats.Revision)
+			rows, columns, err := liveTableExportRows(ctx, rt.table, stats.Revision)
 			if err != nil {
 				return err
 			}
@@ -833,13 +833,7 @@ func (tr *TestRunner) finalizeRunLiveTables(ctx context.Context, test *ManagedTe
 				req.Schema[column] = "string"
 			}
 			req.Columns = columns
-			for _, row := range rows {
-				status := "available"
-				if row.State == "quarantined" {
-					status = "disabled"
-				}
-				req.Rows = append(req.Rows, &storage.SharedDataPoolRow{ID: row.ID, Data: row.Values, Status: status, Version: int(row.Version)})
-			}
+			req.Rows, _ = poolRowsFromLiveTable(rows)
 			// Sparse live rows can fit the table budget while their rectangular
 			// snapshot representation exceeds the ordinary pool execution limits.
 			// Apply the same admission as pool edits before publishing any output.
