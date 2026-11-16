@@ -150,7 +150,7 @@ export function CanonicalRuntimeGroupRail({
   const visibleGroups = railGroups.filter(group =>
     canonicalGroupMatchesSearch(group, search, catalogFields, mode, searchFields),
   )
-  const currentGroup = getCanonicalRuntimeGroup(currentGroupId)
+  const currentGroup = mode === 'scenario' ? getCanonicalRuntimeGroup(currentGroupId) : null
   // A pill standing for specific fields (search hits, else overridden paths)
   // opens the panel that renders them, not only the group's default panel.
   const focusPathsForGroup = (group: CanonicalRuntimeGroupDefinition): string[] =>
@@ -188,28 +188,27 @@ export function CanonicalRuntimeGroupRail({
         >
           {protocolBadgeLabel ?? formatScriptProtocolLabel(protocol)}
         </span>
-        {/* The group's description and the value-source legend stay one click
-            away, so the header keeps to one line above the pills and does not
-            push the first field down (each field's badge names its source). */}
-        <details className="runtime-canonical-group-about text-muted" data-testid="runtime-editor-active-group-summary">
-          <summary>{leadingEntry?.active ? leadingEntry.label : currentGroup.label}</summary>
-          {!leadingEntry?.active && <span className="runtime-canonical-group-description"> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
-          {showProvenance && (
-            <ul
-              className="runtime-canonical-provenance-legend"
-              aria-label="Where values come from"
-              data-testid="runtime-settings-provenance-legend"
-            >
-              {legendKinds.map(source => (
-                <li key={source} data-provenance={source}>
-                  <span className={`repository-status-pill provenance-${source}`}>
-                    {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </details>
+        {currentGroup && (
+          <details className="runtime-canonical-group-about text-muted" data-testid="runtime-editor-active-group-summary">
+            <summary>{leadingEntry?.active ? leadingEntry.label : currentGroup.label}</summary>
+            {!leadingEntry?.active && <span className="runtime-canonical-group-description"> — {canonicalGroupDescription(currentGroup, searchFields)}</span>}
+            {showProvenance && (
+              <ul
+                className="runtime-canonical-provenance-legend"
+                aria-label="Where values come from"
+                data-testid="runtime-settings-provenance-legend"
+              >
+                {legendKinds.map(source => (
+                  <li key={source} data-provenance={source}>
+                    <span className={`repository-status-pill provenance-${source}`}>
+                      {provenanceLabels?.[source] ?? RUNTIME_VALUE_PROVENANCE_LABELS[source]}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        )}
       </div>
       <input
         type="search"

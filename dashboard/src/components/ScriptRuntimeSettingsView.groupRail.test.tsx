@@ -672,15 +672,12 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(container.querySelector('[role="radiogroup"][aria-label="Java VM selection"]')).toBeTruthy()
   })
 
-  it('keeps the header short: one search, the group description folded, no second section list', () => {
+  it('keeps the header short: one search, no active-group summary accordion, no second section list', () => {
     act(() => {
       root.render(<AuthorView script={baseScript} />)
     })
     expect(container.querySelectorAll('input[type="search"]')).toHaveLength(1)
-    const about = container.querySelector<HTMLDetailsElement>('details[data-testid="runtime-editor-active-group-summary"]')
-    expect(about).toBeTruthy()
-    expect(about?.open).toBe(false)
-    expect(about?.querySelector('summary')?.textContent).toBe('Target & identity')
+    expect(container.querySelector('details[data-testid="runtime-editor-active-group-summary"]')).toBeNull()
     expect(container.querySelector('.runtime-settings-tabs, [aria-label="Runtime setting categories"]')).toBeNull()
     // The selected group's first field follows the header directly.
     const detail = container.querySelector('.runtime-settings-detail')

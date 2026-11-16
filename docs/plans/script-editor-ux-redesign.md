@@ -93,6 +93,7 @@ Each catalog field resolves `(baselineValue, effectiveValue, source, isOverridde
 - Uses a `.ux-segmented-control` (`role="group"`, `aria-pressed`) toggle between `Session overrides & effective` (default) and `Script defaults (read-only)`. Does **not** introduce top-level mode tabs; vertical subcategory tabs inside `Script defaults (read-only)` belong solely to `ScriptRuntimeSettingsView`.
 - Displays the single-VUser contract pill, quick session toggles, `Promote overrides to script` (calling `onPromoteSessionOverrides` when permitted), `Reset session overrides`, and `Edit script defaults in Author →`.
 - Places each session override field's provenance pill (`Script value`, `Engine default`, `Session override`) in `DebugSessionOverridesPanel` inline immediately to the right of its input or select control instead of stacking it on a separate row underneath.
+- Omits the `runtime-editor-active-group-summary` `<details>` accordion from `CanonicalRuntimeGroupRail` in Script Editor `author` and `debug` modes so the header displays only the mode/protocol pills, search input, and numbered group rail while keeping the folded summary/legend for `scenario` mounts.
 - Suppresses legacy `ImportedRuntimeParityReview` inside Debug (rendered in Author as a compact single-line summary banner linking to `Source Mapping`).
 
 ### Active-Only Think-Time Step Override Disclosure

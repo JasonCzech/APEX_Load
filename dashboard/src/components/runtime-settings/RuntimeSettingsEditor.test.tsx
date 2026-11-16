@@ -198,7 +198,11 @@ describe('RuntimeSettingsEditor', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-think_time"]')).toBeNull()
 
     renderMode('debug')
-    expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')?.textContent).toContain('Session override')
+    expect(container.querySelector('[data-testid="runtime-editor-active-group-summary"]')).toBeNull()
+    expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeNull()
+    expect(
+      container.querySelector('[data-testid="runtime-settings-canonical-group-overrides-transport_connections"]')?.textContent,
+    ).toBe('2 overrides')
 
     renderMode('author')
     expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeNull()
