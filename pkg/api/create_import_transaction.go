@@ -283,6 +283,11 @@ func (tx *createImportTransaction) createScenario(id string, request CreateScena
 	if err != nil {
 		return nil, err
 	}
+	// The listed-env rule holds here as on every other write (defense in
+	// depth: importers do not build such rows).
+	if refusal := scenarioRequestListedEnvWithoutValue(request); refusal != "" {
+		return nil, fmt.Errorf("scenario %s", refusal)
+	}
 	tx.mutationStarted = true
 	stored, err := tx.server.runner.StoreScenarioWithIDCreateOnly(id, request)
 	created := err == nil

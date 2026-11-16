@@ -1,6 +1,6 @@
 import ProjectLiveTableReferences from './ProjectLiveTableReferences'
 import { LiveTableFinalizationOutcome, LiveTableOperationSummary } from './LiveTableReportSummary'
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { apiFetch, request } from '../hooks/apiClient'
 import { liveTablesPath, liveTableStateLabel, useLiveTablesSnapshot, type LiveTableSummary } from '../hooks/useLiveTablesSnapshot'
 import type { DashboardAuthEffectiveAccess } from '../types'
@@ -8,8 +8,12 @@ import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
-import DataRowGrid from './ux/DataRowGrid'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import './LiveTables.css'
+
+// The row grid (with its virtual list) appears only after a preview is
+// requested, so the execution route loads it on use.
+const DataRowGrid = lazy(() => import('./ux/DataRowGrid'))
 
 export type { LiveTableSummary }
 interface LiveTableRows { revision: number; columns?: string[]; rows?: { id?: string; version: number; values: Record<string, string> }[]; count?: number }
@@ -57,7 +61,7 @@ function LiveTablePreview({ testId, table }: { testId: string; table: LiveTableS
     {busy && <LoadingState what="live table data" inline />}
     {error && <p role="alert">{error}</p>}
     {rows && <><p role="status">Preview revision {rows.revision} · {rows.rows?.length || 0} of {rows.count ?? rows.rows?.length ?? 0} rows</p>
-      {!rows.rows?.length ? <EmptyState compact title="No live rows yet." hint="Producers can add rows while the run is active." /> : <DataRowGrid label={`Live rows for ${table.alias}`} columns={columns} rows={rows.rows.map((row, index) => ({ id: row.id || `row-${index}`, values: row.values }))} markEmpty />}
+      {!rows.rows?.length ? <EmptyState compact title="No live rows yet." hint="Producers can add rows while the run is active." /> : <LazyLoadBoundary title="The row preview could not be loaded."><Suspense fallback={<LoadingState what="live table rows" inline />}><DataRowGrid label={`Live rows for ${table.alias}`} columns={columns} rows={rows.rows.map((row, index) => ({ id: row.id || `row-${index}`, values: row.values }))} markEmpty /></Suspense></LazyLoadBoundary>}
     </>}
   </div>
 }

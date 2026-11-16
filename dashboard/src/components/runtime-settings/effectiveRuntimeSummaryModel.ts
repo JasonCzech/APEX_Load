@@ -1,5 +1,5 @@
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../../types/runtimeSettings'
-import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
+import { RUNTIME_CONFIG_FIELDS, runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig } from '../../types/scripts'
 import type { ContinueOnErrorResolution } from '../../types/testConfiguration'
 import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
@@ -18,11 +18,13 @@ import {
 } from '../runtimeSettingsModel'
 import {
   CANONICAL_RUNTIME_GROUPS,
+  catalogProtocolName,
   getCanonicalGroupForPath,
   type CanonicalRuntimeGroupId,
   type RuntimeValueProvenance,
 } from './canonicalRuntimeTaxonomy'
 import { CONTINUE_ON_ERROR_POLICY_LABEL } from './runtimeValueProvenance'
+import { browserReadsRuntimePath } from './browserSharedRuntimePaths'
 import {
   isCredentialShapedValue,
   protocolCredentialLeaves,
@@ -162,6 +164,46 @@ export const PROTOCOL_SCRIPT_KEY_PATHS: Readonly<Record<string, readonly string[
   network: ['network.host', 'network.port', 'network.timeout_ms'],
   appium: ['appium.server_url', 'appium.element_timeout_ms', 'appium.session_timeout_ms'],
   java_http: ['java_http.codec', 'java_http.content_type'],
+}
+
+// Catalog rows by bare path (no config. prefix) with the protocols that read them,
+// and every protocol a row names, so a summary can tell a known protocol.
+const CATALOG_PROTOCOLS_BY_PATH: ReadonlyArray<readonly [string, readonly string[]]> = RUNTIME_CONFIG_FIELDS
+  .map(field => [field.path.replace(/^config\./, ''), field.protocols] as const)
+const CATALOG_PROTOCOL_NAMES: ReadonlySet<string> = new Set(RUNTIME_CONFIG_FIELDS.flatMap(field => field.protocols).filter(protocol => protocol !== '*'))
+const pathAppliesCache = new Map<string, boolean>()
+
+/**
+ * Whether a group running protocol reads an override or script path, by the
+ * catalog's protocol lists: a catalog row decides by its own list; a struct
+ * (a whole http or kafka section, http.proxy) applies when any row under it
+ * does; a path the catalog does not cover (env, redaction rules, script
+ * metadata) applies everywhere. A browser group reads only the shared HTTP
+ * rows of http and browser_emulation (browserReadsRuntimePath). A group with
+ * no protocol, or one the catalog does not name, keeps every path.
+ */
+export function effectiveRuntimePathAppliesToProtocol(path: string, protocol?: string): boolean {
+  if (!protocol?.trim()) return true
+  const name = catalogProtocolName(protocol)
+  if (!CATALOG_PROTOCOL_NAMES.has(name)) return true
+  if (name === 'browser' && !browserReadsRuntimePath(path)) return false
+  const bare = path.trim().replace(/^config\./, '')
+  const key = `${name}\u0000${bare}`
+  const cached = pathAppliesCache.get(key)
+  if (cached !== undefined) return cached
+  const reads = (protocols: readonly string[]) => protocols.includes('*') || protocols.includes(name)
+  const own = CATALOG_PROTOCOLS_BY_PATH.find(([row]) => row === bare)
+  let applies: boolean
+  if (own) {
+    applies = reads(own[1])
+  } else {
+    // A key under a map row (http.default_headers.NAME) follows its map.
+    const holder = CATALOG_PROTOCOLS_BY_PATH.find(([row]) => bare.startsWith(`${row}.`))
+    const under = CATALOG_PROTOCOLS_BY_PATH.filter(([row]) => row.startsWith(`${bare}.`))
+    applies = holder ? reads(holder[1]) : under.length === 0 || under.some(([, protocols]) => reads(protocols))
+  }
+  pathAppliesCache.set(key, applies)
+  return applies
 }
 
 /** The script key paths a summary shows for a group running protocol. */
@@ -623,6 +665,10 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   const prepared = prepareRuntimeRows(rows)
   const singleRows = rows.map(row => prepareRuntimeRows([row]))
   const entries = new Map<string, EffectiveRuntimeEntry>()
+  // Only the settings the group's protocol reads are listed: a Kafka group
+  // lists no HTTP rows, and a browser group only the shared HTTP rows (its
+  // transport, proxy, TLS and auth come from config.browser).
+  const applies = (path: string) => effectiveRuntimePathAppliesToProtocol(path, group.protocol)
 
   const resolveLayers = (path: string): ResolvedValue | undefined => {
     // The script decides whether a pointer block (jms.tls) exists for a listed leaf inside it.
@@ -670,7 +716,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
   }
 
   const add = (path: string, onlyWhenOverridden = false) => {
-    if (entries.has(path)) return
+    if (entries.has(path) || !applies(path)) return
     const resolved = resolvePath(path)
     if (!resolved) return
     if (onlyWhenOverridden && resolved.provenance === 'script') return
@@ -691,7 +737,7 @@ export function buildEffectiveRuntimeSummary(group: EffectiveRuntimeGroupSource,
     for (const field of rowFields(row)) {
       if (field === 'java_vuser' || pathKind(field).kind !== 'struct') continue
       const winner = resolveRuntimeRowsValue(field, prepared).index
-      if (winner !== rowIndex || entries.has(field)) continue
+      if (winner !== rowIndex || entries.has(field) || !applies(field)) continue
       entries.set(field, {
         path: field,
         label: effectiveRuntimeFieldLabel(field),

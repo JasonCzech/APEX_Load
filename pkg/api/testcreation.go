@@ -62,7 +62,7 @@ func (tr *TestRunner) EstimateDraftCapacity(req CreateTestRequest) (*DraftCapaci
 		TotalVUsers:           preview.TotalVUsers,
 		Duration:              preview.DurationStr,
 		ResourceBaseline:      preview.ResourceBaseline,
-		Groups:                preview.Groups,
+		Groups:                maskTestGroupsRuntimeSettings(preview.Groups),
 		Assignment:            cloneGeneratorAssignmentSettings(preview.Assignment),
 		Footprint:             buildScenarioFootprint(preview),
 		Recommendation:        snapshot.buildAssignmentRecommendation(preview),
@@ -1352,6 +1352,38 @@ func (tr *TestRunner) revisionSourceTestLocked(req *CreateTestRequest) (*Managed
 	return source, nil
 }
 
+// stripManagedHARArtifactDirFromRunRequestLocked drops the controller-managed
+// HAR directory from a run request's root and group rows
+// (stripManagedHARArtifactDirOverride). A client-authored row may name the
+// leaf only when a row of the source scenario or revised run names it; a
+// row the controller built (a plan entry, a recompile) is only stripped.
+func (tr *TestRunner) stripManagedHARArtifactDirFromRunRequestLocked(req *CreateTestRequest, revisionSource *ManagedTest) error {
+	strip := func(row *RuntimeSettingsOverride) (*RuntimeSettingsOverride, error) {
+		return withoutManagedHARArtifactDirOverride(row), nil
+	}
+	if req.clientAuthoredRuntime {
+		held := append(storedScenarioRuntimeRows(tr.scenarios[req.ScenarioID]), managedTestRuntimeRows(revisionSource)...)
+		strip = func(row *RuntimeSettingsOverride) (*RuntimeSettingsOverride, error) {
+			return stripManagedHARArtifactDirOverride(row, held)
+		}
+	}
+	stripped, err := strip(req.RuntimeSettings)
+	if err != nil {
+		return fmt.Errorf("runtime_settings: %w", err)
+	}
+	req.RuntimeSettings = stripped
+	// The caller's group slice is not modified.
+	req.Groups = append([]CreateGroupEntry(nil), req.Groups...)
+	for index := range req.Groups {
+		stripped, err := strip(req.Groups[index].RuntimeSettings)
+		if err != nil {
+			return fmt.Errorf("group[%d] runtime_settings: %w", index, err)
+		}
+		req.Groups[index].RuntimeSettings = stripped
+	}
+	return nil
+}
+
 func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, status string) (*ManagedTest, error) {
 	if err := validateCreateTestRuntimeOverrideFieldCounts(req); err != nil {
 		return nil, err
@@ -1419,6 +1451,13 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}); err != nil {
 			return nil, err
 		}
+	}
+	// Runs pin the controller-managed HAR directory whatever a row says, so
+	// the run's rows never store or report it, as a scenario save keeps them.
+	// A client may not name the leaf unless a row the source scenario or
+	// revised run already holds names it (stored before the rule).
+	if err := tr.stripManagedHARArtifactDirFromRunRequestLocked(&req, revisionSource); err != nil {
+		return nil, err
 	}
 	archiveScripts := []string{tr.resolveRefKeyLocked(req.ScriptID)}
 	for _, group := range req.Groups {

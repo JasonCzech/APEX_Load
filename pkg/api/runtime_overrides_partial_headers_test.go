@@ -154,3 +154,41 @@ func TestV1HTTPOverrideKeepsWholeSectionSemanticsForHeaders(t *testing.T) {
 		t.Fatalf("v1 http row: list=%v map=%v, want the whole section replaced", script.Config.HTTP.DefaultHeaderList, script.Config.HTTP.DefaultHeaders)
 	}
 }
+
+// A whole default_headers map override carrying two case-variant keys of one
+// header is ambiguous: both keys are kept (and any script copy of the header
+// dropped, from the map and the ordered list alike) so script validation
+// refuses the run naming the collision, instead of the keys deleting each
+// other and the header silently disappearing.
+func TestPartialWholeHeaderMapOverrideKeepsCaseVariantKeysForValidation(t *testing.T) {
+	for _, withList := range []bool{false, true} {
+		script := &dsl.Script{Name: "s", Protocol: "http"}
+		script.Config.HTTP.DefaultHeaders = map[string]string{"X-ENV": "script", "X-Keep": "1"}
+		if withList {
+			script.Config.HTTP.DefaultHeaderList = dsl.HeaderList{{Name: "x-Env", Value: "listed"}}
+		}
+		overrides := &RuntimeSettingsOverride{
+			OverrideFields: []string{"http.default_headers"},
+			HTTP:           &dsl.HTTPConfig{DefaultHeaders: map[string]string{"X-Env": "a", "x-env": "b"}},
+		}
+		if err := applyRuntimeOverrides(script, overrides); err != nil {
+			t.Fatalf("withList=%v applyRuntimeOverrides: %v", withList, err)
+		}
+		got := script.Config.HTTP.DefaultHeaders
+		if got["X-Env"] != "a" || got["x-env"] != "b" {
+			t.Fatalf("withList=%v map = %v, want both override keys kept", withList, got)
+		}
+		if _, ok := got["X-ENV"]; ok {
+			t.Fatalf("withList=%v map = %v, want the script's copy dropped", withList, got)
+		}
+		if len(script.Config.HTTP.DefaultHeaderList) != 0 {
+			t.Fatalf("withList=%v list = %v, want the script's listed copy dropped", withList, script.Config.HTTP.DefaultHeaderList)
+		}
+		script.Config.BaseURL = "https://api.example.test"
+		script.Actions = []dsl.Action{{Name: "get", Type: "GET", Method: "GET", Target: "/"}}
+		issues := strings.Join(dsl.ValidateScriptIssues(script), "; ")
+		if !strings.Contains(issues, "config.http.default_headers") {
+			t.Fatalf("withList=%v validation issues = %q, want the case-variant collision refused", withList, issues)
+		}
+	}
+}

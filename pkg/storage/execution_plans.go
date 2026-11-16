@@ -214,17 +214,17 @@ type ExecutionPlanRunEntry struct {
 	DataPools              []ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// ParameterOverrides holds sparse parameter overrides for this entry's run,
 	// keyed by effective group name, then parameter name.
-	ParameterOverrides map[string]map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
-	TimeslotID             *string                   `json:"timeslot_id,omitempty"`
-	RunName                string                    `json:"run_name,omitempty"`
-	AttribSubject          string                    `json:"attrib_subject,omitempty"`
-	AttribName             string                    `json:"attrib_name,omitempty"`
-	ActorType              string                    `json:"actor_type,omitempty"`
-	ActorSubject           string                    `json:"actor_subject,omitempty"`
-	ActorDisplayName       string                    `json:"actor_display_name,omitempty"`
-	ActivityInitiatedBy    string                    `json:"activity_initiated_by,omitempty"`
-	ApprovalID             string                    `json:"approval_id,omitempty"`
-	MaterializationKey     string                    `json:"materialization_key,omitempty"`
+	ParameterOverrides  map[string]map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	TimeslotID          *string                                  `json:"timeslot_id,omitempty"`
+	RunName             string                                   `json:"run_name,omitempty"`
+	AttribSubject       string                                   `json:"attrib_subject,omitempty"`
+	AttribName          string                                   `json:"attrib_name,omitempty"`
+	ActorType           string                                   `json:"actor_type,omitempty"`
+	ActorSubject        string                                   `json:"actor_subject,omitempty"`
+	ActorDisplayName    string                                   `json:"actor_display_name,omitempty"`
+	ActivityInitiatedBy string                                   `json:"activity_initiated_by,omitempty"`
+	ApprovalID          string                                   `json:"approval_id,omitempty"`
+	MaterializationKey  string                                   `json:"materialization_key,omitempty"`
 	// PlanName, ApplicationID and ReleaseID snapshot the plan's name and where
 	// the entry's run is filed, so a resumed sequence files and names later
 	// entries as the run began.

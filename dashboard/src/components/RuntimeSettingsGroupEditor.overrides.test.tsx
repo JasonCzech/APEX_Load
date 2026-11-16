@@ -711,7 +711,7 @@ describe('RuntimeSettingsGroupEditor provenance and reset', () => {
       applicableProtocols: ['http'],
     })
     clickTab('Target & identity')
-    expect(badgeText('base_url')).toBe('Script or engine default')
+    expect(badgeText('base_url')).toBe('Script value')
     setInput(control<HTMLInputElement>('Base URL', 'input'), 'https://staging.example.com')
     expect(badgeText('base_url')).toBe('Test override')
   })
@@ -1616,7 +1616,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     mount({ group: { name: 'Checkout', scriptId: 's1', protocol: 'http' }, engineDefaults: ENGINE, scriptLayerUnknown: true })
     clickTab('Connection')
     expect(control<HTMLSelectElement>('Keep connections alive', 'select').options[0].textContent).toBe(INHERIT_SCRIPT_VALUE)
-    expect(badgeText('http.keep_alive')).toBe('Script or engine default')
+    expect(badgeText('http.keep_alive')).toBe('Script value')
   })
 
   it('shows engine values in the Summary as the fallback of each script value', () => {
@@ -1625,7 +1625,7 @@ describe('RuntimeSettingsGroupEditor inherited values with no single script', ()
     const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.runtime-override-summary tbody tr'))
     const transport = rows.find(row => row.cells[0].textContent === 'HTTP transport')!
     expect(transport.cells[1].textContent).toMatch(/^Script value, else /)
-    expect(transport.cells[2].textContent).toBe('Script or engine default')
+    expect(transport.cells[2].textContent).toBe('Script value')
   })
 
   it('shows an inherited pacing delay in the Inherit format', () => {

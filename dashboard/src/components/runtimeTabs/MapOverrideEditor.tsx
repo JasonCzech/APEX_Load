@@ -4,7 +4,7 @@ import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-se
 import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { useTypingRecord } from '../runtime-settings/useValueBeforeTyping'
-import { credentialShownAsText, SECRET_REFERENCE_PLACEHOLDER, useCredentialReferencesOnly } from '../runtime-settings/credentialEntryMode'
+import { credentialShownAsText, referenceOnlyIssue, SECRET_REFERENCE_PLACEHOLDER, useCredentialReferencesOnly } from '../runtime-settings/credentialEntryMode'
 import { type ProtocolOverrideFieldSpec } from '../runtime-settings/protocolOverrideFieldSpecs'
 
 const NOT_PARSED = Symbol('not parsed')
@@ -110,7 +110,7 @@ function MapValueInput({ label, path, value, capability, secret, readOnly, owned
   const shownDraft = draft && (draft.invalid
     ? draft.over === storedText
     : capabilityText(parseCapability(draft.text, type)) === storedText) ? draft : null
-  const error = shownDraft?.invalid ? capabilityParseError(type) : ''
+  const parseError = shownDraft?.invalid ? capabilityParseError(type) : ''
   // Erasing typed text over a masked value returns the key to what it was
   // before the typing began, however many characters were typed first: the
   // mask when this layer stored it (the server keeps the stored value), or
@@ -128,6 +128,9 @@ function MapValueInput({ label, path, value, capability, secret, readOnly, owned
   // and is shown as text; on a reference-only mount every credential value is.
   const referencesOnly = useCredentialReferencesOnly()
   const hidden = secret && !credentialShownAsText(value, referencesOnly)
+  // A typed credential on a reference-only mount is flagged here, before Apply refuses it.
+  const referenceIssue = secret && !readOnly && typeof value === 'string' ? referenceOnlyIssue(value, referencesOnly) : undefined
+  const error = parseError || referenceIssue || ''
   return (
     <>
     <input

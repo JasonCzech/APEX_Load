@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 
 import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 
+import { RuntimeUnitHint } from './MillisecondsInput'
 import {
   parseLines,
   parseOptionalInteger,
@@ -221,7 +222,7 @@ export function IntegerField({ label: callerLabel, path, value, onChange, placeh
 }) {
   const label = fieldLabel(path, callerLabel)
   return (
-    <FieldShell label={label} path={path}>
+    <FieldShell label={label} path={path} hint={<RuntimeUnitHint path={path} value={value} />}>
       <input
         type="number"
         aria-label={label}

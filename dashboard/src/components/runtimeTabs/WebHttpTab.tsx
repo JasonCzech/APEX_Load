@@ -13,7 +13,8 @@ import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../run
 import ContentCheckRows from './ContentCheckRows'
 import { ParsedDraftInput, ParsedDraftTextarea } from '../ParsedDraftText'
 import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
-import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseKeyValues, parseList } from '../runtimeFieldParsers'
+import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseIntegerInput, parseKeyValues, parseList } from '../runtimeFieldParsers'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
 import { DurationHint } from '../MillisecondsInput'
 import '../runtime-settings/ScenarioOverrideFields.css'
@@ -51,6 +52,10 @@ const NETWORK_SIMULATION_PRESET_OPTIONS = [
   { value: 't1', label: 'T1' },
   { value: '10mbps', label: '10 Mbps' },
 ] as const
+
+/** A whole number of seconds (Go int), named and bounded by the catalog. */
+const STREAMING_BUFFER_FIELD = runtimeConfigField('web_runtime.streaming.buffer_size_seconds')
+const STREAMING_BUFFER_LABEL = runtimeConfigFieldDisplayLabel('web_runtime.streaming.buffer_size_seconds') ?? 'Streaming buffer duration (s)'
 
 export interface WebHttpTabProps {
   web?: WebRuntimeConfig
@@ -374,7 +379,7 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
             {STREAMING_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>)}
-        {wrap('streaming.buffer_size_seconds', 'Buffer (seconds)', <label key="streaming.buffer_size_seconds" data-inherit-path="web_runtime.streaming.buffer_size_seconds"><span>Buffer (seconds)</span><input className="settings-input" type="number" min={0} value={web?.streaming?.buffer_size_seconds ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, buffer_size_seconds: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.streaming?.buffer_size_seconds)} /></label>)}
+        {wrap('streaming.buffer_size_seconds', STREAMING_BUFFER_LABEL, <label key="streaming.buffer_size_seconds" data-inherit-path="web_runtime.streaming.buffer_size_seconds"><span>{STREAMING_BUFFER_LABEL}</span><input className="settings-input" type="number" step={1} min={STREAMING_BUFFER_FIELD?.min ?? 0} max={STREAMING_BUFFER_FIELD?.max} value={web?.streaming?.buffer_size_seconds ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, buffer_size_seconds: parseIntegerInput(event.target.value, STREAMING_BUFFER_FIELD?.min ?? 0, STREAMING_BUFFER_FIELD?.max) } })} placeholder={inh(inheritedWeb?.streaming?.buffer_size_seconds)} /></label>)}
         {wrap('streaming.fixed_bitrate_kbps', 'Fixed bitrate (kbps)', <label key="streaming.fixed_bitrate_kbps" data-inherit-path="web_runtime.streaming.fixed_bitrate_kbps"><span>Fixed bitrate (kbps)</span><input className="settings-input" type="number" min={0} value={web?.streaming?.fixed_bitrate_kbps ?? ''} onChange={event => patchWeb({ streaming: { ...web?.streaming, fixed_bitrate_kbps: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.streaming?.fixed_bitrate_kbps)} /></label>)}
         {wrap('streaming.bandwidth_estimation', 'Bandwidth estimation', <label key="streaming.bandwidth_estimation" data-inherit-path="web_runtime.streaming.bandwidth_estimation">
           <span>Bandwidth estimation</span>

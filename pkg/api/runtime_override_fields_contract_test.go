@@ -103,6 +103,14 @@ func TestRuntimeOverridePartialRowNamesIgnoredUnlistedValues(t *testing.T) {
 			want: []string{"http.default_headers.X-Two"},
 		},
 		{
+			name: "env applies whole only when no env path is listed",
+			row: &RuntimeSettingsOverride{
+				Env:            map[string]string{"A": "1", "B": "2"},
+				OverrideFields: []string{"env.A"},
+			},
+			want: []string{"env.B"},
+		},
+		{
 			name: "browser_config is the browser section",
 			row: &RuntimeSettingsOverride{
 				BrowserConfig:  &dsl.BrowserConfig{Headless: new(bool), Engine: "firefox"},

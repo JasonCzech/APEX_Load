@@ -135,13 +135,6 @@ export function formatMillisecondsAsSecondsDuration(valueMs: number | null | und
   return `${seconds} ${seconds === '1' ? 'second' : 'seconds'}`
 }
 
-export function formatMillisecondsRangeAsSecondsDuration(
-  minMs: number | null | undefined,
-  maxMs: number | null | undefined,
-): string {
-  return `${formatMillisecondsAsSecondsValue(minMs)}–${formatMillisecondsAsSecondsValue(maxMs)} seconds`
-}
-
 export function formatPacingTiming(pacing?: RuntimePacingTiming | null): string | null {
   if (!pacing?.type) return null
   if (pacing.type === 'none') return 'None'

@@ -294,7 +294,7 @@ func TestReplayDataOverridesPersistAcrossIterations(t *testing.T) {
 			Iterations:      1,
 			Variables: map[string]string{
 				"data.\u017F.id": "long-s-should-not-match-s",
-				"data.üsers.id": "umlaut-override",
+				"data.üsers.id":  "umlaut-override",
 			},
 		}); err != nil {
 			t.Fatalf("ReplayScript: %v", err)

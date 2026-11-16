@@ -41,16 +41,47 @@ const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}$/
 const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}/g
 const RESERVED_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
-/** sensitiveEnvValue's anchored scheme prefixes and unanchored connection-string markers. */
-const CREDENTIAL_SHAPED_PREFIX = /^(?:bearer|basic|apikey)\s/i
-const CREDENTIAL_SHAPED_SUBSTRING = /(?:sharedaccesskey|accountkey|sig)=/i
-/** The AWS access key id rule is case-sensitive and length-only, as on the server. */
-const AWS_ACCESS_KEY_ID = /^(?:AKIA|ASIA).{12,}/
+/** sensitiveEnvValue's anchored scheme prefixes (one ASCII space after the scheme) and unanchored connection-string markers. */
+const CREDENTIAL_SHAPED_PREFIXES = ['bearer ', 'basic ', 'apikey ']
+const CREDENTIAL_SHAPED_MARKERS = ['sharedaccesskey=', 'accountkey=', 'sig=']
 
-/** True when a trimmed value starts with a scheme/key-ID prefix or carries a secret assignment marker. */
+/** Go's unicode.IsSpace, which strings.TrimSpace trims (U+0085 included, U+FEFF not). */
+function isGoSpace(codePoint: number): boolean {
+  return (codePoint >= 0x09 && codePoint <= 0x0d) || codePoint === 0x20 || codePoint === 0x85 || codePoint === 0xa0
+    || codePoint === 0x1680 || (codePoint >= 0x2000 && codePoint <= 0x200a) || codePoint === 0x2028 || codePoint === 0x2029
+    || codePoint === 0x202f || codePoint === 0x205f || codePoint === 0x3000
+}
+
+/** strings.TrimSpace. */
+function goTrimSpace(value: string): string {
+  const chars = Array.from(value)
+  let start = 0
+  let end = chars.length
+  while (start < end && isGoSpace(chars[start].codePointAt(0)!)) start++
+  while (end > start && isGoSpace(chars[end - 1].codePointAt(0)!)) end--
+  return chars.slice(start, end).join('')
+}
+
+/** strings.ToLower: one rune at a time, so U+0130 folds to i (JavaScript adds a combining dot) and no context rule applies. */
+function goToLower(value: string): string {
+  return Array.from(value, char => (char === '\u0130' ? 'i' : char.toLowerCase())).join('')
+}
+
+const utf8 = new TextEncoder()
+
+/**
+ * credentialShapedEnvText (pkg/api/runtime_mask.go), the shape rules
+ * sensitiveEnvValue applies first: a scheme prefix, a connection-string key
+ * marker, or an AWS access key id of 16 bytes or more. Trimming, case folding
+ * and length follow Go, so both sides classify every value alike
+ * (runtime_credential_vectors.json credential_shaped_text).
+ */
 export function hasCredentialShapedText(value: string): boolean {
-  const trimmed = value.trim()
-  return Boolean(trimmed) && (CREDENTIAL_SHAPED_PREFIX.test(trimmed) || CREDENTIAL_SHAPED_SUBSTRING.test(trimmed) || AWS_ACCESS_KEY_ID.test(trimmed))
+  const trimmed = goTrimSpace(value)
+  if (!trimmed) return false
+  const lower = goToLower(trimmed)
+  if (CREDENTIAL_SHAPED_PREFIXES.some(prefix => lower.startsWith(prefix)) || CREDENTIAL_SHAPED_MARKERS.some(marker => lower.includes(marker))) return true
+  return (trimmed.startsWith('AKIA') || trimmed.startsWith('ASIA')) && utf8.encode(trimmed).length >= 16
 }
 /** A credential-named assignment inside free text (JAAS password="x", DSN password=x). */
 const CREDENTIAL_ASSIGNMENT = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&,"']+))/g

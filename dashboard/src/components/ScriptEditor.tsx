@@ -37,7 +37,6 @@ import { ForEachSourceContext } from './forEachSourceContext'
 import NativeServicesEditor from './NativeServicesEditor'
 import { datasetHasForEachConsumer, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 import { useCanManageDataPools } from './useCanManageDataPools'
-import MoveDatasetToPoolDialog from './MoveDatasetToPoolDialog'
 import { useScriptScenarioBindings } from './useScriptScenarioBindings'
 import { checkFamily, lastStepEvent, replayEventStepKey, replayEventStepPath, replayResolver, type ChecksReplay } from './actionChecksModel'
 import CorrelationReviewDialog from './CorrelationReviewDialog'
@@ -285,6 +284,7 @@ import {
   hasRunToBreakpointTarget,
 } from './scriptEditorReplayModel'
 import { useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
+import { replaySessionFailureMessage } from './browserRuntimeWarning'
 import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariablesForInspection, runtimeEvidenceUnavailable } from './runtimeVariableEvidence'
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { ScriptReplayDebuggerView } from './ScriptReplayDebuggerView'
@@ -313,7 +313,6 @@ import {
   AutoParameterizationSidebar,
   ExistingParameterDialog,
   JsonOccurrenceReviewDialog,
-  ParameterDataDialog,
   ParameterSidebar,
   ParameterizeDialog,
   SelectedParameterDetails,
@@ -356,6 +355,11 @@ const RecordingDiffPanel = lazy(() => import('./RecordingDiffPanel'))
 // The Runtime Settings document (every protocol's section editors) also loads
 // on demand; the editor preloads it on mount so the tab normally opens at once.
 const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
+// The Data and parameters document (dataset workspace, parameter form and
+// allocation preview) loads the same way, preloaded on mount.
+const ParameterDataDialog = lazy(() => import('./ScriptEditorParameterDataDialog').then(module => ({ default: module.ParameterDataDialog })))
+// Moving a dataset to a data pool is a dialog opened on request.
+const MoveDatasetToPoolDialog = lazy(() => import('./MoveDatasetToPoolDialog'))
 
 // Focuses what locate finds, waiting up to `frames` animation frames for it to
 // render: a field in the on-demand Runtime Settings document can appear a few
@@ -2699,7 +2703,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         phase: terminalPhase,
         report: msgReport,
         events: mergedEvents,
-        sessionError: msg.session?.error || (typeof msg.error === 'string' ? msg.error : undefined),
+        sessionError: replaySessionFailureMessage(msg.session, mergedEvents) || (typeof msg.error === 'string' ? msg.error : undefined),
         runtimeEvidenceUnavailable: msgEvidenceUnavailable,
       })
       return
@@ -4589,7 +4593,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             phase: terminalPhase,
             report: sessionReport,
             events: mergedEvents,
-            sessionError: session.error,
+            sessionError: replaySessionFailureMessage(session, mergedEvents),
             runtimeEvidenceUnavailable: stopEvidenceUnavailable,
           })
         }
@@ -5670,7 +5674,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             phase: terminalPhase,
             report: sessionReport,
             events: mergedEvents,
-            sessionError: session.error,
+            sessionError: replaySessionFailureMessage(session, mergedEvents),
             runtimeEvidenceUnavailable: pollEvidenceUnavailable,
           })
           return
@@ -8823,6 +8827,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   useEffect(() => {
     void import('./RecordingDiffPanel').catch(() => {})
     void import('./ScriptRuntimeSettingsView').catch(() => {})
+    void import('./ScriptEditorParameterDataDialog').catch(() => {})
   }, [])
   const recordingDiff = !isBrowserScript && replayReport ? (
     <Suspense fallback={null}>
@@ -9056,7 +9061,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     phase: initialStatus,
                     report: initialReport,
                     events: initialEvents,
-                    sessionError: response.session?.error,
+                    sessionError: replaySessionFailureMessage(response.session, initialEvents),
                     runtimeEvidenceUnavailable: initialEvidenceUnavailable,
                   })
                 }
@@ -9116,7 +9121,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     phase: terminalPhase,
                     report: sessionReport,
                     events: mergedEvents,
-                    sessionError: session.error,
+                    sessionError: replaySessionFailureMessage(session, mergedEvents),
                     runtimeEvidenceUnavailable: sessionEvidenceUnavailable,
                   })
                 }
@@ -9817,6 +9822,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       {moveDatasetIndex !== null && projectId && script.data_sources?.[moveDatasetIndex] && (() => {
         const source = script.data_sources![moveDatasetIndex]
         return (
+          <Suspense fallback={null}>
           <MoveDatasetToPoolDialog
             source={source}
             projectId={projectId}
@@ -9833,6 +9839,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               scenarioBindings.retry()
             }}
           />
+          </Suspense>
         )
       })()}
       {secretBindingsOpen && scriptId && projectId && (
@@ -10657,6 +10664,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setDebuggerSettingsOpen(true)}>Open Debug options</button>}
                     />
                   )}
+                  <LazyLoadBoundary title="Data and parameters could not be loaded.">
+                  <Suspense fallback={<LoadingState what="data and parameters" />}>
                   <ParameterDataDialog
                     readOnly={workspaceTab === 'debug'}
                     section={dataWorkspaceSection}
@@ -10775,6 +10784,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               script={script}
               variant="document"
                   />
+                  </Suspense>
+                  </LazyLoadBoundary>
                 </>
               ))}
             </ParameterDataCellDraftProvider>, centerTabMountTarget('parameter-data')!)}

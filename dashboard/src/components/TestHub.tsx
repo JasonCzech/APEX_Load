@@ -100,6 +100,9 @@ import {
   reseedScenarioGroups,
   runtimeSettingsFromForm,
   copiedMaskedCredentialNotice,
+  clearedCopiedCredentialNotice,
+  scenarioGroupWithoutMaskedCredentials,
+  scriptChoiceClearedCredentialNotice,
   scenarioFormStateFromStoredScenario,
   seededScenarioRuntime,
   withAdaptedGoalBounds,
@@ -2243,8 +2246,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineFormRef.current = ''
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = ''
+    let keptScripts: ReturnType<typeof mergeCloneWithScriptSelections> | null = null
     if (scriptChoice === 'keep') {
       const merged = mergeCloneWithScriptSelections(currentDraftRef.current.form, clonedForm)
+      keptScripts = merged
       setForm(merged.form)
       setInputsNotice(
         merged.droppedOverrideGroups.length > 0
@@ -2271,7 +2276,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidationError('')
     setModelFamilyChoice('')
     markWizardStepVisited('source')
-    setSavedNotice(copiedMaskedCredentialNotice(scenario))
+    setSavedNotice([copiedMaskedCredentialNotice(scenario), clearedCopiedCredentialNotice(keptScripts?.credentialsCleared ?? [])].filter(Boolean).join(' '))
     void loadScenarioRuns(scenario)
   }
 
@@ -2838,6 +2843,17 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       const targetGroup = formGroups[targetIndex]
       const previousScript = findScriptById(scripts, targetGroup.script_id)
       const previousScriptName = previousScript?.name || ''
+      const name = scenarioGroupNameAfterScriptSelection(
+        targetGroup.name,
+        targetIndex,
+        script.name,
+        previousScriptName,
+        formGroups.map(group => group.name),
+      )
+      // Masked stored credentials stay with the group's stored script and
+      // name; another script cannot carry them, so they are cleared and the
+      // author is told to re-enter them.
+      const credentials = script.id !== targetGroup.script_id ? scenarioGroupWithoutMaskedCredentials(targetGroup) : { group: targetGroup, cleared: false }
       const scriptChanged = Boolean(targetGroup.script_id && targetGroup.script_id !== script.id)
       if (scriptChanged && targetGroup.parameterOverrides && Object.keys(targetGroup.parameterOverrides).length > 0) {
         setSavedInputWarnings([])
@@ -2847,17 +2863,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         script_id: script.id,
         ...(scriptChanged ? { parameterOverrides: undefined, parameterOverridesScriptId: undefined } : {}),
         vusers: vusersForScriptGroup(targetGroup, script, previousScript),
-        name: scenarioGroupNameAfterScriptSelection(
-          targetGroup.name,
-          targetIndex,
-          script.name,
-          previousScriptName,
-          formGroups.map(group => group.name),
-        ),
+        name,
+        ...(credentials.cleared ? { runtimeSettings: credentials.group.runtimeSettings } : {}),
         ...(targetGroup.role === 'observer' && script.protocol !== 'browser'
           ? { role: 'load' as const }
           : {}),
       })
+      if (credentials.cleared) setSavedNotice(scriptChoiceClearedCredentialNotice(name || targetGroup.name || `Group ${targetIndex + 1}`, script.name || script.id))
       setScriptSelectionTargetIndex(null)
       window.setTimeout(() => {
         scriptGroupRefs.current[targetIndex]?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })

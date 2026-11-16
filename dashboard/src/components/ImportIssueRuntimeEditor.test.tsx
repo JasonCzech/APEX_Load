@@ -20,19 +20,19 @@ it('edits runtime differences in place with a selection-sensitive preview before
  try {
   await act(async () => root.render(<ImportSettingsProvider script={script} disabled={false} onBusyChange={() => {}} onApplied={applied}><ImportIssueRuntimeEditor script={script} migrationPending={false} /></ImportSettingsProvider>))
   expect(container.textContent).toContain('Buffer handling differs')
-  expect(button('Edit HTTP here').compareDocumentPosition(container.querySelector('table')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  await act(async () => button('Edit HTTP here').click())
+  expect(button('Edit Transport & connections here').compareDocumentPosition(container.querySelector('table')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await act(async () => button('Edit Transport & connections here').click())
   const input = container.querySelector('input')!
   const change = async (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
   await change('200')
-  await act(async () => button('Preview HTTP changes').click())
+  await act(async () => button('Preview Transport & connections changes').click())
   expect(settingsCalls()).toEqual([])
-  expect(container.querySelector('[aria-label="HTTP change preview"]')?.textContent).toContain('100 → 200')
+  expect(container.querySelector('[aria-label="Transport & connections change preview"]')?.textContent).toContain('100 → 200')
   await change('300')
-  expect(button('Apply HTTP changes')).toBeUndefined()
-  await act(async () => button('Preview HTTP changes').click())
+  expect(button('Apply Transport & connections changes')).toBeUndefined()
+  await act(async () => button('Preview Transport & connections changes').click())
   mock.request.mockResolvedValue({ script, findings: [], readiness: {}, secret_binding_requirements: [] })
-  await act(async () => button('Apply HTTP changes').click())
+  await act(async () => button('Apply Transport & connections changes').click())
   expect(JSON.parse(settingsCalls()[0][1].body).changes).toEqual([{ path: 'config.http.receive_buffer_bytes', value: 300 }])
   expect(applied).toHaveBeenCalledOnce()
  } finally { await act(async () => root.unmount()); mock.request.mockReset() }
@@ -50,7 +50,7 @@ it('offers the served field options, as the Runtime tab does', async () => {
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={draft} migrationPending={false} /></ImportSettingsProvider>))
   expect(mock.request).toHaveBeenCalledWith(`${FIELDS_ENDPOINT}?protocol=http`)
-  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit HTTP here')!.click())
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Edit Transport & connections here')!.click())
   const options = [...container.querySelectorAll<HTMLOptionElement>('select option')].map(option => option.value)
   expect(options).toContain('4')
  } finally { await act(async () => root.unmount()) }
@@ -67,15 +67,15 @@ it('applies the chosen TLS range from the TLS-only editor', async () => {
  const choose = async (select: HTMLSelectElement, value: string) => act(async () => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })) })
  try {
   await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={applied}><ImportIssueRuntimeEditor script={draft} migrationPending={false} tlsOnly /></ImportSettingsProvider>))
-  await act(async () => button('Edit HTTP here').click())
+  await act(async () => button('Edit Security, proxy & auth here').click())
   const [minimum, maximum] = [...container.querySelectorAll<HTMLSelectElement>('select')]
   await choose(minimum, '1.2')
   await choose(maximum, '1.3')
-  await act(async () => button('Preview HTTP changes').click())
-  await act(async () => button('Apply HTTP changes').click())
+  await act(async () => button('Preview Security, proxy & auth changes').click())
+  await act(async () => button('Apply Security, proxy & auth changes').click())
   const [endpoint, init] = settingsCalls()[0]
   expect(endpoint).toBe('/scripts/import/settings')
-  expect(JSON.parse(init.body)).toMatchObject({ category: 'HTTP', changes: [{ path: 'config.http.tls.min_version', value: '1.2' }, { path: 'config.http.tls.max_version', value: '1.3' }] })
+  expect(JSON.parse(init.body)).toMatchObject({ category: 'security_proxy_auth', changes: [{ path: 'config.http.tls.min_version', value: '1.2' }, { path: 'config.http.tls.max_version', value: '1.3' }] })
   expect(applied).toHaveBeenCalledOnce()
  } finally { await act(async () => root.unmount()) }
 })

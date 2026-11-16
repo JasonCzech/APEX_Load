@@ -1,8 +1,4 @@
 import type {
-  RuntimeSettingsFinding,
-  RuntimeSettingsReview,
-} from '../types/runtimeSettings'
-import type {
   TransactionSLARule,
 } from '../types/goals'
 import type {
@@ -12,7 +8,6 @@ import type {
   RunLogicBlock,
   RunLogicChild,
   ScriptActionDefinition,
-  ScriptConfig,
   ScriptDefinition,
   SOAPConfig,
 } from '../types/scripts'
@@ -24,7 +19,8 @@ import {
   debugContainerKind,
 } from './scriptEditorWorkbench'
 import { createKafkaDraft } from './scriptDraftFactories'
-import { formatMillisecondsAsSecondsLabel } from './runtimeTiming'
+import { effectiveThinkTimeLabel } from './thinkTimeConfig'
+import { formatLogLevel } from './runtimeSettingsModel'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
   EMPTY_ACTION,
@@ -144,14 +140,6 @@ export interface ScriptRuntimeSummary {
   logLevelLabel: string
   runLogicLabel: string
   thinkTimeLabel: string
-}
-
-export interface RuntimeReviewSummary {
-  blocking: RuntimeSettingsFinding[]
-  findings: RuntimeSettingsFinding[]
-  status: string
-  summary: string
-  warnings: string[]
 }
 
 export function getRuntimeProtocolCapabilities(protocol: string, context: RuntimeProtocolContext = {}): RuntimeProtocolCapabilities {
@@ -311,18 +299,9 @@ export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config
     : httpProxyMode === 'pac' ? 'PAC script' : httpProxyMode === 'custom' && script.config.http?.proxy?.url
       ? 'Proxy configured'
       : 'Default'
-  const thinkTimeDist = script.config.think_time?.distribution
-  const effectiveThinkType =
-    script.config.think_time?.type === 'exponential' || thinkTimeDist === 'exponential'
-      ? 'exponential'
-      : script.config.think_time?.type
-  const thinkTimeLabel = script.config.think_time?.ignore
-    ? 'Disabled'
-    : effectiveThinkType === 'random_percentage'
-      ? `${script.config.think_time?.min_percent ?? 0}–${script.config.think_time?.max_percent ?? 0}% of recorded think time`
-    : effectiveThinkType === 'recorded'
-      ? 'Replay recorded think time'
-      : `${effectiveThinkType || 'fixed'} / ${formatMillisecondsAsSecondsLabel(script.config.think_time?.mean_ms)}`
+  // Worded like every other summary ("Gaussian · 3000 ms (3 s) × 1"), and
+  // "No think-time delay" for a script whose think time runs none.
+  const thinkTimeLabel = effectiveThinkTimeLabel(script.config)
   const runLogic = script.config.run_logic
   const runLogicLabel = runLogic?.global_iterations !== undefined
     ? `${runLogic.global_iterations} shared iterations`
@@ -334,7 +313,7 @@ export function buildScriptRuntimeSummary(script: Pick<ScriptDefinition, 'config
   return {
     httpProxyMode,
     httpProxySummary,
-    logLevelLabel: script.config.log?.level || 'standard',
+    logLevelLabel: formatLogLevel(script.config.log?.level || 'standard') ?? 'Standard',
     runLogicLabel,
     thinkTimeLabel,
   }
@@ -600,39 +579,9 @@ export function summarizeImportedRuntimeDispositions(dispositions: ImportedRunti
   return summary
 }
 
-export function summarizeRuntimeSettingsReview(review?: RuntimeSettingsReview | null): RuntimeReviewSummary {
-  const findings = review?.findings ? review.findings.map(finding => ({ ...finding })) : []
-  const blocking = review?.blocking_findings
-    ? review.blocking_findings.map(finding => ({ ...finding }))
-    : findings.filter(finding => finding.severity === 'error' || finding.status === 'blocked')
-  return {
-    blocking,
-    findings,
-    status: review?.status || (blocking.length > 0 ? 'blocked' : findings.length > 0 ? 'review_required' : 'ready'),
-    summary: review?.summary || (blocking.length > 0
-      ? `${blocking.length} blocking runtime finding${blocking.length === 1 ? '' : 's'}`
-      : findings.length > 0
-        ? `${findings.length} runtime finding${findings.length === 1 ? '' : 's'} to review`
-        : 'Runtime settings are ready'),
-    warnings: [...(review?.warnings || [])],
-  }
-}
-
 // One projection for ScriptConfig → RuntimeSettingsOverride across every
 // surface (it also carries java_vuser, which an older local copy here missed).
 export { runtimeOverrideFromScriptConfig } from './runtimeSettingsModel'
-
-export function cloneScriptRuntimeConfig(config: ScriptConfig): ScriptConfig {
-  return structuredClone(config)
-}
-
-export function resetScriptRuntimeConfig(baseline: ScriptConfig): ScriptConfig {
-  return cloneScriptRuntimeConfig(baseline)
-}
-
-export function scriptRuntimeConfigIsDirty(current: ScriptConfig, baseline: ScriptConfig): boolean {
-  return JSON.stringify(current) !== JSON.stringify(baseline)
-}
 
 type SOAPWSSecurity = NonNullable<SOAPConfig['ws_security']>
 type SOAPUsernameToken = NonNullable<SOAPWSSecurity['username_token']>

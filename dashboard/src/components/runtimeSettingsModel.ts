@@ -13,7 +13,7 @@ import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
 import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatPacingTiming, formatRuntimeUnitValue, formatThinkTimeMean } from './runtimeTiming'
-import { AUTO_TRANSACTIONS_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { AUTO_TRANSACTIONS_OPTIONS, BLOCK_SCHEDULING_OPTIONS, LOG_LEVEL_OPTIONS, RETRY_BACKOFF_OPTIONS, WORKLOAD_MODEL_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { effectiveThinkTimeMode } from './thinkTimeConfig'
 import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtime-settings/runtimeValueProvenance'
 import RUNTIME_OVERRIDE_BLOCK_ZERO_LEAVES from './runtimeOverrideBlockZeroLeaves.json'
@@ -313,11 +313,11 @@ export function isExchangeCaptureApplicable(protocol?: string): boolean {
   return protocols.includes(runtimeProtocolFamily(protocol))
 }
 
-// config.base_url's catalog protocols (pkg/dsl protoBaseURL): the adapters
-// that target it. Messaging, database, network, Appium and Java VUser scripts
-// have none, and the server drops a base URL override for them
-// (fieldApplicableForProtocol("base_url")).
-const BASE_URL_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'soap', 'java_http', 'websocket', 'grpc', 'browser'])
+// config.base_url's catalog protocols (pkg/dsl protoBaseURL), by protocol
+// family: the adapters that target it. Messaging, database, network, Appium
+// and Java VUser scripts have none, and the server drops a base URL override
+// for them (fieldApplicableForProtocol("base_url")).
+const BASE_URL_PROTOCOLS: ReadonlySet<string> = new Set((runtimeConfigField('config.base_url')?.protocols ?? []).map(protocol => runtimeProtocolFamily(protocol)))
 
 /**
  * Whether a base URL override applies to a script protocol, as the catalog
@@ -717,13 +717,13 @@ export function formatLog(log?: RuntimeSettingsOverride['log']): string | null {
 export function formatRunLogic(runLogic?: RuntimeSettingsOverride['run_logic']): string | null {
   if (!runLogic) return null
   const parts: string[] = []
-  if (runLogic.workload_model) parts.push(runLogic.workload_model)
-  if (runLogic.iterations) parts.push(`${runLogic.iterations} iters`)
+  if (runLogic.workload_model) parts.push(`${optionLabel(WORKLOAD_MODEL_OPTIONS, runLogic.workload_model)} workload`)
+  if (runLogic.iterations) parts.push(`${runLogic.iterations} ${runLogic.iterations === 1 ? 'iteration' : 'iterations'}`)
   // global_iterations is a fleet-wide shared cap, distinct from per-VUser
   // iterations — surface it here (rather than conflated into the Iterations row).
-  if (runLogic.global_iterations) parts.push(`${runLogic.global_iterations} shared-iter cap`)
-  if (runLogic.auto_transactions) parts.push(runLogic.auto_transactions.replace(/_/g, ' '))
-  if (runLogic.block_scheduling) parts.push(runLogic.block_scheduling)
+  if (runLogic.global_iterations) parts.push(`${runLogic.global_iterations} ${runLogic.global_iterations === 1 ? 'iteration' : 'iterations'} shared by all VUsers`)
+  if (runLogic.auto_transactions) parts.push(`Automatic transactions: ${optionLabel(AUTO_TRANSACTIONS_OPTIONS, runLogic.auto_transactions)}`)
+  if (runLogic.block_scheduling) parts.push(`Block scheduling: ${optionLabel(BLOCK_SCHEDULING_OPTIONS, runLogic.block_scheduling)}`)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
@@ -742,9 +742,10 @@ export function formatHTTP(http?: RuntimeSettingsOverride['http']): string | nul
 export function formatWebRuntime(webRuntime?: RuntimeSettingsOverride['web_runtime']): string | null {
   if (!webRuntime) return null
   const parts: string[] = []
-  if (webRuntime.source_ips?.length) parts.push(`${webRuntime.source_ips.length} source IPs`)
-  if (webRuntime.network_profiles?.length) parts.push(`${webRuntime.network_profiles.length} profiles`)
-  if (webRuntime.content_checks?.length) parts.push(`${webRuntime.content_checks.length} checks`)
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  if (webRuntime.source_ips?.length) parts.push(count(webRuntime.source_ips.length, 'source IP', 'source IPs'))
+  if (webRuntime.network_profiles?.length) parts.push(count(webRuntime.network_profiles.length, 'profile', 'profiles'))
+  if (webRuntime.content_checks?.length) parts.push(count(webRuntime.content_checks.length, 'check', 'checks'))
   if (webRuntime.additional_attributes && Object.keys(webRuntime.additional_attributes).length) parts.push('attributes')
   return parts.length > 0 ? parts.join(' · ') : 'configured'
 }
@@ -1199,31 +1200,6 @@ export const RUNTIME_PROTOCOL_OVERRIDE_SECTIONS = ['kafka', 'jms', 'eventhubs', 
  * is added.
  */
 export const ALL_RUNTIME_SECTION_PROTOCOLS: readonly string[] = ['http', 'browser', 'java_vuser', 'websocket', 'soap', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS]
-
-/**
- * The summary-table row for a native protocol section: how many of its
- * settings the group layer, else the scenario-default layer, overrides (a v1
- * row that carries the section whole reads "Whole section overridden"), else
- * whether the script or the engine supplies it.
- */
-export function formatProtocolSectionSummary(
-  section: RuntimeProtocolSectionKey,
-  group: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
-  scenario: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
-  script?: RuntimeSettingsOverride,
-): { value: string; source: RuntimeFieldSource; groupPaths: string[] } {
-  const under = (path: string) => path === section || path.startsWith(`${section}.`)
-  const groupPaths = runtimeOverrideFieldPaths(group).filter(under)
-  for (const [paths, source] of [[groupPaths, 'group'], [runtimeOverrideFieldPaths(scenario).filter(under), 'scenario']] as const) {
-    if (paths.length === 0) continue
-    const value = paths.includes(section)
-      ? 'Whole section overridden'
-      : paths.length === 1 ? '1 setting overridden' : `${paths.length} settings overridden`
-    return { value, source, groupPaths }
-  }
-  const scriptCarries = hasNonZeroValue((script as Record<string, unknown> | undefined)?.[section])
-  return { value: scriptCarries ? 'Script settings' : 'Engine defaults', source: scriptCarries ? 'script' : 'engine', groupPaths }
-}
 
 /** dsl.ProtocolFamily: the http/N spellings are http and every jms-* variant is jms. */
 export function runtimeProtocolFamily(protocol?: string): string {

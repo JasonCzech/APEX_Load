@@ -505,6 +505,13 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
     delete payload.env
     delete payload.redaction_rules
     // runtime-row-v1-write-end
+    // Their override_fields paths go too: a listed env.KEY sent without its
+    // value is refused, and the PATCH keeps the stored env, redaction rules
+    // and their paths for every field it does not replace.
+    const partialPayload = payload as PartialRuntimeSettingsOverride
+    if (partialPayload.override_fields) {
+      partialPayload.override_fields = partialPayload.override_fields.filter(path => path !== 'env' && !path.startsWith('env.') && path !== 'redaction_rules')
+    }
     // Round-trip the untouched baseline through the same draft -> payload
     // transform as the edited state so materialization artifacts (e.g. the
     // error-handling section splaying absent flags to explicit false) cancel

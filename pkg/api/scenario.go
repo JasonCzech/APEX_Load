@@ -280,7 +280,11 @@ func (tr *TestRunner) retireDeletedScenarioRuntimeSecretsLocked(deleted *StoredS
 // scenarioCopySourceLocked returns the stored scenario a create names in
 // source_scenario_id, whose rows the copy's masked credentials restore from.
 // Every script of the copy must be in the source's project, so a copy never
-// reads another project's credentials. The caller holds tr.mu.
+// reads another project's credentials. The source's rows are read from
+// durable storage when there is one: in HA this replica's cache can still
+// hold a version whose credentials another replica has already replaced and
+// retired, and restoring those references would point the copy at deleted
+// values. The caller holds tr.mu.
 func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*StoredScenario, error) {
 	id := strings.TrimSpace(req.SourceScenarioID)
 	if id == "" {
@@ -300,7 +304,44 @@ func (tr *TestRunner) scenarioCopySourceLocked(req CreateScenarioRequest) (*Stor
 			return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
 		}
 	}
-	return source, nil
+	if tr.scenarioStore == nil {
+		return source, nil
+	}
+	durable, scripts, err := tr.scenarioStore.GetScenario(source.ID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && durable == nil) {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found", id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("source_scenario_id %q: read the source scenario: %w", id, err)
+	}
+	current := tr.buildStoredScenarioFromPartsLocked(durable, scripts, source.DataPools, source.Schedules)
+	if current == nil || normalizeProjectID(current.ProjectID) != projectID {
+		return nil, fmt.Errorf("source_scenario_id %q: scenario not found in this project", id)
+	}
+	return current, nil
+}
+
+// scenarioCopySourceRuntimeSecretNames returns the reserved names the source
+// of a scenario copy holds now, read from durable storage when there is one.
+// A source that is gone holds none. The caller must not hold tr.mu.
+func (tr *TestRunner) scenarioCopySourceRuntimeSecretNames(scenarioStore scenarioPersistence, sourceID string) (map[string]struct{}, error) {
+	names := map[string]struct{}{}
+	if scenarioStore == nil {
+		tr.mu.RLock()
+		defer tr.mu.RUnlock()
+		return storedScenarioRuntimeSecretNames(tr.scenarios[sourceID]), nil
+	}
+	durable, scripts, err := scenarioStore.GetScenario(sourceID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && durable == nil) {
+		return names, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := reservedRuntimeSecretNamesIn(names, durable, scripts); err != nil {
+		return nil, err
+	}
+	return names, nil
 }
 
 // scenarioRequestCarriesRedactionMasks reports whether any runtime row of a
@@ -385,6 +426,19 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		}
 	}
 	keptRootRuntime, keptGroupRuntime := unreadableRuntimeRowsToKeep(req, prior)
+	// A row sent back exactly as the read returned it (its unknown path's
+	// values already dropped by decoding) is the stored row unchanged: it
+	// is kept as stored, as when the save sends none, instead of being
+	// refused for the path this build does not know. An edited row is
+	// still checked, and refused for that path.
+	if len(keptRootRuntime) > 0 && req.RuntimeSettings != nil && runtimeSettingsDecodeTo(keptRootRuntime, req.RuntimeSettings) {
+		req.RuntimeSettings = nil
+	}
+	for index := range req.Groups {
+		if index < len(keptGroupRuntime) && len(keptGroupRuntime[index]) > 0 && req.Groups[index].RuntimeSettings != nil && runtimeSettingsDecodeTo(keptGroupRuntime[index], req.Groups[index].RuntimeSettings) {
+			req.Groups[index].RuntimeSettings = nil
+		}
+	}
 	heldRuntimeRows := storedScenarioRuntimeRows(prior)
 	strippedRoot, err := stripManagedHARArtifactDirOverride(req.RuntimeSettings, heldRuntimeRows)
 	if err != nil {
@@ -729,6 +783,12 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	commitFingerprint := scenarioRuntimeCommitFingerprint(scenario, scripts)
 	scenarioStore := tr.scenarioStore
 	tr.mu.Unlock()
+	var copyResolved map[string]struct{}
+	if existing == nil && prior != nil {
+		// The copy's restored references that resolve now, after it read its
+		// source: one of them gone after the commit was retired meanwhile.
+		copyResolved = tr.resolvingScenarioCopyRuntimeSecrets(projectID, runtimeSecretValues, scenario, scripts)
+	}
 	runtimeSecretAttempt, persistErr := tr.persistRuntimeOverrideSecretValuesForResource(
 		projectID, id, commitFingerprint, refKey, credentialGroups, actor,
 		runtimeSecretProvisioningOptions{ResourceType: "scenario", CommitFingerprint: commitFingerprint},
@@ -761,6 +821,21 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			} else if commitErr := scenarioStore.SaveScenarioDataPoolBindings(id, dataPools); commitErr != nil {
 				persistErr = rollbackProvisioning(commitErr)
 			}
+		}
+	}
+	if persistErr == nil && existing == nil && prior != nil {
+		// A copy restored the source's stored references. Another controller
+		// may have retired one between the source read and this commit; the
+		// retirement reads references again after deleting, so a copy that
+		// finds its value gone now is the one it could not see. The copy is
+		// removed and refused for a retry.
+		sourceID := prior.ID
+		sourceHolds := func() (map[string]struct{}, error) {
+			return tr.scenarioCopySourceRuntimeSecretNames(scenarioStore, sourceID)
+		}
+		if missing := tr.missingScenarioCopyRuntimeSecrets(projectID, runtimeSecretValues, copyResolved, sourceHolds, scenario, scripts); len(missing) > 0 {
+			slog.Warn("scenario copy references retired credentials; the copy is removed", "scenario_id", id, "source_scenario_id", prior.ID, "secrets", strings.Join(missing, ","))
+			persistErr = tr.removeRefusedScenarioCopy(id, scenario.UpdatedAt, projectID, runtimeSecretAttempt)
 		}
 	}
 	cleanupErr := error(nil)
@@ -1847,4 +1922,32 @@ func (tr *TestRunner) scenarioProjectIDForContentMutation(id string) string {
 		return scenario.ProjectID
 	}
 	return ""
+}
+
+// removeRefusedScenarioCopy undoes a just-committed scenario copy whose
+// restored credentials were retired meanwhile (missingScenarioCopyRuntimeSecrets)
+// and returns the retryable refusal. The copy is deleted only while it is
+// unchanged, and the values its own save provisioned are rolled back. If the
+// copy cannot be removed it is kept (its runs fail closed until the
+// credential is entered again) and nil is returned. The caller holds
+// scenarioMutationMu but not tr.mu.
+func (tr *TestRunner) removeRefusedScenarioCopy(id string, updatedAt time.Time, projectID string, attempt runtimeOverrideSecretAttempt) error {
+	if tr.scenarioStore != nil {
+		store, ok := tr.scenarioStore.(conditionalScenarioDeletePersistence)
+		if !ok {
+			return nil
+		}
+		deleted, err := store.DeleteScenarioIfUnchanged(id, updatedAt)
+		if err != nil || !deleted {
+			slog.Warn("scenario copy referencing retired credentials could not be removed; it is kept", "scenario_id", id, "error", err)
+			return nil
+		}
+	}
+	if err := tr.rollbackRuntimeOverrideSecretAttempt(projectID, id, attempt, "scenario_copy_refused"); err != nil {
+		slog.Warn("refused scenario copy credential rollback deferred", "scenario_id", id, "error", err)
+		if attempt.ID != "" {
+			tr.scheduleRuntimeOverrideSecretAttempt(attempt.ID, attempt.LeaseExpiresAt)
+		}
+	}
+	return errScenarioCopyCredentialRetired
 }

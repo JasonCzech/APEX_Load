@@ -32,8 +32,6 @@ describe('runtime settings duration units', () => {
         // A seconds label on a millisecond-backed control, or a label helper asked for seconds.
         if (/<span>[^<]*\((s|seconds)\)[^<]*<\/span>/.test(line) && !/_seconds\b/.test(line) && !SECONDS_FIELD_LABELS.some(label => line.includes(label))) offenders.push(`${where} seconds label`)
         if (/_ms['"]?,\s*\{\s*unit:\s*'s'\s*\}|_ms',\s*'seconds'\)/.test(line)) offenders.push(`${where} seconds unit for a _ms path`)
-        // The seconds input is kept only for fields stored in seconds.
-        if (/<SecondsFromMillisecondsInput/.test(line) && !/_seconds\b/.test(line)) offenders.push(`${where} seconds input`)
       })
     }
     expect(offenders).toEqual([])

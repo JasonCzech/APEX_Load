@@ -8,7 +8,7 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import MillisecondsInput from './MillisecondsInput'
 import { formatPacingTiming } from './runtimeTiming'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
-import { ARRIVAL_BURSTINESS_HELP } from './runtime-settings/scenarioOverrideOptions'
+import { ARRIVAL_BURSTINESS_HELP, PACING_TYPE_OPTIONS, WORKLOAD_MODEL_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { RATE_STAGE_COLUMNS, canonicalPacingType, canonicalWorkloadModel, isOpenWorkloadModel } from './runtimeWorkspaceModel'
 import {
   formatRunBlockActions,
@@ -81,14 +81,8 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
               <span>{runtimeConfigFieldDisplayLabel('config.pacing.type')}</span>
               <select disabled={pacingIsOpenWorkload} value={pacingType}
                 onChange={e => updateField('config.pacing', { ...script.config.pacing, type: e.target.value })}>
-                <option value="none">No delay (as fast as possible)</option>
-                <option value="fixed_delay">Fixed delay after iteration</option>
-                <option value="random_delay">Random delay after iteration</option>
-                <option value="fixed_interval">Fixed interval from iteration start</option>
-                <option value="random_interval">Random interval from iteration start</option>
-                <option value="tps">Target iteration rate (TPS)</option>
                 {/* Quota only paces nothing but the LLM request quota: offered where that quota applies. */}
-                {showQuotaEditor && <option value="quota">Quota only (no iteration pacing)</option>}
+                {PACING_TYPE_OPTIONS.filter(option => option.value !== 'quota' || showQuotaEditor).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
             {pacingType === 'quota' && (
@@ -470,8 +464,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
               <span>{runtimeConfigFieldDisplayLabel('config.run_logic.workload_model')}</span>
               <select value={canonicalWorkloadModel(script.config.run_logic?.workload_model)}
                 onChange={e => updateField('config', { ...script.config, run_logic: { ...script.config.run_logic, workload_model: e.target.value }, ...(e.target.value === 'open' ? { pacing: { ...script.config.pacing, type: 'tps', tps: Number.isFinite(script.config.pacing?.tps) && (script.config.pacing?.tps ?? 0) > 0 ? script.config.pacing!.tps : 1 } } : {}) })}>
-                <option value="closed">Closed VUser</option>
-                <option value="open">Open arrival-rate</option>
+                {WORKLOAD_MODEL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
             {pacingIsOpenWorkload && <>

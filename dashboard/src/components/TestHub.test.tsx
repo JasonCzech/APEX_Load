@@ -6217,6 +6217,66 @@ describe('TestHub', () => {
     expect(payload.groups[0]).not.toHaveProperty('parameter_overrides')
   })
 
+  it('clears a group\'s masked credentials and parameter overrides with notices when changing its script', async () => {
+    const existing = {
+      ...scenarioFixture('scenario-with-credentials', 'Credential Edit'),
+      scripts: [{
+        order: 0,
+        name: 'Checkout Flow',
+        script_id: 'script-1',
+        vusers: 10,
+        initialization: 'at_runtime' as const,
+        parameter_overrides: { env: { selection: 'random' as const } },
+        runtime_settings: {
+          base_url: 'https://checkout.example.test',
+          env: { API_TOKEN: '[REDACTED]', REGION: 'east' },
+          override_fields: ['base_url', 'env.API_TOKEN', 'env.REGION'],
+        },
+      }],
+    }
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [existing], count: 1 })
+    apiMock.listScripts.mockResolvedValue({
+      scripts: [
+        { id: 'script-1', name: 'Checkout Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+        { id: 'script-2', name: 'Payments Flow', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      ],
+      count: 2,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+
+    const editBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')
+    expect(editBtn).toBeTruthy()
+    await act(async () => { editBtn?.click() })
+    await flushPromises()
+
+    const changeScriptBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Checkout Flow: change the script for Checkout Flow"]')
+    expect(changeScriptBtn).toBeTruthy()
+    await act(async () => { changeScriptBtn?.click() })
+    await flushTimeouts()
+    const usePaymentsBtn = Array.from(document.body.querySelectorAll('.scenario-existing-script-library button')).find(button => (
+      button.textContent?.includes('Use for Group 1') && button.closest('tr')?.textContent?.includes('Payments Flow')
+    ))
+    expect(usePaymentsBtn).toBeTruthy()
+    await act(async () => { usePaymentsBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushTimeouts()
+    await flushPromises()
+
+    const pageText = container.textContent || ''
+    expect(pageText).toContain('Parameter overrides for Checkout Flow were cleared because the script changed.')
+    expect(pageText).toMatch(/Stored credentials of .+ were cleared: they stay with the script the group ran before, so they cannot carry over to Payments Flow\. Re-enter them before saving\./)
+
+    await clickButton('Save scenario')
+    await flushPromises()
+    const payload = apiMock.updateScenario.mock.calls[0][1] as { groups: Array<Record<string, unknown> & { runtime_settings?: { base_url?: string, env?: Record<string, string> } }> }
+    expect(payload.groups[0].script_id).toBe('script-2')
+    expect(payload.groups[0]).not.toHaveProperty('parameter_overrides')
+    expect(JSON.stringify(payload.groups[0].runtime_settings)).not.toContain('[REDACTED]')
+    expect(payload.groups[0].runtime_settings?.base_url).toBe('https://checkout.example.test')
+    expect(payload.groups[0].runtime_settings?.env?.REGION).toBe('east')
+  })
+
   it('shows input_warnings from scenario save and hints when save fails with an off-tab override error', async () => {
     const existing: StoredScenario = {
       ...scenarioFixture('scenario-warn', 'Warning Scenario'),

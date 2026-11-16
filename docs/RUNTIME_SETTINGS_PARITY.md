@@ -154,7 +154,12 @@ Rules:
   `env.Region` does not answer `env.REGION`). Every write refuses a row
   without one with 400, naming where the row is: scenario and group rows,
   run create, estimate and preflight, Command Center group edits, plan entry
-  rows, and debug and replay session starts. Other listed paths with no value
+  rows, and debug and replay session starts. Library import (and the archive
+  import and remote pull that share it) refuses such a scenario item instead
+  of writing a value for it: the import answers 409 with a conflict naming
+  the item and the row (`groups[0].runtime_settings: override_fields lists
+  ...`), and the whole import is rolled back, so nothing in the bundle (its
+  scripts, data pools and other scenarios included) is stored. Other listed paths with no value
   clear to an engine default, but an env template has none, so a missing
   entry is far more often a forgotten value. Send `""` to clear it on
   purpose. A row stored before this rule still runs (the run blanks the
@@ -210,8 +215,25 @@ reads back masked, and one in a session row is resolved as a secret for that
 session only. A service account or CI identity cannot create
 those secrets, so it must reference a project secret with `{{secret.NAME}}`.
 Execution plan entries accept only `{{secret.NAME}}` references at credential
-places. Every write refuses a `[REDACTED]` value read back from a masked row
-and a reserved `{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference.
+places. A scenario or group save, run create or revision, or Command Center
+group edit that echoes a `[REDACTED]` value read back from a masked row keeps
+the credential saved at that place, and refuses it when nothing is saved there
+(the group, its script or the key changed, or the row was copied into a new
+scenario that does not name its source). A scenario create
+(`POST /api/v1/scenarios`) that names the scenario it copies in
+`source_scenario_id` restores each echoed `[REDACTED]` value from the source's
+row of the same group (same script and name) or its scenario-wide row, so the
+copy keeps the source's stored credentials; a masked value the source has no
+credential for at that place is refused. The source and every script of the
+copy must be in the same project; the field is ignored on an update and never
+stored. If a credential the copy restores is retired while the copy is saved
+(another controller replaced it or deleted the source), the copy is refused
+with a 409 conflict and is not stored: copy it again from the source as it is
+now. A reference the source already holds with no stored value is copied as
+it is, and runs of either fail closed until it is entered again. Execution
+plan entry rows and runs apexctl creates refuse a `[REDACTED]` value: they have
+no saved credential to keep. Every write refuses a reserved
+`{{secret.APEX_RUNTIME_OVERRIDE_*}}` reference.
 
 ### Finding paths
 
@@ -361,6 +383,13 @@ cannot edit them safely. Edit blocks in the script's Run Logic. A row that
 already carries a blocks value (one written through the API, for example) keeps
 it, and the editor can reset it. The other run logic fields, such as
 `run_logic.termination_mode` and `run_logic.max_in_flight`, stay editable.
+Apply to groups never copies `run_logic.blocks`, `run_logic.action_sequence`
+or `run_logic.block_scheduling` onto another group. A target that receives a
+run logic section is written as the equivalent partial row (a whole-section row
+lists every path of each section it carries) with those three fields
+unlisted, so the target's script supplies them at run time and later script
+edits still apply; a value the target's own row already set is kept. Its other
+run logic fields copy as usual.
 
 ### New Test run defaults are quick-edit cards
 

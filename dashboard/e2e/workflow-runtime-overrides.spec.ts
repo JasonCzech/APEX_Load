@@ -88,8 +88,12 @@ test('execution plan entry edits layer one field, refuse a typed password and ke
   await runtime.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Security, proxy & auth/ }).click()
   await runtime.getByLabel('Authentication password', { exact: true }).fill('hunter2')
   await runtime.getByRole('button', { name: 'Apply to entry', exact: true }).click()
-  await expect(runtime.getByRole('alert').filter({ hasText: '{{secret.NAME}}' })).toBeVisible()
+  // The field says why beside itself, and Apply names every refused field.
+  await expect(runtime.getByLabel('Authentication password', { exact: true })).toHaveAttribute('aria-invalid', 'true')
+  await expect(runtime.locator('.pp-error[role="alert"]')).toContainText('{{secret.NAME}}')
   await runtime.getByRole('button', { name: 'Cancel', exact: true }).click()
+  // Cancel asks before dropping the unapplied edit.
+  await page.getByRole('alertdialog', { name: 'Discard edits' }).getByRole('button', { name: 'Discard edits', exact: true }).click()
   await expect(runtime).toBeHidden()
 
   // One edited field layers onto the entry's stored row.

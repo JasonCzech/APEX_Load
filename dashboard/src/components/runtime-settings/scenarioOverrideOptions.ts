@@ -6,6 +6,7 @@
 import { PROTOCOL_RUNTIME_SELECT_OPTIONS } from '../protocolRuntimeOptions'
 import { ALT_SVC_CACHE_OPTIONS } from '../httpQUICModel'
 import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
 
 export interface OverrideOption {
   value: string
@@ -116,6 +117,13 @@ export const AUTO_TRANSACTIONS_OPTIONS: readonly OverrideOption[] = [
   { value: 'per_iteration', label: 'Per iteration' },
 ]
 
+/** Action block scheduling preserved from an import (it does not change execution order). */
+export const BLOCK_SCHEDULING_OPTIONS: readonly OverrideOption[] = [
+  { value: 'sequential', label: 'Sequential' },
+  { value: 'random', label: 'Random' },
+  { value: 'percentage', label: 'Percentage' },
+]
+
 export const WORKLOAD_MODEL_OPTIONS: readonly OverrideOption[] = [
   { value: 'closed', label: 'Closed' },
   { value: 'open', label: 'Open' },
@@ -165,20 +173,34 @@ export const BROWSER_QUIC_OPTIONS: readonly OverrideOption[] = [
   { value: 'off', label: 'Off (launch with QUIC disabled)' },
 ]
 
-/** pkg/dsl validate: config.log.max_response_bytes must be between 0 and 1048576. */
-export const LOG_MAX_RESPONSE_BYTES = 1048576
+/**
+ * The catalog maximum of a path (its DSL jsonschema maximum). A bound the
+ * catalog carries is read from it; a missing one is a catalog change the
+ * parity tests report, so it fails loudly instead of falling back.
+ */
+function catalogMax(path: string): number {
+  const max = runtimeConfigField(path)?.max
+  if (max === undefined) throw new Error(`runtime config catalog states no maximum for ${path}`)
+  return max
+}
+
+/** pkg/dsl validate: config.log.max_response_bytes must be between 0 and the catalog maximum. */
+export const LOG_MAX_RESPONSE_BYTES = catalogMax('config.log.max_response_bytes')
+// The HTTP transport limits and the gamma burstiness bound have no catalog
+// maximum (pkg/protocol/httpcontract and pkg/dsl validate state them); the
+// parity test binds each to its Go source and checks the catalog still lacks one.
 /** pkg/protocol/httpcontract MaxConfiguredTimeout (1 h): config.http.*_timeout_ms upper bound. */
 export const MAX_HTTP_TIMEOUT_MS = 3600000
 /** pkg/protocol/httpcontract MaxConfiguredConnsPerHost: config.http.max_conns_per_host upper bound. */
 export const MAX_HTTP_CONNS_PER_HOST = 256
 /** pkg/protocol/httpcontract MaxConfiguredRedirects: config.http.max_redirects upper bound. */
 export const MAX_HTTP_REDIRECTS = 50
-/** pkg/dsl MaxConfiguredProtocolTimeoutMS: think-time and retry-delay milliseconds upper bound. */
-export const MAX_PROTOCOL_TIMEOUT_MS = 3600000
-/** pkg/dsl MaxErrorRetries: config.error_handling.max_retries upper bound. */
-export const MAX_ERROR_RETRIES = 10
-/** pkg/dsl validate: think_time.min_percent and max_percent at most 100 * MaxThinkTimeMultiplier. */
-export const MAX_THINK_TIME_PERCENT = 10000
+/** pkg/dsl MaxConfiguredProtocolTimeoutMS: think-time and retry-delay milliseconds upper bound, from the catalog. */
+export const MAX_PROTOCOL_TIMEOUT_MS = catalogMax('config.think_time.mean_ms')
+/** pkg/dsl MaxErrorRetries: config.error_handling.max_retries upper bound, from the catalog. */
+export const MAX_ERROR_RETRIES = catalogMax('config.error_handling.max_retries')
+/** pkg/dsl validate: think_time.min_percent and max_percent at most 100 * MaxThinkTimeMultiplier, from the catalog. */
+export const MAX_THINK_TIME_PERCENT = catalogMax('config.think_time.min_percent')
 /** pkg/dsl validate: pacing.burstiness above 0 and at most 1000 for gamma arrivals. */
 export const MAX_ARRIVAL_BURSTINESS = 1000
 
@@ -206,6 +228,7 @@ export const SCENARIO_OVERRIDE_SELECT_OPTIONS: Readonly<Record<string, readonly 
   'config.log.level': LOG_LEVEL_OPTIONS,
   'config.run_logic.auto_transactions': AUTO_TRANSACTIONS_OPTIONS,
   'config.run_logic.workload_model': WORKLOAD_MODEL_OPTIONS,
+  'config.run_logic.block_scheduling': BLOCK_SCHEDULING_OPTIONS,
   'config.browser.device_profile': BROWSER_DEVICE_PROFILE_OPTIONS,
   'config.browser.orientation': BROWSER_ORIENTATION_OPTIONS,
   'config.browser.engine': BROWSER_ENGINE_OPTIONS,

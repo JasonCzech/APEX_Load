@@ -1,4 +1,5 @@
-import { type ThinkTimeConfig } from '../types/scripts'
+import { type ScriptConfig, type ThinkTimeConfig } from '../types/scripts'
+import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatThinkTimeMean } from './runtimeTiming'
 
 // The engine accepts every finite multiplier greater than zero. Keep the HTML
 // minimum at zero so number inputs can represent arbitrarily small positive
@@ -122,8 +123,12 @@ export function thinkTimeConfigForType(
 	return next
 }
 
-export function normalizedThinkTimeConfig(
-  current: Partial<ThinkTimeConfig>,
-): ThinkTimeConfig {
-  return thinkTimeConfigForType(current, current.type || 'fixed')
+/** The think time a script runs with, as the runtime summaries word it. */
+export function effectiveThinkTimeLabel(config: ScriptConfig): string {
+	const think = config.think_time
+	// The mode the engine samples: an empty, none or unknown type runs no delay.
+	const effectiveType = effectiveThinkTimeMode(think)
+	if (!think || think.ignore || effectiveType === 'none') return 'No think-time delay'
+	const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `Uniform · ${formatMillisecondsRangeWithHint(think.min_ms, think.max_ms)}` : formatThinkTimeMean(effectiveType, think?.mean_ms)
+	return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${formatMillisecondsWithHint(think.limit_ms)}` : ''}`
 }

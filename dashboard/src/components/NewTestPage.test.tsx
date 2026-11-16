@@ -8,6 +8,7 @@ import NewTestPage from './NewTestPage'
 import { runtimePanelButton } from './runtimeTabs/groupEditorTestNavigation'
 import { CLEARABLE_RUNTIME_SECTIONS, type ClearableRuntimeSection } from './newTestRunModel'
 import { pacingFromEdit } from './pacingEditModel'
+import { PACING_TYPE_OPTIONS, THINK_TIME_TYPE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { resolveRuntimeOverrideFields } from './runtimeSettingsModel'
 import { readNewTestDraft, saveNewTestDraft } from './newTestDraft'
 import { persistNewTestQueueAttempt } from './newTestQueueAttempt'
@@ -1571,7 +1572,7 @@ describe('NewTestPage', () => {
     const headers = Array.from(container.querySelectorAll('.new-test-step-header h3'))
     const scenarioHeader = headers.find(element => element.textContent === 'Scenario')
     const setupHeader = headers.find(element => element.textContent === 'Run setup')
-    const defaultsHeader = headers.find(element => element.textContent === 'Global Run Settings')
+    const defaultsHeader = headers.find(element => element.textContent === 'Global run settings')
     const groupsHeader = headers.find(element => element.textContent === 'Script groups')
     expect(scenarioHeader).toBeTruthy()
     expect(setupHeader).toBeTruthy()
@@ -2789,7 +2790,7 @@ describe('NewTestPage', () => {
       await flushPromises()
       const failed = document.querySelector('[data-testid="run-group-runtime-editor"]') as HTMLElement
       expect(failed.querySelector('[role="alert"]')?.textContent).toContain("script's own runtime settings could not be loaded")
-      expect(sourceBadges(failed)).toContain('Script or engine default')
+      expect(sourceBadges(failed)).toContain('Script value')
       expect(sourceBadges(failed)).not.toContain('Engine default')
     })
 
@@ -3535,6 +3536,107 @@ describe('NewTestPage', () => {
     expect(apiMock.createTest).toHaveBeenCalled()
     const payload = apiMock.createTest.mock.calls[0][0] as { groups?: Array<Record<string, unknown>> }
     expect(payload.groups?.[0]?.runtime_settings).toEqual({ log_level: 'debug' })
+  })
+
+  it('offers every catalog pacing and think time mode in the group dialog and keeps a stored exponential and quota selected', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [
+        {
+          id: 'scenario-1',
+          name: 'Checkout Smoke',
+          duration: '10m',
+          scenario_mode: 'vuser_driven',
+          scripts: [
+            {
+              order: 1,
+              name: 'Checkout',
+              script_id: 'script-1',
+              script_name: 'Checkout Script',
+              protocol: 'http',
+              vusers: 10,
+              runtime_settings: {
+                pacing: { type: 'quota' },
+                think_time: { type: 'exponential', mean_ms: 45000, min_ms: 1000, max_ms: 5000 },
+              },
+            },
+          ],
+          script_count: 1,
+          created_at: '2026-05-12T20:00:00Z',
+          updated_at: '2026-05-12T20:00:00Z',
+          associated_releases: [],
+        },
+      ],
+    })
+
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+
+    const scenarioRow = container.querySelector('.new-test-scenario-table-row') as HTMLTableRowElement | null
+    await act(async () => {
+      scenarioRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const row = Array.from(container.querySelectorAll('.new-test-script-row')).find(element => element.textContent?.includes('Checkout')) as HTMLTableRowElement | undefined
+    await act(async () => {
+      row?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modal = document.querySelector('.run-group-modal') as HTMLElement | null
+    expect(modal).toBeTruthy()
+    if (!modal) return
+
+    const pacing = findControlByLabel<HTMLSelectElement>(modal, 'Pacing', 'select')
+    expect(pacing?.value).toBe('quota')
+    expect(Array.from(pacing?.options ?? []).map(option => option.value)).toEqual(['', ...PACING_TYPE_OPTIONS.map(option => option.value)])
+    const think = findControlByLabel<HTMLSelectElement>(modal, 'Think time mode', 'select')
+    expect(think?.value).toBe('exponential')
+    expect(Array.from(think?.options ?? []).map(option => option.value)).toEqual(['', ...THINK_TIME_TYPE_OPTIONS.map(option => option.value)])
+    expect(findControlByLabel<HTMLInputElement>(modal, 'Cap base (ms)', 'input')?.value).toBe('5000')
+    // R4: the think time millisecond fields read at a glance.
+    const meanLabel = findControlByLabel<HTMLInputElement>(modal, 'Think time mean (ms)', 'input')?.closest('label')
+    expect(meanLabel?.querySelector('[data-duration-hint]')?.textContent).toBe('45 s')
+  })
+
+  it('offers exponential think time in the run-default dialog with readable millisecond hints', async () => {
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+
+    const runtimeDefaultsToggle = container.querySelector('.new-test-runtime-defaults summary')
+    await act(async () => runtimeDefaultsToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const thinkCard = Array.from(container.querySelectorAll('button.new-test-default-card'))
+      .find(button => button.textContent?.includes('Think time'))
+    await act(async () => thinkCard?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const modal = document.querySelector('.run-default-modal') as HTMLElement | null
+    expect(modal).toBeTruthy()
+    if (!modal) return
+    const mode = findControlByLabel<HTMLSelectElement>(modal, 'Think time mode', 'select')
+    expect(Array.from(mode?.options ?? []).map(option => option.value)).toEqual(['', ...THINK_TIME_TYPE_OPTIONS.map(option => option.value)])
+    if (!mode) throw new Error('think time mode select missing')
+    await act(async () => setSelectValue(mode, 'exponential'))
+    expect(mode.value).toBe('exponential')
+    const mean = findControlByLabel<HTMLInputElement>(modal, 'Think time mean (ms)', 'input')
+    if (!mean) throw new Error('mean input missing')
+    await act(async () => setInputValue(mean, '45000'))
+    expect(mean.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('45 s')
+    expect(findControlByLabel<HTMLInputElement>(modal, 'Cap base (ms)', 'input')).toBeTruthy()
   })
 
   it('tombstones every runtime section the group dialog offers an inherit option for', async () => {

@@ -49,6 +49,10 @@ describe('TestExecutionManifestCard', () => {
     expect(container.textContent).toContain('Current Configuration')
     expect(container.textContent).toContain('Scripts & Groups')
     expect(container.textContent).toContain('Checkout Flow')
+    // The group's initialization reads as the group editors name it.
+    const cells = Array.from(container.querySelectorAll('td')).map(cell => cell.textContent)
+    expect(cells).toContain('At runtime')
+    expect(cells).not.toContain('at_runtime')
     expect(container.textContent).toContain('Load generators')
     expect(container.textContent).toContain('generator-a')
     expect(container.textContent).toContain('Runtime Changes')

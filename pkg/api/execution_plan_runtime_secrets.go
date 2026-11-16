@@ -316,9 +316,12 @@ func executionPlanTypedCredentials(overrides *RuntimeSettingsOverride) []executi
 		}
 	}
 	// requireIdentityReference holds a username to the reference rule when
-	// it is credential-shaped or sole is set.
+	// it is credential-shaped or sole is set. Only one exact reference
+	// satisfies it: the run seals or refuses a credential-shaped identity
+	// that is anything else ("Bearer {{secret.X}}" is refused there as
+	// mixing literal material with a reference), so the plan refuses it too.
 	requireIdentityReference := func(path, value string, sole bool, location ...any) {
-		if strings.TrimSpace(value) == "" || isExecutionPlanSchemedSecretReference(value) {
+		if strings.TrimSpace(value) == "" || isExecutionPlanSecretReference(value) {
 			return
 		}
 		if sole || sensitiveEnvValue(value) {
@@ -464,16 +467,18 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 	}
 	dryRunProtocols := []string{"http", "browser"}
 	added := make(map[string][]string, len(dryRunProtocols))
+	applied := make(map[string]*dsl.Script, len(dryRunProtocols))
 	for _, protocol := range dryRunProtocols {
+		script, issues, err := executionPlanDryRun(protocol, nil, overrides)
+		if err != nil {
+			return err
+		}
+		applied[protocol] = script
 		baseline := map[string]bool{}
 		for _, issue := range dsl.ValidateScriptIssues(executionPlanDryRunScript(protocol)) {
 			baseline[issue] = true
 		}
-		script := executionPlanDryRunScript(protocol)
-		if err := applyRuntimeOverrides(script, cloneRuntimeSettings(overrides)); err != nil {
-			return fmt.Errorf("runtime_overrides cannot be applied: %w", err)
-		}
-		for _, issue := range dsl.ValidateScriptIssues(script) {
+		for _, issue := range issues {
 			if !baseline[issue] && !executionPlanIssueDependsOnScenario(issue, fields) {
 				added[protocol] = append(added[protocol], issue)
 			}
@@ -482,8 +487,10 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 	// An issue every dry run produces is the row's own. One only some dry runs
 	// produce is the row's own too when it names only sections the other dry
 	// runs never apply (applyRuntimeOverrides drops sections a protocol does
-	// not read): an invalid browser value can only surface on the browser dry
-	// run, yet it fails every browser group the entry runs.
+	// not read), every setting it names is a plain value the row sets, and
+	// no value the scenario could give a setting the row leaves alone clears
+	// it: an invalid browser value can only surface on the browser dry run,
+	// yet it fails every browser group the entry runs.
 	var refused []string
 	for _, protocol := range dryRunProtocols {
 		for _, issue := range added[protocol] {
@@ -495,7 +502,9 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 				if other == protocol || slices.Contains(added[other], issue) {
 					continue
 				}
-				if !executionPlanIssueSectionsUnreadBy(issue, other) || !executionPlanIssueNamesOnlyRowScalars(issue, overrides) {
+				if !executionPlanIssueSectionsUnreadBy(issue, other) ||
+					!executionPlanIssueNamesOnlyRowScalars(issue, executionPlanDryRunScript(protocol), applied[protocol]) ||
+					executionPlanIssueClearedByAnUnsetSetting(issue, protocol, overrides) {
 					ownIssue = false
 					break
 				}
@@ -511,52 +520,127 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 	return fmt.Errorf("runtime_overrides is invalid: %s", strings.Join(refused, "; "))
 }
 
-// executionPlanIssueNamesOnlyRowScalars reports an issue every config path of
-// which the row itself sets to a plain scalar. A path the row leaves out, sets
-// to an object or list (whose other members may come from the scenario or the
-// script), or sets to a {{...}} reference resolved only at run time is left to
-// the run.
-func executionPlanIssueNamesOnlyRowScalars(issue string, overrides *RuntimeSettingsOverride) bool {
-	named := executionPlanIssueConfigPath.FindAllString(issue, -1)
-	if len(named) == 0 || overrides == nil {
-		return false
+// executionPlanDryRun applies a plan entry row to the minimal script of
+// protocol, after setting each config path in preset on it (a value the
+// scenario could supply), and returns the script and its issues (no script
+// when preset cannot be set).
+func executionPlanDryRun(protocol string, preset map[string]any, overrides *RuntimeSettingsOverride) (*dsl.Script, []string, error) {
+	script := executionPlanDryRunScript(protocol)
+	if len(preset) > 0 {
+		var ok bool
+		if script, ok = executionPlanScriptWith(script, preset); !ok {
+			return nil, nil, nil
+		}
 	}
-	raw, err := json.Marshal(overrides)
+	if err := applyRuntimeOverrides(script, cloneRuntimeSettings(overrides)); err != nil {
+		return nil, nil, fmt.Errorf("runtime_overrides cannot be applied: %w", err)
+	}
+	return script, dsl.ValidateScriptIssues(script), nil
+}
+
+// executionPlanScriptWith returns a copy of script with each config path in
+// values set, through the script's JSON form (config paths are its JSON
+// keys).
+func executionPlanScriptWith(script *dsl.Script, values map[string]any) (*dsl.Script, bool) {
+	raw, err := json.Marshal(script)
 	if err != nil {
+		return nil, false
+	}
+	var tree map[string]any
+	if json.Unmarshal(raw, &tree) != nil {
+		return nil, false
+	}
+	for path, value := range values {
+		parts := strings.Split(path, ".")
+		node := tree
+		for _, part := range parts[:len(parts)-1] {
+			child, ok := node[part].(map[string]any)
+			if !ok {
+				child = map[string]any{}
+				node[part] = child
+			}
+			node = child
+		}
+		node[parts[len(parts)-1]] = value
+	}
+	encoded, err := json.Marshal(tree)
+	if err != nil {
+		return nil, false
+	}
+	var out dsl.Script
+	if json.Unmarshal(encoded, &out) != nil {
+		return nil, false
+	}
+	return &out, true
+}
+
+// executionPlanScriptValue is the value at a config path (config.browser.
+// orientation, config.web_runtime.content_checks[0].text) of a script's JSON
+// form, and whether it is present.
+func executionPlanScriptValue(tree map[string]any, path string) (any, bool) {
+	var value any = tree
+	for _, part := range strings.Split(path, ".") {
+		key, index := part, -1
+		if open := strings.IndexByte(part, '['); open > 0 {
+			key = part[:open]
+			if n, convErr := strconv.Atoi(strings.TrimSuffix(part[open+1:], "]")); convErr == nil {
+				index = n
+			}
+		}
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if value, ok = object[key]; !ok {
+			return nil, false
+		}
+		if index >= 0 {
+			list, isList := value.([]any)
+			if !isList || index >= len(list) {
+				return nil, false
+			}
+			value = list[index]
+		}
+	}
+	return value, true
+}
+
+func executionPlanScriptTree(script *dsl.Script) map[string]any {
+	raw, err := json.Marshal(script)
+	if err != nil {
+		return nil
+	}
+	var tree map[string]any
+	if json.Unmarshal(raw, &tree) != nil {
+		return nil
+	}
+	return tree
+}
+
+// executionPlanIssueNamesOnlyRowScalars reports an issue every config path of
+// which the row itself sets to a plain scalar: the dry-run script the row was
+// applied to (applied) holds a scalar there that the script without the row
+// (base) does not. Reading the applied script rather than the row covers
+// every block that writes a setting (browser_config and the compact browser
+// block alike). A path the row leaves out, sets to an object or list (whose
+// other members may come from the scenario or the script), or sets to a
+// {{...}} reference resolved only at run time is left to the run.
+func executionPlanIssueNamesOnlyRowScalars(issue string, base, applied *dsl.Script) bool {
+	named := executionPlanIssueConfigPath.FindAllString(issue, -1)
+	if len(named) == 0 || applied == nil {
 		return false
 	}
-	var row map[string]any
-	if json.Unmarshal(raw, &row) != nil {
+	baseTree, appliedTree := executionPlanScriptTree(base), executionPlanScriptTree(applied)
+	if appliedTree == nil {
 		return false
 	}
 	for _, path := range named {
-		parts := strings.Split(strings.TrimPrefix(path, "config."), ".")
-		if parts[0] == "browser" {
-			parts[0] = "browser_config"
+		value, ok := executionPlanScriptValue(appliedTree, path)
+		if !ok {
+			return false
 		}
-		var value any = row
-		for _, part := range parts {
-			key, index := part, -1
-			if open := strings.IndexByte(part, '['); open > 0 {
-				key = part[:open]
-				if n, convErr := strconv.Atoi(strings.TrimSuffix(part[open+1:], "]")); convErr == nil {
-					index = n
-				}
-			}
-			object, ok := value.(map[string]any)
-			if !ok {
-				return false
-			}
-			if value, ok = object[key]; !ok {
-				return false
-			}
-			if index >= 0 {
-				list, isList := value.([]any)
-				if !isList || index >= len(list) {
-					return false
-				}
-				value = list[index]
-			}
+		if prior, had := executionPlanScriptValue(baseTree, path); had && reflect.DeepEqual(prior, value) {
+			return false
 		}
 		switch typed := value.(type) {
 		case string:
@@ -569,6 +653,47 @@ func executionPlanIssueNamesOnlyRowScalars(issue string, overrides *RuntimeSetti
 		}
 	}
 	return true
+}
+
+// executionPlanIssueClearedByAnUnsetSetting reports an issue a value the
+// scenario could supply would clear: one of the catalog's choice settings
+// beside a path the issue names (config.browser.session.strategy beside
+// config.browser.session.preflight_url), given one of its values before the
+// row is applied, makes the dry run of protocol stop producing it. The row
+// still wins wherever it sets that setting itself, so a value the row's own
+// settings make invalid is never cleared this way.
+func executionPlanIssueClearedByAnUnsetSetting(issue, protocol string, overrides *RuntimeSettingsOverride) bool {
+	parents := map[string]bool{}
+	for _, path := range executionPlanIssueConfigPath.FindAllString(issue, -1) {
+		path = executionPlanIssueIndex.ReplaceAllString(path, "")
+		if cut := strings.LastIndexByte(path, '.'); cut > 0 {
+			parents[path[:cut]] = true
+		}
+	}
+	for _, entry := range dsl.ConfigCatalogForFilter(protocol, "") {
+		cut := strings.LastIndexByte(entry.Path, '.')
+		if cut <= 0 || !parents[entry.Path[:cut]] || strings.ContainsAny(entry.Path, "[]") {
+			continue
+		}
+		var candidates []any
+		switch entry.Type {
+		case dsl.ConfigFieldTypeSelect:
+			for _, option := range entry.Options {
+				if option != "" {
+					candidates = append(candidates, option)
+				}
+			}
+		case dsl.ConfigFieldTypeBoolean:
+			candidates = []any{true, false}
+		}
+		for _, candidate := range candidates {
+			script, issues, err := executionPlanDryRun(protocol, map[string]any{entry.Path: candidate}, overrides)
+			if err == nil && script != nil && !slices.Contains(issues, issue) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // executionPlanIssueSectionsUnreadBy reports an issue that names config paths

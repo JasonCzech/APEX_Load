@@ -19,7 +19,7 @@ test('an exact policy revision survives held-run creation, draft restore and que
   await page.getByRole('combobox', { name: 'Browser policy', exact: true }).selectOption(String(policy.id))
   await expect(page.getByRole('spinbutton', { name: 'Browser policy revision', exact: true })).toHaveValue('2')
   await page.getByRole('spinbutton', { name: 'Browser policy revision', exact: true }).fill('1')
-  await page.getByRole('textbox', { name: 'Run Name', exact: true }).fill('Selected policy draft')
+  await page.getByRole('textbox', { name: 'Run name', exact: true }).fill('Selected policy draft')
   await page.getByRole('navigation').getByRole('button', { name: 'Dashboard', exact: true }).click()
   await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Save changes', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()

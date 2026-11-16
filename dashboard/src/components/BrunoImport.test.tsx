@@ -2845,6 +2845,31 @@ describe('BrunoImport', () => {
     expect(saveDraftButton()?.disabled).toBe(true)
   })
 
+  it('keeps an unapplied runtime settings edit by holding the API picker until it is applied or cancelled', async () => {
+    settingsRequest.mockRejectedValue(new Error('served field list unavailable'))
+    const inspection = nativeInspectionFixture()
+    inspection.result.scripts[1].diagnostics = []
+    await renderAndInspect(inspection, 'folder-1')
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    const runtime = container.querySelector<HTMLElement>('#bruno-inspection-panel-runtime')!
+    const picker = (panel: string) => container.querySelector<HTMLSelectElement>(`#bruno-inspection-panel-${panel} .bruno-evidence-picker select`)
+    expect(picker('runtime')?.disabled).toBe(false)
+    const targetGroup = Array.from(runtime.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button'))
+      .find(button => button.textContent?.startsWith('Target & identity'))!
+    await act(async () => targetGroup.click())
+    await act(async () => Array.from(runtime.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit Target & identity')!.click())
+    await act(async () => setInput(runtime.querySelector<HTMLInputElement>('input[aria-label="Target & identity: Base URL"]')!, 'https://orders.example.test'))
+    // Choosing another API would remount the editor and drop the edit, so the picker waits on every tab.
+    expect(picker('runtime')?.disabled).toBe(true)
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-dsl')?.click())
+    expect(picker('dsl')?.disabled).toBe(true)
+    expect(container.querySelector('#bruno-inspection-panel-dsl')?.textContent).toContain('Apply or cancel the runtime settings edit before choosing another API.')
+    await act(async () => container.querySelector<HTMLButtonElement>('#bruno-inspection-tab-runtime')?.click())
+    expect(container.querySelector<HTMLInputElement>('#bruno-inspection-panel-runtime input[aria-label="Target & identity: Base URL"]')?.value).toBe('https://orders.example.test')
+    await act(async () => Array.from(runtime.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Cancel')!.click())
+    expect(picker('runtime')?.disabled).toBe(false)
+  })
+
   it('says when the requests’ own tests expect an error response', async () => {
     const inspection = nativeInspectionFixture()
     inspection.result.scripts.forEach(candidate => Object.assign(candidate.script.actions[0], {

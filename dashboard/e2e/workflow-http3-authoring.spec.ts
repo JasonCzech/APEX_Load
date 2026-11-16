@@ -53,7 +53,7 @@ async function openEditor(page: Page, workspace: Workspace, id: string) {
 async function openConnectionSettings(page: Page): Promise<Locator> {
   await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
   const runtime = page.getByRole('region', { name: 'Runtime settings', exact: true })
-  await runtime.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()
+  await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()
   return runtime
 }
 
@@ -117,10 +117,10 @@ test('HTTP/3 authoring: QUIC settings, field validation, capability note and the
 
     // A custom proxy keeps requests on TCP: the panel is disabled with the
     // reason, and exact HTTP/3 is refused at the version field.
-    await runtime.getByRole('tab', { name: /^Proxy/ }).click()
+    await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Security, proxy & auth/ }).click()
     await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy mode$/ }) }).locator('select').selectOption('custom')
     await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy server URL$/ }) }).locator('input').fill('http://proxy.example:3128')
-    await runtime.getByRole('tab', { name: /^Connection/ }).click()
+    await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()
     // A disabled fieldset disables every control in it.
     await expect(quic).toHaveAttribute('disabled', '')
     await expect(quicField(runtime, 'Handshake timeout (ms)')).toBeDisabled()

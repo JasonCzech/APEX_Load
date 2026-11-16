@@ -100,6 +100,13 @@ describe('RunExecutionDetails load timeline', () => {
     expect(section?.querySelector('[data-canonical-group="transport_connections"]')).toBeTruthy()
   })
 
+  it('names the group initialization by its option label', async () => {
+    const withInit = { ...run, groups: [{ ...run.groups![0], initialization: 'at_runtime' }] } as unknown as TestSummary
+    await act(async () => root.render(<RunExecutionDetails test={withInit} report={null} history={[]} manifestModel={manifestModel} />))
+    const init = Array.from(container.querySelectorAll('.run-execution-group-config .manifest-definition')).find(item => item.querySelector('dt')?.textContent === 'Initialization')
+    expect(init?.querySelector('dd')?.textContent).toBe('At runtime')
+  })
+
   it('keeps the telemetry receipt with the manifest on Execution, and in view on the evidence tabs', async () => {
     const withManifest = { ...(manifestModel as object), manifest: { telemetry_policy: {}, runtime_changes: [] } } as never
     await act(async () => root.render(<RunExecutionDetails test={run} report={null} history={[]} manifestModel={withManifest} />))

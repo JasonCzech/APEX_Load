@@ -5389,6 +5389,15 @@ func (o *sqliteStoreOverlay) ListScenarioDrafts(a0 string) ([]*storage.ScenarioD
 	return o.base().ListScenarioDrafts(a0)
 }
 
+func (o *sqliteStoreOverlay) ListScenarioRuntimeRowsMentioning(a0 []string) ([]storage.ScenarioRuntimeRowMention, error) {
+	if fake, ok := o.fake.(interface {
+		ListScenarioRuntimeRowsMentioning([]string) ([]storage.ScenarioRuntimeRowMention, error)
+	}); ok {
+		return fake.ListScenarioRuntimeRowsMentioning(a0)
+	}
+	return o.base().ListScenarioRuntimeRowsMentioning(a0)
+}
+
 func (o *sqliteStoreOverlay) ListScenarioScheduleApprovals(a0 string) ([]*storage.ScenarioScheduleApproval, error) {
 	if fake, ok := o.fake.(interface {
 		ListScenarioScheduleApprovals(string) ([]*storage.ScenarioScheduleApproval, error)

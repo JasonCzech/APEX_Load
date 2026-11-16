@@ -422,6 +422,10 @@ attempt against your own staging environment.
 (0–10), `retry_delay_ms`, `retry_backoff` (`fixed` or `exponential`), and
 `snapshot_on_error` to capture the request and response for the report. Use retries
 deliberately — a retry that hides a real 500 turns a failed run into a slow one.
+`continue_on_error` defaults to on; a script that sets it explicitly to `false` stops at
+the first error (scripts saved from older editor drafts may carry that value without the
+author choosing it, and the Author errors section says so), so clear the setting to use
+the default.
 
 ## Parameterizing And Data
 
@@ -1823,10 +1827,13 @@ Exit codes are designed so a non-zero exit fails the build with no extra scripti
 | `2` | Usage or configuration error: bad flags or arguments, an unwritable `--junit` path, or (for `ci run`) a configuration error |
 | `3` | Controller or transport failure: the controller was unreachable or returned an error, `status` could not fetch results, or `wait` timed out before a terminal state |
 
-`apexctl ci run` maps its outcome the same way: passed is `0`, SLA breach or a run the
-project's [validity gate](CICD_INTEGRATION.md#run-validity-gate) fails (`run_invalid`) is `1`,
-configuration error is `2`, and any other outcome (execution, timeout, cancellation)
-is `3`. A controller-backed `run --api` that hits an observation error is `3`.
+`apexctl ci run` maps its outcome the same way: passed is `0`; SLA breach, a run the
+project's [validity gate](CICD_INTEGRATION.md#run-validity-gate) fails (`run_invalid`),
+a `fail_ci` telemetry acceptance failure (`telemetry_failed`), or a run that executed and
+then failed or was aborted (`execution_error` or `cancelled` with status `FAILED`,
+`ABORTED` or `NO_RESULTS`) is `1`; a configuration error and an unmapped inconclusive
+telemetry verdict (`telemetry_inconclusive`) are `2`; and any other outcome (other
+execution errors, timeout, cancellation) is `3`. A controller-backed `run --api` that hits an observation error is `3`.
 
 Add `--format json` for a machine-readable result object (`status`, `sla_evaluated`,
 `sla_breached`, `sla_details`, `transactions`, `errors`, `tps`, `duration_ms`), and

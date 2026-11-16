@@ -1779,7 +1779,9 @@ func (vu *VUser) canonicalDataBindingKey(key string) (string, bool) {
 				continue
 			}
 			prefix := key[:i]
-			if prefix != name && strings.ToLower(prefix) == strings.ToLower(name) && len(name) > len(bestName) {
+			// Lower-casing, not EqualFold: EqualFold also folds ſ (long s) to s,
+			// which data override matching must not do.
+			if prefix != name && strings.ToLower(prefix) == strings.ToLower(name) && len(name) > len(bestName) { //nolint:staticcheck // SA6005: see above
 				bestName = name
 				bestDot = i
 			}

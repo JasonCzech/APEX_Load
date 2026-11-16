@@ -6,7 +6,6 @@ import {
   patchSOAPWSSecurity,
   setSOAPTimestampEnabled,
   setSOAPTimestampTTL,
-  cloneScriptRuntimeConfig,
   formatBrowserEmulationSummary,
   formatDFEChain,
   formatKeyValueLines,
@@ -24,13 +23,10 @@ import {
   parseExactLineList,
   parseKeyValueLines,
   rebuildRunBlockChildren,
-  resetScriptRuntimeConfig,
   runtimeOverrideFromScriptConfig,
   runBlockActionsWeightsSurviveParsing,
   runtimeSettingsSectionIsAvailable,
   scriptHasLLMActions,
-  scriptRuntimeConfigIsDirty,
-  summarizeRuntimeSettingsReview,
   syncSOAPEnvelopeNamespace,
   transitionScriptProtocol,
   isUnrunnableLegacyHTTPProtocol,
@@ -156,7 +152,15 @@ describe('scriptEditorRuntimeSettingsModel', () => {
 
     const summary = buildScriptRuntimeSummary({ config: runtimeConfig() })
     expect(summary.runLogicLabel).toBe('0 shared iterations')
-    expect(summary.thinkTimeLabel).toBe('fixed / 0s')
+    // A fixed type with no mean still reads like every other summary, in milliseconds.
+    expect(summary.thinkTimeLabel).toBe('Fixed · 0 ms × 1')
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } }).thinkTimeLabel).toBe('No think-time delay')
+  })
+
+  it('words think time and log level as the other summaries do', () => {
+    const summary = buildScriptRuntimeSummary({ config: { base_url: '', think_time: { type: 'gaussian', mean_ms: 3000 }, log: { level: 'extended' } } })
+    expect(summary).toMatchObject({ thinkTimeLabel: 'Gaussian · 3000 ms (3 s) × 1', logLevelLabel: 'Extended' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } }).logLevelLabel).toBe('Standard')
   })
 
   it('summarizes the proxy mode the engine applies when only a proxy URL is set', () => {
@@ -168,7 +172,8 @@ describe('scriptEditorRuntimeSettingsModel', () => {
   it('summarizes recorded think time without a meaningless zero duration', () => {
     const config = runtimeConfig()
     config.think_time = { type: 'recorded', mean_ms: 0, multiplier: 1 }
-    expect(buildScriptRuntimeSummary({ config }).thinkTimeLabel).toBe('Replay recorded think time')
+    // Worded as the Runtime settings view's context details word it on the same screen.
+    expect(buildScriptRuntimeSummary({ config }).thinkTimeLabel).toBe('Recorded action delays × 1')
   })
 
   it('normalizes protocol defaults without overwriting explicit false and zero settings', () => {
@@ -413,40 +418,7 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(setSOAPTimestampTTL({ timestamp: { ttl_seconds: 120 } }, 0)).toEqual({ timestamp: {} })
   })
 
-  it('clones, detects dirty runtime edits, and resets to an isolated baseline', () => {
-    const baseline = runtimeConfig()
-    const working = cloneScriptRuntimeConfig(baseline)
-    expect(scriptRuntimeConfigIsDirty(working, baseline)).toBe(false)
-
-    working.http = { ...working.http, keep_alive: true }
-    expect(scriptRuntimeConfigIsDirty(working, baseline)).toBe(true)
-
-    const reset = resetScriptRuntimeConfig(baseline)
-    expect(reset).toEqual(baseline)
-    expect(reset).not.toBe(baseline)
-    reset.error_handling!.continue_on_error = true
-    expect(baseline.error_handling?.continue_on_error).toBe(false)
-
-    const serialized = JSON.parse(JSON.stringify(reset)) as ScriptConfig
-    expect(serialized.error_handling?.continue_on_error).toBe(true)
-    expect(serialized.error_handling?.snapshot_on_error).toBe(false)
-    expect(serialized.run_logic?.iterations).toBe(0)
-  })
-
-  it('normalizes validation findings and import-review presentation', () => {
-    const summary = summarizeRuntimeSettingsReview({
-      status: 'review_required',
-      findings: [
-        { id: 'http', scope: 'script', status: 'partial', severity: 'warning', summary: 'Proxy needs review' },
-        { id: 'jms', scope: 'script', status: 'blocked', severity: 'error', summary: 'Broker unavailable' },
-      ],
-      warnings: ['Imported timeout was clamped'],
-    })
-    expect(summary.status).toBe('review_required')
-    expect(summary.blocking.map(finding => finding.id)).toEqual(['jms'])
-    expect(summary.summary).toBe('1 blocking runtime finding')
-    expect(summary.warnings).toEqual(['Imported timeout was clamped'])
-
+  it('maps imported runtime categories to their Author destinations', () => {
     expect(getImportedRuntimeSectionId('Java over HTTP')).toBe('java_http')
     expect(getImportedRuntimeSectionId('Java VM')).toBe('java_vuser')
     expect(getImportedRuntimeSectionId('Java Environment Settings')).toBe('java_vuser')

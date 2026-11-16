@@ -156,6 +156,9 @@ type runtimeProjectionSecretStore struct {
 	rollbackErr   error
 	attemptStore  storage.RuntimeSecretProvisioningAttemptStore
 	sawJournal    bool
+	// beforeRollback, when set, runs (without the lock) before each
+	// RollbackCreated, so a test can interleave another writer.
+	beforeRollback func(projectID, name string)
 }
 
 func (s *runtimeProjectionSecretStore) Get(_ context.Context, projectID, name string) (string, secretstore.Metadata, error) {
@@ -201,6 +204,12 @@ func (s *runtimeProjectionSecretStore) Create(ctx context.Context, projectID, na
 }
 
 func (s *runtimeProjectionSecretStore) RollbackCreated(_ context.Context, projectID, name, actor string) (bool, error) {
+	s.mu.Lock()
+	hook := s.beforeRollback
+	s.mu.Unlock()
+	if hook != nil {
+		hook(projectID, name)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rollbackCalls++

@@ -12,6 +12,7 @@ import {
   type ReplayRepairSuggestion,
 } from '../types'
 import BrowserReplayHARDownloads from './BrowserReplayHARDownloads'
+import { browserRuntimeWarning } from './browserRuntimeWarning'
 import RepairSuggestionList from './RepairSuggestionList'
 
 export interface BrowserReplayProgressProps {
@@ -48,6 +49,8 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
   const [applying, setApplying] = useState<Record<string, boolean>>({})
   const [inactive, setInactive] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
+  const [runtimeWarning, setRuntimeWarning] = useState<string | null>(null)
+  const runtimeWarningRef = useRef<string | null>(null)
   const timeoutRef = useRef<number | null>(null)
   const eventsRef = useRef<BrowserReplayEvent[]>([])
   const completedRef = useRef(false)
@@ -88,6 +91,8 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     setApplying({})
     setInactive(false)
     setUnavailable(false)
+    setRuntimeWarning(null)
+    runtimeWarningRef.current = null
     eventsRef.current = []
     completedRef.current = false
     notFoundCountRef.current = 0
@@ -110,8 +115,15 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     return next.filter(Boolean)
   }, [])
 
-  const complete = useCallback((nextPhase: TerminalPhase, nextReport: BrowserReplayReport | null) => {
+  const complete = useCallback((nextPhase: TerminalPhase, reportIn: BrowserReplayReport | null) => {
     if (completedRef.current) return
+    // A failure before any step, with the browser engine reported missing,
+    // carries that warning as its error so whoever shows the finished replay
+    // (the editor swaps this view for a completed card) can name the cause.
+    const nextReport = reportIn && nextPhase === 'failed' && runtimeWarningRef.current
+      && !reportIn.success && !(reportIn.events ?? []).some(Boolean)
+      ? { ...reportIn, error: runtimeWarningRef.current }
+      : reportIn
     completedRef.current = true
     clearInactivityTimer()
     setInactive(false)
@@ -165,6 +177,11 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
       if (completedRef.current) return
       armInactivityTimer()
       setInactive(false)
+      const messageRuntimeWarning = browserRuntimeWarning(msg.session)
+      if (messageRuntimeWarning) {
+        runtimeWarningRef.current = messageRuntimeWarning
+        setRuntimeWarning(messageRuntimeWarning)
+      }
       if (msg.type === 'browser_replay_event' && msg.event) {
         if (!isBrowserReplayEvent(msg.event)) return
         const event = msg.event
@@ -196,6 +213,11 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
 
   const adoptSession = useCallback((session: BrowserReplaySession) => {
     if (completedRef.current || session.id !== replaySessionId) return
+    const sessionRuntimeWarning = browserRuntimeWarning(session)
+    if (sessionRuntimeWarning) {
+      runtimeWarningRef.current = sessionRuntimeWarning
+      setRuntimeWarning(sessionRuntimeWarning)
+    }
     const finalReport = isBrowserReplayReport(session.report) ? session.report : null
     const nextPhase: TerminalPhase | null = session.status === 'completed'
       ? 'completed'
@@ -267,6 +289,11 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
   for (const event of real) {
     if (!event.success && event.error_message) lastError = event.error_message
   }
+  // A failure before any step ran because the browser engine is missing names
+  // that cause instead of an empty pass/fail tally.
+  const runtimeUnavailable = phase === 'failed' && real.length === 0 && runtimeWarning
+    ? runtimeWarning
+    : null
   useEffect(() => {
     onProgressRef.current?.({ steps: real.length, lastError })
   }, [real.length, lastError])
@@ -297,9 +324,9 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
     <div className="brp-replay-progress" data-testid="replay-progress">
       <div className="brp-replay-header">
         <span className={`brp-status brp-replay-${phase}`}>
-          {phase === 'running' ? 'Verifying…' : phase === 'completed' ? 'Verified ✓' : phase === 'failed' ? 'Issues found' : 'Stopped'}
+          {phase === 'running' ? 'Verifying…' : phase === 'completed' ? 'Verified ✓' : runtimeUnavailable ? 'Browser runtime unavailable' : phase === 'failed' ? 'Issues found' : 'Stopped'}
         </span>
-        <span className="brp-replay-counts">{passed} passed · {failed} failed</span>
+        {!runtimeUnavailable && <span className="brp-replay-counts">{passed} passed · {failed} failed</span>}
         {onDismiss && <button type="button" className="rec-inline-action" onClick={onDismiss}>Close</button>}
       </div>
 
@@ -314,6 +341,9 @@ export default function BrowserReplayProgress({ replaySessionId, projectId, onDi
       )}
       {inactive && phase === 'running' && (
         <div className="brp-replay-empty" role="status">Still waiting for replay events…</div>
+      )}
+      {runtimeUnavailable && (
+        <div className="brp-replay-empty" role="alert">{runtimeUnavailable}</div>
       )}
       {unavailable && (
         <div className="brp-replay-empty" role="alert">Replay session could not be confirmed. Start verification again.</div>

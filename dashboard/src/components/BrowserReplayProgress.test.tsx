@@ -169,6 +169,102 @@ describe('BrowserReplayProgress', () => {
     expect(container.textContent).toContain('Issues found')
   })
 
+  it('names a missing browser runtime instead of an empty tally when no step ran', async () => {
+    const warning = 'Playwright webkit runtime is unavailable: stat /cache/webkit/pw_run.sh: no such file or directory. Run `npx playwright install webkit` before replaying this browser script.'
+    requestMock.mockImplementation(async (path: string) => ({
+      session: {
+        id: decodeURIComponent(path.split('/').pop() || ''),
+        status: 'running',
+        group: 'Replay verification',
+        protocol: 'browser',
+        current_event_index: -1,
+        preflight: { valid: true, warnings: ['Screenshot capture is per action', warning] },
+      },
+    }))
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-runtime" />)
+    })
+    await send({ type: 'browser_replay_failed', replay_session_id: 'rep-runtime', report: { events: [] } } as any)
+    const progress = container.querySelector('[data-testid="replay-progress"]')!
+    expect(progress.querySelector('.brp-status')?.textContent).toBe('Browser runtime unavailable')
+    expect(progress.querySelector('[role="alert"]')?.textContent).toBe(warning)
+    expect(progress.textContent).not.toContain('0 passed · 0 failed')
+    expect(progress.textContent).not.toContain('Issues found')
+  })
+
+  it('hands the finished report the runtime warning when a polled WebKit session fails before any step', async () => {
+    vi.useFakeTimers()
+    // The shapes GET /browser-replay/sessions/{id} returned for a WebKit replay
+    // without the WebKit browser installed: running with the preflight warning,
+    // then failed with the Playwright launch error, no events and no report.
+    const warning = 'Playwright webkit runtime is unavailable: stat /cache/ms-playwright/webkit-2311/pw_run.sh: no such file or directory. Run `npx playwright install webkit` before replaying this browser script.'
+    const base = {
+      id: 'rep-webkit',
+      mode: 'browser_replay',
+      script_id: 'script-1',
+      project_id: 'project-1',
+      group: 'Managed_Chain_webkit-replay',
+      protocol: 'browser',
+      runtime_profile: { name: 'browser canary', capture_mode: 'browser_evidence', browser_engine: 'webkit', headless: true, failure_policy: 'continue_on_error' },
+      preflight: {
+        valid: true,
+        action_count: 3,
+        browser_required: true,
+        runtime_prerequisites: ['Browser engine: webkit', 'Browser runtime availability is checked when debugging starts.'],
+        warnings: [warning],
+      },
+      started_at: '2026-11-15T18:04:42Z',
+      current_event_index: -1,
+      run_id: 'debug-rep-webkit',
+      continue_on_error: true,
+    }
+    requestMock
+      .mockResolvedValueOnce({ session: { ...base, status: 'running' } })
+      .mockResolvedValueOnce({
+        session: {
+          ...base,
+          status: 'failed',
+          completed_at: '2026-11-15T18:04:43Z',
+          error: "protocol init: playwright: Executable doesn't exist at /cache/ms-playwright/webkit-2311/pw_run.sh",
+        },
+      })
+    const onComplete = vi.fn()
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-webkit" onComplete={onComplete} />)
+      await Promise.resolve()
+    })
+    expect(onComplete).not.toHaveBeenCalled()
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(onComplete.mock.calls[0][0]).toMatchObject({ replay_session_id: 'rep-webkit', success: false, events: [], error: warning })
+    const progress = container.querySelector('[data-testid="replay-progress"]')!
+    expect(progress.querySelector('.brp-status')?.textContent).toBe('Browser runtime unavailable')
+    expect(progress.querySelector('[role="alert"]')?.textContent).toBe(warning)
+    expect(progress.textContent).not.toContain('0 passed · 0 failed')
+  })
+
+  it('keeps the tally when steps ran despite a runtime warning', async () => {
+    requestMock.mockImplementation(async (path: string) => ({
+      session: {
+        id: decodeURIComponent(path.split('/').pop() || ''),
+        status: 'running',
+        current_event_index: -1,
+        preflight: { valid: true, warnings: ['Playwright webkit runtime is unavailable: missing.'] },
+      },
+    }))
+    await act(async () => {
+      root.render(<BrowserReplayProgress replaySessionId="rep-runtime-steps" />)
+    })
+    await send({ type: 'browser_replay_event', replay_session_id: 'rep-runtime-steps', event: { event_index: 0, success: false, action_type: 'navigate', action_name: 'open', error_message: 'boom' } } as any)
+    await send({ type: 'browser_replay_failed', replay_session_id: 'rep-runtime-steps', report: {} } as any)
+    expect(container.textContent).toContain('Issues found')
+    expect(container.textContent).toContain('0 passed · 1 failed')
+  })
+
   it('ignores malformed replay events and calls onComplete with the final report', async () => {
     const onComplete = vi.fn()
     await act(async () => {

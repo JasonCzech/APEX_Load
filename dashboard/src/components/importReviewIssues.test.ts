@@ -320,7 +320,7 @@ function tlsDraft(gated: boolean) {
 }
 const tlsSections = [
   { key: 'warnings', title: 'Conversion Warnings', severity: 'warning', summary: '', items: [TLS_WARNING, TLS_WARNING, 'line 9: web_reg_find Search=ALL checks the main response body only'] },
-  { key: 'runtime_settings_parity', title: 'Runtime Settings Parity', severity: 'warning', summary: 'One setting differs', items: ['Partial: Logging'] },
+  { key: 'runtime_settings_parity', title: 'Runtime settings parity', severity: 'warning', summary: 'One setting differs', items: ['Partial: Logging'] },
   { key: 'detected_protocol', title: 'Detected Source Protocol', severity: 'warning', summary: 'Web HTTP/HTML', items: [] },
   { key: 'preserved_metadata', title: 'Preserved Source Metadata', severity: 'info', summary: 'Kept', items: [] },
 ]

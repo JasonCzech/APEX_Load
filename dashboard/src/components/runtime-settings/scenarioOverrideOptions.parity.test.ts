@@ -103,6 +103,21 @@ describe('scenario override options parity with pkg/dsl', () => {
     expect(MAX_THINK_TIME_PERCENT).toBe(100 * MAX_THINK_TIME_MULTIPLIER)
   })
 
+  it('reads the bounds the catalog carries from it and keeps the rest bound to their Go source', () => {
+    expect(LOG_MAX_RESPONSE_BYTES).toBe(runtimeConfigField('config.log.max_response_bytes')?.max)
+    expect(MAX_ERROR_RETRIES).toBe(runtimeConfigField('config.error_handling.max_retries')?.max)
+    for (const path of ['config.think_time.mean_ms', 'config.think_time.std_ms', 'config.think_time.min_ms', 'config.think_time.max_ms', 'config.think_time.limit_ms', 'config.error_handling.retry_delay_ms']) {
+      expect([path, runtimeConfigField(path)?.max]).toEqual([path, MAX_PROTOCOL_TIMEOUT_MS])
+    }
+    for (const path of ['config.think_time.min_percent', 'config.think_time.max_percent']) {
+      expect([path, runtimeConfigField(path)?.max]).toEqual([path, MAX_THINK_TIME_PERCENT])
+    }
+    // No catalog maximum yet: once the catalog states one, derive the constant from it.
+    for (const path of ['config.http.connect_timeout_ms', 'config.http.request_timeout_ms', 'config.http.tls_timeout_ms', 'config.http.idle_timeout_ms', 'config.http.max_conns_per_host', 'config.http.max_redirects', 'config.pacing.burstiness']) {
+      expect([path, runtimeConfigField(path)?.max]).toEqual([path, undefined])
+    }
+  })
+
   it('offers the catalog HTTP versions, the empty one as its Auto-negotiate entry', () => {
     expect(HTTP_VERSION_OPTIONS.map(option => option.value)).toEqual(catalogOptions('config.http.version'))
   })

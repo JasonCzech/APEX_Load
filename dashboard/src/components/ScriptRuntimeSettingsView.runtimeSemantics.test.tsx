@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import type { ScriptDefinition } from '../types/scripts'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -101,6 +102,25 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     expect(input.value).toBe('imported-wsse-pass')
     typeInto(input, '{{secret.SOAP_WSSE_PASSWORD}}')
     expect(latest?.config.soap?.ws_security?.username_token?.password).toBe('{{secret.SOAP_WSSE_PASSWORD}}')
+  })
+
+  it('flags an explicit stop on error and clears it back to the continue-on-error default', () => {
+    render(httpScript({ error_handling: { continue_on_error: false } }), 'errors')
+    const notice = () => container.querySelector('[data-testid="continue-on-error-explicit-stop-notice"]')
+    expect(notice()?.textContent).toContain('stop at the first error')
+    expect(notice()?.textContent).toContain('default (continue on error)')
+    chooseOption(container.querySelector<HTMLSelectElement>('select[aria-label="Continue on error"]')!, '')
+    expect(latest?.config.error_handling?.continue_on_error).toBeUndefined()
+    expect(notice()).toBeNull()
+  })
+
+  it('shows no stop-on-error notice when continue on error is unset or on', () => {
+    render(httpScript({ error_handling: { continue_on_error: true } }), 'errors')
+    expect(container.querySelector('[data-testid="continue-on-error-explicit-stop-notice"]')).toBeNull()
+    act(() => root.unmount())
+    root = createRoot(container)
+    render(httpScript({}), 'errors')
+    expect(container.querySelector('[data-testid="continue-on-error-explicit-stop-notice"]')).toBeNull()
   })
 
   it('keeps a typed comma in Retry on conditions so a second condition can be typed', () => {
@@ -200,8 +220,54 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     const help = container.querySelector('[data-testid="exponential-think-cap-help"]')
     expect(help?.textContent).toContain('4 × this value (20 s)')
     // DSL validation rejects min_ms > max_ms, so the help must not imply a minimum may sit between max and 4 × max.
-    expect(help?.textContent).toContain('Min (s) must not exceed this value')
+    expect(help?.textContent).toContain('Minimum delay (ms) must not exceed this value')
+    expect(help?.textContent).not.toContain('(s) must not exceed')
     expect(Array.from(container.querySelectorAll('label span')).some(span => span.textContent === 'Max (s)')).toBe(false)
+  })
+
+  it('names every select value with the shared option label the other surfaces use', () => {
+    const mismatches: string[] = []
+    let checked = 0
+    const collect = () => {
+      container.querySelectorAll<HTMLSelectElement>('[data-catalog-path] select').forEach(select => {
+        const path = select.closest('[data-catalog-path]')?.getAttribute('data-catalog-path') ?? ''
+        Array.from(select.options).forEach(option => {
+          const shared = option.value ? runtimeSelectOptionLabel(path, option.value) : undefined
+          if (shared === undefined) return
+          checked++
+          if (option.textContent !== shared) mismatches.push(`${path}=${option.value}: "${option.textContent}" vs "${shared}"`)
+        })
+      })
+    }
+    const cases: Array<[ScriptDefinition, RuntimeSettingsSectionId, HTTPTransportTabId?]> = [
+      [httpScript({ think_time: { type: 'gaussian', mean_ms: 1000 } }), 'think'],
+      [httpScript({ pacing: { type: 'fixed_delay', delay_ms: 1000 } }), 'pacing'],
+      [httpScript({}), 'runlogic'],
+      [httpScript({ error_handling: { max_retries: 2 } }), 'errors'],
+      [httpScript({}), 'log'],
+      [{ ...httpScript({}), protocol: 'browser' }, 'http', 'browser'],
+    ]
+    for (const [script, section, tab] of cases) {
+      act(() => root.unmount())
+      root = createRoot(container)
+      render(script, section, tab)
+      collect()
+    }
+    expect(checked).toBeGreaterThan(20)
+    expect(mismatches).toEqual([])
+  })
+
+  it('stores the streaming buffer as a whole number of seconds within the catalog bounds', () => {
+    render(httpScript({ web_runtime: { streaming: { mode: 'adaptive', buffer_size_seconds: 8 } } }), 'web_runtime')
+    const input = container.querySelector<HTMLInputElement>('[data-catalog-path="config.web_runtime.streaming.buffer_size_seconds"] input')
+    if (!input) throw new Error('streaming buffer input missing')
+    expect(input.value).toBe('8')
+    expect(input.step).toBe('1')
+    expect(input.max).toBe('3600')
+    typeInto(input, '2.5')
+    expect(latest?.config.web_runtime?.streaming?.buffer_size_seconds).toBe(2)
+    typeInto(input, '99999')
+    expect(latest?.config.web_runtime?.streaming?.buffer_size_seconds).toBe(3600)
   })
 
   it('keeps a quota visible and editable after the pacing mode changes', () => {

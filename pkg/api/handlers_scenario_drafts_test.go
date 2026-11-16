@@ -346,3 +346,99 @@ func TestScenarioDraftCredentialsSurviveASectionThatFailsToDecode(t *testing.T) 
 		}
 	}
 }
+
+// A draft of a scenario echoes its masked credentials inside longer strings
+// (a proxy URL's user info, a query value, a cookie pair, a broker). The
+// echo itself is accepted, but a credential typed into the same string as a
+// placeholder is refused on save and withheld on read.
+func TestScenarioDraftsRefuseATypedCredentialBesideAMaskInOneString(t *testing.T) {
+	stored := &RuntimeSettingsOverride{
+		BaseURL: "https://api.example.test/v1?api_key=stored-key-1",
+		HTTP: &dsl.HTTPConfig{
+			Proxy:          dsl.ProxyConfig{URL: "http://proxy-user:proxy-pw@proxy.example.test:8080"},
+			DefaultHeaders: map[string]string{"Cookie": "session=stored-cookie-1; theme=dark"},
+		},
+		Kafka: &dsl.KafkaConfig{Brokers: []string{"broker-user:broker-pw@b.example.test:9092"}},
+	}
+	encodedMask, err := json.Marshal(maskRuntimeSettingsForEditor(stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encodedMask), "[REDACTED]@proxy.example.test") {
+		t.Fatalf("precondition: masked row %s has no partial proxy mask", encodedMask)
+	}
+	document := func(edit func(row map[string]any)) map[string]any {
+		var row map[string]any
+		if err := json.Unmarshal(encodedMask, &row); err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			edit(row)
+		}
+		return map[string]any{"version": 3, "form": map[string]any{"name": "edit", "runtime_settings": row}}
+	}
+	if problem := scenarioDraftCredentialProblem(document(nil), true); problem != "" {
+		t.Fatalf("unmodified masked echo refused: %s (row %s)", problem, encodedMask)
+	}
+	for name, tc := range map[string]struct {
+		edit func(row map[string]any)
+		path string
+	}{
+		"query token appended to a masked proxy url": {func(row map[string]any) {
+			proxy := row["http"].(map[string]any)["proxy"].(map[string]any)
+			proxy["url"] = proxy["url"].(string) + "?token=typed-secret-1"
+		}, "http.proxy.url"},
+		"typed pair added to a masked cookie": {func(row map[string]any) {
+			headers := row["http"].(map[string]any)["default_headers"].(map[string]any)
+			headers["Cookie"] = headers["Cookie"].(string) + "; auth_token=typed-secret-2"
+		}, "Cookie"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			edited := document(tc.edit)
+			if problem := scenarioDraftCredentialProblem(edited, true); !strings.Contains(problem, tc.path) {
+				t.Fatalf("problem = %q, want the typed credential at %s refused", problem, tc.path)
+			}
+			encoded, _ := json.Marshal(edited)
+			if read := withholdScenarioDraftCredentials(string(encoded)); strings.Contains(read, "typed-secret") || !strings.Contains(read, scenarioDraftWithheldCredentialsKey) {
+				t.Fatalf("read returned the typed credential: %s", read)
+			}
+		})
+	}
+}
+
+// A draft of a scenario whose Java VM parameters and env values are all
+// masked echoes them as placeholders; that echo saves, while a typed VM
+// parameter is still refused.
+func TestScenarioDraftsKeepAMaskedJavaVMParameterAndEnvEcho(t *testing.T) {
+	stored := &RuntimeSettingsOverride{
+		JavaVuser: &RuntimeJavaVuserOverride{AdditionalVMParameters: []string{"-Dapi.token=stored-token-1"}},
+		Env:       map[string]string{"API_TOKEN": "stored-env-token-1"},
+	}
+	encodedMask, err := json.Marshal(maskRuntimeSettingsForEditor(stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encodedMask), "stored-") {
+		t.Fatalf("precondition: masked row %s still holds a value", encodedMask)
+	}
+	document := func(edit func(row map[string]any)) map[string]any {
+		var row map[string]any
+		if err := json.Unmarshal(encodedMask, &row); err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			edit(row)
+		}
+		return map[string]any{"version": 3, "form": map[string]any{"name": "edit", "groups": []any{map[string]any{"name": "g", "runtimeSettings": row}}}}
+	}
+	if problem := scenarioDraftCredentialProblem(document(nil), true); problem != "" {
+		t.Fatalf("unchanged masked echo refused: %s (row %s)", problem, encodedMask)
+	}
+	typed := document(func(row map[string]any) {
+		java := row["java_vuser"].(map[string]any)
+		java["additional_vm_parameters"] = append(java["additional_vm_parameters"].([]any), "-Dother.token=typed-secret-3")
+	})
+	if problem := scenarioDraftCredentialProblem(typed, true); problem == "" {
+		t.Fatal("a typed VM parameter beside the masked one was accepted")
+	}
+}

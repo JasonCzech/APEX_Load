@@ -284,3 +284,102 @@ func TestReplayAndDebugPreparationPinsTheManagedHARArtifactDir(t *testing.T) {
 		t.Fatalf("the caller's script was changed: %q", script.Config.Browser.HARArtifactDir)
 	}
 }
+
+// A run's rows never store or report the managed HAR directory, as a stored
+// scenario's never do: a client row naming the leaf is refused, a value is
+// dropped while the row's other browser fields are kept, and a row the
+// controller builds is stripped.
+func TestRunRowsNeverStoreTheManagedHARArtifactDir(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	managed := configureManagedHARDir(t, server.runner)
+	server.runner.StoreScript(managedHARDirBrowserScript("har-run"))
+	on := true
+	leaf := func() *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{HARArtifactDir: "/elsewhere", Locale: "fr-FR"}, OverrideFields: []string{"browser.har_artifact_dir", "browser.locale"}}
+	}
+	for _, place := range []string{"root", "group"} {
+		req := CreateTestRequest{Name: "client " + place, Duration: "1m", Groups: []CreateGroupEntry{{Name: "A", ScriptID: "har-run", VUsers: 1}}}
+		if place == "root" {
+			req.RuntimeSettings = leaf()
+		} else {
+			req.Groups[0].RuntimeSettings = leaf()
+		}
+		req.clientAuthoredRuntime = true
+		if _, err := server.runner.CreateTest(req); err == nil || !strings.Contains(err.Error(), "browser.har_artifact_dir") {
+			t.Fatalf("%s: client run naming the managed leaf = %v, want a refusal naming browser.har_artifact_dir", place, err)
+		}
+	}
+
+	requireNoLeaf := func(t *testing.T, stage string, rows ...*RuntimeSettingsOverride) {
+		t.Helper()
+		for _, row := range rows {
+			if row == nil {
+				continue
+			}
+			if overrideFieldsNameManagedHARArtifactDir(row.OverrideFields) || (row.BrowserConfig != nil && row.BrowserConfig.HARArtifactDir != "") {
+				t.Fatalf("%s: stored row %+v still carries the managed HAR directory", stage, row)
+			}
+		}
+	}
+	section := &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Engine: "chromium", Headless: &on, HARCapture: "always", HARArtifactDir: "/elsewhere", Locale: "fr-FR"}}
+	clientReq := CreateTestRequest{Name: "client section", Duration: "1m", Groups: []CreateGroupEntry{{Name: "A", ScriptID: "har-run", VUsers: 1, RuntimeSettings: section}}}
+	clientReq.clientAuthoredRuntime = true
+	clientRun, err := server.runner.CreateTest(clientReq)
+	if err != nil {
+		t.Fatalf("client run with a v1 browser section: %v", err)
+	}
+	if section.BrowserConfig.HARArtifactDir != "/elsewhere" {
+		t.Fatal("the caller's request row was modified")
+	}
+	group := clientRun.Groups[0]
+	requireNoLeaf(t, "client section", clientRun.RuntimeSettings, group.RuntimeSettings)
+	if group.RuntimeSettings == nil || group.RuntimeSettings.BrowserConfig == nil || group.RuntimeSettings.BrowserConfig.Locale != "fr-FR" {
+		t.Fatalf("stored group row = %+v, want the locale kept", group.RuntimeSettings)
+	}
+
+	internal, err := server.runner.CreateTest(CreateTestRequest{Name: "internal", Duration: "1m", RuntimeSettings: leaf(), Groups: []CreateGroupEntry{{Name: "A", ScriptID: "har-run", VUsers: 1, RuntimeSettings: leaf()}}})
+	if err != nil {
+		t.Fatalf("controller-built run: %v", err)
+	}
+	requireNoLeaf(t, "controller-built run", internal.RuntimeSettings, internal.Groups[0].RuntimeSettings)
+	if got := internal.Groups[0].script.Config.Browser.HARArtifactDir; got != managed {
+		t.Fatalf("har_artifact_dir = %q, want %q", got, managed)
+	}
+
+	// A Command Center edit of the browser section drops the value too.
+	revision := mustGroupSettingsRevision(t, server.runner, clientRun.ID, "A")
+	edited := &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{Engine: "chromium", Headless: &on, HARCapture: "always", HARArtifactDir: "/edited", Locale: "de-DE"}}
+	if _, err := server.runner.UpdateTestGroupRuntimeSettings(clientRun.ID, "A", revision, edited, []string{"browser_config"}); err != nil {
+		t.Fatalf("UpdateTestGroupRuntimeSettings: %v", err)
+	}
+	server.runner.mu.RLock()
+	after := cloneRuntimeSettings(server.runner.tests[clientRun.ID].Groups[0].RuntimeSettings)
+	server.runner.mu.RUnlock()
+	requireNoLeaf(t, "command center edit", after)
+	if after == nil || after.BrowserConfig == nil || after.BrowserConfig.Locale != "de-DE" {
+		t.Fatalf("edited group row = %+v, want the locale applied", after)
+	}
+}
+
+// A replay or debug session pins the managed HAR directory: a runtime
+// override naming the leaf is refused like a scenario save refuses it.
+func TestReplayAndDebugRefuseAnOverrideNamingTheManagedHARArtifactDir(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	script := httpScript("har-replay", "HAR replay")
+	stored := server.runner.StoreScript(cloneScriptDefinition(script))
+	override := &RuntimeSettingsOverride{BrowserConfig: &dsl.BrowserConfig{HARArtifactDir: "/elsewhere"}, OverrideFields: []string{"browser.har_artifact_dir"}}
+	for _, route := range []struct {
+		name, path string
+		body       any
+	}{
+		{"stored replay", "/api/v1/scripts/" + stored.ID + "/replay", ReplayScriptRequest{RuntimeOverrides: override}},
+		{"stored debug", "/api/v1/scripts/" + stored.ID + "/debug/sessions", ScriptDebugStartRequest{ReplaySessionID: "c3300000-0000-4000-8000-0000000000a1", RuntimeOverrides: override}},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			resp := postReplayAPIJSON(t, server, route.path, route.body)
+			if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "browser.har_artifact_dir") {
+				t.Fatalf("status = %d body=%s, want 400 naming browser.har_artifact_dir", resp.Code, resp.Body.String())
+			}
+		})
+	}
+}

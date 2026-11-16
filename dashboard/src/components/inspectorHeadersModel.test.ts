@@ -77,7 +77,7 @@ describe('authoredValueSource', () => {
 
   it('falls back to the plain source, and to Template for other templates', () => {
     expect(authoredValueSource('application/json')).toEqual({ kind: 'literal', label: 'Literal' })
-    expect(authoredValueSource('x', [], { kind: 'default', label: 'Script default' })).toEqual({ kind: 'default', label: 'Script default' })
+    expect(authoredValueSource('x', [], { kind: 'default', label: 'Script value' })).toEqual({ kind: 'default', label: 'Script value' })
     expect(authoredValueSource('{{uuid}}')).toMatchObject({ kind: 'template', label: 'Template' })
   })
 })
@@ -113,7 +113,7 @@ describe('withRequestHeaderSources', () => {
       'Content-Type': 'Literal',
       Cookie: 'Cookie jar',
       Authorization: 'Variable token',
-      'Accept-Encoding': 'Script default',
+      'Accept-Encoding': 'Script value',
       'X-Trace': 'Template',
       'User-Agent': 'Runtime setting',
       'X-Api-Key': 'Secret',

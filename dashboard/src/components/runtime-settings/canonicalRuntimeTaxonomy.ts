@@ -21,7 +21,7 @@ export type RuntimeSettingsEditorMode = 'author' | 'import' | 'debug' | 'scenari
 
 /**
  * The surfaces that mount the canonical editor shell or its group rail. Import
- * review is a catalog scope with its own grouped table, not a rail surface.
+ * review navigates the same seven groups in its comparison table.
  */
 export const RUNTIME_SETTINGS_SURFACE_MODES = ['author', 'debug', 'scenario'] as const satisfies readonly RuntimeSettingsEditorMode[]
 export type RuntimeSettingsSurfaceMode = (typeof RUNTIME_SETTINGS_SURFACE_MODES)[number]
@@ -380,7 +380,7 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
 }
 
 /** Normalizes a script protocol to the protocol names the catalog rows list (HTTP aliases are http). */
-function catalogProtocolName(protocol?: string): string {
+export function catalogProtocolName(protocol?: string): string {
   const normalized = normalizeRuntimeProtocol(protocol)
   return HTTP_PROTOCOL_ALIASES.includes(normalized) ? 'http' : normalized
 }

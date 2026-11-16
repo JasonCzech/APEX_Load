@@ -49,6 +49,7 @@ export interface RuntimeConfigFieldMeta {
   readonly exclusive_max?: boolean
   readonly secret?: boolean
   readonly sealed?: 'always' | 'conditional'
+  readonly import_reference?: boolean
   readonly clear_only?: boolean
   readonly protocols: readonly string[]
   readonly scopes: readonly string[]

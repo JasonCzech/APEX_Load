@@ -5,6 +5,7 @@ import {
   copiedMaskedCredentialNotice,
   emptyScenarioForm,
   mergeCloneWithScriptSelections,
+  scenarioGroupWithoutMaskedCredentials,
   scenarioFormStateFromStoredScenario,
   runtimeSettingsFromForm,
   replaceScenarioRuntimeDefaults,
@@ -19,6 +20,7 @@ import {
 } from './scenarioFormModel'
 import { resolveRuntimeRowsValue, setOverrideField } from './runtimeSettingsModel'
 import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
+import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
 
 describe('reseedScenarioGroups', () => {
@@ -483,5 +485,94 @@ describe('Copy from scenario with masked credentials', () => {
     expect(notice).toContain('Stored credentials of Partial, Whole section are kept from Source')
     expect(notice).toContain('re-enter its credentials')
     expect(copiedMaskedCredentialNotice({ ...stored, scripts: [] } as typeof stored)).toBe('')
+  })
+})
+
+describe('Copy from scenario keeping my scripts', () => {
+  const source = {
+    id: 'source', created_at: '', updated_at: '', script_count: 2, name: 'Source', duration: '1m',
+    scripts: [
+      {
+        name: 'Login', script_id: 'script-l', vusers: 5, order: 0,
+        runtime_settings: { base_url: 'https://login.example.test', http: { auth: { type: 'basic', username: 'a', password: '[REDACTED]' } }, override_fields: ['base_url', 'http.auth.type', 'http.auth.username', 'http.auth.password'] },
+      },
+      {
+        name: 'Search', script_id: 'script-r', vusers: 7, order: 1,
+        runtime_settings: { base_url: 'https://search.example.test', http: { auth: { type: 'bearer', token: '[REDACTED]' } }, override_fields: ['base_url', 'http.auth.type', 'http.auth.token'] },
+      },
+    ],
+  } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+  const cloned = () => scenarioFormStateFromStoredScenario(source, 'script-l', true)
+  const authored = (groups: Array<{ name: string, script_id: string }>) => ({
+    ...cloned(),
+    name: 'Mine',
+    groups: groups.map(group => ({ ...cloned().groups[0], ...group, runtimeSettings: undefined })),
+  })
+  const row = (form: ReturnType<typeof cloned>, index: number) => buildRuntimeSettingsPayload(form.groups[index].runtimeSettings!)
+
+  it('gives each group the row of the source group with its script and name, wherever it sits', () => {
+    const { form, credentialsCleared } = mergeCloneWithScriptSelections(authored([{ name: 'Search', script_id: 'script-r' }, { name: 'Login', script_id: 'script-l' }]), cloned())
+    expect(form.groups.map(group => [group.name, group.script_id])).toEqual([['Search', 'script-r'], ['Login', 'script-l']])
+    expect(row(form, 0)?.base_url).toBe('https://search.example.test')
+    expect(row(form, 0)?.http?.auth).toEqual({ type: 'bearer', token: '[REDACTED]' })
+    expect(row(form, 1)?.base_url).toBe('https://login.example.test')
+    expect(row(form, 1)?.http?.auth?.password).toBe('[REDACTED]')
+    expect(credentialsCleared).toEqual([])
+    expect(form.source_scenario_id).toBe('source')
+  })
+
+  it('clears the masked credentials of a group no source group matches and names it', () => {
+    const { form, credentialsCleared } = mergeCloneWithScriptSelections(authored([{ name: 'Checkout', script_id: 'script-c' }]), cloned())
+    expect(form.groups[0].name).toBe('Checkout')
+    expect(row(form, 0)?.base_url).toBe('https://login.example.test')
+    expect(JSON.stringify(form.groups[0].runtimeSettings)).not.toContain('[REDACTED]')
+    expect(row(form, 0)?.http?.auth?.password).toBeUndefined()
+    expect(credentialsCleared).toEqual(['Checkout'])
+  })
+
+  it('gives each group the parameter overrides of the source group with its script and name, wherever it sits', () => {
+    const withOverrides = () => {
+      const form = cloned()
+      form.groups[0] = { ...form.groups[0], parameterOverrides: { user: { values: ['login-user'] } }, parameterOverridesScriptId: 'script-l' }
+      form.groups[1] = { ...form.groups[1], parameterOverrides: { term: { values: ['search-term'] } }, parameterOverridesScriptId: 'script-r' }
+      return form
+    }
+    const { form, droppedOverrideGroups, credentialsCleared } = mergeCloneWithScriptSelections(authored([{ name: 'Search', script_id: 'script-r' }, { name: 'Login', script_id: 'script-l' }]), withOverrides())
+    expect(form.groups[0].parameterOverrides).toEqual({ term: { values: ['search-term'] } })
+    expect(form.groups[1].parameterOverrides).toEqual({ user: { values: ['login-user'] } })
+    expect(row(form, 0)?.base_url).toBe('https://search.example.test')
+    expect(row(form, 1)?.base_url).toBe('https://login.example.test')
+    expect(droppedOverrideGroups).toEqual([])
+    expect(credentialsCleared).toEqual([])
+
+    // A renamed group falls back to the source group at its position only
+    // when it kept that group's script; the Login overrides no group took
+    // are reported under the group kept there.
+    const renamed = mergeCloneWithScriptSelections(authored([{ name: 'Checkout', script_id: 'script-c' }, { name: 'Search 2', script_id: 'script-r' }]), withOverrides())
+    expect(renamed.form.groups[0].parameterOverrides).toBeUndefined()
+    expect(renamed.form.groups[1].parameterOverrides).toEqual({ term: { values: ['search-term'] } })
+    expect(renamed.droppedOverrideGroups).toEqual(['Checkout'])
+  })
+
+  it('keeps a source group the author left without a script as it was', () => {
+    const { form, credentialsCleared } = mergeCloneWithScriptSelections(authored([{ name: 'Group 1', script_id: '' }]), cloned())
+    expect(form.groups[0].name).toBe('Login')
+    expect(row(form, 0)?.http?.auth?.password).toBe('[REDACTED]')
+    expect(credentialsCleared).toEqual([])
+  })
+})
+
+describe('Choose script on a group with masked credentials', () => {
+  it('clears the masked credentials and keeps the other settings', () => {
+    const form = scenarioFormStateFromStoredScenario({
+      id: 'scenario', created_at: '', updated_at: '', script_count: 1, name: 'S', duration: '1m',
+      scripts: [{ name: 'Login', script_id: 'script-l', vusers: 1, order: 0, runtime_settings: { base_url: 'https://a.example.test', env: { API_TOKEN: '[REDACTED]', REGION: 'east' }, override_fields: ['base_url', 'env.API_TOKEN', 'env.REGION'] } }],
+    } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0], 'script-l')
+    const { group, cleared } = scenarioGroupWithoutMaskedCredentials(form.groups[0])
+    expect(cleared).toBe(true)
+    const payload = buildRuntimeSettingsPayload(group.runtimeSettings!)
+    expect(payload?.base_url).toBe('https://a.example.test')
+    expect(payload?.env).toEqual({ API_TOKEN: '', REGION: 'east' })
+    expect(scenarioGroupWithoutMaskedCredentials({ ...form.groups[0], runtimeSettings: undefined }).cleared).toBe(false)
   })
 })

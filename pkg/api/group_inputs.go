@@ -143,7 +143,7 @@ func overlayParameterPatch(base, top dsl.ParameterPatch) dsl.ParameterPatch {
 			continue
 		}
 		fv := vTop.Field(i)
-		if fv.Kind() == reflect.Ptr && !fv.IsNil() {
+		if fv.Kind() == reflect.Pointer && !fv.IsNil() {
 			vOut.Field(i).Set(fv)
 		}
 	}

@@ -2466,7 +2466,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
 
     return getRelaxableMigrationBlockStatuses(migrationReadiness, options).map((status) => ({
       key: `${keyPrefix}:${status}`,
-      label: `Allow ${formatRuntimeSettingStatusLabel(status)} Runtime Settings And Refresh Review`,
+      label: `Allow ${formatRuntimeSettingStatusLabel(status).toLowerCase()} runtime settings and refresh review`,
       opensEditor: false,
       // It changes the options, which stay put while they are locked.
       disabledReason: settingsEditing
@@ -2551,7 +2551,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         if (importedEditorAvailable && (runtimeFiles.length > 0 || reviewSummary?.mapped_runtime_file)) {
           buttons.push({
             key: 'review-preserved-runtime',
-            label: 'Open Runtime Settings In Editor',
+            label: 'Open runtime settings in editor',
             onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
           })
         }
@@ -5105,7 +5105,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             <h3 className="lr-section-title">Conversion Options</h3>
             {hasRuntimeCoverage && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRuntimeCoverageOpen(true)}>
-                Runtime Settings Coverage
+                Runtime settings coverage
               </button>
             )}
           </div>
@@ -5310,7 +5310,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           >
             <div className="lr-modal-header">
               <div>
-                <h3 id="lr-runtime-coverage-title">Runtime Settings Coverage</h3>
+                <h3 id="lr-runtime-coverage-title">Runtime settings coverage</h3>
                 <p>Code-owned runtime compatibility support matrix</p>
               </div>
               <button ref={runtimeCoverageCloseButtonRef} type="button" className="btn btn-ghost" onClick={() => setRuntimeCoverageOpen(false)}>Close</button>

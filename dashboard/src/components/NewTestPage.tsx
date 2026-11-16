@@ -144,7 +144,7 @@ import type { ScriptActionDefinition, ScriptConfig } from '../types/scripts'
 import {
   canonicalThinkTimeType,
   thinkTimeConfigForType,
-  thinkTimeUsesBounds,
+  thinkTimeShowsBounds,
   thinkTimeUsesMean,
   thinkTimeUsesStdDeviation,
 } from './thinkTimeConfig'
@@ -158,6 +158,7 @@ import { parseMillisecondsInput } from './runtimeTiming'
 import MillisecondsInput, { DurationHint } from './MillisecondsInput'
 import { isLegacyApplicationId, isLegacyReleaseId } from '../utils/legacyPlacement'
 import { pacingConfigForSelection, pacingFromEdit, randomPacingDraft } from './pacingEditModel'
+import { PACING_TYPE_OPTIONS, THINK_TIME_TYPE_OPTIONS, type OverrideOption } from './runtime-settings/scenarioOverrideOptions'
 import {
   clearNewTestQueueAttempt,
   fingerprintNewTestQueuePayload,
@@ -665,6 +666,25 @@ function thinkTimeFromEdit(mean: string, ignore: boolean, baseline?: RuntimeSett
       : {}),
     ignore,
   }, type)
+}
+
+/**
+ * The catalog-backed options of a compact pacing or think time select, plus
+ * the stored value itself when no option names it, so a value another editor
+ * wrote stays selected instead of reading as the select's first option.
+ */
+function timingModeOptions(options: readonly OverrideOption[], stored: string) {
+  return (
+    <>
+      {stored && !options.some(option => option.value === stored) && <option value={stored}>{stored}</option>}
+      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </>
+  )
+}
+
+/** The compact dialogs' label for max_ms: exponential uses it as the cap base. */
+function thinkTimeMaxLabel(type: string | undefined): string {
+  return canonicalThinkTimeType(type) === 'exponential' ? 'Cap base (ms)' : 'Maximum think time (ms)'
 }
 
 function selectedTargetsChanged(left: string[], right: string[]) {
@@ -2672,17 +2692,12 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               setDefaultEditDraft(prev => ({
                 ...prev,
                 pacingType: type,
-                pacingAmount: type === 'none' || type.startsWith('random_') ? '' : prev.pacingAmount,
+                pacingAmount: type === 'none' || type === 'quota' || type.startsWith('random_') ? '' : prev.pacingAmount,
                 pacingConfig: pacingConfigForSelection(type, prev.pacingConfig, prev.pacingAmount),
               }))
             }}>
               <option value="">{INHERIT_SCRIPT_VALUE}</option>
-              <option value="none">None</option>
-              <option value="fixed_delay">Fixed delay</option>
-              <option value="random_delay">Random delay</option>
-              <option value="fixed_interval">Fixed interval</option>
-              <option value="random_interval">Random interval</option>
-              <option value="tps">Target TPS</option>
+              {timingModeOptions(PACING_TYPE_OPTIONS, defaultEditDraft.pacingType)}
             </select>
           </label>
           {['fixed_delay', 'fixed_interval', 'tps'].includes(defaultEditDraft.pacingType) && (
@@ -2788,12 +2803,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               }))
             }}>
               <option value="">{INHERIT_SCRIPT_VALUE}</option>
-              <option value="none">None</option>
-              <option value="recorded">Replay think time as recorded</option>
-              <option value="random_percentage">Random percentage of recorded think time</option>
-              <option value="fixed">Fixed</option>
-              <option value="gaussian">Gaussian</option>
-              <option value="uniform">Uniform</option>
+              {timingModeOptions(THINK_TIME_TYPE_OPTIONS, thinkType)}
             </select>
           </label>
           {thinkType === 'random_percentage' && <ThinkTimePercentageInputs value={defaultEditDraft.thinkTimeConfig ?? undefined} disabled={defaultEditDraft.thinkIgnore} onChange={updateThinkConfig} />}
@@ -2807,23 +2817,27 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   ? { ...prev.thinkTimeConfig, mean_ms: event.target.value === '' ? undefined : Number(event.target.value) }
                   : prev.thinkTimeConfig,
               }))} placeholder={INHERIT_SCRIPT_VALUE} disabled={defaultEditDraft.thinkIgnore} />
+              <DurationHint valueMs={parseMillisecondsInput(defaultEditDraft.value) ?? undefined} />
             </label>
           )}
           {thinkTimeUsesStdDeviation(thinkType) && (
             <label>
               <span>Think time std dev (ms)</span>
               <input className="settings-input" type="number" min="0" value={defaultEditDraft.thinkTimeConfig?.std_ms ?? ''} onChange={event => updateThinkConfig({ std_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="0" disabled={defaultEditDraft.thinkIgnore} />
+              <DurationHint valueMs={defaultEditDraft.thinkTimeConfig?.std_ms} />
             </label>
           )}
-          {thinkTimeUsesBounds(thinkType) && (
+          {thinkTimeShowsBounds(thinkType) && (
             <>
               <label>
                 <span>Minimum think time (ms)</span>
                 <input className="settings-input" type="number" min="0" value={defaultEditDraft.thinkTimeConfig?.min_ms ?? ''} onChange={event => updateThinkConfig({ min_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="0" disabled={defaultEditDraft.thinkIgnore} />
+                <DurationHint valueMs={defaultEditDraft.thinkTimeConfig?.min_ms} />
               </label>
               <label>
-                <span>Maximum think time (ms)</span>
+                <span>{thinkTimeMaxLabel(thinkType)}</span>
                 <input className="settings-input" type="number" min="0" value={defaultEditDraft.thinkTimeConfig?.max_ms ?? ''} onChange={event => updateThinkConfig({ max_ms: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="0" disabled={defaultEditDraft.thinkIgnore} />
+                <DurationHint valueMs={defaultEditDraft.thinkTimeConfig?.max_ms} />
               </label>
             </>
           )}
@@ -2839,6 +2853,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <label>
                 <span>{runtimeConfigFieldDisplayLabel('think_time.limit_ms')}</span>
                 <input className="settings-input" type="number" min="0" value={defaultEditDraft.thinkTimeConfig?.limit_ms ?? 0} onChange={event => updateThinkConfig({ limit_ms: Number(event.target.value) })} />
+                <DurationHint valueMs={defaultEditDraft.thinkTimeConfig?.limit_ms} />
               </label>
             </>
           )}
@@ -4176,7 +4191,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <div className="new-test-step-header">
                 <span className={`new-test-step-index${step3Complete ? ' complete' : ''}`}>{step3Complete ? '✓' : '3'}</span>
                 <div>
-                  <h3>Global Run Settings</h3>
+                  <h3>Global run settings</h3>
                   <p>Run-wide defaults for duration, shakeout, baseline, and runtime behavior.</p>
                 </div>
               </div>
@@ -4578,17 +4593,12 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         setGroupEditDraft(prev => ({
                           ...prev,
                           pacingType: type,
-                          pacingAmount: type === 'none' || type.startsWith('random_') ? '' : prev.pacingAmount,
+                          pacingAmount: type === 'none' || type === 'quota' || type.startsWith('random_') ? '' : prev.pacingAmount,
                           pacingConfig: pacingConfigForSelection(type, prev.pacingConfig, prev.pacingAmount),
                         }))
                       }}>
                         <option value="">Script timing</option>
-                        <option value="none">None</option>
-                        <option value="fixed_delay">Fixed delay</option>
-                        <option value="random_delay">Random delay</option>
-                        <option value="fixed_interval">Fixed interval</option>
-                        <option value="random_interval">Random interval</option>
-                        <option value="tps">Target TPS</option>
+                        {timingModeOptions(PACING_TYPE_OPTIONS, groupEditDraft.pacingType)}
                       </select>
                     </label>
                     {groupHiddenTiming.pacing && !groupEditDraft.pacingType && groupEditDraft.pacingConfig && (
@@ -4688,12 +4698,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         }))
                       }}>
                         <option value="">Script think time</option>
-                        <option value="none">None</option>
-                        <option value="recorded">Replay think time as recorded</option>
-                        <option value="random_percentage">Random percentage of recorded think time</option>
-                        <option value="fixed">Fixed</option>
-                        <option value="gaussian">Gaussian</option>
-                        <option value="uniform">Uniform</option>
+                        {timingModeOptions(THINK_TIME_TYPE_OPTIONS, canonicalThinkTimeType(groupEditDraft.thinkTimeConfig?.type))}
                       </select>
                     </label>
                     {groupHiddenTiming.think_time && !canonicalThinkTimeType(groupEditDraft.thinkTimeConfig?.type) && !groupEditDraft.thinkIgnore && groupEditDraft.thinkTimeConfig && (
@@ -4717,23 +4722,27 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             ? { ...prev.thinkTimeConfig, mean_ms: event.target.value === '' ? undefined : Number(event.target.value) }
                             : prev.thinkTimeConfig,
                         }))} placeholder="Script think time" disabled={groupEditDraft.thinkIgnore} />
+                        <DurationHint valueMs={parseMillisecondsInput(groupEditDraft.thinkTimeMs) ?? undefined} />
                       </label>
                     )}
                     {thinkTimeUsesStdDeviation(groupEditDraft.thinkTimeConfig?.type) && (
                       <label className={changedFieldClass(groupEditChanges.think_time)}>
                         <span>Think time std dev (ms) <ChangedBadge changed={groupEditChanges.think_time} /></span>
                         <input className="settings-input" type="number" min="0" value={groupEditDraft.thinkTimeConfig?.std_ms ?? ''} onChange={event => setGroupEditDraft(prev => ({ ...prev, thinkTimeConfig: { ...prev.thinkTimeConfig!, std_ms: event.target.value === '' ? undefined : Number(event.target.value) } }))} placeholder="0" disabled={groupEditDraft.thinkIgnore} />
+                        <DurationHint valueMs={groupEditDraft.thinkTimeConfig?.std_ms} />
                       </label>
                     )}
-                    {thinkTimeUsesBounds(groupEditDraft.thinkTimeConfig?.type) && (
+                    {thinkTimeShowsBounds(groupEditDraft.thinkTimeConfig?.type) && (
                       <>
                         <label className={changedFieldClass(groupEditChanges.think_time)}>
                           <span>Minimum think time (ms) <ChangedBadge changed={groupEditChanges.think_time} /></span>
                           <input className="settings-input" type="number" min="0" value={groupEditDraft.thinkTimeConfig?.min_ms ?? ''} onChange={event => setGroupEditDraft(prev => ({ ...prev, thinkTimeConfig: { ...prev.thinkTimeConfig!, min_ms: event.target.value === '' ? undefined : Number(event.target.value) } }))} placeholder="0" disabled={groupEditDraft.thinkIgnore} />
+                          <DurationHint valueMs={groupEditDraft.thinkTimeConfig?.min_ms} />
                         </label>
                         <label className={changedFieldClass(groupEditChanges.think_time)}>
-                          <span>Maximum think time (ms) <ChangedBadge changed={groupEditChanges.think_time} /></span>
+                          <span>{thinkTimeMaxLabel(groupEditDraft.thinkTimeConfig?.type)} <ChangedBadge changed={groupEditChanges.think_time} /></span>
                           <input className="settings-input" type="number" min="0" value={groupEditDraft.thinkTimeConfig?.max_ms ?? ''} onChange={event => setGroupEditDraft(prev => ({ ...prev, thinkTimeConfig: { ...prev.thinkTimeConfig!, max_ms: event.target.value === '' ? undefined : Number(event.target.value) } }))} placeholder="0" disabled={groupEditDraft.thinkIgnore} />
+                          <DurationHint valueMs={groupEditDraft.thinkTimeConfig?.max_ms} />
                         </label>
                       </>
                     )}
@@ -4756,6 +4765,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         <label className={changedFieldClass(groupEditChanges.think_time)}>
                           <span>{runtimeConfigFieldDisplayLabel('think_time.limit_ms')} <ChangedBadge changed={groupEditChanges.think_time} /></span>
                           <input className="settings-input" type="number" min="0" value={groupEditDraft.thinkTimeConfig.limit_ms ?? 0} onChange={event => setGroupEditDraft(prev => ({ ...prev, thinkTimeConfig: { ...prev.thinkTimeConfig!, limit_ms: Number(event.target.value) } }))} />
+                          <DurationHint valueMs={groupEditDraft.thinkTimeConfig.limit_ms} />
                         </label>
                       </>
                     )}

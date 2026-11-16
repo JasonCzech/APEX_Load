@@ -10,7 +10,7 @@ import {
   type OverrideOption,
 } from './runtime-settings/scenarioOverrideOptions'
 import { HTTP_SOAP_OVERRIDE_FIELD_SPECS } from './runtime-settings/httpSoapOverrideFieldSpecs'
-import { effectiveRuntimeValue, overrideFieldValue } from './runtimeSettingsModel'
+import { effectiveRuntimeValue, isBaseURLApplicable, overrideFieldValue } from './runtimeSettingsModel'
 import { isSessionOverridden, promoteSessionOverrides, scriptDefaultHeaderValue, sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import type { ScriptConfig } from '../types/scripts'
 import { isDebugHttpLikeProtocol } from './debuggerExperience'
@@ -138,18 +138,14 @@ export const DEBUG_HEADER_EDITOR_LABEL = 'Default headers'
 
 export { isDebugHttpLikeProtocol }
 
-/**
- * Protocols whose executors never read config.base_url (pkg/dsl
- * protocolAllowsEmptyBaseURL less browser, which resolves relative navigation
- * against it): they connect through their own broker, DSN or device settings.
- */
-const PROTOCOLS_WITHOUT_BASE_URL = new Set(['database', 'jms', 'kafka', 'eventhubs', 'network', 'java_vuser', 'appium', 'sap_gui'])
-
 /** Whether a field's protocol scope admits `protocol`. */
 function fieldAppliesToProtocol(field: DebugOverrideFieldSpec, protocol?: string): boolean {
   if (field.scope === undefined) return true
   if (field.scope === 'http') return isDebugHttpLikeProtocol(protocol)
-  if (field.scope === 'target') return !PROTOCOLS_WITHOUT_BASE_URL.has((protocol || 'http').trim().toLowerCase())
+  // The catalog's base_url protocols decide, by protocol family (jms-solace is
+  // JMS, http/2 is HTTP): messaging, database, network, device and Java VUser
+  // executors never read config.base_url.
+  if (field.scope === 'target') return isBaseURLApplicable(protocol)
   return (protocol || '').trim().toLowerCase() === 'soap'
 }
 

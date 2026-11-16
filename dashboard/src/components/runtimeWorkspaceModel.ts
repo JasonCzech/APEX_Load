@@ -3,7 +3,8 @@ import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsMode
 import { getCanonicalGroupForSection, type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { runtimeConfigGroupLabel } from '../types/generated/runtimeConfigCatalog'
 import { effectiveThinkTimeMode } from './thinkTimeConfig'
-import { formatMillisecondsRangeWithHint, formatMillisecondsWithHint, formatThinkTimeMean } from './runtimeTiming'
+
+export { effectiveThinkTimeLabel } from './thinkTimeConfig'
 
 /** The engine caps an exponential think-time draw at this multiple of max_ms. */
 export const EXPONENTIAL_THINK_TIME_CAP_FACTOR = 4
@@ -154,15 +155,6 @@ export function runtimeTimingIssueEntries(config: ScriptConfig): RuntimeTimingIs
   return issues
 }
 
-export function effectiveThinkTimeLabel(config: ScriptConfig): string {
-  const think = config.think_time
-  // The mode the engine samples: an empty, none or unknown type runs no delay.
-  const effectiveType = effectiveThinkTimeMode(think)
-  if (!think || think.ignore || effectiveType === 'none') return 'No think-time delay'
-  const base = effectiveType === 'random_percentage' ? `${think.min_percent ?? 0}–${think.max_percent ?? 0}% of recorded action delays` : effectiveType === 'recorded' ? 'Recorded action delays' : effectiveType === 'uniform' ? `Uniform · ${formatMillisecondsRangeWithHint(think.min_ms, think.max_ms)}` : formatThinkTimeMean(effectiveType, think?.mean_ms)
-  return `${base} × ${think?.multiplier || 1}${think?.limit_ms ? `, capped at ${formatMillisecondsWithHint(think.limit_ms)}` : ''}`
-}
-
 export const RUNTIME_SEARCH_TERMS: Partial<Record<RuntimeSettingsSectionId, string>> = {
   http: 'proxy timeout redirect cookies headers cache connection tls certificate socket keep alive http2',
   think: 'delay distribution mean gaussian uniform recorded multiplier limit ignore',
@@ -179,8 +171,4 @@ export const RUNTIME_SEARCH_TERMS: Partial<Record<RuntimeSettingsSectionId, stri
   database: 'driver sqlite postgres dsn rows connections read only rollback',
   network: 'smtp from to recipients ldap base dn ftp tcp udp dns',
   java_vuser: 'jvm classpath startup action timeout parameter braces delimiters',
-}
-
-export function runtimeTimingIssues(config: ScriptConfig): string[] {
-  return runtimeTimingIssueEntries(config).map(issue => issue.message)
 }

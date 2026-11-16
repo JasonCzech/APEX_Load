@@ -301,6 +301,12 @@ func TestRemoteRunCreateRefusesUnknownRuntimeSettingsKeys(t *testing.T) {
 			}
 		})
 	}
+	// A row listing env.KEY without a value is refused there too.
+	listed := httptest.NewRecorder()
+	local.mux.ServeHTTP(listed, httptest.NewRequest(http.MethodPost, "/api/v1/remotes/workspace-1/runs", bytes.NewReader([]byte(`{`+base+`,"runtime_settings":{"override_fields":["env.REGION"]}}`))))
+	if listed.Code != http.StatusBadRequest || !strings.Contains(listed.Body.String(), "runtime_settings: "+listedEnvRefusal) {
+		t.Fatalf("remote run create with a listed env key and no value = %d %s, want 400 naming the row", listed.Code, listed.Body.String())
+	}
 	if remoteCalls != 0 {
 		t.Fatalf("remote controller received %d calls, want none before the refusal", remoteCalls)
 	}

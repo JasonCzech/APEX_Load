@@ -174,9 +174,12 @@ func sensitiveEnvValue(value string) bool {
 	return sensitiveEnvValueUnder(runtimeCredentialRuleCurrent, value)
 }
 
-// sensitiveEnvValueUnder is sensitiveEnvValue with the names inside the value
-// (query parameters, JSON fields, name=value assignments) classified by rule.
-func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
+// credentialShapedEnvText reports the shape rules sensitiveEnvValue applies
+// first: an Authorization scheme prefix, a connection-string key marker, or
+// an AWS access key id (16 bytes or more). The dashboard mirrors exactly these
+// (hasCredentialShapedText); testdata/runtime_credential_vectors.json
+// credential_shaped_text pins both sides.
+func credentialShapedEnvText(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return false
@@ -186,7 +189,17 @@ func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
 		strings.Contains(lower, "sharedaccesskey=") || strings.Contains(lower, "accountkey=") || strings.Contains(lower, "sig=") {
 		return true
 	}
-	if (strings.HasPrefix(trimmed, "AKIA") || strings.HasPrefix(trimmed, "ASIA")) && len(trimmed) >= 16 {
+	return (strings.HasPrefix(trimmed, "AKIA") || strings.HasPrefix(trimmed, "ASIA")) && len(trimmed) >= 16
+}
+
+// sensitiveEnvValueUnder is sensitiveEnvValue with the names inside the value
+// (query parameters, JSON fields, name=value assignments) classified by rule.
+func sensitiveEnvValueUnder(rule runtimeCredentialRule, value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false
+	}
+	if credentialShapedEnvText(trimmed) {
 		return true
 	}
 	scrubbed := scrub.Value(trimmed, scrub.Policy{})
@@ -1665,17 +1678,20 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 			return row
 		}
 		// A v1 row would let its section replace the script's credentials
-		// with the cleared leaf, so it becomes a partial row listing the
-		// settings it sets; either way the unresolved paths stop being
-		// listed and the script's own values apply.
+		// with the cleared leaf, so it becomes a partial row listing what
+		// the v1 row overrides (each whole section, which
+		// overrideFieldsWithoutPaths expands to every path below it but
+		// the unresolved ones, so the row still resets what its sections
+		// reset); either way the unresolved paths stop being listed and
+		// the script's own values apply there.
 		fields := reconciled.OverrideFields
 		convertedV1 := len(fields) == 0
 		if convertedV1 {
-			fields = setOverrideFieldPaths(reconciled, effectiveLegacyOverrideFields(reconciled))
+			fields = effectiveLegacyOverrideFields(reconciled)
 		} else if normalized, err := normalizeRuntimeOverrideFields(fields); err == nil {
 			fields = normalized
 		}
-		kept, lists := overrideFieldsWithoutPaths(reconciled, fields, report.unresolved)
+		kept, lists, maps := overrideFieldsWithoutPaths(reconciled, fields, report.unresolved)
 		if reconciled.JavaVuser != nil && !slices.Contains(kept, "java_vuser.additional_vm_parameters") && !slices.Contains(kept, "java_vuser") {
 			if len(reconciled.JavaVuser.AdditionalVMParameters) > 1 {
 				lists = append(lists, "java_vuser.additional_vm_parameters")
@@ -1691,7 +1707,12 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 		}
 		note := fmt.Sprintf("%s: masked credential %s was not imported; re-enter it", owner, strings.Join(report.unresolved, ", "))
 		if convertedV1 && reconciled != nil {
-			note += ". The row's other settings were imported as the settings it sets; the ones it left empty now come from the script"
+			note += ". The row's other settings were imported, and the rest of each section it replaced is still reset; the script's own value applies only where the credential was"
+		}
+		if len(maps) > 0 && reconciled != nil {
+			// The map still replaces the script's whole map, so the
+			// script's own value for the dropped key does not apply.
+			note += fmt.Sprintf(". %s still replaces the script's whole map, so the script's own value for that key does not apply either; the key is not sent until it is re-entered", strings.Join(maps, ", "))
 		}
 		if len(lists) > 0 {
 			// A list element cannot be left out on its own, so the list's
@@ -1708,75 +1729,17 @@ func dropUnresolvedRuntimeSentinels(req *CreateScenarioRequest, existing *Stored
 	return notes
 }
 
-// setOverrideFieldPaths narrows the whole sections a v1 row overrides
-// (fields, from effectiveLegacyOverrideFields) to the paths the row sets in
-// them: non-zero leaves, non-nil pointers, non-empty maps and lists, so a
-// converted row lists what it says instead of every path of each section. A
-// section the row gives no value in at all stays listed whole (it reset that
-// section). Fields that are not sections pass through.
-func setOverrideFieldPaths(row *RuntimeSettingsOverride, fields []string) []string {
-	cfg := reflect.ValueOf(overrideToScriptConfig(row))
-	out := make([]string, 0, len(fields))
-	var walk func(field string, value reflect.Value) []string
-	walk = func(field string, value reflect.Value) []string {
-		var set []string
-		for i := 0; i < value.NumField(); i++ {
-			sf := value.Type().Field(i)
-			tag := jsonTagName(sf)
-			if sf.PkgPath != "" || tag == "" {
-				continue
-			}
-			child := field + "." + tag
-			if _, err := normalizeRuntimeOverrideFields([]string{child}); err != nil {
-				continue
-			}
-			leaf := value.Field(i)
-			if leaf.Kind() == reflect.Pointer {
-				if leaf.IsNil() {
-					continue
-				}
-				if leaf.Elem().Kind() != reflect.Struct {
-					set = append(set, child)
-					continue
-				}
-				leaf = leaf.Elem()
-			}
-			if leaf.Kind() == reflect.Struct {
-				set = append(set, walk(child, leaf)...)
-				continue
-			}
-			if !leaf.IsZero() {
-				set = append(set, child)
-			}
-		}
-		return set
-	}
-	for _, field := range fields {
-		value := configFieldValue(cfg, field)
-		for value.IsValid() && value.Kind() == reflect.Pointer && !value.IsNil() {
-			value = value.Elem()
-		}
-		if field == "env" || strings.HasPrefix(field, "java_vuser") || !value.IsValid() || value.Kind() != reflect.Struct {
-			out = append(out, field)
-			continue
-		}
-		if set := walk(field, value); len(set) > 0 {
-			out = append(out, set...)
-			continue
-		}
-		out = append(out, field)
-	}
-	return out
-}
-
 // overrideFieldsWithoutPaths returns fields with every reconcile report path
 // in drop removed. A listed field that holds a dropped path deeper down (a
 // whole section, a struct) is replaced by every field below it, zero ones
-// included, so the row still resets what the section reset; a map is replaced
-// by the keys the row sets. A list holding a dropped path is dropped as a
-// whole, since a list element cannot be listed on its own; those lists are
-// returned second.
-func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []string) ([]string, []string) {
+// included, so the row still resets what the section reset. A map whose
+// dropped paths are only keys the row no longer holds (a masked header the
+// reconcile removed) stays listed whole, so it still replaces the script's
+// map as the section did, without the dropped key; those maps are returned
+// third. Any other map holding a dropped path is replaced by the keys the row
+// sets. A list holding a dropped path is dropped as a whole, since a list
+// element cannot be listed on its own; those lists are returned second.
+func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []string) ([]string, []string, []string) {
 	canonical := make([]string, 0, len(drop))
 	for _, path := range drop {
 		path = strings.TrimSpace(path)
@@ -1786,7 +1749,7 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 		canonical = append(canonical, path)
 	}
 	cfg := overrideToScriptConfig(row)
-	var out, lists []string
+	var out, lists, maps []string
 	var walk func(field string, value reflect.Value)
 	walk = func(field string, value reflect.Value) {
 		exact, below := false, false
@@ -1833,17 +1796,28 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 			}
 			keys := value.MapKeys()
 			slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
-			for _, key := range keys {
-				child := field + "." + key.String()
-				if slices.ContainsFunc(canonical, func(path string) bool {
-					return strings.EqualFold(path, anyMapLeafPath(field, key.String())) ||
+			holdsDropped := func(key string) bool {
+				child := field + "." + key
+				return slices.ContainsFunc(canonical, func(path string) bool {
+					return strings.EqualFold(path, anyMapLeafPath(field, key)) ||
 						strings.HasPrefix(strings.ToLower(path), strings.ToLower(child)+".") ||
-						strings.HasPrefix(strings.ToLower(path), strings.ToLower(anyMapLeafPath(field, key.String()))+"[")
-				}) {
+						strings.HasPrefix(strings.ToLower(path), strings.ToLower(anyMapLeafPath(field, key))+"[")
+				})
+			}
+			if !slices.ContainsFunc(keys, func(key reflect.Value) bool { return holdsDropped(key.String()) }) {
+				// Every dropped path is a key the row no longer holds:
+				// the map stays listed whole and still replaces the
+				// script's map, now without that key.
+				out = append(out, field)
+				maps = append(maps, field)
+				return
+			}
+			for _, key := range keys {
+				if holdsDropped(key.String()) {
 					// A map element cannot be listed below its key.
 					continue
 				}
-				walk(child, value.MapIndex(key))
+				walk(field+"."+key.String(), value.MapIndex(key))
 			}
 		case reflect.Slice, reflect.Array:
 			// A list holds the dropped path: drop it whole.
@@ -1888,7 +1862,7 @@ func overrideFieldsWithoutPaths(row *RuntimeSettingsOverride, fields, drop []str
 			walk(field, configFieldValue(reflect.ValueOf(cfg), field))
 		}
 	}
-	return out, lists
+	return out, lists, maps
 }
 
 // configFieldValue follows a canonical override path through a ScriptConfig

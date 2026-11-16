@@ -1502,7 +1502,7 @@ func buildEnterpriseArchiveImportReviewSections(warnings []string, result *enter
 	if len(summary.RuntimeSettingsParity) > 0 {
 		sections = append(sections, scriptImportReviewSection{
 			Key:      "runtime_settings_parity",
-			Title:    "Runtime Settings Parity",
+			Title:    "Runtime settings parity",
 			Severity: runtimeSettingsParitySeverity(summary.RuntimeSettingsParity),
 			Summary:  runtimeSettingsParitySummary(summary.RuntimeSettingsStatusCounts),
 			Items:    runtimeSettingsParityItems(summary.RuntimeSettingsParity),
@@ -1512,7 +1512,7 @@ func buildEnterpriseArchiveImportReviewSections(warnings []string, result *enter
 	if summary.MigrationReadiness != nil {
 		sections = append(sections, scriptImportReviewSection{
 			Key:      "runtime_settings_migration_readiness",
-			Title:    "Runtime Settings Coverage",
+			Title:    "Runtime settings coverage",
 			Severity: migrationReadinessSeverity(summary.MigrationReadiness),
 			Summary:  summary.MigrationReadiness.Summary,
 			Items:    migrationReadinessItems(summary.MigrationReadiness),

@@ -254,6 +254,9 @@ func (s *Server) handleStartScriptDebugRequest(w http.ResponseWriter, r *http.Re
 	}
 	var runtimeSecretValues map[string]string
 	if req.RuntimeOverrides != nil {
+		if !stripReplayManagedHARArtifactDir(w, &req.RuntimeOverrides) {
+			return
+		}
 		var ok bool
 		script, runtimeSecretValues, req.RedactionRules, ok = s.applyReplayOrDebugRuntimeOverrides(
 			w,

@@ -36787,6 +36787,7 @@ export interface operations {
               "exclusive_max"?: boolean;
               "exclusive_min"?: boolean;
               "group": string;
+              "import_reference"?: boolean;
               "label": string;
               "max"?: (number) | null;
               "min"?: (number) | null;

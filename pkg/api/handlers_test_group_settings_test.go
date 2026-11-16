@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -649,6 +650,64 @@ func TestUpdateTestGroupRuntimeSettingsRejectsEnvEdits(t *testing.T) {
 		Pacing: &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 100},
 	}, []string{"pacing"}); err == nil || !strings.Contains(err.Error(), "env and redaction rules") {
 		t.Fatalf("env payload should be rejected, got %v", err)
+	}
+}
+
+// A group whose row lists environment variables can still be edited from the
+// Command Center: the dialog sends neither env nor its env.* paths, and the
+// PATCH keeps the stored env values and their override_fields entries.
+func TestUpdateTestGroupRuntimeSettingsKeepsAListedEnvRowOverHTTP(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(parameterizedHTTPScript("script-a", "Checkout"))
+	test, err := server.runner.CreateTest(CreateTestRequest{
+		Name:     "Command Center env run",
+		Duration: "5m",
+		Groups: []CreateGroupEntry{{
+			Name:     "Buyers",
+			ScriptID: "script-a",
+			VUsers:   2,
+			RuntimeSettings: &RuntimeSettingsOverride{
+				OverrideFields: []string{"env.REGION", "pacing.type", "pacing.delay_ms"},
+				Env:            map[string]string{"REGION": "west"},
+				Pacing:         &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 500},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	patch := func(overrideFields []string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{
+			"runtime_settings": map[string]any{
+				"override_fields": overrideFields,
+				"pacing":          map[string]any{"type": "fixed_delay", "delay_ms": 1500},
+			},
+			"fields":            []string{"pacing"},
+			"expected_revision": mustGroupSettingsRevision(t, server.runner, test.ID, "Buyers"),
+		})
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/tests/"+test.ID+"/groups/Buyers/runtime-settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.mux.ServeHTTP(rec, req)
+		return rec
+	}
+	// Listing env.REGION without its value is refused, as on every write.
+	if rec := patch([]string{"env.REGION", "pacing.type", "pacing.delay_ms"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), listedEnvRefusal) {
+		t.Fatalf("PATCH listing env.REGION without env = %d %s, want the listed-env refusal", rec.Code, rec.Body.String())
+	}
+	if rec := patch([]string{"pacing.type", "pacing.delay_ms"}); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH without env paths = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	managed, ok := server.runner.GetTest(test.ID)
+	if !ok || len(managed.Groups) != 1 {
+		t.Fatalf("updated test = %#v", managed)
+	}
+	row := managed.Groups[0].RuntimeSettings
+	if row == nil || row.Env["REGION"] != "west" || !slices.Contains(row.OverrideFields, "env.REGION") {
+		t.Fatalf("stored row = %#v, want env REGION=west still listed", row)
+	}
+	if row.Pacing == nil || row.Pacing.DelayMs != 1500 {
+		t.Fatalf("stored pacing = %#v, want the edited 1500 ms", row.Pacing)
 	}
 }
 

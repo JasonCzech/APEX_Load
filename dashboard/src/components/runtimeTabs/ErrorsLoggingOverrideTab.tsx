@@ -15,7 +15,7 @@ import {
   RETRY_BACKOFF_OPTIONS,
   RETRY_ON_OPTIONS,
 } from '../runtime-settings/scenarioOverrideOptions'
-import { DurationHint } from '../MillisecondsInput'
+import { DurationHint, RuntimeUnitHint } from '../MillisecondsInput'
 
 /** log.error_buffer_bytes: its validator's bound, and the ring buffer 0 (unset) uses. */
 const LOG_ERROR_BUFFER_MAX_BYTES = 1048576
@@ -319,6 +319,7 @@ export default function ErrorsLoggingOverrideTab({
                 onChange={event => patchLog({ max_response_bytes: event.target.value === '' ? undefined : Math.min(LOG_MAX_RESPONSE_BYTES, Math.max(0, Math.trunc(Number(event.target.value) || 0))) })}
                 placeholder={inh(inheritedLog.max_response_bytes, inheritLabel(runtimeFieldEffectiveDefault('log.max_response_bytes')))}
               />
+              <RuntimeUnitHint path="log.max_response_bytes" value={overridden('log.max_response_bytes') ? overrideValue('log.max_response_bytes') : undefined} />
             </label>
           ))}
           {renderField('log.error_buffer_bytes', catalogLabel('log.error_buffer_bytes'), (
@@ -335,6 +336,7 @@ export default function ErrorsLoggingOverrideTab({
                 onChange={event => patchLog({ error_buffer_bytes: parseIntegerInput(event.target.value, 0, LOG_ERROR_BUFFER_MAX_BYTES) })}
                 placeholder={inh(inheritedLog.error_buffer_bytes, `Inherit (${LOG_ERROR_BUFFER_DEFAULT_BYTES})`)}
               />
+              <RuntimeUnitHint path="log.error_buffer_bytes" value={overridden('log.error_buffer_bytes') ? overrideValue('log.error_buffer_bytes') : undefined} />
             </label>
           ))}
           {boolField('log.on_error_only', 'Use extended logging only when a step fails.', Boolean(inheritedLog.on_error_only), Boolean(effectiveLog.on_error_only), next => patchLog({ on_error_only: next }))}

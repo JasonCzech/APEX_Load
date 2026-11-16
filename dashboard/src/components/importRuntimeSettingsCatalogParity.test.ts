@@ -19,7 +19,7 @@ import {
 // import narrowing table in pkg/api/handlers_import_settings.go) so the
 // fallback cannot drift from what the import POST accepts.
 
-type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; sealed?: string; clearOnly: boolean; triState: boolean; defaultTrue: boolean }
+type CatalogEntry = { path: string; group: string; type: string; options?: string[]; protocols: string[]; scopes: string[]; secret: boolean; importReference: boolean; sealed?: string; clearOnly: boolean; triState: boolean; defaultTrue: boolean }
 
 const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  path: field.path,
@@ -29,6 +29,7 @@ const catalog: CatalogEntry[] = RUNTIME_CONFIG_FIELDS.map(field => ({
  protocols: [...field.protocols],
  scopes: [...field.scopes],
  secret: Boolean(field.secret),
+ importReference: Boolean(field.import_reference),
  sealed: field.sealed,
  clearOnly: Boolean(field.clear_only),
  triState: Boolean(field.tri_state),
@@ -99,12 +100,13 @@ describe('offline import runtime catalog parity with pkg/dsl/config_catalog.go',
   const secretFields = [...httpOrSoapImport, ...protocolImport].filter(entry => entry.secret && scalarField(entry))
   expect(secretFields.length).toBeGreaterThan(10)
   expect(secretFields.filter(entry => !offered.get(entry.path)?.credentialReference).map(entry => entry.path)).toEqual([])
-  // Only a catalog secret, or a proxy username (the import's masking refuses
-  // a changed one as a typed literal), takes a reference; every other field
-  // accepts typed values, the browser HTTP credentials username included
+  // Exactly a catalog secret or an import_reference row (a value the import's
+  // masking hides) takes a reference, with no path exceptions; every other
+  // field accepts typed values, the browser HTTP credentials username included
   // although the override lifecycle always seals it.
-  const referenceIdentities = importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).map(field => field.path).sort()
-  expect(referenceIdentities).toEqual(['config.browser.proxy.username', 'config.http.proxy.username'])
+  const catalogReference = (entry: CatalogEntry | undefined) => Boolean(entry && scalarField(entry) && (entry.secret || entry.importReference))
+  expect(importRuntimeFields.filter(field => Boolean(field.credentialReference) !== catalogReference(byPath.get(field.path))).map(field => field.path)).toEqual([])
+  expect(importRuntimeFields.filter(field => field.credentialReference && !byPath.get(field.path)?.secret).length).toBeGreaterThan(0)
   expect(byPath.get('config.browser.http_credentials.username')?.sealed).toBe('always')
   expect(importRuntimeFields.find(field => field.path === 'config.browser.http_credentials.username')?.credentialReference).toBeFalsy()
  })

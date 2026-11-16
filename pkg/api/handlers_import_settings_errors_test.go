@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // Each way an import settings request can be wrong gets its own message, so a
@@ -109,5 +111,60 @@ func TestImportSettingsDecodeFailureKeyNamesTheOffendingSetting(t *testing.T) {
 	}
 	if key := importSettingsDecodeFailureKey(raw, applied[:1]); key != "" {
 		t.Fatalf("a decodable change was blamed: %q", key)
+	}
+}
+
+// The parameter editor holds allocation numbers at their minimum, but the
+// settings route is the authority: a negative start row or block size
+// on an imported file parameter is refused with 422 and nothing is applied.
+func TestImportSettingsRefusesOutOfRangeParameterAllocation(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	draft := &dsl.Script{
+		Name:     "parameter-allocation-bounds",
+		Version:  "1.0",
+		Protocol: "http",
+		Actions:  []dsl.Action{{Name: "request", Type: "http_request", Method: "GET", Target: "/"}},
+		DataSources: []dsl.DataSource{{
+			Name: "regions", Type: "csv", InlineData: "region\nwest\neast\n",
+		}},
+		Parameters: []dsl.Parameter{{Name: "region", Type: "file", DataSource: "regions", Column: "region", Selection: "sequential"}},
+	}
+	call := func(changes ...ImportSettingsChange) (int, map[string]string) {
+		raw, err := json.Marshal(ImportSettingsRequest{Script: draft, Category: "parameters:file", Changes: changes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		server.handleImportSettings(w, httptest.NewRequest("POST", "/api/v1/scripts/import/settings", strings.NewReader(string(raw))))
+		var payload struct {
+			FieldErrors map[string]string `json:"field_errors"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &payload)
+		return w.Code, payload.FieldErrors
+	}
+	change := func(path, value string) ImportSettingsChange {
+		return ImportSettingsChange{Parameter: "region", Path: path, Value: json.RawMessage(value)}
+	}
+	for _, tc := range []struct {
+		name    string
+		changes []ImportSettingsChange
+		keys    []string
+	}{
+		{"negative start row", []ImportSettingsChange{change("start_row", "-1")}, []string{"region.start_row"}},
+		{"negative block size", []ImportSettingsChange{change("block_size", "-1")}, []string{"region.block_size"}},
+		{"both with unique selection", []ImportSettingsChange{change("selection", `"unique"`), change("start_row", "-1"), change("block_size", "-1")}, []string{"region.start_row", "region.block_size"}},
+	} {
+		status, fields := call(tc.changes...)
+		if status != 422 {
+			t.Fatalf("%s: status=%d field_errors=%v, want 422", tc.name, status, fields)
+		}
+		for _, key := range tc.keys {
+			if fields[key] == "" {
+				t.Fatalf("%s: field_errors=%v, want an error keyed by %q", tc.name, fields, key)
+			}
+		}
+	}
+	if status, fields := call(change("selection", `"unique"`), change("start_row", "1"), change("block_size", "0")); status != 200 {
+		t.Fatalf("in-range allocation: status=%d field_errors=%v, want 200", status, fields)
 	}
 }

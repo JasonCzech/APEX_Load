@@ -3,7 +3,7 @@ import { GeneratorAssignmentSettings, RuntimeSettingsOverride, StoredScenario, S
 import { type ParameterOverrides } from '../types/inputs'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import { type ScriptConfig } from '../types/scripts'
-import { hasParameterPatch } from './inputsModel'
+import { hasParameterPatch } from './parameterPatch'
 import { parseDurationToSeconds } from '../utils/timeUtils'
 import { normalizeRequiredLabels } from './assignmentLabels'
 import { INHERIT_SCRIPT_VALUE } from './runtime-settings/inheritedScriptValueState'

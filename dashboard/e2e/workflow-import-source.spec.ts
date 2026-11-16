@@ -232,10 +232,11 @@ test('JMeter review uses the shared six tabs and retains project scope during up
 
   await page.setViewportSize({ width: 1280, height: 900 })
   await tabs.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
-  await controls.getByRole('checkbox', { name: /Show \d+ unconfigured APEX settings/ }).check()
-  const runtimeCategories = controls.getByRole('navigation', { name: 'Runtime categories' })
-  await expect(runtimeCategories).toBeVisible()
-  expect(await runtimeCategories.evaluate(nav => getComputedStyle(nav).flexDirection)).toBe('column')
+  // The seven canonical groups are the navigation; request timeout and keep-alive file under Transport & connections.
+  const runtimeGroups = controls.getByRole('navigation', { name: 'Imported runtime settings sections' })
+  await expect(runtimeGroups).toBeVisible()
+  await expect(controls.getByRole('navigation', { name: 'Runtime categories' })).toHaveCount(0)
+  await runtimeGroups.getByRole('button', { name: /^Transport & connections/ }).click()
   const runtime = controls.getByRole('region', { name: 'Additional APEX settings', exact: true })
   const timeoutRow = runtime.getByRole('row', { name: /Request timeout \(ms\)/ })
   await expect(timeoutRow).toContainText('Limits how long a request can wait before timing out.')
@@ -246,7 +247,7 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   await timeoutRow.scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath('jmeter-runtime-review-wide.png') })
   await page.setViewportSize({ width: 760, height: 900 })
-  await runtimeCategories.scrollIntoViewIfNeeded()
+  await runtimeGroups.scrollIntoViewIfNeeded()
   const runtimeTableFits = await timeoutRow.locator('xpath=ancestor::table').evaluate(table => {
     const wrapper = table.closest('.lr-table-wrap')!
     const lastHeading = table.querySelector('thead th:last-child')!
@@ -255,10 +256,10 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   expect(runtimeTableFits).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('jmeter-runtime-review-narrow.png') })
   await page.setViewportSize({ width: 1280, height: 900 })
-  await controls.getByRole('button', { name: 'Edit HTTP', exact: true }).click()
+  await controls.getByRole('button', { name: 'Edit Transport & connections', exact: true }).click()
   await controls.getByRole('spinbutton', { name: 'HTTP: Request timeout (ms)', exact: true }).fill('6500')
   const settingsApply = mutation(page, 'POST', '/api/v1/scripts/import/settings')
-  await controls.getByRole('button', { name: 'Apply HTTP', exact: true }).click()
+  await controls.getByRole('button', { name: 'Apply Transport & connections', exact: true }).click()
   expect((await settingsApply).ok()).toBeTruthy()
   await expect(controls.getByRole('region', { name: 'Additional APEX settings', exact: true })).toContainText('6500')
   await expect(controls.getByRole('tabpanel')).toContainText('Orders')

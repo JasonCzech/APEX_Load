@@ -340,16 +340,16 @@ type executionPlanScenarioFingerprint struct {
 }
 
 type executionPlanScenarioScriptFingerprint struct {
-	Order           int                 `json:"order"`
-	ScriptID        string              `json:"script_id"`
-	ScriptName      string              `json:"script_name,omitempty"`
-	Protocol        string              `json:"protocol,omitempty"`
-	Role            string              `json:"role,omitempty"`
-	VUsers          int                 `json:"vusers"`
-	RampUp          string              `json:"ramp_up,omitempty"`
-	RampDown        string              `json:"ramp_down,omitempty"`
-	StartOffset     string              `json:"start_offset,omitempty"`
-	Stages          []storage.LoadStage `json:"stages,omitempty"`
+	Order              int                 `json:"order"`
+	ScriptID           string              `json:"script_id"`
+	ScriptName         string              `json:"script_name,omitempty"`
+	Protocol           string              `json:"protocol,omitempty"`
+	Role               string              `json:"role,omitempty"`
+	VUsers             int                 `json:"vusers"`
+	RampUp             string              `json:"ramp_up,omitempty"`
+	RampDown           string              `json:"ramp_down,omitempty"`
+	StartOffset        string              `json:"start_offset,omitempty"`
+	Stages             []storage.LoadStage `json:"stages,omitempty"`
 	Iterations         *int                `json:"iterations,omitempty"`
 	Initialization     string              `json:"initialization,omitempty"`
 	RuntimeSettings    any                 `json:"runtime_settings,omitempty"`

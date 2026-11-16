@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { RUNTIME_WORKSPACE_CATEGORIES, effectiveThinkTimeLabel, runtimeStopConditions, runtimeTimingIssues } from './runtimeWorkspaceModel'
+import { RUNTIME_WORKSPACE_CATEGORIES, effectiveThinkTimeLabel, runtimeStopConditions, runtimeTimingIssueEntries } from './runtimeWorkspaceModel'
 import { HTTP_TRANSPORT_PANEL_HEADINGS, HTTP_TRANSPORT_TAB_OPTIONS } from './scriptEditorRuntimeSettingsModel'
+import type { ScriptConfig } from '../types/scripts'
+
+/** The timing issue messages the Author view lists for a config. */
+const runtimeTimingIssues = (config: ScriptConfig): string[] => runtimeTimingIssueEntries(config).map(issue => issue.message)
 
 describe('effective runtime workspace', () => {
   it('lists all stop conditions and preserves zero as an absent cap', () => {

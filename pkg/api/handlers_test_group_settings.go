@@ -683,6 +683,13 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err
 	}
+	// The run pins the controller-managed HAR directory, so the stored row
+	// never holds it; an edit may name the leaf only when the run's rows
+	// already did (stored before the rule).
+	merged, err = stripManagedHARArtifactDirOverride(merged, managedTestRuntimeRows(test))
+	if err != nil {
+		return nil, err
+	}
 	if err := rejectBrowserInertHTTPWrites(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields, oldGroup.Protocol); err != nil {
 		return nil, err
 	}
@@ -1204,7 +1211,7 @@ func parameterFieldEqual(a, b reflect.Value) bool {
 	if a.Kind() == reflect.Slice && a.Type().Elem().Kind() == reflect.String {
 		return slices.Equal(a.Interface().([]string), b.Interface().([]string))
 	}
-	if a.Kind() == reflect.Ptr && a.Type().Elem().Kind() == reflect.Int64 {
+	if a.Kind() == reflect.Pointer && a.Type().Elem().Kind() == reflect.Int64 {
 		pa := a.Interface().(*int64)
 		pb := b.Interface().(*int64)
 		if pa == nil || pb == nil {
@@ -1302,7 +1309,7 @@ func stampRunParameterOverrides(existing map[string]dsl.ParameterPatch, before, 
 func setPatchFieldFromParam(patch *dsl.ParameterPatch, patchIndex int, nextField reflect.Value) {
 	pf := reflect.ValueOf(patch).Elem().Field(patchIndex)
 	if pf.Type() == nextField.Type() {
-		if nextField.Kind() == reflect.Ptr && nextField.IsNil() {
+		if nextField.Kind() == reflect.Pointer && nextField.IsNil() {
 			pf.Set(reflect.Zero(pf.Type()))
 			return
 		}
@@ -1311,7 +1318,7 @@ func setPatchFieldFromParam(patch *dsl.ParameterPatch, patchIndex int, nextField
 		pf.Set(copied)
 		return
 	}
-	if pf.Type() == reflect.PtrTo(nextField.Type()) {
+	if pf.Type() == reflect.PointerTo(nextField.Type()) {
 		ptr := reflect.New(nextField.Type())
 		if nextField.Kind() == reflect.Slice {
 			copied := reflect.MakeSlice(nextField.Type(), nextField.Len(), nextField.Len())

@@ -8,9 +8,10 @@ import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import RuntimeSettingsGroupEditor, { type RuntimeEditorGroup } from './RuntimeSettingsGroupEditor'
 import { findInRuntimeGroups, openRuntimePanel, openRuntimeView, shownRuntimePanels } from './runtimeTabs/groupEditorTestNavigation'
 import { type ScenarioRuntimeSettingsDraft } from '../types'
-import { editReplacementSection, materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
+import { materializeRuntimeSettingsForApply } from './runtimeSettingsApply'
 import { overrideFromRuntimeDraft, runtimeDraftFromOverride } from './runtimeSettingsModel'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { effectiveRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import { MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, MAX_HTTP_TIMEOUT_MS } from './runtime-settings/scenarioOverrideOptions'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 
@@ -82,20 +83,6 @@ function clickTab(label: string) {
 }
 
 describe('RuntimeSettingsGroupEditor', () => {
-  it('deletes inherited nested values when a replacement-section control is cleared', () => {
-    const inherited = {
-      default_headers: { Authorization: 'Bearer inherited' },
-      cache: { enabled: true },
-    }
-
-    expect(editReplacementSection<typeof inherited>(undefined, { default_headers: undefined }, inherited)).toEqual({
-      cache: { enabled: true },
-    })
-    expect(editReplacementSection<typeof inherited>(inherited, { cache: undefined }, inherited)).toEqual({
-      default_headers: { Authorization: 'Bearer inherited' },
-    })
-  })
-
   it('shows the effective value, source labels, and protocol applicability for the focused group', () => {
     act(() => {
       root.render(
@@ -445,7 +432,8 @@ describe('RuntimeSettingsGroupEditor', () => {
     const notice = container.querySelector('[data-testid="runtime-apply-notice"]')?.textContent ?? ''
     expect(notice).toContain('Applied to')
     expect(notice).toContain('Credentials are not copied between groups')
-    expect(notice).toContain('http.auth.password, jms.broker_url')
+    expect(notice).toContain(`keeps its own ${effectiveRuntimeFieldLabel('http.auth.password')}, ${effectiveRuntimeFieldLabel('jms.broker_url')}.`)
+    expect(notice).not.toContain('http.auth.password')
   })
 
   it('closes the apply panel and drops ticked targets when the focused group changes', () => {

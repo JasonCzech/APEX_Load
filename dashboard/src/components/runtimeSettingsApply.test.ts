@@ -225,6 +225,46 @@ describe('materializeRuntimeSettingsForApply', () => {
     expect(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, httpTargets, undefined, undefined, 0, [1]).report.exchangeCaptureNotCopiedTargets).toEqual([])
   })
 
+  it('leaves run logic blocks, action sequence and block scheduling to each target script', () => {
+    const blocks = [{ name: 'mix', mode: 'percentage', children: [{ action: 'Browse', weight: 70 }, { action: 'Buy', weight: 30 }] }]
+    const scripts = [
+      { id: 'plain', protocol: 'http', script: { config: { base_url: '', run_logic: { auto_transactions: 'per_action' } } } },
+      { id: 'blocked', protocol: 'http', script: { config: { base_url: '', run_logic: { blocks, block_scheduling: 'percentage', action_sequence: ['init', 'action'] } } } },
+    ] as unknown as StoredScript[]
+    const groups = [{ script_id: 'plain' }, { script_id: 'blocked' }]
+    const unlisted = (row?: ScenarioRuntimeSettingsDraft) => {
+      expect(row?.override_fields?.length).toBeGreaterThan(0)
+      for (const path of ['run_logic', 'run_logic.blocks', 'run_logic.action_sequence', 'run_logic.block_scheduling']) {
+        expect(row?.override_fields).not.toContain(path)
+      }
+      expect(row?.run_logic?.blocks).toBeUndefined()
+      expect(row?.run_logic?.block_scheduling).toBeUndefined()
+      expect(row?.run_logic?.action_sequence).toBeUndefined()
+    }
+    // Plain -> Blocked: the copy lists the other run logic fields; the target's
+    // script still supplies its blocks.
+    const toBlocked = applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 0, [1]).groups[1].runtimeSettings
+    unlisted(toBlocked)
+    expect(toBlocked?.override_fields).toContain('run_logic.auto_transactions')
+    expect(toBlocked?.run_logic?.auto_transactions).toBe('per_action')
+    expect(materializeRuntimeSettingsForApply(undefined, scripts[1].script?.config, undefined, toBlocked)?.run_logic)
+      .toEqual(expect.objectContaining({ auto_transactions: 'per_action', blocks, block_scheduling: 'percentage' }))
+    // Blocked -> Plain: no blocks naming the other script's actions arrive.
+    unlisted(applyEffectiveRuntimeSettingsToGroupsWithReport(groups, scripts, undefined, undefined, 1, [0]).groups[0].runtimeSettings)
+  })
+
+  it('keeps run logic blocks the target row sets itself', () => {
+    const own = [{ name: 'own', children: [{ action: 'B' }] }]
+    const scripts = [
+      { id: 'src', protocol: 'http', script: { config: { base_url: '', run_logic: { auto_transactions: 'per_action' } } } },
+      { id: 'tgt', protocol: 'http', script: { config: { base_url: '' } } },
+    ] as unknown as StoredScript[]
+    const target = { log_level: '', auto_transactions: '', run_logic: { blocks: own } } as unknown as ScenarioRuntimeSettingsDraft
+    const row = applyEffectiveRuntimeSettingsToGroupsWithReport([{ script_id: 'src' }, { script_id: 'tgt', runtimeSettings: target }], scripts, undefined, undefined, 0, [1]).groups[1].runtimeSettings
+    expect(row?.override_fields).toContain('run_logic.blocks')
+    expect(row?.run_logic?.blocks).toEqual(own)
+  })
+
   it('keeps a partial target\'s env.KEY clear when Apply to groups copies the source profile', () => {
     const scripts = [
       { id: 'src', protocol: 'http', script: { config: { base_url: '', http: { request_timeout_ms: 9000 } } } },

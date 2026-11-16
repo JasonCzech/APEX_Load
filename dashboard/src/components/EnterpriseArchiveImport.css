@@ -1070,7 +1070,6 @@
 .lr-validation-review-panel .import-review-suggestions h4 { font-size: 15px; text-transform: none; letter-spacing: normal; color: var(--text-primary); }
 @media (min-width: 1001px) {
   .lr-validation-review-tabs { flex-wrap: nowrap; }
-  .lr-validation-review-panel .import-category-nav { top: calc(var(--lr-review-content-top) + 8px); max-height: calc(100vh - var(--lr-review-content-top) - 44px); }
 }
 
 /* Issue resolution keeps the queue stable while the detail pane does the work. */
