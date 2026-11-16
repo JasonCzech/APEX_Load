@@ -18111,7 +18111,7 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
 
-    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).toBeNull()
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -18121,8 +18121,8 @@ describe('ScriptEditor', () => {
     expect(datasetTable()?.querySelector('input.data-grid-input')).toBeNull()
     expect(datasetTable()?.textContent).toContain('alice')
 
-    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
-    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    const toolbar = container.querySelector('.center-tab-panel.active .parameter-workspace-toolbar')!
+    await act(async () => { findButtonByText(toolbar, 'Edit in Author')?.click() })
     await flushReact()
 
     expect(modeChip('Author').classList.contains('active')).toBe(true)
@@ -18211,7 +18211,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
   })
 
-  it('tells where a session value can be overridden and opens Debug options', async () => {
+  it('omits the redundant debug read-only banner above Data and parameters while keeping toolbar Edit in Author and session-bar Debug options', async () => {
     const modeChip = (label: string) =>
       Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
         chip => chip.textContent?.trim() === label,
@@ -18230,16 +18230,19 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
 
-    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
-    expect(banner.textContent).toContain('Parameters cannot be overridden for a session')
-    expect(banner.textContent).toContain('{{data.<dataset>.<column>}}')
-
-    await act(async () => { findButtonByText(banner, 'Open Debug options')?.click() })
-    await flushReact()
+    const activePanel = container.querySelector('.center-tab-panel.active')!
+    expect(activePanel.querySelector('.debug-readonly-banner')).toBeNull()
+    expect(activePanel.textContent).not.toContain('Editing is off while debugging. Switch to Author to change the script.')
+    expect(activePanel.textContent).not.toContain('Parameters cannot be overridden for a session')
+    expect(activePanel.textContent).not.toContain('Open Debug options')
+    expect(findButtonByText(activePanel.querySelector('.parameter-workspace-toolbar')!, 'Edit in Author')).toBeDefined()
 
     const debugOptionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
       button => button.textContent?.startsWith('Debug options'),
     )!
+    await act(async () => { debugOptionsBtn.click() })
+    await flushReact()
+
     expect(debugOptionsBtn.getAttribute('aria-expanded')).toBe('true')
     const heading = Array.from(container.querySelectorAll('h3')).find(h => h.textContent === 'Session variables')
     expect(heading).toBeDefined()

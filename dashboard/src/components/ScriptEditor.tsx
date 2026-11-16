@@ -10834,13 +10834,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             <ParameterDataCellDraftProvider onDraftChange={stageParameterDataCellEdit}>
               {renderStructuredCenterDocument('Data and parameters', (
                 <>
-                  {workspaceTab === 'debug' && (
-                    <DebugReadOnlyBanner
-                      onEditInAuthor={() => editInAuthor('parameter-data')}
-                      note={<>A debug session uses these parameters and datasets as shown in this draft. To try other values in this session only, add session variables in Debug options: a variable named <code>{'data.<dataset>.<column>'}</code> overrides <code>{'{{data.<dataset>.<column>}}'}</code>. Parameters cannot be overridden for a session.</>}
-                      action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setDebuggerSettingsOpen(true)}>Open Debug options</button>}
-                    />
-                  )}
                   <LazyLoadBoundary title="Data and parameters could not be loaded.">
                   <Suspense fallback={<LoadingState what="data and parameters" />}>
                   <ParameterDataDialog
