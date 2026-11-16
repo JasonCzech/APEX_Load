@@ -588,6 +588,8 @@ function heldDebugSession(revision = '10', value = 'held-value') {
 // document after one act, whatever test runs first.
 beforeAll(async () => {
   await import('./ScriptRuntimeSettingsView')
+  await import('./DebugRuntimeSettingsWorkspace')
+  await import('./ScriptReplayDebuggerView')
   await import('./ScriptEditorParameterDataDialog')
 })
 
@@ -1767,7 +1769,13 @@ describe('ScriptEditor', () => {
     const sessionControlLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('.debug-session-controls .topbar-debug-action .topbar-action-label')).map(label => label.textContent?.trim())
     expect(sessionControlLabels).toEqual(['Debug'])
     const sessionBarItems = Array.from(container.querySelector('.debug-session-bar')?.children || [])
-      .map(item => item.classList.contains('debug-session-controls') ? 'run controls' : item.querySelector('.topbar-action-label')?.textContent?.trim() || item.textContent?.trim().replace(/ \(\d+\)$/, ''))
+      .map(item => {
+        if (item.classList.contains('debug-session-controls')) return 'run controls'
+        if (item.classList.contains('debug-options-summary-trigger')) {
+          return (item.getAttribute('aria-label') || item.textContent || '').trim().replace(/ \(\d+\)$/, '')
+        }
+        return item.querySelector('.topbar-action-label')?.textContent?.trim() || item.textContent?.trim().replace(/ \(\d+\)$/, '')
+      })
     expect(sessionBarItems.slice(0, 3)).toEqual(['run controls', 'Debug options', 'Checks & readiness'])
     expect(sessionBarItems).not.toContain('Break on failure: off')
     expect(sessionBarItems).not.toContain('Export session')
@@ -3469,7 +3477,7 @@ describe('ScriptEditor', () => {
     const parameters = debugRail.querySelector('details.debug-outline-parameters')!
     expect(parameters.querySelector('summary')?.textContent).toBe('Parameters 1')
     const sessionId = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('session_id'))!
-    expect(sessionId.textContent).toContain('1 ref')
+    expect(sessionId.textContent).toContain('2 refs · 1 action')
     await act(async () => { sessionId.click() })
     expect(sessionId.getAttribute('aria-pressed')).toBe('true')
     const edit = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Edit in Author')!
@@ -4739,8 +4747,10 @@ describe('ScriptEditor', () => {
     expect(parameterDialog?.textContent).not.toContain('Auto Parameterization')
     expect(parameterDialog?.textContent).not.toContain('Named Parameters')
     expect(parameterDialog?.textContent).toContain('Counter')
-    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Parameters')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Counter')
+    // Right-hand Parameters palette auto-collapses while center Data and parameters is active.
+    expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(true)
+    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')).toBeNull()
+    expect(parameterDialog?.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('COUNTER')
     expect(parameterDialog?.textContent).toContain('session_id')
 
     const firstAction = container.querySelector('.action-item')
@@ -4749,6 +4759,8 @@ describe('ScriptEditor', () => {
     })
 
     expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(false)
+    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Action context')
     expect(container.querySelector('.author-main-action .action-editor-panel')).not.toBeNull()
     expect(container.querySelector('.editor-utility-sidebar .action-editor-panel')).toBeNull()
   })
@@ -4899,7 +4911,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(document.body.querySelector('.add-parameter-dialog')).toBeNull()
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('param_1')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('param_1')
     expect((container.querySelector('input[value="param_1"]') as HTMLInputElement | null)?.value).toBe('param_1')
   })
 
@@ -4957,7 +4969,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(document.body.querySelector('.add-parameter-dialog')).toBeNull()
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('customer_email')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('customer_email')
     expect(container.textContent).toContain('{{param.customer_email}}')
     expect(container.textContent).toContain('customers.csv')
   })
@@ -5391,14 +5403,17 @@ describe('ScriptEditor', () => {
       })
     }
     const subsections = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
+    const verticalTabs = () => Array.from(container.querySelectorAll('.runtime-subcategory-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
 
     await openGroup('Think time')
+    expect(verticalTabs()).toEqual([])
     const thinkTimeEnable = container.querySelector('input[aria-label="Enable think time"]') as HTMLInputElement
     expect(thinkTimeEnable).not.toBeNull()
     expect(thinkTimeEnable.checked).toBe(true)
     expect(container.querySelector('fieldset')?.disabled).toBe(false)
 
     await openGroup('Error handling')
+    expect(verticalTabs()).toEqual(['Error handling', 'Logging'])
     expect(subsections()).toEqual(['Error handling', 'Logging'])
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
@@ -5406,12 +5421,18 @@ describe('ScriptEditor', () => {
     expect(errorCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(2)
 
     await openGroup('Iteration pacing')
+    expect(verticalTabs()).toEqual(['Run logic', 'Iteration pacing'])
     expect(subsections()).toEqual(['Run logic', 'Iteration pacing'])
 
-    // Transport & connections holds the HTTP connection and timeouts sub-sections.
+    // Transport & connections holds the HTTP connection and timeouts sub-sections in vertical tabs.
     await openGroup('Timeouts')
+    expect(verticalTabs()).toEqual(['HTTP connection', 'HTTP timeouts'])
     expect(subsections()).toEqual(['HTTP timeouts', 'HTTP connection'])
     expect(container.querySelector('.http-transport-tabs')).toBeNull()
+    const timeoutsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.runtime-subcategory-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'HTTP timeouts')
+    await act(async () => { timeoutsTab?.click() })
+    expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(false)
+    expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(true)
     expect(runtimeSectionText(container, 'http')).toContain('Connect timeout (ms)')
     expect(runtimeSectionText(container, 'http')).toContain('Maximum connections per host')
     expect(runtimeSectionText(container, 'think')).toBe('')
@@ -5725,6 +5746,11 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const openMappingsButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingsButton).toBeDefined()
     await act(async () => {
@@ -5890,6 +5916,11 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const openMappingListButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingListButton).toBeTruthy()
     if (!openMappingListButton) {
@@ -5922,7 +5953,15 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
+    expect(container.querySelector('nav[aria-label="Parameter selection"]')?.textContent).toContain('username')
+    const readButton = Array.from(container.querySelectorAll<HTMLButtonElement>('section[aria-label="Dataset users"] button')).find(
+      button => button.textContent?.trim() === 'How this data is read',
+    )
+    expect(readButton).toBeTruthy()
+    await act(async () => {
+      readButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('[aria-label="Dataset parameter mappings"]')?.textContent).toContain('username')
     expect(container.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
 
@@ -6165,8 +6204,8 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.textContent).toContain('Parameters')
     expect(container.textContent).not.toContain('Named Parameters')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Counter')
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('session_id')
+    expect(container.querySelector('.parameter-workspace-nav')?.textContent).toContain('COUNTER')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('session_id')
     expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.session_id}}')
   })
 
@@ -6226,12 +6265,12 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={sourceGroupedScript} initialFocusedSection="parameter-data" />)
     })
 
-    const sidebar = container.querySelector('.parameter-sidebar-card') as HTMLDivElement | null
-    expect(sidebar?.textContent).toContain('File')
-    expect(sidebar?.textContent).toContain('bbclink01')
-    expect(sidebar?.textContent).toContain('bbclink02')
-    expect(sidebar?.textContent).toContain('username')
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('bbclink01')
+    const nav = container.querySelector('.parameter-workspace-nav') as HTMLElement | null
+    expect(nav?.textContent).toContain('FILE')
+    expect(nav?.textContent).toContain('bbclink01')
+    expect(nav?.textContent).toContain('bbclink02')
+    expect(nav?.textContent).toContain('username')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('bbclink01')
     await activateParameterDataTab(container)
     expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toContain('https://bbc.example/a')
     const selectedDataView = container.querySelector('.parameter-data-selected-view') as HTMLDivElement | null
@@ -6259,13 +6298,13 @@ describe('ScriptEditor', () => {
     })
 
     expect((container.querySelector('.parameter-info-panel select[aria-label="Column for bbclink01"]') as HTMLSelectElement | null)?.value).toBe('Label')
-    const usernameItem = Array.from(container.querySelectorAll('.parameter-sidebar-item')).find(item => item.textContent?.includes('username'))
+    const usernameItem = Array.from(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).find(item => item.textContent?.includes('username'))
     expect(usernameItem).toBeDefined()
     await act(async () => {
       usernameItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
-    expect((container.querySelector('.parameter-info-panel') as HTMLDivElement | null)?.textContent).toContain('users.csv')
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('username')
+    expect(container.querySelector('.editor-dialog-subtitle')?.textContent).toContain('users.csv')
   })
 
   it('summarizes record counts and edits behavior in the parameter information panel', async () => {
@@ -6314,13 +6353,10 @@ describe('ScriptEditor', () => {
     expect(infoPanel?.textContent).toContain('Values and selection')
     expect(infoPanel?.textContent).toContain('Allocation')
     expect(infoPanel?.textContent).toContain('Open the dataset')
-    expect(infoPanel?.textContent).toContain('Data statistics')
-
-    const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
-    const statValue = (label: string) => statRows.find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
-    // three records (Paris, Lyon, Paris); two distinct values in the mapped column
-    expect(statValue('Record count')).toBe('3')
-    expect(statValue('Distinct mapped values')).toBe('2')
+    const headerStats = container.querySelector('.parameter-header-stats')
+    // three records (Paris, Lyon, Paris); two distinct values in the mapped column; 2 columns
+    expect(headerStats?.textContent).toContain('3 records · 2 distinct · 2 cols')
+    expect(findButtonByText(container, 'View rows →')).toBeDefined()
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
     const cadence = container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null
@@ -6414,12 +6450,10 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={pathBackedScript} initialFocusedSection="parameter-data" />)
     })
 
-    const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
-    const statValue = (label: string) => statRows.find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
-    expect(statValue('Record count')).toBe('—')
-    expect(statValue('Distinct mapped values')).toBe('—')
-    expect(statValue('Columns')).toBe('—')
-    expect(container.querySelector('.parameter-info-panel')?.textContent).toContain('fixtures/users.csv')
+    expect(container.querySelector('.parameter-info-stats-table')).toBeNull()
+    expect(container.querySelector('.parameter-header-stats')).toBeNull()
+    expect(container.querySelector('.editor-dialog-subtitle')?.textContent).toContain('users.csv')
+    expect(container.querySelector('.parameter-info-panel')?.textContent).toContain('belong to the dataset users')
 
     await activateParameterDataTab(container)
     expect(container.querySelector('.parameter-detail-data')?.textContent).toContain('Data lives in fixtures/users.csv; contents are not available for preview.')
@@ -6469,7 +6503,7 @@ describe('ScriptEditor', () => {
     expect(dataSection()?.hasAttribute('hidden')).toBe(true)
 
     // Generated parameters retain Settings and Usage without a dataset tab.
-    const counterItem = Array.from(container.querySelectorAll('.parameter-sidebar-item')).find(item => item.textContent?.includes('visit_no'))
+    const counterItem = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button')).find(item => item.textContent?.includes('visit_no'))
     expect(counterItem).toBeDefined()
     await act(async () => {
       counterItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6533,13 +6567,18 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={sourceMergeScript} initialFocusedSection="parameter-data" />)
     })
 
-    const sidebar = container.querySelector('.parameter-sidebar-card') as HTMLDivElement | null
-    const mergeButton = Array.from(sidebar?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Merge source files',
+    expect(container.querySelector('.editor-utility-sidebar .side-panel')).toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const parameterDialog = container.querySelector('.parameter-data-dialog') as HTMLDivElement | null
+    const mergeButton = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
     ) as HTMLButtonElement | undefined
     expect(mergeButton).toBeDefined()
     expect(mergeButton?.disabled).toBe(false)
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).not.toContain('Merge source files')
 
     await act(async () => {
       mergeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6547,12 +6586,18 @@ describe('ScriptEditor', () => {
 
     expect(container.textContent).toContain('Merged 2 parameter source files into merged_parameters.')
     expect(container.textContent).toContain('Save Script to make this file change persist.')
-    const parameterDialog = container.querySelector('.parameter-data-dialog') as HTMLDivElement | null
     expect(parameterDialog?.textContent).toContain('merged_parameters')
     expect(parameterDialog?.textContent).not.toContain('Users.csv')
     expect(parameterDialog?.textContent).not.toContain('Passwords.dat')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('File')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Current iteration')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const nav = container.querySelector('.parameter-workspace-nav')
+    expect(nav?.textContent).toContain('FILE')
+    expect(nav?.textContent).toContain('username')
+    expect(nav?.textContent).toContain('iteration')
     expect(parameterDialog?.querySelector('select[aria-label="Type for username"]')).toBeNull()
     expect(parameterDialog?.querySelector('.parameter-type-readonly[aria-label="Type for username: File"]')?.textContent).toContain('file')
     await activateParameterDataTab(container)
@@ -6573,7 +6618,7 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} initialFocusedSection="parameter-data" />)
     })
 
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('session_id')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('session_id')
     const removeButton = Array.from(container.querySelectorAll('.parameter-data-dialog button')).find(button =>
       button.textContent?.trim() === 'Remove',
     )
@@ -6605,7 +6650,7 @@ describe('ScriptEditor', () => {
       sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('username')
     expect((container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement)?.value).toBe('passwords')
     expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: username')
   })
@@ -7314,7 +7359,8 @@ describe('ScriptEditor', () => {
       afterFailure.dispatchEvent(new Event('change', { bubbles: true }))
       changeInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Run identity"]')!, 'ticket-42')
     })
-    expect(optionsButton.textContent).toBe('Debug options (2)')
+    expect(optionsButton.getAttribute('aria-label')).toBe('Debug options (2)')
+    expect(optionsButton.textContent).toContain('Debug options (2)')
     // Before any run, the effective configuration already reflects the choice.
     expect(failurePolicy()).toBe('Continue on error')
     const seeds = [{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'isolated-input' } }] }]
@@ -8998,7 +9044,7 @@ describe('ScriptEditor', () => {
     expect(actionsResizer.getAttribute('role')).toBe('separator')
     expect(actionsResizer.getAttribute('aria-orientation')).toBe('vertical')
     expect(actionsResizer.getAttribute('aria-valuenow')).toBe('300')
-    expect(panelResizer.getAttribute('aria-valuenow')).toBe('320')
+    expect(panelResizer.getAttribute('aria-valuenow')).toBe('360')
     expect(bottomResizer.getAttribute('aria-orientation')).toBe('horizontal')
     expect(bottomResizer.getAttribute('aria-valuenow')).toBe('220')
 
@@ -9010,7 +9056,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(actionsResizer.getAttribute('aria-valuenow')).toBe('324')
-    expect(panelResizer.getAttribute('aria-valuenow')).toBe('344')
+    expect(panelResizer.getAttribute('aria-valuenow')).toBe('384')
     expect(bottomResizer.getAttribute('aria-valuenow')).toBe('244')
 
     await act(async () => {
@@ -13956,6 +14002,11 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const openMappingsButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingsButton).toBeDefined()
     await act(async () => {
@@ -14274,6 +14325,14 @@ describe('ScriptEditor', () => {
     })
     const issueChip = () => Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .topbar-meta-chip')).find(chip => /\d+ issues?$/.test(chip.textContent || ''))?.textContent
     const authorProblems = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => /^\d+ issues?$/.test(button.textContent || ''))!.textContent
+    const openAuthorProblems = async (buttonLabel?: string) => {
+      const authorChip = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip'))
+        .find(chip => chip.textContent?.trim() === 'Author')
+      if (authorChip && !authorChip.classList.contains('active')) {
+        await act(async () => { authorChip.click() })
+      }
+      await act(async () => { findButtonByText(container, buttonLabel || authorProblems() || '')!.click() })
+    }
     const selectionPath = () => container.querySelector('.inspector-selection-path small')?.textContent
     const notice = () => container.querySelector('.editor-toast.blocked[role="status"]')
 
@@ -14382,7 +14441,10 @@ describe('ScriptEditor', () => {
       expect(container.querySelector('.replay-live-badge')?.textContent).not.toBe('Running')
       expect(notice()?.textContent).toContain('Debug did not start: 2 problems block replay — Choose supported TLS settings (Init › web_set_sockets_option_0); Choose supported TLS settings (Init › web_set_sockets_option_2).')
       expect(topbarDebug().textContent).toBe('Resolve 2 blockers')
+      // Clicking the topbar issue badge in Debug focuses the bottom Problems tab.
       await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      expect(container.querySelector('.debugger-problems')?.textContent).toContain('Choose supported TLS settings')
+      await openAuthorProblems()
       const dialogText = document.querySelector('[role="dialog"]')?.textContent || ''
       expect(dialogText).not.toContain('script replay is blocked')
       expect(dialogText.match(/Choose supported TLS settings/g)).toHaveLength(2)
@@ -14572,7 +14634,7 @@ describe('ScriptEditor', () => {
       expect(topbarDebug().textContent).toBe('Save and debug')
       expect(topbarDebug().title).toBe('Your changes are not saved; the saved script still has 1 blocker. Save them, then debug.')
       // One row for the value, saying what clears it, not a missing value per step.
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const rows = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).map(copy => copy.textContent || '')
       expect(rows.filter(row => row.includes('sid'))).toEqual([expect.stringContaining('Save to update the import review for sid')])
       expect(rows.join(' ')).toContain('The draft now supplies sid, but 2 steps still carry the import review codes that name it missing. Saving re-evaluates their review codes.')
@@ -14850,7 +14912,7 @@ describe('ScriptEditor', () => {
       const reimport = 'A protected request body can be restored only while importing: import the source again to restore it.'
       const panel = () => container.querySelector<HTMLElement>('[data-blocker-repair]')
       const problemRow = async () => {
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const row = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).find(copy => copy.textContent?.includes('Restore protected request body'))?.textContent || ''
         await act(async () => { findButtonByText(document.body, 'Close')!.click() })
         return row
@@ -14893,7 +14955,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(topbarDebug().textContent).toBe('Resolve 2 blockers')
       // Each request is its own row, named by the request it sits on.
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const rows = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).filter(copy => copy.textContent?.includes('Restore protected request body'))
       expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual(['Actions › Checkout_Txn › Begin', 'Actions › Checkout_Txn › Confirm'])
       expect(issueChip()).toBe(`${/\d+/.exec(authorProblems() || '')?.[0]} issues`)
@@ -14922,7 +14984,7 @@ describe('ScriptEditor', () => {
       expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
       // The controller's words for it are the same problem as the check's.
       expect(authorProblems()).toBe(before)
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const errors = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy strong')).map(title => title.textContent)
       expect(errors.filter(title => /target/i.test(title || ''))).toEqual(['Action target is required for this protocol step.'])
       await act(async () => { document.querySelector<HTMLButtonElement>('[role="dialog"] .issue-details-header button')!.click() })
@@ -14971,7 +15033,7 @@ describe('ScriptEditor', () => {
         ['Choose supported TLS settings', 'Actions › Login › Request A'],
         ['Choose supported TLS settings', 'Actions › Login › Request B'],
       ])
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const sources = Array.from(document.querySelectorAll('[role="dialog"] button')).map(button => button.textContent || '').filter(text => text.includes('Choose supported TLS settings'))
       expect(sources.map(text => /Actions › Login › Request [AB]/.exec(text)?.[0])).toEqual(['Actions › Login › Request A', 'Actions › Login › Request B'])
     })
@@ -15010,7 +15072,7 @@ describe('ScriptEditor', () => {
       // Moving the producer cannot clear it, so it is not a producer-order problem.
       expect(notice()?.textContent).toContain('Debug did not start: 1 problem blocks replay — Replace configuration reference: host.')
       expect(topbarDebug().textContent).toBe('Resolve 1 blocker')
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const dialogText = document.querySelector('[role="dialog"]')?.textContent || ''
       expect(dialogText).toContain('Protocol configuration references host. Configuration is applied before any step runs, so replay refuses it. Replace the reference with a literal configuration value.')
       expect(dialogText).not.toContain('Check producer order: host')
@@ -15085,7 +15147,7 @@ describe('ScriptEditor', () => {
       const requestFrame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => { const id = ++nextFrame; frames.set(id, callback); return id })
       const cancelFrame = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id) })
       try {
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const row = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent?.includes('Replace configuration reference: host'))
         expect(row).toBeTruthy()
         await act(async () => { row!.click() })
@@ -15128,7 +15190,7 @@ describe('ScriptEditor', () => {
         // Its Author Problems row says where it is fixed, not the step, and opens the same place.
         await act(async () => { findCenterTab(container, 'Action editor')!.click() })
         expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('false')
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const row = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent?.includes('Replace configuration reference: host'))
         expect(row?.querySelector('small')?.textContent).toBe('Replay readiness')
         await act(async () => { row!.click() })
@@ -15202,7 +15264,7 @@ describe('ScriptEditor', () => {
       expect(topbarDebug().disabled).toBe(false)
       const chip = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .topbar-meta-chip')).find(item => /issues?$/.test(item.textContent || ''))
       expect(chip?.dataset.tone).toBe('warning')
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const note = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).find(copy => copy.textContent?.includes('Import review: Imported script is marked not promotable to executable.'))
       expect(note?.textContent).toContain('Promotion and load-test launch hold this imported script for review. Debug runs are not refused for it.')
     })
@@ -15289,7 +15351,7 @@ describe('ScriptEditor', () => {
       const count = (text?: string | null) => Number(/(\d+)/.exec(text || '')?.[1])
       expect(count(issueChip())).toBe(count(before.chip) + 1)
       expect(count(authorProblems())).toBe(count(before.problems) + 1)
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const copies = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).map(copy => copy.textContent || '')
       expect(copies.filter(copy => copy.includes('Choose supported TLS settings'))).toHaveLength(2)
       expect(copies.filter(copy => copy.includes('Import review:'))).toEqual([expect.stringContaining(`Import review: ${trailing}`)])
@@ -15318,7 +15380,7 @@ describe('ScriptEditor', () => {
       const count = (text?: string | null) => Number(/(\d+)/.exec(text || '')?.[1] || 0)
       const before = { chip: count(issueChip()), problems: count(authorProblems()) }
       const reviewNotes = async () => {
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const copies = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).map(copy => copy.textContent || '')
         await act(async () => { findButtonByText(document.body, 'Close')!.click() })
         return copies.filter(copy => copy.includes('import review') || copy.includes('Import review'))
@@ -15426,7 +15488,7 @@ describe('ScriptEditor', () => {
       // Other blockers may remain to repair, so a page hosting the editor keeps it open.
       expect(onSave).toHaveBeenCalledWith(stored, { keepAuthoringOpen: true })
       expect(apiMock.updateScript).not.toHaveBeenCalled()
-      await act(async () => { findButtonByText(container, `${before - 2} issue${before - 2 === 1 ? '' : 's'}`)!.click() })
+      await openAuthorProblems(`${before - 2} issue${before - 2 === 1 ? '' : 's'}`)
       expect(document.querySelector('[role="dialog"]')?.textContent || '').not.toContain('Current operation')
       // The next start runs against the repaired revision.
       // Close the Problems dialog first: while it is open it holds focus, which
@@ -15936,25 +15998,27 @@ describe('ScriptEditor', () => {
       }))
     })
 
-    it('places Close editor and History on the right side in both Author mode and Debug mode', async () => {
+    it('places Close editor and History in the topbar in both Author mode and Debug mode', async () => {
       const onClose = vi.fn()
       await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" onClose={onClose} />)) })
       await flushReact()
       const stateButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.script-evidence-states > button'))
         .map(btn => btn.textContent?.trim() || btn.getAttribute('aria-label'))
-      expect(stateButtons()).toEqual(['Close editor', 'History'])
-      expect(container.querySelectorAll('.script-evidence-states > button[aria-label="Close script editor"]')).toHaveLength(1)
-      expect(container.querySelector('.script-evidence-states > button.script-editor-more')?.textContent?.trim()).toBe('History')
+      const topbarButtonLabels = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] > button'))
+        .map(btn => btn.textContent?.trim())
+      expect(topbarButtonLabels()).toEqual(expect.arrayContaining(['History', 'Close editor', 'Save']))
+      expect(stateButtons()).toEqual([])
       expect(container.querySelector('button[aria-label="More actions for script editor"]')).toBeNull()
       await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('[data-testid="topbar-contribution"] input[aria-label="Script name"]')!, 'Edited Name') })
       await flushReact()
-      expect(stateButtons()).toEqual(['Review changes', 'Close editor', 'History'])
-      expect(container.querySelectorAll('.script-evidence-states > button[aria-label="Close script editor"]')).toHaveLength(1)
+      expect(stateButtons()).toEqual(['Review changes'])
+      expect(topbarButtonLabels()).toEqual(expect.arrayContaining(['History', 'Close editor', 'Save']))
       await act(async () => { modeChip('Debug').click() })
       await flushReact()
       expect(container.querySelector('.script-evidence-states')).toBeNull()
-      expect(container.querySelectorAll('.debug-session-bar > button[aria-label="Close script editor"]')).toHaveLength(1)
-      expect(container.querySelector('.debug-session-bar > button.script-editor-more')?.textContent?.trim()).toBe('History')
+      expect(container.querySelectorAll('.debug-session-bar > button[aria-label="Close script editor"]')).toHaveLength(0)
+      expect(container.querySelector('.debug-session-bar > button.script-editor-more')).toBeNull()
+      expect(topbarButtonLabels()).toEqual(expect.arrayContaining(['History', 'Close editor', 'Save']))
     })
 
     it('operates the Debug run modes menu from the keyboard and keeps Escape inside it', async () => {
@@ -17928,9 +17992,9 @@ describe('ScriptEditor', () => {
       )
     })
     await flushReact()
-    expect(container.querySelector('[data-testid="runtime-settings-editor"]')?.getAttribute('data-runtime-editor-mode')).toBe('author')
-    expect(container.querySelector('.runtime-context-toolbar')?.textContent).toContain('Viewing: Script defaults')
-    expect(container.querySelector('select[aria-label="Runtime preview context"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="debug-runtime-workspace"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="debug-runtime-view-effective"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent).toContain('1 VUser')
   })
 
   it('opens a parameter in Author from the Debug outline', async () => {
@@ -18074,13 +18138,15 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
     await flushReact()
 
-    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    expect(container.querySelector('.center-tab-panel.active [data-testid="debug-runtime-workspace"]')).not.toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-defaults"]')?.click() })
+    await flushReact()
     expect(container.querySelector<HTMLElement>('.runtime-settings-detail fieldset.runtime-readonly-fieldset')).not.toBeNull()
     const baseUrlInput = container.querySelector<HTMLInputElement>('.runtime-settings-detail input')
     expect(baseUrlInput?.matches(':disabled')).toBe(true)
 
-    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
-    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    const editInAuthorBtn = container.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-edit-author"]')!
+    await act(async () => { editInAuthorBtn.click() })
     await flushReact()
 
     expect(modeChip('Author').classList.contains('active')).toBe(true)
@@ -18262,13 +18328,23 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     const rawTextarea = container.querySelector<HTMLTextAreaElement>('.center-tab-panel.active textarea[aria-label="Raw data for users"]')!
-    changeTextareaValue(rawTextarea, 'username\nalice\nbob')
+    await act(async () => {
+      changeTextareaValue(rawTextarea, 'username\nalice\nbob')
+    })
     await flushReact()
 
     await act(async () => { modeChip('Debug').click() })
-    await flushReact()
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
     await act(async () => { modeChip('Author').click() })
-    await flushReact()
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
 
     const activePanel = container.querySelector('.center-tab-panel.active')!
     const restoredTab = Array.from(activePanel.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(

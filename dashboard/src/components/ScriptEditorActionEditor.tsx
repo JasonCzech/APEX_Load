@@ -56,7 +56,7 @@ function SourceFunctionSummary({ action }: { action: Action }) {
   </div>
 }
 
-export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onAddHeader, onUpdateHeader, onRemoveHeader, onAddMetadata, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, checksReplay, checksUnavailable, blockerRepair }: {
+export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onAddHeader, onUpdateHeader, onRemoveHeader, onAddMetadata, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
   inspector?: boolean
   initialSection?: string
   onOpenBody?: () => void
@@ -89,6 +89,8 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
   catalogContext?: LiveTableFormContext
   /** Opens the action's JSON, for what a form cannot edit. */
   onOpenSource?: () => void
+  /** Opens Runtime settings -> Think time. */
+  onOpenThinkTimeSettings?: () => void
   /** The step's last replay, for each check's and saved value's result. */
   checksReplay?: ChecksReplay | null
   /** Why a replayed script has no result for this step, or ''. */
@@ -252,7 +254,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
 			</div>
 		  </details></div>
       <div hidden={inspector && section !== 'timing'} {...sectionPanel('timing')}>
-      {!isHTTPRuntimeControl && <ActionThinkTimeToggle action={action} index={index} onUpdate={onUpdate} />}
+      {!isHTTPRuntimeControl && <ActionThinkTimeToggle action={action} index={index} onUpdate={onUpdate} onOpenThinkTimeSettings={onOpenThinkTimeSettings} />}
 
       </div>
       <ActionParameterMenu selectionState={selectionState} onOpenParameterEditor={openParameterEditor} />
@@ -1036,15 +1038,23 @@ interface ActionThinkTimeToggleProps {
   action: Action
   index: number
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
+  onOpenThinkTimeSettings?: () => void
 }
 
-function ActionThinkTimeToggle({ action, index, onUpdate }: ActionThinkTimeToggleProps) {
+function ActionThinkTimeToggle({ action, index, onUpdate, onOpenThinkTimeSettings }: ActionThinkTimeToggleProps) {
   return (
     <div className="sub-section">
       <label className="checkbox-label">
         <input type="checkbox" checked={action.think_time_after ?? false} onChange={e => onUpdate(index, 'think_time_after', e.target.checked)} />
         <span>Apply think time after this action</span>
       </label>
+      {onOpenThinkTimeSettings && (
+        <div className="action-think-time-link">
+          <button type="button" className="link-button" onClick={onOpenThinkTimeSettings}>
+            View all step think-time overrides →
+          </button>
+        </div>
+      )}
     </div>
   )
 }

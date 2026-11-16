@@ -41,6 +41,7 @@ describe('TestExecutionInputsCard', () => {
 
   const flush = async () => {
     await act(async () => {
+      await vi.dynamicImportSettled()
       await Promise.resolve()
       await Promise.resolve()
     })

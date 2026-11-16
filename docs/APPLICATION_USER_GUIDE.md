@@ -164,8 +164,7 @@ In **Author**, select a step in the outline to edit its properties in the main
 sub-transaction around one request folds into that request's row, under the name
 of what it measures (Salesforce Aura calls read as `Class.method`), and a script
 with more than 200 steps opens with its transactions collapsed. The editor opens on the first problem, or on the first action when
-there is none. Rename the script in place in the top bar. **DSL**, **Runtime
-Settings**, **Data and parameters** (which holds the script's data sources, parameters, and the **Data this script uses** list), and, for imports, **Source Mapping** are always available
+there is none. Rename the script in place in the top bar. **DSL**, **Runtime settings**, **Data and parameters** (which auto-collapses the right sidebar in Author and holds the script's data sources, parameters, and the **Data this script uses** list), and, for imports, **Source Mapping** are always available
 as tabs above the editor. **Overview & bulk** exposes multi-step selection and reusable
 block tools. **Add Action** stages a new action or block: choose its phase and
 place it before, after, inside a supported block, or at the end of the phase.
@@ -615,7 +614,7 @@ The replay debugger gives you:
   step, or press `F9` (or `Cmd/Ctrl` + `B`) on the focused step. An open sequence starts with **All requests**, which sets or
   clears a breakpoint on every request. Each step shows whether it passed, failed or is
   running, and the bottom dock's **Timeline** lists every execution, loop passes included.
-  The **Parameters** section below the outline opens a parameter's uses and captured values.
+  The **Parameters** section below the outline (collapsed by default in Debug) opens a parameter's uses and captured values.
 - **Stepping** in three modes:
   - `into` — run one leaf action, then pause.
   - `over` — run through the current container or sub-request scope, then pause before

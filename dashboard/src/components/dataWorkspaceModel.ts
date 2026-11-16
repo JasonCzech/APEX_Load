@@ -14,6 +14,7 @@ export interface DataWorkspaceNavItem {
   alias?: string
   label: string
   subtitle: string
+  typeChip?: string
   badge?: string
   badges?: string[]
   badgeTone?: 'warning' | 'info'
@@ -88,8 +89,12 @@ export function buildDataWorkspaceNav({
   const parameters: DataWorkspaceNavItem[] = (script.parameters || []).map((parameter, index) => {
     const label = parameter.name?.trim() || `Parameter ${index + 1}`
     const paramType = (parameter.type || 'list').trim() || 'list'
-    const refCount = parameter.name?.trim() ? parameterUsages(script, parameter.name).length : 0
-    const refSummary = `${refCount} reference${refCount === 1 ? '' : 's'}`
+    const usages = parameter.name?.trim() ? parameterUsages(script, parameter.name) : []
+    const actionKeys = new Set(usages.map(u => /^(init|actions|teardown)\[\d+\]/.exec(u.path)?.[0] || u.path))
+    const refSummary = usages.length === 0
+      ? '0 refs'
+      : `${usages.length} ref${usages.length === 1 ? '' : 's'} · ${actionKeys.size} action${actionKeys.size === 1 ? '' : 's'}`
+    const legacyRefSearch = `${usages.length} reference${usages.length === 1 ? '' : 's'}`
     const sourceName = parameter.data_source?.trim() || ''
     const hasMissingDataset = Boolean(
       sourceName && findDataSourceIndexByName(script.data_sources, sourceName) === null,
@@ -97,17 +102,18 @@ export function buildDataWorkspaceNav({
     const sourcePart = sourceName
       ? parameter.column?.trim() ? `${sourceName} · ${parameter.column.trim()}` : sourceName
       : ''
-    const subtitle = [paramType, refSummary, sourcePart].filter(Boolean).join(' · ')
+    const subtitle = [refSummary, sourcePart].filter(Boolean).join(' · ')
     const badge = hasMissingDataset ? 'Missing dataset' : undefined
     return {
       section: 'parameters',
       key: `param:${index}`,
       index,
       label,
+      typeChip: paramType.toUpperCase(),
       subtitle,
       badge,
       badgeTone: badge ? 'warning' : undefined,
-      searchText: [label, paramType, refSummary, sourceName, parameter.column, subtitle, badge]
+      searchText: [label, paramType, refSummary, legacyRefSearch, sourceName, parameter.column, subtitle, badge]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),

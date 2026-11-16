@@ -314,9 +314,11 @@ export function ScriptCodePane({
             </button>
           )}
           {allowDirectEdit && <button type="button" className="btn btn-sm btn-secondary" aria-pressed={jsonEditEnabled} onClick={() => setJsonEditEnabled(true)}>Edit JSON</button>}
-          {allowDirectEdit && (jsonEditEnabled || status !== 'synced') && <>
+          {allowDirectEdit && (jsonEditEnabled || status !== 'synced') && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={onFormat}>Format</button>
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => { onApply(); if (status !== 'invalid') setJsonEditEnabled(false) }} disabled={status === 'invalid' || status === 'synced'}>Apply changes</button>
+          )}
+          {allowDirectEdit && jsonEditEnabled && status === 'synced' && <>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => { onApply(); setJsonEditEnabled(false) }} disabled>Apply changes</button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => { onReset(); setJsonEditEnabled(false) }}>Discard JSON edits</button>
           </>}
           <button type="button" className="btn btn-sm btn-ghost" onClick={onCopy}>Copy</button>
@@ -327,6 +329,15 @@ export function ScriptCodePane({
         <p id={keyboardHintId} className="script-code-keyboard-hint" style={{ margin: '0 0 6px', fontSize: '12px', color: 'var(--text-muted)' }}>
           {editorTabFocusHint(tabMovesFocus, 'JSON editor')}
         </p>
+      )}
+      {allowDirectEdit && status !== 'synced' && (
+        <div className="script-code-unapplied-banner" role="status">
+          <span>Unapplied DSL edits ({status === 'invalid' ? 'fix JSON syntax before applying' : 'unsaved raw changes'})</span>
+          <div className="script-code-unapplied-actions">
+            <button type="button" className="btn btn-sm btn-primary" disabled={status === 'invalid'} onClick={() => { onApply(); if (status !== 'invalid') setJsonEditEnabled(false) }}>Apply changes</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => { onReset(); setJsonEditEnabled(false) }}>Discard JSON edits</button>
+          </div>
+        </div>
       )}
       <div
         className="script-code-editor"
@@ -377,10 +388,10 @@ export function ScriptJsonScopeBar({
         <strong>{showFullScriptJson || unavailable ? 'Full Script JSON' : selectedLabel}</strong>
         <span title={scope.path}>{scope.label}</span>
       </div>
-      <div className="script-json-scope-toggle" role="group" aria-label="JSON display scope">
+      <div className="script-json-scope-toggle ux-segmented-control" role="group" aria-label="JSON display scope">
         {!fullScriptOnly && <button
           type="button"
-          className={!showFullScriptJson && !unavailable ? 'active' : ''}
+          className={`ux-segmented-item${!showFullScriptJson && !unavailable ? ' active' : ''}`}
           aria-pressed={!showFullScriptJson && !unavailable}
           disabled={unavailable}
           title={unavailable ? 'Resolve or reset raw JSON edits before returning to selected action JSON.' : `Show only ${selectedLabel.toLowerCase()} JSON`}
@@ -390,7 +401,7 @@ export function ScriptJsonScopeBar({
         </button>}
         <button
           type="button"
-          className={showFullScriptJson || unavailable ? 'active' : ''}
+          className={`ux-segmented-item${showFullScriptJson || unavailable ? ' active' : ''}`}
           aria-pressed={showFullScriptJson || unavailable}
           onClick={() => onShowFullScriptJson(true)}
         >

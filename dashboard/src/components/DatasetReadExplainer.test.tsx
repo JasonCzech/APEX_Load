@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import DatasetReadExplainer from './DatasetReadExplainer'
+import DatasetReadExplainer, { DatasetReadPopover } from './DatasetReadExplainer'
 import type { ScriptDefinition } from '../types/scripts'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -137,5 +137,58 @@ describe('DatasetReadExplainer', () => {
     ))
     expect(container.textContent).toContain("Steps read this file's content as {{file.logo}}. It has no rows.")
     expect(container.textContent).not.toContain('Parameters (')
+  })
+})
+
+describe('DatasetReadPopover', () => {
+  const sampleScript: ScriptDefinition = {
+    name: 'popover-test',
+    version: '1',
+    protocol: 'http',
+    config: { base_url: 'https://example.test' },
+    data_sources: [
+      { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' },
+    ],
+    parameters: [
+      { name: 'login_user', type: 'file', data_source: 'users', column: 'username' },
+    ],
+    actions: [],
+  }
+
+  it('opens an anchored non-blocking dialog on demand, restores focus on Escape, and closes on parameter navigation', async () => {
+    const onShowParameter = vi.fn()
+    await act(async () => root.render(
+      <DatasetReadPopover script={sampleScript} source={sampleScript.data_sources![0]} onShowParameter={onShowParameter} />,
+    ))
+
+    const trigger = container.querySelector('button') as HTMLButtonElement
+    expect(trigger.textContent?.trim()).toBe('How this data is read')
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => trigger.click())
+    const dialog = container.querySelector('[role="dialog"]') as HTMLDivElement
+    expect(dialog).not.toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(trigger.getAttribute('aria-controls')).toBe(dialog.id)
+    expect(document.activeElement).toBe(dialog)
+    expect(dialog.querySelectorAll('h4')).toHaveLength(1)
+    expect(dialog.textContent).toContain('Parameters (1)')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+
+    await act(async () => trigger.click())
+    const paramButton = Array.from(container.querySelectorAll('[role="dialog"] button')).find(button =>
+      button.textContent?.includes('login_user'),
+    ) as HTMLButtonElement
+    await act(async () => paramButton.click())
+    expect(onShowParameter).toHaveBeenCalledWith(0)
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
   })
 })

@@ -60,7 +60,11 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
     const actions = page.getByRole('complementary', { name: 'Actions', exact: true })
     await expect(actions.getByRole('treeitem', { name: /^Create order/ })).toBeVisible()
     expect((await actions.getByRole('tree').boundingBox())!.height).toBeGreaterThan(100)
-    await actions.locator('.debug-outline-parameters').getByRole('button', { name: /^customer/ }).click()
+    const debugParams = actions.locator('.debug-outline-parameters')
+    if (!await debugParams.evaluate(el => (el as HTMLDetailsElement).open)) {
+      await debugParams.locator('summary').click()
+    }
+    await debugParams.getByRole('button', { name: /^customer/ }).click()
     await expect(page.getByRole('region', { name: 'Debug parameter customer' })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Variable watches' })).toContainText('param.customer')
     await page.getByRole('button', { name: 'Expand logs and problems' }).click()

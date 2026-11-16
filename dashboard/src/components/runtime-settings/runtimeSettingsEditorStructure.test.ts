@@ -53,11 +53,13 @@ describe('runtime settings editor structure', () => {
     }
   })
 
-  it('has no section tab list beside the canonical groups in the Author view or the scenario editor', () => {
-    for (const source of [authorViewSource, groupEditorSource]) {
-      expect(source).not.toMatch(/role="tab"/)
-      expect(source).not.toMatch(/<TabList\b/)
-    }
+  it('uses vertical subcategory tabs (not a second top-level section tab list) in the Author view and keeps the scenario editor free of tab lists beside canonical groups', () => {
+    expect(groupEditorSource).not.toMatch(/role="tab"/)
+    expect(groupEditorSource).not.toMatch(/<TabList\b/)
+    expect(authorViewSource).not.toMatch(/runtime-settings-tabs/)
+    expect(authorViewSource).not.toMatch(/aria-label="Runtime setting categories"/)
+    expect(authorViewSource).toMatch(/aria-orientation="vertical"/)
+    expect(authorViewSource).toMatch(/className="runtime-subcategory-tablist"/)
   })
 
   it('imports the stylesheets that define the group editor layout, so every host renders it styled', async () => {

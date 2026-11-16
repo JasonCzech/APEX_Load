@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import DatasetReadExplainer from './DatasetReadExplainer'
+import { DatasetReadPopover } from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ParameterDataDialogProps } from './ScriptEditorParameterDataDialog'
@@ -39,29 +39,35 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   if (!source) return null
   return <section className="dataset-workspace" aria-label={`Dataset ${source.name}`}>
     <>
-      <div className="parameter-workspace-actions">
-        <h3>{source.name}</h3>
-        {!props.readOnly && props.onMoveDatasetToPool && (
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary"
-            disabled={Boolean(blocker)}
-            title={blocker || undefined}
-            onClick={() => props.onMoveDatasetToPool!(index)}
-          >
-            Move to a data pool
-          </button>
-        )}
-        {props.onRemoveDataSource && (
-          <button type="button" className="btn btn-sm btn-danger" disabled={props.readOnly} onClick={() => void requestRemoveDataSource(source.name)}>
-            Delete dataset
-          </button>
-        )}
+      <div className="dataset-workspace-header">
+        <div className="dataset-workspace-title-group">
+          <h3>{source.name}</h3>
+          <p className="dataset-workspace-subtitle">
+            Dataset · {parameters.length} parameter {parameters.length === 1 ? 'mapping' : 'mappings'}. Changes to rows and file structure apply to every mapping.
+          </p>
+        </div>
+        <div className="parameter-workspace-actions">
+          <DatasetReadPopover script={props.script} source={source} dataUsage={props.dataUsage} onShowParameter={props.onShowParameter} />
+          {!props.readOnly && props.onMoveDatasetToPool && (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={Boolean(blocker)}
+              title={blocker || undefined}
+              onClick={() => props.onMoveDatasetToPool!(index)}
+            >
+              Move to a data pool
+            </button>
+          )}
+          {props.onRemoveDataSource && (
+            <button type="button" className="btn btn-sm btn-danger" disabled={props.readOnly} onClick={() => void requestRemoveDataSource(source.name)}>
+              Delete dataset
+            </button>
+          )}
+        </div>
       </div>
       {blocker && <p className="new-test-inline-note">{blocker}</p>}
-      <p>Dataset · {parameters.length} parameter mappings. Changes to rows and file structure apply to every mapping.</p>
       <DatasetSettings index={index} source={source} readOnly={props.readOnly} onUpdateDataSource={props.onUpdateDataSource} />
-      <DatasetReadExplainer script={props.script} source={source} dataUsage={props.dataUsage} onShowParameter={props.onShowParameter} />
       {!isDelimitedDataSource(source) ? <p role="status">{source.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</p> : !source.inline_data?.trim() && (source.path || source.storage_ref || source.staged_asset) ? <p role="status">External source: <code>{source.path || source.storage_ref || source.staged_asset}</code>. Contents are not loaded here. Attach an inline copy to inspect it; generator availability is checked by execution preflight.<label className="btn btn-secondary file-btn">Attach inline copy<input type="file" accept=".csv,.dat,.txt" disabled={props.readOnly} onChange={event => { props.onImportDataSourceFile(index, event.target.files?.[0] || null); event.currentTarget.value = '' }} /></label></p> : <ParameterDataEditor
         {...props}
         key={`${index}:${source.name}`}

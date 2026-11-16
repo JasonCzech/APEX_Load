@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
-import InputsPanel from './InputsPanel'
-import RunInputsDialog from './RunInputsDialog'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import { useRunInputs } from './useRunInputs'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import Notice from './ux/Notice'
+
+const InputsPanel = lazy(() => import('./InputsPanel'))
+const RunInputsDialog = lazy(() => import('./RunInputsDialog'))
 
 interface Props {
   testId: string
@@ -88,29 +90,37 @@ export default function TestExecutionInputsCard({ testId, status, canManage }: P
           </button>
         )}
       </div>
-      <InputsPanel
-        projectId={undefined}
-        layer="run"
-        inherited={inputs.data}
-        bindings={[]}
-        parameterOverrides={{}}
-        scripts={[]}
-        capabilities={{ editBindings: false, tableChoices: [], editParameters: false }}
-        canImportRows={false}
-        canManageDataPools={false}
-        issues={inputs.data.issues}
-      />
+      <LazyLoadBoundary title="Run inputs could not be loaded.">
+        <Suspense fallback={<LoadingState what="run inputs" inline />}>
+          <InputsPanel
+            projectId={undefined}
+            layer="run"
+            inherited={inputs.data}
+            bindings={[]}
+            parameterOverrides={{}}
+            scripts={[]}
+            capabilities={{ editBindings: false, tableChoices: [], editParameters: false }}
+            canImportRows={false}
+            canManageDataPools={false}
+            issues={inputs.data.issues}
+          />
+        </Suspense>
+      </LazyLoadBoundary>
       {editing && (
-        <RunInputsDialog
-          testId={testId}
-          canManage={canManage}
-          returnFocusSelector="[data-run-inputs-edit]"
-          onClose={() => setEditing(false)}
-          onSaved={() => {
-            setEditing(false)
-            void inputs.reload()
-          }}
-        />
+        <LazyLoadBoundary title="Run inputs editor could not be loaded.">
+          <Suspense fallback={null}>
+            <RunInputsDialog
+              testId={testId}
+              canManage={canManage}
+              returnFocusSelector="[data-run-inputs-edit]"
+              onClose={() => setEditing(false)}
+              onSaved={() => {
+                setEditing(false)
+                void inputs.reload()
+              }}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

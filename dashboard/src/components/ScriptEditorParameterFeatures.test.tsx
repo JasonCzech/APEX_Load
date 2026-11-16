@@ -386,19 +386,22 @@ describe('ParameterDataDialog readOnly', () => {
     const btn = (label: string) =>
       Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === label)
 
-    expect(btn('+ Add parameter')?.disabled).toBe(true)
-    expect(btn('Add dataset')?.disabled).toBe(true)
-    expect(btn('Undo structural edit')?.disabled).toBe(true)
+    expect(btn('+ Add parameter')).toBeUndefined()
+    expect(btn('Add dataset')).toBeUndefined()
+    expect(btn('Undo structural edit')).toBeUndefined()
     expect(btn('Move to a data pool')).toBeUndefined()
-    expect((container.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement).disabled).toBe(true)
+    expect(container.querySelector('.parameter-detail-info')?.hasAttribute('hidden')).toBe(true)
+    expect(container.querySelector('.parameter-debug-policy-strip')).not.toBeNull()
 
     const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
     expect(navButtons.length).toBeGreaterThan(0)
     expect(navButtons.every(node => !node.disabled)).toBe(true)
 
-    await act(async () => btn('Data')?.click())
     await act(async () => btn('Usage')?.click())
     await act(async () => btn('Settings')?.click())
+    expect(container.querySelector('.parameter-detail-info')?.hasAttribute('hidden')).toBe(false)
+    expect(container.querySelector('input[aria-label="Parameter name"]')).toBeNull()
+    await act(async () => btn('Data')?.click())
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -460,5 +463,46 @@ describe('ParameterDataDialog readOnly', () => {
     ) as HTMLButtonElement
     await act(async () => usageTab.click())
     expect(onDetailTabChange).toHaveBeenCalledWith('usage')
+  })
+
+  it('moves "How this data is read" into an on-demand popup and leaves dataset overflow visible for full-height table sizing', async () => {
+    const script: ScriptDefinition = {
+      name: 'dataset-layout',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n2\n' },
+      ],
+      parameters: [
+        { name: 'account_id', type: 'file', data_source: 'accounts', column: 'id' },
+      ],
+    }
+    await act(async () => root.render(
+      <ParameterDataDialog {...dialogProps(script, { section: 'datasets', openDataEditor: 0 })} />,
+    ))
+
+    const workspace = container.querySelector('section[aria-label="Dataset accounts"]')
+    expect(workspace).not.toBeNull()
+    expect(workspace?.querySelector('.dataset-read-explainer')).toBeNull()
+    const readButton = Array.from(workspace?.querySelectorAll('button') || []).find(
+      button => button.textContent?.trim() === 'How this data is read',
+    ) as HTMLButtonElement | undefined
+    expect(readButton).toBeTruthy()
+
+    await act(async () => readButton?.click())
+    const dialog = container.querySelector('[role="dialog"][aria-labelledby]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain('Parameters (1)')
+    expect(dialog?.textContent).toContain('account_id')
+
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const css = readFileSync(`${cwd}/src/components/ScriptEditor.css`, 'utf8') as string
+    expect(css).toMatch(/\.dataset-workspace\s*\{[^}]*overflow:\s*visible\b/)
+    expect(css).toMatch(/\.parameter-workspace-detail\s*\{[^}]*overflow:\s*auto[^}]*min-height:\s*0\b/)
+    expect(css).toMatch(/\.dataset-read-channel\s*\{[^}]*display:\s*grid[^}]*gap:\s*4px\b/)
   })
 })

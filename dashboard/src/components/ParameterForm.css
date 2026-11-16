@@ -3,6 +3,17 @@
   gap: .25rem;
 }
 
+.parameter-form-group[aria-label="Selection"] .parameter-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 16px;
+  align-items: start;
+}
+
+.parameter-form-field input[type="checkbox"] {
+  justify-self: start;
+}
+
 .parameter-form-field.overridden > span:first-child {
   font-weight: 600;
 }

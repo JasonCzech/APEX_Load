@@ -7,7 +7,6 @@ import NativeAnalyticsPanel, { NativePanelAuthoring, NativeProjectPanels } from 
 import ObjectHistory from './ObjectHistory'
 import ExecutionPlanRunLink from './ExecutionPlanRunLink'
 import { OrchestrationReturn } from './OrchestrationReturn'
-import RunOutcomeSummary from './RunOutcomeSummary'
 import { Suspense, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -47,7 +46,6 @@ import GRPCDiagnosticsPanel from './GRPCDiagnosticsPanel'
 import WebSocketDiagnosticsPanel from './WebSocketDiagnosticsPanel'
 import PreparationControls from './PreparationControls'
 import { RunMonitorTimeline } from './RunMonitoring'
-import LiveTablesPanel from './LiveTablesPanel'
 import TestExecutionRunState from './TestExecutionRunState'
 import TestExecutionInfrastructure from './TestExecutionInfrastructure'
 import ErrorDiagnostic from './ErrorDiagnostic'
@@ -72,12 +70,14 @@ import type { DashboardDefinition, DashboardDefinitionPanel } from '../hooks/api
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 
-// A run's saved archive and the report composer appear only once a run has an
-// archive or a report is being composed, so the live route loads them on use.
+// A run's saved archive, outcome summary, and the report composer appear only
+// once a run has an archive or a report is being composed, so the live route loads them on use.
 const TestExecutionArchive = lazy(() => import('./TestExecutionArchive'))
+const RunOutcomeSummary = lazy(() => import('./RunOutcomeSummary'))
 const ReportComposer = lazy(() => import('./ReportComposer'))
-// Connection health is one optional workspace panel: it loads when shown.
+// Connection health and live tables are optional workspace panels: load them on use.
 const TestExecutionConnectionHealth = lazy(() => import('./TestExecutionConnectionHealth'))
+const LiveTablesPanel = lazy(() => import('./LiveTablesPanel'))
 // The Inputs card brings the inputs panel, its data-source editors and the run
 // inputs dialog; it loads when the card is shown.
 const TestExecutionInputsCard = lazy(() => import('./TestExecutionInputsCard'))
@@ -1276,7 +1276,13 @@ export default function TestExecution({
         </section>
       )}
 
-      {archiveReport && <RunOutcomeSummary report={archiveReport} />}
+      {archiveReport && (
+        <LazyLoadBoundary title="Run outcome summary could not be loaded.">
+          <Suspense fallback={null}>
+            <RunOutcomeSummary report={archiveReport} />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
       <DashboardWorkspace
         key={testId}
         ariaLabel="Test execution workspace"
@@ -1296,7 +1302,13 @@ export default function TestExecution({
       {/* The selected tab's own content leads; run-wide supplementary evidence
           and the project panel builder follow it. */}
       <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
-      {test.data_pools?.some(binding => binding.access_mode === 'live') && <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} />}
+      {test.data_pools?.some(binding => binding.access_mode === 'live') && (
+        <LazyLoadBoundary title="Live tables could not be loaded.">
+          <Suspense fallback={<LoadingState what="live tables" />}>
+            <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
       <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
       <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />
       <MessagingProgressDiagnostics snapshot={test.live_metrics?.messaging_progress} />

@@ -8,6 +8,7 @@ import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
 import {
   RuntimeSettingsEditor,
   catalogFieldsForScript,
+  getCanonicalGroupDestination,
   getCanonicalGroupForSection,
   getCanonicalGroupPanelPointers,
   getCanonicalGroupPanels,
@@ -16,9 +17,11 @@ import {
   hasIgnoredSoapConfigOnHttpScript,
   runtimeSearchMatches,
   type CanonicalRuntimeGroupId,
+  type RuntimeFieldLocation,
   type RuntimeSettingsSurfaceMode,
 } from './runtime-settings'
 import { CanonicalGroupFilterContext } from './runtime-settings/canonicalGroupFilter'
+import TabList from './ux/TabList'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { RUNTIME_SEARCH_TERMS, RUNTIME_WORKSPACE_CATEGORIES, runtimeTimingIssueEntries } from './runtimeWorkspaceModel'
 import {
@@ -115,6 +118,9 @@ export interface ScriptRuntimeSettingsViewProps {
   onUpdateField?: (path: string, value: unknown) => void
   onUpdateProtocol?: (protocol: string) => void
   onUpdateScript?: (updater: (prev: ScriptDefinition) => ScriptDefinition) => void
+  onFocusStep?: (phase: 'init' | 'action' | 'teardown', actionIndex: number) => void
+  onNavigateConfigField?: (fieldPath: string) => void
+  onOpenSourceMapping?: () => void
   saveDisabled?: boolean
   saveTitle?: string
   saving?: boolean
@@ -145,6 +151,9 @@ export function ScriptRuntimeSettingsView({
   onUpdateField,
   onUpdateProtocol,
   onUpdateScript,
+  onFocusStep,
+  onNavigateConfigField,
+  onOpenSourceMapping,
   saveDisabled = false,
   saveTitle,
   saving = false,
@@ -155,6 +164,11 @@ export function ScriptRuntimeSettingsView({
   // section list below them.
   const [search, setSearch] = useState('')
   const [modifiedOnly, setModifiedOnly] = useState(false)
+  const [subcategoryGroupLock, setSubcategoryGroupLock] = useState<{
+    groupId: CanonicalRuntimeGroupId
+    section: RuntimeSettingsSectionId
+    httpTransportTab?: HTTPTransportTabId
+  } | null>(null)
   // The Script Editor's settings edit the saved script, so the view is in
   // author mode unless a caller names another; debugContext only feeds the
   // Current Debug options preview.
@@ -297,8 +311,59 @@ export function ScriptRuntimeSettingsView({
     // the heading counts only this group's issues.
     const sectionTimingIssues = (section: RuntimeSettingsSectionId) => timingIssues.filter(issue => issue.section === section)
     const groupTimingIssueCount = sections.reduce((count, section) => count + sectionTimingIssues(section).length, 0)
-    const subsection = (section: RuntimeSettingsSectionId, body: ReactNode) => (
-      <section key={section} className="runtime-group-subsection" data-runtime-section={section} aria-labelledby={headed && section !== 'http' ? `runtime-subsection-${section}` : undefined}>
+    const samePanel = (left: RuntimeFieldLocation, right: RuntimeFieldLocation) =>
+      left.section === right.section && (left.section !== 'http' || left.httpTransportTab === right.httpTransportTab)
+    const panelKey = (panel: RuntimeFieldLocation) =>
+      panel.httpTransportTab ? `${panel.section}-${panel.httpTransportTab}` : panel.section
+    const panelLabel = (panel: RuntimeFieldLocation): string => {
+      if (panel.section === 'http' && panel.httpTransportTab) return HTTP_TRANSPORT_PANEL_HEADINGS[panel.httpTransportTab]
+      if (panel.section === 'jms') return formatScriptProtocolLabel(script.protocol)
+      return RUNTIME_SUBSECTION_HEADINGS[panel.section]
+    }
+    const panelMatchesSearch = (panel: RuntimeFieldLocation): boolean => {
+      const query = search.trim()
+      if (!query) return true
+      if (runtimeSearchMatches(query, panelLabel(panel))) return true
+      const matchedCatalog = searchCatalogFields.some(field => {
+        const location = getRuntimeFieldLocation(field.path, script.protocol, { webSocketSteps })
+        return Boolean(location && samePanel(location, panel) && runtimeSearchMatches(query, field.path, field.label ?? ''))
+      })
+      if (matchedCatalog) return true
+      if (panel.section === 'http') return false
+      const category = RUNTIME_WORKSPACE_CATEGORIES.find(candidate => candidate.id === panel.section)
+      return Boolean(category && categoryMatchesSearch(category))
+    }
+    const defaultDestination = getCanonicalGroupDestination(groupId, script.protocol)
+    const currentLocation: RuntimeFieldLocation = activeSection === 'http'
+      ? { section: 'http', httpTransportTab: effectiveHTTPTransportTab }
+      : { section: activeSection }
+    const baseSelectedPanel = panels.length > 0
+      ? panels.find(panel => samePanel(panel, currentLocation))
+        ?? panels.find(panel => panel.section === activeSection && !panel.httpTransportTab)
+        ?? panels.find(panel => samePanel(panel, defaultDestination))
+        ?? panels[0]
+      : undefined
+    const selectedPanel = baseSelectedPanel && search.trim() && !panelMatchesSearch(baseSelectedPanel)
+      ? panels.find(panelMatchesSearch) ?? baseSelectedPanel
+      : baseSelectedPanel
+    const useVerticalSubcategories = panels.length > 1 && selectedPanel !== undefined
+    const selectSubcategory = (panel: RuntimeFieldLocation) => {
+      setSubcategoryGroupLock({
+        groupId,
+        section: panel.section,
+        httpTransportTab: panel.httpTransportTab,
+      })
+      selectRuntimeSettingsSection(panel.section)
+      if (panel.httpTransportTab) setActiveHTTPTransportTab(panel.httpTransportTab)
+    }
+    const subsection = (section: RuntimeSettingsSectionId, body: ReactNode, isHidden = false) => (
+      <section
+        key={section}
+        className="runtime-group-subsection"
+        data-runtime-section={section}
+        aria-labelledby={headed && section !== 'http' ? `runtime-subsection-${section}` : undefined}
+        hidden={isHidden || undefined}
+      >
         {headed && section !== 'http' && (
           <h4 id={`runtime-subsection-${section}`} className="runtime-group-subsection-heading">
             {section === 'jms' ? formatScriptProtocolLabel(script.protocol) : RUNTIME_SUBSECTION_HEADINGS[section]}
@@ -329,9 +394,11 @@ export function ScriptRuntimeSettingsView({
               importedRuntimeDispositions={importedRuntimeDispositions}
               importedDispositionSummary={importedDispositionSummary}
               runLogic={script.config.run_logic}
+              onNavigateConfigField={onNavigateConfigField}
+              onOpenSourceMapping={onOpenSourceMapping}
             />
           )
-        case 'think': return <ThinkTimeRuntimeSection {...sectionProps} draftScope={draftScope} />
+        case 'think': return <ThinkTimeRuntimeSection {...sectionProps} draftScope={draftScope} readOnly={readOnly} onFocusStep={onFocusStep} />
         case 'pacing': return <PacingRuntimeSection {...sectionProps} />
         case 'runlogic': return <RunLogicRuntimeSection {...sectionProps} />
         case 'errors': return <ErrorHandlingRuntimeSection {...sectionProps} />
@@ -346,7 +413,14 @@ export function ScriptRuntimeSettingsView({
         case 'appium': return isAppiumScript ? <AppiumRuntimeSection {...sectionProps} /> : null
         case 'http':
           return isHttpTransportScript
-            ? <HttpTransportRuntimeSection {...sectionProps} httpTransportTabs={httpTabs} onAddHTTPRuntimeAction={readOnly ? undefined : onAddHTTPRuntimeAction} />
+            ? (
+              <HttpTransportRuntimeSection
+                {...sectionProps}
+                httpTransportTabs={httpTabs}
+                activeHttpTransportTab={useVerticalSubcategories && selectedPanel.section === 'http' ? selectedPanel.httpTransportTab : undefined}
+                onAddHTTPRuntimeAction={readOnly ? undefined : onAddHTTPRuntimeAction}
+              />
+            )
             : null
         case 'browser_emulation':
           return supportsBrowserEmulation
@@ -374,6 +448,15 @@ export function ScriptRuntimeSettingsView({
       }
     }
     const evidenceFields = [...new Set(sections.flatMap(section => RUNTIME_WORKSPACE_CATEGORIES.find(category => category.id === section)?.fields ?? []))]
+    const groupContent = (
+      <ReadOnlyFieldset readOnly={readOnly}>
+        <CanonicalGroupFilterContext.Provider value={groupId}>
+          {sections.map(section =>
+            subsection(section, renderSection(section), useVerticalSubcategories && section !== selectedPanel.section),
+          )}
+        </CanonicalGroupFilterContext.Provider>
+      </ReadOnlyFieldset>
+    )
     return (
       <div className="runtime-settings-detail" role="region" aria-labelledby="runtime-settings-active-heading" data-active-canonical-group={groupId}>
         <h3 id="runtime-settings-active-heading" className="runtime-active-heading">
@@ -390,11 +473,42 @@ export function ScriptRuntimeSettingsView({
             No settings in this group match. Clear the search or turn off Modified only.
           </p>
         )}
-        <ReadOnlyFieldset readOnly={readOnly}>
-          <CanonicalGroupFilterContext.Provider value={groupId}>
-            {sections.map(section => subsection(section, renderSection(section)))}
-          </CanonicalGroupFilterContext.Provider>
-        </ReadOnlyFieldset>
+        {useVerticalSubcategories ? (
+          <div className="runtime-subcategory-layout" data-testid="runtime-subcategory-layout">
+            <TabList
+              aria-orientation="vertical"
+              aria-label={`${group.label} subcategories`}
+              className="runtime-subcategory-tablist"
+            >
+              {panels.map(panel => {
+                const key = panelKey(panel)
+                const isSelected = samePanel(panel, selectedPanel)
+                return (
+                  <button
+                    key={key}
+                    id={`runtime-subcategory-tab-${groupId}-${key}`}
+                    type="button"
+                    role="tab"
+                    className="runtime-subcategory-tab"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    onClick={() => selectSubcategory(panel)}
+                  >
+                    {panelLabel(panel)}
+                  </button>
+                )
+              })}
+            </TabList>
+            <div
+              role="tabpanel"
+              id={`runtime-subcategory-panel-${groupId}`}
+              aria-labelledby={`runtime-subcategory-tab-${groupId}-${panelKey(selectedPanel)}`}
+              className="runtime-subcategory-panel"
+            >
+              {groupContent}
+            </div>
+          </div>
+        ) : groupContent}
         {pointers.map(pointer => {
           const label = pointer.section === 'http' && pointer.httpTransportTab ? HTTP_TRANSPORT_PANEL_HEADINGS[pointer.httpTransportTab] : RUNTIME_SUBSECTION_HEADINGS[pointer.section]
           const home = getCanonicalRuntimeGroup(getCanonicalGroupForSection(pointer.section, pointer.httpTransportTab))
@@ -408,13 +522,13 @@ export function ScriptRuntimeSettingsView({
             </p>
           )
         })}
-        <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={evidenceFields} sectionId={sections[0] ?? activeSection} sectionLabel={group.label} />
+        <RuntimeFieldEvidence script={script} baseline={baselineConfig} fields={evidenceFields} sectionId={sections[0] ?? activeSection} sectionLabel={group.label} readOnly={readOnly} />
       </div>
     )
   }
 
-  const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
-<section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime settings">
+  const workspaceContent = (groupId: CanonicalRuntimeGroupId) => (
+    <>
   {!(hideSave || readOnly) && <div className="center-document-header runtime-settings-save-header">
     <div className="runtime-settings-header-actions">
       <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saveScriptDisabled} title={saveScriptTitle}>
@@ -433,8 +547,26 @@ export function ScriptRuntimeSettingsView({
   <div className="runtime-settings-grid runtime-settings-grid-grouped">
     {renderGroupBody(groupId)}
   </div>
-</section>
+    </>
   )
+
+  const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
+    editorMode === 'debug' ? (
+      <div className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }}>
+        {workspaceContent(groupId)}
+      </div>
+    ) : (
+      <section className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }} aria-label="Runtime settings">
+        {workspaceContent(groupId)}
+      </section>
+    )
+  )
+
+  const lockedGroupId = subcategoryGroupLock
+    && subcategoryGroupLock.section === activeSection
+    && (activeSection !== 'http' || !subcategoryGroupLock.httpTransportTab || subcategoryGroupLock.httpTransportTab === effectiveHTTPTransportTab)
+    ? subcategoryGroupLock.groupId
+    : undefined
 
   return (
     <RuntimeSettingsEditor
@@ -444,6 +576,8 @@ export function ScriptRuntimeSettingsView({
       onSearchChange={setSearch}
       protocol={script.protocol}
       script={script}
+      activeGroupId={lockedGroupId}
+      onSelectGroup={() => setSubcategoryGroupLock(null)}
       activeSection={activeSection}
       activeHTTPTransportTab={effectiveHTTPTransportTab}
       onSelectSection={selectRuntimeSettingsSection}

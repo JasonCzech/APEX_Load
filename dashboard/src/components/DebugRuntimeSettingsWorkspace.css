@@ -1,0 +1,133 @@
+.debug-runtime-workspace {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.debug-runtime-workspace-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+}
+
+.debug-runtime-workspace-header-left,
+.debug-runtime-workspace-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.debug-runtime-quick-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+}
+
+.debug-runtime-quick-controls > label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.debug-runtime-quick-controls > label.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  color: var(--text-primary);
+}
+
+.debug-runtime-effective-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+}
+
+.debug-runtime-effective-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.debug-runtime-effective-card-header small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.debug-runtime-effective-calm {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.debug-runtime-effective-list {
+  display: grid;
+  gap: 6px;
+}
+
+.debug-runtime-effective-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) auto minmax(120px, 1fr) minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--info-border);
+  border-left: 3px solid var(--override-accent);
+  border-radius: var(--radius-control);
+  background: var(--override-surface);
+  font-size: 12.5px;
+}
+
+.debug-runtime-effective-setting {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.debug-runtime-effective-setting strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.debug-runtime-effective-setting code {
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.debug-runtime-effective-baseline {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.debug-runtime-effective-value {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 820px) {
+  .debug-runtime-effective-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: flex-start;
+  }
+}

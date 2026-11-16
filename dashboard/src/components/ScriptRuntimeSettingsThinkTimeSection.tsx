@@ -1,9 +1,11 @@
+import { useMemo, useState } from 'react'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import MillisecondsInput from './MillisecondsInput'
 import ThinkTimeMultiplierInput from './ThinkTimeMultiplierInput'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
+import { collectActionThinkTimeEntries, type ActionThinkTimeEntry, type ScriptStepPhase } from './runtimeThinkTimeModel'
 import { EXPONENTIAL_THINK_TIME_CAP_FACTOR, effectiveThinkTimeLabel, exponentialThinkTimeStopMs } from './runtimeWorkspaceModel'
 import {
   canonicalThinkTimeType,
@@ -76,13 +78,26 @@ function exponentialThinkTimeCapHelp(think: { max_ms?: number; multiplier?: numb
 export interface ThinkTimeRuntimeSectionProps extends RuntimeSettingsSectionProps {
   /** Scopes the multiplier's unsaved draft to this editor. */
   draftScope?: string
+  readOnly?: boolean
+  onFocusStep?: (phase: ScriptStepPhase, actionIndex: number) => void
 }
 
 /** The Author view's Think time section: the distribution, its bounds, the multiplier and the limit. */
-export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, draftScope }: ThinkTimeRuntimeSectionProps) {
+export function ThinkTimeRuntimeSection({
+  script,
+  sectionIsActive,
+  onSelectSection,
+  onUpdateField,
+  draftScope,
+  readOnly = false,
+  onFocusStep,
+}: ThinkTimeRuntimeSectionProps) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
+  const [stepOverridesOpen, setStepOverridesOpen] = useState(false)
+  const [showInactiveSteps, setShowInactiveSteps] = useState(false)
+  const stepEntries = useMemo(() => collectActionThinkTimeEntries(script), [script])
   const rawThinkTime = script.config.think_time as ExtendedThinkTimeConfig | undefined
   // The engine samples exponentially whenever the distribution is exponential, whatever the type.
   const thinkTimeType = effectiveThinkTimeMode(rawThinkTime) === 'exponential'
@@ -185,6 +200,67 @@ export function ThinkTimeRuntimeSection({ script, sectionIsActive, onSelectSecti
             )}
 
           </div></fieldset>
+          {(stepEntries.active.length > 0 || stepEntries.inactive.length > 0) && (() => {
+            const renderStepEntry = (entry: ActionThinkTimeEntry) => (
+              <li key={entry.path} className="runtime-think-step-row">
+                <div className="runtime-think-step-main">
+                  <code>{entry.path}</code>
+                  <span className="runtime-think-step-name">{entry.actionName}</span>
+                  <span className="runtime-think-step-timing">{entry.label}</span>
+                </div>
+                {onFocusStep && !readOnly && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => onFocusStep(entry.phase, entry.actionIndex)}
+                  >
+                    Edit step →
+                  </button>
+                )}
+              </li>
+            )
+            return (
+              <details
+                className="runtime-think-step-overrides"
+                data-testid="runtime-think-step-overrides"
+                onToggle={event => setStepOverridesOpen(event.currentTarget.open)}
+              >
+                <summary>
+                  <span>Step think-time overrides</span>
+                  <span className="ux-type-chip">{stepEntries.active.length} active</span>
+                  {stepEntries.inactive.length > 0 && (
+                    <span className="runtime-think-inactive-hint">{stepEntries.inactive.length} without wait enabled</span>
+                  )}
+                </summary>
+                {stepOverridesOpen && (
+                  <div className="runtime-think-step-overrides-body">
+                    {stepEntries.active.length === 0 ? (
+                      <p className="runtime-think-step-empty" role="status">
+                        0 actions apply step-level think time. Enable &ldquo;Apply think time after this action&rdquo; on an action to override script timing.
+                      </p>
+                    ) : (
+                      <ul className="runtime-think-step-list">{stepEntries.active.map(renderStepEntry)}</ul>
+                    )}
+                    {stepEntries.inactive.length > 0 && (
+                      <div className="runtime-think-inactive-controls">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          aria-pressed={showInactiveSteps}
+                          onClick={() => setShowInactiveSteps(value => !value)}
+                        >
+                          Show actions without step think time ({stepEntries.inactive.length})
+                        </button>
+                        {showInactiveSteps && (
+                          <ul className="runtime-think-step-list is-inactive">{stepEntries.inactive.map(renderStepEntry)}</ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </details>
+            )
+          })()}
         </div>
       )}
     </div>

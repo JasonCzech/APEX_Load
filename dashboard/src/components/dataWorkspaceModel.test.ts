@@ -70,9 +70,11 @@ describe('dataWorkspaceModel', () => {
 
     expect(nav.counts).toEqual({ parameters: 3, datasets: 2, shared: 2 })
     expect(nav.parameters[0].badge).toBeUndefined()
-    expect(nav.parameters[0].subtitle).toBe('file · 0 references · users · username')
+    expect(nav.parameters[0].typeChip).toBe('FILE')
+    expect(nav.parameters[0].subtitle).toBe('0 refs · users · username')
     expect(nav.parameters[1].badge).toBe('Missing dataset')
-    expect(nav.parameters[2].subtitle).toBe('uuid · 0 references')
+    expect(nav.parameters[2].typeChip).toBe('UUID')
+    expect(nav.parameters[2].subtitle).toBe('0 refs')
     expect(nav.datasets[0].badge).toBe('Unreviewed raw changes')
     expect(nav.datasets[1].badge).toBeUndefined()
     expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
@@ -98,8 +100,10 @@ describe('dataWorkspaceModel', () => {
       mismatchAliases: new Set(['USERS', 'work']),
     })
 
-    expect(nav.parameters[0].subtitle).toBe('file · 1 reference · users · username')
-    expect(nav.parameters[2].subtitle).toBe('uuid · 2 references')
+    expect(nav.parameters[0].typeChip).toBe('FILE')
+    expect(nav.parameters[0].subtitle).toBe('1 ref · 1 action · users · username')
+    expect(nav.parameters[2].typeChip).toBe('UUID')
+    expect(nav.parameters[2].subtitle).toBe('2 refs · 1 action')
 
     const usersNav = nav.shared.find(item => item.alias === 'users')
     expect(usersNav?.badges).toEqual(['Binding mismatch', 'Also a dataset in this script'])

@@ -221,9 +221,10 @@ export function DebugSummaryRecordingDiff({ children, consumeFocusRequest, showH
   </section>
 }
 
-export default function DebugCompletionSummary({ snapshot, stale, unavailable, onSelectEvent, onDownloadHAR, onExportSession, onRevealInScript, canRevealInScript, canEditAction, onEditAction, recordingDiff, loadComparison, tabRequest, consumeRecordingDiffFocus }: {
+export default function DebugCompletionSummary({ snapshot, stale, unavailable, onSelectEvent, onOpenTimeline, onDownloadHAR, onExportSession, onRevealInScript, canRevealInScript, canEditAction, onEditAction, recordingDiff, loadComparison, tabRequest, consumeRecordingDiffFocus }: {
   snapshot: DebugCompletionSnapshot; stale: boolean; unavailable: boolean
   onSelectEvent: (index: number) => void
+  onOpenTimeline?: () => void
   /** Jump the script editor to the action that produced an execution. */
   onRevealInScript?: (event: BrowserReplayEvent) => void
   canRevealInScript?: (event: BrowserReplayEvent) => boolean
@@ -405,6 +406,12 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
               Iterations, transactions, pages and requests in one tree. Parent bars show their children’s real spans; hatched gaps are think time or other time outside child requests.
               {!snapshot.transactions && ' Transaction definitions were not retained for this run. Start a new run from the Debug menu to capture the transaction breakdown.'}
               {snapshot.transactions && transactionRows.length === 0 && ' No transactions were defined in this run’s script.'}
+              {onOpenTimeline && (
+                <>
+                  {' '}
+                  <button type="button" className="link-button" onClick={onOpenTimeline}>Open full step waterfall in Timeline ↓</button>
+                </>
+              )}
             </p>
             <DebugWaterfallPanel
               key={snapshot.key}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './CanonicalRuntimeGroupRail.css'
-import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
+import { formatScriptProtocolLabel } from '../runtimeProtocolCapabilities'
 import {
   CANONICAL_RUNTIME_GROUPS,
   catalogFieldsForProtocol,
