@@ -264,7 +264,9 @@ describe('ParameterDataDialog non-delimited sources', () => {
     ))
     const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool') as HTMLButtonElement
     expect(moveButton.disabled).toBe(true)
-    expect(container.textContent).toContain('because')
+    expect(moveButton.getAttribute('title')).toBe('because')
+    expect(container.querySelector('.new-test-inline-note')).toBeNull()
+    expect(container.textContent).not.toContain('because')
   })
 
   it('preserves name-keyed raw drafts across dataset switches and removes/shifts, while pruning deleted datasets', () => {
