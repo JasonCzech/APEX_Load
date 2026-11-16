@@ -11,7 +11,11 @@ import (
 
 const (
 	aiAgentProviderOpenAICompatible = "openai_compatible"
+	aiAgentProviderAnthropic        = "anthropic"
+	aiAgentProviderGemini           = "gemini"
 	defaultOpenAICompatibleBaseURL  = "https://api.openai.com/v1"
+	defaultAnthropicBaseURL         = "https://api.anthropic.com/v1"
+	defaultGeminiBaseURL            = "https://generativelanguage.googleapis.com/v1beta"
 	aiAgentAllowInsecureHTTPEnv     = "APEXLOAD_AI_AGENT_ALLOW_INSECURE_HTTP"
 	maxAIAgentSystemPromptRunes     = 4000
 	maxAIAgentModelRunes            = 256
@@ -57,6 +61,28 @@ func normalizeAIAgentProvider(provider string) string {
 	return provider
 }
 
+func isSupportedAIAgentProvider(provider string) bool {
+	switch normalizeAIAgentProvider(provider) {
+	case aiAgentProviderOpenAICompatible, aiAgentProviderAnthropic, aiAgentProviderGemini:
+		return true
+	default:
+		return false
+	}
+}
+
+func defaultBaseURLForAIAgentProvider(provider string) string {
+	switch normalizeAIAgentProvider(provider) {
+	case aiAgentProviderOpenAICompatible:
+		return defaultOpenAICompatibleBaseURL
+	case aiAgentProviderAnthropic:
+		return defaultAnthropicBaseURL
+	case aiAgentProviderGemini:
+		return defaultGeminiBaseURL
+	default:
+		return ""
+	}
+}
+
 func cloneAIAgentSettings(in AIAgentSettings) AIAgentSettings {
 	out := in
 	if in.Temperature != nil {
@@ -74,8 +100,8 @@ func normalizeAIAgentSettings(in AIAgentSettings) AIAgentSettings {
 		out.Provider = defaults.Provider
 	}
 	out.BaseURL = strings.TrimRight(strings.TrimSpace(out.BaseURL), "/")
-	if out.BaseURL == "" && out.Provider == aiAgentProviderOpenAICompatible {
-		out.BaseURL = defaults.BaseURL
+	if out.BaseURL == "" {
+		out.BaseURL = defaultBaseURLForAIAgentProvider(out.Provider)
 	}
 	out.Model = strings.TrimSpace(out.Model)
 	out.APIKeyEnvVar = strings.TrimSpace(out.APIKeyEnvVar)
@@ -177,8 +203,8 @@ func validateAIAgentTransportURL(settings AIAgentSettings) error {
 
 func validateAIAgentSettings(settings AIAgentSettings) error {
 	settings = normalizeAIAgentSettings(settings)
-	if settings.Provider != aiAgentProviderOpenAICompatible {
-		return fmt.Errorf("ai_agent.provider must be %q", aiAgentProviderOpenAICompatible)
+	if !isSupportedAIAgentProvider(settings.Provider) {
+		return fmt.Errorf("ai_agent.provider must be one of %q, %q, or %q", aiAgentProviderOpenAICompatible, aiAgentProviderAnthropic, aiAgentProviderGemini)
 	}
 	if settings.TimeoutSeconds < aiAgentMinTimeoutSeconds || settings.TimeoutSeconds > aiAgentMaxTimeoutSeconds {
 		return fmt.Errorf("ai_agent.timeout_seconds must be between %d and %d", aiAgentMinTimeoutSeconds, aiAgentMaxTimeoutSeconds)
@@ -187,9 +213,13 @@ func validateAIAgentSettings(settings AIAgentSettings) error {
 		return fmt.Errorf("ai_agent.max_tokens must be between %d and %d", aiAgentMinMaxTokens, aiAgentMaxMaxTokens)
 	}
 	if settings.Temperature != nil {
+		maxTemp := 2.0
+		if settings.Provider == aiAgentProviderAnthropic {
+			maxTemp = 1.0
+		}
 		t := *settings.Temperature
-		if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 2 {
-			return fmt.Errorf("ai_agent.temperature must be between 0 and 2")
+		if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > maxTemp {
+			return fmt.Errorf("ai_agent.temperature must be between 0 and %g", maxTemp)
 		}
 	}
 	if settings.APIKeyEnvVar != "" {

@@ -6,7 +6,7 @@ import {
   type RuntimeConfigFieldMeta,
 } from '../types/generated/runtimeConfigCatalog'
 import type { RuntimeConfigFieldRichHelp } from '../types/generated/runtimeConfigHelp'
-import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
+import type { ScriptDefinition } from '../types/scripts'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import {
   catalogFieldsForScript,
@@ -15,6 +15,7 @@ import {
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import { readConfigValueAtPath } from './scriptFieldPath'
 import { RuntimeSettingsAgentPanel } from './RuntimeSettingsAgentPanel'
 import type { RuntimeAgentPromptSeed, RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
 import './ScriptRuntimeSettingsSidebar.css'
@@ -54,22 +55,11 @@ export interface ScriptRuntimeSettingsSidebarProps {
   activeSection?: RuntimeSettingsSectionId
   activeHTTPTransportTab?: HTTPTransportTabId
   onClearSelection?: () => void
+  onUpdateField?: (path: string, value: unknown) => void
   parityEntries?: RuntimeParityEntry[]
   paritySummary?: string
   /** Opens the Imported Source Runtime Settings section for the full per-key list. */
   onOpenImportedSource?: () => void
-}
-
-function readConfigValueAtPath(config: ScriptConfig | undefined, path: string): unknown {
-  const trimmed = path.replace(/^config\./, '')
-  if (!trimmed) return undefined
-  let current: unknown = config
-  for (const segment of trimmed.split('.')) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined
-    if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined
-    current = (current as Record<string, unknown>)[segment]
-  }
-  return current
 }
 
 function isUnsetConfigValue(value: unknown): boolean {
@@ -132,6 +122,7 @@ export function ScriptRuntimeSettingsSidebar({
   activeSection = 'script_config',
   activeHTTPTransportTab = 'request_defaults',
   onClearSelection,
+  onUpdateField,
   parityEntries = [],
   paritySummary,
   onOpenImportedSource,
@@ -360,6 +351,7 @@ export function ScriptRuntimeSettingsSidebar({
           selectedFieldPath={selectedFieldPath}
           selectedFieldTitle={selectedFieldTitle}
           pendingPromptSeed={effectivePromptSeed}
+          onUpdateField={onUpdateField}
         />
       </div>
     </>

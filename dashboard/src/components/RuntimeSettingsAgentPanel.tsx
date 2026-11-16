@@ -11,15 +11,23 @@ import {
 import {
   useAIAgentApi,
   type AIAgentChatHistoryMessage,
+  type AIAgentSettingProposal,
   type AIAgentStatusResponse,
   type AIAgentTokenUsage,
 } from '../hooks/api/useAIAgentApi'
+import { runtimeConfigField, type RuntimeConfigFieldMeta } from '../types/generated/runtimeConfigCatalog'
 import type { DashboardAuthEffectiveAccessResource } from '../types/auth'
 import type { ScriptDefinition } from '../types/scripts'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { getErrorMessage } from '../utils/errorUtils'
+import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { readConfigValueAtPath } from './scriptFieldPath'
 import { settingsHref } from './settingsNavigation'
 import type { RuntimeAgentPromptSeed } from './useRuntimeSettingsCompanionState'
+
+export interface AgentTurnProposal extends AIAgentSettingProposal {
+  localBaselineValue?: unknown
+}
 
 export interface AgentChatTurn {
   id: string
@@ -27,6 +35,7 @@ export interface AgentChatTurn {
   content: string
   model?: string
   usage?: AIAgentTokenUsage
+  proposals?: AgentTurnProposal[]
 }
 
 const MAX_HISTORY_TURNS = 20
@@ -186,6 +195,36 @@ function statusDescription(reason: string): string {
   }
 }
 
+function configValuesEqual(a: unknown, b: unknown): boolean {
+  const aNull = a === undefined || a === null
+  const bNull = b === undefined || b === null
+  if (aNull || bNull) return aNull && bNull
+  return typeof a === typeof b && a === b
+}
+
+function formatProposalDisplayValue(
+  value: unknown,
+  fieldMeta: RuntimeConfigFieldMeta | undefined,
+  sensitive: boolean,
+  isBaseline: boolean,
+): string {
+  if (sensitive) {
+    if (isBaseline) {
+      return value === undefined || value === null || value === '' ? 'Not set' : 'Configured'
+    }
+    if (value === undefined || value === null || value === '') return 'Clear value'
+    return String(value)
+  }
+  if (value === undefined || value === null) return isBaseline ? 'Not set' : 'Default (unset)'
+  if (value === '') return isBaseline ? 'Not set' : 'Empty'
+  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
+  const raw = String(value)
+  if (fieldMeta?.unit) {
+    return fieldMeta.unit === 'pct' ? `${raw}%` : `${raw} ${fieldMeta.unit}`
+  }
+  return raw
+}
+
 export interface RuntimeSettingsAgentPanelProps {
   active: boolean
   script: ScriptDefinition
@@ -197,6 +236,7 @@ export interface RuntimeSettingsAgentPanelProps {
   selectedFieldPath?: string | null
   selectedFieldTitle?: string
   pendingPromptSeed?: RuntimeAgentPromptSeed | null
+  onUpdateField?: (path: string, value: unknown) => void
 }
 
 export function RuntimeSettingsAgentPanel({
@@ -210,6 +250,7 @@ export function RuntimeSettingsAgentPanel({
   selectedFieldPath,
   selectedFieldTitle,
   pendingPromptSeed,
+  onUpdateField,
 }: RuntimeSettingsAgentPanelProps) {
   const agentApi = useAIAgentApi()
   const [hasActivated, setHasActivated] = useState(active)
@@ -224,6 +265,7 @@ export function RuntimeSettingsAgentPanel({
   const [composerText, setComposerText] = useState('')
   const [sending, setSending] = useState(false)
   const [chatError, setChatError] = useState('')
+  const [confirmCautionKey, setConfirmCautionKey] = useState<string | null>(null)
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
@@ -252,6 +294,7 @@ export function RuntimeSettingsAgentPanel({
       setComposerText('')
       setChatError('')
       setSending(false)
+      setConfirmCautionKey(null)
       lastAppliedSeedNonceRef.current = null
       pendingFocusRef.current = false
     }
@@ -338,6 +381,7 @@ export function RuntimeSettingsAgentPanel({
 
     const requestGeneration = scopeGenerationRef.current
     const history = boundAgentHistory(turns)
+    const sentConfig = script.config
     inFlightControllerRef.current?.abort()
     const controller = new AbortController()
     inFlightControllerRef.current = controller
@@ -370,12 +414,19 @@ export function RuntimeSettingsAgentPanel({
         return
       }
       turnCounterRef.current += 1
+      const proposals: AgentTurnProposal[] | undefined = response.proposals?.length
+        ? response.proposals.map(proposal => ({
+          ...proposal,
+          localBaselineValue: readConfigValueAtPath(sentConfig, proposal.path),
+        }))
+        : undefined
       setTurns(prev => [...prev, {
         id: `assistant-${turnCounterRef.current}`,
         role: 'assistant',
         content: response.reply,
         model: response.model,
         usage: response.usage,
+        proposals,
       }])
     } catch (error) {
       if (controller.signal.aborted || scopeGenerationRef.current !== requestGeneration) {
@@ -417,6 +468,15 @@ export function RuntimeSettingsAgentPanel({
     setTurns([])
     setChatError('')
     setSending(false)
+    setConfirmCautionKey(null)
+  }
+
+  const handleApplyProposal = (proposal: AgentTurnProposal) => {
+    const fieldMeta = runtimeConfigField(proposal.path)
+    if (!onUpdateField || !fieldMeta) return
+    const targetValue = proposal.proposed_value === null ? undefined : proposal.proposed_value
+    setConfirmCautionKey(null)
+    onUpdateField(proposal.path, targetValue)
   }
 
   const handleCancelRequest = () => {
@@ -550,6 +610,93 @@ export function RuntimeSettingsAgentPanel({
                       {usageLabel && <span className="ux-type-chip">{usageLabel}</span>}
                     </div>
                     {renderSafeAgentBlocks(turn.content)}
+                    {turn.role === 'assistant' && turn.proposals && turn.proposals.length > 0 && (
+                      turn.proposals.map(proposal => {
+                        const cardKey = `${turn.id}:${proposal.path}`
+                        const fieldMeta = runtimeConfigField(proposal.path)
+                        const sensitive = fieldMeta ? isSensitiveCatalogField(fieldMeta) : false
+                        const liveValue = readConfigValueAtPath(script.config, proposal.path)
+                        const targetValue = proposal.proposed_value === null ? undefined : proposal.proposed_value
+                        const canApply = Boolean(onUpdateField && fieldMeta)
+                        const isApplied = canApply && configValuesEqual(liveValue, targetValue)
+                        const isStale = canApply && !isApplied && !configValuesEqual(liveValue, proposal.localBaselineValue)
+                        const isConfirmingCaution = confirmCautionKey === cardKey && Boolean(proposal.caution) && !isApplied && !isStale
+                        const baselineText = formatProposalDisplayValue(proposal.localBaselineValue, fieldMeta, sensitive, true)
+                        const proposedText = formatProposalDisplayValue(proposal.proposed_value, fieldMeta, sensitive, false)
+                        return (
+                          <div
+                            key={cardKey}
+                            className="utility-suggestion-card"
+                            data-testid="runtime-agent-proposal-card"
+                            data-proposal-path={proposal.path}
+                          >
+                            <div className="utility-card-header">
+                              <strong>{proposal.label}</strong>
+                              {isApplied && (
+                                <span className="ux-type-chip" data-testid="runtime-agent-proposal-applied">
+                                  Applied
+                                </span>
+                              )}
+                              {!isApplied && proposal.caution && (
+                                <span className="ux-type-chip">Caution</span>
+                              )}
+                            </div>
+                            <div className="runtime-help-path">
+                              <code>{proposal.path}</code>
+                            </div>
+                            <p className="runtime-help-copy">
+                              <strong>{baselineText} → {proposedText}</strong>
+                            </p>
+                            <p className="runtime-help-copy">{proposal.reason}</p>
+                            {proposal.caution && proposal.caution_reason && (
+                              <p className="runtime-help-copy" data-testid="runtime-agent-proposal-caution">
+                                Warning: {proposal.caution_reason}
+                              </p>
+                            )}
+                            {canApply && (
+                              isApplied ? null : isStale ? (
+                                <p className="runtime-help-copy" data-testid="runtime-agent-proposal-stale">
+                                  Field changed since this reply — ask again to refresh.
+                                </p>
+                              ) : isConfirmingCaution ? (
+                                <div className="utility-inline-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => handleApplyProposal(proposal)}
+                                  >
+                                    Confirm apply
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => setConfirmCautionKey(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="utility-inline-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => {
+                                      if (proposal.caution) {
+                                        setConfirmCautionKey(cardKey)
+                                      } else {
+                                        handleApplyProposal(proposal)
+                                      }
+                                    }}
+                                  >
+                                    Apply to draft
+                                  </button>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )
+                      })
+                    )}
                   </div>
                 )
               })

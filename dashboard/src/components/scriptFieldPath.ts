@@ -1,4 +1,17 @@
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
+
+/** Reads a nested scalar/object value from script config by dotted config.* path. */
+export function readConfigValueAtPath(config: ScriptConfig | undefined, path: string): unknown {
+  const trimmed = path.replace(/^config\./, '')
+  if (!trimmed) return undefined
+  let current: unknown = config
+  for (const segment of trimmed.split('.')) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined
+    if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined
+    current = (current as Record<string, unknown>)[segment]
+  }
+  return current
+}
 
 /**
  * The script with `value` at the dot-separated `path` (config.http.tls.max_version,

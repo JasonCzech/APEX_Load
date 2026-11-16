@@ -441,7 +441,34 @@ test('Runtime settings Help | Agent companion tabs support field handoff, minimi
       res.setHeader('Content-Type', 'application/json')
       res.end(JSON.stringify({
         model: 'gpt-4o-mini',
-        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Keep `min_version` at `1.2` unless only TLS 1.3 targets apply.' } }],
+        choices: [{
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: 'Keep `min_version` at `1.2` unless only TLS 1.3 targets apply.',
+            tool_calls: [{
+              id: 'call_e2e_1',
+              type: 'function',
+              function: {
+                name: 'propose_setting_changes',
+                arguments: JSON.stringify({
+                  proposals: [
+                    {
+                      path: 'config.http.tls.min_version',
+                      value: '1.3',
+                      reason: 'Enforce TLS 1.3 for stricter handshake cipher negotiation.',
+                    },
+                    {
+                      path: 'config.http.tls.insecure_skip_verify',
+                      value: true,
+                      reason: 'Bypass untrusted self-signed cert only in isolated lab targets.',
+                    },
+                  ],
+                }),
+              },
+            }],
+          },
+        }],
         usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
       }))
     })
@@ -534,6 +561,24 @@ test('Runtime settings Help | Agent companion tabs support field handoff, minimi
     await expect(sidebar.getByTestId('runtime-field-help')).toBeVisible()
     await sidebar.getByRole('tab', { name: 'Agent', exact: true }).click()
     await expect(transcript).toContainText('Keep min_version at 1.2 unless only TLS 1.3 targets apply.')
+
+    // Apply validated scalar proposal and verify draft field + Save script dirty state update.
+    const tlsProposalCard = sidebar.locator('[data-proposal-path="config.http.tls.min_version"]')
+    await expect(tlsProposalCard).toBeVisible()
+    await tlsProposalCard.getByRole('button', { name: 'Apply to draft', exact: true }).click()
+    await expect(tlsProposalCard.getByTestId('runtime-agent-proposal-applied')).toHaveText('Applied')
+    await expect(minTlsSelect).toHaveValue('1.3')
+    await expect(page.getByRole('button', { name: 'Save script', exact: true })).toBeEnabled()
+
+    // Caution proposal requires 2-step Confirm apply before toggling draft checkbox.
+    const skipVerifyCheckbox = page.locator('[data-catalog-path="config.http.tls.insecure_skip_verify"] input[type="checkbox"]')
+    await expect(skipVerifyCheckbox).not.toBeChecked()
+    const cautionProposalCard = sidebar.locator('[data-proposal-path="config.http.tls.insecure_skip_verify"]')
+    await cautionProposalCard.getByRole('button', { name: 'Apply to draft', exact: true }).click()
+    await expect(skipVerifyCheckbox).not.toBeChecked()
+    await cautionProposalCard.getByRole('button', { name: 'Confirm apply', exact: true }).click()
+    await expect(cautionProposalCard.getByTestId('runtime-agent-proposal-applied')).toHaveText('Applied')
+    await expect(skipVerifyCheckbox).toBeChecked()
 
     await sidebar.getByRole('button', { name: 'Clear', exact: true }).click()
     await expect(sidebar.locator('[data-testid^="runtime-agent-turn-"]')).toHaveCount(0)

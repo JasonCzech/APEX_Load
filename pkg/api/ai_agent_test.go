@@ -99,8 +99,26 @@ func TestAIAgentSettingsNormalizationValidationAndDeepClone(t *testing.T) {
 	if err := validateAIAgentSettings(AIAgentSettings{Enabled: true}); err == nil {
 		t.Fatal("expected enabled settings without model to fail")
 	}
-	if err := validateAIAgentSettings(AIAgentSettings{Enabled: true, Model: "m", Provider: "anthropic"}); err == nil {
-		t.Fatal("expected unsupported provider in Delivery B to fail")
+	if err := validateAIAgentSettings(AIAgentSettings{Enabled: true, Model: "m", Provider: "bedrock"}); err == nil {
+		t.Fatal("expected unsupported provider to fail")
+	}
+	anthropicTempHigh := 1.5
+	if err := validateAIAgentSettings(AIAgentSettings{Enabled: true, Model: "claude-sonnet-4-5", Provider: "anthropic", Temperature: &anthropicTempHigh}); err == nil {
+		t.Fatal("expected temperature > 1 to fail for anthropic provider")
+	}
+	anthropicTempOK := 1.0
+	if err := validateAIAgentSettings(AIAgentSettings{Enabled: true, Model: "claude-sonnet-4-5", Provider: "anthropic", Temperature: &anthropicTempOK}); err != nil {
+		t.Fatalf("anthropic valid settings failed: %v", err)
+	}
+	if got := normalizeAIAgentSettings(AIAgentSettings{Provider: "anthropic"}).BaseURL; got != defaultAnthropicBaseURL {
+		t.Fatalf("anthropic default BaseURL = %q, want %q", got, defaultAnthropicBaseURL)
+	}
+	geminiTempHigh := 1.5
+	if err := validateAIAgentSettings(AIAgentSettings{Enabled: true, Model: "gemini-2.5-flash", Provider: "gemini", Temperature: &geminiTempHigh}); err != nil {
+		t.Fatalf("gemini valid settings with temperature 1.5 failed: %v", err)
+	}
+	if got := normalizeAIAgentSettings(AIAgentSettings{Provider: "gemini"}).BaseURL; got != defaultGeminiBaseURL {
+		t.Fatalf("gemini default BaseURL = %q, want %q", got, defaultGeminiBaseURL)
 	}
 	if err := validateAIAgentSettings(AIAgentSettings{APIKeyEnvVar: "OPENAI_API_KEY"}); err == nil {
 		t.Fatal("expected non-APEXLOAD_ env var to fail D3 validation")
@@ -1026,5 +1044,592 @@ func TestAIAgentLimiterConcurrencyRateLimitAndPrune(t *testing.T) {
 	}
 	if _, ok := limiter.userWindows["user:trigger"]; !ok {
 		t.Fatal("expected active trigger user window to be retained")
+	}
+}
+
+func TestAIAgentAnthropicAndGeminiAdapters(t *testing.T) {
+	t.Run("anthropic_messages_and_tool_use", func(t *testing.T) {
+		server := newAIAgentTestServer(t, ServerConfig{Store: newAIAgentTestStore(t)})
+		t.Setenv("APEXLOAD_AGENT_KEY_ANT", "ant-secret-key")
+
+		var sawTools atomic.Bool
+		var maxTokensMode atomic.Bool
+		var rejectToolsMode atomic.Bool
+		stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/messages" {
+				t.Fatalf("anthropic path = %q, want /v1/messages", r.URL.Path)
+			}
+			if got := r.Header.Get("x-api-key"); got != "ant-secret-key" {
+				t.Fatalf("x-api-key = %q, want ant-secret-key", got)
+			}
+			if got := r.Header.Get("anthropic-version"); got != anthropicAPIVersion {
+				t.Fatalf("anthropic-version = %q, want %q", got, anthropicAPIVersion)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode anthropic body: %v", err)
+			}
+			if strings.TrimSpace(fmt.Sprint(body["system"])) == "" {
+				t.Fatalf("expected top-level system prompt in anthropic payload")
+			}
+			msgs, _ := body["messages"].([]any)
+			if len(msgs) == 0 || msgs[0].(map[string]any)["role"] != "user" {
+				t.Fatalf("expected coalesced user-first messages, got %#v", msgs)
+			}
+			// Verify strict role alternation in coalesced messages.
+			for i := 1; i < len(msgs); i++ {
+				if msgs[i].(map[string]any)["role"] == msgs[i-1].(map[string]any)["role"] {
+					t.Fatalf("messages did not strictly alternate roles: %#v", msgs)
+				}
+			}
+
+			if _, hasTools := body["tools"]; hasTools {
+				if rejectToolsMode.Load() {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"tool use is unsupported for this route"}}`))
+					return
+				}
+				sawTools.Store(true)
+			}
+			if maxTokensMode.Load() {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model":       "claude-sonnet-4-5",
+					"stop_reason": "max_tokens",
+					"content":     []any{},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":       "claude-sonnet-4-5",
+				"stop_reason": "tool_use",
+				"content": []map[string]any{
+					{"type": "text", "text": "Raise TLS minimum version to 1.3 for modern ciphers."},
+					{
+						"type": "tool_use",
+						"id":   "toolu_1",
+						"name": aiAgentProposalToolName,
+						"input": map[string]any{
+							"proposals": []map[string]any{{
+								"path":   "config.http.tls.min_version",
+								"value":  "1.3",
+								"reason": "Require TLS 1.3.",
+							}},
+						},
+					},
+				},
+				"usage": map[string]any{"input_tokens": 120, "output_tokens": 45},
+			})
+		}))
+		defer stub.Close()
+
+		temp := 0.4
+		updateTestAIAgentSystemSettings(t, server, AIAgentSettings{
+			Enabled:      true,
+			Provider:     aiAgentProviderAnthropic,
+			BaseURL:      stub.URL + "/v1",
+			Model:        "claude-sonnet-4-5",
+			APIKeyEnvVar: "APEXLOAD_AGENT_KEY_ANT",
+			Temperature:  &temp,
+		})
+
+		reqPayload := `{
+			"message":"Should I upgrade TLS?",
+			"history":[{"role":"user","content":"Hello"}],
+			"script":{"name":"Shop","version":"1.0.0","protocol":"http","config":{"base_url":"https://shop.internal","http":{"tls":{"min_version":"1.2"}}},"actions":[{"name":"Home","type":"http_request","method":"GET","target":"/"}]}
+		}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(reqPayload))
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("anthropic chat status = %d body=%s", resp.Code, resp.Body.String())
+		}
+		if !sawTools.Load() {
+			t.Fatal("expected anthropic request to include tools")
+		}
+		var out AIAgentChatResponse
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if out.Provider != aiAgentProviderAnthropic || out.Usage == nil || out.Usage.TotalTokens != 165 {
+			t.Fatalf("unexpected usage/provider: %+v", out)
+		}
+		if len(out.Proposals) != 1 || out.Proposals[0].Path != "config.http.tls.min_version" || out.Proposals[0].ProposedValue != "1.3" {
+			t.Fatalf("proposals = %+v", out.Proposals)
+		}
+
+		// Verify 400 rejecting tools retries cleanly without tools.
+		rejectToolsMode.Store(true)
+		retryReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"Retry without tools"}`))
+		retryReq.Header.Set("Content-Type", "application/json")
+		retryResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(retryResp, retryReq)
+		if retryResp.Code != http.StatusOK || !strings.Contains(retryResp.Body.String(), "Raise TLS minimum version") {
+			t.Fatalf("anthropic 400 tool fallback status=%d body=%s", retryResp.Code, retryResp.Body.String())
+		}
+
+		// Verify stop_reason=max_tokens empty reply surfaces max_tokens guidance.
+		maxTokensMode.Store(true)
+		emptyReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"Exhaust"}`))
+		emptyReq.Header.Set("Content-Type", "application/json")
+		emptyResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(emptyResp, emptyReq)
+		if emptyResp.Code != http.StatusBadGateway || !strings.Contains(emptyResp.Body.String(), "max_tokens") {
+			t.Fatalf("expected 502 mentioning max_tokens, got %d body=%s", emptyResp.Code, emptyResp.Body.String())
+		}
+	})
+
+	t.Run("gemini_generate_content_header_auth_thought_filter_and_function_call", func(t *testing.T) {
+		server := newAIAgentTestServer(t, ServerConfig{Store: newAIAgentTestStore(t)})
+		t.Setenv("APEXLOAD_AGENT_KEY_GEM", "gem-secret-key")
+
+		var maxTokensMode atomic.Bool
+		var rejectToolsMode atomic.Bool
+		var sawRequestPath string
+		stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawRequestPath = r.URL.EscapedPath()
+			if r.URL.RawQuery != "" {
+				t.Fatalf("gemini request must NOT carry query params (?key=), got %q", r.URL.RawQuery)
+			}
+			if got := r.Header.Get("x-goog-api-key"); got != "gem-secret-key" {
+				t.Fatalf("x-goog-api-key = %q, want gem-secret-key", got)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode gemini body: %v", err)
+			}
+			if _, hasTools := body["tools"]; hasTools && rejectToolsMode.Load() {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"Invalid JSON payload: Unknown name \"anyOf\" at 'tools'"}}`))
+				return
+			}
+			contents, _ := body["contents"].([]any)
+			if len(contents) == 0 {
+				http.Error(w, "missing contents", http.StatusBadRequest)
+				return
+			}
+			for i := 1; i < len(contents); i++ {
+				if contents[i].(map[string]any)["role"] == contents[i-1].(map[string]any)["role"] {
+					http.Error(w, "gemini contents did not alternate user/model", http.StatusBadRequest)
+					return
+				}
+			}
+			if !rejectToolsMode.Load() && !maxTokensMode.Load() && len(contents) < 2 {
+				http.Error(w, "expected coalesced user and model turns", http.StatusBadRequest)
+				return
+			}
+			if maxTokensMode.Load() {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"modelVersion": "gemini-2.5-flash",
+					"candidates": []map[string]any{{
+						"finishReason": "MAX_TOKENS",
+						"content":      map[string]any{"parts": []map[string]any{{"thought": true, "text": "hidden thinking"}}},
+					}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"modelVersion": "gemini-2.5-flash",
+				"candidates": []map[string]any{{
+					"finishReason": "STOP",
+					"content": map[string]any{
+						"parts": []map[string]any{
+							{"thought": true, "text": "INTERNAL_THOUGHT_MUST_BE_FILTERED"},
+							{"text": "Enable keep-alive and enforce TLS 1.3."},
+							{
+								"functionCall": map[string]any{
+									"name": aiAgentProposalToolName,
+									"args": map[string]any{
+										"proposals": []map[string]any{{
+											"path":   "config.http.cookies_enabled",
+											"value":  "null",
+											"reason": "Reset to engine default.",
+										}},
+									},
+								},
+							},
+						},
+					},
+				}},
+				"usageMetadata": map[string]any{
+					"promptTokenCount":     50,
+					"candidatesTokenCount": 20,
+					"totalTokenCount":      70,
+				},
+			})
+		}))
+		defer stub.Close()
+
+		updateTestAIAgentSystemSettings(t, server, AIAgentSettings{
+			Enabled:      true,
+			Provider:     aiAgentProviderGemini,
+			BaseURL:      stub.URL + "/v1beta",
+			Model:        "models/gemini-2.5/custom?beta",
+			APIKeyEnvVar: "APEXLOAD_AGENT_KEY_GEM",
+		})
+
+		reqBody := `{
+			"message":"Reset cookies_enabled",
+			"history":[{"role":"assistant","content":"Previous answer"}],
+			"script":{"name":"API","version":"1.0.0","protocol":"http","config":{"base_url":"https://api.internal","http":{"cookies_enabled":false}},"actions":[{"name":"Ping","type":"http_request","method":"GET","target":"/ping"}]}
+		}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(reqBody))
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("gemini chat status = %d body=%s", resp.Code, resp.Body.String())
+		}
+		if wantPath := "/v1beta/models/gemini-2.5%2Fcustom%3Fbeta:generateContent"; sawRequestPath != wantPath {
+			t.Fatalf("gemini request path = %q, want %q", sawRequestPath, wantPath)
+		}
+		if strings.Contains(resp.Body.String(), "INTERNAL_THOUGHT_MUST_BE_FILTERED") {
+			t.Fatalf("response leaked thought summary: %s", resp.Body.String())
+		}
+		var out AIAgentChatResponse
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal gemini response: %v", err)
+		}
+		if out.Usage == nil || out.Usage.TotalTokens != 70 {
+			t.Fatalf("usage = %+v", out.Usage)
+		}
+		if len(out.Proposals) != 1 || out.Proposals[0].ProposedValue != nil || out.Proposals[0].BaselineValue != false {
+			t.Fatalf("expected tri-state null proposal with false baseline, got %+v", out.Proposals)
+		}
+
+		// Verify Gemini 400 tool rejection falls back without tools.
+		rejectToolsMode.Store(true)
+		fallbackReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"Fallback"}`))
+		fallbackReq.Header.Set("Content-Type", "application/json")
+		fallbackResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(fallbackResp, fallbackReq)
+		if fallbackResp.Code != http.StatusOK {
+			t.Fatalf("gemini 400 tool fallback status=%d body=%s", fallbackResp.Code, fallbackResp.Body.String())
+		}
+
+		// Verify MAX_TOKENS with only thought parts triggers max_tokens error.
+		maxTokensMode.Store(true)
+		maxTokReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"Empty"}`))
+		maxTokReq.Header.Set("Content-Type", "application/json")
+		maxTokResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(maxTokResp, maxTokReq)
+		if maxTokResp.Code != http.StatusBadGateway || !strings.Contains(maxTokResp.Body.String(), "max_tokens") {
+			t.Fatalf("expected 502 mentioning max_tokens on MAX_TOKENS, got %d body=%s", maxTokResp.Code, maxTokResp.Body.String())
+		}
+	})
+
+	t.Run("openai_compatible_tool_calls_and_tools_400_retry", func(t *testing.T) {
+		server := newAIAgentTestServer(t, ServerConfig{Store: newAIAgentTestStore(t)})
+		t.Setenv("APEXLOAD_AGENT_KEY_OAI_TOOLS", "oai-secret")
+
+		var sawMaxCompletionWhenRejectingTools int32
+		var mode atomic.Int32 // 0 = reject tools once -> succeed, 1 = tool_call only (no content), 2 = invalid proposal only (no content)
+		stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			switch mode.Load() {
+			case 0:
+				if _, hasTools := body["tools"]; hasTools {
+					atomic.AddInt32(&sawMaxCompletionWhenRejectingTools, 1)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"unknown field 'tools'"}}`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "gpt-4o-mini",
+					"choices": []map[string]any{{
+						"finish_reason": "stop",
+						"message":       map[string]any{"role": "assistant", "content": "Plain text answer without tools."},
+					}},
+				})
+			case 1:
+				argsBytes, _ := json.Marshal(map[string]any{
+					"proposals": []map[string]any{{
+						"path":   "config.http.tls.min_version",
+						"value":  "1.3",
+						"reason": "Use TLS 1.3",
+					}},
+				})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "gpt-4o-mini",
+					"choices": []map[string]any{{
+						"finish_reason": "tool_calls",
+						"message": map[string]any{
+							"role":    "assistant",
+							"content": nil,
+							"tool_calls": []map[string]any{{
+								"id":   "call_1",
+								"type": "function",
+								"function": map[string]any{
+									"name":      aiAgentProposalToolName,
+									"arguments": string(argsBytes),
+								},
+							}},
+						},
+					}},
+				})
+			case 2:
+				argsBytes, _ := json.Marshal(map[string]any{
+					"proposals": []map[string]any{{
+						"path":   "config.http.unknown_bad_path",
+						"value":  "x",
+						"reason": "bad",
+					}},
+				})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model": "gpt-4o-mini",
+					"choices": []map[string]any{{
+						"finish_reason": "tool_calls",
+						"message": map[string]any{
+							"role":    "assistant",
+							"content": "",
+							"tool_calls": []map[string]any{{
+								"id":   "call_2",
+								"type": "function",
+								"function": map[string]any{
+									"name":      aiAgentProposalToolName,
+									"arguments": string(argsBytes),
+								},
+							}},
+						},
+					}},
+				})
+			}
+		}))
+		defer stub.Close()
+
+		updateTestAIAgentSystemSettings(t, server, AIAgentSettings{
+			Enabled:      true,
+			Provider:     aiAgentProviderOpenAICompatible,
+			BaseURL:      stub.URL + "/v1",
+			Model:        "gpt-4o-mini",
+			APIKeyEnvVar: "APEXLOAD_AGENT_KEY_OAI_TOOLS",
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"test tools fallback"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK || atomic.LoadInt32(&sawMaxCompletionWhenRejectingTools) != 1 {
+			t.Fatalf("tools retry failed: code=%d attempts=%d body=%s", resp.Code, sawMaxCompletionWhenRejectingTools, resp.Body.String())
+		}
+
+		mode.Store(1)
+		toolOnlyReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"set tls","script":{"name":"Shop","version":"1.0.0","protocol":"http","config":{"base_url":"https://shop.internal","http":{"tls":{"min_version":"1.2"}}},"actions":[{"name":"Home","type":"http_request","method":"GET","target":"/"}]}}`))
+		toolOnlyReq.Header.Set("Content-Type", "application/json")
+		toolOnlyResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(toolOnlyResp, toolOnlyReq)
+		if toolOnlyResp.Code != http.StatusOK {
+			t.Fatalf("tool_calls only status=%d body=%s", toolOnlyResp.Code, toolOnlyResp.Body.String())
+		}
+		var out AIAgentChatResponse
+		_ = json.Unmarshal(toolOnlyResp.Body.Bytes(), &out)
+		if strings.TrimSpace(out.Reply) == "" || len(out.Proposals) != 1 || out.Proposals[0].ProposedValue != "1.3" {
+			t.Fatalf("expected fallback reply + valid proposal, got %+v", out)
+		}
+
+		mode.Store(2)
+		badOnlyReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", strings.NewReader(`{"message":"bad only","script":{"name":"Shop","version":"1.0.0","protocol":"http","config":{"base_url":"https://shop.internal"},"actions":[{"name":"Home","type":"http_request","method":"GET","target":"/"}]}}`))
+		badOnlyReq.Header.Set("Content-Type", "application/json")
+		badOnlyResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(badOnlyResp, badOnlyReq)
+		if badOnlyResp.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502 when response contains only rejected proposals and empty reply, got %d body=%s", badOnlyResp.Code, badOnlyResp.Body.String())
+		}
+	})
+}
+
+func TestAIAgentProposalValidator(t *testing.T) {
+	maxRedirects := 5
+	cookiesEnabled := true
+	httpScript := &dsl.Script{
+		Name:     "Checkout",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config: dsl.ScriptConfig{
+			BaseURL: "https://shop.internal",
+			HTTP: dsl.HTTPConfig{
+				MaxRedirects:   &maxRedirects,
+				CookiesEnabled: &cookiesEnabled,
+				TLS: dsl.TLSConfig{
+					MinVersion: "1.2",
+				},
+				Proxy: dsl.ProxyConfig{
+					Username: "svc-proxy-user",
+				},
+				Auth: dsl.AuthConfig{
+					Type:     "basic",
+					Password: "SUPER_SECRET_PASSWORD_123",
+				},
+			},
+		},
+		Actions: []dsl.Action{{Name: "Home", Type: "http_request", Method: "GET", Target: "/"}},
+	}
+
+	rawProposals := []rawAIAgentProposal{
+		// Reject: unknown path
+		{Path: "config.http.nonexistent", Value: json.RawMessage(`1`), Reason: "bad"},
+		// Reject: retired / non-author scope
+		{Path: "config.bruno.bundle_ref", Value: json.RawMessage(`"ref"`), Reason: "non-author"},
+		// Reject: non-matching protocol
+		{Path: "config.kafka.tls.min_version", Value: json.RawMessage(`"1.3"`), Reason: "wrong protocol"},
+		// Reject: websocket setting when HTTP script has NO ws_* actions
+		{Path: "config.websocket.read_timeout_ms", Value: json.RawMessage(`5000`), Reason: "no ws steps"},
+		// Reject: non-scalar list/map types
+		{Path: "config.http.proxy.no_proxy", Value: json.RawMessage(`["a.internal"]`), Reason: "list"},
+		{Path: "config.kafka.properties", Value: json.RawMessage(`{"a":"b"}`), Reason: "clear_only"},
+		// Reject: type mismatches (string for int, decimal for int, string for bool)
+		{Path: "config.http.request_timeout_ms", Value: json.RawMessage(`"5000"`), Reason: "string int"},
+		{Path: "config.http.request_timeout_ms", Value: json.RawMessage(`5000.5`), Reason: "fractional int"},
+		{Path: "config.http.cookies_enabled", Value: json.RawMessage(`"true"`), Reason: "string bool"},
+		// Reject: out-of-range numeric bounds
+		{Path: "config.http.quic.broken_ttl_ms", Value: json.RawMessage(`-1`), Reason: "below min"},
+		{Path: "config.http.quic.broken_ttl_ms", Value: json.RawMessage(`700000`), Reason: "above max"},
+		{Path: "config.think_time.multiplier", Value: json.RawMessage(`0`), Reason: "exclusive min 0"},
+		// Reject: invalid select enum
+		{Path: "config.http.tls.max_version", Value: json.RawMessage(`"0.9"`), Reason: "invalid option"},
+		// Reject: null on non-tristate / non-nullable field
+		{Path: "config.http.tls.min_version", Value: json.RawMessage(`null`), Reason: "cannot null select"},
+		// Reject: redaction sentinels in literal string
+		{Path: "config.base_url", Value: json.RawMessage(`"https://<host>/api"`), Reason: "host sentinel"},
+		{Path: "config.base_url", Value: json.RawMessage(`"https://example.test/[REDACTED]"`), Reason: "redacted sentinel"},
+		// Reject: raw literal on Secret / ImportReference / SealedAlways fields
+		{Path: "config.http.auth.password", Value: json.RawMessage(`"new-plain-password"`), Reason: "plain secret"},
+		{Path: "config.http.proxy.username", Value: json.RawMessage(`"bob"`), Reason: "plain import ref"},
+		// Reject: no-ops (unchanged current value or default false bool)
+		{Path: "config.http.max_redirects", Value: json.RawMessage(`5`), Reason: "already 5"},
+		{Path: "config.http.tls.insecure_skip_verify", Value: json.RawMessage(`false`), Reason: "already default false"},
+		// Accept: valid secret template reference (must omit baseline_value!)
+		{Path: "config.http.auth.password", Value: json.RawMessage(`"{{secret.CHECKOUT_PASS}}"`), Reason: "Use project secret reference."},
+		// Accept: empty string to clear ImportReference (must omit baseline_value!)
+		{Path: "config.http.proxy.username", Value: json.RawMessage(`""`), Reason: "Clear literal proxy username."},
+		// Accept: valid float within ExclusiveMin 0..100
+		{Path: "config.think_time.multiplier", Value: json.RawMessage(`1.5`), Reason: "Scale think time."},
+		// Accept: caution true tags
+		{Path: "config.http.tls.insecure_skip_verify", Value: json.RawMessage(`true`), Reason: "Bypass test cert."},
+		{Path: "config.http.tls.min_version", Value: json.RawMessage(`"1.0"`), Reason: "Legacy target."},
+		{Path: "config.error_handling.continue_on_error", Value: json.RawMessage(`true`), Reason: "Continue load."},
+		{Path: "config.log.redact_run_evidence", Value: json.RawMessage(`false`), Reason: "Debug raw logs."},
+	}
+
+	got := validateAndFilterAIAgentProposals(rawProposals, httpScript)
+	if len(got) != 7 {
+		t.Fatalf("expected 7 valid proposals, got %d: %+v", len(got), got)
+	}
+
+	// Verify sensitive fields NEVER expose baseline_value.
+	byPath := make(map[string]AIAgentSettingProposal, len(got))
+	for _, prop := range got {
+		byPath[prop.Path] = prop
+	}
+	if p := byPath["config.http.auth.password"]; p.BaselineValue != nil || p.ProposedValue != "{{secret.CHECKOUT_PASS}}" {
+		t.Fatalf("password proposal leaked baseline or wrong value: %+v", p)
+	}
+	if p := byPath["config.http.proxy.username"]; p.BaselineValue != nil || p.ProposedValue != "" {
+		t.Fatalf("proxy username proposal leaked baseline or wrong value: %+v", p)
+	}
+	if encoded, _ := json.Marshal(got); strings.Contains(string(encoded), "SUPER_SECRET_PASSWORD_123") || strings.Contains(string(encoded), "svc-proxy-user") {
+		t.Fatalf("encoded proposals leaked baseline credentials: %s", string(encoded))
+	}
+
+	// Verify caution flags and reasons.
+	for _, riskyPath := range []string{
+		"config.http.tls.insecure_skip_verify",
+		"config.http.tls.min_version",
+		"config.error_handling.continue_on_error",
+		"config.log.redact_run_evidence",
+	} {
+		if p := byPath[riskyPath]; !p.Caution || strings.TrimSpace(p.CautionReason) == "" {
+			t.Fatalf("expected caution=true with caution_reason for %s, got %+v", riskyPath, p)
+		}
+	}
+	if byPath["config.think_time.multiplier"].Caution {
+		t.Fatalf("unexpected caution on safe think_time.multiplier")
+	}
+
+	// HTTP script with nested ws_connect enables config.websocket.* proposals.
+	httpWithWS := &dsl.Script{
+		Name:     "WS inside HTTP",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Actions: []dsl.Action{{
+			Name: "Block",
+			Type: "if",
+			Control: &dsl.ControlFlow{
+				Steps: []dsl.Action{{Name: "Socket", Type: "ws_connect", Target: "wss://ws.internal"}},
+			},
+		}},
+	}
+	wsProps := validateAndFilterAIAgentProposals([]rawAIAgentProposal{{
+		Path:   "config.websocket.read_timeout_ms",
+		Value:  json.RawMessage(`8000`),
+		Reason: "Increase WS read timeout.",
+	}}, httpWithWS)
+	if len(wsProps) != 1 || wsProps[0].Path != "config.websocket.read_timeout_ms" {
+		t.Fatalf("expected websocket proposal when nested ws_connect exists, got %+v", wsProps)
+	}
+
+	// End-to-end audit check: audit event logs proposal_paths ONLY, never proposed values.
+	store := newAIAgentTestStore(t)
+	server := newAIAgentTestServer(t, ServerConfig{Store: store})
+	t.Setenv("APEXLOAD_AGENT_KEY_AUDIT", "audit-key")
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		argsBytes, _ := json.Marshal(map[string]any{
+			"proposals": []map[string]any{{
+				"path":   "config.http.auth.password",
+				"value":  "{{secret.UNIQUE_AUDIT_SECRET_REF}}",
+				"reason": "Store credential in project secrets.",
+			}},
+		})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "gpt-4o-mini",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "Updated credential reference.",
+					"tool_calls": []map[string]any{{
+						"id":   "call_audit",
+						"type": "function",
+						"function": map[string]any{
+							"name":      aiAgentProposalToolName,
+							"arguments": string(argsBytes),
+						},
+					}},
+				},
+			}},
+		})
+	}))
+	defer stub.Close()
+
+	updateTestAIAgentSystemSettings(t, server, AIAgentSettings{
+		Enabled:      true,
+		Provider:     aiAgentProviderOpenAICompatible,
+		BaseURL:      stub.URL + "/v1",
+		Model:        "gpt-4o-mini",
+		APIKeyEnvVar: "APEXLOAD_AGENT_KEY_AUDIT",
+	})
+
+	chatBody, _ := json.Marshal(map[string]any{
+		"message": "Protect password",
+		"script":  httpScript,
+	})
+	chatReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", bytes.NewReader(chatBody))
+	chatReq.Header.Set("Content-Type", "application/json")
+	chatResp := httptest.NewRecorder()
+	server.mux.ServeHTTP(chatResp, chatReq)
+	if chatResp.Code != http.StatusOK {
+		t.Fatalf("audit chat status = %d body=%s", chatResp.Code, chatResp.Body.String())
+	}
+	events, err := store.ListAuditEvents(storage.AuditEventFilter{Action: "ai.agent.chat", Limit: 10})
+	if err != nil || len(events) == 0 {
+		t.Fatalf("ListAuditEvents = (%v, %d), want >=1 event", err, len(events))
+	}
+	detailsJSON, _ := json.Marshal(events[0].Details)
+	if !strings.Contains(string(detailsJSON), "config.http.auth.password") {
+		t.Fatalf("expected proposal_paths in audit event details, got %s", string(detailsJSON))
+	}
+	if strings.Contains(string(detailsJSON), "UNIQUE_AUDIT_SECRET_REF") || strings.Contains(string(detailsJSON), "SUPER_SECRET_PASSWORD_123") {
+		t.Fatalf("audit event leaked proposal/baseline value: %s", string(detailsJSON))
 	}
 }

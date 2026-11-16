@@ -22,6 +22,26 @@ import {
 } from './settingsPageFormatters'
 import type { CapacitySettingsSubsectionId, SettingsSectionId } from './settingsSectionLayout'
 
+export type AIAgentProviderId = 'openai_compatible' | 'anthropic' | 'gemini'
+
+export const AI_AGENT_DEFAULT_BASE_URLS: Record<AIAgentProviderId, string> = {
+  openai_compatible: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+}
+
+export function normalizeAIAgentProviderId(provider?: string): string {
+  const normalized = (provider ?? 'openai_compatible').trim().toLowerCase().replace(/-/g, '_')
+  return normalized || 'openai_compatible'
+}
+
+export function defaultAIAgentBaseUrlForProvider(provider?: string): string {
+  const normalized = normalizeAIAgentProviderId(provider)
+  if (normalized === 'anthropic') return AI_AGENT_DEFAULT_BASE_URLS.anthropic
+  if (normalized === 'gemini') return AI_AGENT_DEFAULT_BASE_URLS.gemini
+  return AI_AGENT_DEFAULT_BASE_URLS.openai_compatible
+}
+
 export const DEFAULT_SETTINGS: DashboardSystemSettings = {
   general: {
     api_endpoint: ':8080',
@@ -811,9 +831,9 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
   }
   if (settings.ai_agent) {
     const ai = settings.ai_agent
-    const provider = (ai.provider ?? 'openai_compatible').trim().toLowerCase().replace(/-/g, '_')
-    if (provider !== 'openai_compatible') {
-      push('integrations', 'ai-agent', 'ai_agent.provider', 'AI agent provider must be openai_compatible.')
+    const provider = normalizeAIAgentProviderId(ai.provider)
+    if (provider !== 'openai_compatible' && provider !== 'anthropic' && provider !== 'gemini') {
+      push('integrations', 'ai-agent', 'ai_agent.provider', 'AI agent provider must be openai_compatible, anthropic, or gemini.')
     }
     const baseUrl = ai.base_url?.trim() || ''
     if (!baseUrl) {
@@ -840,8 +860,9 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     if (!Number.isInteger(maxTokens) || maxTokens < 64 || maxTokens > 8192) {
       push('integrations', 'ai-agent', 'ai_agent.max_tokens', 'AI agent max tokens must be an integer between 64 and 8192.')
     }
-    if (ai.temperature !== undefined && (!Number.isFinite(ai.temperature) || ai.temperature < 0 || ai.temperature > 2)) {
-      push('integrations', 'ai-agent', 'ai_agent.temperature', 'AI agent temperature must be a number between 0 and 2.')
+    const maxTemperature = provider === 'anthropic' ? 1 : 2
+    if (ai.temperature !== undefined && (!Number.isFinite(ai.temperature) || ai.temperature < 0 || ai.temperature > maxTemperature)) {
+      push('integrations', 'ai-agent', 'ai_agent.temperature', `AI agent temperature must be a number between 0 and ${maxTemperature}.`)
     }
     const envVar = ai.api_key_env_var?.trim() || ''
     if (envVar && !/^APEXLOAD_[A-Za-z0-9_]+$/.test(envVar)) {
@@ -976,8 +997,8 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...DEFAULT_SETTINGS.ai_agent!,
       ...settings.ai_agent,
       enabled: Boolean(settings.ai_agent?.enabled),
-      provider: settings.ai_agent?.provider || DEFAULT_SETTINGS.ai_agent!.provider,
-      base_url: settings.ai_agent?.base_url ?? DEFAULT_SETTINGS.ai_agent!.base_url,
+      provider: normalizeAIAgentProviderId(settings.ai_agent?.provider || DEFAULT_SETTINGS.ai_agent!.provider),
+      base_url: settings.ai_agent?.base_url?.trim() || defaultAIAgentBaseUrlForProvider(settings.ai_agent?.provider || DEFAULT_SETTINGS.ai_agent!.provider),
       timeout_seconds: Number(settings.ai_agent?.timeout_seconds || DEFAULT_SETTINGS.ai_agent!.timeout_seconds),
       max_tokens: Number(settings.ai_agent?.max_tokens || DEFAULT_SETTINGS.ai_agent!.max_tokens),
     },

@@ -3,6 +3,11 @@ import { useState } from 'react'
 import { useSystemApi } from '../hooks/api/useSystemApi'
 import type { AIAgentTestConnectionResponse, DashboardAIAgentSettings } from '../types/settings'
 import { getErrorMessage } from '../utils/errorUtils'
+import {
+  AI_AGENT_DEFAULT_BASE_URLS,
+  defaultAIAgentBaseUrlForProvider,
+  normalizeAIAgentProviderId,
+} from './settingsPageModel'
 
 type AIAgentIntegrationPanelProps = {
   value: DashboardAIAgentSettings
@@ -14,7 +19,7 @@ type AIAgentIntegrationPanelProps = {
   fieldIssues?: (field: string) => string[]
 }
 
-const DEFAULT_AI_AGENT_BASE_URL = 'https://api.openai.com/v1'
+const KNOWN_AI_AGENT_DEFAULT_URLS = new Set<string>(Object.values(AI_AGENT_DEFAULT_BASE_URLS))
 
 export default function AIAgentIntegrationPanel({
   value,
@@ -134,13 +139,26 @@ export default function AIAgentIntegrationPanel({
       ? 'Key storage unavailable on controller; set APEXLOAD_WRAPPING_MASTER_KEY or use an APEXLOAD_* environment variable.'
       : 'No stored API key configured.'
 
+  const normalizedProvider = normalizeAIAgentProviderId(value.provider)
+  const defaultBaseUrlForCurrent = defaultAIAgentBaseUrlForProvider(normalizedProvider)
+  const maxTemperature = normalizedProvider === 'anthropic' ? 1 : 2
+
+  const handleProviderChange = (nextProvider: string) => {
+    const trimmedBaseUrl = (value.base_url ?? '').trim().replace(/\/+$/, '')
+    const shouldSwitchBaseUrl = trimmedBaseUrl === '' || KNOWN_AI_AGENT_DEFAULT_URLS.has(trimmedBaseUrl)
+    update({
+      provider: nextProvider,
+      ...(shouldSwitchBaseUrl ? { base_url: defaultAIAgentBaseUrlForProvider(nextProvider) } : {}),
+    })
+  }
+
   return (
     <div className="settings-subsection">
       <div className="settings-manager-summary">
         <div>
           <span className="setting-label">AI agent</span>
           <span className="setting-desc">
-            Connect an OpenAI-compatible model endpoint for advisory Runtime settings explanations inside Script editor.
+            Connect an OpenAI-compatible, Anthropic, or Google Gemini endpoint for advisory Runtime settings explanations and opt-in setting proposals inside Script editor.
           </span>
         </div>
         <strong>{value.enabled ? 'Enabled' : 'Disabled'}</strong>
@@ -172,11 +190,13 @@ export default function AIAgentIntegrationPanel({
           {...providerField.props}
           className="settings-input"
           aria-label="AI agent provider"
-          value={value.provider || 'openai_compatible'}
+          value={normalizedProvider}
           disabled={!canEdit}
-          onChange={event => update({ provider: event.target.value })}
+          onChange={event => handleProviderChange(event.target.value)}
         >
           <option value="openai_compatible">OpenAI-compatible REST API</option>
+          <option value="anthropic">Anthropic Messages API</option>
+          <option value="gemini">Google Gemini API</option>
         </select>
         {providerField.issues}
       </div>
@@ -184,7 +204,7 @@ export default function AIAgentIntegrationPanel({
       <div className="setting-row">
         <div className="setting-info">
           <span className="setting-label">Base URL</span>
-          <span className="setting-desc">Root API URL ending before /chat/completions. Cross-origin redirects and egress proxies are disabled.</span>
+          <span className="setting-desc">Root API URL (before /chat/completions, /messages, or :generateContent). Cross-origin redirects and egress proxies are disabled.</span>
         </div>
         <input
           {...baseURLField.props}
@@ -193,7 +213,7 @@ export default function AIAgentIntegrationPanel({
           value={value.base_url ?? ''}
           disabled={!canEdit}
           onChange={event => update({ base_url: event.target.value })}
-          placeholder={DEFAULT_AI_AGENT_BASE_URL}
+          placeholder={defaultBaseUrlForCurrent}
         />
         {baseURLField.issues}
       </div>
@@ -348,7 +368,7 @@ export default function AIAgentIntegrationPanel({
       <div className="setting-row">
         <div className="setting-info">
           <span className="setting-label">Temperature</span>
-          <span className="setting-desc">Optional sampling temperature (0–2). Leave blank to omit and use the provider default.</span>
+          <span className="setting-desc">Optional sampling temperature (0–{maxTemperature}). Leave blank to omit and use the provider default.</span>
         </div>
         <input
           {...temperatureField.props}
@@ -356,7 +376,7 @@ export default function AIAgentIntegrationPanel({
           aria-label="AI agent temperature"
           type="number"
           min={0}
-          max={2}
+          max={maxTemperature}
           step={0.1}
           value={value.temperature ?? ''}
           placeholder="Provider default"

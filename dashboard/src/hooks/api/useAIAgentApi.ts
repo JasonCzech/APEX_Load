@@ -47,11 +47,22 @@ export interface AIAgentChatRequest {
   page_context?: AIAgentPageContext
 }
 
+export interface AIAgentSettingProposal {
+  path: string
+  label: string
+  baseline_value?: unknown
+  proposed_value: unknown
+  reason: string
+  caution?: boolean
+  caution_reason?: string
+}
+
 export interface AIAgentChatResponse {
   reply: string
   provider: string
   model: string
   usage?: AIAgentTokenUsage
+  proposals?: AIAgentSettingProposal[]
 }
 
 const AI_AGENT_CHAT_TIMEOUT_MS = 135_000

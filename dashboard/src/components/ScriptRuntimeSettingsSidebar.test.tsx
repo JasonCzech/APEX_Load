@@ -681,4 +681,146 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     })
     expect(mockAgentApi.sendAIAgentChat).toHaveBeenCalledTimes(1)
   })
+
+  it('renders proposal cards, applies scalar changes to draft, requires 2-step confirm for caution, re-enables on Undo, and blocks stale baselines', async () => {
+    const { withScriptFieldValue } = await import('./scriptFieldPath')
+    let draftScript: ScriptDefinition = {
+      name: 'Checkout HTTP',
+      version: '1.0',
+      protocol: 'http',
+      config: {
+        base_url: 'https://checkout.internal',
+        http: {
+          tls: { min_version: '1.2' },
+          auth: { type: 'basic', password: 'SUPER_RAW_PASSWORD_MUST_NOT_SHOW' },
+        },
+      },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: '/' }],
+    }
+
+    mockAgentApi.sendAIAgentChat.mockResolvedValue({
+      reply: 'Upgrade minimum TLS and swap credential to a secret ref.',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+      proposals: [
+        {
+          path: 'config.http.tls.min_version',
+          label: 'Minimum TLS version',
+          baseline_value: '1.2',
+          proposed_value: '1.3',
+          reason: 'Require TLS 1.3.',
+        },
+        {
+          path: 'config.http.tls.insecure_skip_verify',
+          label: 'Skip server certificate verification',
+          baseline_value: null,
+          proposed_value: true,
+          reason: 'Test self-signed target.',
+          caution: true,
+          caution_reason: 'Disables TLS certificate chain and hostname verification.',
+        },
+        {
+          path: 'config.http.auth.password',
+          label: 'Authentication password',
+          baseline_value: null,
+          proposed_value: '{{secret.API_PASS}}',
+          reason: 'Avoid plaintext credential in script.',
+        },
+      ],
+    })
+
+    const onUpdateField = vi.fn((path: string, value: unknown) => {
+      draftScript = withScriptFieldValue(draftScript, path, value)
+    })
+
+    const renderSidebar = async () => {
+      await act(async () => {
+        root.render(
+          <ScriptRuntimeSettingsSidebar
+            activeTab="agent"
+            onSelectTab={vi.fn()}
+            onUpdateField={onUpdateField}
+            activeSection="http"
+            activeGroupId="security_proxy_auth"
+            script={draftScript}
+            scriptId="script-proposals"
+            projectId="proj-1"
+            selectedFieldPath="config.http.tls.min_version"
+          />,
+        )
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await renderSidebar()
+
+    const composer = container.querySelector('textarea[aria-label="Ask the AI agent about runtime settings"]') as HTMLTextAreaElement
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+    await act(async () => {
+      nativeSetter?.call(composer, 'Harden TLS and secret handling')
+      composer.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const form = container.querySelector('form.runtime-agent-composer') as HTMLFormElement
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+
+    const cards = Array.from(container.querySelectorAll('[data-testid="runtime-agent-proposal-card"]'))
+    expect(cards).toHaveLength(3)
+    expect(container.textContent).not.toContain('SUPER_RAW_PASSWORD_MUST_NOT_SHOW')
+
+    const passwordCard = container.querySelector('[data-proposal-path="config.http.auth.password"]') as HTMLElement
+    expect(passwordCard.textContent).toContain('Configured → {{secret.API_PASS}}')
+
+    // Normal proposal: 1-click Apply updates draft and marks card Applied.
+    const tlsCard = container.querySelector('[data-proposal-path="config.http.tls.min_version"]') as HTMLElement
+    expect(tlsCard.textContent).toContain('1.2 → 1.3')
+    const tlsApply = tlsCard.querySelector('button') as HTMLButtonElement
+    expect(tlsApply.textContent).toBe('Apply to draft')
+    await act(async () => {
+      tlsApply.click()
+    })
+    expect(onUpdateField).toHaveBeenCalledWith('config.http.tls.min_version', '1.3')
+    await renderSidebar()
+    expect(container.querySelector('[data-proposal-path="config.http.tls.min_version"] [data-testid="runtime-agent-proposal-applied"]')?.textContent).toBe('Applied')
+
+    // Simulating Undo reverts live value back to 1.2 and re-enables Apply to draft.
+    draftScript = withScriptFieldValue(draftScript, 'config.http.tls.min_version', '1.2')
+    await renderSidebar()
+    expect(container.querySelector('[data-proposal-path="config.http.tls.min_version"] button')?.textContent).toBe('Apply to draft')
+
+    // Simulating a manual edit to 1.1 marks the proposal stale and blocks Apply.
+    draftScript = withScriptFieldValue(draftScript, 'config.http.tls.min_version', '1.1')
+    await renderSidebar()
+    const staleCard = container.querySelector('[data-proposal-path="config.http.tls.min_version"]') as HTMLElement
+    expect(staleCard.querySelector('[data-testid="runtime-agent-proposal-stale"]')?.textContent).toContain('Field changed since this reply')
+    expect(staleCard.querySelector('button')).toBeNull()
+
+    // Caution proposal requires 2-step Confirm apply (Cancel aborts cleanly).
+    const cautionCard = container.querySelector('[data-proposal-path="config.http.tls.insecure_skip_verify"]') as HTMLElement
+    expect(cautionCard.querySelector('[data-testid="runtime-agent-proposal-caution"]')?.textContent).toContain('Disables TLS certificate chain')
+    const initialCalls = onUpdateField.mock.calls.length
+    await act(async () => {
+      (cautionCard.querySelector('button') as HTMLButtonElement).click()
+    })
+    expect(onUpdateField).toHaveBeenCalledTimes(initialCalls)
+    const cautionButtons = Array.from(container.querySelectorAll('[data-proposal-path="config.http.tls.insecure_skip_verify"] button'))
+    expect(cautionButtons.map(b => b.textContent)).toEqual(['Confirm apply', 'Cancel'])
+
+    await act(async () => {
+      (cautionButtons[1] as HTMLButtonElement).click()
+    })
+    expect(onUpdateField).toHaveBeenCalledTimes(initialCalls)
+
+    await act(async () => {
+      (container.querySelector('[data-proposal-path="config.http.tls.insecure_skip_verify"] button') as HTMLButtonElement).click()
+    })
+    const confirmBtn = Array.from(container.querySelectorAll('[data-proposal-path="config.http.tls.insecure_skip_verify"] button')).find(b => b.textContent === 'Confirm apply') as HTMLButtonElement
+    await act(async () => {
+      confirmBtn.click()
+    })
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.http.tls.insecure_skip_verify', true)
+  })
 })

@@ -188,4 +188,49 @@ describe('AIAgentIntegrationPanel', () => {
     expect(failNode?.textContent).toContain('Connection failed')
     expect(failNode?.textContent).toContain('HTTP 401')
   })
+
+  it('supports switching providers, auto-updating default base URLs while preserving custom endpoints, and caps Anthropic temperature at 1', async () => {
+    const onChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <AIAgentIntegrationPanel
+          value={{ ...baseSettings, base_url: 'https://api.openai.com/v1' }}
+          onChange={onChange}
+        />,
+      )
+    })
+
+    const providerSelect = container.querySelector('select[aria-label="AI agent provider"]') as HTMLSelectElement
+    const options = Array.from(providerSelect.options).map(o => o.value)
+    expect(options).toEqual(['openai_compatible', 'anthropic', 'gemini'])
+
+    const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      nativeSelectSetter?.call(providerSelect, 'anthropic')
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'anthropic',
+      base_url: 'https://api.anthropic.com/v1',
+    }))
+
+    await act(async () => {
+      root.render(
+        <AIAgentIntegrationPanel
+          value={{ ...baseSettings, provider: 'anthropic', base_url: 'https://proxy.corp.internal/ai' }}
+          onChange={onChange}
+        />,
+      )
+    })
+    const tempInput = container.querySelector('input[aria-label="AI agent temperature"]') as HTMLInputElement
+    expect(tempInput.max).toBe('1')
+    await act(async () => {
+      nativeSelectSetter?.call(providerSelect, 'gemini')
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      provider: 'gemini',
+      base_url: 'https://proxy.corp.internal/ai',
+    }))
+  })
 })

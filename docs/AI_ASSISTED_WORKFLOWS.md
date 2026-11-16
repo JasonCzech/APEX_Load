@@ -99,10 +99,11 @@ The bridge's default toolset, `agent`, is the curated result tools (`apex_run_br
 
 ## Runtime Settings AI Agent
 
-System administrators can configure an optional advisory LLM companion under **Settings → AI agent** (`openai_compatible` endpoints). The integration is disabled by default (`enabled: false`), remains subject to `APEXLOAD_AI_ENABLED` and `APEXLOAD_AI_DISABLED_PROJECTS` policy controls (`APEXLOAD_AI_ALLOWED_PROVIDERS` permits `openai_compatible` unless an explicit allowlist omits it), and uses direct HTTP/HTTPS transport without reading proxy environment variables (`https` required in production unless `APEXLOAD_AI_AGENT_ALLOW_INSECURE_HTTP=true`, custom CAs supported via `ca_cert_file`, cross-origin redirects blocked).
+System administrators can configure an optional advisory LLM companion under **Settings → AI agent** supporting `openai_compatible`, `anthropic`, and `gemini` wire protocols. The integration is disabled by default (`enabled: false`), remains subject to `APEXLOAD_AI_ENABLED` and `APEXLOAD_AI_DISABLED_PROJECTS` policy controls (`APEXLOAD_AI_ALLOWED_PROVIDERS` permits configured agent providers unless an explicit allowlist omits them), and uses direct HTTP/HTTPS transport without reading proxy environment variables (`https` required in production unless `APEXLOAD_AI_AGENT_ALLOW_INSECURE_HTTP=true`, custom CAs supported via `ca_cert_file`, cross-origin redirects blocked). Gemini requests pass the API key via `x-goog-api-key` header (never query strings) and filter out `thought: true` reasoning parts.
 
 - **Sealed credentials**: A write-only API key stored via **Settings → AI agent** is envelope-encrypted with `pkg/keywrap` outside `system_settings`, AAD-bound to provider and normalized `base_url`, and takes precedence over `APEXLOAD_*` controller environment variables (`api_key_env_var`).
 - **Context minimization**: Runtime-settings chat requests send only selected catalog field metadata/help, active protocol/group context, host-masked script `config` structure (`<host>` preserving scheme and ports, header/capability values redacted to `[present]`, credentials stripped via `pkg/scriptdisclosure`), and scrubbed config validation warnings—never action paths or bodies, parameters, CSV datasets, or environment values.
+- **Validated setting proposals**: Providers may emit `propose_setting_changes` tool calls, which `pkg/api/ai_agent_proposals.go` strictly validates against author-scope scalar `pkg/dsl` catalog entries (blocking unknown/retired/non-scalar paths, out-of-range numbers, invalid enums, redaction sentinels, no-ops, and plaintext literals on `Secret`/`ImportReference`/`Sealed == "always"` fields) before returning opt-in **Apply to draft** cards (`Confirm apply` required for `caution` changes). Audit logs record only `proposal_paths` (never values).
 - **Route contracts and RBAC**: Project-editor chat, global viewer status availability, and admin-only credential/connection-test endpoints are declared in the generated API reference (`docs/swagger.yaml` and `GET /api/v1/docs/endpoint-catalog`).
 
 ## Verification
@@ -111,7 +112,7 @@ Current backend evidence:
 
 - `pkg/api/ai_assistance.go`
 - `pkg/api/ai_assistance_test.go`
-- `pkg/api/ai_agent_settings.go`, `pkg/api/ai_agent_credentials.go`, `pkg/api/ai_agent_provider.go`, `pkg/api/ai_agent_context.go`, `pkg/api/ai_agent_handlers.go`, `pkg/api/ai_agent_test.go`
+- `pkg/api/ai_agent_settings.go`, `pkg/api/ai_agent_credentials.go`, `pkg/api/ai_agent_provider.go`, `pkg/api/ai_agent_proposals.go`, `pkg/api/ai_agent_context.go`, `pkg/api/ai_agent_handlers.go`, `pkg/api/ai_agent_test.go`
 - `pkg/api/authoring_ai_guardrails.go`
 - `pkg/api/c4_analysis_integrations_test.go`
 

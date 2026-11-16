@@ -9709,6 +9709,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onAskAgentAboutSetting={runtimeCompanion.askAgentAboutSetting}
                 onClearSelection={runtimeCompanion.clearSelectedField}
                 onSelectTab={runtimeCompanion.setActiveTab}
+                onUpdateField={updateField}
                 parityEntries={importSummary.runtimeSettingsParity}
                 paritySummary={runtimeSettingParitySummary}
                 pendingPromptSeed={runtimeCompanion.pendingPromptSeed}

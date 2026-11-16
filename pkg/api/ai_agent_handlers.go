@@ -67,12 +67,13 @@ type AIAgentChatRequest struct {
 }
 
 // AIAgentChatResponse returns the advisory plain-text reply from the configured
-// provider along with token accounting.
+// provider along with validated setting proposals and token accounting.
 type AIAgentChatResponse struct {
-	Reply    string             `json:"reply"`
-	Provider string             `json:"provider"`
-	Model    string             `json:"model"`
-	Usage    *AIAgentTokenUsage `json:"usage,omitempty"`
+	Reply     string                   `json:"reply"`
+	Provider  string                   `json:"provider"`
+	Model     string                   `json:"model"`
+	Usage     *AIAgentTokenUsage       `json:"usage,omitempty"`
+	Proposals []AIAgentSettingProposal `json:"proposals,omitempty"`
 }
 
 type aiAgentLimiter struct {
@@ -408,10 +409,11 @@ func (s *Server) handleAIAgentChat(w http.ResponseWriter, r *http.Request) {
 
 	extendAIAgentWriteDeadline(w, settings.TimeoutSeconds)
 	result, callErr := provider.Complete(r.Context(), settings, apiKey, aiAgentCompletionRequest{
-		SystemPrompt: composeAIAgentSystemPrompt(settings.SystemPrompt),
-		Messages:     messages,
-		MaxTokens:    settings.MaxTokens,
-		Temperature:  settings.Temperature,
+		SystemPrompt:    composeAIAgentSystemPrompt(settings.SystemPrompt),
+		Messages:        messages,
+		MaxTokens:       settings.MaxTokens,
+		Temperature:     settings.Temperature,
+		EnableProposals: true,
 	})
 	if callErr != nil {
 		outcome := "provider_error"
@@ -432,11 +434,35 @@ func (s *Server) handleAIAgentChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	proposals := validateAndFilterAIAgentProposals(result.Proposals, sourceScript)
+	reply := strings.TrimSpace(result.Reply)
+	if reply == "" {
+		if len(proposals) > 0 {
+			reply = "Prepared suggested runtime setting changes below for your review."
+		} else {
+			s.recordAuditEvent(r, "ai.agent.chat", "failed", "script", strings.TrimSpace(req.ScriptID), projectID, map[string]any{
+				"provider": settings.Provider,
+				"model":    result.Model,
+				"outcome":  "invalid_proposals",
+			})
+			writeAIAgentPublicServerError(w, http.StatusBadGateway, "AI provider returned no valid explanation or editable setting proposals", errors.New("provider returned only rejected setting proposals"))
+			return
+		}
+	}
+
 	details := map[string]any{
 		"provider":   settings.Provider,
 		"model":      result.Model,
 		"latency_ms": result.UpstreamMS,
 		"outcome":    "ok",
+	}
+	if len(proposals) > 0 {
+		proposalPaths := make([]string, len(proposals))
+		for i, prop := range proposals {
+			proposalPaths[i] = prop.Path
+		}
+		// Audit only paths; never log proposed/baseline values so secret refs/literals stay off audit trails.
+		details["proposal_paths"] = proposalPaths
 	}
 	if result.Usage != nil {
 		details["prompt_tokens"] = result.Usage.PromptTokens
@@ -445,9 +471,10 @@ func (s *Server) handleAIAgentChat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "ai.agent.chat", "success", "script", strings.TrimSpace(req.ScriptID), projectID, details)
 	writeJSON(w, http.StatusOK, AIAgentChatResponse{
-		Reply:    result.Reply,
-		Provider: settings.Provider,
-		Model:    result.Model,
-		Usage:    result.Usage,
+		Reply:     reply,
+		Provider:  settings.Provider,
+		Model:     result.Model,
+		Usage:     result.Usage,
+		Proposals: proposals,
 	})
 }

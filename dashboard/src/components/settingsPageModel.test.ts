@@ -473,5 +473,35 @@ describe('settingsPageModel', () => {
       },
     })
     expect(valid).toEqual([])
+
+    const anthropicNormalized = normalizeDashboardSystemSettings({
+      ...DEFAULT_SETTINGS,
+      ai_agent: { enabled: true, provider: 'anthropic', base_url: '', model: 'claude-sonnet-4-5' },
+    })
+    expect(anthropicNormalized.ai_agent?.base_url).toBe('https://api.anthropic.com/v1')
+
+    const anthropicTooHot = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      ai_agent: {
+        enabled: true,
+        provider: 'anthropic',
+        base_url: 'https://api.anthropic.com/v1',
+        model: 'claude-sonnet-4-5',
+        temperature: 1.4,
+      },
+    })
+    expect(anthropicTooHot.map(i => i.field)).toContain('ai_agent.temperature')
+
+    const geminiOK = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      ai_agent: {
+        enabled: true,
+        provider: 'gemini',
+        base_url: 'https://generativelanguage.googleapis.com/v1beta',
+        model: 'gemini-2.5-flash',
+        temperature: 1.4,
+      },
+    })
+    expect(geminiOK).toEqual([])
   })
 })
