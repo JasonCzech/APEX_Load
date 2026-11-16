@@ -241,3 +241,31 @@ test('a project-only run keeps attachment provenance and links to its table afte
   expect(current.state).toBe('active')
   expect(current.stats?.counts?.available).toBe(1)
 })
+
+test('a project table is saved as a new data pool from its detail, and the pool opens', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const collection = `/api/v1/projects/${workspace.projectId}/live-tables`
+  const table = await json(await request.post(collection, { data: { name: 'Work to keep', profile: 'native_queue', columns: ['id'], limits: { max_rows: 10, max_bytes: 8192 } } })) as unknown as ProjectLiveTableView
+  await json(await request.post(`${collection}/${table.id}/mutations`, { data: { idempotency_key: randomUUID(), issued_at: new Date().toISOString(), expected_instance_id: table.instance_id, expected_revision: '0', operation: 'append', values: { id: 'kept-row' } } }))
+  await page.goto(`/#/shared-assets?section=test-data&resourceId=${table.id}&${scopeQuery(workspace)}`)
+  await page.reload()
+  const detail = page.getByRole('region', { name: 'Project live table details' })
+  await expect(detail.getByRole('heading', { name: 'Work to keep', exact: true })).toBeVisible()
+  await detail.getByText('Save as data pool', { exact: true }).first().click()
+  const form = detail.getByRole('group', { name: 'Save the rows as a new data pool' })
+  await form.getByLabel('Data pool name', { exact: true }).fill('Kept work')
+  const saved = mutation(page, 'POST', `${collection}/${table.id}/save-as-pool`)
+  await form.getByRole('button', { name: 'Save as data pool', exact: true }).click()
+  expect((await saved).status()).toBe(201)
+  await expect(form).toContainText('Saved 1 row as data pool "Kept work"')
+  // The new pool is listed beside the table, as a snapshot.
+  await expect(page.locator('.settings-release-row').filter({ hasText: 'Kept work' }).locator('.test-data-badge')).toHaveText('Snapshot')
+  await form.getByRole('button', { name: 'Open Kept work', exact: true }).click()
+  await expect(page.getByText('Rows of Kept work').first()).toBeVisible()
+  // The table itself is unchanged.
+  const current = await json(await request.get(`${collection}/${table.id}`)) as unknown as ProjectLiveTableView
+  expect(current.stats?.counts?.available).toBe(1)
+})
+

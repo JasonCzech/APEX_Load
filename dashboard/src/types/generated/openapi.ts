@@ -195444,6 +195444,63 @@ export interface operations {
       };
     };
   };
+  "handleSaveProjectLiveTableAsPool": {
+    parameters: {
+      "path": {
+        "id": string;
+        "tableID": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "expected_instance_id": string;
+          "idempotency_key": string;
+          "output_pool_name": string;
+        };
+      };
+    };
+    responses: {
+      "2XX": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleSaveReportAnnotations": {
     parameters: {
       "path": {
@@ -244002,6 +244059,9 @@ export interface paths {
   };
   "/api/v1/projects/{id}/live-tables/{tableID}/rows": {
     "get": operations["handleProjectLiveTableRows"];
+  };
+  "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool": {
+    "post": operations["handleSaveProjectLiveTableAsPool"];
   };
   "/api/v1/projects/{id}/monitor-sources": {
     "get": operations["handleMonitorSources"];

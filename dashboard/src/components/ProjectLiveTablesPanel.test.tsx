@@ -11,7 +11,7 @@ import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { ProjectLiveTableView } from '../types/projectLiveTables'
 import type { Project } from '../types'
 
-const { api } = vi.hoisted(() => ({ api: { listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), listDataPools: vi.fn(), getDataPool: vi.fn(), createProjectLiveTable: vi.fn(), getProjectLiveTableRows: vi.fn(), mutateProjectLiveTable: vi.fn(), changeProjectLiveTableLifecycle: vi.fn(), exportProjectLiveTable: vi.fn() } }))
+const { api } = vi.hoisted(() => ({ api: { listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), listDataPools: vi.fn(), getDataPool: vi.fn(), createProjectLiveTable: vi.fn(), getProjectLiveTableRows: vi.fn(), mutateProjectLiveTable: vi.fn(), changeProjectLiveTableLifecycle: vi.fn(), exportProjectLiveTable: vi.fn(), saveProjectLiveTableAsPool: vi.fn() } }))
 vi.mock('../hooks/useApi', () => ({ useApi: () => api }))
 // What uses each asset is read by its own hook; tests set it directly.
 const sharedAssetUsage = vi.hoisted(() => ({ value: null as import('../types/sharedAssets').SharedAssetUsage | null, refresh: vi.fn() }))
@@ -404,3 +404,96 @@ it('shows who can create empty project live tables and renders EmptyState when n
   expect(container.textContent).toContain('No runs attached.')
   expect(container.textContent).toContain('Runs that bind this table are listed here while they are attached.')
 })
+
+it('saves the table as a new data pool, keeps one request identity through an uncertain failure, and opens the pool', async () => {
+  const pool = { id: 'pool-saved', name: 'Shared work snapshot', project_id: 'project', created_at: '', updated_at: '' }
+  api.saveProjectLiveTableAsPool
+    .mockRejectedValueOnce(new TypeError('Network disconnected'))
+    .mockResolvedValueOnce({ data_pool: pool, row_count: 1, replayed: true })
+  await open()
+  const details = container.querySelector<HTMLDetailsElement>('.project-live-table-save-as-pool')!
+  expect(details.textContent).toContain('The table is not changed.')
+  expect(details.textContent).toContain('without the audit')
+  const name = details.querySelector<HTMLInputElement>('input')!
+  expect(name.value).toBe('Shared work snapshot')
+  await click('Save as data pool')
+  const first = api.saveProjectLiveTableAsPool.mock.calls[0]
+  expect(first.slice(0, 2)).toEqual(['project', 'table'])
+  expect(first[2]).toMatchObject({ expected_instance_id: 'instance', output_pool_name: 'Shared work snapshot' })
+  expect(first[2].idempotency_key).toMatch(/^[\da-f-]{36}$/)
+  expect(details.textContent).toContain('The data pool may have been created.')
+  // Trying again repeats the same request, so it can never make a second pool.
+  api.listDataPools.mockResolvedValue({ data_pools: [pool] })
+  await click('Save again')
+  expect(api.saveProjectLiveTableAsPool.mock.calls[1][2]).toEqual(first[2])
+  expect(details.textContent).toContain('Already saved 1 row as data pool "Shared work snapshot".')
+  await click('Open Shared work snapshot')
+  expect(container.querySelector('[aria-label="Data pool details"]')).not.toBeNull()
+})
+
+it('starts a new save, and names the pool to check, when the name changes after an uncertain failure', async () => {
+  api.saveProjectLiveTableAsPool.mockRejectedValueOnce(new ApiError('internal server error', 503, { error: 'internal server error', ref: 'req-1' }))
+  await open()
+  const details = container.querySelector<HTMLDetailsElement>('.project-live-table-save-as-pool')!
+  await click('Save as data pool')
+  const firstKey = api.saveProjectLiveTableAsPool.mock.calls[0][2].idempotency_key
+  await act(async () => changeInput(details.querySelector<HTMLInputElement>('input')!, 'Another name'))
+  expect(details.textContent).toContain('The earlier save may have created a data pool named "Shared work snapshot".')
+  api.saveProjectLiveTableAsPool.mockResolvedValueOnce({ data_pool: { id: 'p2', name: 'Another name', created_at: '', updated_at: '' }, row_count: 1, revision: '1', replayed: false })
+  await click('Save as data pool')
+  expect(api.saveProjectLiveTableAsPool.mock.calls[1][2].idempotency_key).not.toBe(firstKey)
+})
+
+it('offers saving only to those who may create pools from the table', async () => {
+  api.getProjectLiveTable.mockResolvedValue({ ...table, permissions: { can_view: true, can_mutate: false, can_admin: false } })
+  await open()
+  expect(container.querySelector('.project-live-table-save-as-pool')).toBeNull()
+})
+
+it('does not resend an uncertain save after the table was reset, and names the pool to check', async () => {
+  api.saveProjectLiveTableAsPool.mockRejectedValueOnce(new TypeError('Network disconnected'))
+  await open()
+  await click('Save as data pool')
+  expect(button('Save again')).toBeDefined()
+  api.getProjectLiveTable.mockResolvedValue({ ...table, instance_id: 'instance-after-reset' })
+  await click('Refresh table')
+  await click('Save again')
+  expect(api.saveProjectLiveTableAsPool).toHaveBeenCalledTimes(1)
+  expect(container.textContent).toContain('The table was reset since the earlier save')
+})
+
+it('keeps an uncertain save pending through a busy answer', async () => {
+  api.saveProjectLiveTableAsPool.mockRejectedValueOnce(new TypeError('Network disconnected')).mockRejectedValueOnce(new ApiError('table preview, export or save is busy; retry', 429))
+  await open()
+  await click('Save as data pool')
+  const first = api.saveProjectLiveTableAsPool.mock.calls[0][2]
+  await click('Save again')
+  expect(api.saveProjectLiveTableAsPool.mock.calls[1][2]).toEqual(first)
+  expect(container.textContent).toContain('Another preview, export or save is running.')
+  expect(button('Save again')).toBeDefined()
+})
+
+it('makes a request identity without crypto.randomUUID', async () => {
+  const { randomRequestKey } = await import('./projectLiveTableModel')
+  const original = globalThis.crypto.randomUUID
+  Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true })
+  try {
+    expect(randomRequestKey()).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
+  } finally {
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: original, configurable: true })
+  }
+})
+
+it('keeps naming an uncertain save when its resend is refused for another reason', async () => {
+  api.saveProjectLiveTableAsPool.mockRejectedValueOnce(new TypeError('Network disconnected')).mockRejectedValueOnce(new ApiError('Authentication required', 401))
+  await open()
+  await click('Save as data pool')
+  const first = api.saveProjectLiveTableAsPool.mock.calls[0][2]
+  await click('Save again')
+  expect(container.textContent).toContain('The earlier attempt may still have created the data pool "Shared work snapshot".')
+  // Still the same request next time.
+  api.saveProjectLiveTableAsPool.mockResolvedValueOnce({ data_pool: { id: 'p', name: 'Shared work snapshot', created_at: '', updated_at: '' }, row_count: 1, replayed: true })
+  await click('Save again')
+  expect(api.saveProjectLiveTableAsPool.mock.calls[2][2]).toEqual(first)
+})
+

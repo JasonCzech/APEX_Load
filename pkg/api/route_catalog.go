@@ -27,6 +27,9 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 	routeAuth(http.MethodGet, "/api/v1/projects/{id}/live-tables/{tableID}/export", withServiceAccountScope(viewerProjectAccess(resolveProjectIDFromPath), "read")),
 	routeAuth(http.MethodPost, "/api/v1/projects/{id}/live-tables/{tableID}/mutations", withServiceAccountScope(editorProjectAccessWithBodyLimit(resolveProjectIDFromPath, 1<<20), "scripts:write")),
 	routeAuth(http.MethodPost, "/api/v1/projects/{id}/live-tables/{tableID}/lifecycle", withServiceAccountScope(projectAdminAccessWithBodyLimit(resolveProjectIDFromPath, 1<<20), "scripts:write")),
+	// Saving copies rows into a new pool: a pool write, with the table read
+	// (viewer and the read scope) checked again in the handler.
+	routeAuth(http.MethodPost, "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool", withServiceAccountScope(editorProjectAccessWithBodyLimit(resolveProjectIDFromPath, 1<<20), liveTablePersistenceServiceAccountScope)),
 	routeAuth(http.MethodGet, "/api/v1/tests/{id}/live-tables/{tableID}/rows", withServiceAccountScope(viewerProjectAccess(resolveTestProjectID), "read")),
 	routeAuth(http.MethodGet, "/api/v1/tests/{id}/live-tables/{tableID}/export", withServiceAccountScope(viewerProjectAccess(resolveTestProjectID), "read")),
 	routeAuth(http.MethodPost, "/api/v1/tests/{id}/live-tables/{tableID}/finalize", withServiceAccountScope(editorProjectAccess(resolveTestProjectID), liveTablePersistenceServiceAccountScope)),

@@ -61,6 +61,26 @@ type LiveTableSeedStore interface {
 	ReadLiveDataPoolSeed(context.Context, string, string, int, int) (*LiveDataPoolSeed, error)
 	FinalizeLiveTable(context.Context, LiveTableFinalizationRequest, LiveTableExecutionTerm) (*LiveTableFinalizationResult, error)
 	GetLiveTableFinalization(context.Context, string, string) (*LiveTableFinalizationResult, error)
+	SaveLiveTableSnapshotAsPool(context.Context, LiveTableSnapshotPoolRequest, LiveTableExecutionTerm) (*LiveTableSnapshotPoolResult, error)
+}
+
+// LiveTableSnapshotPoolRequest is one consistent snapshot of a project live
+// table, saved as a new data pool. PoolID is derived by the caller from the
+// table, instance and request identity, so a retried request finds the pool
+// its first attempt created instead of making a second one.
+type LiveTableSnapshotPoolRequest struct {
+	PoolID    string
+	ProjectID string
+	Name      string
+	Columns   []string
+	Rows      []*SharedDataPoolRow
+}
+
+// LiveTableSnapshotPoolResult is the created pool, or the one an earlier
+// attempt with the same identity created (Replayed).
+type LiveTableSnapshotPoolResult struct {
+	Pool     *SharedDataPool
+	Replayed bool
 }
 
 var _ LiveTableSeedStore = (*SQLiteStore)(nil)
@@ -358,6 +378,90 @@ func (s *SQLiteStore) FinalizeLiveTable(ctx context.Context, in LiveTableFinaliz
 		return nil, err
 	}
 	return out, nil
+}
+
+// SaveLiveTableSnapshotAsPool creates a data pool holding a project live
+// table's rows, in one transaction fenced by the execution term. The table is
+// not changed. Permissions, limits and the required audit are the API's to
+// admit before this call. An existing pool with the same identity is returned
+// as a replay when it has the same project and name, and refused otherwise.
+func (s *SQLiteStore) SaveLiveTableSnapshotAsPool(ctx context.Context, in LiveTableSnapshotPoolRequest, term LiveTableExecutionTerm) (*LiveTableSnapshotPoolResult, error) {
+	name := strings.TrimSpace(in.Name)
+	if in.PoolID == "" || in.ProjectID == "" || name == "" {
+		return nil, errors.New("live table snapshot pool identity, project and name are required")
+	}
+	if len(in.Rows) > MaxLiveTableSeedRows {
+		return nil, ErrLiveTableLimit
+	}
+	seen := map[string]bool{}
+	for _, row := range in.Rows {
+		if row == nil {
+			return nil, errors.New("nil live table snapshot row")
+		}
+		if row.ID != "" && seen[row.ID] {
+			return nil, errors.New("duplicate live table snapshot row identity")
+		}
+		seen[row.ID] = true
+		if _, err := liveFinalRowStatus(row.Status); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := s.beginLiveTableTx(ctx, term)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := lockProjectForOwnedMutationContext(ctx, tx, in.ProjectID); err != nil {
+		return nil, err
+	}
+	var existingProject, existingName string
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(project_id,''),name FROM shared_data_pools WHERE id=?`, in.PoolID).Scan(&existingProject, &existingName)
+	switch {
+	case err == nil:
+		if normalizeProjectID(existingProject) != normalizeProjectID(in.ProjectID) || existingName != name {
+			return nil, ErrLiveTableConflict
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		pool, err := s.GetDataPool(in.PoolID)
+		if err != nil {
+			return nil, err
+		}
+		return &LiveTableSnapshotPoolResult{Pool: pool, Replayed: true}, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+	now, err := preciseDatabaseTimeContext(ctx, tx, tx.dialect)
+	if err != nil {
+		return nil, err
+	}
+	schema := map[string]string{}
+	for _, column := range in.Columns {
+		schema[column] = "string"
+	}
+	schemaJSON, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	columns, err := encodeDataPoolColumns(&SharedDataPool{ID: in.PoolID, Columns: in.Columns})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO shared_data_pools(id,name,description,schema_json,columns_json,project_id,rows_revision,row_count,created_at,updated_at) VALUES(?,?,'Saved from a project live table',?,?,?,0,0,?,?)`, in.PoolID, name, string(schemaJSON), columns, in.ProjectID, now, now); err != nil {
+		return nil, err
+	}
+	if err := replaceLiveActiveRowsTx(ctx, tx, in.PoolID, in.Rows, now); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	pool, err := s.GetDataPool(in.PoolID)
+	if err != nil {
+		return nil, err
+	}
+	return &LiveTableSnapshotPoolResult{Pool: pool}, nil
 }
 
 func replaceLiveActiveRowsTx(ctx context.Context, tx *storeTx, poolID string, replacements []*SharedDataPoolRow, now time.Time) error {

@@ -6956,6 +6956,15 @@ func (o *sqliteStoreOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) error 
 	return o.base().SaveHistory(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) SaveLiveTableSnapshotAsPool(a0 context.Context, a1 storage.LiveTableSnapshotPoolRequest, a2 storage.LiveTableExecutionTerm) (*storage.LiveTableSnapshotPoolResult, error) {
+	if fake, ok := o.fake.(interface {
+		SaveLiveTableSnapshotAsPool(context.Context, storage.LiveTableSnapshotPoolRequest, storage.LiveTableExecutionTerm) (*storage.LiveTableSnapshotPoolResult, error)
+	}); ok {
+		return fake.SaveLiveTableSnapshotAsPool(a0, a1, a2)
+	}
+	return o.base().SaveLiveTableSnapshotAsPool(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) SaveLocalAuthSession(a0 *storage.LocalAuthSession) error {
 	if fake, ok := o.fake.(interface {
 		SaveLocalAuthSession(*storage.LocalAuthSession) error

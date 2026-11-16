@@ -89500,6 +89500,98 @@ paths:
       tags:
         - Projects
       x-handler: handleProjectLiveTableRows
+  /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool:
+    post:
+      summary: Save Project Live Table As Pool
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleSaveProjectLiveTableAsPool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: One JSON object of at most 1 MiB. Unknown fields are rejected. Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased are saved as available rows, quarantined rows as disabled rows. The new pool's rows are readable by every project viewer without an audit.
+              properties:
+                expected_instance_id:
+                  type: string
+                  description: Instance to save. A reset table's former instance can be saved while it is retained.
+                idempotency_key:
+                  type: string
+                  format: uuid
+                  description: Nonzero canonical UUID. The same key, table and instance always name the same new pool, so a retry after a lost response returns it (replayed) instead of creating another.
+                output_pool_name:
+                  type: string
+                  description: 'Name of the new data pool: 1–256 bytes after trimming whitespace.'
+              additionalProperties: false
+              required:
+                - expected_instance_id
+                - idempotency_key
+                - output_pool_name
+      responses:
+        2XX:
+          description: Successful response; exact status is selected by the handler.
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tableID
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleSaveProjectLiveTableAsPool
   /api/v1/projects/{id}/monitor-sources:
     get:
       summary: Monitor Sources

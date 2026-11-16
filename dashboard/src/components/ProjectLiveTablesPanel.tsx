@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
-import type { SharedDataPoolListEntry } from '../types/dataPools'
-import type { ProjectLiveTableCreate, ProjectLiveTableLifecycle, ProjectLiveTableMutation, ProjectLiveTableRow, ProjectLiveTableRows, ProjectLiveTableView } from '../types/projectLiveTables'
+import type { ProjectLiveTableCreate, ProjectLiveTableLifecycle, ProjectLiveTableMutation, ProjectLiveTableRow, ProjectLiveTableRows, ProjectLiveTableSaveAsPool, ProjectLiveTableSaveAsPoolResponse, ProjectLiveTableView } from '../types/projectLiveTables'
+import type { SharedDataPool, SharedDataPoolListEntry } from '../types/dataPools'
 import { getErrorMessage } from '../utils/errorUtils'
 import DataRowGrid from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
 import type { SharedAssetScenarioUse } from '../types/sharedAssets'
-import { decimalInteger, parseTableColumns, projectLiveTableCreateGuardId, projectTableCreateErrors, projectTableLifecycleBlock } from './projectLiveTableModel'
+import { decimalInteger, parseTableColumns, projectLiveTableCreateGuardId, projectTableCreateErrors, projectTableLifecycleBlock, randomRequestKey } from './projectLiveTableModel'
 import { dataPoolColumnNames } from './scenarioDataBindingModel'
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import './ProjectLiveTablesPanel.css'
@@ -143,7 +143,7 @@ export function ProjectLiveTableCreateForm({ projectId, pools, isNameTaken, seed
  * of an uncertain command, and lifecycle. It polls the table's metadata and
  * never reads row values without an explicit preview.
  */
-export function ProjectTableDetail({ projectId, tableId, uses, archived = false, onChanged, onTable, onUnavailable }: {
+export function ProjectTableDetail({ projectId, tableId, uses, archived = false, onChanged, onTable, onUnavailable, onPoolSaved, onOpenPool }: {
   projectId: string
   tableId: string
   /** The scenarios that bind it, once known. */
@@ -155,6 +155,10 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
   onTable?: (table: ProjectLiveTableView) => void
   /** This controller cannot serve the table right now (a 5xx). */
   onUnavailable?: () => void
+  /** A data pool was saved from the table; the page lists it. */
+  onPoolSaved?: (pool: SharedDataPool) => void
+  /** Opens a data pool the page lists, through its unsaved-work check. */
+  onOpenPool?: (poolId: string) => void
 }) {
   const api = useApi()
   const [table, setTable] = useState<ProjectLiveTableView | null>(null)
@@ -254,7 +258,7 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
   }
   const mutate = async (retry?: ProjectLiveTableMutation) => {
     if (!table?.stats?.revision || busy) return
-    const command = retry || { idempotency_key: crypto.randomUUID(), issued_at: new Date().toISOString(), expected_instance_id: edit?.instance || table.instance_id, expected_revision: edit?.revision || table.stats.revision, operation, ...(edit ? table.profile === 'native_queue' ? { record_id: edit.id, expected_version: edit.version } : { position: edit.position } : {}), ...(operation === 'append' || operation === 'update' ? { values } : { columns }), ...(operation === 'increment' ? { delta } : {}) }
+    const command = retry || { idempotency_key: randomRequestKey(), issued_at: new Date().toISOString(), expected_instance_id: edit?.instance || table.instance_id, expected_revision: edit?.revision || table.stats.revision, operation, ...(edit ? table.profile === 'native_queue' ? { record_id: edit.id, expected_version: edit.version } : { position: edit.position } : {}), ...(operation === 'append' || operation === 'update' ? { values } : { columns }), ...(operation === 'increment' ? { delta } : {}) }
     setBusy(true); setError(''); setNotice(''); setReconciliationReviewed(false)
     try {
       const response = await api.mutateProjectLiveTable(projectId, tableId, command)
@@ -315,6 +319,7 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
       <h4>Attached runs</h4>{!table.attachments?.length ? <EmptyState compact title="No runs attached." hint="Runs that bind this table are listed here while they are attached." /> : <ul>{table.attachments.map((attachment, index) => <li key={attachment.id || index}><a href={`#/test/${encodeURIComponent(attachment.run_id)}?projectId=${encodeURIComponent(projectId)}`}>{attachment.run_id}</a> · {attachment.group_name} · {attachment.alias} · {attachment.state}</li>)}</ul>}
       <p>Preview and export reveal test data and are audited. Each preview is bound to the instance and revision shown above.</p>
       <div className="project-live-table-actions"><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void loadRows()}>Preview up to 100 rows</button><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void exportRows()}>Export table</button><button type="button" className="btn btn-ghost" onClick={() => { previewEpoch.current++; setRows(null); setReconciliationReviewed(false); setEdit(null); setValues({}); setOperation('append') }}>Hide row values</button><button type="button" className="btn btn-ghost" onClick={() => setRefresh(value => value + 1)}>Refresh table</button></div>
+      {table.permissions.can_mutate && table.permissions.can_view && <SaveTableAsPool projectId={projectId} table={table} onSaved={pool => onPoolSaved?.(pool)} onOpenPool={onOpenPool} />}
       {rows && <><p>Preview revision {rows.revision} · {rows.total ? offset + 1 : 0}–{Math.min(offset + rows.rows.length, rows.total)} of {rows.total} rows.</p><DataRowGrid label="Project live table rows" columns={rows.columns} firstRowNumber={offset + 1} markEmpty rows={rows.rows.map((row, index) => ({ id: row.id || `position-${offset + index + 1}`, values: row.values, status: row.state && row.state !== 'available' ? row.state : undefined }))} rowActions={(_gridRow, rowNumber) => {
         const index = rowNumber - offset - 1
         const row = rows.rows[index]
@@ -341,3 +346,83 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
     </>}
   </section>
 }
+
+/**
+ * Saves one consistent snapshot of the table as a new data pool. The table is
+ * not changed. One request identity is kept until the save is known to have
+ * finished or been refused, so trying again after an uncertain failure finds
+ * the pool the first attempt made instead of making a second one.
+ */
+function SaveTableAsPool({ projectId, table, onSaved, onOpenPool }: { projectId: string; table: ProjectLiveTableView; onSaved: (pool: SharedDataPool) => void; onOpenPool?: (poolId: string) => void }) {
+  const api = useApi()
+  const [name, setName] = useState(`${table.name} snapshot`)
+  // The request whose outcome is unknown, kept verbatim so trying again is the same request.
+  const [pending, setPending] = useState<ProjectLiveTableSaveAsPool | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState<ProjectLiveTableSaveAsPoolResponse | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const rename = (next: string) => {
+    setName(next)
+    // Another name is another save. An earlier one whose outcome is unknown may
+    // still have created its pool, so say which name to look for.
+    if (pending) {
+      setPending(null)
+      setError(`The earlier save may have created a data pool named "${pending.output_pool_name}". Check the list before saving again.`)
+    }
+  }
+  const save = async () => {
+    const trimmed = name.trim()
+    if (!trimmed || busy) return
+    if (pending && pending.expected_instance_id !== table.instance_id) {
+      // The table was reset since: the same request would read the old instance,
+      // and a new one could make a second pool. Say so before anything is sent.
+      setPending(null)
+      setError(`The table was reset since the earlier save, which may have created a data pool named "${pending.output_pool_name}". Check the list, then save again to copy the current rows.`)
+      return
+    }
+    const resend = pending !== null
+    const body = pending ?? { idempotency_key: randomRequestKey(), expected_instance_id: table.instance_id, output_pool_name: trimmed }
+    setBusy(true); setError(''); setSaved(null)
+    try {
+      const result = await api.saveProjectLiveTableAsPool(projectId, table.id, body)
+      // The page lists the pool even if this form has gone away meanwhile.
+      onSaved(result.data_pool)
+      if (!mounted.current) return
+      setSaved(result); setPending(null)
+    } catch (cause) {
+      if (!mounted.current) return
+      const status = cause instanceof ApiError ? cause.status : 0
+      const message = getErrorMessage(cause, 'The table was not saved.')
+      // No answer, a server failure, or a success whose body could not be read
+      // can all follow the commit; only a 4xx says nothing was saved.
+      if (status === 0 || status < 400 || status >= 500) {
+        setPending(body)
+        setError(`${message} The data pool may have been created. Select Save again without changing the name: the same request never makes a second pool.`)
+      } else if (status === 429) {
+        // Busy or out of room: nothing was saved by this attempt, and an earlier
+        // uncertain one stays as it was.
+        setError(/busy/i.test(message) ? 'Another preview, export or save is running. Try again in a moment.' : message)
+      } else if (resend) {
+        // A refusal of the resend (signed out, access changed, table gone) says
+        // nothing about the earlier attempt, which may still have saved.
+        setError(`${message} The earlier attempt may still have created the data pool "${body.output_pool_name}". Save again sends the same request once this is resolved.`)
+      } else {
+        setPending(null)
+        setError(message)
+      }
+    } finally { if (mounted.current) setBusy(false) }
+  }
+  return <details className="project-live-table-save-as-pool"><summary>Save as data pool</summary>
+    <fieldset disabled={busy}><legend>Save the rows as a new data pool</legend>
+      <p>Copies every row of this instance, as it is at one revision, into a new data pool. The table is not changed. Rows a worker holds leased are saved as available rows, and quarantined rows as disabled rows.</p>
+      <p>Anyone who can view the project can read the new data pool&apos;s rows, without the audit that previews and exports of this table record.</p>
+      <label>Data pool name<input value={name} maxLength={256} onChange={event => rename(event.target.value)} /></label>
+      {error && <p role="alert">{error}</p>}
+      {saved && <p role="status">{`${saved.replayed ? 'Already saved' : 'Saved'} ${saved.row_count.toLocaleString()} ${saved.row_count === 1 ? 'row' : 'rows'} as data pool "${saved.data_pool.name}"${saved.revision ? ` (table revision ${saved.revision})` : ''}.`} {onOpenPool && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenPool(saved.data_pool.id)}>{`Open ${saved.data_pool.name}`}</button>}</p>}
+      <button type="button" className="btn btn-secondary" disabled={!name.trim() || !table.stats?.revision} onClick={() => void save()}>{busy ? 'Saving…' : pending ? 'Save again' : 'Save as data pool'}</button>
+    </fieldset>
+  </details>
+}
+

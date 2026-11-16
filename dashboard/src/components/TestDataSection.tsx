@@ -432,6 +432,11 @@ export default function TestDataSection({ project, canManage, resourceId, initia
           onChanged={() => { void live.load(); refreshUsage() }}
           onTable={table => { live.patchTable(table); setLiveUnservable(false) }}
           onUnavailable={() => setLiveUnservable(true)}
+          onPoolSaved={() => { void c.reload(); refreshUsage() }}
+          onOpenPool={poolId => {
+            if (filter === 'live') setFilter('all')
+            runSelection(() => { c.clearNotice(); openRow('snapshot', poolId); setFocusRequest({ target: 'detail' }) })
+          }}
         />
       </div>}
     </div>

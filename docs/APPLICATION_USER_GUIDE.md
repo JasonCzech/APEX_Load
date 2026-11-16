@@ -1719,7 +1719,8 @@ secrets; viewers see everything and can export data pools.
   the list to one kind, use **Show archived** to list archived items (hidden by default),
   and **New** to create either kind. **Create live table** on a data pool starts a live
   table seeded once from that pool; a seed is limited to 512 KiB, so it suits pools of up
-  to a few thousand short rows.
+  to a few thousand short rows. **Save as data pool** in a live table's details goes the
+  other way: it copies the table's rows, at one revision, into a new data pool.
 - **Secrets** holds the values scripts read as `{{secret.NAME}}`, for the project or one
   of its applications (an application's secret overrides the project's of the same
   name). A value is never shown once it is saved.

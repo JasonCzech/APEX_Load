@@ -3606,6 +3606,16 @@
       "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool",
+      "operationId": "handleSaveProjectLiveTableAsPool",
+      "summary": "Save Project Live Table As Pool",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/projects/{id}/monitor-sources",
       "operationId": "handleMonitorSources",
