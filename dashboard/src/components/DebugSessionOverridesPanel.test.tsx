@@ -501,4 +501,25 @@ describe('debug session override labels', () => {
     expect(shown('http.max_conns_per_host')).toBe('Maximum connections per host')
     expect(shown('think_time.mean_ms')).toBe('Mean delay (ms)')
   })
+
+  it('places provenance pills inline immediately to the right of session override controls', async () => {
+    await render(<Harness />)
+    const baseUrlField = field('base_url')
+    expect(baseUrlField?.querySelector('.runtime-field-provenance')?.textContent).toBe('Script value')
+    expect(baseUrlField?.querySelector('input')?.getAttribute('aria-label')).toBe('Base URL')
+
+    await selectGroup('transport_connections')
+    const timeoutField = field('http.request_timeout_ms')
+    expect(timeoutField?.querySelector('.runtime-field-provenance')?.textContent).toBe('Engine default')
+    expect(timeoutField?.querySelector('input')?.getAttribute('aria-label')).toBe('Request timeout (ms)')
+
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const css = readFileSync(`${cwd}/src/components/DebugSessionOverridesPanel.css`, 'utf8') as string
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/)
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field > label,\s*\.debug-session-override-fields \.runtime-override-field > \.runtime-override-field-meta\s*\{\s*display:\s*contents;\s*\}/)
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field > label > :is\(input, select, textarea\)\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/)
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field \.runtime-field-provenance\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;/)
+  })
 })

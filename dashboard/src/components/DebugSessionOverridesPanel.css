@@ -2,6 +2,46 @@
    two-column .replay-options-grid; notes, the default-headers block and the
    list of other overrides take a whole row, and the header add row and the
    Clear / Promote actions lay out as wrapping rows. */
+.replay-options-grid.debug-session-override-fields {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 10px 16px;
+  align-items: start;
+}
+.debug-session-override-fields .runtime-override-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 4px;
+  align-items: center;
+  align-content: start;
+}
+.debug-session-override-fields .runtime-override-field > label,
+.debug-session-override-fields .runtime-override-field > .runtime-override-field-meta {
+  display: contents;
+}
+.debug-session-override-fields .runtime-override-field > label > span:first-child {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.debug-session-override-fields .runtime-override-field > label > :is(input, select, textarea) {
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+  min-width: 0;
+}
+.debug-session-override-fields .runtime-override-field .runtime-field-provenance {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+  white-space: nowrap;
+}
+.debug-session-override-fields .runtime-override-field > label > :not(span:first-child):not(input):not(select):not(textarea),
+.debug-session-override-fields .runtime-override-field > :not(label):not(.runtime-override-field-meta),
+.debug-session-override-fields .runtime-override-field .runtime-override-reset {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-width: 0;
+}
 .debug-session-override-fields > p,
 .debug-session-override-fields > .full-width,
 .debug-session-override-fields > .debug-session-header-overrides,
