@@ -21,7 +21,6 @@ import {
   PARAMETER_ENUM_DEFAULTS,
   PARAMETER_FORMAT_DIALECT_LABELS,
   PARAMETER_GROUP_LABELS,
-  parameterOptionDescription,
   parameterOptionLabel,
 } from './parameterChoiceCopy'
 import './ParameterForm.css'
@@ -284,7 +283,6 @@ export default function ParameterForm({
         ? 0
         : undefined
 
-    let helpText = lockedBySource ? `${field.description} Locked by source-owned import settings.` : field.description
     let extraAlert: ReactNode = null
     let wrapWithDiv = false
     let control: ReactNode = null
@@ -415,10 +413,6 @@ export default function ParameterForm({
             : (parameter.selection || PARAMETER_ENUM_DEFAULTS.selection || '')
           const unsupported = selectValue && selectValue !== 'same_line_as' && !options.includes(selectValue)
           const sameLineDisabled = parameterNames.length === 0 && !parameter.same_line_as?.trim()
-          const optionDescription = parameterOptionDescription(fieldName, selectValue)
-          if (optionDescription) {
-            helpText = `${field.description} ${optionDescription}`
-          }
           control = (
             <select
               aria-label={ariaLabel}
@@ -452,10 +446,6 @@ export default function ParameterForm({
         } else if (canonical === 'counter') {
           const selectValue = parameter.selection || PARAMETER_ENUM_DEFAULTS.selection || ''
           const unsupported = Boolean(selectValue) && !options.includes(selectValue)
-          const optionDescription = parameterOptionDescription(fieldName, selectValue)
-          if (optionDescription) {
-            helpText = `${field.description} ${optionDescription}`
-          }
           control = (
             <select
               aria-label={ariaLabel}
@@ -490,24 +480,16 @@ export default function ParameterForm({
         }
         break
       }
-      case 'values': {
-        if (canonical === 'file') {
-          helpText = 'Inline values replace the data source. Clear them to read from the file.'
-        }
-        break
-      }
       case 'auto_allocate': {
         const checked = Boolean(parameter.auto_allocate)
         const isUnique = (parameter.selection || 'sequential') === 'unique'
-        if (!isUnique) {
-          helpText = 'Requires unique selection.'
-        }
         control = (
           <input
             type="checkbox"
             aria-label={ariaLabel}
             checked={checked}
             disabled={fieldDisabled || (!isUnique && !checked)}
+            title={!isUnique ? 'Requires unique selection' : undefined}
             onChange={event => onChange({ auto_allocate: clearBoolean(event.target.checked) })}
           />
         )
@@ -515,15 +497,13 @@ export default function ParameterForm({
       }
       case 'value_for_each_vuser': {
         const hasBlockSize = (parameter.block_size ?? 0) > 0
-        if (hasBlockSize) {
-          helpText = 'A block size takes precedence.'
-        }
         control = (
           <input
             type="checkbox"
             aria-label={ariaLabel}
             checked={Boolean(rawValue)}
             disabled={fieldDisabled || hasBlockSize}
+            title={hasBlockSize ? 'Block size takes precedence' : undefined}
             onChange={event => onChange({ value_for_each_vuser: clearBoolean(event.target.checked) })}
           />
         )
@@ -532,15 +512,13 @@ export default function ParameterForm({
       case 'step':
       case 'end': {
         const uniqueCounter = canonical === 'counter' && parameter.selection === 'unique'
-        if (uniqueCounter) {
-          helpText = 'A unique counter always steps by 1 and has no end.'
-        }
         control = (
           <input
             type="number"
             step={1}
             aria-label={ariaLabel}
             disabled={fieldDisabled || uniqueCounter}
+            title={uniqueCounter ? 'Unique counters step by 1 with no end' : undefined}
             value={rawValue === undefined || rawValue === null ? '' : String(rawValue)}
             onChange={event => emitNumberChange(event.target.value)}
           />
@@ -604,10 +582,6 @@ export default function ParameterForm({
           const currentEnum = typeof rawValue === 'string' ? rawValue : ''
           const selectValue = currentEnum || PARAMETER_ENUM_DEFAULTS[fieldName] || ''
           const unsupported = Boolean(selectValue) && !options.includes(selectValue)
-          const optionDescription = parameterOptionDescription(fieldName, selectValue)
-          if (optionDescription) {
-            helpText = `${field.description} ${optionDescription}`
-          }
           control = (
             <select
               aria-label={ariaLabel}
@@ -720,7 +694,6 @@ export default function ParameterForm({
       <>
         <span>{field.label}</span>
         {control}
-        <small className="parameter-info-help">{helpText}</small>
         {extraAlert}
         {errorMessage && <span role="alert">{errorMessage}</span>}
         {resetControl}

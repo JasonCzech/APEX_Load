@@ -6353,6 +6353,7 @@ describe('ScriptEditor', () => {
     expect(infoPanel?.textContent).toContain('Values and selection')
     expect(infoPanel?.textContent).toContain('Allocation')
     expect(infoPanel?.textContent).toContain('Open the dataset')
+    expect(infoPanel?.querySelectorAll('.parameter-form-field .parameter-info-help')).toHaveLength(0)
     const headerStats = container.querySelector('.parameter-header-stats')
     // three records (Paris, Lyon, Paris); two distinct values in the mapped column; 2 columns
     expect(headerStats?.textContent).toContain('3 records · 2 distinct · 2 cols')
