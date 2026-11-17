@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatBytes,
-  formatReadinessDetails,
   formatDurationSeconds,
   formatAuthMode,
-  formatReadinessStatus,
   formatStatusCounts,
   normalizeProjectRedactionRules,
   normalizeDashboardAuthMode,
@@ -34,13 +32,6 @@ describe('settingsPageFormatters', () => {
     expect(formatDurationSeconds(45)).toBe('45s')
     expect(formatDurationSeconds(120)).toBe('2m')
     expect(formatDurationSeconds(3 * 3600 + 25 * 60)).toBe('3h 25m')
-  })
-
-  it('formatReadinessStatus maps known states and passes through unknowns', () => {
-    expect(formatReadinessStatus('ready')).toBe('Ready')
-    expect(formatReadinessStatus('not_ready')).toBe('Not ready')
-    expect(formatReadinessStatus('mystery')).toBe('mystery')
-    expect(formatReadinessStatus(undefined)).toBe('Unknown')
   })
 
   it('formatStatusCounts sorts and joins, with a none fallback', () => {
@@ -84,8 +75,4 @@ describe('settingsPageFormatters', () => {
     expect(sorted.map(p => p.name)).toEqual(['alpha', 'Beta'])
     expect(input.map(p => p.name)).toEqual(['Beta', 'alpha'])
   })
-})
-
-it('formats nested readiness objects and arrays without object coercion', () => {
-  expect(formatReadinessDetails({ integration: { enabled: false, checks: [{ status: 'not_configured' }] } })).toBe('integration: checks: status: not_configured | enabled: false')
 })

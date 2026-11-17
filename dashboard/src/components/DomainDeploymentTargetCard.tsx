@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useClustersApi } from '../hooks/api/useClustersApi'
 import { useDeploymentTargetsApi } from '../hooks/api/useDeploymentTargetsApi'
 import { useFleetApi } from '../hooks/api/useFleetApi'
@@ -100,11 +101,30 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
     [executionTargets, provider],
   )
 
-  const validationError = draft ? deploymentTargetDraftError(draft, clusters, executionTargets) : null
-  const canSave = canManage && !busy && draft !== null && !validationError && conflicts.length === 0
+  const baseline = useMemo(() => (target ? deploymentTargetDraftFrom(target) : null), [target])
+  const dirty = useMemo(() => {
+    if (!canManage || !draft || !baseline) return false
+    if (draft.provider !== baseline.provider) return true
+    if (draft.defaultClusterId !== baseline.defaultClusterId) return true
+    if ((draft.defaultExecutionTargetId || '') !== (baseline.defaultExecutionTargetId || '')) return true
+    const nextAllowed = [...(draft.allowedTargetIds || [])].sort()
+    const prevAllowed = [...(baseline.allowedTargetIds || [])].sort()
+    return JSON.stringify(nextAllowed) !== JSON.stringify(prevAllowed)
+  }, [baseline, canManage, draft])
 
-  const save = useCallback(async () => {
-    if (!draft || !canSave) return
+  const validationError = draft ? deploymentTargetDraftError(draft, clusters, executionTargets) : null
+  const canSave = canManage && !busy && draft !== null && dirty && !validationError && conflicts.length === 0
+
+  const discard = useCallback(() => {
+    if (!baseline) return
+    setDraft(baseline)
+    setError(null)
+    setStatus(null)
+    setServerConflicts([])
+  }, [baseline])
+
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!draft || !canSave) return false
     setBusy(true)
     setError(null)
     setStatus(null)
@@ -114,16 +134,34 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
       setTarget(saved)
       setDraft(deploymentTargetDraftFrom(saved))
       setStatus(`This domain now deploys into ${providerLabel(saved.provider)}.`)
+      return true
     } catch (saveError) {
       // The server's 409 body is {error, detail}, and apiClient puts the WHOLE
       // body on ApiError.payload — so the conflicts live at payload.detail,
       // not at a top-level `detail` the error object never carries.
       setServerConflicts(conflictingPoolsFromError(saveError))
       setError(saveError instanceof Error ? saveError.message : 'Could not save the deployment target.')
+      return false
     } finally {
       setBusy(false)
     }
   }, [api, domainId, draft, canSave])
+
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const saveRef = useRef(save)
+  saveRef.current = save
+  const discardRef = useRef(discard)
+  discardRef.current = discard
+  const targetGuard = useMemo<NavigationGuard>(() => ({
+    id: `domain-deployment-target:${domainId}`,
+    label: `Deployment target${domainName ? ` (${domainName})` : ''}`,
+    isDirty: () => dirtyRef.current,
+    save: () => saveRef.current(),
+    discard: () => discardRef.current(),
+    canSave: Boolean(canSave),
+  }), [canSave, domainId, domainName])
+  useNavigationGuard(targetGuard, dirty)
 
   const clear = useCallback(async () => {
     setBusy(true)
@@ -258,6 +296,11 @@ export default function DomainDeploymentTargetCard({ domainId, domainName, canMa
         <button className="btn btn-primary btn-sm" type="button" disabled={!canSave} onClick={() => void save()}>
           Save deployment target
         </button>
+        {canManage && dirty && (
+          <button className="btn btn-secondary btn-sm" type="button" disabled={busy} onClick={discard}>
+            Discard
+          </button>
+        )}
         <button
           className="btn btn-secondary btn-sm"
           type="button"

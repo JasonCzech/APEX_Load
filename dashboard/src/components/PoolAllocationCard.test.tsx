@@ -296,4 +296,19 @@ describe('PoolAllocationCard', () => {
     // gets a 403; the card states the requirement either way.
     expect(container.textContent).toContain('manage_system')
   })
+
+  it('syncs selected pool when the resourceId prop changes or clears while mounted', async () => {
+    fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [pool(), pool({ id: 'pool-2', name: 'second' })], count: 2 })
+    await act(async () => root.render(<NavigationGuardProvider><PoolAllocationCard canManage resourceId="pool-1" /></NavigationGuardProvider>))
+    await flush()
+    expect((container.querySelector('select') as HTMLSelectElement).value).toBe('pool-1')
+
+    await act(async () => root.render(<NavigationGuardProvider><PoolAllocationCard canManage resourceId="pool-2" /></NavigationGuardProvider>))
+    await flush()
+    expect((container.querySelector('select') as HTMLSelectElement).value).toBe('pool-2')
+
+    await act(async () => root.render(<NavigationGuardProvider><PoolAllocationCard canManage resourceId="" /></NavigationGuardProvider>))
+    await flush()
+    expect((container.querySelector('select') as HTMLSelectElement).value).toBe('')
+  })
 })

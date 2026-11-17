@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProjectAnalysisSettingsResponse } from '../types/rca'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import ProjectAnalysisSettingsPanel from './ProjectAnalysisSettingsPanel'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
@@ -72,5 +74,31 @@ describe('ProjectAnalysisSettingsPanel', () => {
     expect(checkbox('Compute root-cause analyses').disabled).toBe(true)
     expect(button('Save analysis settings')).toBeUndefined()
     expect(container.textContent).toContain('A project administrator changes these settings.')
+  })
+
+  it('guards unsaved edits during navigation and discards on demand', async () => {
+    mocks.request.mockResolvedValueOnce(response())
+    const proceed = vi.fn()
+    function Harness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      return (
+        <>
+          <button type="button" onClick={() => runGuarded(proceed)}>Leave</button>
+          <ProjectAnalysisSettingsPanel projectId="p-1" projectName="Checkout" canEdit />
+        </>
+      )
+    }
+    await act(async () => root.render(<NavigationGuardProvider><Harness /></NavigationGuardProvider>))
+    await act(async () => checkbox('Allow business-key lookups').click())
+    expect(button('Discard')).toBeTruthy()
+    await act(async () => button('Leave')!.click())
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Project analysis settings')
+    await act(async () => {
+      const discardModalBtn = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === 'Discard changes') as HTMLButtonElement | undefined
+      discardModalBtn?.click()
+    })
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect(checkbox('Allow business-key lookups').checked).toBe(false)
   })
 })

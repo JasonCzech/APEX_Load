@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
 import { useComputeApi } from '../hooks/api/useComputeApi'
 import type { CloudConnection, CloudConnectionInput, ExecutionTarget, ExecutionTargetInput, ExecutionTargetTestResult } from '../types/compute'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -62,6 +63,31 @@ export default function ComputeInfrastructureCard({ canManage = false }: Props) 
     const provider = targetDraft.kind === 'azure_container_apps' ? 'azure' : 'aws'
     return connections.filter(connection => connection.provider === provider)
   }, [connections, targetDraft])
+
+  const hasUnsavedDrafts = useMemo(() => {
+    if (!canManage) return false
+    const connDirty = Boolean(connectionDraft && JSON.stringify(connectionDraft) !== JSON.stringify(emptyConnection()))
+    const targetDirty = Boolean(targetDraft && JSON.stringify(targetDraft) !== JSON.stringify(emptyTarget()))
+    const manifestDirty = Boolean(showManifest && manifest.trim())
+    return connDirty || targetDirty || manifestDirty
+  }, [canManage, connectionDraft, manifest, showManifest, targetDraft])
+
+  const discardDrafts = useCallback(() => {
+    setConnectionDraft(null)
+    setTargetDraft(null)
+    setManifest('')
+    setShowManifest(false)
+    setError(null)
+  }, [])
+
+  useUnsavedWorkGuard(
+    'compute-infrastructure-drafts',
+    'Compute infrastructure draft',
+    hasUnsavedDrafts,
+    discardDrafts,
+    () => hasUnsavedDrafts,
+    'Unsaved cloud connection, execution target, or manifest changes will be lost if you leave.',
+  )
 
   const saveConnection = useCallback(async () => {
     if (!connectionDraft) return
