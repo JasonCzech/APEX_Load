@@ -8,11 +8,14 @@ const apiMock = vi.hoisted(() => ({
   createDataPool: vi.fn(),
   importDataPoolRows: vi.fn(),
   deleteDataPool: vi.fn(),
+  listDataPools: vi.fn(),
 }))
 
 vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
+vi.mock('../hooks/useMaybeApi', () => ({ useMaybeApi: () => apiMock }))
+vi.mock('../hooks/api/useScriptApi', () => ({ useScriptApi: () => apiMock }))
 
 describe('MoveDatasetToPoolDialog', () => {
   let container: HTMLDivElement
@@ -20,6 +23,7 @@ describe('MoveDatasetToPoolDialog', () => {
 
   beforeEach(() => {
     vi.resetAllMocks()
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [], count: 0 })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -62,7 +66,7 @@ describe('MoveDatasetToPoolDialog', () => {
     })
 
     const submit = Array.from(document.querySelectorAll('button')).find(
-      btn => btn.textContent === 'Create data pool',
+      btn => btn.textContent === 'Create data pool and link',
     ) as HTMLButtonElement
     await act(async () => {
       submit.click()
@@ -78,7 +82,7 @@ describe('MoveDatasetToPoolDialog', () => {
     expect(poolId).toBe('pool-1')
     expect(file).toBeInstanceOf(File)
     expect(options).toEqual({ mode: 'replace', delimiter: 'comma' })
-    expect(onMoved).toHaveBeenCalledWith(pool)
+    expect(onMoved).toHaveBeenCalledWith(pool, ['id'])
   })
 
   it('deletes the created data pool again when the row import fails', async () => {
@@ -113,7 +117,7 @@ describe('MoveDatasetToPoolDialog', () => {
     })
 
     const submit = Array.from(document.querySelectorAll('button')).find(
-      btn => btn.textContent === 'Create data pool',
+      btn => btn.textContent === 'Create data pool and link',
     ) as HTMLButtonElement
     await act(async () => {
       submit.click()
@@ -151,7 +155,7 @@ describe('MoveDatasetToPoolDialog', () => {
     })
 
     const submit = Array.from(document.querySelectorAll('button')).find(
-      btn => btn.textContent === 'Create data pool',
+      btn => btn.textContent === 'Create data pool and link',
     ) as HTMLButtonElement
     await act(async () => {
       submit.click()
@@ -189,7 +193,7 @@ describe('MoveDatasetToPoolDialog', () => {
     })
 
     const submit = Array.from(document.querySelectorAll('button')).find(
-      btn => btn.textContent === 'Create data pool',
+      btn => btn.textContent === 'Create data pool and link',
     ) as HTMLButtonElement
     await act(async () => {
       submit.click()
@@ -204,26 +208,50 @@ describe('MoveDatasetToPoolDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('warns when a for_each loop iterates the dataset', async () => {
+  it('offers to link a data pool that already has the name, instead of creating another', async () => {
+    const existing = { id: 'pool-9', name: 'Users', project_id: 'p-dup', created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [existing], count: 1 })
+    const onLinkExisting = vi.fn()
     await act(async () => {
       root.render(
         <MoveDatasetToPoolDialog
-          source={{
-            name: 'users',
-            type: 'csv',
-            strategy: 'sequential',
-            first_row_header: true,
-            inline_data: 'id\n1\n',
-          }}
-          projectId="p1"
-          hasForEachConsumer
+          source={{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n' }}
+          projectId="p-dup"
+          onMoved={vi.fn()}
+          onLinkExisting={onLinkExisting}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(document.body.textContent).toContain('A data pool named Users already exists.')
+    const create = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent === 'Create data pool and link') as HTMLButtonElement
+    expect(create.disabled).toBe(true)
+    await act(async () => { (Array.from(document.querySelectorAll('button')).find(btn => btn.textContent === 'Link it instead') as HTMLButtonElement).click() })
+    expect(onLinkExisting).toHaveBeenCalledWith(existing)
+    expect(apiMock.createDataPool).not.toHaveBeenCalled()
+  })
+
+  it('waits for the data pool names before creating one, and says when they could not be read', async () => {
+    let fail: (cause: unknown) => void = () => {}
+    apiMock.listDataPools.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    await act(async () => {
+      root.render(
+        <MoveDatasetToPoolDialog
+          source={{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n' }}
+          projectId="p-names-wait"
           onMoved={vi.fn()}
           onClose={vi.fn()}
         />,
       )
     })
-
-    const note = document.querySelector('[role="status"]')
-    expect(note?.textContent).toContain('One or more for_each loops iterate users.')
+    const create = () => Array.from(document.querySelectorAll('button')).find(btn => btn.textContent === 'Create data pool and link') as HTMLButtonElement
+    expect(document.body.textContent).toContain("Checking the names of this project's data pools")
+    expect(create().disabled).toBe(true)
+    await act(async () => { fail(new Error('offline')) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(document.body.textContent).toContain("Could not check the names of this project's data pools")
+    expect(create().disabled).toBe(true)
+    expect(apiMock.createDataPool).not.toHaveBeenCalled()
   })
 })

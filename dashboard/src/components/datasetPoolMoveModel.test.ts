@@ -15,7 +15,7 @@ function baseScript(dataSources: ScriptDefinition['data_sources'], parameters: S
 }
 
 describe('datasetPoolMoveModel', () => {
-  it('refuses non-delimited sources, external data, bound parameters, odd columns, and empty data', () => {
+  it('refuses non-delimited sources, external data, odd columns and empty data, but not datasets parameters read', () => {
     const jsonl = baseScript([{ name: 'users', type: 'jsonl', strategy: 'sequential', first_row_header: false, inline_data: '{"id":1}\n' }])
     expect(datasetPoolMoveBlocker(jsonl, 0)).toMatch(/^Only CSV and DAT/)
 
@@ -26,7 +26,8 @@ describe('datasetPoolMoveModel', () => {
       [{ name: 'Users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\n1\n2\n' }],
       [{ name: 'user', type: 'file', data_source: 'users', column: 'id' }],
     )
-    expect(datasetPoolMoveBlocker(parameterBound, 0)).toMatch(/^1 parameter reads this dataset/)
+    // The dataset becomes a link, so its parameters keep reading it.
+    expect(datasetPoolMoveBlocker(parameterBound, 0)).toBe('')
 
     const badColumns = baseScript([
       { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'bad col,ok\n1,2\n' },
@@ -47,6 +48,15 @@ describe('datasetPoolMoveModel', () => {
       { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id,email\n1,a@example.test\n2,b@example.test\n' },
     ])
     expect(datasetPoolMoveBlocker(clean, 0)).toBe('')
+    expect(datasetPoolMoveBlocker(clean, 0, { manageAccess: 'denied' })).toMatch(/needs the manage data pools permission/)
+    expect(datasetPoolMoveBlocker(clean, 0, { manageAccess: 'unknown' })).toMatch(/^Checking whether/)
+    // The kind of dataset is said first: a file dataset is never offered a data pool.
+    const file = baseScript([{ name: 'doc', type: 'file', strategy: 'sequential', first_row_header: false, path: 'a.bin' }])
+    expect(datasetPoolMoveBlocker(file, 0, { manageAccess: 'denied' })).toMatch(/^Only CSV and DAT datasets/)
+    const table = { ...clean, actions: [{ name: 'push', type: 'live_table', params: { alias: 'users', operation: 'push', values: { id: '1' } } } as unknown as NonNullable<typeof clean.actions>[number]] }
+    expect(datasetPoolMoveBlocker(table, 0)).toContain('as a live table')
+    const encoded = baseScript([{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, encoding: 'base64', inline_data: 'aWQKMQo=' }])
+    expect(datasetPoolMoveBlocker(encoded, 0)).toMatch(/stored encoded \(base64\)/)
   })
 
   it('writes a comma CSV with a header whatever the dataset delimiter', () => {
@@ -70,7 +80,7 @@ describe('datasetPoolMoveModel', () => {
       { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id,email\n1,a@example.test\n' },
     ])
     expect(datasetPoolMoveBlocker(clean, 0, { hasUnreviewedRawChanges: true })).toMatch(
-      /^Apply or discard raw data edits/,
+      /^Apply or discard the data edits not applied yet/,
     )
     expect(datasetPoolMoveBlocker(clean, 0, { hasUnreviewedRawChanges: false })).toBe('')
   })

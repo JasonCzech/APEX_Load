@@ -43,7 +43,7 @@ describe('useScriptDataPoolLinking', () => {
     expect(latest.dialog?.mode).toEqual({ kind: 'add' })
     const link = linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'customers', ['id'])
     await act(async () => { latest.dialog!.onLink(link) })
-    expect(options.replaceScript).toHaveBeenCalledWith({ ...script, data_sources: [...script.data_sources!, link] })
+    expect(options.replaceScript).toHaveBeenCalledWith({ ...script, data_sources: [...script.data_sources!, link] }, script)
     expect(options.onLinked).toHaveBeenCalledWith(1, link)
     expect(latest.dialog).toBeNull()
   })
@@ -53,7 +53,7 @@ describe('useScriptDataPoolLinking', () => {
     await act(async () => { latest.linking!.onLinkAlias!('users') })
     expect(latest.dialog?.mode).toEqual({ kind: 'alias', alias: 'users' })
     await act(async () => { latest.linking!.onUpdateLink!(0, { strategy: 'random' }) })
-    expect(options.replaceScript).toHaveBeenCalledWith(expect.objectContaining({ data_sources: [expect.objectContaining({ name: 'customers', strategy: 'random' })] }))
+    expect(options.replaceScript).toHaveBeenCalledWith(expect.objectContaining({ data_sources: [expect.objectContaining({ name: 'customers', strategy: 'random' })] }), options.script)
   })
 
   it('offers nothing to change in a read-only view, and nothing without a project', async () => {

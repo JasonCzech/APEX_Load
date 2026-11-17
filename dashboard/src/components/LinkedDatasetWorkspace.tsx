@@ -4,11 +4,13 @@ import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import DatasetReadExplainer from './DatasetReadExplainer'
 import {
   datasetReadColumns,
+  isActiveDataPoolRow,
   linkCompatibility,
   linkedDatasetState,
   linkRefresh,
 } from './linkedDatasetModel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
+import type { DataPoolManageAccess } from './useCanManageDataPools'
 import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { LINKED_PREVIEW_ROWS, useLinkedDataPool } from './useLinkedDataPool'
 import DataRowGrid from './ux/DataRowGrid'
@@ -21,14 +23,36 @@ export interface DataPoolLinking {
   projectId: string
   /** Changes when a data pool may have changed (Test data was open); linked views read again. */
   refreshKey?: number
-  /** Starts linking a data pool as a new dataset. */
-  onLinkNew?: () => void
+  /** Data pools made while editing this script (Move rows); their links say so. */
+  createdDataPools?: ReadonlySet<string>
+  /** Whether the viewer may change data pools (create one, add a column); 'unknown' while the check runs. */
+  manageAccess?: DataPoolManageAccess
+  /** The linked dataset whose rows are being copied into the script, if any. */
+  copyingIndex?: number | null
+  /** Starts linking a data pool as a new dataset; then runs with the link once it is in the script. */
+  onLinkNew?: (then?: (source: ScriptDataSource) => void) => void
+  /** Links a data pool as a new dataset and points the saved parameter at index to it, in one edit. */
+  onLinkForParameter?: (parameterIndex: number) => void
+  /** Starts replacing the rows of the local dataset at index with a data pool. */
+  onReplaceWithDataPool?: (index: number, preselectPoolId?: string) => void
+  /** Starts moving the link at index to another data pool. */
+  onChangeDataPool?: (index: number) => void
+  /** Copies the linked data pool's active rows into the script, unlinking it. */
+  onCopyIntoScript?: (index: number) => void
   /** Starts linking a data pool for a name the script reads but does not hold. */
   onLinkAlias?: (alias: string) => void
   /** Opens the data pool in Test data. */
   onOpenDataPool: (poolId: string) => void
-  /** Saves new values into the link at index (strategy, columns, pool_name), with undo history. */
-  onUpdateLink?: (index: number, patch: Partial<ScriptDataSource>) => void
+  /**
+   * Saves new values into the link at index (strategy, columns, pool_name), with undo history.
+   * With `expected`, refuses (answers false) when the dataset at index is no longer that one; with
+   * `parameter`, points that saved parameter at a column in the same edit.
+   */
+  onUpdateLink?: (
+    index: number,
+    patch: Partial<ScriptDataSource>,
+    options?: { expected?: ScriptDataSource; parameter?: { index: number; name: string; column: string } },
+  ) => boolean
 }
 
 export default function LinkedDatasetWorkspace({
@@ -63,14 +87,38 @@ export default function LinkedDatasetWorkspace({
   const strategy = (source.strategy || 'sequential').trim().toLowerCase() || 'sequential'
   const parameters = (script.parameters || []).filter(parameter => (parameter.data_source || '').trim().toLowerCase() === source.name.trim().toLowerCase())
   const canEdit = !readOnly && Boolean(linking?.onUpdateLink)
+  // Columns the script reads that the data pool lists but no previewed active row fills.
+  const activePreview = lookup.preview.filter(isActiveDataPoolRow)
+  const previewCoversAll = lookup.rowCount !== null && lookup.rowCount <= lookup.preview.length
+  const unfilled = pool && activePreview.length > 0
+    ? read.filter(column => lookup.columns.includes(column) && !activePreview.some(row => (row.data?.[column] || '').trim() !== ''))
+    : []
 
   return (
     <section className="dataset-workspace linked-dataset-workspace" aria-label={`Dataset ${source.name}`}>
       <div className="parameter-workspace-actions">
         <h3>{source.name} <span className="metric-badge">Linked data pool</span></h3>
         {pool && linking && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onOpenDataPool(pool.id)}>Open data pool</button>}
+        {!readOnly && linking?.onChangeDataPool && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onChangeDataPool!(index)}>Change data pool</button>}
+        {!readOnly && pool && state.kind === 'ready' && linking?.onCopyIntoScript && (
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            disabled={linking.copyingIndex != null}
+            aria-busy={linking.copyingIndex === index}
+            onClick={() => linking.onCopyIntoScript!(index)}
+          >
+            {linking.copyingIndex === index ? 'Copying rows…' : 'Copy into this script'}
+          </button>
+        )}
         {onRequestRemove && <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => onRequestRemove(source.name)}>Delete dataset</button>}
       </div>
+      {source.pool_id && linking?.createdDataPools?.has(source.pool_id) && (
+        <p className="new-test-inline-note" role="status">
+          You created this data pool while editing this script. It stays in Test data even if this change is undone or
+          never saved.
+        </p>
+      )}
       {state.kind === 'loading' && <p role="status">Loading data pool…</p>}
       {state.kind === 'failed' && (
         <p role="alert">
@@ -107,6 +155,14 @@ export default function LinkedDatasetWorkspace({
           {compatibility.caseOnly.map(([column, other]) => <li key={column}>The script reads {column}; the data pool spells it {other}.</li>)}
         </ul>
       )}
+      {unfilled.length > 0 && (
+        <p role="status">
+          {previewCoversAll
+            ? `No row has a value for ${unfilled.join(', ')} yet. Creating a test or starting a replay is refused until ${unfilled.length === 1 ? 'it is' : 'they are'} filled in.`
+            : `None of the first ${activePreview.length} active row${activePreview.length === 1 ? '' : 's'} has a value for ${unfilled.join(', ')}.`}{' '}
+          {linking && pool && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onOpenDataPool(pool.id)}>Fill in values</button>}
+        </p>
+      )}
       {stale && refresh && (
         <p role="status">
           {[
@@ -142,7 +198,7 @@ export default function LinkedDatasetWorkspace({
           <DataRowGrid
             label={`First rows of the data pool ${poolName}`}
             columns={lookup.columns}
-            rows={lookup.preview.map(row => ({ id: row.id, values: row.data || {}, status: row.status && row.status !== 'active' ? `${row.status}: runs skip it` : undefined }))}
+            rows={lookup.preview.map(row => ({ id: row.id, values: row.data || {}, status: isActiveDataPoolRow(row) ? undefined : `${row.status}: runs skip it` }))}
             disabled
           />
           <p className="linked-dataset-caption">

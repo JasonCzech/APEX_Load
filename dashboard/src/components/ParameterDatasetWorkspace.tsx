@@ -3,6 +3,7 @@ import DatasetReadExplainer from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
 import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
 import { isLinkedDataset } from './linkedDatasetModel'
+import { DATASET_POOL_MOVE_CHECKING } from './datasetPoolMoveModel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ParameterDataDialogProps } from './ScriptEditorParameterDataDialog'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
@@ -64,7 +65,12 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
             title={blocker || undefined}
             onClick={() => props.onMoveDatasetToPool!(index)}
           >
-            Move to a data pool
+            Move rows to a data pool
+          </button>
+        )}
+        {!props.readOnly && props.dataPoolLinking?.onReplaceWithDataPool && (source.type || 'csv').trim().toLowerCase() !== 'file' && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => props.dataPoolLinking!.onReplaceWithDataPool!(index)}>
+            Use a data pool instead
           </button>
         )}
         {props.onRemoveDataSource && (
@@ -73,7 +79,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
           </button>
         )}
       </div>
-      {blocker && <p className="new-test-inline-note">{blocker}</p>}
+      {blocker && blocker !== DATASET_POOL_MOVE_CHECKING && <p className="new-test-inline-note">{blocker}</p>}
       <p>Dataset · {parameters.length} parameter mappings. Changes to rows and file structure apply to every mapping.</p>
       <DatasetSettings index={index} source={source} readOnly={props.readOnly} onUpdateDataSource={props.onUpdateDataSource} />
       <DatasetReadExplainer script={props.script} source={source} dataUsage={props.dataUsage} onShowParameter={props.onShowParameter} />

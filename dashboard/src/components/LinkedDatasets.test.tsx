@@ -189,7 +189,7 @@ describe('LinkDataPoolDialog columns and names', () => {
     await act(async () => { (document.querySelector('input[type="radio"]') as HTMLInputElement).click() })
     await act(async () => { button('Link data pool')!.click() })
     await flush()
-    expect(apiMock.getDataPool).toHaveBeenCalledWith('pool-9', { limit: 50 })
+    expect(apiMock.getDataPool).toHaveBeenCalledWith('pool-9', { limit: 100, cursor: '' })
     expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ name: 'users', pool_id: 'pool-9', columns: ['email', 'tier'] }))
   })
 })

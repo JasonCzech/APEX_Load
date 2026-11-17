@@ -230,7 +230,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
     expect(container.textContent).toContain('detail jobs')
   })
 
-  it('offers Move to a data pool only when allowed and explains a blocker', () => {
+  it('offers Move rows to a data pool only when allowed and explains a blocker', () => {
     const script: ScriptDefinition = {
       name: 'pool-move-btn',
       version: '1',
@@ -250,7 +250,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
         })}
       />,
     ))
-    expect(Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool')).toBeUndefined()
+    expect(Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move rows to a data pool')).toBeUndefined()
 
     act(() => root.render(
       <ParameterDataDialog
@@ -262,7 +262,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
         })}
       />,
     ))
-    const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool') as HTMLButtonElement
+    const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move rows to a data pool') as HTMLButtonElement
     expect(moveButton.disabled).toBe(true)
     expect(container.textContent).toContain('because')
   })
@@ -389,7 +389,7 @@ describe('ParameterDataDialog readOnly', () => {
     expect(btn('+ Add parameter')?.disabled).toBe(true)
     expect(btn('Add dataset')?.disabled).toBe(true)
     expect(btn('Undo structural edit')?.disabled).toBe(true)
-    expect(btn('Move to a data pool')).toBeUndefined()
+    expect(btn('Move rows to a data pool')).toBeUndefined()
     expect((container.querySelector('input[aria-label="Parameter name"]') as HTMLInputElement).disabled).toBe(true)
 
     const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))

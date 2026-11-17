@@ -13,7 +13,8 @@ import { buildDslDocument, lineRangeForTargetPath } from './dslJsonPointers'
 import { parameterUsageActionName } from './scriptSidebarModel'
 import { ParameterDatasetWorkspace } from './ParameterDatasetWorkspace'
 import type { DataPoolLinking } from './LinkedDatasetWorkspace'
-import { isLinkedDataset } from './linkedDatasetModel'
+import { isLinkedDataset, linkedSourceLabel, parameterColumnForLink } from './linkedDatasetModel'
+import { AddDataPoolColumnButton, LinkDataPoolForParameterButton } from './ParameterDataPoolActions'
 import {
   buildDataWorkspaceNav,
   filterDataWorkspaceNav,
@@ -450,7 +451,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               </button>
             )}
             {props.dataPoolLinking?.onLinkNew && (
-              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={props.dataPoolLinking.onLinkNew}>
+              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => props.dataPoolLinking?.onLinkNew?.()}>
                 Link a data pool
               </button>
             )}
@@ -541,6 +542,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             />
           )}
           <ParameterDataDetail
+            dataPoolLinking={props.dataPoolLinking}
             readOnly={readOnly}
             detailTab={controlledDetailTab}
             onDetailTabChange={onDetailTabChange}
@@ -594,7 +596,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                     hint="A dataset is a table of rows this script reads: stored in the script, or linked from a project data pool."
                     action={(props.onAddDataset || props.dataPoolLinking?.onLinkNew) && <>
                       {props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={props.onAddDataset}>Add dataset</button>}
-                      {props.dataPoolLinking?.onLinkNew && <> <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={props.dataPoolLinking.onLinkNew}>Link a data pool</button></>}
+                      {props.dataPoolLinking?.onLinkNew && <> <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => props.dataPoolLinking?.onLinkNew?.()}>Link a data pool</button></>}
                     </>}
                   />
                 )
@@ -628,6 +630,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         </div>
         {!readOnly && showAddParameterDialog && (
           <AddParameterDialog
+            dataPoolLinking={readOnly ? undefined : props.dataPoolLinking}
             canDeepScan={canDeepScan}
             deepScanning={deepScanning}
             onClose={() => setShowAddParameterDialog(false)}
@@ -659,6 +662,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
 }
 
 interface AddParameterDialogProps {
+  dataPoolLinking?: DataPoolLinking
   canDeepScan?: boolean
   deepScanning?: boolean
   onClose: () => void
@@ -669,6 +673,7 @@ interface AddParameterDialogProps {
 }
 
 function AddParameterDialog({
+  dataPoolLinking,
   canDeepScan,
   deepScanning,
   onClose,
@@ -878,7 +883,18 @@ function AddParameterDialog({
 
             {isDataBacked && (
               <section className="parameter-info-group add-parameter-section">
-                <h4 className="parameter-info-group-title">Data file</h4>
+                <h4 className="parameter-info-group-title">Data</h4>
+                {dataPoolLinking?.onLinkNew && !importedSource && (
+                  <p>
+                    <LinkDataPoolForParameterButton
+                      onLink={() => dataPoolLinking.onLinkNew!(source => applyDraftPatch({
+                        data_source: source.name,
+                        column: parameterColumnForLink(source.columns || [], draft.column, resolvedName),
+                      }))}
+                    />{' '}
+                    <small>or import a file into the script below.</small>
+                  </p>
+                )}
                 <div className="add-parameter-import-box">
                   <label className="add-parameter-file-label">
                     <span>Import data file</span>
@@ -930,6 +946,15 @@ function AddParameterDialog({
               dataSources={importedSource ? [...existingSources, importedSource] : existingSources}
               parameterNames={[]}
               readOnlyFields={importedSource ? ['data_source'] : undefined}
+              sourceLabel={linkedSourceLabel}
+              fieldActions={(() => {
+                const draftSource = (draft.data_source || '').trim().toLowerCase()
+                const linkIndex = draftSource ? (script.data_sources || []).findIndex(source => source.name.trim().toLowerCase() === draftSource && isLinkedDataset(source)) : -1
+                const link = linkIndex >= 0 ? script.data_sources![linkIndex] : null
+                return dataPoolLinking && link ? {
+                  column: <AddDataPoolColumnButton key={`${linkIndex}:${link.pool_id || ''}`} linking={dataPoolLinking} source={link} sourceIndex={linkIndex} defaultColumn={resolvedName} currentColumn={draft.column || ''} onAdded={column => applyDraftPatch({ column })} />,
+                } : undefined
+              })()}
               onChange={applyDraftPatch}
             />
 
@@ -997,6 +1022,7 @@ function AddParameterDialog({
 }
 
 interface ParameterDataDetailProps {
+  dataPoolLinking?: DataPoolLinking
   onInspectUsage?: (path: string, parameterName?: string, line?: number) => void
   onShowUsesInSource?: (name: string) => void
   onOpenDataset?: () => void
@@ -1032,6 +1058,7 @@ interface ParameterDataDetailProps {
 }
 
 function ParameterDataDetail({
+  dataPoolLinking,
   onInspectUsage,
   onShowUsesInSource,
   onOpenDataset,
@@ -1299,6 +1326,7 @@ function ParameterDataDetail({
       <section className="parameter-detail-info" aria-label="Parameter settings" role="tabpanel" hidden={activeTab !== 'info'}>
         <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />
         <ParameterInfoPanel
+          dataPoolLinking={dataPoolLinking}
           readOnly={readOnly}
           columnIndexes={selectedColumnIndexes}
           dataSources={script.data_sources || []}
@@ -1324,6 +1352,7 @@ function ParameterDataDetail({
 }
 
 interface ParameterInfoPanelProps {
+  dataPoolLinking?: DataPoolLinking
   columnIndexes: number[]
   dataSources: DataSourceConfig[]
   onOpenDataset?: () => void
@@ -1339,6 +1368,7 @@ interface ParameterInfoPanelProps {
 }
 
 function ParameterInfoPanel({
+  dataPoolLinking,
   columnIndexes,
   dataSources,
   onOpenDataset,
@@ -1376,6 +1406,24 @@ function ParameterInfoPanel({
         dataSources={dataSources}
         parameterNames={sameLineOptions.map(option => option.value)}
         columnsForSource={dataSourceColumns}
+        sourceLabel={linkedSourceLabel}
+        fieldActions={dataPoolLinking && !readOnly && isDataBacked ? {
+          data_source: <LinkDataPoolForParameterButton
+            onLink={dataPoolLinking.onLinkForParameter && selectedParameterIdx !== null ? () => dataPoolLinking.onLinkForParameter!(selectedParameterIdx) : undefined}
+          />,
+          column: selectedSource && selectedSourceIndex !== null && isLinkedDataset(selectedSource)
+            ? <AddDataPoolColumnButton
+              key={`${selectedSourceIndex}:${selectedSource.pool_id || ''}:${parameter.name}`}
+              linking={dataPoolLinking}
+              source={selectedSource}
+              sourceIndex={selectedSourceIndex}
+              defaultColumn={parameter.name}
+              currentColumn={parameter.column || ''}
+              parameter={selectedParameterIdx !== null ? { index: selectedParameterIdx, name: parameter.name } : undefined}
+              onAdded={selectedParameterIdx === null ? column => onUpdateParameter('column', column) : undefined}
+            />
+            : null,
+        } : undefined}
         nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
         onChange={patch => {
           for (const [field, value] of Object.entries(patch)) {

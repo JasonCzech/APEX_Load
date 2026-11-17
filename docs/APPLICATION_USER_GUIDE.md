@@ -452,7 +452,14 @@ A script data source can also **link** a data pool instead of holding rows (type
 tab, use **Link a data pool** to add one, or, for a name the script reads but does not
 hold, open it under shared data and choose **Link a data pool**; the linked dataset shows
 the data pool, the columns the script reads and its first rows, and Test data lists the
-script under **Linked by**. The script then reads the data pool's
+script under **Linked by**. A dataset that holds its own rows offers **Move rows to a data
+pool** (creates a data pool from them and links the dataset to it; steps and parameters keep
+reading it by name) and **Use a data pool instead** (replaces its rows with an existing data
+pool that has every column the script reads). A linked dataset offers **Change data pool**
+and **Copy into this script**, which copies the data pool's active rows back into the
+script and stops following it. A parameter that reads a linked dataset can **Add a column
+to this data pool** (editors and project admins); no row has a value for the new column until
+someone fills it in Test data, and runs and replays that read it are refused until then. The script then reads the data pool's
 active rows under its own data source name and row strategy, with no scenario needed:
 a test copies the rows when it is created (a revised copy, including any group it adds,
 reuses the same rows), and a replay or debug session reads up to the first 10,000 rows of

@@ -87,3 +87,65 @@ test('a data pool is linked as a new dataset from the Datasets list', async ({ p
   await link.getByRole('button', { name: 'Link data pool', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Dataset order_numbers' })).toContainText('The data pool Order numbers has no active rows.')
 })
+
+test('a dataset a parameter reads moves its rows to a data pool, changes data pool, gains a column and is copied back', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const backup = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Backup users', columns: ['email'] } })))
+  await json(await request.post(`/api/v1/data-pools/${backup}/rows`, { data: { data: { email: 'backup@example.test' } } }))
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: { project_id: workspace.projectId, script: {
+    name: 'Moved users', version: '1.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+    actions: [{ name: 'Sign in', type: 'request', method: 'GET', target: '/users/{{param.who}}' }],
+    data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\nb@example.test\n' }],
+    parameters: [{ name: 'who', type: 'file', data_source: 'users', column: 'email', selection: 'sequential', update: 'each_iteration' }],
+  } } })))
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Dataset selection' }).getByRole('button', { name: /^users/ }).click()
+
+  // The parameter reading it no longer blocks the move: the dataset becomes a link.
+  await page.getByRole('button', { name: 'Move rows to a data pool', exact: true }).click()
+  const move = page.getByRole('dialog', { name: 'Move the rows of users to a data pool' })
+  await move.getByLabel('Data pool name').fill('Moved users')
+  await move.getByRole('button', { name: 'Create data pool and link', exact: true }).click()
+  await expect(move).toBeHidden()
+  const dataset = page.getByRole('region', { name: 'Dataset users' })
+  await expect(dataset).toContainText('Linked data pool')
+  await expect(dataset).toContainText('You created this data pool while editing this script.')
+  await expect(dataset).toContainText('Rows come from the project data pool Moved users · 2 stored rows')
+
+  // Change it to another data pool; the name and the parameter stay.
+  await dataset.getByRole('button', { name: 'Change data pool', exact: true }).click()
+  const change = page.getByRole('dialog', { name: 'Change the data pool users links' })
+  await change.getByRole('radio', { name: /Backup users/ }).check()
+  await change.getByRole('button', { name: 'Change data pool', exact: true }).click()
+  await expect(dataset).toContainText('Rows come from the project data pool Backup users · 1 stored row')
+
+  // Add a column to the data pool for a new use of the parameter.
+  await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^who/ }).click()
+  await page.getByRole('button', { name: 'Add a column to this data pool', exact: true }).click()
+  const add = page.getByRole('dialog', { name: 'Add a column to Backup users' })
+  await add.getByLabel('Column name').fill('tier')
+  await add.getByRole('button', { name: 'Add column', exact: true }).click()
+  await expect(add).toBeHidden()
+  await expect(page.getByText('No row of Backup users has a value for tier yet.')).toBeVisible()
+  const pool = (await json(await request.get(`/api/v1/data-pools/${backup}`))) as { data_pool: { columns: string[] } }
+  expect(pool.data_pool.columns).toEqual(['email', 'tier'])
+
+  const saved = mutation(page, 'PUT', `/api/v1/scripts/${scriptId}`)
+  await page.getByRole('button', { name: 'Save script', exact: true }).click()
+  expect((await saved).ok()).toBe(true)
+  const stored = (await json(await request.get(`/api/v1/scripts/${scriptId}`))) as { script: { data_sources: Array<Record<string, unknown>>; parameters: Array<Record<string, unknown>> } }
+  expect(stored.script.data_sources).toEqual([expect.objectContaining({ name: 'users', type: 'data_pool', pool_id: backup, pool_name: 'Backup users', columns: ['email', 'tier'] })])
+  expect(stored.script.parameters[0]).toMatchObject({ data_source: 'users', column: 'tier' })
+
+  // Copy the data pool's rows back into the script: the dataset stops following it.
+  await page.getByRole('navigation', { name: 'Dataset selection' }).getByRole('button', { name: /^users/ }).click()
+  await page.getByRole('region', { name: 'Dataset users' }).getByRole('button', { name: 'Copy into this script', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Copy into this script?' }).getByRole('button', { name: 'Copy rows', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Dataset users' })).not.toContainText('Linked data pool')
+  await expect(page.getByRole('region', { name: 'Dataset users' }).getByLabel('Row 1, email for users', { exact: true })).toHaveValue('backup@example.test')
+})

@@ -10,6 +10,47 @@ export function isLinkedDataset(source: Pick<ScriptDataSource, 'type'> | null | 
   return (source?.type || '').trim().toLowerCase() === DATA_POOL_LINK_TYPE
 }
 
+/** Row statuses runs skip, as the controller decides: any other status is active. */
+const INACTIVE_ROW_STATUSES = new Set(['consumed', 'used', 'disabled', 'inactive', 'exhausted'])
+
+/** Whether runs read this data pool row. Mirrors the controller's isActiveDataPoolRowStatus. */
+export function isActiveDataPoolRow(row: { status?: string }): boolean {
+  return !INACTIVE_ROW_STATUSES.has((row.status || '').trim().toLowerCase())
+}
+
+/** Whether the dataset at an index is still the one an action started from. */
+export function sameDataset(a: ScriptDataSource | undefined, b: ScriptDataSource | undefined): boolean {
+  if (!a || !b) return false
+  return a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
+    && (a.type || '').trim().toLowerCase() === (b.type || '').trim().toLowerCase()
+    && (a.pool_id || '') === (b.pool_id || '')
+}
+
+/**
+ * The column a parameter reads after it moves to a link: its own column when
+ * the link has it, else the column named like the parameter, else the same
+ * column spelled another way, else the first. With no columns known, its own.
+ */
+export function parameterColumnForLink(columns: string[], current: string | undefined, parameterName: string): string {
+  const own = (current || '').trim()
+  // With no column known yet, nothing says the parameter's own column is wrong.
+  if (columns.length === 0) return own
+  if (own && columns.includes(own)) return own
+  const byName = columns.find(column => column.toLowerCase() === parameterName.trim().toLowerCase())
+  if (byName) return byName
+  const respelled = own ? columns.find(column => column.toLowerCase() === own.toLowerCase()) : undefined
+  return respelled || columns[0] || ''
+}
+
+/** Why a dataset name cannot keep its rows in a data pool, or '': table steps read it as a live table. */
+export function tableStepNameProblem(script: ScriptDefinition, name: string): string {
+  const key = name.trim().toLowerCase()
+  if (scriptDataUsage(script).some(usage => usage.alias.trim().toLowerCase() === key && usesTableSteps(usage))) {
+    return `Table steps use ${name.trim()} as a live table, which a scenario supplies. A data pool cannot stand in for it.`
+  }
+  return ''
+}
+
 /** A link to the data pool under the dataset name, with the columns it has now. */
 export function linkedDatasetFor(pool: Pick<SharedDataPool, 'id' | 'name'>, name: string, columns: string[], strategy = 'sequential'): ScriptDataSource {
   return {
@@ -39,9 +80,7 @@ export function linkNameProblem(script: ScriptDefinition, name: string): string 
   if (!trimmed) return 'Enter a dataset name.'
   if (!/^[\w-]+$/.test(trimmed)) return 'Use letters, digits, - and _ only, so steps can read it as {{data.<name>.<column>}}.'
   if ((script.data_sources || []).some(source => source.name.trim().toLowerCase() === trimmed.toLowerCase())) return `The script already has a dataset named ${trimmed}.`
-  if (scriptDataUsage(script).some(usage => usage.alias.trim().toLowerCase() === trimmed.toLowerCase() && usesTableSteps(usage))) {
-    return `Table steps use ${trimmed} as a live table, which a scenario supplies. Choose another name.`
-  }
+  if (tableStepNameProblem(script, trimmed)) return `Table steps use ${trimmed} as a live table, which a scenario supplies. Choose another name.`
   return ''
 }
 
@@ -129,7 +168,7 @@ export function linkedDatasetState(
     if (lookup.rowCount === 0) return { kind: 'empty', pool: lookup.pool }
     // Every stored row is in the preview, and runs skip all of them.
     const preview = lookup.preview || []
-    if (lookup.rowCount !== null && preview.length > 0 && lookup.rowCount <= preview.length && preview.every(row => (row.status || 'active') !== 'active')) {
+    if (lookup.rowCount !== null && preview.length > 0 && lookup.rowCount <= preview.length && preview.every(row => !isActiveDataPoolRow(row))) {
       return { kind: 'empty', pool: lookup.pool }
     }
     return { kind: 'ready', pool: lookup.pool }
@@ -170,4 +209,9 @@ export function linkedDatasetSubtitle(source: ScriptDataSource, parameterCount: 
   const name = (source.pool_name || '').trim()
   const link = (source.pool_id || '').trim() ? `Data pool ${name || 'link'}` : 'Data pool to choose again'
   return parameterCount > 0 ? `${link} · ${parameterCount} parameter${parameterCount === 1 ? '' : 's'}` : link
+}
+
+/** How a parameter's data source picker names a dataset: a link names its data pool. */
+export function linkedSourceLabel(source: Pick<ScriptDataSource, 'name' | 'type' | 'pool_name'>): string {
+  return isLinkedDataset(source) ? `${source.name} (data pool ${source.pool_name || 'to choose again'})` : source.name
 }

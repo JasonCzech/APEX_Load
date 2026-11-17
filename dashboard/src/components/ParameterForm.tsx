@@ -51,6 +51,10 @@ export interface ParameterFormProps {
   disabled?: boolean
   /** Author mode: replaces the read-only name with the host's rename control. */
   nameControl?: ReactNode
+  /** How the data source picker names a dataset. Default: its name. */
+  sourceLabel?: (source: ScriptDataSource) => string
+  /** Controls shown under a field (by field name), such as linking a data pool. */
+  fieldActions?: Partial<Record<string, ReactNode>>
 }
 
 const GROUP_ORDER: DslParameterFieldGroup[] = [
@@ -192,6 +196,8 @@ export default function ParameterForm({
   errors,
   disabled = false,
   nameControl,
+  sourceLabel,
+  fieldActions,
 }: ParameterFormProps) {
   const canonical = canonicalParameterType(parameter.type, catalog)
   const typeMeta = parameterTypeMeta(parameter.type, catalog)
@@ -685,9 +691,12 @@ export default function ParameterForm({
                 {unmatched && (
                   <option value={currentRef}>{currentRef} (unmatched)</option>
                 )}
-                {candidates.map(candidate => (
-                  <option key={candidate} value={candidate}>{candidate}</option>
-                ))}
+                {candidates.map(candidate => {
+                  const candidateSource = fieldName === 'data_source' && sourceLabel
+                    ? dataSources.find(source => source.name === candidate)
+                    : undefined
+                  return <option key={candidate} value={candidate}>{candidateSource ? sourceLabel!(candidateSource) : candidate}</option>
+                })}
               </select>
             )
           }
@@ -721,13 +730,14 @@ export default function ParameterForm({
         <span>{field.label}</span>
         {control}
         <small className="parameter-info-help">{helpText}</small>
+        {fieldActions?.[fieldName] && <span className="parameter-form-actions">{fieldActions[fieldName]}</span>}
         {extraAlert}
         {errorMessage && <span role="alert">{errorMessage}</span>}
         {resetControl}
       </>
     )
 
-    if (wrapWithDiv) {
+    if (wrapWithDiv || fieldActions?.[fieldName]) {
       return (
         <div key={fieldName} className={fieldClass}>
           {body}
