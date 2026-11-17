@@ -67,6 +67,7 @@ export interface ScriptCodePaneProps {
   subtitle?: string
   allowDirectEdit?: boolean
   defaultEditEnabled?: boolean
+  inactive?: boolean
   jumpToLineRequest?: ScriptCodeLineJumpRequest | null
   candidateMatchRanges?: ScriptCodeMatchRange[]
   parameterMatchRanges?: ScriptCodeMatchRange[]
@@ -98,6 +99,7 @@ export function ScriptCodePane({
   subtitle,
   allowDirectEdit = true,
   defaultEditEnabled = false,
+  inactive = false,
   jumpToLineRequest,
   candidateMatchRanges = [],
   parameterMatchRanges = [],
@@ -351,7 +353,7 @@ export function ScriptCodePane({
           onChange={handleDocumentChange}
           extensions={extensions}
           theme="none"
-          editable={allowDirectEdit && jsonEditEnabled}
+          editable={!inactive && allowDirectEdit && jsonEditEnabled}
           indentWithTab={!tabMovesFocus}
           basicSetup={sourceEditorBasicSetup}
           onCreateEditor={view => {
@@ -415,6 +417,7 @@ export function ScriptJsonScopeBar({
 
 export function ScriptJsonDocument({
   fullScriptOnly = false,
+  inactive = false,
   readOnly = false,
   scope,
   selectedJsonText,
@@ -432,6 +435,7 @@ export function ScriptJsonDocument({
   sourceActions,
 }: {
   fullScriptOnly?: boolean
+  inactive?: boolean
   readOnly?: boolean
   scope: AuthorJsonScope | null
   selectedJsonText: string
@@ -484,6 +488,7 @@ export function ScriptJsonDocument({
           activeRange={null}
           actionCount={1}
           allowDirectEdit={false}
+          inactive={inactive}
           readOnlyReason={readOnly ? 'Editing is off while debugging.' : undefined}
           ariaLabel={selectedTitle}
           title={selectedTitle}
@@ -501,25 +506,22 @@ export function ScriptJsonDocument({
   return (
     <>
       {scopeBar}
-      {readOnly ? (
-        <ScriptCodePane
-          {...sourcePane}
-          allowDirectEdit={false}
-          defaultEditEnabled={false}
-          onRequestParameterize={undefined}
-          readOnlyReason="Editing is off while debugging."
+      <ScriptCodePane
+        {...sourcePane}
+        inactive={inactive}
+        allowDirectEdit={readOnly ? false : sourcePane.allowDirectEdit}
+        defaultEditEnabled={readOnly ? false : (pendingFullScriptEdit || sourcePane.defaultEditEnabled)}
+        onRequestParameterize={readOnly ? undefined : sourcePane.onRequestParameterize}
+        readOnlyReason={readOnly ? 'Editing is off while debugging.' : sourcePane.readOnlyReason}
+      />
+      {!readOnly && (
+        <ActionParameterMenu
+          selectionState={selectionState}
+          onOpenParameterEditor={onOpenParameterEditor}
+          onOpenExistingParameter={onOpenExistingParameter}
+          onOpenOccurrenceReview={onOpenOccurrenceReview}
+          variant="json"
         />
-      ) : (
-        <>
-          <ScriptCodePane {...sourcePane} defaultEditEnabled={pendingFullScriptEdit || sourcePane.defaultEditEnabled} />
-          <ActionParameterMenu
-            selectionState={selectionState}
-            onOpenParameterEditor={onOpenParameterEditor}
-            onOpenExistingParameter={onOpenExistingParameter}
-            onOpenOccurrenceReview={onOpenOccurrenceReview}
-            variant="json"
-          />
-        </>
       )}
     </>
   )

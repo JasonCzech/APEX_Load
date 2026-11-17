@@ -558,6 +558,13 @@ export function ScriptReplayDebuggerView({
       : selectedReplayEvent.step_path?.length ? selectedReplayEvent.step_path : undefined
     return { phase: normalizeDebugPhase(selectedReplayEvent.phase), actionIndex: selectedReplayEvent.action_index, stepPath }
   }, [outlineSelection, selectedReplayEvent])
+  const parameterUsageSummaries = useMemo(() => (script.parameters || []).map(parameter => {
+    const usages = parameter.name ? parameterUsages(script, parameter.name) : []
+    const actionCount = new Set(usages.map(u => /^(init|actions|teardown)\[\d+\]/.exec(u.path)?.[0] || u.path)).size
+    return usages.length === 0
+      ? '0 refs'
+      : `${usages.length} ref${usages.length === 1 ? '' : 's'} · ${actionCount} action${actionCount === 1 ? '' : 's'}`
+  }), [script])
   const selectDebugOutlineItem = (item: DebugRailRenderRow) => {
     const eventIndex = debugOutlineState.eventIndex(item)
     onSelectDebugItem(item, eventIndex != null)
@@ -903,11 +910,7 @@ export function ScriptReplayDebuggerView({
                     <details className="debug-outline-parameters">
                       <summary>Parameters <small>{script.parameters!.length}</small></summary>
                       {script.parameters!.map((parameter, index) => {
-                        const usages = parameter.name ? parameterUsages(script, parameter.name) : []
-                        const actionCount = new Set(usages.map(u => /^(init|actions|teardown)\[\d+\]/.exec(u.path)?.[0] || u.path)).size
-                        const refSummary = usages.length === 0
-                          ? '0 refs'
-                          : `${usages.length} ref${usages.length === 1 ? '' : 's'} · ${actionCount} action${actionCount === 1 ? '' : 's'}`
+                        const refSummary = parameterUsageSummaries[index] || '0 refs'
                         const selected = Boolean(parameter.name) && selectedOutlineParameterName === parameter.name
                         return (
                           <button

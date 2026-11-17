@@ -1194,7 +1194,7 @@ function ParameterDataDetail({
         </TabList>
       )}
       {activeTab === 'usage' && (() => {
-        const dslRanges = buildDslDocument({ script }).ranges
+        const dslRanges = buildDslDocument({ script }, { skipMetadataDescendants: true }).ranges
         const usages = parameterUsages(script, parameterName).map(usage => ({
           ...usage,
           actionName: parameterUsageActionName(script, usage.path),

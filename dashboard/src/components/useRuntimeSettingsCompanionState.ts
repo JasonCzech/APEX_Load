@@ -3,6 +3,7 @@ import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntim
 
 export type RuntimeSettingsCompanionTab = 'help' | 'agent'
 export type AuthorCompanionMode = 'primary' | 'help' | 'agent'
+export type RuntimeCompanionWorkspaceMode = 'author' | 'debug'
 
 export interface RuntimeAgentPromptSeed {
   nonce: number
@@ -15,13 +16,17 @@ export interface CompanionPromptTarget {
 }
 
 /**
- * Tracks the currently inspected runtime setting field, active companion tab
- * across Author center tabs, and pending Agent prompt seed, clearing stale state
- * when switching scripts.
+ * Tracks the currently inspected runtime setting field, active group per
+ * Author/Debug workbench, active companion tab across Author center tabs, and
+ * pending Agent prompt seed, clearing stale state when switching scripts.
  */
-export function useRuntimeSettingsCompanionState(resetKey: string, isActive: boolean) {
-  const [selectedFieldPath, setSelectedFieldPath] = useState<string | null>(null)
-  const [activeGroupId, setActiveGroupId] = useState<CanonicalRuntimeGroupId | undefined>(undefined)
+export function useRuntimeSettingsCompanionState(
+  resetKey: string,
+  isActive: boolean,
+  workspaceMode: RuntimeCompanionWorkspaceMode = 'author',
+) {
+  const [selectedFieldPaths, setSelectedFieldPaths] = useState<Partial<Record<RuntimeCompanionWorkspaceMode, string | null>>>({})
+  const [activeGroupIds, setActiveGroupIds] = useState<Partial<Record<RuntimeCompanionWorkspaceMode, CanonicalRuntimeGroupId | undefined>>>({})
   const [activeTab, setActiveTab] = useState<RuntimeSettingsCompanionTab>('help')
   const [authorModes, setAuthorModes] = useState<Partial<Record<string, AuthorCompanionMode>>>({})
   const [pendingPromptSeed, setPendingPromptSeed] = useState<RuntimeAgentPromptSeed | null>(null)
@@ -31,8 +36,8 @@ export function useRuntimeSettingsCompanionState(resetKey: string, isActive: boo
   useEffect(() => {
     if (previousResetKeyRef.current !== resetKey) {
       previousResetKeyRef.current = resetKey
-      setSelectedFieldPath(null)
-      setActiveGroupId(undefined)
+      setSelectedFieldPaths({})
+      setActiveGroupIds({})
       setActiveTab('help')
       setAuthorModes({})
       setPendingPromptSeed(null)
@@ -41,11 +46,39 @@ export function useRuntimeSettingsCompanionState(resetKey: string, isActive: boo
 
   useEffect(() => {
     if (!isActive) {
-      setSelectedFieldPath(null)
+      setSelectedFieldPaths(previous => (previous[workspaceMode] == null ? previous : { ...previous, [workspaceMode]: null }))
     }
-  }, [isActive])
+  }, [isActive, workspaceMode])
 
-  const clearSelectedField = useCallback(() => setSelectedFieldPath(null), [])
+  const setAuthorSelectedFieldPath = useCallback((path: string | null) => {
+    setSelectedFieldPaths(previous => (previous.author === path ? previous : { ...previous, author: path }))
+  }, [])
+
+  const setDebugSelectedFieldPath = useCallback((path: string | null) => {
+    setSelectedFieldPaths(previous => (previous.debug === path ? previous : { ...previous, debug: path }))
+  }, [])
+
+  const clearAuthorSelectedField = useCallback(() => setAuthorSelectedFieldPath(null), [setAuthorSelectedFieldPath])
+  const clearDebugSelectedField = useCallback(() => setDebugSelectedFieldPath(null), [setDebugSelectedFieldPath])
+
+  const setAuthorActiveGroupId = useCallback((groupId: CanonicalRuntimeGroupId | undefined) => {
+    setActiveGroupIds(previous => (previous.author === groupId ? previous : { ...previous, author: groupId }))
+  }, [])
+
+  const setDebugActiveGroupId = useCallback((groupId: CanonicalRuntimeGroupId | undefined) => {
+    setActiveGroupIds(previous => (previous.debug === groupId ? previous : { ...previous, debug: groupId }))
+  }, [])
+
+  const authorSelectedFieldPath = selectedFieldPaths.author ?? null
+  const debugSelectedFieldPath = selectedFieldPaths.debug ?? null
+  const authorActiveGroupId = activeGroupIds.author
+  const debugActiveGroupId = activeGroupIds.debug
+
+  const selectedFieldPath = workspaceMode === 'debug' ? debugSelectedFieldPath : authorSelectedFieldPath
+  const setSelectedFieldPath = workspaceMode === 'debug' ? setDebugSelectedFieldPath : setAuthorSelectedFieldPath
+  const clearSelectedField = workspaceMode === 'debug' ? clearDebugSelectedField : clearAuthorSelectedField
+  const activeGroupId = workspaceMode === 'debug' ? debugActiveGroupId : authorActiveGroupId
+  const setActiveGroupId = workspaceMode === 'debug' ? setDebugActiveGroupId : setAuthorActiveGroupId
 
   const getAuthorMode = useCallback(
     (tabId: string): AuthorCompanionMode => authorModes[tabId] ?? 'primary',
@@ -80,8 +113,18 @@ export function useRuntimeSettingsCompanionState(resetKey: string, isActive: boo
     selectedFieldPath,
     setSelectedFieldPath,
     clearSelectedField,
+    authorSelectedFieldPath,
+    setAuthorSelectedFieldPath,
+    clearAuthorSelectedField,
+    debugSelectedFieldPath,
+    setDebugSelectedFieldPath,
+    clearDebugSelectedField,
     activeGroupId,
     setActiveGroupId,
+    authorActiveGroupId,
+    setAuthorActiveGroupId,
+    debugActiveGroupId,
+    setDebugActiveGroupId,
     activeTab,
     setActiveTab,
     getAuthorMode,

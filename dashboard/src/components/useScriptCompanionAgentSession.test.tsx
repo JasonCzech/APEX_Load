@@ -108,4 +108,35 @@ describe('useScriptCompanionAgentSession', () => {
     expect(sessionRef!.sending).toBe(false)
     expect(sessionRef!.turns).toHaveLength(2)
   })
+
+  it('notifies subscribeComposer listeners without re-rendering the parent hook host', () => {
+    let sessionRef: ScriptCompanionAgentSession | null = null
+    let renderCount = 0
+
+    function Harness() {
+      renderCount += 1
+      const session = useScriptCompanionAgentSession('script-1', 'p1')
+      sessionRef = session
+      return null
+    }
+
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    const initialRenders = renderCount
+    const listener = vi.fn()
+    const unsubscribe = sessionRef!.subscribeComposer(listener)
+
+    act(() => {
+      sessionRef!.setComposerText('hello')
+    })
+
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(sessionRef!.getComposerText()).toBe('hello')
+    expect(sessionRef!.composerText).toBe('hello')
+    expect(renderCount).toBe(initialRenders)
+
+    unsubscribe()
+  })
 })

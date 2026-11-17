@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -542,7 +543,6 @@ export function RuntimeSettingsAgentPanel({
     accessLoaded,
     accessResources,
     turns,
-    composerText,
     setComposerText,
     sending,
     chatError,
@@ -555,6 +555,11 @@ export function RuntimeSettingsAgentPanel({
     cancelInFlight,
     sendMessage,
   } = activeSession
+  const composerText = useSyncExternalStore(
+    activeSession.subscribeComposer,
+    activeSession.getComposerText,
+    activeSession.getComposerText,
+  )
 
   const [hasActivated, setHasActivated] = useState(active)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)

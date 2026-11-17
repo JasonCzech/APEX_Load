@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import LinkedCodePane from './LinkedCodePane'
 import { routeLinkedCodePaneWheel } from './linkedCodePaneWheel'
 import { type LineRange } from './dslJsonPointers'
+import { SCRIPT_CODE_LINE_WRAP_MAX_CHARS } from './scriptEditorJsonModel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -284,6 +285,20 @@ describe('LinkedCodePane', () => {
 
     await act(async () => {
       root.render(<LinkedCodePane value="a very long source line" language="json" wrapLines={false} />)
+    })
+    expect(codeMirrorProps.extensions).not.toContain(EditorView.lineWrapping)
+  })
+
+  it('disables line wrapping automatically when content exceeds SCRIPT_CODE_LINE_WRAP_MAX_CHARS', async () => {
+    const atLimit = 'x'.repeat(SCRIPT_CODE_LINE_WRAP_MAX_CHARS)
+    await act(async () => {
+      root.render(<LinkedCodePane value={atLimit} language="json" wrapLines />)
+    })
+    expect(codeMirrorProps.extensions).toContain(EditorView.lineWrapping)
+
+    const overLimit = 'x'.repeat(SCRIPT_CODE_LINE_WRAP_MAX_CHARS + 1)
+    await act(async () => {
+      root.render(<LinkedCodePane value={overLimit} language="json" wrapLines />)
     })
     expect(codeMirrorProps.extensions).not.toContain(EditorView.lineWrapping)
   })

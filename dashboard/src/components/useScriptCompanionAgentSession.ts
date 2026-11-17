@@ -80,7 +80,20 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
   const [statusRefreshNonce, setStatusRefreshNonce] = useState(0)
 
   const [turns, setTurns] = useState<AgentChatTurn[]>([])
-  const [composerText, setComposerText] = useState('')
+  const composerTextRef = useRef('')
+  const composerListenersRef = useRef(new Set<() => void>())
+  const getComposerText = useCallback(() => composerTextRef.current, [])
+  const subscribeComposer = useCallback((listener: () => void) => {
+    composerListenersRef.current.add(listener)
+    return () => {
+      composerListenersRef.current.delete(listener)
+    }
+  }, [])
+  const setComposerText = useCallback((next: string) => {
+    if (composerTextRef.current === next) return
+    composerTextRef.current = next
+    composerListenersRef.current.forEach(listener => listener())
+  }, [])
   const [sending, setSending] = useState(false)
   const [chatError, setChatError] = useState('')
   const [confirmCautionKey, setConfirmCautionKey] = useState<string | null>(null)
@@ -104,7 +117,7 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
       setConfirmCautionKey(null)
       lastAppliedSeedNonceRef.current = null
     }
-  }, [resetKey])
+  }, [resetKey, setComposerText])
 
   useEffect(() => () => {
     scopeGenerationRef.current += 1
@@ -171,7 +184,7 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
     lastAppliedSeedNonceRef.current = seed.nonce
     setComposerText(seed.text)
     return true
-  }, [])
+  }, [setComposerText])
 
   const clear = useCallback(() => {
     scopeGenerationRef.current += 1
@@ -196,7 +209,7 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
     composerReady,
     pageContext,
   }: SendScriptCompanionMessageArgs) => {
-    const trimmed = composerText.trim()
+    const trimmed = composerTextRef.current.trim()
     if (!trimmed || inFlightControllerRef.current || sending || !composerReady) return
 
     const requestGeneration = scopeGenerationRef.current
@@ -256,7 +269,7 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
         }
       }
     }
-  }, [agentApi, composerText, projectId, sending, turns])
+  }, [agentApi, projectId, sending, setComposerText, turns])
 
   return useMemo(() => ({
     statusLoading,
@@ -265,7 +278,11 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
     accessLoaded,
     accessResources,
     turns,
-    composerText,
+    get composerText() {
+      return composerTextRef.current
+    },
+    getComposerText,
+    subscribeComposer,
     setComposerText,
     sending,
     chatError,
@@ -284,15 +301,17 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
     cancelInFlight,
     chatError,
     clear,
-    composerText,
     confirmCautionKey,
     consumePromptSeed,
+    getComposerText,
     retryStatus,
     sendMessage,
     sending,
+    setComposerText,
     status,
     statusError,
     statusLoading,
+    subscribeComposer,
     turns,
   ])
 }
