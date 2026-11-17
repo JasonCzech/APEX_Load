@@ -1,6 +1,6 @@
 import {
-  useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -9,38 +9,27 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  useAIAgentApi,
-  type AIAgentChatHistoryMessage,
-  type AIAgentSettingProposal,
-  type AIAgentStatusResponse,
+  type AIAgentPageContext,
   type AIAgentTokenUsage,
 } from '../hooks/api/useAIAgentApi'
 import { runtimeConfigField, type RuntimeConfigFieldMeta } from '../types/generated/runtimeConfigCatalog'
-import type { DashboardAuthEffectiveAccessResource } from '../types/auth'
 import type { ScriptDefinition } from '../types/scripts'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
-import { getErrorMessage } from '../utils/errorUtils'
 import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import { readConfigValueAtPath } from './scriptFieldPath'
 import { settingsHref } from './settingsNavigation'
 import type { RuntimeAgentPromptSeed } from './useRuntimeSettingsCompanionState'
+import './ScriptRuntimeSettingsSidebar.css'
+import {
+  AGENT_MAX_MESSAGE_CHARS,
+  useScriptCompanionAgentSession,
+  type AgentChatTurn,
+  type AgentTurnProposal,
+  type ScriptCompanionAgentSession,
+} from './useScriptCompanionAgentSession'
 
-export interface AgentTurnProposal extends AIAgentSettingProposal {
-  localBaselineValue?: unknown
-}
+export type { AgentChatTurn, AgentTurnProposal }
 
-export interface AgentChatTurn {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  model?: string
-  usage?: AIAgentTokenUsage
-  proposals?: AgentTurnProposal[]
-}
-
-const MAX_HISTORY_TURNS = 20
-const MAX_HISTORY_BYTES = 30_000
-const MAX_MESSAGE_CHARS = 4000
 const IME_POST_COMPOSITION_GUARD_MS = 50
 const BULLET_LINE_RE = /^[-*]\s+(.*)$/
 const ORDERED_LINE_RE = /^\d+[.)]\s+(.*)$/
@@ -146,26 +135,6 @@ function renderSafeAgentBlocks(text: string): ReactNode[] {
   return blocks
 }
 
-function boundAgentHistory(turns: AgentChatTurn[]): AIAgentChatHistoryMessage[] {
-  const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null
-  const byteLen = (s: string) => (encoder ? encoder.encode(s).length : s.length * 3)
-  const kept: AIAgentChatHistoryMessage[] = []
-  let totalBytes = 0
-
-  for (let i = turns.length - 1; i >= 0 && kept.length < MAX_HISTORY_TURNS; i -= 1) {
-    const content = turns[i].content.trim()
-    if (!content) continue
-    const size = byteLen(content)
-    if (size > MAX_MESSAGE_CHARS || totalBytes + size > MAX_HISTORY_BYTES) {
-      break
-    }
-    totalBytes += size
-    kept.push({ role: turns[i].role, content })
-  }
-  kept.reverse()
-  return kept
-}
-
 function formatUsageLabel(usage?: AIAgentTokenUsage): string | null {
   if (!usage) return null
   if (typeof usage.total_tokens === 'number' && usage.total_tokens > 0) {
@@ -225,22 +194,138 @@ function formatProposalDisplayValue(
   return raw
 }
 
+interface AgentProposalCardProps {
+  cardKey: string
+  proposal: AgentTurnProposal
+  config: ScriptDefinition['config']
+  confirmCautionKey: string | null
+  onSetConfirmCautionKey: (key: string | null) => void
+  onApplyDraft?: (proposal: AgentTurnProposal) => void
+  draftEditBlockedReason?: string
+}
+
+function AgentProposalCard({
+  cardKey,
+  proposal,
+  config,
+  confirmCautionKey,
+  onSetConfirmCautionKey,
+  onApplyDraft,
+  draftEditBlockedReason,
+}: AgentProposalCardProps) {
+  const proposalLabelId = useId()
+  const fieldMeta = runtimeConfigField(proposal.path)
+  const sensitive = fieldMeta ? isSensitiveCatalogField(fieldMeta) : false
+  const liveValue = readConfigValueAtPath(config, proposal.path)
+  const targetValue = proposal.proposed_value === null ? undefined : proposal.proposed_value
+  const canApply = Boolean(onApplyDraft && fieldMeta)
+  const isApplied = canApply && configValuesEqual(liveValue, targetValue)
+  const isStale = canApply && !isApplied && !configValuesEqual(liveValue, proposal.localBaselineValue)
+  const isConfirmingCaution = confirmCautionKey === cardKey && Boolean(proposal.caution) && !isApplied && !isStale
+  const baselineText = formatProposalDisplayValue(proposal.localBaselineValue, fieldMeta, sensitive, true)
+  const proposedText = formatProposalDisplayValue(proposal.proposed_value, fieldMeta, sensitive, false)
+
+  return (
+    <div
+      className="utility-suggestion-card"
+      data-testid="runtime-agent-proposal-card"
+      data-proposal-path={proposal.path}
+    >
+      <div className="utility-card-header">
+        <strong id={proposalLabelId}>{proposal.label}</strong>
+        {isApplied && (
+          <span className="ux-type-chip" data-testid="runtime-agent-proposal-applied">
+            Applied
+          </span>
+        )}
+        {!isApplied && proposal.caution && (
+          <span className="ux-type-chip">Caution</span>
+        )}
+      </div>
+      <div className="runtime-help-path">
+        <code>{proposal.path}</code>
+      </div>
+      <p className="runtime-help-copy">
+        <strong>{baselineText} → {proposedText}</strong>
+      </p>
+      <p className="runtime-help-copy">{proposal.reason}</p>
+      {proposal.caution && proposal.caution_reason && (
+        <p className="runtime-help-copy" data-testid="runtime-agent-proposal-caution">
+          Warning: {proposal.caution_reason}
+        </p>
+      )}
+      {fieldMeta && !onApplyDraft && draftEditBlockedReason && (
+        <p className="runtime-help-copy" data-testid="runtime-agent-proposal-blocked">
+          {draftEditBlockedReason}
+        </p>
+      )}
+      {canApply && (
+        isApplied ? null : isStale ? (
+          <p className="runtime-help-copy" data-testid="runtime-agent-proposal-stale">
+            Field changed since this reply — ask again to refresh.
+          </p>
+        ) : isConfirmingCaution ? (
+          <div className="utility-inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              aria-describedby={proposalLabelId}
+              onClick={() => onApplyDraft?.(proposal)}
+            >
+              Confirm apply
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onSetConfirmCautionKey(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="utility-inline-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-describedby={proposalLabelId}
+              onClick={() => {
+                if (proposal.caution) {
+                  onSetConfirmCautionKey(cardKey)
+                } else {
+                  onApplyDraft?.(proposal)
+                }
+              }}
+            >
+              Apply to draft
+            </button>
+          </div>
+        )
+      )}
+    </div>
+  )
+}
+
 export interface RuntimeSettingsAgentPanelProps {
   active: boolean
+  session?: ScriptCompanionAgentSession
   script: ScriptDefinition
   scriptId?: string | null
   projectId?: string | null
   activeGroupId?: string
-  activeGroupLabel: string
+  activeGroupLabel?: string
   activeSection?: string
   selectedFieldPath?: string | null
   selectedFieldTitle?: string
+  focusSummaryLabel?: string
+  pageContext?: AIAgentPageContext
   pendingPromptSeed?: RuntimeAgentPromptSeed | null
   onUpdateField?: (path: string, value: unknown) => void
+  draftEditBlockedReason?: string
 }
 
 export function RuntimeSettingsAgentPanel({
   active,
+  session,
   script,
   scriptId,
   projectId,
@@ -249,34 +334,40 @@ export function RuntimeSettingsAgentPanel({
   activeSection,
   selectedFieldPath,
   selectedFieldTitle,
+  focusSummaryLabel,
+  pageContext,
   pendingPromptSeed,
   onUpdateField,
+  draftEditBlockedReason,
 }: RuntimeSettingsAgentPanelProps) {
-  const agentApi = useAIAgentApi()
+  const fallbackSession = useScriptCompanionAgentSession(scriptId || 'draft', projectId)
+  const activeSession = session ?? fallbackSession
+  const {
+    statusLoading,
+    statusError,
+    status,
+    accessLoaded,
+    accessResources,
+    turns,
+    composerText,
+    setComposerText,
+    sending,
+    chatError,
+    confirmCautionKey,
+    setConfirmCautionKey,
+    activate,
+    retryStatus,
+    consumePromptSeed,
+    clear,
+    cancelInFlight,
+    sendMessage,
+  } = activeSession
+
   const [hasActivated, setHasActivated] = useState(active)
-  const [statusLoading, setStatusLoading] = useState(false)
-  const [statusError, setStatusError] = useState('')
-  const [status, setStatus] = useState<AIAgentStatusResponse | null>(null)
-  const [accessLoaded, setAccessLoaded] = useState(false)
-  const [accessResources, setAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
-  const [statusRefreshNonce, setStatusRefreshNonce] = useState(0)
-
-  const [turns, setTurns] = useState<AgentChatTurn[]>([])
-  const [composerText, setComposerText] = useState('')
-  const [sending, setSending] = useState(false)
-  const [chatError, setChatError] = useState('')
-  const [confirmCautionKey, setConfirmCautionKey] = useState<string | null>(null)
-
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
-  const inFlightControllerRef = useRef<AbortController | null>(null)
   const lastCompositionEndTimeStampRef = useRef(-Infinity)
-  const lastAppliedSeedNonceRef = useRef<number | null>(null)
   const pendingFocusRef = useRef(false)
-  const scopeGenerationRef = useRef(0)
-  const turnCounterRef = useRef(0)
-  const scriptResetKey = scriptId || 'draft'
-  const previousResetKeyRef = useRef(scriptResetKey)
 
   useEffect(() => {
     if (active && !hasActivated) {
@@ -285,71 +376,10 @@ export function RuntimeSettingsAgentPanel({
   }, [active, hasActivated])
 
   useEffect(() => {
-    if (previousResetKeyRef.current !== scriptResetKey) {
-      previousResetKeyRef.current = scriptResetKey
-      scopeGenerationRef.current += 1
-      inFlightControllerRef.current?.abort()
-      inFlightControllerRef.current = null
-      setTurns([])
-      setComposerText('')
-      setChatError('')
-      setSending(false)
-      setConfirmCautionKey(null)
-      lastAppliedSeedNonceRef.current = null
-      pendingFocusRef.current = false
+    if (active || hasActivated) {
+      activate()
     }
-  }, [scriptResetKey])
-
-  useEffect(() => () => {
-    scopeGenerationRef.current += 1
-    inFlightControllerRef.current?.abort()
-    inFlightControllerRef.current = null
-  }, [])
-
-  useEffect(() => {
-    if (!hasActivated) return
-    const controller = new AbortController()
-    setStatusLoading(true)
-    setStatusError('')
-    setAccessLoaded(false)
-
-    const statusPromise = agentApi.getAIAgentStatus(projectId, controller.signal)
-      .then(next => {
-        if (!controller.signal.aborted) {
-          setStatus(next)
-        }
-      })
-      .catch(error => {
-        if (!controller.signal.aborted) {
-          setStatus(null)
-          setStatusError(getErrorMessage(error, 'Unable to check AI agent availability'))
-        }
-      })
-
-    const accessPromise = agentApi.getEffectiveAccess(projectId, controller.signal)
-      .then(response => {
-        if (!controller.signal.aborted) {
-          setAccessResources(response.resources || [])
-          setAccessLoaded(true)
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setAccessResources([])
-          setAccessLoaded(true)
-        }
-      })
-
-    void Promise.all([statusPromise, accessPromise]).finally(() => {
-      if (!controller.signal.aborted) {
-        setStatusLoading(false)
-      }
-    })
-
-    return () => {
-      controller.abort()
-    }
-  }, [agentApi, hasActivated, projectId, statusRefreshNonce])
+  }, [active, activate, hasActivated])
 
   const canEditScript = isEffectiveOperationAllowed(accessResources, 'manage_scripts', false)
   const canManageSystem = isEffectiveOperationAllowed(accessResources, 'manage_system', false)
@@ -357,11 +387,10 @@ export function RuntimeSettingsAgentPanel({
 
   useEffect(() => {
     if (!pendingPromptSeed) return
-    if (lastAppliedSeedNonceRef.current === pendingPromptSeed.nonce) return
-    lastAppliedSeedNonceRef.current = pendingPromptSeed.nonce
-    setComposerText(pendingPromptSeed.text)
-    pendingFocusRef.current = true
-  }, [pendingPromptSeed])
+    if (consumePromptSeed(pendingPromptSeed)) {
+      pendingFocusRef.current = true
+    }
+  }, [consumePromptSeed, pendingPromptSeed])
 
   useEffect(() => {
     if (!pendingFocusRef.current || !composerReady || !composerRef.current) return
@@ -375,77 +404,25 @@ export function RuntimeSettingsAgentPanel({
     }
   }, [turns.length])
 
-  const submitMessage = useCallback(async () => {
-    const trimmed = composerText.trim()
-    if (!trimmed || sending || !composerReady) return
+  const mergedPageContext = useMemo<AIAgentPageContext>(() => ({
+    active_group: activeGroupId || undefined,
+    active_section: activeSection || undefined,
+    selected_field_path: selectedFieldPath || undefined,
+    ...pageContext,
+  }), [activeGroupId, activeSection, pageContext, selectedFieldPath])
 
-    const requestGeneration = scopeGenerationRef.current
-    const history = boundAgentHistory(turns)
-    const sentConfig = script.config
-    inFlightControllerRef.current?.abort()
-    const controller = new AbortController()
-    inFlightControllerRef.current = controller
-
-    turnCounterRef.current += 1
-    const userTurn: AgentChatTurn = {
-      id: `user-${turnCounterRef.current}`,
-      role: 'user',
-      content: trimmed,
-    }
-    setTurns(prev => [...prev, userTurn])
-    setComposerText('')
-    setChatError('')
-    setSending(true)
-
-    try {
-      const response = await agentApi.sendAIAgentChat({
-        project_id: projectId || undefined,
-        script_id: scriptId || undefined,
-        script,
-        message: trimmed,
-        history,
-        page_context: {
-          active_group: activeGroupId || undefined,
-          active_section: activeSection || undefined,
-          selected_field_path: selectedFieldPath || undefined,
-        },
-      }, controller.signal)
-      if (controller.signal.aborted || scopeGenerationRef.current !== requestGeneration) {
-        return
-      }
-      turnCounterRef.current += 1
-      const proposals: AgentTurnProposal[] | undefined = response.proposals?.length
-        ? response.proposals.map(proposal => ({
-          ...proposal,
-          localBaselineValue: readConfigValueAtPath(sentConfig, proposal.path),
-        }))
-        : undefined
-      setTurns(prev => [...prev, {
-        id: `assistant-${turnCounterRef.current}`,
-        role: 'assistant',
-        content: response.reply,
-        model: response.model,
-        usage: response.usage,
-        proposals,
-      }])
-    } catch (error) {
-      if (controller.signal.aborted || scopeGenerationRef.current !== requestGeneration) {
-        return
-      }
-      setChatError(getErrorMessage(error, 'AI agent request failed'))
-    } finally {
-      if (inFlightControllerRef.current === controller) {
-        inFlightControllerRef.current = null
-      }
-      if (scopeGenerationRef.current === requestGeneration) {
-        setSending(false)
-      }
-    }
-  }, [activeGroupId, activeSection, agentApi, composerReady, composerText, projectId, script, scriptId, selectedFieldPath, sending, turns])
+  const triggerSend = () => {
+    void sendMessage({
+      script,
+      scriptId,
+      composerReady,
+      pageContext: mergedPageContext,
+    })
+  }
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    void submitMessage()
+    triggerSend()
   }
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -458,17 +435,7 @@ export function RuntimeSettingsAgentPanel({
       return
     }
     event.preventDefault()
-    void submitMessage()
-  }
-
-  const handleClear = () => {
-    scopeGenerationRef.current += 1
-    inFlightControllerRef.current?.abort()
-    inFlightControllerRef.current = null
-    setTurns([])
-    setChatError('')
-    setSending(false)
-    setConfirmCautionKey(null)
+    triggerSend()
   }
 
   const handleApplyProposal = (proposal: AgentTurnProposal) => {
@@ -479,12 +446,21 @@ export function RuntimeSettingsAgentPanel({
     onUpdateField(proposal.path, targetValue)
   }
 
-  const handleCancelRequest = () => {
-    scopeGenerationRef.current += 1
-    inFlightControllerRef.current?.abort()
-    inFlightControllerRef.current = null
-    setSending(false)
-  }
+  const isAuthorRuntimeSettingsSurface =
+    (!pageContext?.workspace || pageContext.workspace === 'author')
+    && (!pageContext?.active_tab || pageContext.active_tab === 'runtime-settings')
+  const contextSummaryLine = isAuthorRuntimeSettingsSurface
+    ? 'Runtime config & selected field · credentials and hostnames removed'
+    : 'Script structure & selected item · credentials and hostnames removed'
+  const composerAriaLabel = isAuthorRuntimeSettingsSurface
+    ? 'Ask the AI agent about runtime settings'
+    : 'Ask the AI agent'
+  const focusLine = focusSummaryLabel
+    || (selectedFieldPath
+      ? `Focus: ${selectedFieldTitle || selectedFieldPath} (${selectedFieldPath})`
+      : activeGroupLabel
+        ? `Group: ${activeGroupLabel}`
+        : `Protocol: ${script.protocol || 'http'}`)
 
   const settingsLink = useMemo(
     () => settingsHref('ai-agent', typeof window !== 'undefined' ? window.location.hash : ''),
@@ -502,14 +478,18 @@ export function RuntimeSettingsAgentPanel({
           <strong>Context sent</strong>
           <span className="ux-type-chip" data-testid="runtime-agent-context-chip">Minimized</span>
         </div>
-        <p className="runtime-help-copy">
-          Runtime config &amp; selected field · credentials and hostnames removed
-        </p>
+        <p className="runtime-help-copy">{contextSummaryLine}</p>
         <details className="runtime-agent-disclosure">
           <summary>What is sent</summary>
-          <p className="runtime-help-copy">
-            Sent: script protocol and group, host-masked <code>config</code> structure (<code>&lt;host&gt;</code> with ports kept and headers marked <code>[present]</code>), selected catalog field help, action/parameter/dataset counts, and scrubbed config warnings. Never sent: action URLs or bodies, header values, parameters, CSV datasets, credentials, or environment values.
-          </p>
+          {isAuthorRuntimeSettingsSurface ? (
+            <p className="runtime-help-copy">
+              Sent: script protocol and group, host-masked <code>config</code> structure (<code>&lt;host&gt;</code> with ports kept and headers marked <code>[present]</code>), selected catalog field help, action/parameter/dataset counts, and scrubbed config warnings. Never sent: action URLs or bodies, header values, parameters, CSV datasets, credentials, or environment values.
+            </p>
+          ) : (
+            <p className="runtime-help-copy">
+              Sent: active tab ({pageContext?.active_tab || 'author'}), script protocol, host-masked <code>config</code> structure (<code>&lt;host&gt;</code>), selected step metadata (type, extractor variable names, assertion count), parameter/dataset schema names, and scrubbed warnings. Never sent: request/response bodies, header values, CSV rows, literal parameter values, credentials, or environment values.
+            </p>
+          )}
         </details>
       </div>
 
@@ -527,7 +507,7 @@ export function RuntimeSettingsAgentPanel({
             <button
               type="button"
               className="btn btn-sm btn-secondary"
-              onClick={() => setStatusRefreshNonce(n => n + 1)}
+              onClick={retryStatus}
             >
               Retry status check
             </button>
@@ -539,7 +519,7 @@ export function RuntimeSettingsAgentPanel({
         <div className="utility-card runtime-help-card" data-testid="runtime-agent-readonly-notice">
           <strong>Editor access required</strong>
           <p className="runtime-help-copy">
-            Project editor permission is required to send Runtime settings questions to the AI agent.
+            Project editor permission is required to send {isAuthorRuntimeSettingsSurface ? 'Runtime settings questions' : 'script questions'} to the AI agent.
           </p>
         </div>
       )}
@@ -567,14 +547,10 @@ export function RuntimeSettingsAgentPanel({
             <div className="utility-card-header">
               <div>
                 <strong>{status.model || 'AI agent'}</strong>
-                <div className="runtime-help-path">
-                  {selectedFieldPath
-                    ? `Focus: ${selectedFieldTitle || selectedFieldPath} (${selectedFieldPath})`
-                    : `Group: ${activeGroupLabel}`}
-                </div>
+                <div className="runtime-help-path">{focusLine}</div>
               </div>
               {(turns.length > 0 || chatError) && (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={handleClear}>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={clear}>
                   Clear
                 </button>
               )}
@@ -594,7 +570,9 @@ export function RuntimeSettingsAgentPanel({
           >
             {turns.length === 0 ? (
               <p className="utility-empty-state">
-                Ask how runtime settings interact, what an engine default means for your protocol, or which trade-offs apply to the selected field.
+                {isAuthorRuntimeSettingsSurface
+                  ? 'Ask how runtime settings interact, what an engine default means for your protocol, or which trade-offs apply to the selected field.'
+                  : 'Ask about the selected step, parameters, validation warnings, or runtime settings for this script.'}
               </p>
             ) : (
               turns.map(turn => {
@@ -611,91 +589,18 @@ export function RuntimeSettingsAgentPanel({
                     </div>
                     {renderSafeAgentBlocks(turn.content)}
                     {turn.role === 'assistant' && turn.proposals && turn.proposals.length > 0 && (
-                      turn.proposals.map(proposal => {
-                        const cardKey = `${turn.id}:${proposal.path}`
-                        const fieldMeta = runtimeConfigField(proposal.path)
-                        const sensitive = fieldMeta ? isSensitiveCatalogField(fieldMeta) : false
-                        const liveValue = readConfigValueAtPath(script.config, proposal.path)
-                        const targetValue = proposal.proposed_value === null ? undefined : proposal.proposed_value
-                        const canApply = Boolean(onUpdateField && fieldMeta)
-                        const isApplied = canApply && configValuesEqual(liveValue, targetValue)
-                        const isStale = canApply && !isApplied && !configValuesEqual(liveValue, proposal.localBaselineValue)
-                        const isConfirmingCaution = confirmCautionKey === cardKey && Boolean(proposal.caution) && !isApplied && !isStale
-                        const baselineText = formatProposalDisplayValue(proposal.localBaselineValue, fieldMeta, sensitive, true)
-                        const proposedText = formatProposalDisplayValue(proposal.proposed_value, fieldMeta, sensitive, false)
-                        return (
-                          <div
-                            key={cardKey}
-                            className="utility-suggestion-card"
-                            data-testid="runtime-agent-proposal-card"
-                            data-proposal-path={proposal.path}
-                          >
-                            <div className="utility-card-header">
-                              <strong>{proposal.label}</strong>
-                              {isApplied && (
-                                <span className="ux-type-chip" data-testid="runtime-agent-proposal-applied">
-                                  Applied
-                                </span>
-                              )}
-                              {!isApplied && proposal.caution && (
-                                <span className="ux-type-chip">Caution</span>
-                              )}
-                            </div>
-                            <div className="runtime-help-path">
-                              <code>{proposal.path}</code>
-                            </div>
-                            <p className="runtime-help-copy">
-                              <strong>{baselineText} → {proposedText}</strong>
-                            </p>
-                            <p className="runtime-help-copy">{proposal.reason}</p>
-                            {proposal.caution && proposal.caution_reason && (
-                              <p className="runtime-help-copy" data-testid="runtime-agent-proposal-caution">
-                                Warning: {proposal.caution_reason}
-                              </p>
-                            )}
-                            {canApply && (
-                              isApplied ? null : isStale ? (
-                                <p className="runtime-help-copy" data-testid="runtime-agent-proposal-stale">
-                                  Field changed since this reply — ask again to refresh.
-                                </p>
-                              ) : isConfirmingCaution ? (
-                                <div className="utility-inline-actions">
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
-                                    onClick={() => handleApplyProposal(proposal)}
-                                  >
-                                    Confirm apply
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => setConfirmCautionKey(null)}
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="utility-inline-actions">
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => {
-                                      if (proposal.caution) {
-                                        setConfirmCautionKey(cardKey)
-                                      } else {
-                                        handleApplyProposal(proposal)
-                                      }
-                                    }}
-                                  >
-                                    Apply to draft
-                                  </button>
-                                </div>
-                              )
-                            )}
-                          </div>
-                        )
-                      })
+                      turn.proposals.map(proposal => (
+                        <AgentProposalCard
+                          key={`${turn.id}:${proposal.path}`}
+                          cardKey={`${turn.id}:${proposal.path}`}
+                          proposal={proposal}
+                          config={script.config}
+                          confirmCautionKey={confirmCautionKey}
+                          onSetConfirmCautionKey={setConfirmCautionKey}
+                          onApplyDraft={onUpdateField ? handleApplyProposal : undefined}
+                          draftEditBlockedReason={draftEditBlockedReason}
+                        />
+                      ))
                     )}
                   </div>
                 )
@@ -715,9 +620,9 @@ export function RuntimeSettingsAgentPanel({
             <textarea
               ref={composerRef}
               className="settings-input runtime-agent-composer-input"
-              aria-label="Ask the AI agent about runtime settings"
+              aria-label={composerAriaLabel}
               rows={3}
-              maxLength={MAX_MESSAGE_CHARS}
+              maxLength={AGENT_MAX_MESSAGE_CHARS}
               value={composerText}
               disabled={sending}
               onChange={event => setComposerText(event.target.value)}
@@ -725,7 +630,7 @@ export function RuntimeSettingsAgentPanel({
                 lastCompositionEndTimeStampRef.current = event.timeStamp
               }}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Ask about this setting or script config…"
+              placeholder="Ask about this script or config…"
             />
             <div className="utility-inline-actions">
               <button
@@ -739,7 +644,7 @@ export function RuntimeSettingsAgentPanel({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={handleCancelRequest}
+                  onClick={cancelInFlight}
                 >
                   Cancel
                 </button>

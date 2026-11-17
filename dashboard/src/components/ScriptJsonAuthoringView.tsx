@@ -536,21 +536,31 @@ export function ScriptJsonCompanionHeader({
   title: string
   onChange: (tab: ScriptJsonSidebarTab) => void
 }) {
+  const tabRefs = useRef<Partial<Record<ScriptJsonSidebarTab, HTMLButtonElement | null>>>({})
+  useEffect(() => {
+    tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeTab])
   return (
     <div className="script-json-sidebar-header">
       <span className="script-json-sidebar-header-title">{title}</span>
       <TabList className="script-json-sidebar-tabs" role="tablist" aria-label="Script JSON companion panel" onKeyDown={handleTabKey}>
-        <button type="button" role="tab" aria-selected={activeTab === 'insights'} className={`script-json-sidebar-tab ${activeTab === 'insights' ? 'active' : ''}`} onClick={() => onChange('insights')} tabIndex={(activeTab === 'insights') ? 0 : -1}>
+        <button ref={el => { tabRefs.current.insights = el }} type="button" role="tab" aria-selected={activeTab === 'insights'} className={`script-json-sidebar-tab ${activeTab === 'insights' ? 'active' : ''}`} onClick={() => onChange('insights')} tabIndex={(activeTab === 'insights') ? 0 : -1}>
           Insights
         </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'auto-params'} className={`script-json-sidebar-tab ${activeTab === 'auto-params' ? 'active' : ''}`} onClick={() => onChange('auto-params')} tabIndex={(activeTab === 'auto-params') ? 0 : -1}>
+        <button ref={el => { tabRefs.current['auto-params'] = el }} type="button" role="tab" aria-selected={activeTab === 'auto-params'} className={`script-json-sidebar-tab ${activeTab === 'auto-params' ? 'active' : ''}`} onClick={() => onChange('auto-params')} tabIndex={(activeTab === 'auto-params') ? 0 : -1}>
           Parameters
         </button>
         {hasDetailsTab && (
-          <button type="button" role="tab" aria-selected={activeTab === 'details'} className={`script-json-sidebar-tab ${activeTab === 'details' ? 'active' : ''}`} onClick={() => onChange('details')} tabIndex={(activeTab === 'details') ? 0 : -1}>
+          <button ref={el => { tabRefs.current.details = el }} type="button" role="tab" aria-selected={activeTab === 'details'} className={`script-json-sidebar-tab ${activeTab === 'details' ? 'active' : ''}`} onClick={() => onChange('details')} tabIndex={(activeTab === 'details') ? 0 : -1}>
             Details
           </button>
         )}
+        <button ref={el => { tabRefs.current.help = el }} type="button" role="tab" aria-selected={activeTab === 'help'} className={`script-json-sidebar-tab ${activeTab === 'help' ? 'active' : ''}`} onClick={() => onChange('help')} tabIndex={(activeTab === 'help') ? 0 : -1}>
+          Help
+        </button>
+        <button ref={el => { tabRefs.current.agent = el }} type="button" role="tab" aria-selected={activeTab === 'agent'} className={`script-json-sidebar-tab ${activeTab === 'agent' ? 'active' : ''}`} onClick={() => onChange('agent')} tabIndex={(activeTab === 'agent') ? 0 : -1}>
+          Agent
+        </button>
       </TabList>
     </div>
   )

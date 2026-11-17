@@ -1,48 +1,92 @@
+import { useEffect, useRef } from 'react'
 import TabList from './ux/TabList'
 import { handleTabKey } from './tabKeyboard'
-import type { RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
+import type { AuthorCompanionMode, RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
 
-export interface RuntimeSettingsCompanionHeaderProps {
-  activeTab: RuntimeSettingsCompanionTab
+interface CompanionHeaderBaseProps {
   title: string
-  onChange: (tab: RuntimeSettingsCompanionTab) => void
+  ariaLabel?: string
+  idPrefix?: string
 }
 
-export function RuntimeSettingsCompanionHeader({
-  activeTab,
-  title,
-  onChange,
-}: RuntimeSettingsCompanionHeaderProps) {
+export type RuntimeSettingsCompanionHeaderProps = CompanionHeaderBaseProps & (
+  | {
+      primaryTab?: undefined
+      activeTab: RuntimeSettingsCompanionTab
+      onChange: (tab: RuntimeSettingsCompanionTab) => void
+    }
+  | {
+      primaryTab: { label: string }
+      activeTab: AuthorCompanionMode
+      onChange: (tab: AuthorCompanionMode) => void
+    }
+)
+
+export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHeaderProps) {
+  const { title, ariaLabel, idPrefix } = props
+  const tabButtonRefs = useRef<Partial<Record<AuthorCompanionMode, HTMLButtonElement | null>>>({})
+  const effectivePrefix = idPrefix ?? (props.primaryTab ? 'author-companion' : 'runtime-companion')
+
+  useEffect(() => {
+    tabButtonRefs.current[props.activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [props.activeTab])
+
+  const handleSelect = (tab: AuthorCompanionMode) => {
+    if (props.primaryTab) {
+      props.onChange(tab)
+      return
+    }
+    if (tab === 'help' || tab === 'agent') {
+      props.onChange(tab)
+    }
+  }
+
   return (
     <div className="script-json-sidebar-header">
       <span className="script-json-sidebar-header-title">{title}</span>
       <TabList
         className="script-json-sidebar-tabs"
         role="tablist"
-        aria-label="Runtime settings companion panel"
+        aria-label={ariaLabel ?? (props.primaryTab ? `${title} companion panel` : 'Runtime settings companion panel')}
         onKeyDown={handleTabKey}
       >
+        {props.primaryTab && (
+          <button
+            ref={el => { tabButtonRefs.current.primary = el }}
+            id={`${effectivePrefix}-tab-primary`}
+            type="button"
+            role="tab"
+            aria-selected={props.activeTab === 'primary'}
+            className={`script-json-sidebar-tab ${props.activeTab === 'primary' ? 'active' : ''}`}
+            onClick={() => handleSelect('primary')}
+            tabIndex={props.activeTab === 'primary' ? 0 : -1}
+          >
+            {props.primaryTab.label}
+          </button>
+        )}
         <button
-          id="runtime-companion-tab-help"
+          ref={el => { tabButtonRefs.current.help = el }}
+          id={`${effectivePrefix}-tab-help`}
           type="button"
           role="tab"
-          aria-selected={activeTab === 'help'}
-          aria-controls="runtime-companion-panel-help"
-          className={`script-json-sidebar-tab ${activeTab === 'help' ? 'active' : ''}`}
-          onClick={() => onChange('help')}
-          tabIndex={activeTab === 'help' ? 0 : -1}
+          aria-selected={props.activeTab === 'help'}
+          aria-controls={!props.primaryTab ? 'runtime-companion-panel-help' : undefined}
+          className={`script-json-sidebar-tab ${props.activeTab === 'help' ? 'active' : ''}`}
+          onClick={() => handleSelect('help')}
+          tabIndex={props.activeTab === 'help' ? 0 : -1}
         >
           Help
         </button>
         <button
-          id="runtime-companion-tab-agent"
+          ref={el => { tabButtonRefs.current.agent = el }}
+          id={`${effectivePrefix}-tab-agent`}
           type="button"
           role="tab"
-          aria-selected={activeTab === 'agent'}
-          aria-controls="runtime-companion-panel-agent"
-          className={`script-json-sidebar-tab ${activeTab === 'agent' ? 'active' : ''}`}
-          onClick={() => onChange('agent')}
-          tabIndex={activeTab === 'agent' ? 0 : -1}
+          aria-selected={props.activeTab === 'agent'}
+          aria-controls={!props.primaryTab ? 'runtime-companion-panel-agent' : undefined}
+          className={`script-json-sidebar-tab ${props.activeTab === 'agent' ? 'active' : ''}`}
+          onClick={() => handleSelect('agent')}
+          tabIndex={props.activeTab === 'agent' ? 0 : -1}
         >
           Agent
         </button>

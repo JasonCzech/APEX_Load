@@ -32,10 +32,36 @@ export interface AIAgentChatHistoryMessage {
   content: string
 }
 
+export interface AIAgentSelectedActionRef {
+  phase?: string
+  action_index: number
+  step_path?: string[]
+}
+
+export interface AIAgentDebugContextInput {
+  phase?: string
+  action_index?: number
+  action_name?: string
+  success?: boolean
+  status_code?: number
+  duration_ms?: number
+  diagnosis_category?: string
+  diagnosis_severity?: string
+  diagnosis_cause?: string
+  unresolved_variables?: string[]
+  session_override_paths?: string[]
+}
+
 export interface AIAgentPageContext {
+  workspace?: string
+  active_tab?: string
   active_group?: string
   active_section?: string
   selected_field_path?: string
+  selected_action?: AIAgentSelectedActionRef
+  selected_parameter?: string
+  data_section?: string
+  debug_context?: AIAgentDebugContextInput
 }
 
 export interface AIAgentChatRequest {

@@ -823,4 +823,90 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     })
     expect(onUpdateField).toHaveBeenLastCalledWith('config.http.tls.insecure_skip_verify', true)
   })
+
+  it('uses surface-specific read-only permission copy and explains blocked draft edits', async () => {
+    const { RuntimeSettingsAgentPanel } = await import('./RuntimeSettingsAgentPanel')
+    mockAgentApi.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'proj-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: false }] },
+      ],
+    })
+
+    await act(async () => {
+      root.render(
+        <RuntimeSettingsAgentPanel
+          active
+          script={baseScript}
+          projectId="proj-1"
+          pageContext={{ workspace: 'author', active_tab: 'action-list' }}
+        />,
+      )
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(container.querySelector('[data-testid="runtime-agent-readonly-notice"]')?.textContent).toContain(
+      'Project editor permission is required to send script questions to the AI agent.',
+    )
+
+    mockAgentApi.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'proj-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: true }] },
+      ],
+    })
+    mockAgentApi.sendAIAgentChat.mockResolvedValueOnce({
+      reply: 'Suggested TLS setting.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      proposals: [
+        {
+          path: 'config.http.tls.min_version',
+          label: 'Minimum TLS version',
+          baseline_value: '1.2',
+          proposed_value: '1.3',
+          reason: 'Require TLS 1.3.',
+        },
+      ],
+    })
+
+    await act(async () => {
+      root.render(
+        <RuntimeSettingsAgentPanel
+          active
+          script={baseScript}
+          scriptId="script-blocked"
+          projectId="proj-2"
+          pageContext={{ workspace: 'author', active_tab: 'source' }}
+          draftEditBlockedReason="Apply or reset your DSL changes before applying agent proposals to the script draft."
+        />,
+      )
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the AI agent"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, 'Check TLS')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      container.querySelector('form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(container.querySelector('[data-testid="runtime-agent-proposal-blocked"]')?.textContent).toContain(
+      'Apply or reset your DSL changes',
+    )
+    expect(container.querySelector('[data-testid="runtime-agent-proposal-card"] button')).toBeNull()
+  })
 })

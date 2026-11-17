@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import type { AIAgentDebugContextInput, AIAgentPageContext } from '../hooks/api/useAIAgentApi'
+import type { JsonRequestBody } from '../types/generated/openapi'
+import type { ScriptDefinition } from '../types/scripts'
+import { useScriptCompanionAgentSession, type ScriptCompanionAgentSession } from './useScriptCompanionAgentSession'
+
+const mockAgentApi = vi.hoisted(() => ({
+  getAIAgentStatus: vi.fn(),
+  getEffectiveAccess: vi.fn(),
+  sendAIAgentChat: vi.fn(),
+}))
+
+vi.mock('../hooks/api/useAIAgentApi', () => ({
+  useAIAgentApi: () => mockAgentApi,
+}))
+
+type OpenAPIPageContext = NonNullable<JsonRequestBody<'handleAIAgentChat'>['page_context']>
+type OpenAPIDebugContext = NonNullable<OpenAPIPageContext['debug_context']>
+
+const sampleScript: ScriptDefinition = {
+  name: 'Session Test Script',
+  version: '1.0',
+  protocol: 'http',
+  config: { base_url: 'https://shop.internal' },
+  actions: [],
+}
+
+describe('useScriptCompanionAgentSession', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    mockAgentApi.getAIAgentStatus.mockReset().mockResolvedValue({
+      enabled: true,
+      configured: true,
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      status_reason: 'ready',
+    })
+    mockAgentApi.getEffectiveAccess.mockReset().mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'p1',
+      resources: [],
+    })
+    mockAgentApi.sendAIAgentChat.mockReset()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  it('keeps frontend AIAgentDebugContextInput and AIAgentPageContext aligned with OpenAPI schemas', () => {
+    expectTypeOf<keyof AIAgentDebugContextInput>().toEqualTypeOf<keyof OpenAPIDebugContext>()
+    expectTypeOf<keyof AIAgentPageContext>().toEqualTypeOf<keyof OpenAPIPageContext>()
+  })
+
+  it('ignores concurrent sendMessage calls before re-render and keeps sending true until active request finishes', async () => {
+    let sessionRef: ScriptCompanionAgentSession | null = null
+    let resolveChat!: (value: unknown) => void
+    mockAgentApi.sendAIAgentChat.mockImplementationOnce(() => new Promise(resolve => {
+      resolveChat = resolve
+    }))
+
+    function Harness() {
+      const session = useScriptCompanionAgentSession('script-1', 'p1')
+      sessionRef = session
+      return null
+    }
+
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    act(() => {
+      sessionRef!.setComposerText('First question')
+    })
+
+    let firstPromise: Promise<void>
+    let secondPromise: Promise<void>
+    act(() => {
+      firstPromise = sessionRef!.sendMessage({ script: sampleScript, scriptId: 'script-1', composerReady: true })
+      secondPromise = sessionRef!.sendMessage({ script: sampleScript, scriptId: 'script-1', composerReady: true })
+    })
+
+    expect(mockAgentApi.sendAIAgentChat).toHaveBeenCalledTimes(1)
+    expect(sessionRef!.sending).toBe(true)
+    expect(sessionRef!.turns).toHaveLength(1)
+
+    await act(async () => {
+      resolveChat({
+        reply: 'Answer',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+      })
+      await Promise.all([firstPromise!, secondPromise!])
+    })
+
+    expect(sessionRef!.sending).toBe(false)
+    expect(sessionRef!.turns).toHaveLength(2)
+  })
+})

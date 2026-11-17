@@ -88,6 +88,8 @@ function getExternalDataSourceReference(source?: DataSourceConfig | null): strin
 export interface ParameterDataDialogProps {
   section?: DataWorkspaceSection
   onSectionChange?: (section: DataWorkspaceSection) => void
+  userChoseSection?: boolean
+  onUserChoseSectionChange?: (chose: boolean) => void
   selectedSharedAlias?: string | null
   onSelectSharedAlias?: (alias: string | null) => void
   sharedUsage?: DataAliasUsage[]
@@ -238,7 +240,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const [showAddParameterDialog, setShowAddParameterDialog] = useState(false)
   const [internalSection, setInternalSection] = useState<DataWorkspaceSection>('parameters')
   const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
-  const [userChoseSection, setUserChoseSection] = useState(false)
+  const [internalUserChoseSection, setInternalUserChoseSection] = useState(false)
+  const effectiveUserChoseSection = props.userChoseSection ?? internalUserChoseSection
   const [parameterSearch, setParameterSearch] = useState('')
   const [fallbackDetailTab, setFallbackDetailTab] = useState<ParameterDetailTab | undefined>(undefined)
   const activeDetailTab = controlledDetailTab ?? fallbackDetailTab
@@ -251,7 +254,10 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const setRawDrafts = onRawDraftsChange ?? setInternalRawDrafts
   const activeSection = controlledSection ?? internalSection
   const setActiveSection = (next: DataWorkspaceSection, explicit = true) => {
-    if (explicit) setUserChoseSection(true)
+    if (explicit) {
+      setInternalUserChoseSection(true)
+      props.onUserChoseSectionChange?.(true)
+    }
     if (onSectionChange) onSectionChange(next)
     else setInternalSection(next)
   }
@@ -374,9 +380,9 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         sharedAlias: activeSharedAlias,
       },
       nav,
-      { preferNonEmpty: activeSection === 'parameters' && !userChoseSection },
+      { preferNonEmpty: activeSection === 'parameters' && !effectiveUserChoseSection },
     ),
-    [activeSection, activeSharedAlias, nav, openDataEditor, selectedParameterIdx, userChoseSection],
+    [activeSection, activeSharedAlias, effectiveUserChoseSection, nav, openDataEditor, selectedParameterIdx],
   )
   const selectedSourceIndexForParameter = findDataSourceIndexByName(script.data_sources, selectedParameter?.data_source)
 

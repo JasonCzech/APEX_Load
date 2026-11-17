@@ -41,6 +41,14 @@ const { useWebSocketMock, activeWebSocketSubscribers } = vi.hoisted(() => ({
 
 const { replaySessionIdMock } = vi.hoisted(() => ({ replaySessionIdMock: vi.fn() }))
 
+const { aiAgentApiMock } = vi.hoisted(() => ({
+  aiAgentApiMock: {
+    getAIAgentStatus: vi.fn(),
+    getEffectiveAccess: vi.fn(),
+    sendAIAgentChat: vi.fn(),
+  },
+}))
+
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // Existing rendering cases use an explicit paired baseline. Cases exercising
@@ -132,6 +140,10 @@ async function compatibleValidateScript(...args: unknown[]) {
 
 vi.mock('../hooks/useApi', () => ({
   useApi: () => compatibleApi,
+}))
+
+vi.mock('../hooks/api/useAIAgentApi', () => ({
+  useAIAgentApi: () => aiAgentApiMock,
 }))
 
 vi.mock('../hooks/useWebSocket', async () => {
@@ -673,6 +685,29 @@ describe('ScriptEditor', () => {
     codeMirrorScrollDoms.length = 0
     apiMock.getScript.mockResolvedValue({ script: initialScript })
     apiMock.listScenarios.mockResolvedValue({ scenarios: [] })
+    aiAgentApiMock.getAIAgentStatus.mockResolvedValue({
+      enabled: true,
+      configured: true,
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      status_reason: 'ready',
+    })
+    aiAgentApiMock.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: true }] },
+        { id: 'system_configuration', name: 'System', description: '', operations: [{ id: 'manage_system', label: 'Manage system', allowed: true }] },
+      ],
+    })
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValue({
+      reply: 'Sample agent guidance.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+    })
     apiMock.getAuthEffectiveAccess.mockResolvedValue({
       enabled: true,
       authenticated: true,
@@ -2335,7 +2370,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.editor-utility-sidebar')?.textContent).not.toContain('Address_Search_Aura')
     expect(container.querySelector('.editor-utility-sidebar')?.textContent).not.toContain('Checkout_Aura')
 
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([])
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
     expect(container.querySelector('.json-source-map')).toBeNull()
     expect(container.querySelector('.action-list')?.textContent).toContain('2 req')
     expect(container.querySelector('.action-list')?.textContent).toContain('1 ext')
@@ -4140,7 +4179,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.author-main-action .action-editor-panel')).not.toBeNull()
     expect(container.querySelector('.editor-utility-sidebar .action-editor-panel')).toBeNull()
     expect(container.querySelector('.script-code-inline-inspector .action-editor-panel')).toBeNull()
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([])
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
     expect(container.querySelector('.json-source-map')).toBeNull()
   })
 
@@ -4155,11 +4198,13 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('context-signals')).toBe(true)
     expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Insights')
-    // The opening selection adds its Details tab.
+    // The opening selection adds its Details tab alongside Help and Agent.
     expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
       'Insights',
       'Parameters',
       'Details',
+      'Help',
+      'Agent',
     ])
     expect(container.querySelector('.json-source-map')).toBeNull()
     expect(container.querySelector('.json-source-map-scroll-thumb')).toBeNull()
@@ -4747,9 +4792,12 @@ describe('ScriptEditor', () => {
     expect(parameterDialog?.textContent).not.toContain('Auto Parameterization')
     expect(parameterDialog?.textContent).not.toContain('Named Parameters')
     expect(parameterDialog?.textContent).toContain('Counter')
-    // Right-hand Parameters palette auto-collapses while center Data and parameters is active.
-    expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(true)
-    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')).toBeNull()
+    // Right-hand Parameters palette remains open on Data and parameters and exposes Parameters | Help | Agent tabs.
+    expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(false)
+    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Parameters')
+    expect(
+      Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
+    ).toEqual(['Parameters', 'Help', 'Agent'])
     expect(parameterDialog?.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('COUNTER')
     expect(parameterDialog?.textContent).toContain('session_id')
 
@@ -12106,7 +12154,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.editor-utility-sidebar .action-editor-panel')).toBeNull()
     expect(container.querySelector('.script-code-inline-inspector .action-editor-panel')).toBeNull()
 
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([])
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
     expect(container.querySelector('.json-source-map')).toBeNull()
   })
 
@@ -18398,5 +18450,278 @@ describe('ScriptEditor', () => {
     )
     expect(restoredTab?.getAttribute('aria-selected')).toBe('true')
     expect(activePanel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for users"]')?.value).toBe('username\nalice\nbob')
+  })
+
+  it('adds Help and Agent companion tabs across Author Action editor, DSL, and Data and parameters while preserving readiness proxy and shared chat', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'GET',
+          protocols: ['http'],
+          summary: 'Sends an HTTP GET request to a target endpoint.',
+          fields: [{ name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Destination URL path or full URI.' }],
+        },
+        {
+          type: 'POST',
+          protocols: ['http'],
+          summary: 'Sends an HTTP POST request with a payload body.',
+          fields: [
+            { name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Destination endpoint.' },
+            { name: 'body', label: 'Request body', kind: 'string', doc: 'Serialized payload text or template.' },
+          ],
+        },
+      ],
+    })
+
+    const multiTabScript: ScriptDefinition = {
+      ...initialScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, columns: ['username'], inline_data: 'username\nalice' },
+      ],
+      parameters: [
+        { name: 'session_id', type: 'file', data_source: 'users', column: 'username', update: 'each_occurrence', selection: 'unique' },
+      ],
+      actions: [
+        {
+          name: 'SubmitOrder',
+          type: 'http_request',
+          method: 'POST',
+          target: 'https://checkout.internal/api/orders',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"id":"{{param.session_id}}"}',
+          extractors: [],
+          assertions: [{ type: 'status_code', expected: 201 }],
+        },
+      ],
+    }
+
+    try {
+      // Unselected Action editor (`actions: []`) shows Insights | Help | Agent and keeps readiness proxy mounted.
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-e2-empty" projectId="project-1" initialScript={{ ...multiTabScript, actions: [] }} />)
+      })
+      await flushReact()
+      expect(
+        Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
+      ).toEqual(['Insights', 'Help', 'Agent'])
+      const emptyHelpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Help')!
+      await act(async () => { emptyHelpTab.click() })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Action editor')
+
+      // Script with an action auto-selects step 0: Context | Help | Agent and resolves HTTP method catalog fallback.
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-e2" projectId="project-1" initialScript={multiTabScript} />)
+      })
+      await flushReact()
+
+      expect(
+        Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
+      ).toEqual(['Context', 'Help', 'Agent'])
+
+      const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Help')!
+      await act(async () => { helpTab.click() })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+
+      expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Sends an HTTP POST request with a payload body.')
+
+      // Switch to DSL: header appends Help | Agent and outline step selection preserves Help instead of snapping to Details.
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      const dslTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel .side-pane-header [role="tab"]'))
+      expect(dslTabs.map(tab => tab.textContent?.trim())).toEqual(['Insights', 'Parameters', 'Details', 'Help', 'Agent'])
+
+      await act(async () => {
+        dslTabs.find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+      await act(async () => {
+        container.querySelector<HTMLElement>('.action-item')?.click()
+      })
+      await flushReact()
+      const dslTabsAfterStep = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel .side-pane-header [role="tab"]'))
+      expect(dslTabsAfterStep.find(tab => tab.textContent?.trim() === 'Help')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
+
+      // Switch to Data and parameters: right rail stays open with selected parameter cadence help and Ask agent handoff.
+      await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+
+      // Select the parameter in the Data workspace parameter navigator or right rail Parameters first, then inspect Help.
+      const paramButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      const sessionParamBtn = paramButtons.find(button => button.textContent?.includes('session_id'))
+      await act(async () => { sessionParamBtn?.click() })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Every template reference')
+
+      // Click Ask agent -> switches to Agent tab with seeded prompt and sends non-runtime Author page_context.
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({
+        reply: 'Use each_occurrence when every template read needs a new token.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        usage: { total_tokens: 72 },
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click()
+      })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      const composer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      expect(composer).toBeTruthy()
+      expect(composer.value).toContain('session_id')
+      expect(container.querySelector('#script-details-panel')?.textContent).toContain('Script structure & selected item · credentials and hostnames removed')
+
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+
+      expect(aiAgentApiMock.sendAIAgentChat).toHaveBeenCalledTimes(1)
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[0][0].page_context).toMatchObject({
+        workspace: 'author',
+        active_tab: 'parameter-data',
+        selected_parameter: 'session_id',
+        data_section: 'parameters',
+      })
+      expect(container.querySelector('[data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Use each_occurrence when every template read needs a new token.',
+      )
+
+      // Switching to Datasets in Data and parameters updates Help from Parameter to Dataset instead of showing stale parameter help.
+      const datasetsSectionBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+      await act(async () => { datasetsSectionBtn?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('users')
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('Every template reference')
+
+      // Switching to Action editor -> Agent preserves the shared conversation across Author tabs.
+      await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Agent')?.click()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Use each_occurrence when every template read needs a new token.',
+      )
+
+      // Dirty raw DSL edits block Apply to draft on proposals so raw JSON edits and config changes never diverge silently.
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Agent')?.click()
+      })
+      await flushReact()
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({
+        reply: 'Propose minimum TLS 1.3.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        proposals: [
+          {
+            path: 'config.http.tls.min_version',
+            label: 'Minimum TLS version',
+            baseline_value: '1.2',
+            proposed_value: '1.3',
+            reason: 'Prefer TLS 1.3.',
+          },
+        ],
+      })
+      const editFullJsonBtn = findButtonByText(container, 'Edit in Full Script JSON')
+      await act(async () => { editFullJsonBtn?.click() })
+      await flushReact()
+      const dslTextarea = container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')
+      const dslAgentComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      await act(async () => {
+        changeTextareaValue(dslAgentComposer, 'Check TLS')
+      })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(dslTextarea).toBeTruthy()
+      await act(async () => {
+        changeTextareaValue(dslTextarea!, `${dslTextarea!.value} `)
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="runtime-agent-proposal-blocked"]')?.textContent).toContain(
+        'Apply or reset your DSL changes',
+      )
+
+      // Parameterless script with dataset respects explicit Parameters (0) click and keeps dataset toolbar actions aligned when auto-resolved to datasets.
+      const datasetOnlyScript: ScriptDefinition = {
+        ...initialScript,
+        parameters: [],
+        data_sources: [
+          { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, columns: [], inline_data: 'email\na@b.com' },
+        ],
+        metadata: {
+          import: {
+            source: 'enterprise_script_archive',
+            source_script_name: 'accounts.usr',
+            preserved: {
+              parameter_files: ['Accounts.prm'],
+              parameter_file_sections: {
+                'Accounts.prm': {
+                  AccountEmail: {
+                    Type: 'File',
+                    Table: 'accounts.csv',
+                    ColumnName: 'email',
+                  },
+                },
+              },
+            },
+          },
+        },
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-dataset-only" projectId="project-1" initialScript={datasetOnlyScript} />)
+      })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('accounts')
+      expect(findButtonByText(container, 'Imported parameter files (1)')).toBeTruthy()
+
+      const paramsZeroBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters (0)'))
+      await act(async () => { paramsZeroBtn?.click() })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Data and parameters')
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('{{data.accounts.<column>}}')
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
   })
 })
