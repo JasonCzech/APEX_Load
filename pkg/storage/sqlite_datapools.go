@@ -653,6 +653,118 @@ func (s *SQLiteStore) listDataPoolRows(poolID string, limit, offset int) ([]*Sha
 // order. Postgres stores real microsecond timestamps, so the cursor round-trips
 // through RFC3339Nano and compares natively.
 func (s *SQLiteStore) ListDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) ([]*SharedDataPoolRow, string, error) {
+	return s.listDataPoolRowsPageAfter(poolID, afterKey, afterID, limit, false)
+}
+
+// inactiveDataPoolRowStatuses are the row statuses a run does not read.
+// Matching trims spaces and ignores letter case.
+var inactiveDataPoolRowStatuses = []string{"consumed", "used", "disabled", "inactive", "exhausted"}
+
+// IsActiveDataPoolRowStatus reports whether a row with this status is one a
+// run reads.
+func IsActiveDataPoolRowStatus(status string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(status))
+	for _, inactive := range inactiveDataPoolRowStatuses {
+		if normalized == inactive {
+			return false
+		}
+	}
+	return true
+}
+
+// certainlyInactiveDataPoolRowSQL is true for a row whose status is one of
+// inactiveDataPoolRowStatuses with only spaces around it and only ASCII
+// letter case changed. Every such row is inactive by IsActiveDataPoolRowStatus
+// too, so the database may skip it unread. The SQL is deliberately narrower
+// than the Go rule, which also trims tabs, newlines and other Unicode spaces:
+// TRIM removes only spaces, and LOWER is ASCII-only in SQLite and
+// locale-dependent in Postgres, so neither is used to decide. Each letter is
+// matched by an explicit [xX] class instead, which GLOB (SQLite) and SIMILAR
+// TO (Postgres) read the same way. Callers apply the Go rule to what the
+// database returns, so the two always agree.
+func (s *SQLiteStore) certainlyInactiveDataPoolRowSQL() string {
+	operator := "GLOB"
+	if s.db.dialect == storeDialectPostgres {
+		operator = "SIMILAR TO"
+	}
+	parts := make([]string, len(inactiveDataPoolRowStatuses))
+	for i, status := range inactiveDataPoolRowStatuses {
+		var pattern strings.Builder
+		for _, letter := range status {
+			pattern.WriteString("[" + string(letter) + strings.ToUpper(string(letter)) + "]")
+		}
+		parts[i] = "TRIM(COALESCE(status, '')) " + operator + " '" + pattern.String() + "'"
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+// ActiveDataPoolRowsPage is one page of ListActiveDataPoolRowsPageAfter.
+type ActiveDataPoolRowsPage struct {
+	// Rows are the page's active rows, by IsActiveDataPoolRowStatus.
+	Rows []*SharedDataPoolRow
+	// Scanned is how many rows the database returned for the page, active
+	// or not (at most the limit); fewer than the limit means the end.
+	Scanned int
+	// NextKey and NextID continue after the last row scanned.
+	NextKey string
+	NextID  string
+}
+
+// ListActiveDataPoolRowsPageAfter pages a data pool's active rows in stored
+// order, with the cursor ListDataPoolRowsPageAfter uses. The database skips
+// rows whose status is plainly inactive, so a data pool whose first rows are
+// all disabled is not read row by row to reach its active ones; a status the
+// database cannot judge (one padded with tabs, say) is read and judged here.
+func (s *SQLiteStore) ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) (ActiveDataPoolRowsPage, error) {
+	rows, nextKey, err := s.listDataPoolRowsPageAfter(poolID, afterKey, afterID, limit, true)
+	if err != nil {
+		return ActiveDataPoolRowsPage{}, err
+	}
+	page := ActiveDataPoolRowsPage{Scanned: len(rows), NextKey: nextKey, NextID: afterID}
+	if len(rows) > 0 {
+		page.NextID = rows[len(rows)-1].ID
+	}
+	for _, row := range rows {
+		if IsActiveDataPoolRowStatus(row.Status) {
+			page.Rows = append(page.Rows, row)
+		}
+	}
+	return page, nil
+}
+
+// CountActiveDataPoolRows counts a data pool's active rows, by
+// IsActiveDataPoolRowStatus, without reading them: the database counts by
+// status and the few distinct statuses are judged here.
+func (s *SQLiteStore) CountActiveDataPoolRows(poolID string) (int, error) {
+	rows, err := s.db.Query(`SELECT COALESCE(status, ''), COUNT(*) FROM shared_data_pool_rows
+		WHERE pool_id = ? AND NOT `+s.certainlyInactiveDataPoolRowSQL()+`
+		GROUP BY COALESCE(status, '')`, poolID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return 0, err
+		}
+		if IsActiveDataPoolRowStatus(status) {
+			total += count
+		}
+	}
+	return total, rows.Err()
+}
+
+// DataPoolRowsRevisionOf is DataPoolRowsRevision computed over rows already
+// read with ListDataPoolRows (every status), so a caller can record the
+// revision of exactly the rows it read without reading them twice.
+func DataPoolRowsRevisionOf(rows []*SharedDataPoolRow) (string, error) {
+	return dataPoolRowsRevision(rows)
+}
+
+func (s *SQLiteStore) listDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int, activeOnly bool) ([]*SharedDataPoolRow, string, error) {
 	if limit <= 0 {
 		return []*SharedDataPoolRow{}, afterKey, nil
 	}
@@ -668,10 +780,16 @@ func (s *SQLiteStore) ListDataPoolRowsPageAfter(poolID, afterKey, afterID string
 		}
 		cursor = parsed
 	}
+	// The ORDER BY names the table: Postgres names the CAST output column
+	// created_at too, which makes a bare created_at ambiguous there.
+	statusFilter := ""
+	if activeOnly {
+		statusFilter = " AND NOT " + s.certainlyInactiveDataPoolRowSQL()
+	}
 	rows, err := s.db.Query(`SELECT id, pool_id, data_json, COALESCE(status, ''), COALESCE(version, 1), created_at, updated_at, CAST(created_at AS TEXT)
 		FROM shared_data_pool_rows
-		WHERE pool_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
-		ORDER BY created_at ASC, id ASC LIMIT ?`, poolID, cursor, cursor, afterID, limit)
+		WHERE pool_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))`+statusFilter+`
+		ORDER BY shared_data_pool_rows.created_at ASC, shared_data_pool_rows.id ASC LIMIT ?`, poolID, cursor, cursor, afterID, limit)
 	if err != nil {
 		return nil, "", err
 	}

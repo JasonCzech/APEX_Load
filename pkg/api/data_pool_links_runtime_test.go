@@ -234,18 +234,18 @@ func TestEffectiveInputsDescribesALink(t *testing.T) {
 	}
 	link := script.DataSources[0]
 	var need EffectiveDataNeed
-	available, issues := evaluateDataPoolLinkNeed(store, storage.DefaultProjectID, "group", link, []string{"customer_id", "tier"}, &need, nil)
+	available, issues := evaluateDataPoolLinkNeed(newDataPoolShapeCache(store), storage.DefaultProjectID, "group", link, []string{"customer_id", "tier"}, &need, nil)
 	if need.PoolName != "Customers" || len(available) != 1 || available[0] != "customer_id" {
 		t.Fatalf("need=%#v available=%v", need, available)
 	}
 	if len(issues) != 1 || issues[0].Code != effectiveInputsIssueLinkMissCol || !strings.Contains(issues[0].Message, `no row has a value for "tier"`) || issues[0].Layer != "script" {
 		t.Fatalf("issues = %#v", issues)
 	}
-	if _, issues := evaluateDataPoolLinkNeed(store, "another-project", "group", link, nil, &need, nil); len(issues) != 1 || issues[0].Code != effectiveInputsIssueLinkMissing {
+	if _, issues := evaluateDataPoolLinkNeed(newDataPoolShapeCache(store), "another-project", "group", link, nil, &need, nil); len(issues) != 1 || issues[0].Code != effectiveInputsIssueLinkMissing {
 		t.Fatalf("foreign project issues = %#v", issues)
 	}
 	link.PoolID = ""
-	if _, issues := evaluateDataPoolLinkNeed(store, storage.DefaultProjectID, "group", link, nil, &need, nil); len(issues) != 1 || issues[0].Code != effectiveInputsIssueLinkUnresolved {
+	if _, issues := evaluateDataPoolLinkNeed(newDataPoolShapeCache(store), storage.DefaultProjectID, "group", link, nil, &need, nil); len(issues) != 1 || issues[0].Code != effectiveInputsIssueLinkUnresolved {
 		t.Fatalf("unresolved issues = %#v", issues)
 	}
 
@@ -267,7 +267,7 @@ func TestLoadModelValidationReportsLinkProblemsAsItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, _ := validateLoadModelDataSources(store, storage.DefaultProjectID, nil, []TestGroup{{Name: "linked", VUsers: 1, script: script}}, nil)
+	items, _ := validateLoadModelDataSources(store, storage.DefaultProjectID, nil, []TestGroup{{Name: "linked", VUsers: 1, script: script}}, nil, false)
 	found := false
 	for _, item := range items {
 		if item.Status == "blocked" && strings.Contains(item.Summary, `"email"`) {
@@ -481,16 +481,16 @@ func TestLinkedDataBudgetMirrorsTheEngine(t *testing.T) {
 	limits := engine.DataLimits()
 	big := dsl.DataSource{Name: "customers", Type: "csv", InlineData: strings.Repeat("x", int(limits.SourceBytes)+1)}
 	use := LinkedDataPoolUse{Dataset: "customers", PoolName: "Customers", RowCount: 1, Columns: []string{"id"}}
-	if err := checkLinkedDataBudget([]dsl.DataSource{big}, []LinkedDataPoolUse{use}); err == nil || !strings.Contains(err.Error(), "MiB, the most a run reads from one dataset") {
+	if err := checkDataSourceBudget([]dsl.DataSource{big}, []LinkedDataPoolUse{use}); err == nil || !strings.Contains(err.Error(), "MiB, the most a run reads from one dataset") {
 		t.Fatalf("per-dataset bytes: %v", err)
 	}
 	small := dsl.DataSource{Name: "customers", Type: "csv", InlineData: "id\n1\n"}
 	atRecords := LinkedDataPoolUse{Dataset: "customers", PoolName: "Customers", RowCount: limits.Records, Columns: []string{"id"}}
-	if err := checkLinkedDataBudget([]dsl.DataSource{small}, []LinkedDataPoolUse{atRecords}); err == nil || !strings.Contains(err.Error(), "rows") {
+	if err := checkDataSourceBudget([]dsl.DataSource{small}, []LinkedDataPoolUse{atRecords}); err == nil || !strings.Contains(err.Error(), "rows") {
 		t.Fatalf("header counted as a record: %v", err)
 	}
 	fits := LinkedDataPoolUse{Dataset: "customers", PoolName: "Customers", RowCount: limits.Records - 1, Columns: []string{"id"}}
-	if err := checkLinkedDataBudget([]dsl.DataSource{small}, []LinkedDataPoolUse{fits}); err != nil {
+	if err := checkDataSourceBudget([]dsl.DataSource{small}, []LinkedDataPoolUse{fits}); err != nil {
 		t.Fatalf("data that fits: %v", err)
 	}
 }
@@ -550,20 +550,40 @@ func TestReplayTrimsAWideSampleToItsShare(t *testing.T) {
 	if got := len(resolved.DataSources[1].InlineData); got > share || got == 0 {
 		t.Fatalf("sample CSV is %d bytes, want 1..%d", got, share)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], `"wide": replay reads only the first`) {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `"wide": replay used the first`) {
 		t.Fatalf("warnings = %v", warnings)
 	}
 }
 
-// Replay stops looking after 50,000 stored rows; when none of them is active
-// it says so, rather than blaming the size of a row.
-func TestReplaySaysWhenItFindsNoActiveRowInItsScan(t *testing.T) {
+// Replay reads active rows past disabled ones: the store skips inactive rows
+// itself, so a data pool whose first 50,000 stored rows are all disabled
+// still replays, as a run of it would.
+func TestReplayReadsActiveRowsPastDisabledOnes(t *testing.T) {
 	_, store, scriptID, poolID := seedLinkedScriptServer(t, "customer_id")
+	seedRowsWithStatuses(t, store, poolID, replayLinkedScanLimit, 10)
+	script, err := store.GetScript(scriptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, warnings, issues := resolveReplayDataPoolLinks(store, script)
+	if len(issues) != 0 || len(warnings) != 0 {
+		t.Fatalf("warnings=%v issues=%v", warnings, issues)
+	}
+	data := resolved.DataSources[0].InlineData
+	if strings.Contains(data, "C-0\n") || !strings.Contains(data, "C-"+itoa(replayLinkedScanLimit)) || strings.Count(data, "\n") != 11 {
+		t.Fatalf("sample = %q, want the 10 active rows and the header", data)
+	}
+}
+
+// seedRowsWithStatuses replaces a data pool's rows with disabled rows and,
+// after them, active ones.
+func seedRowsWithStatuses(t *testing.T, store storage.Store, poolID string, disabled, active int) {
+	t.Helper()
 	now := time.Now().UTC()
-	rows := make([]*storage.SharedDataPoolRow, replayLinkedScanLimit+10)
+	rows := make([]*storage.SharedDataPoolRow, disabled+active)
 	for i := range rows {
 		status := "disabled"
-		if i >= replayLinkedScanLimit {
+		if i >= disabled {
 			status = "active"
 		}
 		rows[i] = &storage.SharedDataPoolRow{ID: "scan-" + itoa(1000000+i), PoolID: poolID, Data: map[string]string{"customer_id": "C-" + itoa(i)}, Status: status, CreatedAt: now.Add(time.Duration(i) * time.Microsecond), UpdatedAt: now}
@@ -574,12 +594,54 @@ func TestReplaySaysWhenItFindsNoActiveRowInItsScan(t *testing.T) {
 	if err := bulk.BulkReplaceDataPoolRows(poolID, rows, true); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// pagerOnlyStore hides the store's active-row pager, as a store that can only
+// page every row does.
+type pagerOnlyStore struct {
+	inner storage.Store
+}
+
+func (s pagerOnlyStore) GetDataPool(id string) (*storage.SharedDataPool, error) {
+	return s.inner.GetDataPool(id)
+}
+
+func (s pagerOnlyStore) ListDataPoolRows(poolID string) ([]*storage.SharedDataPoolRow, error) {
+	return s.inner.ListDataPoolRows(poolID)
+}
+
+func (s pagerOnlyStore) ListDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) ([]*storage.SharedDataPoolRow, string, error) {
+	return s.inner.(dataPoolRowPager).ListDataPoolRowsPageAfter(poolID, afterKey, afterID, limit)
+}
+
+// A store that cannot skip inactive rows is scanned for at most 50,000 rows;
+// when none of them is active replay says so, rather than blaming the size
+// of a row.
+func TestReplaySaysWhenItFindsNoActiveRowInItsScan(t *testing.T) {
+	_, store, scriptID, poolID := seedLinkedScriptServer(t, "customer_id")
+	seedRowsWithStatuses(t, store, poolID, replayLinkedScanLimit, 10)
 	script, err := store.GetScript(scriptID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, issues := resolveReplayDataPoolLinks(store, script); len(issues) != 1 || !strings.Contains(issues[0], "none of the first 50000 rows") {
+	if _, _, issues := resolveReplayDataPoolLinks(pagerOnlyStore{inner: store}, script); len(issues) != 1 || !strings.Contains(issues[0], "replay read 50000 rows of the data pool") {
 		t.Fatalf("issues = %v", issues)
+	}
+}
+
+// A data pool of exactly 50,000 stored rows, all read, is not a sample: the
+// scan limit alone does not mean rows were left out.
+func TestReplayScanOfExactlyTheLimitIsNotTruncated(t *testing.T) {
+	_, store, _, poolID := seedLinkedScriptServer(t, "customer_id")
+	seedRowsWithStatuses(t, store, poolID, replayLinkedScanLimit-1, 1)
+	rows, _, truncated, scanCapped, err := replayDataPoolSampleWithScan(pagerOnlyStore{inner: store}, poolID, replayLinkedRowLimit, replayLinkedByteBudget)
+	if err != nil || len(rows) != 1 || truncated || scanCapped {
+		t.Fatalf("rows=%d truncated=%v scanCapped=%v err=%v", len(rows), truncated, scanCapped, err)
+	}
+	// One more stored row past the limit does make the scan a cap.
+	seedRowsWithStatuses(t, store, poolID, replayLinkedScanLimit, 1)
+	if _, _, truncated, scanCapped, err := replayDataPoolSampleWithScan(pagerOnlyStore{inner: store}, poolID, replayLinkedRowLimit, replayLinkedByteBudget); err != nil || !truncated || !scanCapped {
+		t.Fatalf("past the limit: truncated=%v scanCapped=%v err=%v", truncated, scanCapped, err)
 	}
 }
 

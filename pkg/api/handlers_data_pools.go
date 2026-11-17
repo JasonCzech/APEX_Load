@@ -2015,12 +2015,7 @@ func errDataPoolArchived(pool *storage.SharedDataPool) error {
 // deployment that used the field as a tag (e.g. "ready") must not silently
 // lose rows from runs, while rows explicitly marked spent stay excluded.
 func isActiveDataPoolRowStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "consumed", "used", "disabled", "inactive", "exhausted":
-		return false
-	default:
-		return true
-	}
+	return storage.IsActiveDataPoolRowStatus(status)
 }
 
 // activeDataPoolRows returns the rows eligible for execution snapshots.

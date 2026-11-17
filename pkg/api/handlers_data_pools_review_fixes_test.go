@@ -1122,7 +1122,7 @@ func TestMaterializationKeepsUnknownRowStatuses(t *testing.T) {
 	runner.dataPoolStore = store
 	sources, err := runner.buildSharedDataSourcesLocked([]storage.ScenarioDataPoolBinding{{
 		PoolID: "pool-tags", Alias: "tagged", AccessMode: "read_only", SelectionStrategy: "sequential",
-	}})
+	}}, newDataPoolLinkResolver(runner.dataPoolStore, storage.DefaultProjectID))
 	if err != nil {
 		t.Fatalf("buildSharedDataSourcesLocked: %v", err)
 	}

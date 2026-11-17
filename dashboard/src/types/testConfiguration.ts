@@ -48,6 +48,8 @@ export interface LinkedDataPoolUse {
   columns: string[]
   /** Columns no copied row has a value for. */
   empty_columns?: string[]
+  /** Fingerprint of the data pool's stored rows when the test copied them. */
+  rows_revision?: string
 }
 
 /** ContinueOnErrorResolution explains how the scenario's enabled-by-default

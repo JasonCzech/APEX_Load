@@ -748,3 +748,29 @@ async def test_data_pool_rows_export_calls_export_route():
     assert result["ok"] is True
     assert seen == [("GET", "/api/v1/data-pools/pool-1/rows/export", "status=active")]
     assert result["data"]["text_preview"] == csv_body
+
+
+@pytest.mark.parametrize("name", [
+    "script_replay_draft",
+    "script_replay_saved",
+    "script_browser_replay_draft",
+    "script_browser_replay_saved",
+    "script_debug_session_start_draft",
+    "script_debug_session_start_saved",
+    "script_replay_session_start_draft",
+    "script_replay_session_start_saved",
+])
+def test_replay_and_debug_tools_describe_linked_data_pool_samples(name):
+    description = tool(name).description
+    assert "data_pool" in description
+    assert "bounded sample" in description
+    assert "linked-data-pool:<dataset>" in description
+
+
+def test_data_pool_link_tools_describe_links():
+    assert "type data_pool with pool_id" in tool("script_create").description
+    assert "type data_pool with pool_id" in tool("script_update").description
+    assert "type data_pool" in tool("scenario_data_pools_update").description
+    effective = tool("scenario_effective_inputs").description
+    for text in ["source data_pool", "layer script", "data_pool_link_empty", "data_pool_link_unreadable", "binding_empty_column"]:
+        assert text in effective

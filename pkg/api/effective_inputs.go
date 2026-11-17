@@ -35,17 +35,24 @@ const (
 	effectiveInputsIssueLiveParam   = "live_binding_file_parameter"
 	effectiveInputsIssueLiveForEach = "live_binding_for_each"
 	// A script dataset that links a data pool cannot be served: the link must
-	// be chosen again, the data pool is gone or in another project, it is
-	// archived, or it has no column the script reads.
+	// be chosen again; the data pool is gone or in another project (one code,
+	// so an issue never reveals that an id exists elsewhere); it is archived,
+	// has no active rows (or rows with no columns), could not be read, or
+	// cannot serve a column the script reads.
 	effectiveInputsIssueLinkUnresolved = "data_pool_link_unresolved"
 	effectiveInputsIssueLinkMissing    = "data_pool_link_unavailable"
 	effectiveInputsIssueLinkArchived   = "data_pool_link_archived"
+	effectiveInputsIssueLinkEmpty      = "data_pool_link_empty"
+	effectiveInputsIssueLinkUnreadable = "data_pool_link_unreadable"
 	effectiveInputsIssueLinkMissCol    = "data_pool_link_missing_column"
-	effectiveInputsSeverityError       = "error"
-	effectiveInputsSeverityWarning     = "warning"
-	parameterPatchLayerScenario        = "scenario"
-	parameterPatchLayerPlanEntry       = "plan_entry"
-	parameterPatchLayerRun             = "run"
+	// A binding's data pool has no value in any active row for a column the
+	// script reads.
+	effectiveInputsIssueBindingEmptyCol = "binding_empty_column"
+	effectiveInputsSeverityError        = "error"
+	effectiveInputsSeverityWarning      = "warning"
+	parameterPatchLayerScenario         = "scenario"
+	parameterPatchLayerPlanEntry        = "plan_entry"
+	parameterPatchLayerRun              = "run"
 )
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
@@ -172,6 +179,11 @@ type evaluateGroupInputsSpec struct {
 	AllowMissingPool bool
 	PoolStore        dataPoolPersistence
 	ProjectID        string
+	// Shapes memoizes data pool reads across the groups of one request.
+	Shapes *dataPoolShapeCache
+	// CheckBindingValues reports a bound column no active row has a value
+	// for, as test creation refuses it.
+	CheckBindingValues bool
 }
 
 type groupInputsEvalResult struct {
@@ -297,6 +309,8 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 	)
 	allIssues = append(allIssues, bindingIssues...)
 
+	// Each data pool is read once for the whole request.
+	shapes := newDataPoolShapeCache(poolStore)
 	outGroups := make([]EffectiveInputsGroup, 0, len(resolvedGroups))
 	for index, rg := range resolvedGroups {
 		layers := []dsl.ParameterPatchLayer{
@@ -305,16 +319,18 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 			{Name: parameterPatchLayerRun, Patches: matchingPlanEntryParameterPatches(runOverrides, rg.name)},
 		}
 		res, err := evaluateGroupInputs(evaluateGroupInputsSpec{
-			GroupIndex:       index,
-			GroupName:        rg.name,
-			ScriptID:         strings.TrimSpace(rg.req.ScriptID),
-			Script:           rg.script,
-			Layers:           layers,
-			Bindings:         layeredBindings,
-			CheckBindings:    true,
-			ValidatePoolRefs: true,
-			PoolStore:        poolStore,
-			ProjectID:        projectID,
+			GroupIndex:         index,
+			GroupName:          rg.name,
+			ScriptID:           strings.TrimSpace(rg.req.ScriptID),
+			Script:             rg.script,
+			Layers:             layers,
+			Bindings:           layeredBindings,
+			CheckBindings:      true,
+			ValidatePoolRefs:   true,
+			PoolStore:          poolStore,
+			ProjectID:          projectID,
+			Shapes:             shapes,
+			CheckBindingValues: true,
 		})
 		if err != nil {
 			return nil, err
@@ -710,7 +726,7 @@ func evaluateGroupInputs(spec evaluateGroupInputsSpec) (groupInputsEvalResult, e
 			nil,
 			spec.ValidatePoolRefs,
 			spec.AllowMissingPool,
-			dataPoolLinkMode{},
+			dataPoolLinkMode{shapes: spec.Shapes, checkBindingValues: spec.CheckBindingValues},
 		)
 		out.Group.Data = dataNeeds
 		out.Issues = append(out.Issues, bindingIssues...)
@@ -740,6 +756,12 @@ func evaluateBindingDataNeeds(
 ) ([]EffectiveDataNeed, []EffectiveInputsIssue) {
 	if script == nil {
 		return []EffectiveDataNeed{}, nil
+	}
+	// Callers that evaluate several groups share one cache, built on the same
+	// store they pass here.
+	shapes := links.shapes
+	if shapes == nil {
+		shapes = newDataPoolShapeCache(poolStore)
 	}
 
 	effectiveScript := cloneScriptWithParameters(script, parameters)
@@ -867,7 +889,7 @@ func evaluateBindingDataNeeds(
 			return
 		}
 		m.checkedExact = true
-		if exactCols, exactKnown := exactDataPoolColumns(poolStore, m.lb.binding.PoolID); exactKnown {
+		if exactCols, exactKnown := shapes.exactColumns(m.lb.binding.PoolID); exactKnown {
 			m.cols = exactCols
 			m.known = true
 		} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
@@ -927,6 +949,21 @@ func evaluateBindingDataNeeds(
 							Layer:    lb.layer,
 							Message:  fmt.Sprintf("data pool %q is archived; restore it before binding or running it", pool.Name),
 						})
+					} else if pool.ArchivedAt == nil && !allowMissingPool && links.checkBindingValues && !isLiveDataBinding(lb.binding) {
+						// Test creation refuses a read-only data pool with no
+						// active rows, or one it cannot read. Only a draft is
+						// judged on the data pool now: a created test runs the
+						// rows it copied.
+						if _, shapeErr := shapes.shape(strings.TrimSpace(lb.binding.PoolID), pool.ProjectID); errors.Is(shapeErr, errDataPoolRowsEmpty) || errors.Is(shapeErr, errDataPoolRowsNoColumns) || errors.Is(shapeErr, errDataPoolRowsUnreadable) {
+							issues = append(issues, EffectiveInputsIssue{
+								Severity: effectiveInputsSeverityError,
+								Code:     effectiveInputsIssueInvalid,
+								Group:    groupName,
+								Alias:    lb.binding.Alias,
+								Layer:    lb.layer,
+								Message:  dataPoolBindingError(lb.binding, pool, shapeErr).Error(),
+							})
+						}
 					}
 				} else if !allowMissingPool {
 					issues = append(issues, EffectiveInputsIssue{
@@ -1100,6 +1137,50 @@ func evaluateBindingDataNeeds(
 		}
 	}
 
+	// A read-only data pool binding serves a column only if some active row
+	// has a value for it; test creation refuses one none fills, as for a link.
+	if links.checkBindingValues && poolStore != nil {
+		judged := make(map[string]bool, len(bindings))
+		for _, lb := range bindings {
+			lower := strings.ToLower(strings.TrimSpace(lb.binding.Alias))
+			if lower == "" || judged[lower] {
+				continue
+			}
+			judged[lower] = true
+			m := resolveBinding(lower)
+			if m == nil || m.projectInvalid || m.sourceKind != "data_pool" || strings.TrimSpace(m.lb.binding.PoolID) == "" {
+				continue
+			}
+			ref, reads := refByLower[lower]
+			if !reads || len(ref.ColumnSpellings) == 0 {
+				continue
+			}
+			pool, err := shapes.shape(strings.TrimSpace(m.lb.binding.PoolID), projectID)
+			if err != nil {
+				// A missing, archived, empty or unreadable data pool is
+				// reported above when the caller asks for those checks.
+				continue
+			}
+			values := boundDataPoolValues{poolName: pool.pool.Name, columns: pool.columns, emptyColumns: pool.emptyColumns}
+			columns := append([]string(nil), ref.ColumnSpellings...)
+			sort.Strings(columns)
+			alias := strings.TrimSpace(m.lb.binding.Alias)
+			for _, column := range columns {
+				if _, empty := values.emptyColumnServing(column); !empty {
+					continue
+				}
+				issues = append(issues, EffectiveInputsIssue{
+					Severity: effectiveInputsSeverityError,
+					Code:     effectiveInputsIssueBindingEmptyCol,
+					Group:    groupName,
+					Alias:    alias,
+					Layer:    m.lb.layer,
+					Message:  boundDataPoolEmptyColumnProblem(alias, pool.pool.Name, column),
+				})
+			}
+		}
+	}
+
 	// Build EffectiveDataNeed list across non-file script sources and script-referenced aliases.
 	scriptSourceByLower := make(map[string]dsl.DataSource, len(script.DataSources))
 	for _, ds := range script.DataSources {
@@ -1161,7 +1242,7 @@ func evaluateBindingDataNeeds(
 			need.PoolID = strings.TrimSpace(ds.PoolID)
 			need.PoolName = strings.TrimSpace(ds.PoolName)
 			if !links.skip {
-				available, linkIssues := evaluateDataPoolLinkNeed(poolStore, projectID, groupName, ds, ref.ColumnSpellings, &need, links.frozenFor(ds.Name))
+				available, linkIssues := evaluateDataPoolLinkNeed(shapes, projectID, groupName, ds, ref.ColumnSpellings, &need, links.frozenFor(ds.Name))
 				need.AvailableColumns = available
 				issues = append(issues, linkIssues...)
 			}
@@ -1360,6 +1441,7 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 	editable bool,
 ) ([]EffectiveInputsGroup, []EffectiveInputsIssue, error) {
 	layeredBindings := layeredBindingsForTest(dataPools, scenarioBindings)
+	shapes := newDataPoolShapeCache(poolStore)
 	outGroups := make([]EffectiveInputsGroup, 0, len(groups))
 	var issues []EffectiveInputsIssue
 	for index, group := range groups {
@@ -1421,7 +1503,7 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 			editable,
 			!editable,
 			// A created test reads the rows it copied, not the data pool now.
-			dataPoolLinkMode{frozen: group.LinkedDataPools},
+			dataPoolLinkMode{frozen: group.LinkedDataPools, shapes: shapes},
 		)
 		issues = append(issues, dataIssues...)
 
