@@ -63,8 +63,9 @@ type fileDataSource struct {
 }
 
 // ErrUnresolvedDataPoolLink refuses a data_pool source that was not replaced
-// with the data pool's rows. Only the controller can read data pools.
-var ErrUnresolvedDataPoolLink = errors.New("links a data pool; runs cannot read data pool links yet")
+// with the data pool's rows. Only the controller reads data pools: it copies
+// the rows when it creates a test or starts a replay.
+var ErrUnresolvedDataPoolLink = errors.New("links a data pool whose rows were not supplied; only a controller test or replay can read data pools")
 
 const (
 	maxDataProviderSources    = 128
@@ -847,4 +848,31 @@ func (dp *DataProvider) GetFileContent(name string) (string, bool) {
 	// content: a large data file (up to 512MiB) would otherwise hold ~2x its size
 	// in generator memory for the whole run even when this accessor is never used.
 	return string(fileSource.body), true
+}
+
+// DataProviderLimits are the limits a data provider enforces when it loads a
+// run's data sources.
+type DataProviderLimits struct {
+	Sources    int
+	InputBytes int64
+	// SourceBytes is the most one data source may hold.
+	SourceBytes int64
+	Cells       int64
+	Records     int
+	Columns     int
+	SourceCells int64
+}
+
+// DataLimits reports the data provider's limits, so the controller can refuse
+// data a run could not load when it creates the test rather than at start.
+func DataLimits() DataProviderLimits {
+	return DataProviderLimits{
+		Sources:     maxDataProviderSources,
+		InputBytes:  maxDataProviderInputBytes,
+		SourceBytes: fileasset.MaxBytes,
+		Cells:       maxDataProviderCells,
+		Records:     maxDataSourceRecords,
+		Columns:     maxDataSourceColumns,
+		SourceCells: maxDataSourceCells,
+	}
 }

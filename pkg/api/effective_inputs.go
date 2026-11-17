@@ -34,11 +34,18 @@ const (
 	effectiveInputsIssueMissCol     = "binding_missing_column"
 	effectiveInputsIssueLiveParam   = "live_binding_file_parameter"
 	effectiveInputsIssueLiveForEach = "live_binding_for_each"
-	effectiveInputsSeverityError    = "error"
-	effectiveInputsSeverityWarning  = "warning"
-	parameterPatchLayerScenario     = "scenario"
-	parameterPatchLayerPlanEntry    = "plan_entry"
-	parameterPatchLayerRun          = "run"
+	// A script dataset that links a data pool cannot be served: the link must
+	// be chosen again, the data pool is gone or in another project, it is
+	// archived, or it has no column the script reads.
+	effectiveInputsIssueLinkUnresolved = "data_pool_link_unresolved"
+	effectiveInputsIssueLinkMissing    = "data_pool_link_unavailable"
+	effectiveInputsIssueLinkArchived   = "data_pool_link_archived"
+	effectiveInputsIssueLinkMissCol    = "data_pool_link_missing_column"
+	effectiveInputsSeverityError       = "error"
+	effectiveInputsSeverityWarning     = "warning"
+	parameterPatchLayerScenario        = "scenario"
+	parameterPatchLayerPlanEntry       = "plan_entry"
+	parameterPatchLayerRun             = "run"
 )
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
@@ -703,6 +710,7 @@ func evaluateGroupInputs(spec evaluateGroupInputsSpec) (groupInputsEvalResult, e
 			nil,
 			spec.ValidatePoolRefs,
 			spec.AllowMissingPool,
+			dataPoolLinkMode{},
 		)
 		out.Group.Data = dataNeeds
 		out.Issues = append(out.Issues, bindingIssues...)
@@ -728,6 +736,7 @@ func evaluateBindingDataNeeds(
 	replacedSourcesOverride map[string]bool,
 	validatePoolRefs bool,
 	allowMissingPool bool,
+	links dataPoolLinkMode,
 ) ([]EffectiveDataNeed, []EffectiveInputsIssue) {
 	if script == nil {
 		return []EffectiveDataNeed{}, nil
@@ -1144,6 +1153,18 @@ func evaluateBindingDataNeeds(
 			if !m.projectInvalid {
 				need.AvailableColumns = append([]string(nil), m.cols...)
 			}
+		} else if hasDS && ds.IsDataPoolLink() {
+			need.Alias = ds.Name
+			need.Source = "data_pool"
+			need.Layer = "script"
+			need.Strategy = ds.Strategy
+			need.PoolID = strings.TrimSpace(ds.PoolID)
+			need.PoolName = strings.TrimSpace(ds.PoolName)
+			if !links.skip {
+				available, linkIssues := evaluateDataPoolLinkNeed(poolStore, projectID, groupName, ds, ref.ColumnSpellings, &need, links.frozenFor(ds.Name))
+				need.AvailableColumns = available
+				issues = append(issues, linkIssues...)
+			}
 		} else if hasDS {
 			need.Alias = ds.Name
 			need.Source = "script"
@@ -1377,6 +1398,10 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 		dataScript := cloneScriptWithParameters(effectiveScript, effectiveScript.Parameters)
 		if group.baseScript != nil {
 			dataScript.DataSources = cloneDataSources(group.baseScript.DataSources)
+		} else {
+			// Without a base script the compiled sources stand in; show the
+			// datasets the test copied from data pools as the links they are.
+			dataScript.DataSources = linkedDataSourcesFromUses(dataScript.DataSources, group.LinkedDataPools)
 		}
 		replacedSet := make(map[string]bool, len(group.ReplacedScriptSources))
 		for _, srcName := range group.ReplacedScriptSources {
@@ -1395,6 +1420,8 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 			replacedSet,
 			editable,
 			!editable,
+			// A created test reads the rows it copied, not the data pool now.
+			dataPoolLinkMode{frozen: group.LinkedDataPools},
 		)
 		issues = append(issues, dataIssues...)
 
@@ -1457,6 +1484,7 @@ func cloneTestGroupInputSnapshotsLocked(groups []TestGroup) []TestGroup {
 		copyGroup.ParameterOverrides = dsl.CloneParameterPatches(g.ParameterOverrides)
 		copyGroup.ParameterOverrideSources = cloneParameterOverrideSources(g.ParameterOverrideSources)
 		copyGroup.ReplacedScriptSources = append([]string(nil), g.ReplacedScriptSources...)
+		copyGroup.LinkedDataPools = cloneLinkedDataPoolUses(g.LinkedDataPools)
 		copyGroup.sharedDataSources = cloneDataSources(g.sharedDataSources)
 		if g.script != nil {
 			s := *g.script

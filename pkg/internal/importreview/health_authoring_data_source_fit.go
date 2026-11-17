@@ -48,10 +48,16 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 		shape := ParseDataSourceShape(source)
 		shapes[name] = shape
 		if source.IsDataPoolLink() {
-			// Runs do not read data pool links yet, so every link blocks.
+			// The script does not hold the rows, so their fit is checked where
+			// they are read: at test creation and when a replay starts. Only a
+			// link with no data pool chosen is known to block here.
+			status := "ready"
+			if strings.TrimSpace(source.PoolID) == "" {
+				status = "blocked"
+			}
 			items = append(items, DataSourceFitItem{
 				DataSource: name,
-				Status:     "blocked",
+				Status:     status,
 				Summary:    dataPoolLinkFitSummary(source),
 			})
 			continue
@@ -151,12 +157,12 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 // does not hold, so neither its row count nor its columns are known here.
 func dataPoolLinkFitSummary(source dsl.DataSource) string {
 	if strings.TrimSpace(source.PoolID) == "" {
-		return "Links a data pool that must be chosen again. Runs cannot read data pool links yet."
+		return "Links a data pool that must be chosen again before the script can run."
 	}
 	if name := strings.TrimSpace(source.PoolName); name != "" {
-		return fmt.Sprintf("Rows come from the data pool %q, which runs cannot read yet.", name)
+		return fmt.Sprintf("Rows come from the data pool %q; their rows and columns are checked when a test is created or a replay starts.", name)
 	}
-	return "Rows come from a data pool, which runs cannot read yet."
+	return "Rows come from a data pool; their rows and columns are checked when a test is created or a replay starts."
 }
 
 func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {

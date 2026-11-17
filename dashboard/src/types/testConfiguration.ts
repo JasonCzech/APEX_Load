@@ -31,10 +31,23 @@ export interface TestGroup {
 	transaction_response_time_sla_ms?: number
   parameter_override_sources?: Record<string, Record<string, InputLayer>>
   replaced_script_sources?: string[]
+  /** Script datasets whose rows the test copied from the data pools they link. */
+  linked_data_pools?: LinkedDataPoolUse[]
   /** How the scenario's enabled-by-default continue-on-error policy resolved
    *  for this group, and which layer supplied the winning value. */
   continue_on_error?: ContinueOnErrorResolution
 	active_stage?: ActiveLoadLevel
+}
+
+/** A script dataset whose rows a test copied from the data pool it links, when the test was created. */
+export interface LinkedDataPoolUse {
+  dataset: string
+  pool_id: string
+  pool_name: string
+  row_count: number
+  columns: string[]
+  /** Columns no copied row has a value for. */
+  empty_columns?: string[]
 }
 
 /** ContinueOnErrorResolution explains how the scenario's enabled-by-default

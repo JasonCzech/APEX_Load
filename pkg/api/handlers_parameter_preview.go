@@ -95,7 +95,7 @@ func (s *Server) handlePreviewParameter(w http.ResponseWriter, r *http.Request) 
 		}
 		if source.IsDataPoolLink() {
 			// This route has no project, so it must not read data pool rows.
-			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "Data pool rows are not loaded in this preview."})
+			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "Data pool rows are not loaded in this preview. Replay the script to see the values a run reads."})
 			return
 		}
 		if source.InlineData == "" && (source.Path != "" || source.StorageRef != "" || source.StagedAsset != "") {

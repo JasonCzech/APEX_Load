@@ -104,6 +104,7 @@ func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestReq
 	groups := append([]CreateGroupEntry(nil), req.Groups...)
 	for i := range groups {
 		groups[i].deferParameterOverrides = true
+		groups[i].deferDataPoolLinks = true
 	}
 	return CreateTestRequest{
 		Name:             req.Name,
@@ -309,6 +310,7 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID strin
 	sharedSources, poolItems, poolRowCounts := validateLoadModelDataPoolBindings(poolStore, bindings)
 	items = append(items, poolItems...)
 	bindingAliases := dataBindingAliases(bindings)
+	linkResolver := newDataPoolLinkResolver(poolStore, projectID)
 
 	peakTPS := 0.0
 	for i, group := range groups {
@@ -357,6 +359,27 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID strin
 				continue
 			}
 			scriptCopy.DataSources = append(kept, sharedSources...)
+		}
+		// Links a binding did not replace are read as a run would read them, so
+		// the fit report below counts their real rows.
+		// A link it cannot serve is one blocked item; the group's other checks
+		// still run, on the script with the link left in place.
+		resolved, linked, linkErr := resolveDataPoolLinks(scriptCopy.DataSources, linkResolver, nil)
+		if linkErr == nil {
+			linkErr = validateLinkedDataPoolColumns(&scriptCopy, linked)
+		}
+		if linkErr == nil && len(linked) > 0 {
+			linkErr = checkLinkedDataBudget(resolved, linked)
+		}
+		if linkErr != nil {
+			items = append(items, LoadModelValidationItem{
+				Dimension: "data_source_fit",
+				Group:     group.Name,
+				Status:    "blocked",
+				Summary:   linkErr.Error(),
+			})
+		} else {
+			scriptCopy.DataSources = resolved
 		}
 		if len(sharedSources) > 0 {
 			items = append(items, dataPoolStrategyItems(

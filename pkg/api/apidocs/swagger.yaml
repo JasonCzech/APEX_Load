@@ -109949,6 +109949,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -119037,6 +119043,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -128120,6 +128132,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -137215,6 +137233,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -146310,6 +146334,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -155405,6 +155435,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -164500,6 +164536,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -445265,6 +445307,35 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        linked_data_pools:
+                          type: array
+                          readOnly: true
+                          items:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              dataset:
+                                type: string
+                              empty_columns:
+                                type: array
+                                items:
+                                  type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              row_count:
+                                type: integer
+                                format: int64
+                            required:
+                              - columns
+                              - dataset
+                              - pool_id
+                              - pool_name
+                              - row_count
                         name:
                           type: string
                         parameter_override_sources:
@@ -468816,6 +468887,35 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        linked_data_pools:
+                          type: array
+                          readOnly: true
+                          items:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              dataset:
+                                type: string
+                              empty_columns:
+                                type: array
+                                items:
+                                  type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              row_count:
+                                type: integer
+                                format: int64
+                            required:
+                              - columns
+                              - dataset
+                              - pool_id
+                              - pool_name
+                              - row_count
                         name:
                           type: string
                         parameter_override_sources:
@@ -495413,6 +495513,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -499046,6 +499152,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -522391,6 +522503,13 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                linked_data_pools:
+                                  type: array
+                                  readOnly: true
+                                  items:
+                                    type: object
+                                    description: 'Go type: LinkedDataPoolUse'
+                                    additionalProperties: true
                                 name:
                                   type: string
                                 parameter_override_sources:
@@ -524164,6 +524283,13 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                linked_data_pools:
+                                  type: array
+                                  readOnly: true
+                                  items:
+                                    type: object
+                                    description: 'Go type: LinkedDataPoolUse'
+                                    additionalProperties: true
                                 name:
                                   type: string
                                 parameter_override_sources:
@@ -550714,6 +550840,35 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        linked_data_pools:
+                          type: array
+                          readOnly: true
+                          items:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              dataset:
+                                type: string
+                              empty_columns:
+                                type: array
+                                items:
+                                  type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              row_count:
+                                type: integer
+                                format: int64
+                            required:
+                              - columns
+                              - dataset
+                              - pool_id
+                              - pool_name
+                              - row_count
                         name:
                           type: string
                         parameter_override_sources:
@@ -574098,6 +574253,35 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        linked_data_pools:
+                          type: array
+                          readOnly: true
+                          items:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              dataset:
+                                type: string
+                              empty_columns:
+                                type: array
+                                items:
+                                  type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              row_count:
+                                type: integer
+                                format: int64
+                            required:
+                              - columns
+                              - dataset
+                              - pool_id
+                              - pool_name
+                              - row_count
                         name:
                           type: string
                         parameter_override_sources:
@@ -606575,6 +606759,35 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        linked_data_pools:
+                          type: array
+                          readOnly: true
+                          items:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              dataset:
+                                type: string
+                              empty_columns:
+                                type: array
+                                items:
+                                  type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              row_count:
+                                type: integer
+                                format: int64
+                            required:
+                              - columns
+                              - dataset
+                              - pool_id
+                              - pool_name
+                              - row_count
                         name:
                           type: string
                         parameter_override_sources:
@@ -627010,6 +627223,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -629062,6 +629281,12 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            linked_data_pools:
+                              type: array
+                              readOnly: true
+                              items:
+                                type: object
+                                additionalProperties: true
                             name:
                               type: string
                             parameter_override_sources:
@@ -661677,6 +661902,35 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        linked_data_pools:
+                          type: array
+                          readOnly: true
+                          items:
+                            type: object
+                            properties:
+                              columns:
+                                type: array
+                                items:
+                                  type: string
+                              dataset:
+                                type: string
+                              empty_columns:
+                                type: array
+                                items:
+                                  type: string
+                              pool_id:
+                                type: string
+                              pool_name:
+                                type: string
+                              row_count:
+                                type: integer
+                                format: int64
+                            required:
+                              - columns
+                              - dataset
+                              - pool_id
+                              - pool_name
+                              - row_count
                         name:
                           type: string
                         parameter_override_sources:

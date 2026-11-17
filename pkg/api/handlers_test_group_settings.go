@@ -1055,6 +1055,11 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 	if issues := validateStoredExecutionScript(newScript); len(issues) > 0 {
 		return nil, fmt.Errorf("parameters are invalid: %s", strings.Join(issues, "; "))
 	}
+	// The copied rows of a linked data pool are fixed; an edited parameter may
+	// not read a column they lack.
+	if err := validateLinkedDataPoolColumns(newScript, markFrozen(group.LinkedDataPools)); err != nil {
+		return nil, fmt.Errorf("parameters are invalid: %w", err)
+	}
 	var newBase *dsl.Script
 	if group.baseScript != nil {
 		newBase = cloneScriptForStoredGroup(group.baseScript)

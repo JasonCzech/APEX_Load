@@ -1326,6 +1326,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].ParameterOverrides = dsl.CloneParameterPatches(groups[i].ParameterOverrides)
 		cloned[i].ParameterOverrideSources = cloneParameterOverrideSources(groups[i].ParameterOverrideSources)
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
+		cloned[i].LinkedDataPools = cloneLinkedDataPoolUses(groups[i].LinkedDataPools)
 		cloned[i].runtimeSecretValues = nil
 	}
 	return cloned

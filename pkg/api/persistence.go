@@ -1400,6 +1400,16 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	if err != nil {
 		return fmt.Errorf("recompile legacy stored groups: %w", err)
 	}
+	for index := range groups {
+		// The repair reads the mutable script library, which holds links, not
+		// the rows this test copied; it cannot rebuild them.
+		if index < len(test.Groups) && len(test.Groups[index].LinkedDataPools) > 0 {
+			return fmt.Errorf("stored group %q read linked data pools, and the rows the test copied cannot be rebuilt from the script library; create the test again", groups[index].Name)
+		}
+		if groups[index].script != nil && dsl.ScriptHasDataPoolLinks(groups[index].script) {
+			return fmt.Errorf("stored group %q cannot be rebuilt: its script now links a data pool, whose rows only test creation copies; create the test again", groups[index].Name)
+		}
+	}
 	if totalVUsers != test.TotalVUsers {
 		return fmt.Errorf("stored test workload changed while recompiling: persisted total %d, restored total %d", test.TotalVUsers, totalVUsers)
 	}

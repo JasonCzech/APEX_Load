@@ -171,6 +171,22 @@ This section is the canonical reference for DSL template namespaces, built-in ge
 
 Imported scripts and live recordings preserve literal values in the DSL by default (with opt-in recording-time scrubbing via `scrub_sensitive` on the recording profile, and `{{secret.NAME}}` available as optional secret-store indirection). During replay, debugging, and load test execution, `{{secret.NAME}}` values are always hidden from outputs, traces, failure samples, archives, and logs. Literal credentials in the DSL are redacted from run evidence only when `config.log.redact_run_evidence` is on (off by default), and the interactive debugger shows them either way; see [Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
 
+### Link a project data pool
+
+A `data_sources` entry of type `data_pool` names a project data pool instead of holding rows:
+
+```json
+{
+  "data_sources": [
+    { "name": "customers", "type": "data_pool", "pool_id": "<data pool id>", "pool_name": "Customers", "strategy": "random" }
+  ]
+}
+```
+
+Steps and `file`/`list` parameters read it like any other source (`{{data.customers.customer_id}}`, `"data_source": "customers"`). `pool_name` and `columns` record the data pool's name and columns when the link was saved; the rows decide what a run reads. A link holds no data, so `inline_data`, `path`, `storage_ref`, `delimiter`, `first_row_header` and `fields` are refused on it, and the type must be spelled exactly `data_pool`. An empty `pool_id` with a `pool_name` marks a link to choose again, for example after a library import into another project; it saves but cannot run.
+
+Only the controller reads data pools. A test copies the linked data pool's active rows when it is created (a revised copy reuses them), and a replay or debug session reads up to the first 10,000 rows of each link when it starts, within 8 MiB per script shared equally among its links, looking at no more than the first 50,000 stored rows of each. A run or replay that reads a column no row has a value for is refused. `apexctl` and other local runs refuse a link. A scenario binding with the same name replaces the link.
+
 ### Built-in generator tokens
 
 | Token | Output |

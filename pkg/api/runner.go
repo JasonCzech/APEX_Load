@@ -1048,6 +1048,9 @@ type TestGroup struct {
 	ParameterOverrideSources map[string]map[string]string `json:"parameter_override_sources,omitempty"`
 	// ReplacedScriptSources lists the script data sources a binding alias replaced.
 	ReplacedScriptSources []string `json:"replaced_script_sources,omitempty"`
+	// LinkedDataPools lists the script datasets whose rows were copied from the
+	// data pools they link when the test was created.
+	LinkedDataPools []LinkedDataPoolUse `json:"linked_data_pools,omitempty" openapi:"readonly"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface
@@ -2850,6 +2853,13 @@ type CreateGroupEntry struct {
 	// dataBindings are the run's normalized data bindings, so group build can
 	// drop the script data sources they replace.
 	dataBindings []storage.ScenarioDataPoolBinding
+	// dataPoolLinks turns the script's data_pool links into rows. Test builds
+	// set it; structural compiles (scenario save, runtime edits) leave it nil
+	// and keep the links, which the engine refuses if one ever reaches a run.
+	dataPoolLinks *dataPoolLinkResolver
+	// deferDataPoolLinks keeps a test build from resolving links: load-model
+	// validation reports a link's problems as items, as it does for bindings.
+	deferDataPoolLinks bool
 	// deferParameterOverrides keeps group build from applying overrides
 	// (scenario save and load-model preview validate them separately).
 	deferParameterOverrides bool

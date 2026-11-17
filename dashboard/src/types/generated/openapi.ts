@@ -46518,6 +46518,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -56985,6 +56986,14 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
@@ -71872,6 +71881,14 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
@@ -90981,6 +90998,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -95279,6 +95297,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -96499,6 +96518,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -103328,6 +103348,7 @@ export interface operations {
                   "iteration_override"?: (number) | null;
                   "iteration_override_known"?: boolean;
                   "iterations"?: (number) | null;
+                  "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
@@ -103881,6 +103902,7 @@ export interface operations {
                   "iteration_override"?: (number) | null;
                   "iteration_override_known"?: boolean;
                   "iterations"?: (number) | null;
+                  "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
@@ -114078,6 +114100,14 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
@@ -122518,6 +122548,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -123232,6 +123263,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -143006,6 +143038,14 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
@@ -164943,6 +164983,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -167840,6 +167881,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -170737,6 +170779,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -173634,6 +173677,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -176531,6 +176575,7 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
@@ -183054,6 +183099,14 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
@@ -217264,6 +217317,14 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;

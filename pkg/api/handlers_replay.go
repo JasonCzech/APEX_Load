@@ -668,6 +668,19 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	if !prepared {
 		return nil, nil, nil, "", false
 	}
+	// Linked data pools become rows here, so classic replay, debug sessions
+	// and browser replay all read the same bounded sample. This runs after the
+	// author-input checks above: the rows are controller-supplied data, not
+	// script content, so their values (even "[REDACTED]") are not judged as
+	// masked script secrets.
+	var linkStore dataPoolPersistence
+	if s.store != nil {
+		linkStore = s.store
+	}
+	linkedScript, linkWarnings, linkIssues := resolveReplayDataPoolLinks(linkStore, preparedScript)
+	preparedScript = linkedScript
+	refWarnings = append(refWarnings, linkWarnings...)
+	refIssues = append(refIssues, linkIssues...)
 	issues := append(
 		s.transientStaticIssues(script, preparedScript, trusted),
 		refIssues...,

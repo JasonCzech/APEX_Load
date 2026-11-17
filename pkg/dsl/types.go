@@ -1156,8 +1156,9 @@ type PacingConfig struct {
 }
 
 // DataSourceTypeDataPool is a dataset that links a project data pool instead
-// of holding rows. Runs and replays do not read links yet: the engine and
-// distributed dispatch refuse one.
+// of holding rows. The controller replaces a link with the data pool's rows
+// when it creates a test or starts a replay; the engine and distributed
+// dispatch refuse a link that was not replaced.
 const DataSourceTypeDataPool = "data_pool"
 
 type DataSource struct {

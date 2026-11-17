@@ -1670,6 +1670,16 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		tr.hydrateDataPoolBindingNamesLocked(req.DataPools)
 	}
 
+	// One resolver for the whole test: each linked data pool is read once, and
+	// every group that links it runs the same rows.
+	linkResolver := newDataPoolLinkResolver(tr.dataPoolStore, projectID)
+	// A revision reads the rows its source copied, in new groups too.
+	linkResolver.seedFromRevisionSource(revisionSource)
+	for index := range groups {
+		if !groups[index].deferDataPoolLinks {
+			groups[index].dataPoolLinks = linkResolver
+		}
+	}
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
 	if err == nil && len(req.planEntryParameterOverrides) > 0 {
 		err = unmatchedPlanEntryParameterOverrideError(req.planEntryParameterOverrides, testGroups)
@@ -3377,8 +3387,22 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			scriptCopy.DataSources = append(kept, sharedDataSources...)
 			testGroup.ReplacedScriptSources = replaced
 		}
+		// Links a binding did not replace take their data pool's rows. This
+		// runs after the replacement, so an overriding binding wins.
+		resolved, linked, err := resolveDataPoolLinks(scriptCopy.DataSources, group.dataPoolLinks, revisionGroup)
+		if err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+		scriptCopy.DataSources = resolved
+		testGroup.LinkedDataPools = linked
+		if len(linked) > 0 {
+			if err := checkLinkedDataBudget(scriptCopy.DataSources, linked); err != nil {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+			}
+		}
 	} else if revisionGroup != nil {
 		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
+		testGroup.LinkedDataPools = cloneLinkedDataPoolUses(revisionGroup.LinkedDataPools)
 	}
 	overridesApplied := false
 	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
@@ -3410,7 +3434,13 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 		}
 	}
-	mergedByInputs := !runtimeAlreadyApplied && (overridesApplied || len(testGroup.ReplacedScriptSources) > 0 || len(sharedDataSources) > 0)
+	if !runtimeAlreadyApplied && len(testGroup.LinkedDataPools) > 0 {
+		// After parameter overrides, which may change the columns read.
+		if err := validateLinkedDataPoolColumns(&scriptCopy, testGroup.LinkedDataPools); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+	}
+	mergedByInputs := !runtimeAlreadyApplied && (overridesApplied || len(testGroup.ReplacedScriptSources) > 0 || len(sharedDataSources) > 0 || len(testGroup.LinkedDataPools) > 0)
 	runtimeScope := strings.TrimSpace(group.runtimeSecretScope)
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)

@@ -560,6 +560,9 @@ func checkScenarioBindingReplacement(poolStore dataPoolPersistence, projectID, g
 		nil,
 		false,
 		false,
+		// Only bindings are judged here: a script's own link is checked when a
+		// test is created or a replay starts, so it never blocks a save.
+		dataPoolLinkMode{skip: true},
 	)
 	var warnings []EffectiveInputsIssue
 	for _, issue := range allIssues {

@@ -447,8 +447,21 @@ Editors and project admins create data pools and change their rows there; viewer
 export them.
 Both are addressed the same way from a script: `{{data.name.column}}`.
 
+A script data source can also **link** a data pool instead of holding rows (type
+`data_pool`, with the data pool's `pool_id`). The script then reads the data pool's
+active rows under its own data source name and row strategy, with no scenario needed:
+a test copies the rows when it is created (a revised copy, including any group it adds,
+reuses the same rows), and a replay or debug session reads up to the first 10,000 rows of
+each linked data pool when it starts, within 8 MiB shared equally among the links (it
+looks at no more than the first 50,000 stored rows, active or not). A link
+can name only a data pool of the script's own project, and a data pool that a script
+links cannot be deleted. Creating a test or starting a replay is refused when the
+linked data pool is archived, has no active rows, or lacks a column the script reads;
+a column no row has a value for yet (including one whose cells are all blank) is named as
+such. Saving a script or a scenario is never refused because of a link's data pool.
+
 When a binding's alias equals a script data source's name (compared case-insensitively),
-the binding replaces that source for the run. The save or run is refused when the script
+the binding replaces that source for the run, linked data pools included. The save or run is refused when the script
 source is a `file` source or when a `file` parameter reads a column the bound table lacks.
 The run's **Inputs** view marks the alias `"replaces the script's data source"`.
 Data source names, binding aliases, and parameter `data_source` references are unique and
