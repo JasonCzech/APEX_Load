@@ -405,6 +405,9 @@ func writeScriptAuthoringMutationError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, "durable script content revisions unavailable")
 	case errors.Is(err, errScriptConcurrentChange):
 		writeError(w, http.StatusConflict, "script changed; reload before applying changes")
+	case errors.Is(err, storage.ErrScriptDataPoolLink):
+		// The pool was deleted or moved between the pre-check and the write.
+		writeError(w, http.StatusConflict, dataPoolLinkErrorText(err))
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to update script")
 	}

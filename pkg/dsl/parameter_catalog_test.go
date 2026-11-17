@@ -162,8 +162,8 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 
 	// DataSource reflection coverage
 	dsFields := parameterJSONFields(t, reflect.TypeOf(DataSource{}))
-	if len(dsFields) != 14 {
-		t.Errorf("len(parameterJSONFields(DataSource)) = %d, want 14", len(dsFields))
+	if len(dsFields) != 16 {
+		t.Errorf("len(parameterJSONFields(DataSource)) = %d, want 16", len(dsFields))
 	}
 	validDSKinds := map[string]bool{
 		ParameterFieldKindString:     true,

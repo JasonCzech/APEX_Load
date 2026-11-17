@@ -93,6 +93,11 @@ func (s *Server) handlePreviewParameter(w http.ResponseWriter, r *http.Request) 
 		if !sourceNames[strings.ToLower(strings.TrimSpace(source.Name))] {
 			continue
 		}
+		if source.IsDataPoolLink() {
+			// This route has no project, so it must not read data pool rows.
+			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "Data pool rows are not loaded in this preview."})
+			return
+		}
 		if source.InlineData == "" && (source.Path != "" || source.StorageRef != "" || source.StagedAsset != "") {
 			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "External dataset is not loaded. Attach an inline copy to preview; generator availability remains an execution preflight check."})
 			return
@@ -169,6 +174,10 @@ func (s *Server) handlePreviewParameterAllocation(w http.ResponseWriter, r *http
 	for _, source := range req.DataSources {
 		if !sourceNames[strings.ToLower(strings.TrimSpace(source.Name))] {
 			continue
+		}
+		if source.IsDataPoolLink() {
+			writeError(w, http.StatusBadRequest, "Allocation preview cannot read data pool rows; it needs rows stored in the script.")
+			return
 		}
 		if strings.TrimSpace(source.InlineData) == "" {
 			writeError(w, http.StatusBadRequest, "Allocation preview requires embedded data rows.")

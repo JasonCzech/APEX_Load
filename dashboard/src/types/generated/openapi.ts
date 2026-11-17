@@ -1207,6 +1207,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -9124,6 +9126,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -9989,6 +9993,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -10756,6 +10762,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -17117,6 +17125,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -18045,6 +18055,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -18789,6 +18801,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -19496,6 +19510,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -20106,6 +20122,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -20781,6 +20799,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -21461,6 +21481,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -22135,6 +22157,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -23987,6 +24011,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -24729,6 +24755,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -25218,6 +25246,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -25987,6 +26017,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -26509,6 +26541,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -26724,6 +26758,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -30298,6 +30334,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -30936,6 +30974,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -31412,6 +31452,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -32050,6 +32092,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -32915,6 +32959,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -34739,6 +34785,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -35359,6 +35407,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -36033,6 +36083,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -36382,6 +36434,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -38510,6 +38564,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -39266,6 +39322,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -48949,6 +49007,8 @@ export interface operations {
             "inline_data"?: string;
             "name"?: string;
             "path"?: string;
+            "pool_id"?: string;
+            "pool_name"?: string;
             "staged_asset"?: string;
             "storage_ref"?: string;
             "strategy"?: string;
@@ -52925,6 +52985,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -53397,6 +53459,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -54035,6 +54099,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -73281,6 +73347,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -74058,6 +74126,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -75112,6 +75182,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -77806,6 +77878,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -108861,6 +108935,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -109499,6 +109575,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -110246,6 +110324,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -127454,6 +127534,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -128205,6 +128287,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -133086,6 +133170,8 @@ export interface operations {
                     "inline_data"?: string;
                     "name": string;
                     "path"?: string;
+                    "pool_id"?: string;
+                    "pool_name"?: string;
                     "staged_asset"?: string;
                     "storage_ref"?: string;
                     "strategy": string;
@@ -133724,6 +133810,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -151932,6 +152020,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -152982,6 +153072,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -153739,6 +153831,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -154565,6 +154659,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -155641,6 +155737,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -156385,6 +156483,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -157092,6 +157192,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -157702,6 +157804,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -157907,6 +158011,8 @@ export interface operations {
             "inline_data"?: string;
             "name"?: string;
             "path"?: string;
+            "pool_id"?: string;
+            "pool_name"?: string;
             "staged_asset"?: string;
             "storage_ref"?: string;
             "strategy"?: string;
@@ -158003,6 +158109,8 @@ export interface operations {
             "inline_data"?: string;
             "name"?: string;
             "path"?: string;
+            "pool_id"?: string;
+            "pool_name"?: string;
             "staged_asset"?: string;
             "storage_ref"?: string;
             "strategy"?: string;
@@ -158893,6 +159001,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -159635,6 +159745,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -160124,6 +160236,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -162127,6 +162241,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -162874,6 +162990,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -163616,6 +163734,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -179813,6 +179933,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -181173,6 +181295,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -191978,6 +192102,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -194175,6 +194301,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -194851,6 +194979,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -195251,6 +195381,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -196278,6 +196410,12 @@ export interface operations {
                 "name": string;
               }) | null;
             }>) | null;
+            "data_pool_scripts"?: (Record<string, Array<{
+              "archived"?: boolean;
+              "dataset": string;
+              "id": string;
+              "name": string;
+            }>>) | null;
             "data_pools"?: (Record<string, Array<{
               "alias": string;
               "archived"?: boolean;
@@ -198379,6 +198517,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -200511,6 +200651,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -202781,6 +202923,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -205033,6 +205177,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -207281,6 +207427,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -209533,6 +209681,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -223735,6 +223885,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -224490,6 +224642,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -231763,6 +231917,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -232232,6 +232388,8 @@ export interface operations {
                   "inline_data"?: string;
                   "name": string;
                   "path"?: string;
+                  "pool_id"?: string;
+                  "pool_name"?: string;
                   "staged_asset"?: string;
                   "storage_ref"?: string;
                   "strategy": string;
@@ -232870,6 +233028,8 @@ export interface operations {
                 "inline_data"?: string;
                 "name": string;
                 "path"?: string;
+                "pool_id"?: string;
+                "pool_name"?: string;
                 "staged_asset"?: string;
                 "storage_ref"?: string;
                 "strategy": string;
@@ -238420,6 +238580,8 @@ export interface operations {
               "inline_data"?: string;
               "name": string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy": string;
@@ -239173,6 +239335,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -241932,6 +242096,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;

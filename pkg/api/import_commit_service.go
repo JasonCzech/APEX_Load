@@ -692,6 +692,10 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			if errors.Is(err, storage.ErrScriptDataPoolLink) {
+				writeError(w, http.StatusConflict, dataPoolLinkErrorText(err))
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to save imported script: "+err.Error())
 			return
 		}
@@ -1025,6 +1029,10 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 			}
 			if errors.Is(err, errScriptCredentialBindingsRequired) {
 				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if errors.Is(err, storage.ErrScriptDataPoolLink) {
+				writeError(w, http.StatusConflict, dataPoolLinkErrorText(err))
 				return
 			}
 			writeError(w, http.StatusInternalServerError, "failed to save imported script: "+err.Error())
