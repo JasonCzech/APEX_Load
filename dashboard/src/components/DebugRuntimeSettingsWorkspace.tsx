@@ -3,6 +3,8 @@ import type { ScriptDebugLogLevel } from '../types/replay'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import type { ReplayOptionsState } from './scriptEditorState'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
+import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
 import { promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
 import { debugContinuesAfterFailure } from './scriptSidebarModel'
@@ -38,6 +40,8 @@ export interface DebugRuntimeSettingsWorkspaceProps {
   onEditInAuthor: () => void
   onPromoteSessionOverrides?: (update: (config: ScriptConfig) => ScriptConfig) => void
   promoteSessionOverridesBlockedReason?: string
+  onSelectField?: (path: string | null) => void
+  onActiveGroupChange?: (group: CanonicalRuntimeGroupId) => void
 }
 
 /**
@@ -63,11 +67,45 @@ export default function DebugRuntimeSettingsWorkspace({
   onEditInAuthor,
   onPromoteSessionOverrides,
   promoteSessionOverridesBlockedReason,
+  onSelectField,
+  onActiveGroupChange,
 }: DebugRuntimeSettingsWorkspaceProps) {
   const [view, setView] = useState<'effective' | 'defaults'>('effective')
   const engineDefaults = useEngineConfigDefaults()
   const sessionOverrides = sessionOverrideCount(replayOptions.runtimeOverrides)
   const testRunContinues = debugContinuesAfterFailure({ afterFailure: 'test-run' }, script)
+
+  const handleCatalogSelection = (target: EventTarget | null) => {
+    if (!onSelectField) return
+    const element = target instanceof HTMLElement ? target : null
+    const tagged = element?.closest<HTMLElement>('[data-catalog-path], [data-override-path]')
+    if (tagged?.dataset.catalogPath) {
+      onSelectField(tagged.dataset.catalogPath)
+      return
+    }
+    if (tagged?.dataset.overridePath) {
+      const raw = tagged.dataset.overridePath
+      if (raw === 'http.headers' || raw.startsWith('http.headers.')) {
+        onSelectField(runtimeConfigField('config.http.default_headers') ? 'config.http.default_headers' : null)
+        return
+      }
+      let candidate = raw.startsWith('config.') ? raw : `config.${raw}`
+      while (candidate.includes('.')) {
+        if (runtimeConfigField(candidate)) {
+          onSelectField(candidate)
+          return
+        }
+        const dot = candidate.lastIndexOf('.')
+        if (dot <= 'config'.length) break
+        candidate = candidate.slice(0, dot)
+      }
+      onSelectField(null)
+      return
+    }
+    if (element?.closest('.debug-runtime-quick-controls input, .debug-runtime-quick-controls select, .debug-runtime-quick-controls textarea, .debug-session-override-fields input, .debug-session-override-fields select, .debug-session-override-fields textarea, [role="radio"], [role="checkbox"], [role="switch"]')) {
+      onSelectField(null)
+    }
+  }
 
   const effectiveModel = useMemo(
     () => buildEffectiveRuntimeConfigModel({ script, debugOptions: replayOptions, engineDefaults }),
@@ -90,7 +128,13 @@ export default function DebugRuntimeSettingsWorkspace({
     : undefined
 
   return (
-    <section className="debug-runtime-workspace" aria-label="Runtime settings" data-testid="debug-runtime-workspace">
+    <section
+      className="debug-runtime-workspace"
+      aria-label="Runtime settings"
+      data-testid="debug-runtime-workspace"
+      onFocusCapture={event => handleCatalogSelection(event.target)}
+      onClickCapture={event => handleCatalogSelection(event.target)}
+    >
       <div className="debug-runtime-workspace-header">
         <div className="debug-runtime-workspace-header-left">
           <div className="ux-segmented-control" role="group" aria-label="Debug runtime view">
@@ -99,7 +143,7 @@ export default function DebugRuntimeSettingsWorkspace({
               className="ux-segmented-item"
               aria-pressed={view === 'effective'}
               data-testid="debug-runtime-view-effective"
-              onClick={() => setView('effective')}
+              onClick={() => { setView('effective'); onSelectField?.(null) }}
             >
               Session overrides &amp; effective{effectiveModel.totalOverriddenCount > 0 ? ` (${effectiveModel.totalOverriddenCount})` : ''}
             </button>
@@ -108,7 +152,7 @@ export default function DebugRuntimeSettingsWorkspace({
               className="ux-segmented-item"
               aria-pressed={view === 'defaults'}
               data-testid="debug-runtime-view-defaults"
-              onClick={() => setView('defaults')}
+              onClick={() => { setView('defaults'); onSelectField?.(null) }}
             >
               Script defaults (read-only)
             </button>
@@ -144,7 +188,7 @@ export default function DebugRuntimeSettingsWorkspace({
         <>
           <fieldset className="debug-runtime-quick-controls" disabled={disabled}>
             <legend className="sr-only">Debug session replay controls</legend>
-            <label className="checkbox-label">
+            <label className="checkbox-label" data-catalog-path="config.think_time.ignore">
               <input
                 type="checkbox"
                 checked={replayOptions.ignoreThinkTime}
@@ -164,7 +208,7 @@ export default function DebugRuntimeSettingsWorkspace({
                 ))}
               </select>
             </label>
-            <label>
+            <label data-catalog-path="config.error_handling.continue_on_error">
               <span>After a failure</span>
               <select
                 aria-label="Debug session after a failure"
@@ -190,7 +234,7 @@ export default function DebugRuntimeSettingsWorkspace({
             ) : (
               <div className="debug-runtime-effective-list">
                 {effectiveModel.overriddenFields.map(entry => (
-                  <div key={entry.path} className="debug-runtime-effective-row" data-testid={`effective-override-row-${entry.overridePath}`}>
+                  <div key={entry.path} className="debug-runtime-effective-row" data-catalog-path={entry.path} data-testid={`effective-override-row-${entry.overridePath}`}>
                     <div className="debug-runtime-effective-setting">
                       <strong>{entry.label}</strong>
                       <code>{entry.overridePath}</code>
@@ -236,6 +280,8 @@ export default function DebugRuntimeSettingsWorkspace({
                 engineDefaults={engineDefaults}
                 onPromote={handlePromote}
                 promoteDisabledReason={promoteSessionOverridesBlockedReason}
+                onSelectField={onSelectField}
+                onActiveGroupChange={onActiveGroupChange}
               />
             </Suspense>
           </LazyLoadBoundary>
@@ -255,6 +301,8 @@ export default function DebugRuntimeSettingsWorkspace({
               canEditProtocol={false}
               draftScope={draftScope}
               onSave={() => {}}
+              onActiveGroupChange={onActiveGroupChange}
+              onSelectField={onSelectField}
               onSelectHTTPTransportTab={onSelectHTTPTransportTab}
               onSelectSection={onSelectSection}
               onOpenDataAlias={onOpenDataAlias}

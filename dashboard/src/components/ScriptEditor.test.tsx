@@ -4055,9 +4055,9 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.debugger-center')?.classList.contains('collapsed')).toBe(false)
     expect(container.querySelector('.debugger-shell')?.classList.contains('debugger-detail-collapsed')).toBe(false)
 
-    // Right rail tabs contain only Variables and Run Configuration (no Request / Response).
+    // Right rail tabs contain Variables, Run configuration, Help, and Agent (no Request / Response).
     const rightRailTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
-    expect(rightRailTabs).toEqual(['Variables', 'Run configuration'])
+    expect(rightRailTabs).toEqual(['Variables', 'Run configuration', 'Help', 'Agent'])
 
     // Run Configuration tab displays all values without pagination.
     const runConfigTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'Run configuration')
@@ -18720,6 +18720,241 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Data and parameters')
       expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('{{data.accounts.<column>}}')
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it('wires Debug Help | Agent companion tabs, replay diagnosis help, shared Author->Debug chat, and Apply to session without dirtying draft', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'GET',
+          protocols: ['http'],
+          summary: 'Sends an HTTP GET request to a target endpoint.',
+          fields: [{ name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Destination URL path or full URI.' }],
+        },
+      ],
+    })
+
+    const debugScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { name: 'Login', type: 'GET', target: '/login' },
+        { name: 'Get Products', type: 'GET', target: '/api/products' },
+      ],
+    }
+
+    const okStep = {
+      phase: 'action',
+      action_index: 0,
+      action_name: 'Login',
+      action_type: 'GET',
+      method: 'GET',
+      target: '/login',
+      status_code: 200,
+      success: true,
+      started_at: '2026-05-14T20:00:00Z',
+      completed_at: '2026-05-14T20:00:01Z',
+      duration_ms: 4,
+      snapshot: { request_url: '/login', response_status: 200, response_body: '{"ok":true}' },
+    }
+    const failedStep = {
+      phase: 'action',
+      action_index: 1,
+      action_name: 'Get Products',
+      action_type: 'GET',
+      method: 'GET',
+      target: '/api/products',
+      status_code: 403,
+      success: false,
+      error_message: 'CSRF token rejected',
+      started_at: '2026-05-14T20:00:01Z',
+      completed_at: '2026-05-14T20:00:02Z',
+      duration_ms: 12.7,
+      diagnosis: {
+        category: 'correlation',
+        severity: 'error',
+        cause: 'A rotated token was replayed.',
+        evidence: 'csrf differs from the recording',
+        action: 'Add an extractor.',
+        unresolved_variables: ['csrf_token'],
+      },
+      snapshot: { request_url: '/api/products', response_status: 403, response_body: '{"error":"csrf"}' },
+    }
+
+    aiAgentApiMock.sendAIAgentChat
+      .mockResolvedValueOnce({
+        reply: 'Check CSRF extractor and TLS minimum version.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        proposals: [
+          {
+            path: 'config.http.tls.min_version',
+            label: 'Minimum TLS version',
+            baseline_value: '1.2',
+            proposed_value: '1.3',
+            reason: 'Enforce TLS 1.3.',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        reply: 'Unresolved csrf_token caused the 403 response.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        proposals: [],
+      })
+
+    try {
+      const flushLazyModules = async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled()
+        })
+        await flushReact()
+      }
+
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-1" projectId="project-1" initialScript={debugScript} />)
+      })
+      await flushReact()
+
+      // Switch to Author, send an Agent message, verify shared history persists into Debug.
+      const authorModeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(button => button.textContent?.trim() === 'Author')!
+      await act(async () => { authorModeBtn.click() })
+      await flushLazyModules()
+      const authorAgentTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Agent')!
+      await act(async () => { authorAgentTab.click() })
+      await flushLazyModules()
+
+      const authorComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      await act(async () => { changeTextareaValue(authorComposer, 'Check Author setup') })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')
+          ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(container.querySelector('#script-details-panel [data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Check CSRF extractor and TLS minimum version.',
+      )
+
+      // Enter Debug: check pre-replay Help shows selected step catalog doc, then run replay with correlation failure on step 1.
+      apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        started_at: '2026-05-14T20:00:00Z',
+        completed_at: '2026-05-14T20:00:02Z',
+        success: false,
+        error: 'CSRF token rejected',
+        events: [okStep, failedStep],
+      }))
+      await act(async () => { findOpenDebuggerButton(container)?.click() })
+      await flushLazyModules()
+
+      const debugRailTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
+      expect(debugRailTabs).toEqual(['Variables', 'Run configuration', 'Help', 'Agent'])
+
+      const debugHelpTab = container.querySelector<HTMLButtonElement>('#debug-companion-tab-help')!
+      await act(async () => { debugHelpTab.click() })
+      await flushLazyModules()
+      const debugPanel = container.querySelector('#debug-detail-panel')!
+      expect(debugPanel.textContent).toContain('Sends an HTTP GET request to a target endpoint.')
+
+      await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
+      await flushReact()
+      await returnToDebugger(container)
+      await act(async () => { debugOutlineRow(container, 'Get Products')!.click() })
+      await flushReact()
+
+      expect(debugPanel.querySelector('[data-testid="contextual-help-diagnosis"]')?.textContent).toContain('A rotated token was replayed.')
+      expect(debugPanel.querySelector('[data-testid="contextual-help-diagnosis"]')?.textContent).toContain('{{var.csrf_token}}')
+
+      // Switching replay step preserves active Help tab instead of snapping back to Variables.
+      await act(async () => { debugOutlineRow(container, 'Login')!.click() })
+      await flushReact()
+      expect(container.querySelector('#debug-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+      expect(debugPanel.textContent).toContain('Sends an HTTP GET request to a target endpoint.')
+
+      // Return to failing step, hand off via Ask agent -> shared Author conversation + Debug context sent.
+      await act(async () => { debugOutlineRow(container, 'Get Products')!.click() })
+      await flushReact()
+      const askAgentBtn = debugPanel.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')!
+      await act(async () => { askAgentBtn.click() })
+      await flushLazyModules()
+
+      expect(container.querySelector('#debug-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+      expect(debugPanel.querySelector('[data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Check CSRF extractor and TLS minimum version.',
+      )
+      await act(async () => {
+        debugPanel.querySelector<HTMLFormElement>('form.runtime-agent-composer')
+          ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+
+      expect(aiAgentApiMock.sendAIAgentChat).toHaveBeenCalledTimes(2)
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[1][0].page_context).toMatchObject({
+        workspace: 'debug',
+        debug_context: {
+          diagnosis_category: 'correlation',
+          duration_ms: 13,
+          unresolved_variables: ['csrf_token'],
+        },
+      })
+
+      // Apply to session updates session overrides cleanly without dirtying the script draft.
+      const tlsProposalCard = debugPanel.querySelector('[data-proposal-path="config.http.tls.min_version"]')!
+      const applySessionBtn = Array.from(tlsProposalCard.querySelectorAll('button')).find(b => b.textContent === 'Apply to session')!
+      await act(async () => { applySessionBtn.click() })
+      await flushReact()
+      expect(tlsProposalCard.querySelector('[data-testid="runtime-agent-proposal-applied"]')?.textContent).toBe('Applied to session')
+
+      // Next debug run carries the applied session override and omits script body because draft remained clean.
+      apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        started_at: '2026-05-14T20:00:05Z',
+        completed_at: '2026-05-14T20:00:06Z',
+        success: true,
+        events: [okStep],
+      }))
+      await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
+      await flushReact()
+      const nextDebugReq = apiMock.startScriptDebugSession.mock.calls[1][1]
+      expect(nextDebugReq).not.toHaveProperty('script')
+      expect(nextDebugReq.runtime_overrides?.http?.tls?.min_version).toBe('1.3')
+
+      // Switch to Debug -> Runtime settings: Run configuration hides, Variables | Help | Agent remain, field selection shows provenance.
+      await returnToDebugger(container)
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+      await flushLazyModules()
+      const debugRuntimeTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
+      expect(debugRuntimeTabs).toEqual([expect.stringMatching(/Variables$/), 'Help', 'Agent'])
+      expect(debugPanel.textContent).toContain('Group: Target & identity')
+      expect(debugPanel.textContent).not.toContain('Group: undefined')
+      expect(debugPanel.textContent).not.toContain('Group: target_identity')
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('#debug-companion-tab-help')?.click() })
+      await flushLazyModules()
+      const effectiveRow = container.querySelector<HTMLElement>('[data-testid="effective-override-row-http.tls.min_version"]')!
+      await act(async () => { effectiveRow.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushLazyModules()
+      expect(debugPanel.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+      expect(debugPanel.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1.3')
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('#debug-companion-tab-agent')?.click() })
+      await flushLazyModules()
+      expect(debugPanel.textContent).toContain('Focus: Minimum TLS version (config.http.tls.min_version)')
+
+      // Returning to Author confirms the script draft itself stayed unedited (Save remains disabled).
+      const backToAuthorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(button => button.textContent?.trim() === 'Author')!
+      await act(async () => { backToAuthorBtn.click() })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('.actions-sidebar button[aria-label="Save script"]')?.disabled).toBe(true)
     } finally {
       setCachedDslActionCatalog(null)
     }

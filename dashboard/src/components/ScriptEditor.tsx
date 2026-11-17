@@ -64,7 +64,7 @@ import { handleTabKey } from './tabKeyboard'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useApi } from '../hooks/useApi'
-import type { AIAgentPageContext } from '../hooks/api/useAIAgentApi'
+import type { AIAgentDebugContextInput, AIAgentPageContext } from '../hooks/api/useAIAgentApi'
 import { ApiError, request } from '../hooks/apiClient'
 import type { BrowserToHTTPPreviewResponse, ScriptRepairResponse } from '../hooks/api/useScriptApi'
 import { useKeyboardShortcuts } from '../hooks/KeyboardShortcutProvider'
@@ -289,7 +289,7 @@ import { replaySessionFailureMessage } from './browserRuntimeWarning'
 import { omitUnavailableReplayReport, omitUnavailableReplaySession, replayVariablesForInspection, runtimeEvidenceUnavailable } from './runtimeVariableEvidence'
 import { EMPTY_DEBUG_RUNTIME, admitDebugRuntimeSession, admitDebugRuntimeDelta, beginDebugRuntime, invalidateDebugRuntime, currentRuntimeLookup, runtimeRequestIsCurrent, runtimeCommandIsAcknowledged, type DebugRuntimeAdmission, type DebugRuntimeCommand, type DebugRuntimeRequest, type RuntimeInspectionMode } from './debugRuntimeState'
 import { debugRunTarget } from './debugRunConfigurationModel'
-import { draftSessionRequestBody, sessionOverridePaths, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
+import { draftSessionRequestBody, resetSessionOverride, sessionOverridePaths, setSessionOverride, storedSessionRequestBody, storedSessionSendsScriptBody } from './debugSessionOverrides'
 import {
   applyValidationRuntimeSettingsMetadata,
   findActionIndexByName,
@@ -348,7 +348,7 @@ import {
   summarizeImportedRuntimeDispositions,
   transitionScriptProtocol,
 } from './scriptEditorRuntimeSettingsModel'
-import { getRuntimeFieldLocation } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { getCanonicalGroupForSection, getCanonicalRuntimeGroup, getRuntimeFieldLocation } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import { useScriptRuntimeSettingsController } from './useScriptRuntimeSettingsController'
@@ -364,6 +364,7 @@ const RecordingDiffPanel = lazy(() => import('./RecordingDiffPanel'))
 // on demand; the editor preloads it on mount so the tab normally opens at once.
 const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
 const ScriptRuntimeSettingsSidebar = lazy(() => import('./ScriptRuntimeSettingsSidebar'))
+const DebugRuntimeConfigHelpPanel = lazy(() => import('./ScriptRuntimeSettingsSidebar').then(module => ({ default: module.DebugRuntimeConfigHelpPanel })))
 const ScriptContextualHelpPanel = lazy(() => import('./ScriptContextualHelpPanel'))
 const RuntimeSettingsAgentPanel = lazy(() => import('./RuntimeSettingsAgentPanel'))
 const DebugRuntimeSettingsWorkspace = lazy(() => import('./DebugRuntimeSettingsWorkspace'))
@@ -1268,6 +1269,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     debuggerReadinessOpen,
     debuggerSettingsBtnRef,
     debuggerSettingsOpen,
+    debuggerTab,
     selectedDebugRow,
     selectedReplayEvent,
     setDebugBreakpoints,
@@ -4126,7 +4128,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setWorkspaceTab(nextTab)
     openCenterTab((nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary') && nextTab === 'author' ? ACTION_LIST_TAB_ID : nextDocument)
     if (nextTab === 'debug') {
-      setDebuggerTab('request')
+      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
     }
   }, [centerTabsState.activeTabId, isBrowserScript, openCenterTab, setDebuggerTab])
 
@@ -9488,6 +9490,129 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
     return `Surface: ${authorPrimaryTabLabel}`
   })()
+  const debugAgentPageContext = useMemo<AIAgentPageContext>(() => {
+    const isRuntimeTab = centerTabsState.activeTabId === 'runtime-settings'
+    const isDataTab = centerTabsState.activeTabId === 'parameter-data'
+    const debugSelectedAction = selectedDebugRow
+      ? {
+          phase: selectedDebugRow.phase,
+          action_index: selectedDebugRow.actionIndex,
+          step_path: selectedReplayEvent?.step_path,
+        }
+      : typeof selectedReplayEvent?.action_index === 'number'
+        ? {
+            phase: selectedReplayEvent.phase,
+            action_index: Math.round(selectedReplayEvent.action_index),
+            step_path: selectedReplayEvent.step_path,
+          }
+        : activeInspectorScope
+          ? {
+              phase: activeInspectorScope.phase,
+              action_index: activeInspectorScope.actionIndex,
+              step_path: authorCodeFocus?.stepPath,
+            }
+          : undefined
+    const debugOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides)
+    const debugContext: AIAgentDebugContextInput | undefined =
+      selectedReplayEvent || debugOverridePaths.length > 0
+        ? {
+            ...(selectedReplayEvent ? {
+              phase: selectedDebugRow?.phase ?? selectedReplayEvent.phase,
+              action_index: typeof selectedReplayEvent.action_index === 'number'
+                ? Math.round(selectedReplayEvent.action_index)
+                : selectedDebugRow?.actionIndex,
+              action_name: selectedReplayEvent.action_name || selectedDebugRow?.action.name,
+              success: selectedReplayEvent.success,
+              status_code: selectedReplayEvent.status_code,
+              duration_ms: typeof selectedReplayEvent.duration_ms === 'number'
+                ? Math.round(selectedReplayEvent.duration_ms)
+                : undefined,
+              diagnosis_category: selectedReplayEvent.diagnosis?.category,
+              diagnosis_severity: selectedReplayEvent.diagnosis?.severity,
+              diagnosis_cause: selectedReplayEvent.diagnosis?.cause,
+              unresolved_variables: selectedReplayEvent.diagnosis?.unresolved_variables,
+            } : {}),
+            ...(debugOverridePaths.length > 0 ? { session_override_paths: debugOverridePaths } : {}),
+          }
+        : undefined
+    const debugResolvedGroupId = runtimeCompanion.activeGroupId
+      ?? getCanonicalGroupForSection(activeRuntimeSettingsSection, activeHTTPTransportTab)
+    return {
+      workspace: 'debug',
+      active_tab: centerTabsState.activeTabId,
+      active_group: isRuntimeTab ? debugResolvedGroupId : undefined,
+      active_section: isRuntimeTab ? activeRuntimeSettingsSection : undefined,
+      selected_field_path: isRuntimeTab ? (runtimeCompanion.selectedFieldPath || undefined) : undefined,
+      selected_action: debugSelectedAction,
+      selected_parameter:
+        isDataTab
+          ? (resolvedDataWorkspaceSection === 'parameters' ? authorSelectedParameter?.name : undefined)
+          : selectedOutlineParameterExists && selectedOutlineParameter
+            ? selectedOutlineParameter.name
+            : undefined,
+      data_section: isDataTab ? resolvedDataWorkspaceSection : undefined,
+      debug_context: debugContext,
+    }
+  }, [
+    activeHTTPTransportTab,
+    activeInspectorScope,
+    activeRuntimeSettingsSection,
+    authorCodeFocus?.stepPath,
+    authorSelectedParameter?.name,
+    centerTabsState.activeTabId,
+    replayOptions.runtimeOverrides,
+    resolvedDataWorkspaceSection,
+    runtimeCompanion.activeGroupId,
+    runtimeCompanion.selectedFieldPath,
+    selectedDebugRow,
+    selectedOutlineParameter,
+    selectedOutlineParameterExists,
+    selectedReplayEvent,
+  ])
+  const debugResolvedGroupId = runtimeCompanion.activeGroupId
+    ?? getCanonicalGroupForSection(activeRuntimeSettingsSection, activeHTTPTransportTab)
+  const debugResolvedGroupLabel = getCanonicalRuntimeGroup(debugResolvedGroupId).label
+  const debugAgentFocusLabel = (() => {
+    if (centerTabsState.activeTabId === 'runtime-settings') {
+      return undefined
+    }
+    if (centerTabsState.activeTabId === 'parameter-data') {
+      if (resolvedDataWorkspaceSection === 'datasets' && authorSelectedDataSource) {
+        return `Dataset: ${authorSelectedDataSource.name}`
+      }
+      if (resolvedDataWorkspaceSection === 'shared' && authorSelectedSharedAlias) {
+        return `Shared table: ${authorSelectedSharedAlias}`
+      }
+      if (resolvedDataWorkspaceSection === 'parameters' && authorSelectedParameter) {
+        return `Parameter: ${authorSelectedParameter.name}`
+      }
+      return `Data section: ${resolvedDataWorkspaceSection}`
+    }
+    if (selectedReplayEvent) {
+      return `Replay step: ${selectedReplayEvent.action_name || selectedReplayEvent.action_type || selectedReplayEvent.phase}`
+    }
+    if (activeInspectorScope) {
+      return `Step: ${activeInspectorScope.action.name || activeInspectorScope.action.type}`
+    }
+    return `Debug surface: ${authorPrimaryTabLabel}`
+  })()
+  const askDebugAgent = (promptText: string) => runtimeCompanion.askAgentAboutItem(promptText, {
+    onSelectTab: () => {
+      setDebugDetailCollapsed(false)
+      setDebuggerTab('agent')
+    },
+  })
+  const agentScriptPayload: ScriptDefinition = {
+    name: script.name || 'Untitled script',
+    version: script.version || '1.0.0',
+    protocol: script.protocol || 'http',
+    config: script.config,
+    init: script.init,
+    actions: script.actions ?? [],
+    teardown: script.teardown,
+    parameters: script.parameters,
+    data_sources: script.data_sources,
+  }
   const authorRightSidebarContext: AuthorRightSidebarContext = (() => {
     if (centerTabsState.activeTabId === SCRIPT_JSON_TAB_ID) {
       if (activeScriptJsonSidebarTab === 'help') {
@@ -9896,17 +10021,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 <RuntimeSettingsAgentPanel
                   active
                   session={companionAgentSession}
-                  script={{
-                    name: script.name || 'Untitled script',
-                    version: script.version || '1.0.0',
-                    protocol: script.protocol || 'http',
-                    config: script.config,
-                    init: script.init,
-                    actions: script.actions ?? [],
-                    teardown: script.teardown,
-                    parameters: script.parameters,
-                    data_sources: script.data_sources,
-                  }}
+                  script={agentScriptPayload}
                   scriptId={scriptId}
                   projectId={projectId}
                   focusSummaryLabel={authorAgentFocusLabel}
@@ -10322,7 +10437,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     aria-pressed={centerTabsState.activeTabId === 'runtime-settings'}
                     onClick={() => {
                       activateWorkspaceTab('debug')
-                      setDebuggerTab('request')
+                      setDebuggerTab(prev => (prev === 'help' || prev === 'agent' ? prev : 'request'))
                       setDebuggerSettingsOpen(false)
                       openCenterTab('runtime-settings')
                     }}
@@ -10535,6 +10650,77 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             scriptHasUnsavedEdits={!scriptId || storedSessionSendsScriptBody({ unsavedEdits: scriptEditorDirty, baselineRevision: authoringBaseline?.projection.content_revision })}
             onPromoteSessionOverrides={update => setScript(prev => ({ ...prev, config: update(prev.config) }))}
             promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
+            companionHelpContent={
+              <LazyLoadBoundary title="Help companion could not be loaded.">
+                <Suspense fallback={<LoadingState what="contextual help" />}>
+                  {centerTabsState.activeTabId === 'runtime-settings' ? (
+                    <DebugRuntimeConfigHelpPanel
+                      script={script}
+                      replayOptions={replayOptions}
+                      selectedFieldPath={runtimeCompanion.selectedFieldPath}
+                      activeGroupId={runtimeCompanion.activeGroupId}
+                      activeSection={activeRuntimeSettingsSection}
+                      activeHTTPTransportTab={activeHTTPTransportTab}
+                      onClearSelection={runtimeCompanion.clearSelectedField}
+                      onAskAgent={askDebugAgent}
+                      parityEntries={importSummary.runtimeSettingsParity}
+                      paritySummary={runtimeSettingParitySummary}
+                    />
+                  ) : centerTabsState.activeTabId === 'parameter-data' ? (
+                    <ScriptContextualHelpPanel
+                      surface="parameter-data"
+                      script={script}
+                      selectedParameter={authorSelectedParameter}
+                      dataWorkspaceSection={resolvedDataWorkspaceSection}
+                      selectedDataSource={authorSelectedDataSource}
+                      selectedSharedAlias={authorSelectedSharedAlias}
+                      onAskAgent={askDebugAgent}
+                    />
+                  ) : (
+                    <ScriptContextualHelpPanel
+                      surface="debug-replay"
+                      script={script}
+                      replayEvent={selectedReplayEvent}
+                      selectedAction={selectedDebugRow?.action ?? activeInspectorScope?.action ?? null}
+                      selectedActionPath={selectedDebugRow ? `${selectedDebugRow.phase}[${selectedDebugRow.actionIndex}]` : (activeInspectorScope?.path ?? null)}
+                      selectedActionIsSubAction={selectedReplayEvent ? Boolean(selectedReplayEvent.step_path?.length) : Boolean(activeInspectorScope?.subAction)}
+                      onAskAgent={askDebugAgent}
+                    />
+                  )}
+                </Suspense>
+              </LazyLoadBoundary>
+            }
+            companionAgentContent={
+              <LazyLoadBoundary title="AI agent companion could not be loaded.">
+                <Suspense fallback={<LoadingState what="AI agent" />}>
+                  <RuntimeSettingsAgentPanel
+                    active={debuggerTab === 'agent'}
+                    session={companionAgentSession}
+                    workspaceMode="debug"
+                    replaying={replaying || nativeReplayBusy}
+                    sessionOverrides={replayOptions.runtimeOverrides}
+                    onApplySessionOverride={(overridePath, value) => setReplayOptions(prev => ({
+                      ...prev,
+                      runtimeOverrides: value === undefined
+                        ? resetSessionOverride(prev.runtimeOverrides, overridePath)
+                        : setSessionOverride(prev.runtimeOverrides, overridePath, value),
+                    }))}
+                    script={agentScriptPayload}
+                    scriptId={scriptId}
+                    projectId={projectId}
+                    activeGroupId={centerTabsState.activeTabId === 'runtime-settings' ? debugResolvedGroupId : undefined}
+                    activeGroupLabel={centerTabsState.activeTabId === 'runtime-settings' ? debugResolvedGroupLabel : undefined}
+                    activeSection={centerTabsState.activeTabId === 'runtime-settings' ? activeRuntimeSettingsSection : undefined}
+                    selectedFieldPath={centerTabsState.activeTabId === 'runtime-settings' ? runtimeCompanion.selectedFieldPath : undefined}
+                    focusSummaryLabel={debugAgentFocusLabel}
+                    pageContext={debugAgentPageContext}
+                    pendingPromptSeed={runtimeCompanion.pendingPromptSeed}
+                    onUpdateField={agentDraftBlockedReason ? undefined : updateField}
+                    draftEditBlockedReason={agentDraftBlockedReason}
+                  />
+                </Suspense>
+              </LazyLoadBoundary>
+            }
           />
             </Suspense>
           </LazyLoadBoundary>
@@ -10738,6 +10924,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         onEditInAuthor={() => editInAuthor('runtime-settings')}
                         onPromoteSessionOverrides={update => setScript(prev => ({ ...prev, config: update(prev.config) }))}
                         promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
+                        onSelectField={runtimeCompanion.setSelectedFieldPath}
+                        onActiveGroupChange={runtimeCompanion.setActiveGroupId}
                       />
                     </Suspense>
                   </LazyLoadBoundary>

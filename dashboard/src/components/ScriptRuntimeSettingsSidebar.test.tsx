@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RUNTIME_CONFIG_GROUPS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { type CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { resetSessionOverride, setSessionOverride, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import { RuntimeSettingsCompanionHeader } from './RuntimeSettingsCompanionHeader'
 import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
@@ -908,5 +909,405 @@ describe('ScriptRuntimeSettingsSidebar', () => {
       'Apply or reset your DSL changes',
     )
     expect(container.querySelector('[data-testid="runtime-agent-proposal-card"] button')).toBeNull()
+  })
+
+  it('renders DebugRuntimeConfigHelpPanel provenance chips and effective Debug values across layers', async () => {
+    const { DebugRuntimeConfigHelpPanel } = await import('./ScriptRuntimeSettingsSidebar')
+    const scriptWithConfig: ScriptDefinition = {
+      ...baseScript,
+      config: {
+        ...baseScript.config,
+        http: {
+          connect_timeout_ms: 15000,
+          tls: { min_version: '1.2' },
+        },
+        browser_emulation: {
+          mode: 'specific',
+          browser_type: 'Chrome',
+          browser_version: '125',
+        },
+      },
+    }
+
+    const renderDebugHelp = async (
+      selectedFieldPath: string,
+      replayOptions: {
+        ignoreThinkTime: boolean
+        afterFailure: 'test-run' | 'continue' | 'stop'
+        logLevel: 'info'
+        runtimeOverrides: DebugSessionOverrideDraft | undefined
+      } = {
+        ignoreThinkTime: true,
+        afterFailure: 'test-run',
+        logLevel: 'info',
+        runtimeOverrides: setSessionOverride(undefined, 'http.tls.min_version', '1.3'),
+      },
+    ) => {
+      await act(async () => {
+        root.render(
+          <DebugRuntimeConfigHelpPanel
+            script={scriptWithConfig}
+            replayOptions={replayOptions}
+            selectedFieldPath={selectedFieldPath}
+            onAskAgent={vi.fn()}
+          />,
+        )
+      })
+      await flushLazyHelp()
+    }
+
+    await renderDebugHelp('config.http.tls.min_version')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1.3')
+
+    await renderDebugHelp('config.http.connect_timeout_ms')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Script default')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('15000 ms')
+
+    await renderDebugHelp('config.http.request_timeout_ms')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Engine default')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Unset (uses default)')
+
+    await renderDebugHelp('config.think_time.ignore')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Debug option')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Enabled')
+
+    await renderDebugHelp('config.pacing.delay_ms')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Debug skipped')
+    expect(container.querySelector('[data-testid="runtime-help-provenance-note"]')?.textContent).toContain('Skipped in single-VUser debug replay')
+
+    await renderDebugHelp(
+      'config.http.default_headers',
+      {
+        ignoreThinkTime: false,
+        afterFailure: 'test-run',
+        logLevel: 'info',
+        runtimeOverrides: setSessionOverride(undefined, 'http.default_headers.X-Debug', 'trace'),
+      },
+    )
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Set')
+
+    await renderDebugHelp(
+      'config.kafka.properties',
+      {
+        ignoreThinkTime: false,
+        afterFailure: 'test-run',
+        logLevel: 'info',
+        runtimeOverrides: setSessionOverride(undefined, 'kafka.properties.request.timeout.ms', '5000'),
+      },
+    )
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Set')
+
+    await renderDebugHelp(
+      'config.soap.namespaces',
+      {
+        ignoreThinkTime: false,
+        afterFailure: 'test-run',
+        logLevel: 'info',
+        runtimeOverrides: setSessionOverride(undefined, 'soap.namespaces.ord', 'https://orders.example.test'),
+      },
+    )
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1 key')
+
+    // Dotted flat map keys stay intact (2 distinct keys for soap.namespaces) and __proto__ does not pollute Object.prototype.
+    await renderDebugHelp(
+      'config.soap.namespaces',
+      {
+        ignoreThinkTime: false,
+        afterFailure: 'test-run',
+        logLevel: 'info',
+        runtimeOverrides: setSessionOverride(
+          setSessionOverride(undefined, 'soap.namespaces.ord', 'https://orders.example.test'),
+          'soap.namespaces.ord.v1',
+          'https://orders.example.test/v1',
+        ),
+      },
+    )
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('2 keys')
+
+    const appiumOverrides = setSessionOverride(
+      setSessionOverride(undefined, 'appium.capabilities.appium:device.name', 'Pixel 8'),
+      'appium.capabilities.__proto__',
+      'ignored',
+    )
+    await renderDebugHelp('config.appium.capabilities', {
+      ignoreThinkTime: false,
+      afterFailure: 'test-run',
+      logLevel: 'info',
+      runtimeOverrides: appiumOverrides,
+    })
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Set')
+  })
+
+  it('supports Apply to session, caution 2-step confirm, replaying disable, and non-overridable explanations in Debug agent mode', async () => {
+    const { RuntimeSettingsAgentPanel } = await import('./RuntimeSettingsAgentPanel')
+    mockAgentApi.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'proj-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: true }] },
+      ],
+    })
+    mockAgentApi.sendAIAgentChat.mockResolvedValueOnce({
+      reply: 'Tune TLS, retry safety, think time, pacing, User-Agent, and evidence redaction.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      proposals: [
+        {
+          path: 'config.http.tls.min_version',
+          label: 'Minimum TLS version',
+          baseline_value: '1.2',
+          proposed_value: '1.3',
+          reason: 'Prefer TLS 1.3.',
+        },
+        {
+          path: 'config.http.tls.insecure_skip_verify',
+          label: 'Allow insecure TLS certificates',
+          baseline_value: false,
+          proposed_value: true,
+          reason: 'Lab cert bypass.',
+          caution: true,
+          caution_reason: 'Disables TLS certificate verification.',
+        },
+        {
+          path: 'config.think_time.ignore',
+          label: 'Ignore think time',
+          baseline_value: false,
+          proposed_value: true,
+          reason: 'Speed up replay.',
+        },
+        {
+          path: 'config.pacing.delay_ms',
+          label: 'Pacing delay (ms)',
+          baseline_value: 0,
+          proposed_value: 250,
+          reason: 'Steady pace.',
+        },
+        {
+          path: 'config.http.user_agent',
+          label: 'User-Agent header',
+          baseline_value: '',
+          proposed_value: 'CustomAgent/1.0',
+          reason: 'Override UA.',
+        },
+        {
+          path: 'config.think_time.force',
+          label: 'Force exact think time',
+          baseline_value: false,
+          proposed_value: true,
+          reason: 'Force think time for draft only.',
+        },
+      ],
+    })
+
+    const debugScript: ScriptDefinition = {
+      ...baseScript,
+      config: {
+        ...baseScript.config,
+        http: { tls: { min_version: '1.2' } },
+        browser_emulation: { mode: 'specific', browser_type: 'Chrome' },
+      },
+    }
+    const onApplySessionOverride = vi.fn()
+    const onUpdateField = vi.fn()
+
+    function DebugAgentHarness({ replaying = false }: { replaying?: boolean }) {
+      const [overrides, setOverrides] = useState<DebugSessionOverrideDraft | undefined>(undefined)
+      return (
+        <RuntimeSettingsAgentPanel
+          active
+          workspaceMode="debug"
+          replaying={replaying}
+          sessionOverrides={overrides}
+          onApplySessionOverride={(path, value) => {
+            onApplySessionOverride(path, value)
+            setOverrides(prev => setSessionOverride(prev, path, value))
+          }}
+          onUpdateField={onUpdateField}
+          script={debugScript}
+          scriptId="script-debug-agent"
+          projectId="proj-1"
+          pageContext={{ workspace: 'debug', active_tab: 'runtime-settings' }}
+        />
+      )
+    }
+
+    await act(async () => {
+      root.render(<DebugAgentHarness />)
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the AI agent about runtime settings"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, 'Review debug runtime settings')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      container.querySelector('form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(container.textContent).toContain('Debug runtime config & session overrides · credentials and hostnames removed')
+
+    const tlsCard = container.querySelector('[data-proposal-path="config.http.tls.min_version"]')!
+    const tlsButtons = Array.from(tlsCard.querySelectorAll('button'))
+    expect(tlsButtons.map(b => b.textContent?.trim())).toEqual(['Apply to session', 'Apply to draft'])
+    expect(tlsButtons[0].getAttribute('aria-describedby')).toBeTruthy()
+    await act(async () => { tlsButtons[0].click() })
+    expect(onApplySessionOverride).toHaveBeenCalledWith('http.tls.min_version', '1.3')
+    expect(onUpdateField).not.toHaveBeenCalled()
+    expect(tlsCard.querySelector('[data-testid="runtime-agent-proposal-applied"]')?.textContent).toBe('Applied to session')
+
+    // Non-overridable proposals explain why Apply to session is unavailable and offer draft-only when applicable.
+    expect(container.querySelector('[data-proposal-path="config.think_time.ignore"] [data-testid="runtime-agent-proposal-session-note"]')?.textContent).toContain('Ignore think time')
+    expect(container.querySelector('[data-proposal-path="config.pacing.delay_ms"] [data-testid="runtime-agent-proposal-session-note"]')?.textContent).toContain('Skipped in single-VUser debug replay')
+    expect(container.querySelector('[data-proposal-path="config.http.user_agent"] [data-testid="runtime-agent-proposal-session-note"]')?.textContent).toContain('Browser emulation')
+    expect(container.querySelector('[data-proposal-path="config.think_time.force"] [data-testid="runtime-agent-proposal-session-note"]')?.textContent).toContain('Script-level setting')
+
+    // While replaying, Apply to session is disabled while Apply to draft stays interactive.
+    await act(async () => {
+      root.render(<DebugAgentHarness replaying />)
+      await Promise.resolve()
+    })
+    const cautionSessionBtnDuringReplay = Array.from(
+      container.querySelector('[data-proposal-path="config.http.tls.insecure_skip_verify"]')!.querySelectorAll('button'),
+    ).find(b => b.textContent === 'Apply to session') as HTMLButtonElement
+    const cautionDraftBtnDuringReplay = Array.from(
+      container.querySelector('[data-proposal-path="config.http.tls.insecure_skip_verify"]')!.querySelectorAll('button'),
+    ).find(b => b.textContent === 'Apply to draft') as HTMLButtonElement
+    expect(cautionSessionBtnDuringReplay.disabled).toBe(true)
+    expect(cautionDraftBtnDuringReplay.disabled).toBe(false)
+
+    // Once replay ends, caution proposal requires 2-step Confirm apply for Apply to session.
+    await act(async () => {
+      root.render(<DebugAgentHarness replaying={false} />)
+      await Promise.resolve()
+    })
+    const cautionCard = container.querySelector('[data-proposal-path="config.http.tls.insecure_skip_verify"]')!
+    await act(async () => {
+      Array.from(cautionCard.querySelectorAll('button')).find(b => b.textContent === 'Apply to session')!.click()
+    })
+    expect(onApplySessionOverride).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      Array.from(cautionCard.querySelectorAll('button')).find(b => b.textContent === 'Confirm apply')!.click()
+    })
+    expect(onApplySessionOverride).toHaveBeenCalledWith('http.tls.insecure_skip_verify', true)
+  })
+
+  it('handles proposed_value: null in Debug differently for explicit script values vs unset drafts', async () => {
+    const { RuntimeSettingsAgentPanel } = await import('./RuntimeSettingsAgentPanel')
+    mockAgentApi.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'proj-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: true }] },
+      ],
+    })
+    mockAgentApi.sendAIAgentChat.mockResolvedValueOnce({
+      reply: 'Unset keep_alive and cookies_enabled back to engine defaults.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      proposals: [
+        {
+          path: 'config.http.keep_alive',
+          label: 'Keep-Alive connections',
+          baseline_value: false,
+          proposed_value: null,
+          reason: 'Reset to default connection pooling.',
+        },
+        {
+          path: 'config.http.cookies_enabled',
+          label: 'Enable cookie jar',
+          baseline_value: false,
+          proposed_value: null,
+          reason: 'Clear session override to restore default.',
+        },
+      ],
+    })
+
+    const onApplySessionOverride = vi.fn()
+    const onUpdateField = vi.fn()
+
+    function NullableHarness() {
+      const [overrides, setOverrides] = useState<DebugSessionOverrideDraft | undefined>(() => setSessionOverride(
+        setSessionOverride(undefined, 'http.keep_alive', true),
+        'http.cookies_enabled',
+        false,
+      ))
+      const [draft, setDraft] = useState<ScriptDefinition>({
+        ...baseScript,
+        config: {
+          ...baseScript.config,
+          // Explicit draft value blocks Apply to session for null (resetting falls back to false);
+          // http.cookies_enabled stays unset so Apply to session cleanly clears the session override.
+          http: { keep_alive: false },
+        },
+      })
+      return (
+        <RuntimeSettingsAgentPanel
+          active
+          workspaceMode="debug"
+          sessionOverrides={overrides}
+          onApplySessionOverride={(path, value) => {
+            onApplySessionOverride(path, value)
+            setOverrides(prev => (value === undefined ? resetSessionOverride(prev, path) : setSessionOverride(prev, path, value)))
+          }}
+          onUpdateField={(path, value) => {
+            onUpdateField(path, value)
+            if (path === 'config.http.keep_alive') {
+              setDraft(prev => ({
+                ...prev,
+                config: { ...prev.config, http: { ...prev.config.http, keep_alive: value as boolean | undefined } },
+              }))
+            }
+          }}
+          script={draft}
+          scriptId="script-nullable"
+          projectId="proj-1"
+          pageContext={{ workspace: 'debug', active_tab: 'runtime-settings' }}
+        />
+      )
+    }
+
+    await act(async () => {
+      root.render(<NullableHarness />)
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the AI agent about runtime settings"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, 'Reset both settings')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      container.querySelector('form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const keepAliveCard = container.querySelector('[data-proposal-path="config.http.keep_alive"]')!
+    expect(Array.from(keepAliveCard.querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['Apply to draft'])
+    expect(keepAliveCard.querySelector('[data-testid="runtime-agent-proposal-session-note"]')?.textContent).toContain('falls back to the script value')
+
+    const cookiesCard = container.querySelector('[data-proposal-path="config.http.cookies_enabled"]')!
+    const cookiesSessionBtn = Array.from(cookiesCard.querySelectorAll('button')).find(b => b.textContent === 'Apply to session')!
+    await act(async () => { cookiesSessionBtn.click() })
+    expect(onApplySessionOverride).toHaveBeenCalledWith('http.cookies_enabled', undefined)
+    expect(cookiesCard.querySelector('[data-testid="runtime-agent-proposal-applied"]')?.textContent).toBe('Applied to session')
+    expect(onUpdateField).not.toHaveBeenCalled()
   })
 })

@@ -15,7 +15,21 @@ import {
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
-import { readConfigValueAtPath } from './scriptFieldPath'
+import { readConfigValueAtPath, withScriptFieldValue } from './scriptFieldPath'
+import type { ReplayOptionsState } from './scriptEditorState'
+import { useEngineConfigDefaults } from './debugEngineDefaults'
+import {
+  DEBUG_OPTION_OWNED_PATHS,
+  DEBUG_PACING_SKIPPED_LABEL,
+  DEBUG_SESSION_PRECEDENCE,
+  browserEmulationUserAgent,
+  effectiveDebugValue,
+  isSessionOverridden,
+  sessionOverridePaths,
+  sessionOverrideValue,
+} from './debugSessionOverrides'
+import { isMapKeyOverridePath, normalizeRuntimeOverrideFieldPath } from './runtimeSettingsModel'
+import { debugContinuesAfterFailure } from './scriptSidebarModel'
 import { RuntimeSettingsAgentPanel } from './RuntimeSettingsAgentPanel'
 import type { ScriptCompanionAgentSession } from './useScriptCompanionAgentSession'
 import type { RuntimeAgentPromptSeed, RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
@@ -419,6 +433,155 @@ export function ScriptRuntimeSettingsSidebar({
         />
       </div>
     </>
+  )
+}
+
+export interface DebugRuntimeConfigHelpPanelProps {
+  script: ScriptDefinition
+  replayOptions: Pick<ReplayOptionsState, 'ignoreThinkTime' | 'afterFailure' | 'logLevel' | 'runtimeOverrides'>
+  selectedFieldPath?: string | null
+  activeGroupId?: CanonicalRuntimeGroupId
+  activeSection?: RuntimeSettingsSectionId
+  activeHTTPTransportTab?: HTTPTransportTabId
+  onClearSelection?: () => void
+  onAskAgent: (promptText: string) => void
+  parityEntries?: RuntimeParityEntry[]
+  paritySummary?: string
+  onOpenImportedSource?: () => void
+}
+
+/**
+ * Contextual Runtime settings help wrapper for Debug mode.
+ * Resolves effective values and provenance across Debug options, session
+ * overrides, script defaults, and engine defaults before rendering the shared body.
+ */
+export function DebugRuntimeConfigHelpPanel({
+  script,
+  replayOptions,
+  selectedFieldPath,
+  activeGroupId,
+  activeSection = 'script_config',
+  activeHTTPTransportTab = 'request_defaults',
+  onClearSelection,
+  onAskAgent,
+  parityEntries = [],
+  paritySummary,
+  onOpenImportedSource,
+}: DebugRuntimeConfigHelpPanelProps) {
+  const engineDefaults = useEngineConfigDefaults()
+  const selectedField = selectedFieldPath ? runtimeConfigField(selectedFieldPath) : undefined
+
+  let effectiveScript = script
+  let provenanceLabel: string | undefined
+  let provenanceNote: string | undefined
+
+  if (selectedField) {
+    const rawOverridePath = selectedField.path.replace(/^config\./, '')
+    const overridePath = normalizeRuntimeOverrideFieldPath(rawOverridePath) ?? rawOverridePath
+    const ownedOption = DEBUG_OPTION_OWNED_PATHS[overridePath]
+
+    if (ownedOption) {
+      provenanceLabel = 'Debug option'
+      provenanceNote = `Controlled by the "${ownedOption}" Debug option for this session. ${DEBUG_SESSION_PRECEDENCE}`
+      if (overridePath === 'think_time.ignore' && replayOptions.ignoreThinkTime) {
+        effectiveScript = withScriptFieldValue(script, selectedField.path, true)
+      } else if (overridePath === 'error_handling.continue_on_error' && replayOptions.afterFailure !== 'test-run') {
+        effectiveScript = withScriptFieldValue(script, selectedField.path, debugContinuesAfterFailure(replayOptions, script))
+      }
+    } else if (overridePath === 'pacing' || overridePath.startsWith('pacing.')) {
+      provenanceLabel = 'Debug skipped'
+      provenanceNote = `${DEBUG_PACING_SKIPPED_LABEL}. Pacing settings are authored for multi-VUser load runs.`
+    } else if (overridePath === 'http.user_agent' && browserEmulationUserAgent(script.config)) {
+      const emulated = browserEmulationUserAgent(script.config)!
+      provenanceLabel = 'Script default'
+      provenanceNote = emulated.note
+      effectiveScript = withScriptFieldValue(script, selectedField.path, emulated.value)
+    } else if (isSessionOverridden(replayOptions.runtimeOverrides, overridePath)) {
+      const sessionVal = sessionOverrideValue(replayOptions.runtimeOverrides, overridePath)
+      provenanceLabel = 'Session override'
+      provenanceNote = 'Overridden for this Debug session only; the script draft is unchanged.'
+      effectiveScript = withScriptFieldValue(script, selectedField.path, sessionVal)
+    } else {
+      const childOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides)
+        .filter(field => field.startsWith(`${overridePath}.`))
+      if (childOverridePaths.length > 0) {
+        provenanceLabel = 'Session override'
+        provenanceNote = 'Includes session overrides for this Debug session; the script draft is unchanged.'
+        const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype'])
+        const cloneSafeRecord = (raw: unknown): Record<string, unknown> => {
+          const out: Record<string, unknown> = Object.create(null)
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+              if (!forbiddenKeys.has(k)) {
+                Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true })
+              }
+            }
+          }
+          return out
+        }
+        const merged = cloneSafeRecord(readConfigValueAtPath(script.config, selectedField.path))
+        for (const childPath of childOverridePaths) {
+          const suffix = childPath.slice(overridePath.length + 1)
+          const childVal = sessionOverrideValue(replayOptions.runtimeOverrides, childPath)
+          if (selectedField.type === 'key_value_map' || isMapKeyOverridePath(childPath) || !suffix.includes('.')) {
+            if (!forbiddenKeys.has(suffix)) {
+              if (childVal === undefined) {
+                delete merged[suffix]
+              } else {
+                Object.defineProperty(merged, suffix, { value: childVal, enumerable: true, writable: true, configurable: true })
+              }
+            }
+          } else {
+            const segments = suffix.split('.')
+            if (segments.some(seg => forbiddenKeys.has(seg))) continue
+            let cursor: Record<string, unknown> = merged
+            for (let i = 0; i < segments.length - 1; i++) {
+              const seg = segments[i]
+              cursor[seg] = cloneSafeRecord(cursor[seg])
+              cursor = cursor[seg] as Record<string, unknown>
+            }
+            const leaf = segments[segments.length - 1]
+            if (childVal === undefined) {
+              delete cursor[leaf]
+            } else {
+              Object.defineProperty(cursor, leaf, { value: childVal, enumerable: true, writable: true, configurable: true })
+            }
+          }
+        }
+        effectiveScript = withScriptFieldValue(
+          script,
+          selectedField.path,
+          Object.keys(merged).length > 0 ? merged : undefined,
+        )
+      } else {
+        const rawScriptVal = readConfigValueAtPath(script.config, selectedField.path)
+        const inherited = effectiveDebugValue(overridePath, { script: script.config, engine: engineDefaults })
+        if (inherited.provenance === 'script' || (rawScriptVal !== undefined && rawScriptVal !== null && rawScriptVal !== '')) {
+          provenanceLabel = 'Script default'
+          provenanceNote = 'Inherited from the script runtime settings.'
+        } else {
+          provenanceLabel = 'Engine default'
+          provenanceNote = 'Unset in session overrides and script defaults; uses the engine default.'
+        }
+      }
+    }
+  }
+
+  return (
+    <RuntimeSettingsConfigHelpBody
+      script={effectiveScript}
+      selectedFieldPath={selectedFieldPath}
+      activeGroupId={activeGroupId}
+      activeSection={activeSection}
+      activeHTTPTransportTab={activeHTTPTransportTab}
+      onClearSelection={onClearSelection}
+      onAskAgent={onAskAgent}
+      parityEntries={parityEntries}
+      paritySummary={paritySummary}
+      onOpenImportedSource={onOpenImportedSource}
+      provenanceLabel={provenanceLabel}
+      provenanceNote={provenanceNote}
+    />
   )
 }
 

@@ -112,4 +112,70 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     expect(onChangeReplayOptions).toHaveBeenCalled()
     expect(currentOptions.runtimeOverrides).toBeUndefined()
   })
+
+  it('tracks catalog fields, header add controls, and clears selection on non-catalog or debugger-only inputs', async () => {
+    const onSelectField = vi.fn()
+    const onActiveGroupChange = vi.fn()
+    const script = sampleScript()
+
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={script}
+          replayOptions={DEFAULT_REPLAY_OPTIONS}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified={true}
+          activeSection="script_config"
+          activeHTTPTransportTab="request_defaults"
+          onSelectSection={vi.fn()}
+          onSelectHTTPTransportTab={vi.fn()}
+          onEditInAuthor={vi.fn()}
+          onSelectField={onSelectField}
+          onActiveGroupChange={onActiveGroupChange}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    const ignoreCheckbox = host.querySelector<HTMLInputElement>('[data-catalog-path="config.think_time.ignore"] input')!
+    await act(async () => {
+      ignoreCheckbox.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenLastCalledWith('config.think_time.ignore')
+
+    // Debugger-only log level select has no catalog path and clears any stale selection.
+    const logLevelSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Debug session log level"]')!
+    await act(async () => {
+      logLevelSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenLastCalledWith(null)
+
+    // Switch to Protocol behavior & session group to exercise the Header name input.
+    const protocolTab = host.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-protocol_behavior_session"]')!
+    await act(async () => { protocolTab.click() })
+    await act(async () => { await Promise.resolve() })
+    expect(onActiveGroupChange).toHaveBeenLastCalledWith('protocol_behavior_session')
+
+    const headerNameInput = host.querySelector<HTMLInputElement>('input[aria-label="Header name"]')!
+    await act(async () => {
+      headerNameInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenLastCalledWith('config.http.default_headers')
+
+    // A non-catalog data-override-path clears any previously selected field.
+    const synthNonCatalog = document.createElement('div')
+    synthNonCatalog.setAttribute('data-override-path', 'soap.ws_security.timestamp')
+    const synthInput = document.createElement('input')
+    synthNonCatalog.appendChild(synthInput)
+    host.querySelector('.debug-runtime-workspace')!.appendChild(synthNonCatalog)
+    await act(async () => {
+      synthInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenLastCalledWith(null)
+  })
 })

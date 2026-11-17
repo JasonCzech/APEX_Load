@@ -368,4 +368,33 @@ describe('ScriptContextualHelpPanel', () => {
     expect(container.textContent).toContain('Base64 binary')
     expect(container.textContent).not.toContain('Rows0')
   })
+
+  it('renders selected step catalog help on debug-replay before replay runs', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'GET',
+          protocols: ['http'],
+          summary: 'Sends an HTTP GET request before replay.',
+          fields: [{ name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Target endpoint.' }],
+        },
+      ],
+    })
+    await act(async () => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="debug-replay"
+          script={sampleScript}
+          replayEvent={null}
+          selectedAction={{ name: 'FetchHome', type: 'http_request', method: 'GET', target: '/home' }}
+          selectedActionPath="actions[0]"
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent).toContain('FetchHome')
+    expect(container.textContent).toContain('Sends an HTTP GET request before replay.')
+  })
 })

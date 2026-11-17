@@ -360,7 +360,7 @@ export function ScriptContextualHelpPanel({
     )
   }
 
-  if ((surface === 'action-list' || surface === 'request-body' || surface === 'source') && selectedAction) {
+  if ((surface === 'action-list' || surface === 'request-body' || surface === 'source' || surface === 'debug-replay') && selectedAction) {
     const spec = resolveCatalogSpec(catalog, selectedAction.type, selectedAction.method)
     const variant = resolveActiveVariant(spec, selectedAction)
     const keyFields = pickKeyFields(spec, variant)

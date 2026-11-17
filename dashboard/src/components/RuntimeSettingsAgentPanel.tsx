@@ -12,10 +12,21 @@ import {
   type AIAgentPageContext,
   type AIAgentTokenUsage,
 } from '../hooks/api/useAIAgentApi'
-import { runtimeConfigField, type RuntimeConfigFieldMeta } from '../types/generated/runtimeConfigCatalog'
+import { runtimeConfigField, runtimeConfigFieldDisplayLabel, type RuntimeConfigFieldMeta } from '../types/generated/runtimeConfigCatalog'
 import type { ScriptDefinition } from '../types/scripts'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
+import {
+  browserEmulationUserAgent,
+  DEBUG_OPTION_OWNED_PATHS,
+  DEBUG_PACING_SKIPPED_LABEL,
+  effectiveDebugValue,
+  isDebugSessionOverridablePath,
+  isSessionOverridden,
+  sessionOverrideValue,
+  type DebugSessionOverrideDraft,
+} from './debugSessionOverrides'
 import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { normalizeRuntimeOverrideFieldPath } from './runtimeSettingsModel'
 import { readConfigValueAtPath } from './scriptFieldPath'
 import { settingsHref } from './settingsNavigation'
 import type { RuntimeAgentPromptSeed } from './useRuntimeSettingsCompanionState'
@@ -194,12 +205,83 @@ function formatProposalDisplayValue(
   return raw
 }
 
+interface DebugProposalSessionStatus {
+  overridePath: string | null
+  overridable: boolean
+  reason?: string
+}
+
+function resolveDebugProposalSessionStatus(
+  proposalPath: string,
+  fieldMeta: RuntimeConfigFieldMeta | undefined,
+  scriptConfig: ScriptDefinition['config'],
+  sessionOverrides?: DebugSessionOverrideDraft,
+): DebugProposalSessionStatus {
+  const overridePath = normalizeRuntimeOverrideFieldPath(proposalPath)
+  if (!fieldMeta || !overridePath) {
+    return { overridePath: null, overridable: false, reason: 'Script-level setting — applies to draft only.' }
+  }
+  if (Object.prototype.hasOwnProperty.call(DEBUG_OPTION_OWNED_PATHS, overridePath)) {
+    const owner = DEBUG_OPTION_OWNED_PATHS[overridePath]
+    return {
+      overridePath,
+      overridable: false,
+      reason: `Controlled by Debug option "${owner}". Change it in Debug options or Apply to draft.`,
+    }
+  }
+  if (overridePath === 'pacing' || overridePath.startsWith('pacing.')) {
+    return {
+      overridePath,
+      overridable: false,
+      reason: `${DEBUG_PACING_SKIPPED_LABEL}. Applies to draft only.`,
+    }
+  }
+  if (!fieldMeta.scopes.includes('scenario') || !isDebugSessionOverridablePath(overridePath)) {
+    return {
+      overridePath,
+      overridable: false,
+      reason: 'Script-level setting — applies to draft only.',
+    }
+  }
+  if (overridePath === 'http.user_agent') {
+    const emulated = browserEmulationUserAgent(scriptConfig)
+    if (emulated) {
+      return {
+        overridePath,
+        overridable: false,
+        reason: emulated.note,
+      }
+    }
+  }
+  if (
+    overridePath.startsWith('soap.ws_security.username_token.')
+    && overridePath !== 'soap.ws_security.username_token.username'
+  ) {
+    const username = effectiveDebugValue('soap.ws_security.username_token.username', {
+      session: sessionOverrides,
+      script: scriptConfig,
+    }).value
+    if (typeof username !== 'string' || username.trim() === '') {
+      return {
+        overridePath,
+        overridable: false,
+        reason: 'Applies to a WS-Security UsernameToken: set a WS-Security username first.',
+      }
+    }
+  }
+  return { overridePath, overridable: true }
+}
+
 interface AgentProposalCardProps {
   cardKey: string
   proposal: AgentTurnProposal
   config: ScriptDefinition['config']
+  workspaceMode: 'author' | 'debug'
+  replaying: boolean
+  sessionOverrides?: DebugSessionOverrideDraft
   confirmCautionKey: string | null
   onSetConfirmCautionKey: (key: string | null) => void
+  onApplySessionOverride?: (overridePath: string, value: unknown) => void
   onApplyDraft?: (proposal: AgentTurnProposal) => void
   draftEditBlockedReason?: string
 }
@@ -208,8 +290,12 @@ function AgentProposalCard({
   cardKey,
   proposal,
   config,
+  workspaceMode,
+  replaying,
+  sessionOverrides,
   confirmCautionKey,
   onSetConfirmCautionKey,
+  onApplySessionOverride,
   onApplyDraft,
   draftEditBlockedReason,
 }: AgentProposalCardProps) {
@@ -218,12 +304,71 @@ function AgentProposalCard({
   const sensitive = fieldMeta ? isSensitiveCatalogField(fieldMeta) : false
   const liveValue = readConfigValueAtPath(config, proposal.path)
   const targetValue = proposal.proposed_value === null ? undefined : proposal.proposed_value
-  const canApply = Boolean(onApplyDraft && fieldMeta)
-  const isApplied = canApply && configValuesEqual(liveValue, targetValue)
-  const isStale = canApply && !isApplied && !configValuesEqual(liveValue, proposal.localBaselineValue)
-  const isConfirmingCaution = confirmCautionKey === cardKey && Boolean(proposal.caution) && !isApplied && !isStale
+  const canApplyDraft = Boolean(onApplyDraft && fieldMeta)
+  const isDraftApplied = canApplyDraft && configValuesEqual(liveValue, targetValue)
+  const isDraftStale = canApplyDraft && !isDraftApplied && !configValuesEqual(liveValue, proposal.localBaselineValue)
+
+  const debugSessionStatus = workspaceMode === 'debug'
+    ? resolveDebugProposalSessionStatus(proposal.path, fieldMeta, config, sessionOverrides)
+    : null
+  const overridePath = debugSessionStatus?.overridePath ?? null
+  const canApplySession = Boolean(
+    workspaceMode === 'debug'
+    && debugSessionStatus?.overridable
+    && overridePath
+    && onApplySessionOverride,
+  )
+  const draftAlreadyUnset = configValuesEqual(liveValue, undefined)
+  const cannotResetExplicitScriptToUnset = Boolean(
+    workspaceMode === 'debug'
+    && debugSessionStatus?.overridable
+    && targetValue === undefined
+    && !draftAlreadyUnset,
+  )
+  const isSessionOverridePresent = Boolean(overridePath && isSessionOverridden(sessionOverrides, overridePath))
+  const isAppliedToSession = Boolean(
+    canApplySession
+    && overridePath
+    && (targetValue === undefined
+      ? !isSessionOverridePresent && draftAlreadyUnset
+      : isSessionOverridePresent && configValuesEqual(sessionOverrideValue(sessionOverrides, overridePath), targetValue)),
+  )
+  const canClickSession = Boolean(
+    canApplySession
+    && overridePath
+    && (targetValue === undefined
+      ? isSessionOverridePresent && draftAlreadyUnset
+      : !isAppliedToSession),
+  )
+  const sessionNote = workspaceMode === 'debug'
+    ? (debugSessionStatus && !debugSessionStatus.overridable
+        ? debugSessionStatus.reason
+        : cannotResetExplicitScriptToUnset
+          ? 'The script draft sets a value here, so resetting the session override falls back to the script value. Use Apply to draft to clear it.'
+          : undefined)
+    : undefined
+
+  const sessionConfirmKey = `${cardKey}:session`
+  const draftConfirmKey = `${cardKey}:draft`
+  const isConfirmingSession = Boolean(
+    proposal.caution
+    && canClickSession
+    && confirmCautionKey === sessionConfirmKey,
+  )
+  const isConfirmingDraft = Boolean(
+    proposal.caution
+    && canApplyDraft
+    && !isDraftApplied
+    && !isDraftStale
+    && (confirmCautionKey === draftConfirmKey || (workspaceMode !== 'debug' && confirmCautionKey === cardKey)),
+  )
+
   const baselineText = formatProposalDisplayValue(proposal.localBaselineValue, fieldMeta, sensitive, true)
   const proposedText = formatProposalDisplayValue(proposal.proposed_value, fieldMeta, sensitive, false)
+  const primaryAppliedLabel = workspaceMode === 'debug'
+    ? (isAppliedToSession ? 'Applied to session' : isDraftApplied ? 'Applied to draft' : null)
+    : (isDraftApplied ? 'Applied' : null)
+  const showSecondaryDraftChip = workspaceMode === 'debug' && isAppliedToSession && isDraftApplied
 
   return (
     <div
@@ -233,12 +378,17 @@ function AgentProposalCard({
     >
       <div className="utility-card-header">
         <strong id={proposalLabelId}>{proposal.label}</strong>
-        {isApplied && (
+        {primaryAppliedLabel && (
           <span className="ux-type-chip" data-testid="runtime-agent-proposal-applied">
-            Applied
+            {primaryAppliedLabel}
           </span>
         )}
-        {!isApplied && proposal.caution && (
+        {showSecondaryDraftChip && (
+          <span className="ux-type-chip" data-testid="runtime-agent-proposal-applied-draft">
+            Applied to draft
+          </span>
+        )}
+        {!primaryAppliedLabel && proposal.caution && (
           <span className="ux-type-chip">Caution</span>
         )}
       </div>
@@ -254,52 +404,87 @@ function AgentProposalCard({
           Warning: {proposal.caution_reason}
         </p>
       )}
+      {sessionNote && (
+        <p className="runtime-help-copy" data-testid="runtime-agent-proposal-session-note">
+          {sessionNote}
+        </p>
+      )}
       {fieldMeta && !onApplyDraft && draftEditBlockedReason && (
         <p className="runtime-help-copy" data-testid="runtime-agent-proposal-blocked">
           {draftEditBlockedReason}
         </p>
       )}
-      {canApply && (
-        isApplied ? null : isStale ? (
-          <p className="runtime-help-copy" data-testid="runtime-agent-proposal-stale">
-            Field changed since this reply — ask again to refresh.
-          </p>
-        ) : isConfirmingCaution ? (
-          <div className="utility-inline-actions">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              aria-describedby={proposalLabelId}
-              onClick={() => onApplyDraft?.(proposal)}
-            >
-              Confirm apply
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onSetConfirmCautionKey(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <div className="utility-inline-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              aria-describedby={proposalLabelId}
-              onClick={() => {
-                if (proposal.caution) {
-                  onSetConfirmCautionKey(cardKey)
-                } else {
-                  onApplyDraft?.(proposal)
-                }
-              }}
-            >
-              Apply to draft
-            </button>
-          </div>
-        )
+      {isConfirmingSession || isConfirmingDraft ? (
+        <div className="utility-inline-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={isConfirmingSession && replaying}
+            aria-describedby={proposalLabelId}
+            onClick={() => {
+              onSetConfirmCautionKey(null)
+              if (isConfirmingSession && overridePath) {
+                onApplySessionOverride?.(overridePath, targetValue)
+              } else {
+                onApplyDraft?.(proposal)
+              }
+            }}
+          >
+            Confirm apply
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onSetConfirmCautionKey(null)}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <>
+          {(canClickSession || (canApplyDraft && !isDraftApplied && !isDraftStale)) && (
+            <div className="utility-inline-actions">
+              {canClickSession && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={replaying}
+                  aria-describedby={proposalLabelId}
+                  onClick={() => {
+                    if (proposal.caution) {
+                      onSetConfirmCautionKey(sessionConfirmKey)
+                    } else if (overridePath) {
+                      onApplySessionOverride?.(overridePath, targetValue)
+                    }
+                  }}
+                >
+                  Apply to session
+                </button>
+              )}
+              {canApplyDraft && !isDraftApplied && !isDraftStale && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-describedby={proposalLabelId}
+                  onClick={() => {
+                    if (proposal.caution) {
+                      onSetConfirmCautionKey(workspaceMode === 'debug' ? draftConfirmKey : cardKey)
+                    } else {
+                      onApplyDraft?.(proposal)
+                    }
+                  }}
+                >
+                  Apply to draft
+                </button>
+              )}
+            </div>
+          )}
+          {canApplyDraft && !isDraftApplied && isDraftStale && (
+            <p className="runtime-help-copy" data-testid="runtime-agent-proposal-stale">
+              Field changed since this reply — ask again to refresh.
+            </p>
+          )}
+        </>
       )}
     </div>
   )
@@ -311,6 +496,10 @@ export interface RuntimeSettingsAgentPanelProps {
   script: ScriptDefinition
   scriptId?: string | null
   projectId?: string | null
+  workspaceMode?: 'author' | 'debug'
+  replaying?: boolean
+  sessionOverrides?: DebugSessionOverrideDraft
+  onApplySessionOverride?: (overridePath: string, value: unknown) => void
   activeGroupId?: string
   activeGroupLabel?: string
   activeSection?: string
@@ -329,6 +518,10 @@ export function RuntimeSettingsAgentPanel({
   script,
   scriptId,
   projectId,
+  workspaceMode = 'author',
+  replaying = false,
+  sessionOverrides,
+  onApplySessionOverride,
   activeGroupId,
   activeGroupLabel,
   activeSection,
@@ -446,18 +639,23 @@ export function RuntimeSettingsAgentPanel({
     onUpdateField(proposal.path, targetValue)
   }
 
-  const isAuthorRuntimeSettingsSurface =
-    (!pageContext?.workspace || pageContext.workspace === 'author')
-    && (!pageContext?.active_tab || pageContext.active_tab === 'runtime-settings')
+  const isDebugWorkspace = workspaceMode === 'debug' || pageContext?.workspace === 'debug'
+  const isRuntimeTab = !pageContext?.active_tab || pageContext.active_tab === 'runtime-settings'
+  const isAuthorRuntimeSettingsSurface = !isDebugWorkspace && isRuntimeTab
   const contextSummaryLine = isAuthorRuntimeSettingsSurface
     ? 'Runtime config & selected field · credentials and hostnames removed'
-    : 'Script structure & selected item · credentials and hostnames removed'
-  const composerAriaLabel = isAuthorRuntimeSettingsSurface
+    : isDebugWorkspace
+      ? (isRuntimeTab
+          ? 'Debug runtime config & session overrides · credentials and hostnames removed'
+          : 'Debug session, step & diagnosis · credentials and hostnames removed')
+      : 'Script structure & selected item · credentials and hostnames removed'
+  const composerAriaLabel = isAuthorRuntimeSettingsSurface || isRuntimeTab
     ? 'Ask the AI agent about runtime settings'
     : 'Ask the AI agent'
+  const resolvedSelectedFieldTitle = selectedFieldTitle || (selectedFieldPath ? runtimeConfigFieldDisplayLabel(selectedFieldPath) : undefined)
   const focusLine = focusSummaryLabel
     || (selectedFieldPath
-      ? `Focus: ${selectedFieldTitle || selectedFieldPath} (${selectedFieldPath})`
+      ? `Focus: ${resolvedSelectedFieldTitle || selectedFieldPath} (${selectedFieldPath})`
       : activeGroupLabel
         ? `Group: ${activeGroupLabel}`
         : `Protocol: ${script.protocol || 'http'}`)
@@ -484,6 +682,10 @@ export function RuntimeSettingsAgentPanel({
           {isAuthorRuntimeSettingsSurface ? (
             <p className="runtime-help-copy">
               Sent: script protocol and group, host-masked <code>config</code> structure (<code>&lt;host&gt;</code> with ports kept and headers marked <code>[present]</code>), selected catalog field help, action/parameter/dataset counts, and scrubbed config warnings. Never sent: action URLs or bodies, header values, parameters, CSV datasets, credentials, or environment values.
+            </p>
+          ) : isDebugWorkspace ? (
+            <p className="runtime-help-copy">
+              Sent: active debug tab ({pageContext?.active_tab || 'debug'}), scrubbed replay step outcome and diagnosis category/cause, unresolved variable names, active session override field paths, host-masked <code>config</code> structure (<code>&lt;host&gt;</code>), and parameter/dataset schema names. Never sent: response bodies, request payloads, header values, cookies, CSV rows, literal parameters, or credentials.
             </p>
           ) : (
             <p className="runtime-help-copy">
@@ -595,8 +797,12 @@ export function RuntimeSettingsAgentPanel({
                           cardKey={`${turn.id}:${proposal.path}`}
                           proposal={proposal}
                           config={script.config}
+                          workspaceMode={isDebugWorkspace ? 'debug' : 'author'}
+                          replaying={replaying}
+                          sessionOverrides={sessionOverrides}
                           confirmCautionKey={confirmCautionKey}
                           onSetConfirmCautionKey={setConfirmCautionKey}
+                          onApplySessionOverride={onApplySessionOverride}
                           onApplyDraft={onUpdateField ? handleApplyProposal : undefined}
                           draftEditBlockedReason={draftEditBlockedReason}
                         />
