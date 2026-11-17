@@ -46,7 +46,7 @@ describe('Help documentation', () => {
     await navigate('#/docs?guide=user-guide&article=dsl-operator-guide')
     await render()
     const examples = Array.from(container.querySelectorAll<HTMLElement>('[role="region"][aria-label="json code example"]'))
-    expect(examples).toHaveLength(6)
+    expect(examples).toHaveLength(7)
     // The highlighted views load lazily; the plain source shows until then.
     await act(async () => { await loadHelpCodeView() })
     expect(examples.every(example => example.querySelector('.cm-editor'))).toBe(true)
