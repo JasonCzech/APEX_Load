@@ -12,6 +12,7 @@ func TestOpenAPIProjectLiveTableWriteRequests(t *testing.T) {
 		{Method: http.MethodPost, Path: "/api/v1/projects/{id}/live-tables", Handler: "handleCreateProjectLiveTable"},
 		{Method: http.MethodPost, Path: "/api/v1/projects/{id}/live-tables/{tableID}/mutations", Handler: "handleMutateProjectLiveTable"},
 		{Method: http.MethodPost, Path: "/api/v1/projects/{id}/live-tables/{tableID}/lifecycle", Handler: "handleProjectLiveTableLifecycle"},
+		{Method: http.MethodPost, Path: "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool", Handler: "handleSaveProjectLiveTableAsPool"},
 	}
 	contracts, err := inferRouteContracts("server.go", routes)
 	if err != nil {
@@ -70,6 +71,13 @@ func TestOpenAPIProjectLiveTableWriteRequests(t *testing.T) {
 					if field.Nullable {
 						t.Fatalf("strict decoder does not admit null for %s", name)
 					}
+				}
+			case "handleSaveProjectLiveTableAsPool":
+				fields := []string{"idempotency_key", "expected_instance_id", "output_pool_name"}
+				assertProjectTableSchemaFields(t, schema, fields...)
+				assertProjectTableRequiredFields(t, schema, fields...)
+				if schema.Properties["idempotency_key"].Format != "uuid" {
+					t.Fatal("save identity contract lost", schema)
 				}
 			case "handleProjectLiveTableLifecycle":
 				fields := []string{"action", "expected_config_revision", "expected_instance_id", "expected_revision", "reason"}

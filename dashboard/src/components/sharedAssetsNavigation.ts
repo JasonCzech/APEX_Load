@@ -2,15 +2,30 @@
 // with a section per kind. The order is the order of use: data first, then
 // secrets, then what authoring reuses.
 
-export type SharedAssetsSection = 'test-data' | 'live-tables' | 'secrets' | 'correlation-rules' | 'object-repositories' | 'saved-blocks'
+export type SharedAssetsSection = 'test-data' | 'secrets' | 'correlation-rules' | 'object-repositories' | 'saved-blocks'
+
+/**
+ * What Test data lists on arrival: data pools runs copy (snapshot), or project
+ * live tables. Absent means both. Only Test data reads it.
+ */
+export type TestDataKind = 'snapshot' | 'live'
+
+export function isTestDataKind(value: string | null | undefined): value is TestDataKind {
+  return value === 'snapshot' || value === 'live'
+}
+
+/**
+ * The section older addresses name for project live tables, before Test data
+ * listed both kinds. The router reads it as Test data with kind=live.
+ */
+export const LEGACY_LIVE_TABLES_SECTION = 'live-tables'
 
 /**
  * Each section's panel says what it holds; `usage` adds how a script reads
  * it, where a script names it in a value.
  */
 export const SHARED_ASSET_SECTIONS: ReadonlyArray<{ id: SharedAssetsSection; title: string; usage?: string }> = [
-  { id: 'test-data', title: 'Test data', usage: 'Scenarios bind a data pool by alias, and scripts read its rows as {{data.alias.column}}.' },
-  { id: 'live-tables', title: 'Live tables', usage: 'Scenarios bind a project table by alias, and scripts read it as {{data.alias.column}}, as they read a data pool.' },
+  { id: 'test-data', title: 'Test data', usage: 'Scenarios bind a data pool or a project live table by alias, and scripts read its rows as {{data.alias.column}}.' },
   { id: 'secrets', title: 'Secrets', usage: 'Scripts read a secret as {{secret.NAME}}. Its value is never shown once it is saved.' },
   { id: 'correlation-rules', title: 'Correlation rules' },
   { id: 'object-repositories', title: 'Object repositories' },
@@ -25,11 +40,15 @@ export function isSharedAssetsSection(value: string | null | undefined): value i
 
 /**
  * A link to a Shared assets section (and a row in it), in the workspace the
- * current address names.
+ * current address names. kind is Test data's filter on arrival; a pool or
+ * table id alone already says which list it is in. The parameter order is
+ * the router's (viewToLocationHash), so a link and the address it becomes
+ * are the same string.
  */
-export function sharedAssetsHref(section: SharedAssetsSection, resourceId?: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash): string {
+export function sharedAssetsHref(section: SharedAssetsSection, resourceId?: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, kind?: TestDataKind): string {
   const current = new URLSearchParams(currentHash.split('?')[1] || '')
   const params = new URLSearchParams({ section })
+  if (kind && section === 'test-data') params.set('kind', kind)
   if (resourceId) params.set('resourceId', resourceId)
   for (const key of ['projectId', 'applicationId', 'releaseId']) {
     const value = current.get(key)

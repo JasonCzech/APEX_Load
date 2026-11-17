@@ -10,7 +10,7 @@ func applyProjectLiveTableRequestContract(route discoveredRoute, analysis *handl
 		return
 	}
 	switch route.Path {
-	case "/api/v1/projects/{id}/live-tables", "/api/v1/projects/{id}/live-tables/{tableID}/mutations", "/api/v1/projects/{id}/live-tables/{tableID}/lifecycle":
+	case "/api/v1/projects/{id}/live-tables", "/api/v1/projects/{id}/live-tables/{tableID}/mutations", "/api/v1/projects/{id}/live-tables/{tableID}/lifecycle", "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool":
 	default:
 		return
 	}
@@ -65,5 +65,13 @@ func applyProjectLiveTableRequestContract(route discoveredRoute, analysis *handl
 		setDescription("expected_instance_id", "Current immutable instance identity.")
 		setDescription("expected_revision", "Current table revision as a canonical unsigned decimal string, including zero.")
 		setDescription("reason", "Required audit reason: nonblank and at most 1024 bytes.")
+	case "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool":
+		schema.Description += " Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip; leased_rows in the answer counts the leased ones. The new pool's rows are readable by every project viewer without an audit."
+		setDescription("idempotency_key", "Nonzero canonical UUID. The same key, table and instance always name the same new pool, so a retry after a lost response returns it (replayed) instead of creating another.")
+		key := schema.Properties["idempotency_key"]
+		key.Format = "uuid"
+		schema.Properties["idempotency_key"] = key
+		setDescription("expected_instance_id", "Instance to save. A reset table's former instance can be saved while it is retained.")
+		setDescription("output_pool_name", "Name of the new data pool: 1–256 bytes after trimming whitespace.")
 	}
 }

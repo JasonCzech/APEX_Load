@@ -66405,7 +66405,55 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: {}
+                properties:
+                  count:
+                    type: integer
+                    format: int64
+                  data_pools:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        archived_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        columns:
+                          type: array
+                          description: Display and export order of the pool's columns.
+                          items:
+                            type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        description:
+                          type: string
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        project_id:
+                          type: string
+                        row_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
+                          nullable: true
+                        schema:
+                          type: object
+                          additionalProperties:
+                            type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                      required:
+                        - created_at
+                        - id
+                        - name
+                        - updated_at
+                required:
+                  - count
+                  - data_pools
         "401":
           description: Authentication required or invalid.
           content:
@@ -91800,6 +91848,212 @@ paths:
       tags:
         - Projects
       x-handler: handleProjectLiveTableRows
+  /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool:
+    post:
+      summary: Save Project Live Table As Pool
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleSaveProjectLiveTableAsPool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: One JSON object of at most 1 MiB. Unknown fields are rejected. Saves one consistent snapshot of the instance as a new data pool; the table is not changed. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip; leased_rows in the answer counts the leased ones. The new pool's rows are readable by every project viewer without an audit.
+              properties:
+                expected_instance_id:
+                  type: string
+                  description: Instance to save. A reset table's former instance can be saved while it is retained.
+                idempotency_key:
+                  type: string
+                  format: uuid
+                  description: Nonzero canonical UUID. The same key, table and instance always name the same new pool, so a retry after a lost response returns it (replayed) instead of creating another.
+                output_pool_name:
+                  type: string
+                  description: 'Name of the new data pool: 1–256 bytes after trimming whitespace.'
+              additionalProperties: false
+              required:
+                - expected_instance_id
+                - idempotency_key
+                - output_pool_name
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data_pool:
+                    type: object
+                    properties:
+                      archived_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      columns:
+                        type: array
+                        description: Display and export order of the pool's columns.
+                        items:
+                          type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      description:
+                        type: string
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      project_id:
+                        type: string
+                      schema:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - created_at
+                      - id
+                      - name
+                      - updated_at
+                    nullable: true
+                  leased_rows:
+                    type: integer
+                    format: int64
+                  replayed:
+                    type: boolean
+                  revision:
+                    type: string
+                  row_count:
+                    type: integer
+                    format: int64
+                required:
+                  - data_pool
+                  - replayed
+                  - row_count
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data_pool:
+                    type: object
+                    properties:
+                      archived_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      columns:
+                        type: array
+                        description: Display and export order of the pool's columns.
+                        items:
+                          type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      description:
+                        type: string
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      project_id:
+                        type: string
+                      schema:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - created_at
+                      - id
+                      - name
+                      - updated_at
+                    nullable: true
+                  leased_rows:
+                    type: integer
+                    format: int64
+                  replayed:
+                    type: boolean
+                  revision:
+                    type: string
+                  row_count:
+                    type: integer
+                    format: int64
+                required:
+                  - data_pool
+                  - replayed
+                  - row_count
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tableID
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleSaveProjectLiveTableAsPool
   /api/v1/projects/{id}/monitor-sources:
     get:
       summary: Monitor Sources

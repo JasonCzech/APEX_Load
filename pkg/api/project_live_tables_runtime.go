@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -137,6 +138,14 @@ func (s *projectLiveTableService) Create(ctx context.Context, input ProjectLiveT
 			return nil, err
 		}
 		seed, err := seeds.ReadLiveDataPoolSeed(ctx, input.SeedPoolID, input.ProjectID, config.MaxRows, liveTableSeedBytes)
+		// The pool can be deleted or archived after the handler checked it. Both
+		// are the caller's to fix, not this controller's failure to serve.
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &projectTableSeedError{message: "seed pool not found in this project", status: 404}
+		}
+		if errors.Is(err, storage.ErrLiveTableSeedArchived) {
+			return nil, &projectTableSeedError{message: "seed data pool is archived; choose another or start empty"}
+		}
 		if err != nil {
 			return nil, err
 		}

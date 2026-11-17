@@ -1,0 +1,52 @@
+/* Shared assets › Test data: data pools and project live tables in one list. */
+.test-data { display: grid; gap: 12px; min-width: 0; }
+
+.test-data-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.test-data-toolbar-spacer { flex: 1 1 auto; }
+.test-data-filter, .test-data-new-kind { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.test-data-filter-option {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.test-data-filter-option.is-active { background: var(--subtle-fill-strong); border-color: var(--accent-border); font-weight: 600; }
+.test-data-filter-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.test-data-archived-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.test-data-archived-toggle input { width: auto; margin: 0; }
+
+.test-data-new { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-secondary); }
+.test-data-new[hidden], .test-data-new [hidden] { display: none; }
+.test-data-new-explainer { margin: 0; color: var(--text-secondary); font-size: 13px; }
+
+/* The list scrolls on its own, so a long catalog never pushes the open item far below it. */
+.test-data-list { max-height: 28rem; overflow-y: auto; padding-right: 2px; }
+.test-data-row { margin: 0; list-style: none; }
+.test-data-row-main { flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.test-data-row-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.test-data-row-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.test-data-row-name { overflow-wrap: break-word; min-width: 0; }
+.test-data-row-actions { flex: 0 0 auto; align-items: center; }
+.test-data-badge {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--text-primary);
+}
+.test-data-badge.is-live { border-color: var(--accent-border); background: var(--accent-soft); font-weight: 600 !important; }
+.test-data-chip { border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; font-size: 12px; color: var(--text-primary); }
+.test-data-withheld { font-size: 12px; color: var(--text-muted); max-width: 16rem; }
+.test-data-archived-hidden { margin: 8px 0 0; font-size: 13px; color: var(--text-secondary); }
+
+.test-data-detail-region { min-width: 0; outline: none; }
+.test-data-detail-region:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 10px; }
+.test-data-detail-heading { margin: 0; font: inherit; }
+.test-data-banner { margin: 4px 0; font-size: 13px; color: var(--text-secondary); }
+.project-live-table-seed-terms { margin: 0; padding-left: 1.2rem; display: grid; gap: 4px; font-size: 13px; color: var(--text-secondary); }

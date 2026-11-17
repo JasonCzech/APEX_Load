@@ -237,15 +237,47 @@ func (s *SQLiteStore) GetDataPool(id string) (*SharedDataPool, error) {
 }
 
 func (s *SQLiteStore) ListDataPools(includeArchived bool) ([]*SharedDataPool, error) {
-	return s.listDataPools(includeArchived, "")
+	entries, err := s.listDataPools(includeArchived, "")
+	return dataPoolsOfEntries(entries), err
 }
 
 func (s *SQLiteStore) ListDataPoolsForProject(includeArchived bool, projectID string) ([]*SharedDataPool, error) {
+	entries, err := s.listDataPools(includeArchived, normalizeProjectID(projectID))
+	return dataPoolsOfEntries(entries), err
+}
+
+// DataPoolListEntry is a pool as a listing shows it: the pool and its stored
+// row count. The count includes rows a run skips (consumed, disabled and the
+// like); it is the same number a rows read reports as its total.
+type DataPoolListEntry struct {
+	Pool     *SharedDataPool
+	RowCount int64
+}
+
+// ListDataPoolEntries lists pools with their row counts: every project's
+// when projectID is empty, as ListDataPools does, else that project's.
+// Listings read the count here rather than from SharedDataPool so a client
+// can never send one on create.
+func (s *SQLiteStore) ListDataPoolEntries(includeArchived bool, projectID string) ([]DataPoolListEntry, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return s.listDataPools(includeArchived, "")
+	}
 	return s.listDataPools(includeArchived, normalizeProjectID(projectID))
 }
 
-func (s *SQLiteStore) listDataPools(includeArchived bool, projectID string) ([]*SharedDataPool, error) {
-	query := `SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), COALESCE(project_id, ''), created_at, updated_at, archived_at FROM shared_data_pools`
+func dataPoolsOfEntries(entries []DataPoolListEntry) []*SharedDataPool {
+	if entries == nil {
+		return nil
+	}
+	pools := make([]*SharedDataPool, 0, len(entries))
+	for _, entry := range entries {
+		pools = append(pools, entry.Pool)
+	}
+	return pools
+}
+
+func (s *SQLiteStore) listDataPools(includeArchived bool, projectID string) ([]DataPoolListEntry, error) {
+	query := `SELECT id, name, COALESCE(description, ''), COALESCE(schema_json, ''), COALESCE(columns_json, ''), COALESCE(project_id, ''), created_at, updated_at, archived_at, COALESCE(row_count, 0) FROM shared_data_pools`
 	args := make([]any, 0, 2)
 	if projectID != "" {
 		query += ` WHERE project_id = ?`
@@ -264,11 +296,12 @@ func (s *SQLiteStore) listDataPools(includeArchived bool, projectID string) ([]*
 		return nil, err
 	}
 	defer rows.Close()
-	var pools []*SharedDataPool
+	var pools []DataPoolListEntry
 	for rows.Next() {
 		var pool SharedDataPool
 		var schemaJSON, columnsJSON string
-		if err := rows.Scan(&pool.ID, &pool.Name, &pool.Description, &schemaJSON, &columnsJSON, &pool.ProjectID, &pool.CreatedAt, &pool.UpdatedAt, &pool.ArchivedAt); err != nil {
+		var rowCount int64
+		if err := rows.Scan(&pool.ID, &pool.Name, &pool.Description, &schemaJSON, &columnsJSON, &pool.ProjectID, &pool.CreatedAt, &pool.UpdatedAt, &pool.ArchivedAt, &rowCount); err != nil {
 			return nil, err
 		}
 		pool.ProjectID = normalizeProjectID(pool.ProjectID)
@@ -280,7 +313,7 @@ func (s *SQLiteStore) listDataPools(includeArchived bool, projectID string) ([]*
 		if err := decodeDataPoolColumns(&pool, columnsJSON); err != nil {
 			return nil, err
 		}
-		pools = append(pools, &pool)
+		pools = append(pools, DataPoolListEntry{Pool: &pool, RowCount: rowCount})
 	}
 	return pools, rows.Err()
 }

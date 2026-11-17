@@ -1,6 +1,6 @@
 # Project live tables
 
-Project live tables share runtime data between concurrent runs in one project and retain that data after a run finishes. Open **Shared assets → Live tables** in the intended project. Existing data pools (**Shared assets → Test data**) keep their snapshot behavior; creating a project table does not convert or modify a data pool.
+Project live tables share runtime data between concurrent runs in one project and retain that data after a run finishes. Open **Shared assets → Test data** in the intended project: it lists data pools (badged **Snapshot**) and project live tables (badged **Live**) together, and its **Live** filter shows only the tables. Existing data pools keep their snapshot behavior; creating a project table does not convert or modify a data pool.
 
 | Choice | Data lifetime |
 | --- | --- |
@@ -12,9 +12,9 @@ The [runtime guide](LIVE_DATA_TABLES_RUNTIME.md) describes table operations and 
 
 ## Create and bind a table
 
-1. Select **Create project live table**, name the table and declare its columns.
+1. Select **New**, then **Live table**, name the table and declare its columns. Or select **Create live table** on a data pool to start from that pool as the seed. A project live table cannot be deleted later; a project administrator can archive it.
 2. Choose **Work queue** for records with stable IDs, versions and optional leases, or **Shared columns** for positional cells. A missing cell differs from a present empty string. Project schemas are fixed after creation.
-3. Choose **Start empty**, or select a seed data pool in the same project. The seed is read once. Subsequent edits to that data pool do not change the live table, and recovery does not reread the data pool.
+3. Choose **Start empty**, or select a seed data pool in the same project. The seed is read once. Subsequent edits to that data pool do not change the live table, recovery does not reread the data pool, and scenarios bound to the pool keep using the pool. To go the other way, see [Save the rows as a data pool](#save-the-rows-as-a-data-pool). A seed is limited to 512 KiB, counted with per-row overhead and including rows that runs skip, so it suits pools of up to a few thousand short rows. Every column of the pool is copied, and a pool with more than 128 columns cannot seed a table. Archived pools cannot seed a table, and the page withholds **Create live table** from pools that are too wide or too long.
 4. Set the row and byte limits, then choose **Create table**. Project tables require durable storage and a configured wrapping key for encrypted recovery. The controller refuses creation or admission when these prerequisites or its bounded capacity are unavailable.
 5. In the scenario's **Data** step, choose live access and **Project** table scope, then select the table and an alias. Choose explicit script actions, read-next, pop, or a work-queue iteration lease. Configure the empty-row policy and operation timeout as needed.
 
@@ -35,6 +35,14 @@ A preview is tied to the displayed instance and exact data revision. Large cells
 Export downloads bounded JSON for one consistent instance/revision. It preserves absent cells, empty strings, record identities and decimal-string versions. Its maximum encoded response is 16 MiB. Concurrent writes may cause an export conflict; it does not silently combine pages from different revisions. Raw previews and exports share bounded admission, so a busy response can be retried later.
 
 Archived instances remain available for authorized inspection during retention. A reset's former instance can also be inspected through its retained immutable instance ID in the API. Retention expiry or project deletion removes that availability.
+
+## Save the rows as a data pool
+
+**Save as data pool** in the table details copies every row of the shown instance, as it is at one revision, into a new data pool in the same project. The table is not changed. It requires data management permission; service accounts need both the `scripts:write` and the `read` scope. Rows a worker holds leased, and quarantined rows, are saved as disabled rows, which runs skip, so work in progress is not done twice; the page says how many rows were leased, so you can enable them in the data pool once that work is settled. Absent cells stay absent and empty strings stay empty strings.
+
+The new pool is an ordinary data pool: anyone who can view the project can read its rows, without the audit that previews and exports of the table record. Each save, and each retry answered from an earlier save, is audited. If the table keeps changing while it is read, the save is refused; quiesce the table or try again. An archived table can be saved while it is retained. Through the API, a reset table's retained former instance can also be saved by naming it.
+
+Each save carries an idempotency key. If the connection fails after you select **Save as data pool**, select **Save again** without changing the name: the page resends the same request, which finds the pool the first attempt made instead of creating a second one. Changing the name starts a new save, and the page names the pool the earlier attempt may have created; so does a reset of the table in between, instead of resending. The server matches a retry to its pool by the pool's name: after that pool is renamed the retry is refused, and after it is deleted the retry creates it again from the table's current rows.
 
 ## Append or conditionally edit rows
 

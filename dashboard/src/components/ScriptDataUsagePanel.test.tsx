@@ -52,7 +52,7 @@ it('opens the pool or project live table a scenario binds, and nothing for a tab
     ['Open live table', 'Open the live table Fulfilment binds as jobs'],
   ])
   await act(async () => open[1].click())
-  expect(onOpenTable).toHaveBeenCalledWith('live-tables', 'table-1')
+  expect(onOpenTable).toHaveBeenCalledWith('test-data', 'table-1')
 })
 
 it('matches scenario bindings case-insensitively by alias', async () => {

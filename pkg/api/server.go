@@ -1162,6 +1162,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("GET /api/v1/projects/{id}/live-tables/{tableID}/export", cors(log(auth(http.HandlerFunc(s.handleExportProjectLiveTable)))))
 	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/mutations", cors(log(auth(http.HandlerFunc(s.handleMutateProjectLiveTable)))))
 	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/lifecycle", cors(log(auth(http.HandlerFunc(s.handleProjectLiveTableLifecycle)))))
+	s.mux.Handle("POST /api/v1/projects/{id}/live-tables/{tableID}/save-as-pool", cors(log(auth(http.HandlerFunc(s.handleSaveProjectLiveTableAsPool)))))
 	s.mux.Handle("POST /api/v1/projects/{pid}/folders", cors(log(auth(http.HandlerFunc(s.handleCreateFolder)))))
 	s.mux.Handle("GET /api/v1/projects/{pid}/folders", cors(log(auth(http.HandlerFunc(s.handleListFolders)))))
 	s.mux.Handle("PUT /api/v1/folders/{id}", cors(log(auth(http.HandlerFunc(s.handleUpdateFolder)))))

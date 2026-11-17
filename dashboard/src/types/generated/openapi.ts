@@ -131936,7 +131936,21 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": Record<string, unknown>;
+          "application/json": {
+            "count": number;
+            "data_pools": Array<{
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "row_count"?: (number) | null;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }>;
+          };
         };
       };
       "401": {
@@ -196398,6 +196412,105 @@ export interface operations {
       };
     };
   };
+  "handleSaveProjectLiveTableAsPool": {
+    parameters: {
+      "path": {
+        "id": string;
+        "tableID": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "expected_instance_id": string;
+          "idempotency_key": string;
+          "output_pool_name": string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "data_pool": ({
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }) | null;
+            "leased_rows"?: number;
+            "replayed": boolean;
+            "revision"?: string;
+            "row_count": number;
+          };
+        };
+      };
+      "201": {
+        content: {
+          "application/json": {
+            "data_pool": ({
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }) | null;
+            "leased_rows"?: number;
+            "replayed": boolean;
+            "revision"?: string;
+            "row_count": number;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleSaveReportAnnotations": {
     parameters: {
       "path": {
@@ -245039,6 +245152,9 @@ export interface paths {
   };
   "/api/v1/projects/{id}/live-tables/{tableID}/rows": {
     "get": operations["handleProjectLiveTableRows"];
+  };
+  "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool": {
+    "post": operations["handleSaveProjectLiveTableAsPool"];
   };
   "/api/v1/projects/{id}/monitor-sources": {
     "get": operations["handleMonitorSources"];

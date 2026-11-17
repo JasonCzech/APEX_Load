@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-// The shared data pool editor, as Shared assets › Test data shows it.
+// The shared data pool editor, as Shared assets › Test data (TestDataSection)
+// shows it beside the project's live tables. Live tables are covered by
+// ProjectLiveTablesPanel.test.tsx and TestDataSection.test.tsx.
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import DataPoolsManager from './DataPoolsManager'
+import TestDataSection from './TestDataSection'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { Project } from '../types'
@@ -28,6 +30,7 @@ const apiMock = {
   deleteDataPoolRow: vi.fn(),
   importDataPoolRows: vi.fn(),
   exportDataPoolRows: vi.fn(),
+  listProjectLiveTables: vi.fn(),
 }
 
 vi.mock('../hooks/useApi', () => ({
@@ -55,7 +58,8 @@ function seedProjectCatalog(projects: Project[]) {
 function renderManager(testRoot: Root, options: { preferredPoolId?: string; canManage?: boolean } = {}) {
   testRoot.render(
     <div id="settings-section-data-pools">
-      <DataPoolsManager activeProject={projectContextMock.activeProject} projects={projectContextMock.projects} preferredPoolId={options.preferredPoolId} canManage={options.canManage ?? true} />
+      {/* Keyed as the page keys it, so a new link remounts the section. */}
+      <TestDataSection key={options.preferredPoolId || ''} project={projectContextMock.activeProject!} canManage={options.canManage ?? true} resourceId={options.preferredPoolId} />
     </div>,
   )
 }
@@ -73,6 +77,7 @@ describe('DataPoolsManager', () => {
     projectContextMock.activeProject = { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' }
     apiMock.listDataPools.mockResolvedValue({ data_pools: [] })
     apiMock.getDataPool.mockResolvedValue({ rows: [] })
+    apiMock.listProjectLiveTables.mockResolvedValue({ tables: [] })
   })
 
   afterEach(async () => {
@@ -92,7 +97,8 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
     const section = container.querySelector('#settings-section-data-pools')
-    expect(section?.textContent).toContain('You can view and export these data pools. Editors and project admins can create and change them.')
+    expect(section?.textContent).toContain('You can view and export these data pools, and preview and export live tables (audited). Editors and project admins can create and change them.')
+    expect(section?.textContent).not.toContain('New')
     expect(section?.querySelector('input[placeholder="Data pool name, e.g. Customer Accounts"]')).toBeNull()
     const buttons = Array.from(section?.querySelectorAll('button') || []).map(button => button.textContent?.trim())
     expect(buttons).not.toContain('Delete')
@@ -125,21 +131,6 @@ describe('DataPoolsManager', () => {
   })
 
 
-  it('asks for a project instead of offering to create one when the domain has projects but none is active', async () => {
-    seedProjectCatalog([{ id: 'project-1', name: 'Customer Portal', created_at: '', updated_at: '' }])
-    projectContextMock.activeProject = null
-
-    await act(async () => {
-      renderManager(root)
-    })
-    await flushPromises()
-    const poolSection = container.querySelector('#settings-section-data-pools')
-
-    expect(poolSection?.textContent).toContain('Select a project to create data pools.')
-    expect(poolSection?.textContent).not.toContain('No projects in')
-  })
-
-
   it('names the project a new data pool lands in', async () => {
     seedProjectCatalog([{ id: 'project-1', name: 'Customer Portal', created_at: '', updated_at: '' }])
     projectContextMock.activeProject = { id: 'project-1', name: 'Customer Portal', created_at: '', updated_at: '' }
@@ -149,7 +140,10 @@ describe('DataPoolsManager', () => {
     })
     await flushPromises()
     const poolSection = container.querySelector('#settings-section-data-pools')
+    await act(async () => { Array.from(poolSection!.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'New')!.click() })
 
+    expect(poolSection?.querySelector('#test-data-new')?.hasAttribute('hidden')).toBe(false)
+    expect(poolSection?.querySelector('[data-new-kind="pool"]')?.hasAttribute('hidden')).toBe(false)
     expect(poolSection?.textContent).toContain('Creates in project "Customer Portal".')
   })
 
@@ -443,7 +437,8 @@ describe('DataPoolsManager', () => {
     await act(async () => render('missing'))
     await flushPromises()
     expect(container.querySelector('#settings-section-data-pools .settings-release-row.active')).toBeNull()
-    expect(container.textContent).toContain('The requested data pool is not available in this project')
+    expect(container.querySelector('[aria-label="Data pool details"]')).toBeNull()
+    expect(container.textContent).toContain('The linked item is not in this project')
     window.location.hash = ''
   })
 
@@ -461,14 +456,14 @@ describe('DataPoolsManager', () => {
       renderManager(root)
     })
     await flushPromises()
-    expect(apiMock.listDataPools).toHaveBeenCalledWith('project-1')
+    expect(apiMock.listDataPools).toHaveBeenCalledWith('project-1', true)
 
     projectContextMock.activeProject = { id: 'project-2', name: 'Payments', created_at: '', updated_at: '' }
     await act(async () => {
       renderManager(root)
     })
     await flushPromises()
-    expect(apiMock.listDataPools).toHaveBeenCalledWith('project-2')
+    expect(apiMock.listDataPools).toHaveBeenCalledWith('project-2', true)
 
     await act(async () => {
       resolveProjectTwo?.({
@@ -1064,7 +1059,8 @@ describe('DataPoolsManager', () => {
     apiMock.getDataPool.mockImplementation((poolId: string) => Promise.resolve({
       data_pool: { id: poolId, name: poolId === 'pool-a' ? 'Primary Customers' : 'Secondary Customers' },
       rows: poolId === 'pool-a' ? [rowA] : [rowB],
-      total: 1,
+      // Pool A is empty once its row is deleted.
+      total: poolId === 'pool-a' && apiMock.deleteDataPoolRow.mock.calls.length ? 0 : 1,
       has_more: false,
       next_cursor: '',
     }))
@@ -1105,12 +1101,59 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     expect(apiMock.deleteDataPoolRow).toHaveBeenCalledWith('pool-a', 'row-a')
-    expect(apiMock.getDataPool.mock.calls.filter(([poolId]) => poolId === 'pool-a')).toHaveLength(1)
+    // The left pool's rows are not reloaded; only its listed count is read, one row wide.
+    const leftPoolReads = apiMock.getDataPool.mock.calls.filter(([poolId]) => poolId === 'pool-a')
+    expect(leftPoolReads).toHaveLength(2)
+    expect(leftPoolReads[1][1]).toEqual({ limit: 1, cursor: '' })
+    // ...and the list shows pool A's new count although pool B is open.
+    expect(Array.from(section?.querySelectorAll('.settings-release-row') || []).find(row => row.textContent?.includes('Primary Customers'))?.textContent).toContain('0 rows')
     expect(dataPoolGridText(section)).toContain('B-visible')
     expect(section?.textContent).not.toContain('Row deleted.')
     expect(section?.textContent).not.toContain('Unable to delete data row')
   })
 
+
+  it('keeps a pool\'s listed count when the user switches pools while its reload is in flight', async () => {
+    const rowA = { id: 'row-a', pool_id: 'pool-a', data: { customer_id: 'A' }, version: 1, created_at: '', updated_at: '' }
+    const rowB = { id: 'row-b', pool_id: 'pool-b', data: { customer_id: 'B-visible' }, version: 1, created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({
+      data_pools: [
+        { id: 'pool-a', name: 'Primary Customers', project_id: 'project-1', created_at: '', updated_at: '', row_count: 1 },
+        { id: 'pool-b', name: 'Secondary Customers', project_id: 'project-1', created_at: '', updated_at: '', row_count: 1 },
+      ],
+      count: 2,
+    })
+    // Pool A's reload after the delete is held open until the user has moved on.
+    let releaseReload: (() => void) | undefined
+    apiMock.getDataPool.mockReset()
+    apiMock.getDataPool.mockImplementation((poolId: string) => {
+      const answer = { data_pool: { id: poolId, name: poolId === 'pool-a' ? 'Primary Customers' : 'Secondary Customers' }, rows: poolId === 'pool-a' ? [rowA] : [rowB], total: 1, has_more: false, next_cursor: '' }
+      if (poolId === 'pool-a' && apiMock.deleteDataPoolRow.mock.calls.length) {
+        return new Promise(resolve => { releaseReload = () => resolve({ ...answer, rows: [], total: 0 }) })
+      }
+      return Promise.resolve(answer)
+    })
+    apiMock.deleteDataPoolRow.mockReset()
+    apiMock.deleteDataPoolRow.mockResolvedValue({ deleted: 'row-a' })
+
+    await act(async () => { renderManager(root) })
+    await flushPromises()
+    await flushPromises()
+    const section = container.querySelector('#settings-section-data-pools')
+    const rowOf = (name: string) => Array.from(section?.querySelectorAll('.settings-release-row') || []).find(row => row.textContent?.includes(name))
+    await act(async () => { Array.from(section?.querySelectorAll('.data-grid-actions button') || []).find(button => button.textContent === 'Delete')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { Array.from(container.querySelectorAll('[role="dialog"] button')).find(button => button.textContent === 'Delete row')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    expect(releaseReload).toBeDefined()
+
+    await act(async () => { rowOf('Secondary Customers')!.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    await act(async () => { releaseReload!() })
+    await flushPromises()
+
+    expect(rowOf('Primary Customers')?.textContent).toContain('0 rows')
+    expect(dataPoolGridText(section)).toContain('B-visible')
+  })
 
   it('does not let a late row mutation invalidate the newly selected pool or erase its draft', async () => {
     apiMock.listDataPools.mockResolvedValue({
@@ -1208,7 +1251,10 @@ describe('DataPoolsManager', () => {
       })
     })
     await flushPromises()
-    expect(apiMock.getDataPool.mock.calls.filter(([poolId]) => poolId === 'pool-a')).toHaveLength(1)
+    // The left pool's rows are not reloaded; only its listed count is read, one row wide.
+    const leftPoolReads = apiMock.getDataPool.mock.calls.filter(([poolId]) => poolId === 'pool-a')
+    expect(leftPoolReads).toHaveLength(2)
+    expect(leftPoolReads[1][1]).toEqual({ limit: 1, cursor: '' })
 
     await act(async () => {
       resolvePoolB?.({
@@ -1464,11 +1510,7 @@ describe('DataPoolsManager', () => {
       root.render(
         <NavigationGuardProvider>
           <div id="settings-section-data-pools">
-            <DataPoolsManager
-              activeProject={projectContextMock.activeProject}
-              projects={projectContextMock.projects}
-              canManage={true}
-            />
+            <TestDataSection project={projectContextMock.activeProject!} canManage={true} />
           </div>
           <Probe />
         </NavigationGuardProvider>,
@@ -1477,13 +1519,13 @@ describe('DataPoolsManager', () => {
     await Promise.resolve()
 
     const section = container.querySelector('#settings-section-data-pools') as HTMLElement
-    const createBtn = Array.from(section.querySelectorAll('button'))
-      .find(btn => btn.textContent?.includes('Create data pool')) as HTMLButtonElement
+    const newBtn = Array.from(section.querySelectorAll('button'))
+      .find(btn => btn.textContent?.trim() === 'New') as HTMLButtonElement
     await act(async () => {
-      createBtn.click()
+      newBtn.click()
     })
 
-    const nameInput = section.querySelector('input') as HTMLInputElement
+    const nameInput = section.querySelector('input[aria-label="Data pool name"]') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
       setter?.call(nameInput, 'Fresh accounts')
@@ -1531,9 +1573,9 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const creatorSection = container.querySelector('#settings-section-data-pools')
-    expect(creatorSection?.textContent).toContain('0 data pools')
-    expect(creatorSection?.textContent).toContain('No data pools yet.')
-    expect(creatorSection?.textContent).toContain('Create a data pool above, then add or import its rows.')
+    expect(creatorSection?.textContent).toContain('0 shown')
+    expect(creatorSection?.textContent).toContain('No data pools or live tables yet.')
+    expect(creatorSection?.textContent).toContain('Use New to create one.')
 
     await act(async () => {
       renderManager(root, { canManage: false })
@@ -1542,8 +1584,8 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const viewerSection = container.querySelector('#settings-section-data-pools')
-    expect(viewerSection?.textContent).toContain('No data pools yet.')
-    expect(viewerSection?.textContent).toContain('Editors and project admins can create data pools in this project.')
+    expect(viewerSection?.textContent).toContain('No data pools or live tables yet.')
+    expect(viewerSection?.textContent).toContain('Editors and project admins can create them in this project.')
 
     apiMock.listDataPools.mockResolvedValue({
       data_pools: [{ id: 'pool-1', name: 'Accounts', columns: ['email'], row_count: 0, created_at: '', updated_at: '' }],
@@ -1560,7 +1602,8 @@ describe('DataPoolsManager', () => {
     })
     await flushPromises()
     await flushPromises()
-    expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('1 data pool')
+    expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('1 shown')
+    expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('0 rows')
   })
 })
 

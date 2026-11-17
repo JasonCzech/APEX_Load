@@ -27,11 +27,13 @@ export default function SharedAssetUsedBy(props: Props) {
   const { projectId, label = 'Used by', none } = props
   const [expanded, setExpanded] = useState(false)
   if (props.uses.length === 0) return <p className="shared-asset-used-by is-empty">{none}</p>
-  const total = props.uses.length
-  const noun = props.kind === 'scenario' ? (total === 1 ? 'scenario' : 'scenarios') : (total === 1 ? 'script' : 'scripts')
+  // One entry per scenario: a scenario can bind the same asset under several
+  // aliases, and it still counts once, with all its aliases.
   const items = props.kind === 'scenario'
-    ? props.uses.map(use => ({ key: `${use.id}:${use.alias}`, href: use.archived ? '' : scenarioDataStepHref(use.id, projectId), name: use.name, detail: [`as ${use.alias}`, use.archived ? 'archived' : ''] }))
+    ? scenarioEntries(props.uses).map(use => ({ key: use.id, href: use.archived ? '' : scenarioDataStepHref(use.id, projectId), name: use.name, detail: [`as ${use.aliases.join(', ')}`, use.archived ? 'archived' : ''] }))
     : props.uses.map(use => ({ key: use.id, href: scriptEditorHref(use.id, projectId), name: use.name, detail: [use.archived ? 'archived' : ''] }))
+  const total = items.length
+  const noun = props.kind === 'scenario' ? (total === 1 ? 'scenario' : 'scenarios') : (total === 1 ? 'script' : 'scripts')
   const archivedScenario = props.kind === 'scenario' && props.uses.some(use => use.archived)
   const detailOf = (parts: string[]) => parts.filter(Boolean).join(', ')
   const shown = expanded ? items : items.slice(0, SHOWN)
@@ -47,3 +49,16 @@ export default function SharedAssetUsedBy(props: Props) {
     {total > SHOWN && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={expanded} onClick={() => setExpanded(current => !current)}>{expanded ? 'Show fewer' : `Show all ${total}`}</button>}
   </div>
 }
+
+/** The scenarios in uses, in first-seen order, each with every alias it binds the asset under. */
+function scenarioEntries(uses: SharedAssetScenarioUse[]): { id: string; name: string; archived?: boolean; aliases: string[] }[] {
+  const byId = new Map<string, { id: string; name: string; archived?: boolean; aliases: string[] }>()
+  for (const use of uses) {
+    const entry = byId.get(use.id)
+    if (entry) {
+      if (!entry.aliases.includes(use.alias)) entry.aliases.push(use.alias)
+    } else byId.set(use.id, { id: use.id, name: use.name, archived: use.archived, aliases: [use.alias] })
+  }
+  return [...byId.values()]
+}
+
