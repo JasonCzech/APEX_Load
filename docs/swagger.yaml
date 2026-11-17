@@ -2209,7 +2209,63 @@ paths:
                       type: string
                     active_section:
                       type: string
+                    active_tab:
+                      type: string
+                    data_section:
+                      type: string
+                    debug_context:
+                      type: object
+                      properties:
+                        action_index:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        action_name:
+                          type: string
+                        diagnosis_category:
+                          type: string
+                        diagnosis_cause:
+                          type: string
+                        diagnosis_severity:
+                          type: string
+                        duration_ms:
+                          type: integer
+                          format: int64
+                        phase:
+                          type: string
+                        session_override_paths:
+                          type: array
+                          items:
+                            type: string
+                        status_code:
+                          type: integer
+                          format: int64
+                        success:
+                          type: boolean
+                          nullable: true
+                        unresolved_variables:
+                          type: array
+                          items:
+                            type: string
+                      nullable: true
+                    selected_action:
+                      type: object
+                      properties:
+                        action_index:
+                          type: integer
+                          format: int64
+                        phase:
+                          type: string
+                        step_path:
+                          type: array
+                          items:
+                            type: string
+                      nullable: true
                     selected_field_path:
+                      type: string
+                    selected_parameter:
+                      type: string
+                    workspace:
                       type: string
                 project_id:
                   type: string

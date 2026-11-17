@@ -1633,3 +1633,1108 @@ func TestAIAgentProposalValidator(t *testing.T) {
 		t.Fatalf("audit event leaked proposal/baseline value: %s", string(detailsJSON))
 	}
 }
+
+func TestAIAgentMultiSurfaceMinimizedContextAndDebugScrubbing(t *testing.T) {
+	defaultFallback := "DEFAULT_SECRET_FALLBACK"
+	multiScript := &dsl.Script{
+		Name:     "Checkout Flow",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config: dsl.ScriptConfig{
+			BaseURL: "https://shop-secret.internal:8443",
+		},
+		DataSources: []dsl.DataSource{{
+			Name:       "users_csv",
+			Type:       "csv",
+			Strategy:   "unique",
+			Path:       "/var/private/users-secret.csv",
+			Columns:    []string{"username", "tier"},
+			InlineData: "alice,CSV_CELL_SECRET\n",
+		}},
+		Parameters: []dsl.Parameter{{
+			Name:       "authUser",
+			Type:       "file",
+			DataSource: "users_csv",
+			Column:     "username",
+			Selection:  "unique",
+			Update:     "each_iteration",
+			Values:     []string{"PARAM_LITERAL_SECRET"},
+		}},
+		Actions: []dsl.Action{
+			{
+				Name:    "Branch https://internal-step.corp/secret",
+				Type:    "control_if",
+				Control: &dsl.ControlFlow{
+					Steps: []dsl.Action{{
+						Name:   "Child Login",
+						Type:   "http_request",
+						Method: "POST",
+						Target: "https://secret-internal.corp:8443/v1/login?token=xyz",
+						Body:   "ACTION_BODY_SECRET",
+						Headers: map[string]string{
+							"Authorization": "Bearer ACTION_HEADER_SECRET",
+						},
+						Extractors: []dsl.Extractor{{
+							Name:         "sessionToken",
+							Source:       "body",
+							Type:         "regex",
+							Expression:   "SECRET_REGEX_DO_NOT_LEAK=(\\w+)",
+							OnMiss:       "fail",
+							DefaultValue: &defaultFallback,
+						}},
+						Assertions: []dsl.Assertion{{
+							Type:     "body_contains",
+							Source:   "body",
+							Expected: "SECRET_ASSERT_DO_NOT_LEAK",
+						}},
+					}},
+					Else: []dsl.Action{{
+						Name:   "Else Health",
+						Type:   "GET",
+						Target: "https://health.internal/status",
+					}},
+				},
+			},
+			{
+				Name: "Seq",
+				Type: "http_sequence",
+				Params: map[string]any{
+					"requests": []any{
+						map[string]any{
+							"name":   "Seq Step 1",
+							"type":   "request",
+							"method": "PUT",
+							"target": "https://seq-secret.internal:9443/items/42?key=abc",
+							"body":   "SEQ_BODY_SECRET",
+							"extractors": []any{
+								map[string]any{
+									"name":       "seqVar",
+									"source":     "body",
+									"type":       "jsonpath",
+									"expression": "$.SECRET_EXPR",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// 1. Nested control_if then[0] + action-list surface.
+	encoded, err := buildMinimizedAIAgentContext(multiScript, AIAgentPageContext{
+		Workspace: "author",
+		ActiveTab: "action-list",
+		SelectedAction: &AIAgentSelectedActionRef{
+			Phase:       "action",
+			ActionIndex: 0,
+			StepPath:    []string{"then[0]"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(then[0]): %v", err)
+	}
+	for _, secret := range []string{
+		"shop-secret.internal",
+		"secret-internal.corp",
+		"token=xyz",
+		"ACTION_BODY_SECRET",
+		"ACTION_HEADER_SECRET",
+		"SECRET_REGEX_DO_NOT_LEAK",
+		"DEFAULT_SECRET_FALLBACK",
+		"SECRET_ASSERT_DO_NOT_LEAK",
+		"PARAM_LITERAL_SECRET",
+		"CSV_CELL_SECRET",
+		"/var/private/users-secret.csv",
+	} {
+		if strings.Contains(encoded, secret) {
+			t.Fatalf("context leaked %q: %s", secret, encoded)
+		}
+	}
+	var ctx1 aiAgentMinimizedContext
+	if err := json.Unmarshal([]byte(encoded), &ctx1); err != nil {
+		t.Fatalf("unmarshal ctx1: %v", err)
+	}
+	if ctx1.SelectedAction == nil || ctx1.SelectedAction.MaskedTarget != "https://<host>:8443" || ctx1.SelectedAction.Method != "POST" {
+		t.Fatalf("unexpected selected_action: %+v", ctx1.SelectedAction)
+	}
+	if ctx1.SelectedAction.ActionSpec == nil || ctx1.SelectedAction.ActionSpec.Type != "POST" {
+		t.Fatalf("expected POST ActionSpec fallback for http_request, got %+v", ctx1.SelectedAction.ActionSpec)
+	}
+	if len(ctx1.SelectedAction.Extractors) != 1 || ctx1.SelectedAction.Extractors[0].Name != "sessionToken" {
+		t.Fatalf("unexpected extractor summary: %+v", ctx1.SelectedAction.Extractors)
+	}
+	if len(ctx1.ParameterSummaries) != 1 || ctx1.ParameterSummaries[0].Column != "username" || len(ctx1.DataSourceSummaries) != 1 || len(ctx1.DataSourceSummaries[0].Columns) != 2 {
+		t.Fatalf("unexpected param/data source summaries: %+v / %+v", ctx1.ParameterSummaries, ctx1.DataSourceSummaries)
+	}
+	if len(ctx1.GroupFields) != 0 {
+		t.Fatalf("expected GroupFields omitted outside runtime-settings, got %d", len(ctx1.GroupFields))
+	}
+
+	// 2. http_sequence child + out-of-bounds safety.
+	seqEncoded, err := buildMinimizedAIAgentContext(multiScript, AIAgentPageContext{
+		Workspace: "author",
+		ActiveTab: "source",
+		SelectedAction: &AIAgentSelectedActionRef{
+			Phase:       "actions",
+			ActionIndex: 1,
+			StepPath:    []string{"requests[0]"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(requests[0]): %v", err)
+	}
+	if strings.Contains(seqEncoded, "SEQ_BODY_SECRET") || strings.Contains(seqEncoded, "SECRET_EXPR") || strings.Contains(seqEncoded, "seq-secret.internal") {
+		t.Fatalf("sequence child leaked forbidden fields: %s", seqEncoded)
+	}
+	var ctxSeq aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(seqEncoded), &ctxSeq)
+	if ctxSeq.SelectedAction == nil || ctxSeq.SelectedAction.MaskedTarget != "https://<host>:9443" || len(ctxSeq.SelectedAction.Extractors) != 1 || ctxSeq.SelectedAction.Extractors[0].Name != "seqVar" {
+		t.Fatalf("unexpected sequence selected_action: %+v", ctxSeq.SelectedAction)
+	}
+
+	oobEncoded, err := buildMinimizedAIAgentContext(multiScript, AIAgentPageContext{
+		Workspace: "author",
+		ActiveTab: "action-list",
+		SelectedAction: &AIAgentSelectedActionRef{
+			Phase:       "actions",
+			ActionIndex: 0,
+			StepPath:    []string{"then[99]"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("out-of-range StepPath errored: %v", err)
+	}
+	var ctxOOB aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(oobEncoded), &ctxOOB)
+	if ctxOOB.SelectedAction != nil {
+		t.Fatalf("expected nil SelectedAction for out-of-range StepPath, got %+v", ctxOOB.SelectedAction)
+	}
+
+	// 2b. Invalid StepPath containing an un-scrubbed host/URL must be dropped from page_context.
+	badStepEncoded, err := buildMinimizedAIAgentContext(multiScript, AIAgentPageContext{
+		Workspace: "author",
+		ActiveTab: "action-list",
+		SelectedAction: &AIAgentSelectedActionRef{
+			Phase:       "actions",
+			ActionIndex: 0,
+			StepPath:    []string{"https://evil-step.internal/x"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("invalid StepPath errored: %v", err)
+	}
+	if strings.Contains(badStepEncoded, "evil-step.internal") {
+		t.Fatalf("invalid StepPath leaked URL into context: %s", badStepEncoded)
+	}
+	var ctxBadStep aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(badStepEncoded), &ctxBadStep)
+	if ctxBadStep.PageContext.SelectedAction != nil || ctxBadStep.SelectedAction != nil {
+		t.Fatalf("expected invalid StepPath cleared, got page=%+v sel=%+v", ctxBadStep.PageContext.SelectedAction, ctxBadStep.SelectedAction)
+	}
+
+	// 3. Debug context scrubbing & end-to-end strict JSON chat call.
+	actionIdx := 0
+	passed := false
+	debugEncoded, err := buildMinimizedAIAgentContext(multiScript, AIAgentPageContext{
+		Workspace: "debug",
+		ActiveTab: "action-list",
+		DebugContext: &AIAgentDebugContextInput{
+			Phase:                "action",
+			ActionIndex:          &actionIdx,
+			ActionName:           "Step https://10.24.8.9:8443/private?secret=1",
+			Success:              &passed,
+			StatusCode:           502,
+			DurationMS:           412,
+			DiagnosisCategory:    "correlation_unresolved",
+			DiagnosisSeverity:    "error",
+			DiagnosisCause:       "dial tcp corp-db.internal:5432: i/o timeout; lookup auth.internal: no such host; Upstream [2001:db8::1]:8443 https://10.24.8.9:8443/v1/auth?token=BAD_TOKEN returned 502",
+			UnresolvedVariables:  []string{"sessionToken", "https://10.24.8.9/secret"},
+			SessionOverridePaths: []string{"http.tls.min_version", "config.http.request_timeout_ms", "http.tls.min_version", "evil_raw_secret=123"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(debug): %v", err)
+	}
+	for _, secret := range []string{"10.24.8.9", "BAD_TOKEN", "evil_raw_secret=123", "/private?secret=1", "corp-db.internal", "auth.internal", "2001:db8::1"} {
+		if strings.Contains(debugEncoded, secret) {
+			t.Fatalf("debug context leaked %q: %s", secret, debugEncoded)
+		}
+	}
+	var ctxDebug aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(debugEncoded), &ctxDebug)
+	if ctxDebug.PageContext.DebugContext != nil {
+		t.Fatalf("raw PageContext.DebugContext must not be echoed: %+v", ctxDebug.PageContext.DebugContext)
+	}
+	wantOverrides := []string{"config.http.tls.min_version", "config.http.request_timeout_ms"}
+	if ctxDebug.DebugSummary == nil || !slices.Equal(ctxDebug.DebugSummary.SessionOverridePaths, wantOverrides) {
+		t.Fatalf("unexpected debug session_override_paths: %+v, want %v", ctxDebug.DebugSummary, wantOverrides)
+	}
+
+	// End-to-end HTTP strict decoding verification.
+	store := newAIAgentTestStore(t)
+	server := newAIAgentTestServer(t, ServerConfig{Store: store})
+	t.Setenv("APEXLOAD_AGENT_KEY_MULTI", "multi-key")
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "gpt-4o-mini",
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "Check the sessionToken extractor regex before replaying.",
+				},
+			}},
+		})
+	}))
+	defer stub.Close()
+	updateTestAIAgentSystemSettings(t, server, AIAgentSettings{
+		Enabled:      true,
+		Provider:     aiAgentProviderOpenAICompatible,
+		BaseURL:      stub.URL + "/v1",
+		Model:        "gpt-4o-mini",
+		APIKeyEnvVar: "APEXLOAD_AGENT_KEY_MULTI",
+	})
+
+	reqPayload, _ := json.Marshal(AIAgentChatRequest{
+		Message: "Why did Child Login fail?",
+		Script:  multiScript,
+		PageContext: AIAgentPageContext{
+			Workspace: "debug",
+			ActiveTab: "action-list",
+			SelectedAction: &AIAgentSelectedActionRef{
+				Phase:       "action",
+				ActionIndex: 0,
+				StepPath:    []string{"then[0]"},
+			},
+			DebugContext: &AIAgentDebugContextInput{
+				Phase:                "action",
+				ActionIndex:          &actionIdx,
+				Success:              &passed,
+				StatusCode:           502,
+				DiagnosisCategory:    "http_5xx",
+				SessionOverridePaths: []string{"http.tls.min_version"},
+			},
+		},
+	})
+	chatReq := httptest.NewRequest(http.MethodPost, "/api/v1/ai/agent/chat", bytes.NewReader(reqPayload))
+	chatReq.Header.Set("Content-Type", "application/json")
+	chatResp := httptest.NewRecorder()
+	server.mux.ServeHTTP(chatResp, chatReq)
+	if chatResp.Code != http.StatusOK {
+		t.Fatalf("multi-surface chat HTTP %d: %s", chatResp.Code, chatResp.Body.String())
+	}
+
+	// 4. Adversarial bypass checks for Findings 1-9:
+	// - non-numeric ports / protocol-relative / userinfo in maskAuthorityOnly & maskURLForAIAgent
+	// - malformed {{...}} templates carrying secret hosts/paths
+	// - URL/IP in PageContext identifier fields, SelectedFieldPath, ScriptName, Action.Type/Method, ValidationWarnings
+	// - unbracketed IPv6, single-label host:port, SRV lookup, English "Lookup user profile" preservation
+	// - DataFormatting options & ExternalMetrics labels/names/format redaction
+	// - Case-variant ActionSpec ("post", "SELECT", "HTTP_SEQUENCE") and control branches (else, case, parallel, init/teardown)
+	rawQUIC := &dsl.HTTPQUICConfig{}
+	_ = json.Unmarshal([]byte(`{"handshake_timeout_ms":2500,"bad is not a script setting.quic_key_secret.internal":"https://quic-secret.internal/admin"}`), rawQUIC)
+	hardenedScript := &dsl.Script{
+		Name:     "Checkout https://name-secret.internal:8443/app",
+		Protocol: "http",
+		Config: dsl.ScriptConfig{
+			BaseURL: "{{env.SCHEME}}://scheme-secret.internal/v1/admin",
+			HTTP: dsl.HTTPConfig{
+				Version:   "3",
+				UserAgent: "CustomAgent https://http-ua-secret.internal/v1",
+				QUIC:      rawQUIC,
+				Auth: dsl.AuthConfig{
+					Hosts: []string{"*.authhost-secret.internal", "10.24.8.9:8080/v1/admin"},
+				},
+			},
+			WebRuntime: dsl.WebRuntimeConfig{
+				SourceIPs: []string{"10.24.55.10/24", "https://sourceip-secret.internal/admin?u=alice"},
+				NetworkProfiles: []dsl.NetworkProfileWeight{
+					{Name: "Profile https://netprof-secret.internal/wan", Weight: 1},
+				},
+				DataFormatting: dsl.DataFormattingConfig{
+					Chain: []dsl.DFETransform{{
+						Type:    "json",
+						Options: map[string]string{"endpoint": "https://dfe-secret.internal/api"},
+					}},
+				},
+			},
+			Browser: dsl.BrowserConfig{
+				Timezone: "bad\\\"SecretCorp_TZ",
+				Session: &dsl.BrowserSessionConfig{
+					Identities: []dsl.BrowserIdentity{
+						{Username: "observer@identity-secret.internal", Password: "p1"},
+						{Username: "observer@identity-secret.internal", Password: "p2"},
+					},
+				},
+			},
+			BrowserEmulation: &dsl.BrowserEmulationConfig{
+				Mode:            "custom",
+				CustomUserAgent: "BrowserEmu https://emu-ua-secret.internal/v1",
+			},
+			Results: dsl.ResultsConfig{
+				CSVExports: []dsl.CSVExport{{
+					ID:         "exp1",
+					FileName:   "out.csv",
+					ActionName: "Step https://csv-action-secret.internal/v1",
+					Columns: []dsl.CSVExportColumn{{
+						Name:         "col1",
+						DefaultValue: ptrString("https://csv-def-secret.internal/v1"),
+					}},
+				}},
+			},
+			JavaVuser: dsl.JavaVuserConfig{
+				AdditionalVMParameters: []string{"-Dsecret.url=https://vm-prop-secret.internal", "-agentlib:https://vm-arg-secret.internal"},
+			},
+			Kafka: dsl.KafkaConfig{
+				Brokers: []string{"{{var.a}} 10.24.55.99:9092 }}", "{{kafka-secret.internal:9092}}"},
+			},
+			Observability: dsl.ObservabilityConfig{
+				ExternalMetrics: []dsl.ExternalMetricConfig{
+					{
+						Name:       "Prom https://metric-name-secret.internal/m",
+						MetricName: "req_https://10.9.8.7/x",
+						URL:        "//prom-proto-rel.internal:9090/metrics",
+						Format:     "https://format-secret.internal/fmt",
+						Labels:     map[string]string{"env_token": "LABEL_SECRET_VAL"},
+					},
+					{
+						Name:   "Valid Prom",
+						URL:    "https://prom-valid.internal:9090/metrics",
+						Format: "openmetrics-v1",
+					},
+				},
+			},
+		},
+		Init: []dsl.Action{{
+			Name:   "Init DB",
+			Type:   "SELECT",
+			Target: "db.internal:5432/prod_db",
+		}},
+		Actions: []dsl.Action{
+			{
+				Name:   "Case post",
+				Type:   "post",
+				Target: "user:secretpass@cred-target.internal",
+			},
+			{
+				Name:   "SecretActionHTTP3",
+				Type:   "http_request",
+				Target: "http://action-http3-secret.internal/plain",
+			},
+			{
+				Name: "Switch Block",
+				Type: "control_switch",
+				Control: &dsl.ControlFlow{
+					Cases: []dsl.SwitchCase{{
+						Steps: []dsl.Action{{Name: "Lookup user profile", Type: "http_request", Method: "POST", Target: "text:Admin Secret Payload"}},
+					}},
+					Default: []dsl.Action{{Name: "Default Step", Type: "HTTP_SEQUENCE"}},
+				},
+			},
+		},
+		Teardown: []dsl.Action{{
+			Name:   "Close",
+			Type:   "FTP_COMMAND",
+			Target: "{{env.HOST}} https://tpl-secret.internal:8443/private }}",
+		}},
+	}
+	hardenedCtxJSON, err := buildMinimizedAIAgentContext(hardenedScript, AIAgentPageContext{
+		Workspace:         "debug",
+		ActiveTab:         "action-list",
+		ActiveGroup:       "https://group-secret.internal/x",
+		SelectedFieldPath: "10.24.8.9:8443",
+		SelectedAction:    &AIAgentSelectedActionRef{Phase: "actions", ActionIndex: 2, StepPath: []string{"cases[0].steps[0]"}},
+		DebugContext: &AIAgentDebugContextInput{
+			Phase:             "teardown",
+			ActionName:        "Lookup user profile",
+			DiagnosisCategory: "corp-db.internal:5432",
+			DiagnosisCause:    "dial tcp postgres:5432; host=10.24.8.9 upstream=10.24.8.9:8443/v1/auth?token=BAD_PATH [10.24.8.9:8443]. 10.24.8.9/24 fe80::1%eth0 lookup _grpc._tcp.internal.corp: no such host; Account lookup failed",
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(hardened): %v", err)
+	}
+	for _, secret := range []string{
+		"quic-secret.internal",
+		"quic_key_secret.internal",
+		"name-secret.internal",
+		"scheme-secret.internal",
+		"http-ua-secret.internal",
+		"emu-ua-secret.internal",
+		"netprof-secret.internal",
+		"csv-action-secret.internal",
+		"csv-def-secret.internal",
+		"vm-prop-secret.internal",
+		"vm-arg-secret.internal",
+		"sourceip-secret.internal",
+		"10.24.55.10",
+		"authhost-secret.internal",
+		"SecretCorp_TZ",
+		"secretpass",
+		"cred-target.internal",
+		"SecretActionHTTP3",
+		"action-http3-secret.internal",
+		"dfe-secret.internal",
+		"identity-secret.internal",
+		"10.24.55.99",
+		"kafka-secret.internal",
+		"metric-name-secret.internal",
+		"format-secret.internal",
+		"prom-valid.internal",
+		"10.9.8.7",
+		"prom-proto-rel.internal",
+		"LABEL_SECRET_VAL",
+		"db.internal",
+		"prod_db",
+		"Admin Secret Payload",
+		"tpl-secret.internal",
+		"group-secret.internal",
+		"10.24.8.9",
+		"BAD_PATH",
+		"/v1/auth",
+		"fe80::1%eth0",
+		"corp-db.internal",
+		"postgres:5432",
+		"_grpc._tcp.internal.corp",
+	} {
+		if strings.Contains(hardenedCtxJSON, secret) {
+			t.Fatalf("hardened context leaked %q: %s", secret, hardenedCtxJSON)
+		}
+	}
+	if !strings.Contains(hardenedCtxJSON, "Lookup user profile") || !strings.Contains(hardenedCtxJSON, "Account lookup failed") {
+		t.Fatalf("expected English lookup phrases preserved cleanly: %s", hardenedCtxJSON)
+	}
+	var ctxHard aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(hardenedCtxJSON), &ctxHard)
+	if ctxHard.Config.Observability.ExternalMetrics[0].URL != "//<host>:9090" {
+		t.Fatalf("expected protocol-relative URL masked to //<host>:9090, got %q", ctxHard.Config.Observability.ExternalMetrics[0].URL)
+	}
+	if ctxHard.Config.Observability.ExternalMetrics[0].Format != "" {
+		t.Fatalf("expected unsafe ExternalMetrics Format cleared, got %q", ctxHard.Config.Observability.ExternalMetrics[0].Format)
+	}
+	if ctxHard.Config.Observability.ExternalMetrics[1].Format != "openmetrics-v1" {
+		t.Fatalf("expected safe ExternalMetrics Format preserved, got %q", ctxHard.Config.Observability.ExternalMetrics[1].Format)
+	}
+	if len(ctxHard.ValidationWarnings) == 0 || !strings.Contains(strings.Join(ctxHard.ValidationWarnings, "\n"), "config.http.quic.<unsupported>") {
+		t.Fatalf("expected sanitized QUIC config warning, got %v", ctxHard.ValidationWarnings)
+	}
+	if !strings.Contains(strings.Join(ctxHard.ValidationWarnings, "\n"), "source_ips[0]") {
+		t.Fatalf("expected index [0] preserved in config validation warning, got %v", ctxHard.ValidationWarnings)
+	}
+	if ctxHard.Config.Observability.ExternalMetrics[0].Labels["env_token"] != aiAgentPresentHeaderSentinel {
+		t.Fatalf("expected metric label redacted, got %+v", ctxHard.Config.Observability.ExternalMetrics[0].Labels)
+	}
+	if ctxHard.Config.WebRuntime.DataFormatting.Chain[0].Options["endpoint"] != aiAgentPresentHeaderSentinel {
+		t.Fatalf("expected DFE option redacted, got %+v", ctxHard.Config.WebRuntime.DataFormatting.Chain[0].Options)
+	}
+	if ctxHard.SelectedAction == nil || ctxHard.SelectedAction.ActionSpec == nil || ctxHard.SelectedAction.ActionSpec.Type != "POST" {
+		t.Fatalf("expected switch case child resolved with POST spec, got %+v", ctxHard.SelectedAction)
+	}
+	// Case-variant direct spec lookup checks (Finding 6 & Finding 9).
+	initCtxJSON, err := buildMinimizedAIAgentContext(hardenedScript, AIAgentPageContext{
+		ActiveTab:      "action-list",
+		SelectedAction: &AIAgentSelectedActionRef{Phase: "init", ActionIndex: 0},
+	})
+	if err != nil {
+		t.Fatalf("init context failed: %v", err)
+	}
+	var ctxInit aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(initCtxJSON), &ctxInit)
+	if ctxInit.SelectedAction == nil || ctxInit.SelectedAction.ActionSpec == nil {
+		t.Fatalf("expected uppercase SELECT spec resolved, got %+v", ctxInit.SelectedAction)
+	}
+	childTyped := buildSequenceChildActionContext("actions", 0, []string{"requests[0]"}, map[string]any{
+		"type":       "https://bad-type.internal/v1",
+		"extractors": []dsl.Extractor{{Source: "body", Type: "jsonpath"}},
+		"assertions": []dsl.Assertion{{Source: "body"}},
+	})
+	if childTyped == nil || strings.Contains(childTyped.Type, "bad-type.internal") || len(childTyped.Extractors) != 1 || childTyped.AssertionCount != 1 {
+		t.Fatalf("unexpected typed sequence child context: %+v", childTyped)
+	}
+	escapedWarn := sanitizeValidationWarningText(`config.browser.timezone "bad\"SecretCorp_TZ_Tail" is not a valid IANA timezone`)
+	if strings.Contains(escapedWarn, "SecretCorp_TZ_Tail") || !strings.Contains(escapedWarn, `"<host>"`) {
+		t.Fatalf("escaped quote warning leaked or malformed: %q", escapedWarn)
+	}
+	enumWarn := sanitizeValidationWarningText(`config.http.version "auto+h3" is supported; "bad\"secret.internal" is invalid`)
+	if strings.Contains(enumWarn, "secret.internal") || !strings.Contains(enumWarn, `"auto+h3"`) {
+		t.Fatalf("expected enum hint preserved and escaped secret redacted: %q", enumWarn)
+	}
+	round3Scrub := sanitizeFreeTextForAIAgent(
+		"[10.24.8.9]/v1 [10.24.8.9:8443]/v1 [::ffff:10.24.8.9]/v1 [corp.internal]/v1 Calling backend:8080/v1/admin?token=xyz `10.24.8.9` `corp-db.internal` {{10.24.8.9}} {{kafka-secret.internal:9092}} {{ env.SCHEME }}://spaced-tpl-secret.internal/v1/admin",
+		240,
+	)
+	for _, secret := range []string{"10.24.8.9", "corp.internal", "backend", "xyz", "corp-db.internal", "kafka-secret.internal", "spaced-tpl-secret.internal"} {
+		if strings.Contains(round3Scrub, secret) {
+			t.Fatalf("round-3 scrub leaked %q in %q", secret, round3Scrub)
+		}
+	}
+	if !strings.Contains(round3Scrub, "{{<host>:9092}}") || !strings.Contains(round3Scrub, "<host>:8080") {
+		t.Fatalf("expected ports preserved beside <host> in round-3 scrub: %q", round3Scrub)
+	}
+	if safeTpl := sanitizeFreeTextForAIAgent("{{env.HOST}} {{var.token}} [corp-db.internal:5432] /api/v1/users/secret?token=xyz secret-path.internal/api", 240); !strings.Contains(safeTpl, "{{env.HOST}}") || strings.Contains(safeTpl, "corp-db.internal") || strings.Contains(safeTpl, "/users/secret") || strings.Contains(safeTpl, "secret-path.internal") {
+		t.Fatalf("unexpected template/path scrub result: %q", safeTpl)
+	}
+
+	// Round-4 regressions: non-scheme URL prefixes, &/# separators, unbalanced braces, 2001:db8:::,
+	// soap_request/java_http_request fallback, JavaHTTP/path config sanitization, and branch StepPaths.
+	round4Scrub := sanitizeFreeTextForAIAgent(
+		"-Dhttps://vm-arg-secret.internal/v1/admin?token=xyz -https://dash.internal/a {scheme}://brace.internal/b ${scheme}://dollar.internal/c ://noscheme.internal/d {{a}b}}://nested.internal/e",
+		240,
+	)
+	for _, secret := range []string{"vm-arg-secret.internal", "dash.internal", "brace.internal", "dollar.internal", "noscheme.internal", "nested.internal", "token=xyz"} {
+		if strings.Contains(round4Scrub, secret) {
+			t.Fatalf("round-4 URL scrub leaked %q in %q", secret, round4Scrub)
+		}
+	}
+	round4Tokens := sanitizeFreeTextForAIAgent(
+		"host=10.24.8.9&port=8443 upstream=corp-db.internal&region=east 10.24.8.9#frag corp-db.internal#frag {{10.24.8.9} {corp-db.internal}} 2001:db8:::",
+		240,
+	)
+	for _, secret := range []string{"10.24.8.9", "corp-db.internal", "2001:db8"} {
+		if strings.Contains(round4Tokens, secret) {
+			t.Fatalf("round-4 separator/brace/IPv6 scrub leaked %q in %q", secret, round4Tokens)
+		}
+	}
+	if spec := summarizeActionSpecForAIAgent("soap_request", ""); spec == nil || spec.Type != "POST" {
+		t.Fatalf("expected soap_request fallback to POST spec, got %+v", spec)
+	}
+	if spec := summarizeActionSpecForAIAgent("java_http_request", "PUT"); spec == nil || spec.Type != "PUT" {
+		t.Fatalf("expected java_http_request fallback to PUT spec, got %+v", spec)
+	}
+	pathScript := &dsl.Script{
+		Name:     "PathConfigTest",
+		Protocol: "java_http",
+		Config: dsl.ScriptConfig{
+			HTTP: dsl.HTTPConfig{
+				TLS: dsl.TLSConfig{
+					ClientCertFile: "/etc/secret/client.crt",
+					ClientKeyFile:  "/etc/secret/client.key",
+					CACertFile:     "/etc/secret/ca.crt",
+				},
+			},
+			GRPC: dsl.GRPCConfig{ProtoFiles: []string{"/opt/secret/proto/auth.proto"}},
+			Network: dsl.NetworkConfig{
+				BaseDN: "dc=secretcorp,dc=internal",
+			},
+			JavaHTTP: dsl.JavaHTTPConfig{
+				ObjectSchema:    "com.secret https://schema-secret.internal/v1",
+				RequestMapping:  map[string]string{"req": "https://reqmap-secret.internal/v1"},
+				ResponseMapping: map[string]string{"tok": `token=([^;\r\n]+)`},
+			},
+			JavaVuser: dsl.JavaVuserConfig{
+				RunnerCommand:            "/opt/runner/secret-cmd",
+				HarnessJar:               "/opt/runner/secret-harness.jar",
+				Classpath:                []string{"/opt/secret/lib/app.jar"},
+				WorkDir:                  "/var/lib/secret-work",
+				JDKHome:                  "/opt/secret-jdk",
+				AdditionalVMParameters: []string{"-Dhttps://vm-prop-secret.internal/v1=val", "-Dhttps://vm-arg-secret.internal/v1"},
+			},
+			Browser: dsl.BrowserConfig{
+				HARArtifactDir: "/var/har/secret-dir",
+				ClientCertificates: []dsl.BrowserClientCertificate{{
+					Origin:   "https://cert.internal",
+					CertPath: "/etc/secret/b.crt",
+					KeyPath:  "/etc/secret/b.key",
+					PfxPath:  "/etc/secret/b.pfx",
+				}},
+			},
+			Kafka: dsl.KafkaConfig{
+				TLS: &dsl.KafkaTLSConfig{
+					ClientCertFile: "/etc/secret/kafka.crt",
+					ClientKeyFile:  "/etc/secret/kafka.key",
+					CACertFile:     "/etc/secret/kafka-ca.crt",
+				},
+			},
+			Results: dsl.ResultsConfig{
+				PropertyAnalytics: []dsl.PropertyAnalytics{{
+					Name:       "prop https://pa-secret.internal",
+					Extraction: "regex_https://pa-ext-secret.internal",
+					Values:     []string{"val_10.24.8.9"},
+				}},
+				CSVExports: []dsl.CSVExport{{
+					ID:         "csv_10.24.8.9",
+					FileName:   "/tmp/secret-export/out.csv",
+					ActionName: "Step https://csv-step.internal",
+					Columns: []dsl.CSVExportColumn{{
+						Name:       "col_10.24.8.9",
+						Extraction: "ext_https://csv-ext.internal",
+						Metric:     "met_10.24.8.9",
+					}},
+				}},
+			},
+		},
+		Actions: []dsl.Action{
+			{
+				Name: "IfBlock",
+				Type: "control_if",
+				Control: &dsl.ControlFlow{
+					Else: []dsl.Action{{Name: "ElseStep", Type: "GET", Target: "https://else.internal/e"}},
+				},
+			},
+			{
+				Name: "SwitchBlock",
+				Type: "control_switch",
+				Control: &dsl.ControlFlow{
+					Cases:   []dsl.SwitchCase{{Steps: []dsl.Action{{Name: "CaseStep", Type: "GET", Target: "https://case.internal/c"}}}},
+					Default: []dsl.Action{{Name: "DefaultStep", Type: "POST", Target: "https://def.internal/d"}},
+				},
+			},
+			{
+				Name: "ParallelBlock",
+				Type: "control_parallel",
+				Control: &dsl.ControlFlow{
+					Branches: []dsl.ParallelBranch{{Steps: []dsl.Action{{Name: "BranchStep", Type: "GET", Target: "https://branch.internal/b"}}}},
+				},
+			},
+		},
+	}
+	pathEncoded, err := buildMinimizedAIAgentContext(pathScript, AIAgentPageContext{})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(pathScript): %v", err)
+	}
+	for _, secret := range []string{
+		"/etc/secret",
+		"/opt/secret",
+		"/opt/runner",
+		"/var/lib/secret-work",
+		"/opt/secret-jdk",
+		"/var/har/secret-dir",
+		"/tmp/secret-export",
+		"secretcorp",
+		"schema-secret.internal",
+		"reqmap-secret.internal",
+		"vm-prop-secret.internal",
+		"vm-arg-secret.internal",
+		"pa-secret.internal",
+		"pa-ext-secret.internal",
+		"csv-step.internal",
+		"csv-ext.internal",
+		"10.24.8.9",
+		`token=([^;`,
+	} {
+		if strings.Contains(pathEncoded, secret) {
+			t.Fatalf("path config context leaked %q: %s", secret, pathEncoded)
+		}
+	}
+	for _, tc := range []struct {
+		actionIdx int
+		stepPath  []string
+		wantName  string
+	}{
+		{0, []string{"else[0]"}, "ElseStep"},
+		{1, []string{"case[0][0]"}, "CaseStep"},
+		{1, []string{"default[0]"}, "DefaultStep"},
+		{2, []string{"branches[0].steps[0]"}, "BranchStep"},
+	} {
+		branchJSON, branchErr := buildMinimizedAIAgentContext(pathScript, AIAgentPageContext{
+			ActiveTab: "action-list",
+			SelectedAction: &AIAgentSelectedActionRef{
+				Phase:       "actions",
+				ActionIndex: tc.actionIdx,
+				StepPath:    tc.stepPath,
+			},
+		})
+		if branchErr != nil {
+			t.Fatalf("resolve %v failed: %v", tc.stepPath, branchErr)
+		}
+		var ctxBranch aiAgentMinimizedContext
+		_ = json.Unmarshal([]byte(branchJSON), &ctxBranch)
+		if ctxBranch.SelectedAction == nil || ctxBranch.SelectedAction.Name != tc.wantName {
+			t.Fatalf("resolve %v: got %+v, want Name=%q", tc.stepPath, ctxBranch.SelectedAction, tc.wantName)
+		}
+	}
+
+	// Round-5 regressions: context-aware & query tails, JMS TLS & JVM flags, Windows/relative CSV paths,
+	// non-hostname prefix bypasses, placeholder adjacency/scheme dots/IPv6 >5-digit ports, and SOAP unquoted templates.
+	round5Scrub := sanitizeFreeTextForAIAgent(
+		"-Dhttps://vm-arg-secret.internal/v1/admin?token=xyz&api_key=SECRET123 "+
+			"10.24.8.9:8443/v1/auth?token=BAD_TOKEN&code=LEAKED_CODE "+
+			"{scheme}://brace.internal/b?token=x&code=LEAKED "+
+			"://noscheme.internal/d?token=x&code=LEAKED "+
+			"corp-db.internal/v1/auth?token=x&code=LEAKED "+
+			"/api/v1/users?token=x&code=LEAKED "+
+			"mime=text/plain&host=corp-db.internal "+
+			"config.10.24.8.9/v1/admin?token=xyz actions[0].10.24.8.9 script.secret-corp.internal/api "+
+			"secret.internal[2001:db8::1] secret.internal{{env.SCHEME}}://evil.internal/v1 secret.internal\x00APEX_HOST\x00 "+
+			"secret.internalhttps://10.24.8.9/v1 my-app.internal+http://10.24.8.9/v1 "+
+			"[2001:db8::1]:123456/secret/path?token=xyz val_10.24.8.9/v1/admin?token=xyz "+
+			"v1/endpoint?host=corp-db.internal&region=east foo?bar=1&host=corp-db.internal&region=east "+
+			"api/v1/users?token=SECRET123 url=api/v1/secret?host=corp-db.internal&region=east "+
+			"api.prod.internal:65536/v1/admin?token=xyz corp-db.internal:99999 corp-db.internal:0 "+
+			"{{corp-db.internal}}/v1/secret [2001:db8::1]secret.internal[2001:db8::2] "+
+			"[2001:db8::1]corp-db.internal{{env.SCHEME}}://evil.internal/v1 HTTP/1.1 exit_code:0 "+
+			"user:secretpass@[2001:db8::1] user:secretpass@[2001:db8::1]:8443/v1/auth?token=xyz "+
+			"proxy=alice:secretpass@[2001:db8::1]:8443 user:secretpass@{{env.SCHEME}}://evil.internal/v1 "+
+			"[localhost]/v1/secret dial [db-prod]/v1/secret [corp.internal]/v1 [10.24.8.9]/v1 "+
+			"{{[2001:db8::1]}}/v1/secret {[2001:db8::1]}/v1/secret {{[2001:db8::1]}}:99999/v1/secret",
+		2048,
+	)
+	for _, secret := range []string{
+		"vm-arg-secret.internal",
+		"SECRET123",
+		"10.24.8.9",
+		"BAD_TOKEN",
+		"LEAKED_CODE",
+		"LEAKED",
+		"brace.internal",
+		"noscheme.internal",
+		"corp-db.internal",
+		"api.prod.internal",
+		"65536",
+		"99999",
+		"/api/v1/users",
+		"api/v1/secret",
+		"v1/endpoint",
+		"secret-corp.internal",
+		"secret.internal",
+		"evil.internal",
+		"2001:db8::1",
+		"2001:db8::2",
+		"/secret/path",
+		"/v1/admin",
+		"/v1/secret",
+		"token=xyz",
+		"secretpass",
+		"alice:",
+		"localhost",
+		"db-prod",
+		"corp.internal",
+		"\x00",
+	} {
+		if strings.Contains(round5Scrub, secret) {
+			t.Fatalf("round-5 scrub leaked %q in %q", secret, round5Scrub)
+		}
+	}
+	if !strings.Contains(round5Scrub, "[<host>]") || !strings.Contains(round5Scrub, "mime=text/plain&host=<host>") || !strings.Contains(round5Scrub, "HTTP/1.1") || !strings.Contains(round5Scrub, "exit_code:0") {
+		t.Fatalf("expected bracketed host sentinel, non-query key=val, protocol tokens, and exit_code:0 preserved: %q", round5Scrub)
+	}
+	if got := maskURLForAIAgent("secret.internal://api"); got != "<host>" {
+		t.Fatalf("expected dotted scheme masked to <host>, got %q", got)
+	}
+	if got := maskURLForAIAgent("secret.internal://"); got != "<host>" {
+		t.Fatalf("expected empty dotted scheme URL masked to <host>, got %q", got)
+	}
+	round5Script := &dsl.Script{
+		Name:     "Round5Config",
+		Protocol: "jms",
+		Config: dsl.ScriptConfig{
+			JMS: dsl.JMSConfig{
+				Provider:    "solace",
+				MessageVPN:  "vpn-https://jms-vpn.internal",
+				Destination: "queue/orders.10.24.8.9/https://jms-dest.internal/q",
+				TLS: &dsl.JMSTLSConfig{
+					CACertSecret:  "https://ca-secret.internal/ca.pem",
+					TrustStoreRef: "/etc/secret/solace/truststore.jks",
+				},
+			},
+			JavaVuser: dsl.JavaVuserConfig{
+				AdditionalVMParameters: []string{
+					"-dmy.prop=SECRET_LOWER_VAL",
+					"-javaagent:/opt/secret/agent.jar",
+					"-Xloggc:/var/log/secret/gc.log",
+					"-javaagent:lib/secret.jar=token=SECRET_AGENT",
+					"-XX:+UseG1GC",
+				},
+			},
+			Kafka: dsl.KafkaConfig{
+				Topic:      "topic-https://kafka-topic.internal",
+				Schema:     `{"$id":"https://schema-id-secret.internal/v1/order.avsc","type":"record"}`,
+				OAuthScope: "https://oauth-scope-secret.internal/.default",
+				OAuth: &dsl.KafkaOAuthConfig{
+					Mode:     "client_credentials",
+					TokenURL: "https://idp.internal/token",
+					ClientID: "kafka-app",
+					Scope:    "api://corp-kafka-app.internal/.default",
+				},
+			},
+			EventHubs: dsl.EventHubsConfig{
+				EventHub:      "hub-https://eh-secret.internal",
+				ConsumerGroup: "cg-10.24.8.9",
+				PartitionKey:  "pk-https://pk-secret.internal",
+				PartitionID:   "pid-corp.internal",
+			},
+			WebSocket: dsl.WebSocketConfig{
+				Subprotocol: "subproto-https://ws-proto.internal",
+			},
+			NativeServices: &dsl.NativeServicesConfig{
+				LiveTables: []dsl.NativeLiveTableRequirement{{
+					Alias:      "tbl_10.24.8.9",
+					Operations: []string{"read"},
+				}},
+			},
+			RunLogic: dsl.RunLogicConfig{
+				Blocks: []dsl.RunLogicBlock{{
+					Name:     "Block https://runlogic-secret.internal",
+					Children: []dsl.RunLogicChild{{Action: "Act_10.24.8.9"}},
+				}},
+			},
+			Results: dsl.ResultsConfig{
+				CSVExports: []dsl.CSVExport{
+					{ID: "win", FileName: `C:\secret-export\out.csv`},
+					{ID: "rel", FileName: `secret-dir/out.csv`},
+					{ID: "ok", FileName: `orders.csv`},
+				},
+			},
+		},
+	}
+	round5CtxJSON, err := buildMinimizedAIAgentContext(round5Script, AIAgentPageContext{})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(round5Script): %v", err)
+	}
+	for _, secret := range []string{
+		"ca-secret.internal",
+		"/etc/secret/solace/truststore.jks",
+		"jms-vpn.internal",
+		"jms-dest.internal",
+		"SECRET_LOWER_VAL",
+		"/opt/secret/agent.jar",
+		"/var/log/secret/gc.log",
+		"lib/secret.jar",
+		"SECRET_AGENT",
+		"secret-export",
+		"secret-dir",
+		"kafka-topic.internal",
+		"schema-id-secret.internal",
+		"oauth-scope-secret.internal",
+		"corp-kafka-app.internal",
+		"eh-secret.internal",
+		"pk-secret.internal",
+		"pid-corp.internal",
+		"ws-proto.internal",
+		"runlogic-secret.internal",
+		"10.24.8.9",
+	} {
+		if strings.Contains(round5CtxJSON, secret) {
+			t.Fatalf("round-5 config context leaked %q: %s", secret, round5CtxJSON)
+		}
+	}
+	if !strings.Contains(round5CtxJSON, "-XX:+UseG1GC") || !strings.Contains(round5CtxJSON, `"orders.csv"`) {
+		t.Fatalf("expected safe JVM GC flag and plain export filename kept: %s", round5CtxJSON)
+	}
+	soapScript := &dsl.Script{
+		Name:     "Round6SOAP",
+		Protocol: "soap",
+		Config: dsl.ScriptConfig{
+			SOAP: dsl.SOAPConfig{
+				Version: "1.1",
+				WSSecurity: &dsl.SOAPWSSecurityConfig{
+					UsernameToken: &dsl.SOAPUsernameTokenConfig{
+						Username: "{{corp\nsecret_user}}",
+						Password: "{{corp_secret_pass}}",
+					},
+				},
+			},
+		},
+		Actions: []dsl.Action{{
+			Name:   "GetOrder",
+			Type:   "soap_request",
+			Target: "https://soap.internal/service",
+		}},
+	}
+	soapCtxJSON, soapErr := buildMinimizedAIAgentContext(soapScript, AIAgentPageContext{})
+	if soapErr != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(soapScript): %v", soapErr)
+	}
+	for _, secret := range []string{"secret_user", "corp_secret_pass", "corp"} {
+		if strings.Contains(soapCtxJSON, secret) {
+			t.Fatalf("soap validation warning leaked %q: %s", secret, soapCtxJSON)
+		}
+	}
+	var ctxSoap aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(soapCtxJSON), &ctxSoap)
+	if !strings.Contains(strings.Join(ctxSoap.ValidationWarnings, "\n"), "template {{<redacted>}} is not resolved") {
+		t.Fatalf("expected redacted unresolved template warning in soap context: %v", ctxSoap.ValidationWarnings)
+	}
+	passWarn := sanitizeValidationWarningText("config.soap.ws_security.username_token.password: template {{corp\nsecret_pass}} is not resolved here and would be sent literally; use a literal value or a {{secret.NAME}} reference")
+	if strings.Contains(passWarn, "secret_pass") || strings.Contains(passWarn, "corp") || !strings.Contains(passWarn, "template {{<redacted>}} is not resolved") {
+		t.Fatalf("expected soap password template warning redacted, got %q", passWarn)
+	}
+
+	retryOrig := []string{"https://retry-secret.internal/v1?k=SECRET"}
+	round7Script := &dsl.Script{
+		Name:     "Round7Config",
+		Protocol: "sap_gui",
+		Config: dsl.ScriptConfig{
+			SAPGUI: dsl.SAPGUIConfig{
+				Client:   "https://sap-secret.internal:8443/corp?token=XYZ",
+				Language: "10.24.8.9",
+			},
+			HTTP: dsl.HTTPConfig{
+				Version: "https://http-secret.internal/v1",
+				DefaultHeaderList: dsl.HeaderList{
+					{Name: "X-https://hdrname-secret.internal", Value: "secret-val"},
+				},
+			},
+			JavaHTTP: dsl.JavaHTTPConfig{
+				ExtractorType: "https://ext-secret.internal/v1",
+			},
+			JavaVuser: dsl.JavaVuserConfig{
+				ParamLeftBrace:  "{10.24.8.9}",
+				ParamRightBrace: "10.24.8.9",
+			},
+			ErrorHandling: dsl.ErrorHandlingConfig{
+				RetryOn: retryOrig,
+			},
+			Log: dsl.LogConfig{
+				ExtendedOptions: []string{"https://logopt-secret.internal"},
+			},
+			RunLogic: dsl.RunLogicConfig{
+				Blocks: []dsl.RunLogicBlock{{
+					Mode:     "https://mode-secret.internal",
+					Children: []dsl.RunLogicChild{{Action: "Act1"}},
+				}},
+			},
+			Kafka: dsl.KafkaConfig{
+				Properties: map[string]string{
+					"https://broker-secret.internal:9092": "secret-val",
+				},
+			},
+			Appium: dsl.AppiumConfig{
+				Capabilities: map[string]any{
+					"https://cap-secret.internal": "cap-val",
+				},
+			},
+		},
+	}
+	round7CtxJSON, round7Err := buildMinimizedAIAgentContext(round7Script, AIAgentPageContext{})
+	if round7Err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(round7Script): %v", round7Err)
+	}
+	for _, secret := range []string{
+		"sap-secret.internal",
+		"token=XYZ",
+		"10.24.8.9",
+		"http-secret.internal",
+		"hdrname-secret.internal",
+		"ext-secret.internal",
+		"retry-secret.internal",
+		"logopt-secret.internal",
+		"mode-secret.internal",
+		"broker-secret.internal:9092",
+		"cap-secret.internal",
+	} {
+		if strings.Contains(round7CtxJSON, secret) {
+			t.Fatalf("round-7 config context leaked %q: %s", secret, round7CtxJSON)
+		}
+	}
+	if retryOrig[0] != "https://retry-secret.internal/v1?k=SECRET" {
+		t.Fatalf("expected caller RetryOn slice unmutated, got %v", retryOrig)
+	}
+	var ctxRound7 aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(round7CtxJSON), &ctxRound7)
+	if _, ok := ctxRound7.Config.Kafka.Properties["https://<host>"]; !ok {
+		t.Fatalf("expected clean masked Kafka map key without double <host>, got %+v", ctxRound7.Config.Kafka.Properties)
+	}
+	if _, ok := ctxRound7.Config.Appium.Capabilities["https://<host>"]; !ok {
+		t.Fatalf("expected clean masked Appium capability key without double <host>, got %+v", ctxRound7.Config.Appium.Capabilities)
+	}
+
+	// Round-8 regressions: <host>-prefixed residual strings + truncation, map-key double-scrub,
+	// = inside userinfo passwords, userinfo before brace-IPv6/single-label hosts, and brace-closed non-IPv6 bracket authorities.
+	round8Scrub := sanitizeFreeTextForAIAgent(
+		"alice:dGVzdA==@[2001:db8::1]:8443 proxy=alice:dGVzdA==@[2001:db8::1]:8443 "+
+			"alice:sec=ret@{{env.SCHEME}}://evil.internal/v1 alice:dGVzdA==@corp.internal "+
+			"user:secretpass@{{[2001:db8::1]}}/v1/secret user:secretpass@{{[2001:db8::1]}} "+
+			"dial user:secretpass@db-prod user:secretpass@db-prod "+
+			"{{[corp.internal]}}:8443/v1/secret {{[localhost]}}/v1/secret {[localhost]}/v1/secret dial {[db-prod]}/v1/secret",
+		2048,
+	)
+	for _, secret := range []string{
+		"alice:",
+		"dGVzdA",
+		"sec=ret",
+		"user:",
+		"secretpass",
+		"2001:db8::1",
+		"evil.internal",
+		"corp.internal",
+		"db-prod",
+		"localhost",
+		"/v1/secret",
+	} {
+		if strings.Contains(round8Scrub, secret) {
+			t.Fatalf("round-8 scrub leaked %q in %q", secret, round8Scrub)
+		}
+	}
+	if !strings.Contains(round8Scrub, "proxy=<host>:8443") || !strings.Contains(round8Scrub, "[<host>]:8443") {
+		t.Fatalf("expected safe key= and bracketed port preserved in round-8 scrub: %q", round8Scrub)
+	}
+	round8ConfigScript := &dsl.Script{
+		Name:     "Round8Config",
+		Protocol: "sap_gui",
+		Config: dsl.ScriptConfig{
+			SAPGUI: dsl.SAPGUIConfig{
+				Client: "<host> https://secret-corp.internal:8443/v1/admin?token=LEAK",
+			},
+			HTTP: dsl.HTTPConfig{
+				DefaultHeaderList: dsl.HeaderList{
+					{Name: "X-<host>-https://hdr-secret.internal/v1?k=SECRET", Value: "v"},
+				},
+			},
+			ErrorHandling: dsl.ErrorHandlingConfig{
+				RetryOn: []string{"<host> dial corp-db.internal:5432 10.24.8.9"},
+			},
+			Log: dsl.LogConfig{
+				ExtendedOptions: []string{"<host> " + strings.Repeat("A", 5000)},
+			},
+		},
+	}
+	round8CtxJSON, round8Err := buildMinimizedAIAgentContext(round8ConfigScript, AIAgentPageContext{})
+	if round8Err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(round8ConfigScript): %v", round8Err)
+	}
+	for _, secret := range []string{"secret-corp.internal", "token=LEAK", "hdr-secret.internal", "k=SECRET", "corp-db.internal:5432", "10.24.8.9"} {
+		if strings.Contains(round8CtxJSON, secret) {
+			t.Fatalf("round-8 config context leaked %q: %s", secret, round8CtxJSON)
+		}
+	}
+	var ctxRound8 aiAgentMinimizedContext
+	_ = json.Unmarshal([]byte(round8CtxJSON), &ctxRound8)
+	if gotLen := len([]rune(ctxRound8.Config.Log.ExtendedOptions[0])); gotLen > 240 {
+		t.Fatalf("expected <host>-prefixed Log.ExtendedOptions truncated to <=240 runes, got %d", gotLen)
+	}
+
+	// Round-9 regressions: '=' inside userinfo without ':', bracketed/braced userinfo,
+	// and brace-wrapped bracketed single-label host:port ({{[db-prod]}}:8443).
+	round9Scrub := sanitizeFreeTextForAIAgent(
+		"dGVzdA==@[2001:db8::1]:8443 dGVzdA==@corp.internal proxy=dGVzdA==@[2001:db8::1]:8443 "+
+			"dial dGVzdA==@db-prod dial user=alice@db-prod [alice=secret]@[2001:db8::1] "+
+			"{{dGVzdA==}}@[2001:db8::1] {{[db-prod]}}:8443 {[db-prod]}:8443 {{[db-prod]}}:99999 "+
+			"{{[redis]}}:6379/v1/admin {[redis]}:6379/v1/admin {{[redis]}}:99999/v1/admin "+
+			"[redis]:99999/v1/admin {{[redis]}}:6379 {[redis]}:6379 [redis]:6379 "+
+			"{{[redis]:99999}}/v1/admin {[redis]:99999}/v1/admin {[redis]}:6379}/v1/admin "+
+			"{{[redis]}}:99999}/v1/admin [redis:99999] [redis:99999]/v1/admin {{[redis:99999]}} "+
+			"Calling redis:99999/v1/admin db-prod:99999/v1/admin {{redis}}:99999/v1/admin redis:0/v1/admin "+
+			"[1234]:6379 [config.http.tls.min_version]:6379 [actions[0].target] config.http.request_timeout_ms:5000",
+		2048,
+	)
+	for _, secret := range []string{
+		"dGVzdA",
+		"corp.internal",
+		"db-prod",
+		"redis",
+		"/v1/admin",
+		"alice",
+		"secret",
+		"2001:db8::1",
+		"99999",
+	} {
+		if strings.Contains(round9Scrub, secret) {
+			t.Fatalf("round-9 scrub leaked %q in %q", secret, round9Scrub)
+		}
+	}
+	for _, kept := range []string{
+		"proxy=<host>:8443",
+		"[<host>]:8443",
+		"[<host>]:6379",
+		"[1234]:6379",
+		"[config.http.tls.min_version]:6379",
+		"[actions[0].target]",
+		"config.http.request_timeout_ms:5000",
+	} {
+		if !strings.Contains(round9Scrub, kept) {
+			t.Fatalf("expected %q preserved in round-9/11 scrub: %q", kept, round9Scrub)
+		}
+	}
+}

@@ -659,7 +659,29 @@ export interface operations {
           "page_context"?: {
             "active_group"?: string;
             "active_section"?: string;
+            "active_tab"?: string;
+            "data_section"?: string;
+            "debug_context"?: ({
+              "action_index"?: (number) | null;
+              "action_name"?: string;
+              "diagnosis_category"?: string;
+              "diagnosis_cause"?: string;
+              "diagnosis_severity"?: string;
+              "duration_ms"?: number;
+              "phase"?: string;
+              "session_override_paths"?: Array<string>;
+              "status_code"?: number;
+              "success"?: (boolean) | null;
+              "unresolved_variables"?: Array<string>;
+            }) | null;
+            "selected_action"?: ({
+              "action_index"?: number;
+              "phase"?: string;
+              "step_path"?: Array<string>;
+            }) | null;
             "selected_field_path"?: string;
+            "selected_parameter"?: string;
+            "workspace"?: string;
           };
           "project_id"?: string;
           "script"?: ({
