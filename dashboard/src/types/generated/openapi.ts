@@ -56994,6 +56994,7 @@ export interface operations {
                 "pool_id": string;
                 "pool_name": string;
                 "row_count": number;
+                "rows_revision"?: string;
               }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
@@ -71890,6 +71891,7 @@ export interface operations {
                 "pool_id": string;
                 "pool_name": string;
                 "row_count": number;
+                "rows_revision"?: string;
               }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
@@ -114125,6 +114127,7 @@ export interface operations {
                 "pool_id": string;
                 "pool_name": string;
                 "row_count": number;
+                "rows_revision"?: string;
               }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
@@ -143067,6 +143070,7 @@ export interface operations {
                 "pool_id": string;
                 "pool_name": string;
                 "row_count": number;
+                "rows_revision"?: string;
               }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
@@ -183134,6 +183138,7 @@ export interface operations {
                 "pool_id": string;
                 "pool_name": string;
                 "row_count": number;
+                "rows_revision"?: string;
               }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
@@ -217353,6 +217358,7 @@ export interface operations {
                 "pool_id": string;
                 "pool_name": string;
                 "row_count": number;
+                "rows_revision"?: string;
               }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;

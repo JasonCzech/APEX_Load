@@ -46,3 +46,31 @@ func TestReplayPreflightReportsDataSourceIssuesUnderDataSources(t *testing.T) {
 		}
 	}
 }
+
+// A parameter that reads a linked dataset is told where its rows come from,
+// not that the row count is unknown.
+func TestParameterReadingALinkIsToldWhereItsRowsComeFrom(t *testing.T) {
+	script := &dsl.Script{
+		DataSources: []dsl.DataSource{
+			{Name: "users", Type: dsl.DataSourceTypeDataPool, PoolID: "pool-1", PoolName: "Accounts"},
+			{Name: "buyers", Type: dsl.DataSourceTypeDataPool, PoolName: "Buyers"},
+		},
+		Parameters: []dsl.Parameter{
+			{Name: "user", Type: "file", DataSource: "users", Column: "email"},
+			{Name: "buyer", Type: "file", DataSource: "buyers", Column: "id"},
+		},
+	}
+	report := BuildDataSourceFitReport(script)
+	summaries := map[string]string{}
+	for _, item := range report.Items {
+		if item.Parameter != "" {
+			summaries[item.Parameter] = item.Summary
+		}
+	}
+	if got := summaries["user"]; !strings.Contains(got, `Rows come from the data pool "Accounts" when a test is created`) || strings.Contains(got, "row count is unknown") {
+		t.Fatalf("linked parameter summary = %q", got)
+	}
+	if got := summaries["buyer"]; !strings.Contains(got, "must be chosen again") {
+		t.Fatalf("unresolved parameter summary = %q", got)
+	}
+}

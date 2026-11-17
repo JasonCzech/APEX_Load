@@ -445397,6 +445397,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -468981,6 +468983,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -550954,6 +550958,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -574371,6 +574377,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -606883,6 +606891,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -662038,6 +662048,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset

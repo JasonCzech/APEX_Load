@@ -2861,6 +2861,9 @@ type CreateGroupEntry struct {
 	// set it; structural compiles (scenario save, runtime edits) leave it nil
 	// and keep the links, which the engine refuses if one ever reaches a run.
 	dataPoolLinks *dataPoolLinkResolver
+	// linkedRowsSource is a stored group whose compiled script holds the rows
+	// it copied for its links: a restart that rebuilds the group reuses them.
+	linkedRowsSource *TestGroup
 	// deferDataPoolLinks keeps a test build from resolving links: load-model
 	// validation reports a link's problems as items, as it does for bindings.
 	deferDataPoolLinks bool
