@@ -56,3 +56,38 @@
   color: var(--text-secondary, inherit);
   font-size: 0.875em;
 }
+
+.linked-dataset-read-columns {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.linked-dataset-read-column span {
+  color: var(--text-secondary, inherit);
+}
+
+.linked-dataset-read-column.is-missing span,
+.linked-dataset-read-column.is-case span,
+.linked-dataset-read-column.is-empty span {
+  color: var(--warning-text, inherit);
+  font-weight: 600;
+}
+
+.linked-dataset-refusals {
+  padding: 6px 10px;
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--warning-text, inherit);
+}
+
+.linked-dataset-refusals p,
+.linked-dataset-refusals ul {
+  margin: 0;
+}
+
+.linked-dataset-refusals ul {
+  padding-left: 1.25rem;
+}

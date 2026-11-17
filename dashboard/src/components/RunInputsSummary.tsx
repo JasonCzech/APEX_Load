@@ -16,6 +16,8 @@ export interface RunInputsDataNeed {
   project_table_id?: string
   strategy?: string
   replaces_script_source?: boolean
+  /** The DSL type of the script dataset the binding replaces ("data_pool" for a link). */
+  replaced_source_type?: string
 }
 
 export interface RunInputsParameter {
@@ -58,7 +60,8 @@ function sourceText(need: RunInputsDataNeed): string {
   const kind = SOURCE_LABELS[need.source] ?? need.source
   const sourceName = need.pool_name || need.project_table_id
   const named = sourceName && need.source !== 'script' && need.source !== 'missing' ? `${kind} ${sourceName}` : kind
-  return need.replaces_script_source ? `${named} · replaces the script's data source` : named
+  if (!need.replaces_script_source) return named
+  return need.replaced_source_type === 'data_pool' ? `${named} · replaces the script's data pool` : `${named} · replaces the script's data source`
 }
 
 // Counts, never values: a manifest is shared more widely than the data it describes.

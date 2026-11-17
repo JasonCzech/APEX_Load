@@ -194,6 +194,8 @@ export interface ParameterSourceMergeResult extends ParameterSourceMergeSummary 
 function isParameterSourceMergeEligible(source?: DataSourceConfig | null): source is DataSourceConfig {
   if (!source) return false
   const type = (source.type || '').trim().toLowerCase()
+  // A link holds no rows of its own: merging it would make an empty CSV of a data pool's columns.
+  if (type === 'data_pool') return false
   const path = (source.path || source.name || '').trim().toLowerCase()
   return type === 'csv' || type === 'dat' || path.endsWith('.csv') || path.endsWith('.dat')
 }
@@ -446,4 +448,23 @@ export const STRATEGY_OPTION_LABELS: Record<string, string> = {
   random: 'Random',
   unique: 'Unique',
   pop: 'Take once',
+}
+
+/**
+ * The dataset auto-parameterization writes its values into: auto_params, or
+ * the first auto_params_<n> no link or non-CSV dataset holds, so it never
+ * writes rows into a link to a data pool.
+ */
+export function autoParamsSourceName(sources: DataSourceConfig[] | undefined): string {
+  const holds = (name: string) => (sources || []).find(source => (source.name || '').trim().toLowerCase() === name)
+  const usable = (name: string) => {
+    const existing = holds(name)
+    if (!existing) return true
+    const type = (existing.type || 'csv').trim().toLowerCase()
+    return (type === 'csv' || type === 'dat') && !(existing.encoding || '').trim()
+  }
+  if (usable('auto_params')) return holds('auto_params')?.name || 'auto_params'
+  let suffix = 2
+  while (!usable(`auto_params_${suffix}`)) suffix += 1
+  return holds(`auto_params_${suffix}`)?.name || `auto_params_${suffix}`
 }

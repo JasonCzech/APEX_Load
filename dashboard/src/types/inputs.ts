@@ -24,6 +24,8 @@ export interface EffectiveDataNeed {
   source: DataSourceKind
   strategy?: string
   replaces_script_source?: boolean
+  /** The DSL type of the script dataset a binding replaces ("data_pool" for a link). */
+  replaced_source_type?: string
   layer?: InputSourceLayer
   pool_id?: string
   pool_name?: string

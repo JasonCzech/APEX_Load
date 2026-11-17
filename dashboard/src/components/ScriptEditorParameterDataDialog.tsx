@@ -6,6 +6,8 @@ import { ParameterValuePreview } from './ParameterValuePreview'
 import ParameterAllocationPreview from './ParameterAllocationPreview'
 import ParameterRenameInput from './ParameterRenameInput'
 import { dataSourceColumns, hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
+import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
+import AddDatasetMenu from './AddDatasetMenu'
 import { parameterRemovalImpact, parameterUsages } from './parameterIntegrity'
 import { confirmAction } from './ux/confirmAction'
 import EmptyState from './ux/EmptyState'
@@ -445,16 +447,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           <div className="parameter-workspace-actions">
             <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
             <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={openAddParameterModal}>+ Add parameter</button>
-            {props.onAddDataset && (
-              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => { props.onAddDataset!(); setActiveSection('datasets') }}>
-                Add dataset
-              </button>
-            )}
-            {props.dataPoolLinking?.onLinkNew && (
-              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => props.dataPoolLinking?.onLinkNew?.()}>
-                Link a data pool
-              </button>
-            )}
+            <AddDatasetMenu
+              disabled={readOnly}
+              onNew={props.onAddDataset ? () => { props.onAddDataset!(); setActiveSection('datasets') } : undefined}
+              onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
+            />
             {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
             {props.toolbarActions}
           </div>
@@ -544,6 +541,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           <ParameterDataDetail
             dataPoolLinking={props.dataPoolLinking}
             readOnly={readOnly}
+            linkedColumns={props.dataPoolLinking?.linkedColumns}
             detailTab={controlledDetailTab}
             onDetailTabChange={onDetailTabChange}
             onInspectUsage={props.onInspectUsage}
@@ -594,10 +592,14 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   <EmptyState
                     title="No datasets yet."
                     hint="A dataset is a table of rows this script reads: stored in the script, or linked from a project data pool."
-                    action={(props.onAddDataset || props.dataPoolLinking?.onLinkNew) && <>
-                      {props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={props.onAddDataset}>Add dataset</button>}
-                      {props.dataPoolLinking?.onLinkNew && <> <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={() => props.dataPoolLinking?.onLinkNew?.()}>Link a data pool</button></>}
-                    </>}
+                    action={(props.onAddDataset || props.dataPoolLinking?.onLinkNew) && (
+                      <AddDatasetMenu
+                        primary
+                        disabled={readOnly}
+                        onNew={props.onAddDataset}
+                        onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
+                      />
+                    )}
                   />
                 )
                 : (
@@ -645,6 +647,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onDeepScan={onDeepScan}
             onScanAutoParameters={onScanAutoParameters}
             script={script}
+            linkedColumns={props.dataPoolLinking?.linkedColumns}
           />
         )}
       </div>
@@ -670,6 +673,8 @@ interface AddParameterDialogProps {
   onDeepScan?: () => void
   onScanAutoParameters?: () => void
   script: ScriptData
+  /** A link's data pool columns now; a link left out offers its saved list. */
+  linkedColumns?: LinkedColumns
 }
 
 function AddParameterDialog({
@@ -681,6 +686,7 @@ function AddParameterDialog({
   onDeepScan,
   onScanAutoParameters,
   script,
+  linkedColumns,
 }: AddParameterDialogProps) {
   const dialogRef = useEditorDialogRef(onClose)
   const { catalog } = useDslParameterCatalog()
@@ -698,6 +704,7 @@ function AddParameterDialog({
   const [importedFileName, setImportedFileName] = useState('')
   const [importedSource, setImportedSource] = useState<DataSourceConfig | null>(null)
   const [fileError, setFileError] = useState('')
+  const [linkRefusal, setLinkRefusal] = useState('')
 
   const parameterType = draft.type || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
@@ -740,7 +747,7 @@ function AddParameterDialog({
     if ('data_source' in patch && typeof patch.data_source === 'string') {
       const allSources = importedSource ? [...existingSources, importedSource] : existingSources
       const index = findDataSourceIndexByName(allSources, patch.data_source)
-      const columns = index !== null && allSources[index] ? dataSourceColumns(allSources[index]).filter(Boolean) : []
+      const columns = index !== null && allSources[index] ? referenceColumns(allSources[index], linkedColumns).columns : []
       if (columns.length && !columns.includes(next.column || '')) next.column = columns[0]
     }
     return next
@@ -887,14 +894,19 @@ function AddParameterDialog({
                 {dataPoolLinking?.onLinkNew && !importedSource && (
                   <p>
                     <LinkDataPoolForParameterButton
-                      onLink={() => dataPoolLinking.onLinkNew!(source => applyDraftPatch({
-                        data_source: source.name,
-                        column: parameterColumnForLink(source.columns || [], draft.column, resolvedName),
-                      }))}
+                      onLink={() => {
+                        setLinkRefusal('')
+                        // A refusal shows here, not in the editor's banner behind this dialog.
+                        dataPoolLinking.onLinkNew!(source => applyDraftPatch({
+                          data_source: source.name,
+                          column: parameterColumnForLink(source.columns || [], draft.column, resolvedName),
+                        }), setLinkRefusal)
+                      }}
                     />{' '}
                     <small>or import a file into the script below.</small>
                   </p>
                 )}
+                {linkRefusal && <p role="alert">{linkRefusal}</p>}
                 <div className="add-parameter-import-box">
                   <label className="add-parameter-file-label">
                     <span>Import data file</span>
@@ -946,6 +958,7 @@ function AddParameterDialog({
               dataSources={importedSource ? [...existingSources, importedSource] : existingSources}
               parameterNames={[]}
               readOnlyFields={importedSource ? ['data_source'] : undefined}
+              columnsForSource={source => referenceColumns(source, linkedColumns).columns}
               sourceLabel={linkedSourceLabel}
               fieldActions={(() => {
                 const draftSource = (draft.data_source || '').trim().toLowerCase()
@@ -1055,6 +1068,8 @@ interface ParameterDataDetailProps {
   readOnly?: boolean
   detailTab?: ParameterDetailTab
   onDetailTabChange?: (tab: ParameterDetailTab) => void
+  /** A link's data pool columns now; a link left out offers its saved list. */
+  linkedColumns?: LinkedColumns
 }
 
 function ParameterDataDetail({
@@ -1091,6 +1106,7 @@ function ParameterDataDetail({
   readOnly = false,
   detailTab: controlledDetailTab,
   onDetailTabChange,
+  linkedColumns,
 }: ParameterDataDetailProps) {
   const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>('info')
   const detailTab = controlledDetailTab ?? internalDetailTab
@@ -1339,6 +1355,7 @@ function ParameterDataDetail({
           selectedSource={selectedSource}
           selectedSourceIndex={selectedSourceIndex}
           summary={selectedSourceSummary}
+          linkedColumns={linkedColumns}
         />
         <ParameterAllocationPreview key={`${selectedParameterIdx}:allocation`} script={script} parameter={selectedParameter} />
       </section>
@@ -1365,6 +1382,7 @@ interface ParameterInfoPanelProps {
   selectedSourceIndex: number | null
   summary: { rows: number; columns: number } | null
   readOnly?: boolean
+  linkedColumns?: LinkedColumns
 }
 
 function ParameterInfoPanel({
@@ -1381,6 +1399,7 @@ function ParameterInfoPanel({
   selectedSourceIndex,
   summary,
   readOnly = false,
+  linkedColumns,
 }: ParameterInfoPanelProps) {
   const { catalog } = useDslParameterCatalog()
   const parameterType = parameter.type || 'list'
@@ -1405,7 +1424,7 @@ function ParameterInfoPanel({
         catalog={catalog}
         dataSources={dataSources}
         parameterNames={sameLineOptions.map(option => option.value)}
-        columnsForSource={dataSourceColumns}
+        columnsForSource={source => referenceColumns(source, linkedColumns).columns}
         sourceLabel={linkedSourceLabel}
         fieldActions={dataPoolLinking && !readOnly && isDataBacked ? {
           data_source: <LinkDataPoolForParameterButton

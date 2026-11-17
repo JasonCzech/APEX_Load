@@ -1356,8 +1356,21 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 		test.runtimeSnapshotRepairRequired = true
 	}
 
+	// The recompile runs the rows the test's bindings copied when it was
+	// created, which the stored groups keep, and lets each binding replace
+	// the script dataset (or link) of its name, as creation did.
+	sharedDataSources, sharedAvailable := revisionSharedDataSourceSnapshot(test)
+	if !sharedAvailable && hasSnapshotDataPools(test.DataPools) {
+		return fmt.Errorf("stored test binds data pools whose copied rows it no longer stores, so it cannot be rebuilt; create the test again")
+	}
 	entries := make([]CreateGroupEntry, 0, len(test.Groups))
-	for _, group := range test.Groups {
+	for index, group := range test.Groups {
+		// The recompile reads the script library, which holds links, not
+		// rows; the stored compiled script holds the rows this test copied.
+		var linkedRowsSource *TestGroup
+		if len(group.LinkedDataPools) > 0 {
+			linkedRowsSource = &test.Groups[index]
+		}
 		iterationOverride := group.IterationOverride
 		if !group.IterationOverrideKnown {
 			// Legacy rows have no layer provenance. A repair must preserve their
@@ -1383,6 +1396,8 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			runtimeSecretScope:           test.ID,
 			literalRuntimeIdentities:     test.ExecutionPlan != nil,
 			iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+			linkedRowsSource:             linkedRowsSource,
+			dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
 		})
 	}
 	// The recompile enforces project feature gates the way creation does, so
@@ -1395,19 +1410,17 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 		projectQuotas = []projectQuotaSnapshot{quota}
 	}
 	tr.mu.Lock()
-	groups, specs, totalVUsers, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(entries, test.RuntimeSettings, nil, test.ScenarioMode, projectQuotas...)
+	groups, specs, totalVUsers, err := tr.compileManagedTestGroupsForModeWithDataSourcesLocked(entries, test.RuntimeSettings, sharedDataSources, test.ScenarioMode, projectQuotas...)
 	tr.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("recompile legacy stored groups: %w", err)
 	}
 	for index := range groups {
-		// The repair reads the mutable script library, which holds links, not
-		// the rows this test copied; it cannot rebuild them.
-		if index < len(test.Groups) && len(test.Groups[index].LinkedDataPools) > 0 {
-			return fmt.Errorf("stored group %q read linked data pools, and the rows the test copied cannot be rebuilt from the script library; create the test again", groups[index].Name)
-		}
-		if groups[index].script != nil && dsl.ScriptHasDataPoolLinks(groups[index].script) {
-			return fmt.Errorf("stored group %q cannot be rebuilt: its script now links a data pool, whose rows only test creation copies; create the test again", groups[index].Name)
+		// A link left in place had no copied rows to reuse: the stored script
+		// lost them, or the script now links a data pool this test never
+		// copied. Only test creation reads data pools.
+		if links := dsl.ScriptDataPoolLinks(groups[index].script); len(links) > 0 {
+			return fmt.Errorf("stored group %q cannot be rebuilt: data source %q links a data pool whose rows this test did not copy or no longer stores; create the test again", groups[index].Name, links[0].Name)
 		}
 	}
 	if totalVUsers != test.TotalVUsers {

@@ -8,6 +8,7 @@ import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { Application, ApplicationRepository, DashboardAuthStatus, Domain, Project, Release } from '../types'
 import BuildBadge from './BuildBadge'
 import Logo from './Logo'
+import { clearPoolSessionNotes } from './poolSessionOrphans'
 import ProjectModal from './ProjectModal'
 import './Sidebar.css'
 
@@ -842,7 +843,7 @@ export default function Sidebar({
                     {logoutPending ? 'Signing out…' : 'Sign out'}
                   </button>
                 ) : (
-                  <a className="sidebar-identity-action" href={logoutURL}>Sign out</a>
+                  <a className="sidebar-identity-action" href={logoutURL} onClick={event => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) clearPoolSessionNotes() }}>Sign out</a>
                 ))}
                 {logoutError && <span className="sidebar-identity-meta" role="alert">{logoutError}</span>}
               </div>

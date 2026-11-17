@@ -57,7 +57,7 @@ func TestLiveTableLoadModelValidationKeepsSnapshotChecksSeparate(t *testing.T) {
 	}
 	// An empty reusable snapshot remains invalid; only explicit live bindings
 	// can receive rows from producers after a run starts.
-	_, items, _ := validateLoadModelDataPoolBindings(server.store, []storage.ScenarioDataPoolBinding{{PoolID: "empty-live-seed", Alias: "static", AccessMode: "read_only"}})
+	_, items, _ := validateLoadModelDataPoolBindings(newDataPoolLinkResolver(server.store, storage.DefaultProjectID), []storage.ScenarioDataPoolBinding{{PoolID: "empty-live-seed", Alias: "static", AccessMode: "read_only"}})
 	if len(items) != 1 || items[0].Status != "blocked" || !strings.Contains(items[0].Summary, "no rows") {
 		t.Fatalf("empty snapshot lost its existing validation: %+v", items)
 	}

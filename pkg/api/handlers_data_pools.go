@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -96,6 +97,8 @@ type dataPoolDetailResponse struct {
 	Revision   string                       `json:"revision"`
 	HasMore    bool                         `json:"has_more"`
 	NextCursor string                       `json:"next_cursor"`
+	// RunColumns answers ?run_columns=true: the columns a run reads.
+	RunColumns *dataPoolRunColumns `json:"run_columns,omitempty"`
 }
 
 type dataPoolRowsResponse struct {
@@ -191,6 +194,7 @@ func (s *Server) handleListDataPools(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// OpenAPI-Responses: 409, 500
 func (s *Server) handleCreateDataPool(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
@@ -200,7 +204,37 @@ func (s *Server) handleCreateDataPool(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	req.ID = uuid.New().String()
+	// A client may name the new data pool's id (a UUID it generated), so a
+	// retry after a lost answer can tell whether its first attempt created
+	// it: an id already in use (in any project) is refused, never overwritten,
+	// and the answer never says where it is used.
+	inserter, insertOnly := s.store.(interface {
+		InsertDataPool(pool *storage.SharedDataPool) error
+	})
+	clientID := false
+	if requested := strings.TrimSpace(req.ID); requested != "" {
+		parsed, err := uuid.Parse(requested)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "data pool id must be a UUID")
+			return
+		}
+		if !insertOnly {
+			// A store without an insert-only create: check first (racy, but never named).
+			existing, err := s.store.GetDataPool(parsed.String())
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				writeError(w, http.StatusInternalServerError, "failed to check the data pool id")
+				return
+			}
+			if err == nil && existing != nil {
+				writeDataPoolIDExists(w)
+				return
+			}
+		}
+		req.ID = parsed.String()
+		clientID = true
+	} else {
+		req.ID = uuid.New().String()
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.ProjectID = normalizeProjectID(req.ProjectID)
 	// Archiving is a governed transition on PUT. A create request must never
@@ -214,12 +248,32 @@ func (s *Server) handleCreateDataPool(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	req.CreatedAt = now
 	req.UpdatedAt = now
-	if err := s.store.SaveDataPool(&req); err != nil {
+	if insertOnly {
+		if err := inserter.InsertDataPool(&req); err != nil {
+			if errors.Is(err, storage.ErrDataPoolIDExists) {
+				writeDataPoolIDExists(w)
+				return
+			}
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else if err := s.store.SaveDataPool(&req); err != nil {
+		if clientID && strings.Contains(err.Error(), "belongs to") {
+			// The upsert refuses an id another project holds: answered as any taken id, unnamed.
+			writeDataPoolIDExists(w)
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.recordAuditEvent(r, "data_pool.create", "success", "data_pool", req.ID, req.ProjectID, map[string]any{"name": req.Name})
 	writeJSON(w, http.StatusCreated, req)
+}
+
+// writeDataPoolIDExists answers a create whose client-chosen id is taken,
+// wherever it is taken: the same answer for every project.
+func writeDataPoolIDExists(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": "a data pool with this id already exists", "code": "data_pool_id_exists"})
 }
 
 func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +294,15 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	if limit > maxDataPoolRowListLimit {
 		limit = maxDataPoolRowListLimit
 	}
+	// Opt-in: an editor showing a link asks what a run reads of the columns.
+	var runColumns *dataPoolRunColumns
+	if wantsRunColumns, _ := strconv.ParseBool(strings.TrimSpace(r.URL.Query().Get("run_columns"))); wantsRunColumns {
+		runColumns, err = scanDataPoolRunColumns(s.store, pool)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read data pool rows")
+			return
+		}
+	}
 	if r.URL.Query().Has("cursor") {
 		if strings.TrimSpace(r.URL.Query().Get("offset")) != "" {
 			writeError(w, http.StatusBadRequest, "cursor and offset cannot be combined")
@@ -253,7 +316,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total,
 			Limit: limit, Offset: page.Offset, Revision: page.Revision,
-			HasMore: page.HasMore, NextCursor: page.NextCursor,
+			HasMore: page.HasMore, NextCursor: page.NextCursor, RunColumns: runColumns,
 		})
 		return
 	}
@@ -273,7 +336,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	revision := s.dataPoolRowsPageRevision(pool.ID)
 	writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 		DataPool: pool, Rows: rows, Count: len(rows), Total: total, Limit: limit, Offset: offset,
-		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "",
+		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "", RunColumns: runColumns,
 	})
 }
 
@@ -398,6 +461,7 @@ func (s *Server) handleUpdateDataPool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, existing)
 }
 
+// OpenAPI-Responses: 409
 func (s *Server) handleDeleteDataPool(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
@@ -410,7 +474,37 @@ func (s *Server) handleDeleteDataPool(w http.ResponseWriter, r *http.Request) {
 		projectID = pool.ProjectID
 		name = pool.Name
 	}
-	if err := s.store.DeleteDataPool(id); err != nil {
+	// A caller may delete it only while it is exactly as it read it, checked
+	// under the delete's own lock: its updated_at, rows revision and columns.
+	query := r.URL.Query()
+	expect, conditional, err := parseDataPoolExpectation(query.Get("if_updated_at"), query.Get("if_rows_revision"), query.Get("if_columns"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var deleteErr error
+	if conditional {
+		conditionalStore, ok := s.store.(interface {
+			DeleteDataPoolIfUnchanged(id string, expect storage.DataPoolExpectation) error
+		})
+		if !ok {
+			writeError(w, http.StatusBadRequest, "this storage backend cannot delete a data pool conditionally")
+			return
+		}
+		deleteErr = conditionalStore.DeleteDataPoolIfUnchanged(id, expect)
+	} else {
+		deleteErr = s.store.DeleteDataPool(id)
+	}
+	if err := deleteErr; err != nil {
+		if errors.Is(err, storage.ErrDataPoolChanged) {
+			writeDataPoolChanged(w)
+			return
+		}
+		// Something uses it (a scenario binds it, a script links it): a conflict with a stable code.
+		if errors.Is(err, storage.ErrDataPoolInUse) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": "data_pool_in_use"})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1041,6 +1135,14 @@ func (s *Server) handleImportDataPoolRows(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	// A client that read the data pool may ask to import only into it as it
+	// read it: its edit token and its rows revision, both read again here,
+	// after the replace fingerprint above. A rows change before this point is
+	// refused here, and one after it by the guarded write below; an edit of
+	// the data pool itself (a rename) after this point is not caught.
+	if !dataPoolImportPreconditionsHold(w, s, pool, r.FormValue("if_updated_at"), r.FormValue("if_rows_revision"), r.FormValue("if_columns")) {
+		return
+	}
 	incomingRuntimeRows := make([]map[string]string, 0, len(records))
 	for index, record := range records {
 		if index >= len(recordStatuses) || isActiveDataPoolRowStatus(recordStatuses[index]) {
@@ -1141,6 +1243,94 @@ func (s *Server) handleImportDataPoolRows(w http.ResponseWriter, r *http.Request
 	s.rememberImportedDataPoolColumns(pool, columns, mode == "replace")
 	s.recordAuditEvent(r, "data_pool.rows.import", "success", "data_pool", pool.ID, pool.ProjectID, map[string]any{"name": pool.Name, "mode": mode, "imported": len(rows), "deleted": deleted})
 	writeJSON(w, http.StatusOK, map[string]any{"imported": len(rows), "deleted": deleted, "mode": mode, "columns": columns, "total": total, "warnings": warnings})
+}
+
+// parseDataPoolExpectation reads a conditional write's optional
+// expectations: if_updated_at (RFC 3339), if_rows_revision, and if_columns (a
+// JSON array of the column names, in order). It reports whether any was set.
+func parseDataPoolExpectation(ifUpdatedAt, ifRowsRevision, ifColumns string) (storage.DataPoolExpectation, bool, error) {
+	var expect storage.DataPoolExpectation
+	set := false
+	if value := strings.TrimSpace(ifUpdatedAt); value != "" {
+		at, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return expect, false, errors.New("if_updated_at must be an RFC 3339 time")
+		}
+		expect.UpdatedAt = &at
+		set = true
+	}
+	if value := strings.TrimSpace(ifRowsRevision); value != "" {
+		expect.RowsRevision = value
+		set = true
+	}
+	if value := strings.TrimSpace(ifColumns); value != "" {
+		var columns []string
+		if err := json.Unmarshal([]byte(value), &columns); err != nil {
+			return expect, false, errors.New("if_columns must be a JSON array of column names")
+		}
+		expect.Columns = columns
+		expect.HasColumns = true
+		set = true
+	}
+	return expect, set, nil
+}
+
+// writeDataPoolChanged answers a conditional write that found the data pool changed.
+func writeDataPoolChanged(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": "the data pool changed since it was read; read it again", "code": "data_pool_changed"})
+}
+
+// dataPoolImportPreconditionsHold checks an import's optional if_updated_at
+// (the data pool's updated_at as the client read it), if_columns (its column
+// list) and if_rows_revision (the rows revision the client read). A mismatch
+// answers 409 with code data_pool_changed; it reports whether the import may
+// go on.
+func dataPoolImportPreconditionsHold(w http.ResponseWriter, s *Server, pool *storage.SharedDataPool, ifUpdatedAt, ifRowsRevision, ifColumns string) bool {
+	expect, conditional, err := parseDataPoolExpectation(ifUpdatedAt, ifRowsRevision, ifColumns)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	if !conditional {
+		return true
+	}
+	changed := func() bool {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the data pool changed since it was read; read it again before importing", "code": "data_pool_changed"})
+		return false
+	}
+	if expect.UpdatedAt != nil || expect.HasColumns {
+		// Read again: the upload may have taken a while since the handler first read it.
+		current, err := s.store.GetDataPool(pool.ID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return changed()
+			}
+			writeError(w, http.StatusInternalServerError, "failed to read the data pool")
+			return false
+		}
+		if expect.UpdatedAt != nil && !current.UpdatedAt.Equal(*expect.UpdatedAt) {
+			return changed()
+		}
+		if expect.HasColumns && !slices.Equal(current.Columns, expect.Columns) {
+			return changed()
+		}
+	}
+	if expect.RowsRevision != "" {
+		stateReader, ok := s.store.(dataPoolRowsPageStateReader)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "this storage backend cannot check if_rows_revision")
+			return false
+		}
+		revision, _, err := stateReader.DataPoolRowsPageState(pool.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read the data pool rows revision")
+			return false
+		}
+		if revision != expect.RowsRevision {
+			return changed()
+		}
+	}
+	return true
 }
 
 // rememberImportedDataPoolColumns keeps the file's column order as the pool's
@@ -2015,12 +2205,7 @@ func errDataPoolArchived(pool *storage.SharedDataPool) error {
 // deployment that used the field as a tag (e.g. "ready") must not silently
 // lose rows from runs, while rows explicitly marked spent stay excluded.
 func isActiveDataPoolRowStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "consumed", "used", "disabled", "inactive", "exhausted":
-		return false
-	default:
-		return true
-	}
+	return storage.IsActiveDataPoolRowStatus(status)
 }
 
 // activeDataPoolRows returns the rows eligible for execution snapshots.

@@ -449,7 +449,7 @@ Both are addressed the same way from a script: `{{data.name.column}}`.
 
 A script data source can also **link** a data pool instead of holding rows (type
 `data_pool`, with the data pool's `pool_id`). In the Author page's **Data and parameters**
-tab, use **Link a data pool** to add one, or, for a name the script reads but does not
+tab, use **Add dataset** → **Link a data pool…** to add one, or, for a name the script reads but does not
 hold, open it under shared data and choose **Link a data pool**; the linked dataset shows
 the data pool, the columns the script reads and its first rows, and Test data lists the
 script under **Linked by**. A dataset that holds its own rows offers **Move rows to a data

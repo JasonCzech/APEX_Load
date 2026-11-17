@@ -57,6 +57,10 @@ test('a script links a data pool for a name it reads, and Test data and the scen
   await expect(deleting.getByRole('button', { name: 'Delete data pool', exact: true })).toBeDisabled()
   await deleting.getByRole('button', { name: 'Cancel', exact: true }).click()
 
+  // Another data pool a scenario can bind in the link's place.
+  const other = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Other accounts', columns: ['customer_id', 'tier'] } })))
+  await json(await request.post(`/api/v1/data-pools/${other}/rows`, { data: { data: { customer_id: 'C-900', tier: 'silver' } } }))
+
   // A scenario that runs the script shows the link as the script's own data.
   await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Linked customers run', duration: '1m', groups: [{ name: 'Accounts', script_id: scriptId, vusers: 1 }] } }))
   await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
@@ -66,6 +70,15 @@ test('a script links a data pool for a name it reads, and Test data and the scen
   const needs = page.getByRole('region', { name: 'Inputs' })
   await expect(needs).toContainText('From the script: data pool · Customer accounts')
   await expect(needs.getByRole('button', { name: 'Override customers', exact: true })).toBeVisible()
+  await expect(needs).not.toContainText('Overrides script data')
+
+  // Overriding the link with another data pool says it replaces the script's data pool.
+  await needs.getByRole('button', { name: 'Override customers', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Data pool', exact: true }).selectOption(other)
+  const customersRow = needs.getByRole('row').filter({ has: page.locator('td[data-label="Alias"] code', { hasText: /^customers$/ }) })
+  await expect(customersRow).toContainText("Overrides the script's data pool")
+  await expect(customersRow).not.toContainText('Overrides script data')
+  await expect(customersRow).toContainText('Data pool · Other accounts')
 })
 
 test('a data pool is linked as a new dataset from the Datasets list', async ({ page }) => {
@@ -80,7 +93,9 @@ test('a data pool is linked as a new dataset from the Datasets list', async ({ p
   await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
   await page.reload()
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
-  await page.getByRole('button', { name: 'Link a data pool', exact: true }).first().click()
+  // Add dataset is a menu: rows stored in the script, or a link to a data pool.
+  await page.getByRole('button', { name: 'Add dataset', exact: true }).first().click()
+  await page.getByRole('menuitem', { name: 'Link a data pool…', exact: true }).click()
   const link = page.getByRole('dialog', { name: 'Link a data pool' })
   await link.getByRole('radio', { name: /Order numbers/ }).check()
   await expect(link.getByLabel('Dataset name')).toHaveValue('order_numbers')
@@ -114,7 +129,7 @@ test('a dataset a parameter reads moves its rows to a data pool, changes data po
   await expect(move).toBeHidden()
   const dataset = page.getByRole('region', { name: 'Dataset users' })
   await expect(dataset).toContainText('Linked data pool')
-  await expect(dataset).toContainText('You created this data pool while editing this script.')
+  await expect(dataset).toContainText('This link is not saved yet.')
   await expect(dataset).toContainText('Rows come from the project data pool Moved users · 2 stored rows')
 
   // Change it to another data pool; the name and the parameter stay.
@@ -131,7 +146,8 @@ test('a dataset a parameter reads moves its rows to a data pool, changes data po
   await add.getByLabel('Column name').fill('tier')
   await add.getByRole('button', { name: 'Add column', exact: true }).click()
   await expect(add).toBeHidden()
-  await expect(page.getByText('No row of Backup users has a value for tier yet.')).toBeVisible()
+  // What a run reads of the data pool says it: no row fills the new column yet.
+  await expect(page.getByText('No row has a value for tier yet. Runs that read it are blocked until rows are filled in.')).toBeVisible()
   const pool = (await json(await request.get(`/api/v1/data-pools/${backup}`))) as { data_pool: { columns: string[] } }
   expect(pool.data_pool.columns).toEqual(['email', 'tier'])
 

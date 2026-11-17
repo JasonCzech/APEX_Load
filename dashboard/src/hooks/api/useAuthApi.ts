@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 
 import { DashboardAuthStatus } from '../../types'
+import { clearPoolSessionNotes } from '../../components/poolSessionOrphans'
 import { request } from '../apiClient'
 
 type LogoutResponse = {
@@ -20,6 +21,10 @@ export function useAuthApi() {
   const logout = useCallback((csrfToken: string) => request<LogoutResponse>('/auth/logout', {
     method: 'POST',
     headers: { 'X-APEXLoad-CSRF-Token': csrfToken },
+  }).then(response => {
+    // Signed out: notes about data pools a script editor left behind are forgotten.
+    clearPoolSessionNotes()
+    return response
   }), [])
 
   return useMemo(

@@ -234,3 +234,26 @@ describe('stepsBefore', () => {
     expect(names({ phase: 'action', position: 'after', anchor: { phase: 'action', actionIndex: 0, stepPath: ['requests[1]'] } })).toEqual(['I', 'A'])
   })
 })
+
+describe('buildReferenceScope for a linked dataset', () => {
+  it('reads a linked dataset\'s columns from its data pool as it is now, else from the saved link', () => {
+    const linked = script({
+      data_sources: [{ name: 'Customers', type: 'data_pool', pool_id: 'pool-1', pool_name: 'Customer accounts', strategy: 'sequential', columns: ['id', 'removed'] }],
+      actions: [step('Pay')],
+    })
+    const text = '{{data.customers.newcol}} {{data.customers.removed}}'
+    // While the data pool is loading or unreadable, the saved list stands.
+    const saved = buildReferenceScope(linked, { phase: 'action', actionIndex: 0 })
+    expect(expressions(saved, 'data')).toEqual(['data.Customers.id', 'data.Customers.removed'])
+    expect(unresolvedReferences(text, saved).map(item => item.message)).toEqual(['{{data.customers.newcol}}: customers has no column newcol'])
+    // With the data pool read: a column added in Test data resolves, a removed one is flagged.
+    const live = buildReferenceScope(linked, { phase: 'action', actionIndex: 0 }, { linkedColumns: { customers: { columns: ['id', 'newcol'], poolName: 'Accounts now' } } })
+    expect(expressions(live, 'data')).toEqual(['data.Customers.id', 'data.Customers.newcol'])
+    // The data pool's current name, not the one the link saved.
+    expect(live.byExpression.get('data.Customers.newcol')?.detail).toBe('Column of the data pool Accounts now')
+    expect(unresolvedReferences(text, live).map(item => item.message)).toEqual(['{{data.customers.removed}}: customers has no column removed'])
+    // Only a link takes a data pool's columns.
+    const plain = script({ data_sources: [{ name: 'customers', type: 'csv', columns: ['id'] }], actions: [step('Pay')] })
+    expect(expressions(buildReferenceScope(plain, { phase: 'action', actionIndex: 0 }, { linkedColumns: { customers: { columns: ['other'], poolName: 'Other' } } }), 'data')).toEqual(['data.customers.id'])
+  })
+})

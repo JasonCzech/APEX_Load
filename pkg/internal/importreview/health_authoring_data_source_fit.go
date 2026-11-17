@@ -141,16 +141,33 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 			Summary:       summary,
 		})
 	} else {
+		summary := "Data source row count is unknown; verify enough rows exist for the load model."
+		if source.IsDataPoolLink() {
+			summary = dataPoolLinkParameterFitSummary(source)
+		}
 		items = append(items, DataSourceFitItem{
 			DataSource:   sourceName,
 			Parameter:    strings.TrimSpace(param.Name),
 			Column:       column,
 			Status:       "needs_review",
 			RequiredRows: requiredRows,
-			Summary:      "Data source row count is unknown; verify enough rows exist for the load model.",
+			Summary:      summary,
 		})
 	}
 	return items
+}
+
+// dataPoolLinkParameterFitSummary says where a parameter's rows come from
+// when its dataset links a data pool: the script does not hold them, so they
+// are counted against the load model when a test copies them.
+func dataPoolLinkParameterFitSummary(source dsl.DataSource) string {
+	if strings.TrimSpace(source.PoolID) == "" {
+		return "Reads a dataset that links a data pool that must be chosen again before the script can run."
+	}
+	if name := strings.TrimSpace(source.PoolName); name != "" {
+		return fmt.Sprintf("Rows come from the data pool %q when a test is created; whether there are enough for the load model is checked then.", name)
+	}
+	return "Rows come from a data pool when a test is created; whether there are enough for the load model is checked then."
 }
 
 // dataPoolLinkFitSummary describes a linked data pool, whose rows the script

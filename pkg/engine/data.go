@@ -863,6 +863,29 @@ type DataProviderLimits struct {
 	SourceCells int64
 }
 
+// MeasureInlineDataSource reports the bytes and parsed values a data provider
+// counts toward its aggregate limits for a source that carries its content
+// inline, loading it exactly as a run does. measured is false for a source
+// whose content lives elsewhere (a path, a storage reference, a staged asset)
+// and for a data pool link; err is the error a run would report loading it.
+func MeasureInlineDataSource(src dsl.DataSource) (inputBytes, cells int64, measured bool, err error) {
+	if src.IsDataPoolLink() || strings.TrimSpace(src.StagedAsset) != "" || strings.TrimSpace(src.InlineData) == "" {
+		return 0, 0, false, nil
+	}
+	if strings.EqualFold(strings.TrimSpace(src.Type), "file") {
+		fileSource, loadErr := loadFileDataSource(src, nil)
+		if loadErr != nil {
+			return 0, 0, false, loadErr
+		}
+		return int64(len(fileSource.body)), 0, true, nil
+	}
+	ds, loadErr := loadDataSource(src, nil)
+	if loadErr != nil {
+		return 0, 0, false, loadErr
+	}
+	return ds.inputBytes, ds.cellCount, true, nil
+}
+
 // DataLimits reports the data provider's limits, so the controller can refuse
 // data a run could not load when it creates the test rather than at start.
 func DataLimits() DataProviderLimits {

@@ -6,8 +6,8 @@ import { isReferenceableColumnName, rowsToCSV } from './ux/dataRowGridModel'
 
 export interface DatasetPoolMoveBlockerOptions {
   hasUnreviewedRawChanges?: boolean
-  /** Whether the viewer may create data pools; 'unknown' while the check runs. */
-  manageAccess?: 'unknown' | 'allowed' | 'denied'
+  /** Whether the viewer may create data pools; 'unknown' while the check runs, 'failed' when it could not run. */
+  manageAccess?: 'unknown' | 'allowed' | 'denied' | 'failed'
 }
 
 function collectForEachSourceUsage(steps: ScriptActionDefinition[] | undefined, targetKey: string): boolean {
@@ -49,8 +49,10 @@ export function datasetHasForEachConsumer(script: ScriptDefinition, sourceName: 
   )
 }
 
-/** The blocker while the permission check runs: the button waits, with no note. */
-export const DATASET_POOL_MOVE_CHECKING = 'Checking whether you can create data pools…'
+/** The blocker while the permission check runs. */
+export const DATASET_POOL_MOVE_CHECKING = 'Checking permission…'
+/** The blocker when the permission check failed: the author can check again. */
+export const DATASET_POOL_MOVE_ACCESS_FAILED = 'Could not check whether you can create data pools.'
 
 /** Why this dataset cannot be moved to a shared data pool, or '' when it can. */
 export function datasetPoolMoveBlocker(
@@ -64,6 +66,7 @@ export function datasetPoolMoveBlocker(
     return 'Only CSV and DAT datasets can become a data pool.'
   }
   if (options?.manageAccess === 'unknown') return DATASET_POOL_MOVE_CHECKING
+  if (options?.manageAccess === 'failed') return DATASET_POOL_MOVE_ACCESS_FAILED
   if (options?.manageAccess === 'denied') {
     return 'Creating a data pool needs the manage data pools permission. You can still use an existing data pool instead.'
   }

@@ -71,7 +71,7 @@ func TestScriptSaveRefusesALinkOutsideItsProject(t *testing.T) {
 
 	// The linked pool cannot be deleted; the refusal names the script.
 	w = serveLinkTestJSON(t, s, http.MethodDelete, "/api/v1/data-pools/link-pool-a", nil)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `linked by the script \"Linked\"`) {
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `linked by the script \"Linked\"`) || !strings.Contains(w.Body.String(), `"code":"data_pool_in_use"`) {
 		t.Fatalf("delete linked pool: %d %s", w.Code, w.Body)
 	}
 }

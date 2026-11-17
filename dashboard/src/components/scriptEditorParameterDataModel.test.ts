@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition, ScriptDataSource } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
+import { linkedDatasetFor } from './linkedDatasetModel'
 import {
+  autoParamsSourceName,
   buildMergedParameterSourceScript,
   customDelimiterError,
   dataSourceRowMatchesFilter,
@@ -77,6 +79,33 @@ describe('script editor parameter data model', () => {
       { label: 'password (password)', value: 'password' },
     ])
     expect(getSameLineParameterOptions(parameters, 2)).toEqual([])
+  })
+
+  it('never merges links to data pools: they hold no rows of their own', () => {
+    const script: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        { ...linkedDatasetFor({ id: 'pool-a', name: 'A' }, 'users', ['username']), path: 'users.csv' },
+        { ...linkedDatasetFor({ id: 'pool-b', name: 'B' }, 'passwords.csv', ['password']) },
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'password', type: 'file', data_source: 'passwords.csv', column: 'password' },
+      ],
+    }
+    expect(summarizeParameterSourceMerge(script).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(script)).toBeNull()
+  })
+
+  it('writes auto-parameterized values into a dataset that is not a link', () => {
+    expect(autoParamsSourceName([])).toBe('auto_params')
+    expect(autoParamsSourceName([source({ name: 'Auto_Params' })])).toBe('Auto_Params')
+    expect(autoParamsSourceName([linkedDatasetFor({ id: 'p', name: 'P' }, 'auto_params', ['x'])])).toBe('auto_params_2')
+    expect(autoParamsSourceName([
+      linkedDatasetFor({ id: 'p', name: 'P' }, 'auto_params', ['x']),
+      source({ name: 'auto_params_2', encoding: 'base64' }),
+      source({ name: 'auto_params_3' }),
+    ])).toBe('auto_params_3')
   })
 
   it('merges eligible parameter sources and rewires only their mapped parameters', () => {

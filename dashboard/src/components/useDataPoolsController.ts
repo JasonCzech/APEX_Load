@@ -10,12 +10,11 @@ import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { clearSettingsBreadcrumb, readSettingsBreadcrumb, writeSettingsBreadcrumb } from './settingsBreadcrumbs'
 import { formatDateTime } from './settingsPageFormatters'
+import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
 import { type DataGridRow } from './ux/DataRowGrid'
 import { orderedGridColumns, rowsToCSV } from './ux/dataRowGridModel'
 
 const DATA_POOL_ROW_PAGE_SIZE = 100
-// Row statuses that runs skip (isActiveDataPoolRowStatus on the server).
-const INACTIVE_DATA_POOL_ROW_STATUSES = new Set(['consumed', 'used', 'disabled', 'inactive', 'exhausted'])
 const DATA_POOL_NOTICE_BREADCRUMB = 'apexload.settings.dataPoolNotice'
 
 const noScriptUses = (): SharedAssetDataPoolScriptUse[] | undefined => []
@@ -332,7 +331,7 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
     return {
       id: row.id,
       values: row.data || {},
-      status: INACTIVE_DATA_POOL_ROW_STATUSES.has(status.toLowerCase()) ? `${status}, skipped by runs` : undefined,
+      status: isActiveDataPoolRowStatus(status) ? undefined : `${status}, skipped by runs`,
       details: `${status || 'active'} · version ${row.version} · updated ${formatDateTime(row.updated_at)}`,
     }
   })

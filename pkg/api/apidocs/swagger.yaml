@@ -64449,8 +64449,20 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
           content:
             application/json:
               schema:
@@ -64503,6 +64515,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "503":
           description: Service Unavailable
           content:
@@ -64516,6 +64534,24 @@ paths:
         - name: id
           in: path
           required: true
+          schema:
+            type: string
+        - name: if_columns
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: if_rows_revision
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: if_updated_at
+          in: query
+          description: Handler-defined query parameter.
+          required: false
           schema:
             type: string
       tags:
@@ -64616,6 +64652,37 @@ paths:
                         - updated_at
                         - version
                       nullable: true
+                  run_columns:
+                    type: object
+                    properties:
+                      active_rows:
+                        type: integer
+                        format: int64
+                      columns:
+                        type: array
+                        items:
+                          type: string
+                      complete:
+                        type: boolean
+                      empty_columns:
+                        type: array
+                        items:
+                          type: string
+                      row_columns:
+                        type: array
+                        items:
+                          type: string
+                      scanned_rows:
+                        type: integer
+                        format: int64
+                    required:
+                      - active_rows
+                      - columns
+                      - complete
+                      - empty_columns
+                      - row_columns
+                      - scanned_rows
+                    nullable: true
                   total:
                     type: integer
                     format: int64
@@ -64704,6 +64771,12 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: run_columns
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
       tags:
         - Data Pools
       x-handler: handleGetDataPool
@@ -65390,6 +65463,12 @@ paths:
                   type: string
                   format: binary
                 header:
+                  type: string
+                if_columns:
+                  type: string
+                if_rows_revision:
+                  type: string
+                if_updated_at:
                   type: string
                 mode:
                   type: string
@@ -109969,6 +110048,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -119063,6 +119146,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -128152,6 +128239,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -137253,6 +137344,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -146354,6 +146449,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -155455,6 +155554,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -164556,6 +164659,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -230958,6 +231065,8 @@ paths:
                                 type: string
                               reads_each_iteration:
                                 type: boolean
+                              replaced_source_type:
+                                type: string
                               replaces_script_source:
                                 type: boolean
                               source:
@@ -445330,6 +445439,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -445350,6 +445461,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -468910,6 +469025,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -468930,6 +469047,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -495533,6 +495654,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -499172,6 +499297,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -522524,6 +522653,10 @@ paths:
                                   type: string
                                 ramp_up:
                                   type: string
+                                replaced_script_source_types:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
                                 replaced_script_sources:
                                   type: array
                                   items:
@@ -524304,6 +524437,10 @@ paths:
                                   type: string
                                 ramp_up:
                                   type: string
+                                replaced_script_source_types:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
                                 replaced_script_sources:
                                   type: array
                                   items:
@@ -550863,6 +551000,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -550883,6 +551022,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -574276,6 +574419,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -574296,6 +574441,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -602480,6 +602629,8 @@ paths:
                                 type: string
                               reads_each_iteration:
                                 type: boolean
+                              replaced_source_type:
+                                type: string
                               replaces_script_source:
                                 type: boolean
                               source:
@@ -606782,6 +606933,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -606802,6 +606955,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -627243,6 +627400,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -629301,6 +629462,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -661925,6 +662090,8 @@ paths:
                               row_count:
                                 type: integer
                                 format: int64
+                              rows_revision:
+                                type: string
                             required:
                               - columns
                               - dataset
@@ -661945,6 +662112,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:

@@ -14,10 +14,16 @@ import {
   linkCompatibility,
   linkedDatasetFor,
   linkNameProblem,
+  linkRunReadColumns,
+  readColumnStatuses,
+  refusedReadColumns,
+  runColumnFacts,
+  type RunColumnFacts,
 } from './linkedDatasetModel'
-import { sampleDataPoolColumns } from './dataPoolColumnSample'
 import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
+import { DATA_POOL_ACCESS_REASON } from './useCanManageDataPools'
 import { useDataPools } from './useDataPools'
+import { linkedReadKey, readLinkedDataPoolPreview } from './useLinkedDataPool'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import DialogLayer from './ux/DialogLayer'
 import './LinkDataPoolDialog.css'
@@ -32,7 +38,7 @@ import LoadingState from './ux/LoadingState'
  * it is in the script (a parameter draft picks it up, say).
  */
 export type LinkDataPoolMode = (
-  | { kind: 'add'; parameter?: { index: number; name: string } }
+  | { kind: 'add'; parameter?: { index: number; name: string }; onRefused?: (message: string) => void }
   | { kind: 'alias'; alias: string }
   | { kind: 'replace'; index: number; expected: ScriptDataSource; name: string; rows: number; strategy?: string; preselectPoolId?: string }
   | { kind: 'change'; index: number; expected: ScriptDataSource; name: string; poolId: string; strategy?: string }
@@ -54,7 +60,11 @@ export default function LinkDataPoolDialog({
   onLink,
   onClose,
   onCreateDataPool,
+  createDataPoolBlocker = '',
+  onRetryAccess,
   onExportRows,
+  exportFormat = 'CSV',
+  refreshKey = 0,
 }: {
   projectId: string
   script: ScriptDefinition
@@ -62,10 +72,18 @@ export default function LinkDataPoolDialog({
   /** Called with the new link; the editor adds it to the script. */
   onLink: (source: ScriptDataSource) => void
   onClose: () => void
-  /** Opens Test data to create a data pool, for viewers who may. */
+  /** Opens Test data to create a data pool. */
   onCreateDataPool?: () => void
+  /** Why the viewer cannot create a data pool now (no permission, still checking, check failed), or ''. */
+  createDataPoolBlocker?: string
+  /** Checks the viewer's access again after a failed check. */
+  onRetryAccess?: () => void
   /** Replace mode: downloads the rows the script holds now, before they are removed. */
   onExportRows?: () => void
+  /** The format onExportRows saves the rows in (the dataset's own: CSV, DAT, JSONL). */
+  exportFormat?: string
+  /** The editor's data pool refresh key: the dialog's read is the one the new link's views reuse. */
+  refreshKey?: number
 }) {
   const api = useMaybeApi()
   const { getDataPool: scriptGetDataPool } = useScriptApi()
@@ -78,9 +96,24 @@ export default function LinkDataPoolDialog({
   const [nameTouched, setNameTouched] = useState(false)
   const [strategy, setStrategy] = useState((mode.kind === 'replace' || mode.kind === 'change') && mode.strategy ? mode.strategy : 'sequential')
   const [busy, setBusy] = useState(false)
+  // What a run reads of the chosen data pool's columns, once read.
+  const [chosen, setChosen] = useState<{ poolId: string; facts: RunColumnFacts } | null>(null)
+  const [chosenError, setChosenError] = useState<{ poolId: string; message: string } | null>(null)
+  const [retry, setRetry] = useState(0)
   const [error, setError] = useState('')
+  // Replace: the data pool passed every check; the author confirms that the script's own rows go.
+  const [confirming, setConfirming] = useState<ScriptDataSource | null>(null)
+  // The confirm step replaces the form: focus moves to its heading, so it is read out.
+  const confirmHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  useEffect(() => {
+    if (confirming) confirmHeadingRef.current?.focus()
+  }, [confirming])
   const mountedRef = useRef(true)
-  useEffect(() => () => { mountedRef.current = false }, [])
+  // Set in the setup too: StrictMode runs the cleanup once before the dialog stays mounted.
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   const safeClose = () => { if (!busy) onClose() }
   const dialogRef = useEditorDialogRef(safeClose)
@@ -92,17 +125,31 @@ export default function LinkDataPoolDialog({
     return pools.activePools.filter(pool => pool.id !== currentPoolId && (!query || pool.name.toLowerCase().includes(query)))
   }, [currentPoolId, pools.activePools, search])
   const selected = pools.activePools.find(pool => pool.id === selectedId && pool.id !== currentPoolId) || null
+  // The columns a run checks for the dataset name, by the controller's rule.
+  const runRead = useMemo(() => (fixedName(mode) ? linkRunReadColumns(script, fixedName(mode)) : []), [mode, script])
+  const selectedFacts = chosen && chosen.poolId === selectedId ? chosen.facts : null
+
+  // The chosen data pool's columns as a run reads them, through the reader the
+  // linked dataset views share: the read is reused once the link is made.
+  const readRunColumns = async (poolId: string): Promise<RunColumnFacts> => {
+    const { response } = await readLinkedDataPoolPreview(getDataPool, poolId, linkedReadKey(poolId, refreshKey))
+    const rows = response.rows || []
+    return runColumnFacts(response.data_pool, rows, response.total ?? response.count ?? rows.length, response.run_columns)
+  }
+  useEffect(() => {
+    if (!selectedId) return undefined
+    let cancelled = false
+    setChosenError(null)
+    readRunColumns(selectedId)
+      .then(facts => { if (!cancelled) setChosen({ poolId: selectedId, facts }) })
+      .catch(cause => { if (!cancelled) setChosenError({ poolId: selectedId, message: getErrorMessage(cause, 'Could not read the data pool.') }) })
+    return () => { cancelled = true }
+  }, [selectedId, retry]) // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedError = chosenError && chosenError.poolId === selectedId ? chosenError.message : ''
   const nameProblem = mode.kind === 'add' ? linkNameProblem(script, name) : ''
   // A replaced or moved dataset keeps its name, so every step and parameter
   // that reads it reads the data pool; a column it lacks would break them.
   const keepsName = mode.kind === 'replace' || mode.kind === 'change'
-  const shortOf = (columns: string[]) => {
-    const compatibility = linkCompatibility(read, columns)
-    return compatibility.missing.length + compatibility.caseOnly.length
-  }
-  // The declared column list can lag the rows, so a short list is confirmed against rows on submit.
-  const selectedColumns = selected ? dataPoolColumns(selected) : []
-  const listedShort = keepsName && selected && selectedColumns.length > 0 ? shortOf(selectedColumns) : 0
 
   const choose = (pool: SharedDataPool) => {
     setSelectedId(pool.id)
@@ -115,17 +162,11 @@ export default function LinkDataPoolDialog({
     if (!selected || busy || nameProblem) return
     setBusy(true)
     setError('')
-    let columns = dataPoolColumns(selected)
-    let checkedRows = ''
-    // A parameter (saved or draft) picks its column from the link's columns.
-    const forParameter = mode.kind === 'add' && Boolean(mode.parameter || mode.then)
-    if (columns.length === 0 || forParameter || (keepsName && shortOf(columns) > 0)) {
-      // The declared column list can lag the rows: learn the columns runs read from the active rows too.
+    // The columns a run reads: the declared ones and every active row's keys.
+    let facts = selectedFacts
+    if (!facts) {
       try {
-        const wanted = keepsName ? read : mode.kind === 'add' && mode.parameter ? [mode.parameter.name] : []
-        const sample = await sampleDataPoolColumns(getDataPool, selected.id, wanted)
-        columns = sample.columns
-        if (!sample.complete) checkedRows = ` (checked its first ${sample.rowsRead.toLocaleString()} rows)`
+        facts = await readRunColumns(selected.id)
       } catch (cause) {
         if (mountedRef.current) {
           setError(getErrorMessage(cause, 'Could not read the data pool.'))
@@ -136,19 +177,20 @@ export default function LinkDataPoolDialog({
     }
     if (!mountedRef.current) return
     setBusy(false)
-    if (keepsName && read.length > 0) {
-      // The list did not say which columns the data pool has; now its rows do.
-      const compatibility = linkCompatibility(read, columns)
-      const notes = [
-        ...compatibility.missing.map(column => `${selected.name} has no column ${column}${checkedRows}, which this script reads.`),
-        ...compatibility.caseOnly.map(([column, other]) => `The script reads ${column}; ${selected.name} spells it ${other}.`),
-      ]
-      if (notes.length > 0) {
-        setError(`${notes.join(' ')} Choose another data pool, or add the column in Test data.`)
+    if (keepsName && runRead.length > 0) {
+      // A kept name: every step and parameter that reads it reads the data pool, judged as a run judges it.
+      const refusals = refusedReadColumns(readColumnStatuses(runRead, facts), facts, runRead)
+      if (refusals.length > 0) {
+        setError(`${refusals.join(' ')} Choose another data pool, or add the column in Test data.`)
         return
       }
     }
-    onLink(linkedDatasetFor(selected, name.trim(), columns, strategy))
+    const link = linkedDatasetFor(selected, name.trim(), facts.columns, strategy)
+    if (mode.kind === 'replace') {
+      setConfirming(link)
+      return
+    }
+    onLink(link)
   }
 
   const title = mode.kind === 'alias'
@@ -160,6 +202,18 @@ export default function LinkDataPoolDialog({
       : mode.kind === 'change'
         ? `Change the data pool ${mode.name} links`
         : 'Link a data pool'
+  // Creating a data pool is offered disabled, with the reason, when the viewer may not (or it is not known yet).
+  const createReasonId = `${titleId}-create-reason`
+  const createAction = onCreateDataPool && (
+    <span>
+      <button type="button" className="btn btn-sm btn-secondary" disabled={Boolean(createDataPoolBlocker)} aria-describedby={createDataPoolBlocker ? createReasonId : undefined} onClick={onCreateDataPool}>Create a data pool</button>
+      {createDataPoolBlocker && <small id={createReasonId} tabIndex={-1}> {createDataPoolBlocker}</small>}
+      {/* The button goes while the check runs: focus stays on the reason, which says so. */}
+      {onRetryAccess && <>{' '}<button type="button" className="btn btn-sm btn-ghost" onClick={() => { document.getElementById(createReasonId)?.focus(); onRetryAccess() }}>Try again</button></>}
+    </span>
+  )
+  // Only a viewer known to lack the permission is told to ask someone else.
+  const createHint = createDataPoolBlocker && createDataPoolBlocker === DATA_POOL_ACCESS_REASON.denied ? 'Ask a project editor to create one in Test data.' : undefined
   const rowsLabel = (pool: SharedDataPool) => {
     const count = (pool as SharedDataPoolListEntry).row_count
     return typeof count === 'number' ? `${count.toLocaleString()} stored row${count === 1 ? '' : 's'}` : ''
@@ -169,6 +223,34 @@ export default function LinkDataPoolDialog({
     <DialogLayer>
       <div className="editor-dialog-backdrop" {...dialogBackdropProps(safeClose)}>
         <div ref={dialogRef} className="editor-dialog link-data-pool-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy}>
+          {confirming && mode.kind === 'replace' ? (
+            <div>
+              <div className="editor-dialog-header">
+                <h3 id={titleId} ref={confirmHeadingRef} tabIndex={-1} className="panel-title">Replace the rows of {mode.name}?</h3>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={safeClose}>Close</button>
+              </div>
+              <div className="editor-dialog-body">
+                <p>
+                  {mode.name} will read the data pool {confirming.pool_name}.{' '}
+                  {(mode.expected.encoding || '').trim()
+                    ? 'The rows stored in this script (encoded) are removed from it; Undo structural edit restores them.'
+                    : mode.rows > 0
+                      ? `The ${mode.rows.toLocaleString()} row${mode.rows === 1 ? '' : 's'} stored in this script are removed from it; Undo structural edit restores them.`
+                      : 'It holds no rows in this script; where it reads its rows from now is removed, and Undo structural edit restores that.'}
+                </p>
+                {onExportRows && (
+                  <p>
+                    Keep a copy first:{' '}
+                    <button type="button" className="btn btn-sm btn-secondary" onClick={onExportRows}>Export rows as {exportFormat}</button>
+                  </p>
+                )}
+              </div>
+              <div className="editor-dialog-footer">
+                <button type="button" className="btn btn-primary" onClick={() => onLink(confirming)}>Replace rows with the data pool</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setConfirming(null)}>Back</button>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={event => void submit(event)}>
             <div className="editor-dialog-header">
               <h3 id={titleId} className="panel-title">{title}</h3>
@@ -180,15 +262,7 @@ export default function LinkDataPoolDialog({
                 starts. A scenario can still supply different data under the same name.
               </p>
               {mode.kind === 'replace' && (
-                <p role="status">
-                  {mode.name} keeps its name, so the steps and parameters that read it read the data pool.{' '}
-                  {(mode.expected.encoding || '').trim()
-                    ? 'The rows stored in this script (encoded) are removed; Undo structural edit restores them.'
-                    : mode.rows > 0
-                    ? `The ${mode.rows.toLocaleString()} row${mode.rows === 1 ? '' : 's'} stored in this script are removed; Undo structural edit restores them.`
-                    : 'Where it reads its rows from now is removed; Undo structural edit restores it.'}{' '}
-                  {onExportRows && <button type="button" className="btn btn-sm btn-secondary" onClick={onExportRows}>Export rows</button>}
-                </p>
+                <p>{mode.name} keeps its name, so the steps and parameters that read it read the data pool.</p>
               )}
               {pools.loading && pools.pools.length === 0 ? (
                 <LoadingState what="data pools" inline />
@@ -198,18 +272,13 @@ export default function LinkDataPoolDialog({
                   <button type="button" className="btn btn-sm btn-secondary" onClick={() => void pools.refresh()}>Try again</button>
                 </p>
               ) : mode.kind === 'change' && pools.activePools.length > 0 && pools.activePools.every(pool => pool.id === currentPoolId) ? (
-                <EmptyState
-                  compact
-                  title="No other data pool to link."
-                  hint={onCreateDataPool ? undefined : 'Ask a project editor to create one in Test data.'}
-                  action={onCreateDataPool && <button type="button" className="btn btn-sm btn-secondary" onClick={onCreateDataPool}>Create a data pool</button>}
-                />
+                <EmptyState compact title="No other data pool to link." hint={createHint} action={createAction} />
               ) : pools.activePools.length === 0 ? (
                 <EmptyState
                   compact
                   title={pools.pools.length > 0 ? 'Every data pool in this project is archived.' : 'No data pools yet.'}
-                  hint={onCreateDataPool ? undefined : 'Ask a project editor to create one in Test data.'}
-                  action={onCreateDataPool && <button type="button" className="btn btn-sm btn-secondary" onClick={onCreateDataPool}>Create a data pool</button>}
+                  hint={createHint}
+                  action={createAction}
                 />
               ) : (
                 <>
@@ -234,17 +303,17 @@ export default function LinkDataPoolDialog({
                   </div>
                 </>
               )}
-              {selected && read.length > 0 && (() => {
-                const compatibility = linkCompatibility(read, dataPoolColumns(selected))
-                const notes = [
-                  ...compatibility.missing.map(column => `This data pool has no column ${column}, which this script reads.`),
-                  ...compatibility.caseOnly.map(([column, other]) => `The script reads ${column}; the data pool spells it ${other}.`),
-                ]
-                return notes.length > 0 && dataPoolColumns(selected).length > 0
-                  ? <ul className="new-test-inline-note" role="status">
-                    {notes.map(note => <li key={note}>{note}</li>)}
-                    {listedShort > 0 && <li>Its rows are checked for these columns when you continue.</li>}
-                  </ul>
+              {selected && selectedError && (
+                <p role="alert">
+                  Could not check the columns of {selected.name}: {selectedError.replace(/\.+$/, '')}.{' '}
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setRetry(value => value + 1)}>Try again</button>
+                </p>
+              )}
+              {selected && read.length > 0 && selectedFacts && (() => {
+                // What a run would refuse, by the controller's rules over every row.
+                const notes = refusedReadColumns(readColumnStatuses(runRead, selectedFacts), selectedFacts, runRead)
+                return notes.length > 0
+                  ? <ul className="new-test-inline-note" role="status">{notes.map(note => <li key={note}>{note}</li>)}</ul>
                   : null
               })()}
               {mode.kind === 'add' && (
@@ -266,11 +335,12 @@ export default function LinkDataPoolDialog({
             </div>
             <div className="editor-dialog-footer">
               <button type="submit" className="btn btn-primary" disabled={busy || !selected || Boolean(nameProblem)}>
-                {busy ? 'Linking…' : mode.kind === 'replace' ? 'Use this data pool' : mode.kind === 'change' ? 'Change data pool' : 'Link data pool'}
+                {busy ? (mode.kind === 'replace' ? 'Checking…' : 'Linking…') : mode.kind === 'replace' ? 'Continue' : mode.kind === 'change' ? 'Change data pool' : 'Link data pool'}
               </button>
               <button type="button" className="btn btn-ghost" disabled={busy} onClick={safeClose}>Cancel</button>
             </div>
           </form>
+          )}
         </div>
       </div>
     </DialogLayer>

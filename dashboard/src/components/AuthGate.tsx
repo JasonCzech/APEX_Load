@@ -23,6 +23,7 @@ import { getDesktopBridge, isDesktopSurface } from "../desktop/desktopBridge";
 import type { DesktopShellEventHandlers } from "../desktop/useDesktopShellEvents";
 import { useAuthApi } from "../hooks/api/useAuthApi";
 import ErrorDiagnostic from "./ErrorDiagnostic";
+import { clearPoolSessionNotes, poolSessionOwnerOf, setPoolSessionOwner } from "./poolSessionOrphans";
 import Logo from "./Logo";
 import "./AuthGate.css";
 
@@ -86,6 +87,14 @@ export default function AuthGate({
   useEffect(() => {
     if (loginError) loginErrorRef.current?.focus();
   }, [loginError]);
+  // Notes about data pools a script editor left behind belong to the signed-in user: another user,
+  // or signing out, forgets them. Set before any child's effects run, so an editor that opens in the
+  // same commit never takes another user's notes, and again after every auth check (a dev persona
+  // switch leaves the owner unknown until then). With authentication off there is one user.
+  const sessionOwner = poolSessionOwnerOf(state, devPersonaSignedOut);
+  useLayoutEffect(() => {
+    if (sessionOwner !== null) setPoolSessionOwner(sessionOwner);
+  }, [sessionOwner, state]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [desktopOpenPending, setDesktopOpenPending] = useState(false);
@@ -184,6 +193,7 @@ export default function AuthGate({
             : `Unable to clear the current session (HTTP ${response.status}).`,
         );
       }
+      clearPoolSessionNotes();
       if (state.auth.mode === "local") reloadAuthentication();
       else window.location.assign(payload?.redirect_url ? resolveApiResourceUrl(payload.redirect_url) : loginUrl);
     } catch (cause: unknown) {
@@ -195,6 +205,7 @@ export default function AuthGate({
           `${detail} The local session cookie was not cleared; check the controller connection and try again.`,
         );
       } else {
+        clearPoolSessionNotes();
         window.location.assign(loginUrl);
       }
     } finally {
