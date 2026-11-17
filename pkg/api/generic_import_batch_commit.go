@@ -209,7 +209,9 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 		}
 		stored, _, loadErr := batch.loadRecovery(projectID, plannedIDs, "", nil, nil)
 		if loadErr == nil {
-			if !recoveredImportScriptBatchIdentityMatches(stored, requestScripts, func(script *dsl.Script) bool {
+			// The first attempt stored drafts with their data pool links relinked;
+			// compare against the same, as the request digest stays on what was sent.
+			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts), func(script *dsl.Script) bool {
 				return genericImportSourceProfilesCompatible(requestedProfile, genericImportDraftProfile(script, ""))
 			}) {
 				writeError(w, http.StatusConflict, "a script from the prior import batch changed before recovery; use a new operation id")
@@ -387,6 +389,8 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
 			return
 		}
+		// A link to another project's data pool (a GitHub file, say) is not refused.
+		s.relinkImportedDataPoolLinks(draft, updateTargets[index])
 		if status, err := s.applyProtectedImportFolderOverride(draft, requestedFolderIDs[index]); err != nil {
 			writeError(w, status, err.Error())
 			return

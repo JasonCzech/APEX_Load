@@ -157,7 +157,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
 
     expect(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).toHaveLength(1)
     expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
-    expect(container.querySelectorAll('nav[aria-label="Shared data selection"] button')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Scenario data selection"] button')).toHaveLength(1)
     expect(Array.from(container.querySelectorAll('.data-workspace-count')).map(el => el.textContent)).toEqual(['1', '2', '1'])
     expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent?.trim() === 'Datasets')).toBe(false)
   })

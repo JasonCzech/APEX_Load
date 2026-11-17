@@ -493,8 +493,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               ))}
               {nav.datasets.length === 0 ? <p>No datasets yet.</p> : shown.datasets.length === 0 && <p>No matching datasets.</p>}
             </nav>
-            <nav aria-label="Shared data selection">
-              <h4>Shared data the script reads <span className="data-workspace-count">{nav.counts.shared}</span></h4>
+            <nav aria-label="Scenario data selection">
+              <h4>Data a scenario supplies <span className="data-workspace-count">{nav.counts.shared}</span></h4>
               {shown.shared.map(item => (
                 <DataWorkspaceNavButton
                   key={item.key}
@@ -620,7 +620,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               !selection.sharedAlias || !sharedDetail
                 ? (
                   <EmptyState
-                    title="No shared data yet."
+                    title="No data a scenario supplies yet."
                     hint="Steps that read {{data.alias.column}} from a name this script does not hold, and table steps, appear here."
                   />
                 )

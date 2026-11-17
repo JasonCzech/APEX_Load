@@ -162,6 +162,75 @@ func TestLibraryImportKeepsUnresolvedDataPoolLinksByName(t *testing.T) {
 	}
 }
 
+// A link this project cannot resolve takes the one active data pool here with
+// its name (ignoring case); with none or several, it waits to be chosen again
+// and the import says so.
+func TestLibraryImportRelinksADataPoolByName(t *testing.T) {
+	s, store := newAuditTestServer(t)
+	defer store.Close()
+	now := time.Now().UTC()
+	for _, project := range []string{"project-b", "project-c"} {
+		if err := store.SaveProject(&storage.Project{ID: project, Name: project, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archived := now
+	for _, pool := range []*storage.SharedDataPool{
+		{ID: "pool-accounts", ProjectID: "project-b", Name: "accounts"},
+		{ID: "pool-accounts-old", ProjectID: "project-b", Name: "Accounts", ArchivedAt: &archived},
+		{ID: "pool-twin-1", ProjectID: "project-b", Name: "Twins"},
+		{ID: "pool-twin-2", ProjectID: "project-b", Name: "twins"},
+		{ID: "pool-other-project", ProjectID: "project-c", Name: "Orders"},
+	} {
+		if err := store.SaveDataPool(pool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := func(id, poolName string) LibraryBundleItem {
+		definition := libraryTestScript(id, "Linked "+id, "project-a", "/"+id)
+		definition.DataSources = []dsl.DataSource{{Name: "users", Type: dsl.DataSourceTypeDataPool, PoolID: "pool-elsewhere", PoolName: poolName}}
+		return LibraryBundleItem{Kind: "script", SourceInstanceID: "source-1", SourceItemID: id, ProjectID: "project-a", Name: definition.Name,
+			ContentHash: hashLibraryScript(definition), ContentHashVersion: libraryScriptHashVersionUnmasked, Script: definition}
+	}
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/library/import", bytes.NewReader(marshalLibraryTestJSON(t, LibraryImportRequest{
+		Bundle:    LibraryBundle{SchemaVersion: libraryBundleSchemaVersion, Items: []LibraryBundleItem{item("one", " Accounts "), item("two", "Twins"), item("none", "Orders")}},
+		ProjectID: "project-b",
+	}))))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("import: %d %s", w.Code, w.Body)
+	}
+	var response LibraryImportResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]dsl.DataSource{}
+	for _, stored := range s.runner.ListScriptsFiltered("project-b", nil) {
+		links[stored.Script.Name] = stored.Script.DataSources[0]
+	}
+	if got := links["Linked one"]; got.PoolID != "pool-accounts" || got.PoolName != "accounts" {
+		t.Fatalf("one match = %#v", got)
+	}
+	if got := links["Linked two"]; got.PoolID != "" || got.PoolName != "Twins" {
+		t.Fatalf("two matches = %#v", got)
+	}
+	if got := links["Linked none"]; got.PoolID != "" || got.PoolName != "Orders" {
+		t.Fatalf("no match = %#v", got)
+	}
+	joined := strings.Join(response.Warnings, "\n")
+	for _, want := range []string{
+		`script "Linked two": dataset "users" links the data pool "Twins", and 2 data pools of this project have that name`,
+		`script "Linked none": dataset "users" links the data pool "Orders", which this project does not have`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("warnings %q lack %q", response.Warnings, want)
+		}
+	}
+	if strings.Contains(joined, "Linked one") {
+		t.Fatalf("a relinked script warned: %q", response.Warnings)
+	}
+}
+
 // A re-import must not undo the link the author chose in this project: the
 // arriving link (another project's id, or one waiting to be chosen again)
 // does not resolve here, and the library hash ignores pool ids, so the
@@ -175,7 +244,8 @@ func TestLibraryReimportKeepsTheLinkChosenInThisProject(t *testing.T) {
 			if err := store.SaveProject(&storage.Project{ID: "project-b", Name: "B", CreatedAt: now}); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SaveDataPool(&storage.SharedDataPool{ID: "pool-local", ProjectID: "project-b", Name: "Accounts"}); err != nil {
+			// Named apart from the arriving link, so the first import cannot relink by name.
+			if err := store.SaveDataPool(&storage.SharedDataPool{ID: "pool-local", ProjectID: "project-b", Name: "Local customers"}); err != nil {
 				t.Fatal(err)
 			}
 			item := func(target string) LibraryBundleItem {

@@ -14,7 +14,9 @@ import TestDataSection from './TestDataSection'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { api } = vi.hoisted(() => ({ api: { listDataPools: vi.fn(), getDataPool: vi.fn(), listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), createProjectLiveTable: vi.fn(), createDataPool: vi.fn() } }))
+const { api } = vi.hoisted(() => ({ api: { listDataPools: vi.fn(), getDataPool: vi.fn(), listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), createProjectLiveTable: vi.fn(), createDataPool: vi.fn(), updateDataPool: vi.fn() } }))
+const confirmMock = vi.hoisted(() => vi.fn())
+vi.mock('./ux/confirmAction', () => ({ confirmAction: confirmMock }))
 vi.mock('../hooks/useApi', () => ({ useApi: () => api }))
 const sharedAssetUsage = vi.hoisted(() => ({ value: null as import('../types/sharedAssets').SharedAssetUsage | null, kinds: [] as unknown[] }))
 vi.mock('./useSharedAssetUsage', () => ({ useSharedAssetUsage: (_project: string, kinds: unknown) => { sharedAssetUsage.kinds.push(kinds); return { usage: sharedAssetUsage.value, error: '', refresh: vi.fn() } } }))
@@ -338,4 +340,19 @@ it('shows a pool error at the top while a live table is open', async () => {
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Fresh'); nameInput.dispatchEvent(new Event('input', { bubbles: true })) })
   await click(button('Create data pool'))
   expect([...container.querySelectorAll('[role="alert"]')].some(element => /data pool name conflicts/i.test(element.textContent || ''))).toBe(true)
+})
+
+it('asks before removing a column from a data pool that scripts link, naming them', async () => {
+  serve({ pools: [pool('p1', 'Customers', { columns: ['id', 'tier'], row_count: 0 })] })
+  sharedAssetUsage.value = { data_pool_scripts: { p1: [{ id: 's1', name: 'Checkout', dataset: 'users' }] } } as unknown as import('../types/sharedAssets').SharedAssetUsage
+  await render()
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  confirmMock.mockResolvedValueOnce(false)
+  await click(button('Remove tier'))
+  expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('The script Checkout links this data pool. A script that reads tier is refused now'), expect.objectContaining({ title: 'Remove the column tier?' }))
+  expect(api.updateDataPool).not.toHaveBeenCalled()
+  api.updateDataPool.mockResolvedValue(pool('p1', 'Customers', { columns: ['id'] }))
+  confirmMock.mockResolvedValueOnce(true)
+  await click(button('Remove tier'))
+  expect(api.updateDataPool).toHaveBeenCalledWith('p1', expect.objectContaining({ columns: ['id'] }))
 })

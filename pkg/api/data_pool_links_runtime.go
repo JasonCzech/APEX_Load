@@ -610,11 +610,18 @@ func replayDataPoolSampleWithScan(store dataPoolPersistence, poolID string, limi
 // the data pool's project itself, because a draft replay is never stored. A
 // link it cannot serve is an issue, which refuses the replay.
 func resolveReplayDataPoolLinks(store dataPoolPersistence, script *dsl.Script) (*dsl.Script, []string, []string) {
+	resolved, warnings, issues, _ := resolveReplayDataPoolLinksWithUses(store, script)
+	return resolved, warnings, issues
+}
+
+// resolveReplayDataPoolLinksWithUses is resolveReplayDataPoolLinks that also
+// says which rows each link's replay reads, for the preflight to show.
+func resolveReplayDataPoolLinksWithUses(store dataPoolPersistence, script *dsl.Script) (*dsl.Script, []string, []string, []LinkedDataPoolUse) {
 	if script == nil || !dsl.ScriptHasDataPoolLinks(script) {
-		return script, nil, nil
+		return script, nil, nil, nil
 	}
 	if store == nil {
-		return script, nil, []string{"data pool storage is not configured, so data pool links cannot be read"}
+		return script, nil, []string{"data pool storage is not configured, so data pool links cannot be read"}, nil
 	}
 	links := 0
 	for _, source := range script.DataSources {
@@ -704,9 +711,37 @@ func resolveReplayDataPoolLinks(store dataPoolPersistence, script *dsl.Script) (
 		}
 	}
 	if len(issues) > 0 {
-		return script, warnings, issues
+		return script, warnings, issues, nil
 	}
-	return &resolved, warnings, nil
+	return &resolved, warnings, nil, uses
+}
+
+// replayDataPoolChecks are the preflight's account of the rows a replay
+// reads for each linked dataset: which data pool, and how many rows.
+func replayDataPoolChecks(uses []LinkedDataPoolUse) []ReplayPreflightCheck {
+	checks := make([]ReplayPreflightCheck, 0, len(uses))
+	for _, use := range uses {
+		rows := fmt.Sprintf("%d row", use.RowCount)
+		if use.RowCount != 1 {
+			rows += "s"
+		}
+		detail := fmt.Sprintf("Reads %s of the data pool %q.", rows, use.PoolName)
+		if use.sampled {
+			detail = fmt.Sprintf("Reads the first %s of the data pool %q; a test copies every active row.", rows, use.PoolName)
+		}
+		status := "pass"
+		if use.sampled {
+			// As the truncation warning says: the replay saw part of the data pool.
+			status = "warn"
+		}
+		checks = append(checks, ReplayPreflightCheck{
+			ID:     "linked-data-pool:" + strings.ToLower(strings.TrimSpace(use.Dataset)),
+			Label:  fmt.Sprintf("Dataset %s", strings.TrimSpace(use.Dataset)),
+			Status: status,
+			Detail: detail,
+		})
+	}
+	return checks
 }
 
 // linkedDataSourcesFromUses turns the compiled copies of a test's linked

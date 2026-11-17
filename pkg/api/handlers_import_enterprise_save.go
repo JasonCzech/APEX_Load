@@ -134,7 +134,8 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 		}
 		stored, _, loadErr := batch.loadRecovery(projectID, plannedIDs, "", nil, nil)
 		if loadErr == nil {
-			if !recoveredImportScriptBatchIdentityMatches(stored, requestScripts, func(script *dsl.Script) bool {
+			// The first attempt stored the drafts with their data pool links relinked.
+			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts), func(script *dsl.Script) bool {
 				return script != nil && script.Metadata != nil && script.Metadata.Import != nil &&
 					enterpriseArchiveSourceProfile(script.Metadata.Import.Source)
 			}) {
@@ -218,6 +219,8 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
 			return
 		}
+		// A link to another project's data pool is not refused; an update keeps the target's choice.
+		s.relinkImportedDataPoolLinks(&draft, updateTargets[index])
 		if status, err := s.applyProtectedImportFolderOverride(&draft, requestedFolderIDs[index]); err != nil {
 			writeError(w, status, err.Error())
 			return

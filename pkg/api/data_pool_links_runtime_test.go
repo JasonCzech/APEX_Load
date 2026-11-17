@@ -338,6 +338,22 @@ func TestReplayOfALinkedScriptReadsTheDataPool(t *testing.T) {
 	if len(targets) != 1 || targets[0] != "/customers/C-100" {
 		t.Fatalf("targets = %v", targets)
 	}
+	// The preflight says which rows the replay read, for the debugger to show.
+	if !strings.Contains(resp.Body.String(), `"id":"linked-data-pool:customers"`) || !strings.Contains(resp.Body.String(), `Reads 1 row of the data pool \"Customers\".`) {
+		t.Fatalf("replay preflight lacks the data pool check: %s", resp.Body.String())
+	}
+}
+
+func TestReplayDataPoolChecksSayWhenTheReplayReadsASample(t *testing.T) {
+	checks := replayDataPoolChecks([]LinkedDataPoolUse{
+		{Dataset: "Users", PoolName: "Customers", RowCount: 10000, sampled: true},
+		{Dataset: "orders", PoolName: "Orders", RowCount: 2},
+	})
+	if len(checks) != 2 || checks[0].ID != "linked-data-pool:users" || checks[0].Label != "Dataset Users" || checks[0].Status != "warn" || checks[1].Status != "pass" ||
+		checks[0].Detail != `Reads the first 10000 rows of the data pool "Customers"; a test copies every active row.` ||
+		checks[1].Detail != `Reads 2 rows of the data pool "Orders".` {
+		t.Fatalf("checks = %#v", checks)
+	}
 }
 
 // A column every row leaves blank (as CSV import stores an empty cell) is a

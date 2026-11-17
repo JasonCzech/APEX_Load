@@ -470,6 +470,17 @@ links cannot be deleted. Creating a test or starting a replay is refused when th
 linked data pool is archived, has no active rows, or lacks a column the script reads;
 a column no row has a value for yet (including one whose cells are all blank) is named as
 such. Saving a script or a scenario is never refused because of a link's data pool.
+A replay's or debug session's preflight lists each linked dataset with the data pool it
+read and how many rows (and says when it read only the first rows).
+
+A script that arrives from elsewhere (a library pull, a GitHub sync, or an import) keeps a
+link whose data pool is in this project. When it updates a script here, a dataset keeps the
+data pool that script links. Otherwise a link to another project's data pool is moved to
+the one active data pool here with the same name (ignoring case); with none, or several,
+it waits to be chosen again in the script editor, and the pull or sync says which scripts
+need it. Removing a column from a data pool that scripts link asks first and names them:
+a script that reads the column is already refused (no row has a value for it), and once
+the column is gone only removing it from the script, or adding the column back, fixes that.
 
 When a binding's alias equals a script data source's name (compared case-insensitively),
 the binding replaces that source for the run, linked data pools included. The save or run is refused when the script
@@ -544,7 +555,7 @@ in that block before it. A failed iteration leaves the lease to expire, and the 
 delivered again. A block you save from selected steps keeps its links,
 and inserting it again gives its table steps new result names. The **Data and parameters** tab
 shows **Data this script uses** (each script data source with its columns and which saved
-scenarios bind it) and **Shared data the script reads** (each alias with its columns, table
+scenarios bind it) and **Data a scenario supplies** (each alias with its columns, table
 steps, whether it expects a row each iteration, and which saved scenarios bind it, or "Bind in
 a scenario before running").
 

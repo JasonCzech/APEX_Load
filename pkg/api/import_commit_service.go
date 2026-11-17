@@ -616,6 +616,10 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		if !s.requireImportProject(w, script.ProjectID) {
 			return
 		}
+		// A link to another project's data pool takes the one data pool here
+		// with its name, or arrives to be chosen again in the editor, which
+		// shows it: storage would refuse the import otherwise.
+		clearUnresolvedDataPoolLinks(s.store, script, nil)
 		script, preflight, err := finalizeImportCommitScript(
 			script,
 			spec.sourceProfile,
@@ -909,6 +913,9 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		}
 		keepAPEXScriptSettings(next, existing.Script)
 	}
+	// As on create; a link the replaced script chose here for the same
+	// dataset is kept.
+	clearUnresolvedDataPoolLinks(s.store, next, existing.Script)
 	next, preflight, err := finalizeImportCommitScript(
 		next,
 		spec.sourceProfile,

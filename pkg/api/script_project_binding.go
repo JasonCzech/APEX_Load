@@ -146,17 +146,73 @@ func validateScriptDataPoolLinks(store dataPoolGetter, script *dsl.Script) error
 	return nil
 }
 
+// dataPoolProjectLister lists one project's data pools; the SQLite and
+// Postgres stores provide it. Without it, relinking reads every data pool.
+type dataPoolProjectLister interface {
+	ListDataPoolsForProject(includeArchived bool, projectID string) ([]*storage.SharedDataPool, error)
+}
+
+// dataPoolLister lists every data pool; storage.Store provides it.
+type dataPoolLister interface {
+	ListDataPools(includeArchived bool) ([]*storage.SharedDataPool, error)
+}
+
+// activeDataPoolsByName returns a lookup of the script project's active data
+// pools by trimmed, case-folded name, read once. Its second answer is false
+// when the store cannot list data pools or the list fails: relinking by name
+// is then skipped.
+func activeDataPoolsByName(store dataPoolGetter, projectID string) func(name string) ([]*storage.SharedDataPool, bool) {
+	var byName map[string][]*storage.SharedDataPool
+	loaded := false
+	return func(name string) ([]*storage.SharedDataPool, bool) {
+		if !loaded {
+			loaded = true
+			var pools []*storage.SharedDataPool
+			var err error
+			switch lister := store.(type) {
+			case dataPoolProjectLister:
+				pools, err = lister.ListDataPoolsForProject(false, projectID)
+			case dataPoolLister:
+				pools, err = lister.ListDataPools(false)
+			default:
+				return nil, false
+			}
+			if err != nil {
+				slog.Warn("data pools could not be listed to relink an arriving script", "project_id", projectID, "error", err)
+				return nil, false
+			}
+			byName = map[string][]*storage.SharedDataPool{}
+			for _, pool := range pools {
+				if pool == nil || pool.ArchivedAt != nil || normalizeProjectID(pool.ProjectID) != normalizeProjectID(projectID) {
+					continue
+				}
+				key := strings.ToLower(strings.TrimSpace(pool.Name))
+				byName[key] = append(byName[key], pool)
+			}
+		}
+		if byName == nil {
+			return nil, false
+		}
+		return byName[strings.ToLower(strings.TrimSpace(name))], true
+	}
+}
+
 // clearUnresolvedDataPoolLinks clears the pool_id of every link that is not a
 // data pool in the script's project, keeping pool_name. Used where a script
-// arrives from elsewhere (a library import), so the link can be chosen again
-// instead of refusing the import. When the arriving script updates prior, a
-// link prior already has for the same dataset in this project is kept: the
-// author chose it here, and the library hash ignores pool ids, so the update
-// is not a local change and must not undo that choice.
-func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Script) {
-	if store == nil || script == nil {
-		return
+// arrives from elsewhere (a library import, a GitHub sync), so the link can be
+// chosen again instead of refusing the import. When the arriving script
+// updates prior, a link prior already has for the same dataset in this
+// project is kept: the author chose it here, and the library hash ignores pool
+// ids, so the update is not a local change and must not undo that choice.
+// Otherwise a link whose data pool name matches exactly one active data pool
+// of this project links it. It returns a warning for each link left to be
+// chosen again.
+func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Script) []string {
+	if store == nil || script == nil || !dsl.ScriptHasDataPoolLinks(script) {
+		return nil
 	}
+	byName := activeDataPoolsByName(store, script.ProjectID)
+	var warnings []string
 	resolves := func(poolID string) (bool, bool) {
 		pool, err := store.GetDataPool(poolID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -199,13 +255,67 @@ func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Scrip
 				source.PoolID = chosen.PoolID
 				source.PoolName = chosen.PoolName
 				source.Columns = append([]string(nil), chosen.Columns...)
+				continue
 			}
+		}
+		name := strings.TrimSpace(source.PoolName)
+		if name != "" {
+			// The data pool of the same name in this project, when only one has it.
+			matches, listed := byName(name)
+			switch {
+			case !listed:
+				warnings = append(warnings, fmt.Sprintf("dataset %q links the data pool %q, and this project's data pools could not be read to find it; choose its data pool again in the script editor", strings.TrimSpace(source.Name), name))
+			case len(matches) == 1:
+				// The link takes the data pool it now names, as the editor saves a
+				// link; the library hash ignores all three, so re-imports agree.
+				source.PoolID = matches[0].ID
+				source.PoolName = matches[0].Name
+				source.Columns = append([]string(nil), matches[0].Columns...)
+				continue
+			case len(matches) == 0:
+				warnings = append(warnings, fmt.Sprintf("dataset %q links the data pool %q, which this project does not have; choose its data pool again in the script editor", strings.TrimSpace(source.Name), name))
+			default:
+				warnings = append(warnings, fmt.Sprintf("dataset %q links the data pool %q, and %d data pools of this project have that name; choose one in the script editor", strings.TrimSpace(source.Name), name, len(matches)))
+			}
+		} else {
+			warnings = append(warnings, fmt.Sprintf("dataset %q links a data pool with no name; choose its data pool again in the script editor", strings.TrimSpace(source.Name)))
 		}
 		if strings.TrimSpace(source.PoolName) == "" {
 			// Keep the link valid: an unresolved link needs a name to show.
 			source.PoolName = source.Name
 		}
 	}
+	return warnings
+}
+
+// relinkImportedDataPoolLinks applies clearUnresolvedDataPoolLinks to an
+// imported draft already bound to its project. A draft that updates a stored
+// script keeps the links that script chose here for the same datasets. The
+// imported script shows any link left to choose again in the editor.
+func (s *Server) relinkImportedDataPoolLinks(draft *dsl.Script, target *importUpdateTarget) []string {
+	var prior *dsl.Script
+	if target != nil && s.runner != nil {
+		if existing, ok := s.runner.GetScript(target.ScriptID); ok && existing != nil && existing.Script != nil &&
+			normalizeProjectID(existing.Script.ProjectID) == normalizeProjectID(draft.ProjectID) {
+			prior = existing.Script
+		}
+	}
+	return clearUnresolvedDataPoolLinks(s.store, draft, prior)
+}
+
+// relinkedImportRecoveryRequest is a create-only batch's request drafts as
+// the first attempt stored them: with their data pool links relinked. Early
+// recovery compares the stored scripts against it; the request digest stays
+// on the drafts as submitted.
+func (s *Server) relinkedImportRecoveryRequest(requestScripts []*dsl.Script) []*dsl.Script {
+	relinked := make([]*dsl.Script, len(requestScripts))
+	for index, script := range requestScripts {
+		relinked[index] = cloneScriptDefinition(script)
+		if relinked[index] != nil {
+			s.relinkImportedDataPoolLinks(relinked[index], nil)
+		}
+	}
+	return relinked
 }
 
 // dataPoolLinkErrorText is the user-facing text of a storage link refusal:

@@ -8,6 +8,7 @@ import type { Project, SharedDataPool, SharedDataPoolListEntry, SharedDataPoolRo
 import type { SharedAssetDataPoolScriptUse, SharedAssetScenarioUse } from '../types/sharedAssets'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
+import { confirmAction } from './ux/confirmAction'
 import { clearSettingsBreadcrumb, readSettingsBreadcrumb, writeSettingsBreadcrumb } from './settingsBreadcrumbs'
 import { formatDateTime } from './settingsPageFormatters'
 import { type DataGridRow } from './ux/DataRowGrid'
@@ -498,7 +499,24 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
   }
 
   const addDataPoolColumn = (name: string) => saveDataPoolColumns([...dataPoolGridColumns, name], `Column ${name} added. Rows leave it unset until you fill it in.`, 'Unable to add the column')
-  const removeDataPoolColumn = (name: string) => saveDataPoolColumns(dataPoolGridColumns.filter(column => column !== name), `Column ${name} removed.`, 'Unable to remove the column')
+  const removeDataPoolColumn = async (name: string) => {
+    // Only a column no row fills can be removed, so a script reading it is refused already;
+    // removing it means the script must stop reading it, not just fill it in.
+    const linked = selectedDataPool ? poolScriptUses(selectedDataPool.id) : []
+    const consequence = `A script that reads ${name} is refused now, because no row has a value for it. Once the column is removed, filling in values no longer fixes that: the script must stop reading ${name}, or the column must be added again.`
+    if (linked === undefined) {
+      const accepted = await confirmAction(`It is not known yet which scripts link this data pool. ${consequence}`, { title: `Remove the column ${name}?`, confirmLabel: 'Remove column', destructive: true })
+      if (!accepted) return false
+    } else if (linked.length > 0) {
+      const names = [...new Set(linked.map(use => use.name))]
+      const accepted = await confirmAction(
+        `${names.length === 1 ? 'The script' : `${names.length} scripts`} ${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''} ${names.length === 1 ? 'links' : 'link'} this data pool. ${consequence}`,
+        { title: `Remove the column ${name}?`, confirmLabel: 'Remove column', destructive: true },
+      )
+      if (!accepted) return false
+    }
+    return saveDataPoolColumns(dataPoolGridColumns.filter(column => column !== name), `Column ${name} removed.`, 'Unable to remove the column')
+  }
 
   const loadMoreDataPoolRows = async () => {
     const poolId = selectedDataPoolId

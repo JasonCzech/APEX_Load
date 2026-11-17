@@ -210,6 +210,20 @@ const healthFilterKeys = healthFilters.map(filter => filter.key)
 // The HAR importer's primary and comparison captures.
 const MAX_HAR_IMPORT_FILES = 2
 
+/** What a GitHub sync job imported that needs attention (a dataset whose data pool must be chosen again). */
+function githubSyncWarnings(job: { summary_json?: string }): string[] {
+  if (!job.summary_json) return []
+  try {
+    const summary = JSON.parse(job.summary_json) as { warnings?: Array<{ error?: string; path?: string }>; warnings_truncated?: number }
+    const warnings = (summary.warnings || []).map(item => [item.path, item.error].filter(Boolean).join(': ')).filter(Boolean)
+    // A short notice: the first three, and how many more.
+    const more = (summary.warnings_truncated || 0) + Math.max(0, warnings.length - 3)
+    return more > 0 ? [...warnings.slice(0, 3), `and ${more} more`] : warnings
+  } catch {
+    return []
+  }
+}
+
 export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
@@ -836,7 +850,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     try {
       const job = await githubApi.createSyncJob({ project_id: activeProjectId, kind: 'import' })
       if (!isProjectScopeCurrent(scope)) return
-      setGithubNotice(`GitHub bulk import ${job.status || 'queued'}: ${job.processed || 0}/${job.total || 0} processed, ${job.created || 0} imported.`)
+      const warnings = githubSyncWarnings(job)
+      setGithubNotice(`GitHub bulk import ${job.status || 'queued'}: ${job.processed || 0}/${job.total || 0} processed, ${job.created || 0} imported.${warnings.length ? ` Needs attention: ${warnings.join(' · ')}` : ''}`)
       void refresh()
     } catch (error) {
       if (!isProjectScopeCurrent(scope)) return

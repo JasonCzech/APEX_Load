@@ -22,8 +22,8 @@ test('a script links a data pool for a name it reads, and Test data and the scen
 
   // The script reads customers but holds no dataset by that name: link one for it.
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Shared data selection' }).getByRole('button').first().click()
-  await page.getByRole('region', { name: 'Shared data the script reads' }).getByRole('button', { name: 'Link a data pool', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Scenario data selection' }).getByRole('button').first().click()
+  await page.getByRole('region', { name: 'Data a scenario supplies' }).getByRole('button', { name: 'Link a data pool', exact: true }).click()
   const link = page.getByRole('dialog', { name: 'Link a data pool for customers' })
   await expect(link).toContainText('Has every column this script reads')
   await link.getByRole('radio', { name: /Customer accounts/ }).check()

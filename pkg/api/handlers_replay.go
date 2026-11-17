@@ -357,7 +357,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 			return nil, false
 		}
 	}
-	script, issues, warnings, actionGraphDigest, prepared := s.prepareClassicReplayScriptWithDigest(
+	script, issues, warnings, actionGraphDigest, linkUses, prepared := s.prepareClassicReplayScriptWithDigest(
 		w,
 		opts.Script,
 		opts.ComputeActionDigest,
@@ -378,6 +378,10 @@ func (s *Server) prepareReplayOrDebugExecution(
 	}
 	secretResolver := overlayRuntimeSecretResolver(opts.RuntimeSecretValues, s.runner.secretResolverForScript(script))
 	preflight := withoutSealedSessionSecretNames(script, buildReplayPreflight(script, opts.Variables, issues, warnings, secretResolver))
+	// Which rows each linked dataset reads: the debugger and replay show it.
+	if preflight != nil {
+		preflight.Checks = append(preflight.Checks, replayDataPoolChecks(linkUses)...)
+	}
 	if !preflight.Valid {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"script_id": opts.ScriptID,
@@ -629,7 +633,7 @@ func (s *Server) prepareClassicReplayScript(
 	trustedPreservedImport ...bool,
 ) (*dsl.Script, []string, []string, bool) {
 	trusted := len(trustedPreservedImport) > 0 && trustedPreservedImport[0]
-	preparedScript, issues, warnings, _, ok := s.prepareClassicReplayScriptWithDigest(w, script, false, trusted)
+	preparedScript, issues, warnings, _, _, ok := s.prepareClassicReplayScriptWithDigest(w, script, false, trusted)
 	return preparedScript, issues, warnings, ok
 }
 
@@ -638,14 +642,14 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	script *dsl.Script,
 	computeDigest bool,
 	trusted bool,
-) (*dsl.Script, []string, []string, string, bool) {
+) (*dsl.Script, []string, []string, string, []LinkedDataPoolUse, bool) {
 	preparedScript, prepared := prepareTransientExecutableScript(
 		w,
 		script,
 		trusted,
 	)
 	if !prepared {
-		return nil, nil, nil, "", false
+		return nil, nil, nil, "", nil, false
 	}
 	var actionGraphDigest string
 	if computeDigest {
@@ -653,7 +657,7 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 		actionGraphDigest, digestErr = scriptCorrelationActionGraphDigest(preparedScript)
 		if digestErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to identify replay action graph")
-			return nil, nil, nil, "", false
+			return nil, nil, nil, "", nil, false
 		}
 	}
 	resolvedScript, refWarnings, refIssues := resolveObjectRefs(s.store, preparedScript)
@@ -666,7 +670,7 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 		trusted,
 	)
 	if !prepared {
-		return nil, nil, nil, "", false
+		return nil, nil, nil, "", nil, false
 	}
 	// Linked data pools become rows here, so classic replay, debug sessions
 	// and browser replay all read the same bounded sample. This runs after the
@@ -677,7 +681,7 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	if s.store != nil {
 		linkStore = s.store
 	}
-	linkedScript, linkWarnings, linkIssues := resolveReplayDataPoolLinks(linkStore, preparedScript)
+	linkedScript, linkWarnings, linkIssues, linkUses := resolveReplayDataPoolLinksWithUses(linkStore, preparedScript)
 	preparedScript = linkedScript
 	refWarnings = append(refWarnings, linkWarnings...)
 	refIssues = append(refIssues, linkIssues...)
@@ -686,7 +690,7 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 		refIssues...,
 	)
 	warnings := append(validationWarnings(preparedScript), refWarnings...)
-	return preparedScript, issues, warnings, actionGraphDigest, true
+	return preparedScript, issues, warnings, actionGraphDigest, linkUses, true
 }
 
 // replayExecutionFenceError preserves the more specific replay-session lease
