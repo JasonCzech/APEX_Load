@@ -311,7 +311,12 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 		// linkWarnings name links left to choose again, reported once stored.
 		linkWarnings []string
 		// prior is the stored script of this project the file updates, if any.
+		// The write is fenced on it: a link chosen after it was read is not
+		// overwritten.
 		prior *dsl.Script
+		// arriving is the file's script before any relink, which a retry
+		// relinks again from.
+		arriving *dsl.Script
 	}
 	candidates := make([]importCandidate, 0, len(entries))
 	targets := make(map[string]string)
@@ -389,11 +394,18 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 		// here with its name, or waits to be chosen again, before any file of
 		// the directory is committed: storage would refuse it mid-batch.
 		var prior *dsl.Script
+		// The file's id must name the script itself, not one whose reference
+		// key it happens to spell.
 		if local, ok := svc.runner.GetScript(candidate.script.ID); ok && local != nil && local.Script != nil &&
+			local.ID == candidate.script.ID &&
 			normalizeProjectID(local.Script.ProjectID) == normalizeProjectID(candidate.script.ProjectID) {
 			prior = local.Script
 		}
 		candidate.prior = prior
+		// A repository file never carries an import's record of the links it
+		// wrote: that is server-owned state.
+		stripImportLinkWrite(candidate.script)
+		candidate.arriving = cloneScriptDefinition(candidate.script)
 		candidate.linkWarnings = clearUnresolvedDataPoolLinks(svc.runner.dataPoolStore, candidate.script, prior)
 		if err := svc.runner.PreflightGitHubScriptImport(candidate.script, candidate.target); err != nil {
 			if errors.Is(err, errScriptConcurrentChange) || storage.IsGitHubScriptSyncBusy(err) {
@@ -421,20 +433,26 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 			RemoteBlobSHA:   candidate.blobSHA,
 			RemoteCommitSHA: candidate.commitSHA,
 		}
-		stored, outcome, err := svc.runner.StoreGitHubScriptImportDurable(candidate.script, link)
-		if errors.Is(err, storage.ErrScriptDataPoolLink) {
+		stored, outcome, err := svc.runner.StoreGitHubScriptImportDurable(candidate.script, link, candidate.prior)
+		if errors.Is(err, storage.ErrScriptDataPoolLink) && candidate.arriving != nil {
 			// A data pool the relink chose went away since the preflight: relink
-			// again rather than leave the directory half imported.
+			// the file's script again, not the rewritten one, rather than leave
+			// the directory half imported.
+			candidate.script = cloneScriptDefinition(candidate.arriving)
 			candidate.linkWarnings = clearUnresolvedDataPoolLinks(svc.runner.dataPoolStore, candidate.script, candidate.prior)
-			stored, outcome, err = svc.runner.StoreGitHubScriptImportDurable(candidate.script, link)
+			stored, outcome, err = svc.runner.StoreGitHubScriptImportDurable(candidate.script, link, candidate.prior)
 		}
 		if err != nil {
 			if errors.Is(err, errScriptConcurrentChange) || storage.IsGitHubScriptSyncBusy(err) {
 				job.Conflicts++
 				summary.addConflict(githubSyncSummaryItem{Error: err.Error(), Path: candidate.path})
 			} else {
+				message := err.Error()
+				if errors.Is(err, storage.ErrScriptDataPoolLink) {
+					message = dataPoolLinkErrorText(err)
+				}
 				job.Errors++
-				summary.addError(githubSyncSummaryItem{Error: err.Error(), Path: candidate.path})
+				summary.addError(githubSyncSummaryItem{Error: message, Path: candidate.path})
 			}
 			refreshSummary()
 			continue

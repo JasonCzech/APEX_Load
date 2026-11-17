@@ -753,6 +753,40 @@ func (s *SQLiteStore) CountDataPoolRows(poolID string) (int, error) {
 	return count, nil
 }
 
+// inactiveDataPoolRowStatuses are the row statuses runs skip, compared
+// trimmed and case-folded; any other status is active.
+var inactiveDataPoolRowStatuses = map[string]bool{"consumed": true, "used": true, "disabled": true, "inactive": true, "exhausted": true}
+
+// IsActiveDataPoolRowStatus reports whether a run reads a row with this
+// status. It is the one rule for row activity.
+func IsActiveDataPoolRowStatus(status string) bool {
+	return !inactiveDataPoolRowStatuses[strings.ToLower(strings.TrimSpace(status))]
+}
+
+// CountActiveDataPoolRows counts the rows of a data pool a run reads. It
+// counts the rows per stored status and judges each status with
+// IsActiveDataPoolRowStatus, so the count follows the same rule as runs.
+// Unlike CountDataPoolRows it reads the rows, so callers ask for it on demand.
+func (s *SQLiteStore) CountActiveDataPoolRows(poolID string) (int, error) {
+	rows, err := s.db.Query(`SELECT COALESCE(status, ''), COUNT(*) FROM shared_data_pool_rows WHERE pool_id = ? GROUP BY COALESCE(status, '')`, poolID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	active := 0
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return 0, err
+		}
+		if IsActiveDataPoolRowStatus(status) {
+			active += count
+		}
+	}
+	return active, rows.Err()
+}
+
 // DataPoolRowsPageState returns the durable O(1) generation and count used to
 // fence keyset pages. Unlike DataPoolRowsRevision, it never scans or hashes the
 // pool contents on a read path.

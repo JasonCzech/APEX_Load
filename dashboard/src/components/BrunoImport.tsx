@@ -42,6 +42,7 @@ import { describeAccepted, describeWorking, useDropIngestFeedback } from './drop
 import { ImportSettingsProvider, type SettingChange } from './ImportSettingsContext';
 import ImportRuntimeSettingsTable from './ImportRuntimeSettingsTable';
 import './BrunoImport.css';
+import { importWarningsText } from './importSaveWarnings';
 interface Props {
     initialFiles?: File[] | null;
     initialOutputMode?: OutputMode | null;
@@ -1457,6 +1458,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                 // confirmed native scripts disappear from the library until a manual refresh.
                 onImported?.({
                     scripts: importedScripts,
+                    ...(response.warnings?.length ? { warnings: response.warnings } : {}),
                     stayInImportReview: true,
                 });
                 return;
@@ -1473,8 +1475,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                     createdCount > 0 ? `${createdCount} native APEX script${createdCount === 1 ? '' : 's'} created${destinationFolderId ? '' : ` in the new folder “${autoCreateFolderName}”`}` : '',
                     updatedCount > 0 ? `${updatedCount} existing script${updatedCount === 1 ? '' : 's'} updated as a new version` : '',
                 ].filter(Boolean);
-                setNotice(`${savedParts.join(' and ')}. The batch was saved atomically.`);
-                onImported?.({ scripts: importedScripts!, stayInImportReview: true });
+                setNotice(`${savedParts.join(' and ')}. The batch was saved atomically.${importWarningsText(response.warnings)}`);
+                onImported?.({ scripts: importedScripts!, ...(response.warnings?.length ? { warnings: response.warnings } : {}), stayInImportReview: true });
             }
         }
         catch (cause) {
@@ -2087,7 +2089,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
           {nativeSourceCandidate && (<BrunoNativeSourceDialog candidate={nativeSourceCandidate} importSessionId={inspection.import_session_id || ''} projectId={projectId || ''} loadSource={api.getBrunoImportSessionSource} onClose={() => setNativeSourceCandidateId(null)}/>)}
         </>)}
 
-      <ImportSaveConfirmation result={committed ? { scripts: committed.scripts.map(storedScriptFromDefinition) } : null} recentName={inspection?.result.collection.name || undefined} onImportMore={() => { selectFiles([]); fileInputRef.current?.click(); }} onOpen={saved => onImported?.(saved)} disabled={operationBusy} onCreateScenario={scenario.available && committed ? () => void scenario.create(inspection?.result.collection.name || 'Imported Bruno collection', committed.scripts.map(storedScriptFromDefinition)) : undefined} scenarioBusy={scenario.busy} scenarioError={committed ? scenario.errorFor(committed.scripts.map(storedScriptFromDefinition)) : ''}/>
+      <ImportSaveConfirmation result={committed ? { scripts: committed.scripts.map(storedScriptFromDefinition), ...(committed.warnings?.length ? { warnings: committed.warnings } : {}), ...(committed.script_warnings ? { scriptWarnings: committed.script_warnings } : {}) } : null} recentName={inspection?.result.collection.name || undefined} onImportMore={() => { selectFiles([]); fileInputRef.current?.click(); }} onOpen={saved => onImported?.(saved)} disabled={operationBusy} onCreateScenario={scenario.available && committed ? () => void scenario.create(inspection?.result.collection.name || 'Imported Bruno collection', committed.scripts.map(storedScriptFromDefinition)) : undefined} scenarioBusy={scenario.busy} scenarioError={committed ? scenario.errorFor(committed.scripts.map(storedScriptFromDefinition)) : ''}/>
 
 
 

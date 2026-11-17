@@ -38,7 +38,9 @@ import NativeServicesEditor from './NativeServicesEditor'
 import { datasetPoolCSV, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 import { useDataPoolManageAccess } from './useCanManageDataPools'
 import { linkedDatasetFor, sameDataset } from './linkedDatasetModel'
+import { linkedReplayPoolIds, linkedReplayReads, withLinkedDataPoolChecks } from './linkedDataPoolReplay'
 import { invalidateDataPools } from './useDataPools'
+import { useLinkedReplayDataPools } from './useLinkedReplayDataPools'
 import { rawDraftKey } from './scriptEditorParameterDataModel'
 import { useScriptDataPoolLinking } from './useScriptDataPoolLinking'
 import LinkAliasToDataPool from './LinkAliasToDataPool'
@@ -1768,6 +1770,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [, setComponentLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [validationEvidence, setValidationEvidence] = useState<ValidationEvidence | null>(null)
   const [validationReplayPreflight, setValidationReplayPreflight] = useState<ReplayPreflight | null>(null)
+  // Bumped to read the linked data pools again for the replay preflight.
+  const [replayPoolsRefresh, refreshReplayPools] = useReducer((count: number) => count + 1, 0)
   // Whether a debug start's response set it rather than a check; it then
   // describes the document and session variables that run started with, as
   // the run's own preflight does (a check's binding covers both).
@@ -4036,6 +4040,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const handleValidateScript = async () => {
+    refreshReplayPools()
     const requestResourceScope = editorResourceScopeRef.current
     setError('')
     if (keepSuccessOnNextValidateRef.current) keepSuccessOnNextValidateRef.current = false
@@ -4938,6 +4943,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // for that draft: derive requirements from the exact valid script that the Run
   // handler will parse and send.
   const currentDocumentFingerprint = currentValidationBinding?.fingerprint
+  // The linked data pools, read again when Checks & readiness opens or a
+  // Recheck runs, say which rows each linked dataset reads and refuse a
+  // missing, archived or empty one, whichever preflight is shown.
+  useEffect(() => { if (debuggerReadinessOpen) refreshReplayPools() }, [debuggerReadinessOpen])
+  const replayLinkedPoolIds = useMemo(() => linkedReplayPoolIds(currentDraftScript), [currentDraftScript])
+  const replayLinkedDataPools = useLinkedReplayDataPools(currentDraftScript.project_id || projectId, replayLinkedPoolIds, replayPoolsRefresh)
   const unreconciledReplayPreflight = useMemo(() => {
     const refused = appliedReplayRefusal?.refusal
     // A run's preflight speaks for the document and session variables it ran
@@ -4947,10 +4958,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const sessionPreflight = runDescribesDraft ? browserReplaySession?.preflight : undefined
     const checkedPreflight = !validationPreflightFromRun || runDescribesDraft ? validationReplayPreflight : null
     const preflight = (!jsonDirty && (refused?.preflight || sessionPreflight || checkedPreflight))
-      || buildLocalReplayPreflight(currentDraftScript, replayConfiguredVariables)
+      || buildLocalReplayPreflight(currentDraftScript, replayConfiguredVariables, replayLinkedDataPools)
     // A refusal naming only its gates adds them to what this draft lists.
-    return refused && !refused.preflight && refused.gateIssues.length > 0 ? withRefusedReviewGates(preflight, refused.gateIssues) : preflight
-  }, [appliedReplayRefusal?.refusal, browserReplaySession?.preflight, currentDocumentFingerprint, currentDraftScript, currentReplayVariablesKey, jsonDirty, replayConfiguredVariables, replayDocumentFingerprint, replayRunVariablesKey, validationPreflightFromRun, validationReplayPreflight])
+    const gated = refused && !refused.preflight && refused.gateIssues.length > 0 ? withRefusedReviewGates(preflight, refused.gateIssues) : preflight
+    return withLinkedDataPoolChecks(gated, linkedReplayReads(currentDraftScript, replayLinkedDataPools))
+  }, [appliedReplayRefusal?.refusal, browserReplaySession?.preflight, currentDocumentFingerprint, currentDraftScript, currentReplayVariablesKey, jsonDirty, replayConfiguredVariables, replayDocumentFingerprint, replayLinkedDataPools, replayRunVariablesKey, validationPreflightFromRun, validationReplayPreflight])
   // A secret only a proxy credential that is not in use references is not
   // required, even where an older controller's status lists it.
   const requiredProjectSecretNames = withoutInactiveProxySecretNames(Array.from(new Set([

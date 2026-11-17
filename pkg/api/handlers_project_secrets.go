@@ -584,6 +584,9 @@ func (s *Server) handleCloneScriptDraft(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	stripImportDraftAttestation(baseDraft)
+	// A clone is a new script: it carries no import's record of the links
+	// the original's import wrote.
+	stripImportLinkWrite(baseDraft)
 	baseDraft.ID = ""
 	baseDraft.RefKey = ""
 	baseDraft.CreatedAt = time.Time{}

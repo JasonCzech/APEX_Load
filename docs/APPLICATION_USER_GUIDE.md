@@ -450,7 +450,7 @@ Both are addressed the same way from a script: `{{data.name.column}}`.
 A script data source can also **link** a data pool instead of holding rows (type
 `data_pool`, with the data pool's `pool_id`). In the Author page's **Data and parameters**
 tab, use **Link a data pool** to add one, or, for a name the script reads but does not
-hold, open it under shared data and choose **Link a data pool**; the linked dataset shows
+hold, open it under **Data a scenario supplies** and choose **Link a data pool**; the linked dataset shows
 the data pool, the columns the script reads and its first rows, and Test data lists the
 script under **Linked by**. A dataset that holds its own rows offers **Move rows to a data
 pool** (creates a data pool from them and links the dataset to it; steps and parameters keep
@@ -470,15 +470,33 @@ links cannot be deleted. Creating a test or starting a replay is refused when th
 linked data pool is archived, has no active rows, or lacks a column the script reads;
 a column no row has a value for yet (including one whose cells are all blank) is named as
 such. Saving a script or a scenario is never refused because of a link's data pool.
-A replay's or debug session's preflight lists each linked dataset with the data pool it
-read and how many rows (and says when it read only the first rows).
+Before a replay or debug session starts, its **Checks & readiness** lists each linked
+dataset with the data pool it reads, how many active rows (the rows a run reads) it has and
+which row a single iteration takes (for example `Data pool Customer accounts, 1,204 rows,
+first row for a single iteration.`); a link whose data pool is missing, archived, has no
+active rows or must be chosen again is listed as a problem and the replay does not start.
+The data pools are read again each time **Checks & readiness** opens and on **Recheck**, so
+a data pool restored or refilled in Test data is not refused from an older read. These rows
+stay in view rather than folding into the passed checks, also after a **Recheck**. After the replay, the preflight lists each
+linked dataset with the data pool it read and how many rows (and says when it read only the
+first rows).
+
+A scenario that runs the script lists each linked dataset in the **Inputs** of its Data step
+as **From the script: data pool** with the data pool's name. **Override** binds a different
+data pool or live table under the same name for that scenario, and the binding replaces the
+script's link in that scenario's runs.
 
 A script that arrives from elsewhere (a library pull, a GitHub sync, or an import) keeps a
 link whose data pool is in this project. When it updates a script here, a dataset keeps the
 data pool that script links. Otherwise a link to another project's data pool is moved to
 the one active data pool here with the same name (ignoring case); with none, or several,
-it waits to be chosen again in the script editor, and the pull or sync says which scripts
-need it. Removing a column from a data pool that scripts link asks first and names them:
+it waits to be chosen again in the script editor, and the pull, sync or import says which
+scripts need it: each warning names the script and the dataset (for example `script
+"Checkout": dataset "users" links the data pool "Accounts", which this project does not
+have; choose its data pool again in the script editor`). An import lists these warnings
+when it saves, and `apexctl library import` prints them. A relinked dataset records the
+data pool's declared columns plus the columns of the active rows among its first 1,000 rows. Archiving data pools
+from the Application repository says first how many scripts that link them stop running. Removing a column from a data pool that scripts link asks first and names them:
 a script that reads the column is already refused (no row has a value for it), and once
 the column is gone only removing it from the script, or adding the column back, fixes that.
 

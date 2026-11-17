@@ -900,6 +900,15 @@ describe('useScriptApi import wrappers', () => {
     expect(apiFetch).toHaveBeenCalledWith('/replay/sessions/debug-1/export?format=har')
   })
 
+  it('encodes a data pool id from a draft in every data pool path', async () => {
+    ;(request as Mock).mockReset()
+    ;(request as Mock).mockResolvedValue({})
+    await api.getDataPool('pool/../x?y', { limit: 1, activeTotal: true })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F..%2Fx%3Fy?limit=1&active_total=true')
+    await api.deleteDataPoolRow('pool/1', 'row#2')
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1/rows/row%232', { method: 'DELETE' })
+  })
+
   it('keeps data-pool exports as blobs instead of materializing a second text copy', async () => {
     const blob = new Blob(['customer_id,region\nC-1,east\n'], { type: 'text/csv' })
     const readBlob = vi.fn().mockResolvedValue(blob)

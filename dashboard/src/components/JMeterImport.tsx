@@ -522,6 +522,8 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
         publish({
           scripts: savedScripts,
           scenario: response.scenario,
+          ...(response.warnings?.length ? { warnings: response.warnings } : {}),
+          ...(response.script_warnings ? { scriptWarnings: response.script_warnings } : {}),
           ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
         })
       }

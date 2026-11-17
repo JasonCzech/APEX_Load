@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1109,5 +1110,26 @@ func TestBrunoCLIResponseErrorExplainsMissingBindings(t *testing.T) {
 	err := brunoCLIResponseError("commit Bruno import", response)
 	if err == nil || !strings.Contains(err.Error(), "--secret-binding") || !strings.Contains(err.Error(), "req-1") {
 		t.Fatalf("binding error = %v", err)
+	}
+}
+
+func TestBrunoCommitResponseCarriesAndPrintsWarnings(t *testing.T) {
+	var response brunoCLICommitResponse
+	warning := `script "API": dataset "users" links the data pool "Accounts", which this project does not have; choose its data pool again in the script editor`
+	if err := json.Unmarshal([]byte(`{"batch_id":"b","created":true,"count":1,"scripts":[],"warnings":[`+strconv.Quote(warning)+`]}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Warnings) != 1 || response.Warnings[0] != warning {
+		t.Fatalf("warnings = %q", response.Warnings)
+	}
+	var out bytes.Buffer
+	writeImportWarningsText(&out, response.Warnings)
+	if !strings.Contains(out.String(), "1 warning(s):\n  - "+warning) {
+		t.Fatalf("text = %q", out.String())
+	}
+	out.Reset()
+	writeImportWarningsText(&out, nil)
+	if out.Len() != 0 {
+		t.Fatalf("no warnings printed %q", out.String())
 	}
 }

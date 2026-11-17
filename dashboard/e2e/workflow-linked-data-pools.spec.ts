@@ -1,3 +1,6 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import { test, expect, editScenarioFromRow, idOf, json, login, mutation } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
@@ -148,4 +151,72 @@ test('a dataset a parameter reads moves its rows to a data pool, changes data po
   await page.getByRole('alertdialog', { name: 'Copy into this script?' }).getByRole('button', { name: 'Copy rows', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Dataset users' })).not.toContainText('Linked data pool')
   await expect(page.getByRole('region', { name: 'Dataset users' }).getByLabel('Row 1, email for users', { exact: true })).toHaveValue('backup@example.test')
+})
+
+// A script with no scenario replays and debugs its linked dataset from the data
+// pool: the editor says which rows it reads before it starts, the request
+// carries a data pool row's value, and a link to an archived data pool is
+// refused with its reason.
+test('a replay and a debug run read a row of the linked data pool, and an archived data pool is refused', async ({ page }) => {
+  const paths: string[] = []
+  const target = createServer((req, res) => {
+    paths.push(req.url || '')
+    res.setHeader('Content-Type', 'application/json')
+    res.end('{"ok":true}')
+  })
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
+  try {
+    const targetURL = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+    if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+    const request = page.context().request
+    const workspace = await createWorkspace(request)
+    const pool = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Customer accounts', columns: ['customer_id'] } })))
+    await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: { customer_id: 'C-100' } } }))
+    const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: { project_id: workspace.projectId, script: {
+      name: 'Replayed customers', version: '1.0', protocol: 'http', config: { base_url: targetURL },
+      actions: [{ name: 'Open account', type: 'request', method: 'GET', target: '/accounts/{{data.customers.customer_id}}' }],
+      data_sources: [{ name: 'customers', type: 'data_pool', pool_id: pool, pool_name: 'Customer accounts', strategy: 'sequential' }],
+    } } })))
+
+    // A classic replay reads the data pool's row.
+    const replay = await json(await request.post(`/api/v1/scripts/${scriptId}/replay`, { data: {} }))
+    expect(replay).toMatchObject({ report: { success: true } })
+    expect(paths).toContain('/accounts/C-100')
+
+    // Before a debug run starts, the editor says which rows it reads.
+    await page.setViewportSize({ width: 1440, height: 1100 })
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+    await page.reload()
+    await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
+    await page.getByRole('button', { name: 'Checks & readiness', exact: true }).click()
+    const readiness = page.getByRole('region', { name: 'Checks & readiness', exact: true })
+    const check = readiness.locator('.replay-preflight-check').filter({ hasText: 'Dataset customers' })
+    await expect(check).toBeVisible()
+    await expect(check).toContainText('Customer accounts')
+    await expect(check).toContainText('1 row')
+    await readiness.getByRole('button', { name: 'Done', exact: true }).click()
+
+    // A debug run of a single iteration reads the same row.
+    paths.length = 0
+    const started = page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === `/api/v1/scripts/${scriptId}/debug/sessions`)
+    await page.locator('.topbar-debug-action-run').click()
+    await page.getByRole('menuitem', { name: 'Run a single iteration', exact: true }).click()
+    const session = await started
+    expect(session.ok(), await session.text()).toBe(true)
+    const sessionId = (await session.json()).replay_session_id as string
+    await expect.poll(async () => json(await request.get(`/api/v1/replay/sessions/${sessionId}`))).toMatchObject({ session: { status: 'completed' } })
+    expect(paths).toContain('/accounts/C-100')
+
+    // Archived, the data pool supplies no rows: the replay is refused and says why.
+    const current = (await json(await request.get(`/api/v1/data-pools/${pool}`))) as { data_pool: { name: string; updated_at: string } }
+    await json(await request.put(`/api/v1/data-pools/${pool}`, { data: { name: current.data_pool.name, archived_at: new Date().toISOString(), updated_at: current.data_pool.updated_at } }))
+    paths.length = 0
+    const refused = await request.post(`/api/v1/scripts/${scriptId}/replay`, { data: {} })
+    expect(refused.ok()).toBe(false)
+    expect((await refused.text()).replace(/\\"/g, '"')).toContain('links the data pool "Customer accounts", which is archived')
+    expect(paths).toEqual([])
+  } finally {
+    target.closeAllConnections()
+    await new Promise<void>((resolve, reject) => target.close(err => err ? reject(err) : resolve()))
+  }
 })

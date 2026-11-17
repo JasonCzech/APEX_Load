@@ -409,7 +409,9 @@ func (s *Server) libraryScriptBundleItem(id string) (LibraryBundleItem, error) {
 	// verbatim. Unversioned items are legacy exports whose hash covered the
 	// maskScriptSecrets projection; libraryScriptHashMatches still accepts that
 	// hash and the importer reconciles such payloads against the local prior.
-	script := stored.Script
+	// The bundle leaves without this controller's import retry record (the
+	// hash leaves it out as well).
+	script := withoutImportLinkWrite(stored.Script)
 	return LibraryBundleItem{
 		Kind:               "script",
 		SourceInstanceID:   s.controllerID,
@@ -1070,6 +1072,8 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 	// A data pool id names a pool of the source project. A link this project
 	// cannot resolve takes the one data pool here with its name, or is kept by
 	// name, waiting to be chosen again.
+	// A bundle never carries an import's record of the links it wrote.
+	stripImportLinkWrite(script)
 	linkWarnings := clearUnresolvedDataPoolLinks(s.store, script, priorScript)
 	// These fields identify the destination workspace, not portable content.
 	// Updates restore them from the conditionally-observed local row below;
@@ -1793,6 +1797,8 @@ func cloneScriptForLibrary(script *dsl.Script) *dsl.Script {
 	payload, _ := json.Marshal(script)
 	var cloned dsl.Script
 	_ = json.Unmarshal(payload, &cloned)
+	// A bundle copy never carries an import's record of the links it wrote.
+	stripImportLinkWrite(&cloned)
 	return &cloned
 }
 

@@ -96,6 +96,9 @@ type dataPoolDetailResponse struct {
 	Revision   string                       `json:"revision"`
 	HasMore    bool                         `json:"has_more"`
 	NextCursor string                       `json:"next_cursor"`
+	// ActiveTotal counts the rows a run reads (rows runs skip left out). Only
+	// a read with active_total=true counts them; it is absent otherwise.
+	ActiveTotal *int `json:"active_total,omitempty" openapi:"readonly"`
 }
 
 type dataPoolRowsResponse struct {
@@ -240,6 +243,15 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	if limit > maxDataPoolRowListLimit {
 		limit = maxDataPoolRowListLimit
 	}
+	var activeTotal *int
+	if r.URL.Query().Get("active_total") == "true" {
+		count, countErr := s.dataPoolActiveRowCount(pool.ID)
+		if countErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to count active data pool rows")
+			return
+		}
+		activeTotal = &count
+	}
 	if r.URL.Query().Has("cursor") {
 		if strings.TrimSpace(r.URL.Query().Get("offset")) != "" {
 			writeError(w, http.StatusBadRequest, "cursor and offset cannot be combined")
@@ -253,7 +265,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total,
 			Limit: limit, Offset: page.Offset, Revision: page.Revision,
-			HasMore: page.HasMore, NextCursor: page.NextCursor,
+			HasMore: page.HasMore, NextCursor: page.NextCursor, ActiveTotal: activeTotal,
 		})
 		return
 	}
@@ -273,7 +285,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	revision := s.dataPoolRowsPageRevision(pool.ID)
 	writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 		DataPool: pool, Rows: rows, Count: len(rows), Total: total, Limit: limit, Offset: offset,
-		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "",
+		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "", ActiveTotal: activeTotal,
 	})
 }
 
@@ -1997,6 +2009,18 @@ func (s *Server) dataPoolRowCount(poolID string) (int, error) {
 	return len(rows), nil
 }
 
+// dataPoolActiveRowCount counts the rows of a data pool a run reads.
+func (s *Server) dataPoolActiveRowCount(poolID string) (int, error) {
+	if counter, ok := s.store.(interface{ CountActiveDataPoolRows(string) (int, error) }); ok {
+		return counter.CountActiveDataPoolRows(poolID)
+	}
+	rows, err := s.store.ListDataPoolRows(poolID)
+	if err != nil {
+		return 0, err
+	}
+	return len(activeDataPoolRows(rows)), nil
+}
+
 // errDataPoolArchived enforces the governance contract that archiving prevents
 // new use: archived pools cannot be bound to scenarios or materialized for runs.
 func errDataPoolArchived(pool *storage.SharedDataPool) error {
@@ -2015,12 +2039,7 @@ func errDataPoolArchived(pool *storage.SharedDataPool) error {
 // deployment that used the field as a tag (e.g. "ready") must not silently
 // lose rows from runs, while rows explicitly marked spent stay excluded.
 func isActiveDataPoolRowStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "consumed", "used", "disabled", "inactive", "exhausted":
-		return false
-	default:
-		return true
-	}
+	return storage.IsActiveDataPoolRowStatus(status)
 }
 
 // activeDataPoolRows returns the rows eligible for execution snapshots.

@@ -112,7 +112,7 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusConflict, "completed AsyncAPI batch receipt is inconsistent: "+loadErr.Error())
 			return
 		}
-		writeImportBatchCommitResponse(w, stored)
+		writeImportBatchCommitResponse(w, stored, nil)
 		return
 	}
 	batch := newImportBatchCommit(s, attempt, updateTargets)
@@ -135,14 +135,18 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 	// committed batch; they never authorize a new create. A script to update
 	// exists before the save, so its presence proves nothing; recovery
 	// compares exact content after preparation instead.
-	if attempt != nil && !attempt.created && !updatesExisting {
+	// A retry fences the earlier attempt's adoption before anything reads
+	// what it wrote: the relink below restores the links it stored.
+	if attempt != nil && !attempt.created {
 		if !s.fenceImportBatchAdoption(w, asyncAPIBatchCommitWorkflow, attempt, projectID, plannedIDs, "") {
 			return
 		}
+	}
+	if attempt != nil && !attempt.created && !updatesExisting {
 		stored, _, loadErr := batch.loadRecovery(projectID, plannedIDs, "", nil, nil)
 		if loadErr == nil {
 			// The first attempt stored the drafts with their data pool links relinked.
-			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts), func(script *dsl.Script) bool {
+			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts, plannedIDs, attempt), func(script *dsl.Script) bool {
 				return script != nil && script.Metadata != nil && script.Metadata.Import != nil &&
 					strings.EqualFold(strings.TrimSpace(script.Metadata.Import.Source), asyncAPIBatchCommitProfile)
 			}) {
@@ -153,7 +157,7 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 				writeError(w, http.StatusInternalServerError, "failed to reconcile AsyncAPI batch receipt")
 				return
 			}
-			writeImportBatchCommitResponse(w, stored)
+			writeImportBatchCommitResponse(w, stored, nil)
 			return
 		}
 	}
@@ -172,6 +176,7 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 	}()
 	prepared := make([]*dsl.Script, 0, len(requestScripts))
 	updates := make(map[string]*StoredScript)
+	linkWarnings := make([][]string, len(requestScripts))
 	for index, submitted := range requestScripts {
 		draft := cloneScriptDefinition(submitted)
 		if draft == nil {
@@ -213,7 +218,9 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 		}
 		// After any claim restored the server's candidate: a link to another
 		// project's data pool is not refused; an update keeps the target's choice.
-		s.relinkImportedDataPoolLinks(draft, updateTargets[index])
+		// A retry restores the links its earlier attempt provably wrote
+		// (relinkImportDraft).
+		linkWarnings[index] = s.relinkImportDraft(draft, updateTargets[index], importLinkOperationFor(attempt, plannedIDs[index]))
 		if status, err := s.applyProtectedImportFolderOverride(draft, requestedFolderIDs[index]); err != nil {
 			writeError(w, status, err.Error())
 			return
@@ -268,7 +275,7 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 				return
 			}
 			completeImportBatchDraftClaims(s, "asyncapi batch", claims, stored)
-			writeImportBatchCommitResponse(w, stored)
+			writeImportBatchCommitResponse(w, stored, linkWarnings)
 			return
 		}
 	}
@@ -286,7 +293,7 @@ func (s *Server) handleCommitAsyncAPIImportBatch(w http.ResponseWriter, r *http.
 		return
 	}
 	completeImportBatchDraftClaims(s, "asyncapi batch", claims, stored)
-	writeImportBatchCommitResponse(w, stored)
+	writeImportBatchCommitResponse(w, stored, linkWarnings)
 }
 
 func validateDirectImportOperationID(raw string) (string, error) {

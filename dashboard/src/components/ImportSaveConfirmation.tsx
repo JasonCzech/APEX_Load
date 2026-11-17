@@ -4,6 +4,7 @@ import { viewToLocationHash } from '../appRouting'
 import { addRecent } from '../desktop/desktopRecents'
 import { savedScenarioBuilderHash } from './importScenario'
 import { importScenarioName } from './useImportScenario'
+import { readGoQuoted } from './linkedDataPoolReplay'
 import { type ImportedSaveResult } from './useScriptsAuthoringState'
 
 interface Props {
@@ -61,18 +62,43 @@ export default function ImportSaveConfirmation({ result, onImportMore, onOpen, d
   }, [recentKey, recentName])
   if (!result?.scripts.length) return null
   const [first] = result.scripts
+  const warnings = (result.warnings || []).filter(warning => warning.trim())
+  // Opening a saved script keeps what that script still needs in the
+  // editor's notice: its own warnings, by position when the save said, else
+  // the ones the controller prefixes with its name.
+  const warningsFor = (script: typeof first) => {
+    const index = result.scripts.indexOf(script)
+    if (result.scriptWarnings) return (result.scriptWarnings[index] || []).filter(warning => warning.trim())
+    if (result.scripts.length === 1) return warnings
+    // The controller writes `script "<name>": …`, the name Go-quoted.
+    const name = (script.name || '').trim()
+    return warnings.filter(warning => {
+      const quoted = warning.startsWith('script ') ? readGoQuoted(warning, 'script '.length) : null
+      return quoted !== null && quoted.value === name && warning[quoted.end] === ':'
+    })
+  }
+  const carriedWarnings = (script: typeof first) => {
+    const own = warningsFor(script)
+    return own.length > 0 ? { warnings: own } : {}
+  }
   const savedScenario = result.scenario?.id ? result.scenario : null
   const createScenario = savedScenario ? undefined : onCreateScenario
   const listed = result.scripts.length > LISTED_SCRIPTS ? [] : result.scripts
   const more = result.scripts.length > LISTED_SCRIPTS ? result.scripts : []
   const openButton = (script: typeof first) => (
-    <button type="button" className="btn btn-secondary" disabled={disabled} key={script.id} onClick={() => onOpen({ scripts: [script] })}>
+    <button type="button" className="btn btn-secondary" disabled={disabled} key={script.id} onClick={() => onOpen({ scripts: [script], ...carriedWarnings(script) })}>
       Open {script.name} in Visual Editor
     </button>
   )
   return (
     <div ref={containerRef} tabIndex={-1} className="settings-notice">
       <p role="status">Saved {result.scripts.length} script{result.scripts.length === 1 ? '' : 's'} to the script library.</p>
+      {warnings.length > 0 && (
+        <div className="import-save-warnings" role="status" aria-live="polite">
+          <p>Needs attention before these scripts can run:</p>
+          <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+        </div>
+      )}
       <div className="script-import-review-actions">
         {savedScenario && (
           <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => { window.location.hash = savedScenarioBuilderHash(savedScenario.id, savedScenario.project_id) }}>
@@ -84,7 +110,7 @@ export default function ImportSaveConfirmation({ result, onImportMore, onOpen, d
             {scenarioBusy ? 'Creating scenario…' : `Create a scenario from ${result.scripts.length === 1 ? 'this script' : `these ${result.scripts.length} scripts`}`}
           </button>
         )}
-        <button type="button" className="btn btn-secondary" disabled={disabled} onClick={() => onOpen({ scripts: [first], editorWorkspace: 'debug' })}>
+        <button type="button" className="btn btn-secondary" disabled={disabled} onClick={() => onOpen({ scripts: [first], editorWorkspace: 'debug', ...carriedWarnings(first) })}>
           Debug {first.name}
         </button>
         <button type="button" className={savedScenario || createScenario ? 'btn btn-secondary' : 'btn btn-primary'} disabled={disabled} onClick={onImportMore}>Import More Files</button>

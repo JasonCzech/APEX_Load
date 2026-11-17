@@ -30,6 +30,30 @@ const saved = (count: number) => Array.from({ length: count }, (_, index) => ({
 const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent?.trim() === name)
 
 describe('ImportSaveConfirmation', () => {
+  it('lists each data pool link the save left to choose again', async () => {
+    const warning = 'script "Request 1": dataset "users" links the data pool "Accounts", which this project does not have; choose its data pool again in the script editor'
+    await act(async () => root.render(<ImportSaveConfirmation result={{ scripts: saved(1), warnings: [warning, ' '] }} onImportMore={vi.fn()} onOpen={vi.fn()} />))
+    expect(container.textContent).toContain('Needs attention before these scripts can run:')
+    expect([...container.querySelectorAll('.import-save-warnings li')].map(item => item.textContent)).toEqual([warning])
+    await act(async () => root.render(<ImportSaveConfirmation result={{ scripts: saved(1) }} onImportMore={vi.fn()} onOpen={vi.fn()} />))
+    expect(container.querySelector('.import-save-warnings')).toBeNull()
+  })
+
+  it('opens a saved script with only its own warnings', async () => {
+    const onOpen = vi.fn()
+    const one = 'script "Request 1": dataset "users" links the data pool "Accounts", which this project does not have'
+    const two = 'script "Request 2": dataset "orders" links the data pool "Orders", which this project does not have'
+    await act(async () => root.render(<ImportSaveConfirmation result={{ scripts: saved(2), warnings: [one, two], scriptWarnings: [[one], [two]] }} onImportMore={vi.fn()} onOpen={onOpen} />))
+    await act(async () => button('Open Request 2 in Visual Editor')!.click())
+    expect(onOpen).toHaveBeenLastCalledWith({ scripts: [expect.objectContaining({ id: 'script-2' })], warnings: [two] })
+    await act(async () => button('Debug Request 1')!.click())
+    expect(onOpen).toHaveBeenLastCalledWith({ scripts: [expect.objectContaining({ id: 'script-1' })], editorWorkspace: 'debug', warnings: [one] })
+    // Without positions, the controller's script prefix decides.
+    await act(async () => root.render(<ImportSaveConfirmation result={{ scripts: saved(2), warnings: [one, two] }} onImportMore={vi.fn()} onOpen={onOpen} />))
+    await act(async () => button('Open Request 1 in Visual Editor')!.click())
+    expect(onOpen).toHaveBeenLastCalledWith({ scripts: [expect.objectContaining({ id: 'script-1' })], warnings: [one] })
+  })
+
   it('leads to a scenario and a debug run, and keeps a large batch out of the way', async () => {
     const onOpen = vi.fn()
     const onCreateScenario = vi.fn()

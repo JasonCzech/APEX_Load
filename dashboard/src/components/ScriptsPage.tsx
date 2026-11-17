@@ -22,6 +22,7 @@ import { useLibraryFederation } from './useLibraryFederation'
 import { type NavPage } from './Sidebar'
 import { type ScriptSecretStatus } from '../types/secrets'
 import { useScriptsLibraryModel } from './useScriptsLibraryModel'
+import { githubImportNotices, importWarningsText } from './importSaveWarnings'
 import { type ImportedSaveResult, type ScriptsAuthoringEntryView, type ScriptsAuthoringSubView, useScriptsAuthoringState } from './useScriptsAuthoringState'
 import type { ScriptsBuilderCategory, ScriptsBuilderWorkflow, ScriptsPageStep, ScriptsRecordMethod } from '../appRouting'
 import type { ScriptImportLauncherDescriptor } from '../scriptImportLaunchers'
@@ -157,13 +158,14 @@ function buildImportedSaveNotice(result: ImportedSaveResult): string | null {
   if (savedCount === 0) return null
 
   const scenarioName = result.scenario?.name?.trim()
-  if (savedCount === 1 && !scenarioName) return null
+  const warnings = importWarningsText(result.warnings)
+  if (savedCount === 1 && !scenarioName) return warnings ? `Saved ${result.scripts[0].name}.${warnings}` : null
 
   const scriptText = `${savedCount} script${savedCount === 1 ? '' : 's'}`
   if (scenarioName) {
-    return `Saved ${scriptText} and scenario draft "${scenarioName}". Reviewing the first saved script.`
+    return `Saved ${scriptText} and scenario draft "${scenarioName}". Reviewing the first saved script.${warnings}`
   }
-  return `Saved ${scriptText}. Reviewing the first saved script.`
+  return `Saved ${scriptText}. Reviewing the first saved script.${warnings}`
 }
 
 function scriptHasHealthText(script: StoredScript, pattern: RegExp) {
@@ -833,11 +835,15 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
 
   const handleGithubImported = useCallback((result: ImportedSaveResult) => {
     const saved = result.scripts[0]
-    if (saved) setGithubNotice(`Imported "${saved.name}" from GitHub.`)
     void refresh()
     void refreshAuthoringSessions()
-    if (result.stayInImportReview || !saved) return
-    handleSavedScript(saved)
+    if (!saved) return
+    // What the import needs is said where the user lands: the library, or the
+    // editor the saved script opens in.
+    const notices = githubImportNotices(saved.name, result.warnings, !result.stayInImportReview)
+    setGithubNotice(notices.library)
+    if (result.stayInImportReview) return
+    handleSavedScript(saved, notices.editor)
   }, [handleSavedScript, refresh, refreshAuthoringSessions])
 
   const handleGithubBulkImport = useCallback(async () => {

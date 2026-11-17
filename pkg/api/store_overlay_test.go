@@ -1256,6 +1256,13 @@ func (o *sqliteStoreOverlay) ConsumePreparation(a0 string, a1 int64, a2 string, 
 	return o.base().ConsumePreparation(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) CountActiveDataPoolRows(a0 string) (int, error) {
+	if fake, ok := o.fake.(interface{ CountActiveDataPoolRows(string) (int, error) }); ok {
+		return fake.CountActiveDataPoolRows(a0)
+	}
+	return o.base().CountActiveDataPoolRows(a0)
+}
+
 func (o *sqliteStoreOverlay) CountActiveGlobalRoleHolders(a0 string) (int, error) {
 	if fake, ok := o.fake.(interface{ CountActiveGlobalRoleHolders(string) (int, error) }); ok {
 		return fake.CountActiveGlobalRoleHolders(a0)

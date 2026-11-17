@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -700,7 +701,7 @@ func resolveReplayDataPoolLinksWithUses(store dataPoolPersistence, script *dsl.S
 			continue
 		}
 		if truncated {
-			warnings = append(warnings, fmt.Sprintf("data source %q: replay reads only the first %d rows of the data pool %q", link.Name, len(rows), pool.Name))
+			warnings = append(warnings, fmt.Sprintf("data source %q: replay reads only the first %s rows of the data pool %q", link.Name, groupThousands(strconv.Itoa(len(rows))), pool.Name))
 		}
 		resolved.DataSources[i] = dsl.DataSource{Name: link.Name, Type: "csv", InlineData: inlineData, Strategy: linkRowStrategy(link), FirstRowHeader: true, Columns: columns}
 		uses = append(uses, LinkedDataPoolUse{Dataset: link.Name, PoolID: poolID, PoolName: pool.Name, RowCount: len(rows), Columns: columns, EmptyColumns: emptyDataPoolColumns(rows, pool.Columns), sampled: truncated})
@@ -721,7 +722,7 @@ func resolveReplayDataPoolLinksWithUses(store dataPoolPersistence, script *dsl.S
 func replayDataPoolChecks(uses []LinkedDataPoolUse) []ReplayPreflightCheck {
 	checks := make([]ReplayPreflightCheck, 0, len(uses))
 	for _, use := range uses {
-		rows := fmt.Sprintf("%d row", use.RowCount)
+		rows := groupThousands(strconv.Itoa(use.RowCount)) + " row"
 		if use.RowCount != 1 {
 			rows += "s"
 		}

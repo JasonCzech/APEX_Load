@@ -111,7 +111,7 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 			writeError(w, http.StatusConflict, "completed enterprise archive receipt is inconsistent: "+loadErr.Error())
 			return
 		}
-		writeEnterpriseArchiveSaveResponse(w, stored)
+		writeEnterpriseArchiveSaveResponse(w, stored, nil)
 		return
 	}
 
@@ -128,14 +128,18 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 	// restart, while a committed batch and its request digest do. A script to
 	// update exists before the save, so its presence proves nothing; recovery
 	// compares exact content after preparation instead.
-	if attempt != nil && !attempt.created && !updatesExisting {
+	// A retry fences the earlier attempt's adoption before anything reads
+	// what it wrote: the relink below restores the links it stored.
+	if attempt != nil && !attempt.created {
 		if !s.fenceImportBatchAdoption(w, enterpriseArchiveSaveWorkflow, attempt, projectID, plannedIDs, "") {
 			return
 		}
+	}
+	if attempt != nil && !attempt.created && !updatesExisting {
 		stored, _, loadErr := batch.loadRecovery(projectID, plannedIDs, "", nil, nil)
 		if loadErr == nil {
 			// The first attempt stored the drafts with their data pool links relinked.
-			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts), func(script *dsl.Script) bool {
+			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts, plannedIDs, attempt), func(script *dsl.Script) bool {
 				return script != nil && script.Metadata != nil && script.Metadata.Import != nil &&
 					enterpriseArchiveSourceProfile(script.Metadata.Import.Source)
 			}) {
@@ -146,13 +150,14 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 				writeError(w, http.StatusInternalServerError, "failed to reconcile enterprise archive batch receipt: "+completeErr.Error())
 				return
 			}
-			writeEnterpriseArchiveSaveResponse(w, stored)
+			writeEnterpriseArchiveSaveResponse(w, stored, nil)
 			return
 		}
 	}
 	prepared := make([]*dsl.Script, 0, len(requestScripts))
 	profiles := make([]string, 0, len(requestScripts))
 	updates := make(map[string]*StoredScript)
+	linkWarnings := make([][]string, len(requestScripts))
 	claims := make([]*importDraftAttestationClaim, len(requestScripts))
 	defer func() {
 		for _, claim := range claims {
@@ -220,7 +225,9 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 			return
 		}
 		// A link to another project's data pool is not refused; an update keeps the target's choice.
-		s.relinkImportedDataPoolLinks(&draft, updateTargets[index])
+		// A retry restores the links its earlier attempt provably wrote
+		// (relinkImportDraft).
+		linkWarnings[index] = s.relinkImportDraft(&draft, updateTargets[index], importLinkOperationFor(attempt, plannedIDs[index]))
 		if status, err := s.applyProtectedImportFolderOverride(&draft, requestedFolderIDs[index]); err != nil {
 			writeError(w, status, err.Error())
 			return
@@ -264,7 +271,7 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 				return
 			}
 			completeEnterpriseArchiveDraftClaims(s, claims, stored)
-			writeEnterpriseArchiveSaveResponse(w, stored)
+			writeEnterpriseArchiveSaveResponse(w, stored, linkWarnings)
 			return
 		}
 	}
@@ -284,7 +291,7 @@ func (s *Server) handleSaveEnterpriseArchiveImport(w http.ResponseWriter, r *htt
 		}
 	}
 	completeEnterpriseArchiveDraftClaims(s, claims, stored)
-	writeEnterpriseArchiveSaveResponse(w, stored)
+	writeEnterpriseArchiveSaveResponse(w, stored, linkWarnings)
 }
 
 func writeEnterpriseArchiveDraftInvalid(w http.ResponseWriter, message string) {
@@ -329,11 +336,8 @@ func allocateAtomicImportBatchScriptNames(scripts []*dsl.Script) {
 	}
 }
 
-func writeEnterpriseArchiveSaveResponse(w http.ResponseWriter, stored []*StoredScript) {
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"scripts": maskStoredScripts(stored),
-		"count":   len(stored),
-	})
+func writeEnterpriseArchiveSaveResponse(w http.ResponseWriter, stored []*StoredScript, perScript [][]string) {
+	writeImportBatchCommitResponse(w, stored, perScript)
 }
 
 func completeEnterpriseArchiveDraftClaims(s *Server, claims []*importDraftAttestationClaim, stored []*StoredScript) {

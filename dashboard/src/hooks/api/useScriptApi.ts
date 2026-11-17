@@ -164,6 +164,8 @@ type DataPoolDetailsResponse = {
   revision?: string
   has_more?: boolean
   next_cursor?: string
+  /** The rows a run reads (rows runs skip left out), when the read asked with activeTotal. */
+  active_total?: number
 }
 
 export type DataPoolImportOptions = {
@@ -1780,35 +1782,36 @@ export function useScriptApi() {
     [],
   )
 
-  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string }) => {
+  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string; activeTotal?: boolean }) => {
     const query = new URLSearchParams()
     if (page?.limit !== undefined) query.set('limit', String(page.limit))
+    if (page?.activeTotal) query.set('active_total', 'true')
     if (page?.offset !== undefined) query.set('offset', String(page.offset))
     // An explicitly empty cursor selects the first keyset page. Omitting the
     // field preserves the legacy bounded details request for other consumers.
     if (page?.cursor !== undefined) query.set('cursor', page.cursor)
     const suffix = query.toString()
-    return request<DataPoolDetailsResponse>(`/data-pools/${id}${suffix ? `?${suffix}` : ''}`)
+    return request<DataPoolDetailsResponse>(`/data-pools/${encodeURIComponent(id)}${suffix ? `?${suffix}` : ''}`)
   }, [])
 
   const updateDataPool = useCallback(
-    (id: string, data: DataPoolUpdateRequest) => request<SharedDataPool>(`/data-pools/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    (id: string, data: DataPoolUpdateRequest) => request<SharedDataPool>(`/data-pools/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
     [],
   )
 
-  const deleteDataPool = useCallback((id: string) => request<DataPoolDeleteResponse>(`/data-pools/${id}`, { method: 'DELETE' }), [])
+  const deleteDataPool = useCallback((id: string) => request<DataPoolDeleteResponse>(`/data-pools/${encodeURIComponent(id)}`, { method: 'DELETE' }), [])
 
   const createDataPoolRow = useCallback(
-    (poolId: string, data: DataPoolRowUpsertRequest) => request<SharedDataPoolRow>(`/data-pools/${poolId}/rows`, { method: 'POST', body: JSON.stringify(data) }),
+    (poolId: string, data: DataPoolRowUpsertRequest) => request<SharedDataPoolRow>(`/data-pools/${encodeURIComponent(poolId)}/rows`, { method: 'POST', body: JSON.stringify(data) }),
     [],
   )
 
   const updateDataPoolRow = useCallback(
-    (poolId: string, rowId: string, data: DataPoolRowUpdateRequest) => request<SharedDataPoolRow>(`/data-pools/${poolId}/rows/${rowId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    (poolId: string, rowId: string, data: DataPoolRowUpdateRequest) => request<SharedDataPoolRow>(`/data-pools/${encodeURIComponent(poolId)}/rows/${encodeURIComponent(rowId)}`, { method: 'PUT', body: JSON.stringify(data) }),
     [],
   )
 
-  const deleteDataPoolRow = useCallback((poolId: string, rowId: string) => request<DataPoolDeleteResponse>(`/data-pools/${poolId}/rows/${rowId}`, { method: 'DELETE' }), [])
+  const deleteDataPoolRow = useCallback((poolId: string, rowId: string) => request<DataPoolDeleteResponse>(`/data-pools/${encodeURIComponent(poolId)}/rows/${encodeURIComponent(rowId)}`, { method: 'DELETE' }), [])
 
   const importDataPoolRows = useCallback(
     async (poolId: string, file: File, options?: DataPoolImportOptions): Promise<DataPoolImportResult> => {
@@ -1819,7 +1822,7 @@ export function useScriptApi() {
       if (options?.header === false) formData.append('header', 'false')
       if (options?.columns?.length) formData.append('columns', options.columns.join(','))
       if (options?.dryRun) formData.append('dry_run', 'true')
-      const res = await apiFetch(`/data-pools/${poolId}/rows/import`, { method: 'POST', body: formData })
+      const res = await apiFetch(`/data-pools/${encodeURIComponent(poolId)}/rows/import`, { method: 'POST', body: formData })
       if (!res.ok) {
         throw new Error(await errorMessageFromResponse(res))
       }
@@ -1831,7 +1834,7 @@ export function useScriptApi() {
   const exportDataPoolRows = useCallback(
     async (poolId: string, status?: 'active' | 'all'): Promise<{ blob: Blob; filename: string | null }> => {
       const query = status && status !== 'all' ? `?status=${status}` : ''
-      const res = await apiFetch(`/data-pools/${poolId}/rows/export${query}`)
+      const res = await apiFetch(`/data-pools/${encodeURIComponent(poolId)}/rows/export${query}`)
       if (!res.ok) {
         throw new Error(await errorMessageFromResponse(res))
       }

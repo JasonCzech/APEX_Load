@@ -915,6 +915,9 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	script := &wrapper.Script
+	// An import's record of the links it wrote is server-owned: a created
+	// script, imported or not, never takes one from the request.
+	stripImportLinkWrite(script)
 	if _, batched := scriptBatch(script); batched {
 		writeError(w, http.StatusConflict, "Save this JMeter import through the complete batch workflow")
 		return

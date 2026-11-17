@@ -101,12 +101,7 @@ func (s *SQLiteStore) GetLiveTableFinalization(ctx context.Context, id, projectI
 }
 
 func liveSeedRowActive(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "consumed", "used", "disabled", "inactive", "exhausted":
-		return false
-	default:
-		return true
-	}
+	return IsActiveDataPoolRowStatus(status)
 }
 
 func liveFinalRowStatus(status string) (string, error) {

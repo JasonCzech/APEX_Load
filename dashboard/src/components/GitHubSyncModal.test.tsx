@@ -333,6 +333,38 @@ describe('GitHubSyncModal (import)', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('hands the save warnings of a data pool link to choose again to the page', async () => {
+    const warning = 'script "Imported": dataset "users" links the data pool "Accounts", which this project does not have; choose its data pool again in the script editor'
+    createResponse = () => jsonResponse({
+      scripts: [{ id: 'script-imported', ref_key: 'S-2', name: 'Imported', protocol: 'http', version: '1.0.0', project_id: 'team-a', created_at: new Date().toISOString() }],
+      count: 1,
+      warnings: [warning],
+    })
+    const onImported = vi.fn()
+    const onClose = vi.fn()
+    await act(async () => {
+      root.render(<GitHubSyncModal mode="import" config={config} projectId="team-a" onClose={onClose} onImported={onImported} />)
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 0))
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Browse scripts/redacted.json"]')?.click() })
+    await act(async () => { findButton('Import & Save')?.click() })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => { findButton('Save with 1 secret to configure')?.click() })
+    await flushPromises()
+    await flushPromises()
+
+    expect(onImported).toHaveBeenCalledWith({
+      scripts: [expect.objectContaining({ id: 'script-imported' })],
+      warnings: [warning],
+    })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('saves a preservation-marked imported credential without calling the binding endpoint', async () => {
     const preservedDraft = {
       ...importedDraft,
