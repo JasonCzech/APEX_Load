@@ -14,9 +14,15 @@ import {
   linkCompatibility,
   linkedDatasetFor,
   linkNameProblem,
+  linkRunReadColumns,
+  readColumnStatuses,
+  refusedReadColumns,
+  runColumnFacts,
+  type RunColumnFacts,
 } from './linkedDatasetModel'
 import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { useDataPools } from './useDataPools'
+import { linkedReadKey, readLinkedDataPoolPreview } from './useLinkedDataPool'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import DialogLayer from './ux/DialogLayer'
 import './LinkDataPoolDialog.css'
@@ -35,6 +41,7 @@ export default function LinkDataPoolDialog({
   onLink,
   onClose,
   onCreateDataPool,
+  refreshKey = 0,
 }: {
   projectId: string
   script: ScriptDefinition
@@ -44,6 +51,8 @@ export default function LinkDataPoolDialog({
   onClose: () => void
   /** Opens Test data to create a data pool, for viewers who may. */
   onCreateDataPool?: () => void
+  /** The editor's data pool refresh key: the dialog's read is the one the new link's views reuse. */
+  refreshKey?: number
 }) {
   const api = useMaybeApi()
   const { getDataPool: scriptGetDataPool } = useScriptApi()
@@ -56,6 +65,10 @@ export default function LinkDataPoolDialog({
   const [nameTouched, setNameTouched] = useState(false)
   const [strategy, setStrategy] = useState('sequential')
   const [busy, setBusy] = useState(false)
+  // What a run reads of the chosen data pool's columns, once read.
+  const [chosen, setChosen] = useState<{ poolId: string; facts: RunColumnFacts } | null>(null)
+  const [chosenError, setChosenError] = useState<{ poolId: string; message: string } | null>(null)
+  const [retry, setRetry] = useState(0)
   const [error, setError] = useState('')
   const mountedRef = useRef(true)
   useEffect(() => () => { mountedRef.current = false }, [])
@@ -69,6 +82,26 @@ export default function LinkDataPoolDialog({
     return pools.activePools.filter(pool => !query || pool.name.toLowerCase().includes(query))
   }, [pools.activePools, search])
   const selected = pools.activePools.find(pool => pool.id === selectedId) || null
+  const runRead = useMemo(() => (mode.kind === 'alias' ? linkRunReadColumns(script, mode.alias) : []), [mode, script])
+  const selectedFacts = chosen && chosen.poolId === selectedId ? chosen.facts : null
+
+  // The chosen data pool's columns as a run reads them, through the reader the
+  // linked dataset views share: the read is reused once the link is made.
+  const readRunColumns = async (poolId: string): Promise<RunColumnFacts> => {
+    const { response } = await readLinkedDataPoolPreview(getDataPool, poolId, linkedReadKey(poolId, refreshKey))
+    const rows = response.rows || []
+    return runColumnFacts(response.data_pool, rows, response.total ?? response.count ?? rows.length, response.run_columns)
+  }
+  useEffect(() => {
+    if (!selectedId) return undefined
+    let cancelled = false
+    setChosenError(null)
+    readRunColumns(selectedId)
+      .then(facts => { if (!cancelled) setChosen({ poolId: selectedId, facts }) })
+      .catch(cause => { if (!cancelled) setChosenError({ poolId: selectedId, message: getErrorMessage(cause, 'Could not read the data pool.') }) })
+    return () => { cancelled = true }
+  }, [selectedId, retry]) // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedError = chosenError && chosenError.poolId === selectedId ? chosenError.message : ''
   const nameProblem = mode.kind === 'add' ? linkNameProblem(script, name) : ''
 
   const choose = (pool: SharedDataPool) => {
@@ -82,12 +115,11 @@ export default function LinkDataPoolDialog({
     if (!selected || busy || nameProblem) return
     setBusy(true)
     setError('')
-    let columns = dataPoolColumns(selected)
-    if (columns.length === 0) {
-      // A data pool with no column order: learn the columns from its rows.
+    // The columns a run reads: the declared ones and every active row's keys.
+    let columns = selectedFacts?.columns
+    if (!columns) {
       try {
-        const detail = await getDataPool(selected.id, { limit: 50 })
-        columns = dataPoolColumns(detail.data_pool, detail.rows || [])
+        columns = (await readRunColumns(selected.id)).columns
       } catch (cause) {
         if (mountedRef.current) {
           setError(getErrorMessage(cause, 'Could not read the data pool.'))
@@ -158,13 +190,16 @@ export default function LinkDataPoolDialog({
                   </div>
                 </>
               )}
-              {selected && read.length > 0 && (() => {
-                const compatibility = linkCompatibility(read, dataPoolColumns(selected))
-                const notes = [
-                  ...compatibility.missing.map(column => `This data pool has no column ${column}, which this script reads.`),
-                  ...compatibility.caseOnly.map(([column, other]) => `The script reads ${column}; the data pool spells it ${other}.`),
-                ]
-                return notes.length > 0 && dataPoolColumns(selected).length > 0
+              {selected && selectedError && (
+                <p role="alert">
+                  Could not check the columns of {selected.name}: {selectedError.replace(/\.+$/, '')}.{' '}
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setRetry(value => value + 1)}>Try again</button>
+                </p>
+              )}
+              {selected && read.length > 0 && selectedFacts && (() => {
+                // What a run would refuse, by the controller's rules over every row.
+                const notes = refusedReadColumns(readColumnStatuses(runRead, selectedFacts), selectedFacts, runRead)
+                return notes.length > 0
                   ? <ul className="new-test-inline-note" role="status">{notes.map(note => <li key={note}>{note}</li>)}</ul>
                   : null
               })()}

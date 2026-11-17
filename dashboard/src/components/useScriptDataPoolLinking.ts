@@ -4,6 +4,8 @@ import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import type { LinkDataPoolMode } from './LinkDataPoolDialog'
 import type { LinkDataPoolDialogMountProps } from './LinkDataPoolDialogMount'
 import type { DataPoolLinking } from './LinkedDatasetWorkspace'
+import type { LinkedColumns } from './referenceScopeModel'
+import { useLinkedDataPools } from './useLinkedDataPools'
 
 export interface ScriptDataPoolLinkingOptions {
   projectId: string | null | undefined
@@ -31,14 +33,17 @@ export function useScriptDataPoolLinking({
   openDataPool,
   refreshKey = 0,
   createDataPool,
-}: ScriptDataPoolLinkingOptions): { linking: DataPoolLinking | undefined; dialog: LinkDataPoolDialogMountProps | null } {
+}: ScriptDataPoolLinkingOptions): { linking: DataPoolLinking | undefined; dialog: LinkDataPoolDialogMountProps | null; linkedColumns: LinkedColumns } {
   const [mode, setMode] = useState<LinkDataPoolMode | null>(null)
+  // What steps can read from each link's data pool now, for autocomplete and checks.
+  const linkedColumns = useLinkedDataPools(projectId, script.data_sources, refreshKey)
 
   const linking = useMemo<DataPoolLinking | undefined>(() => {
     if (!projectId) return undefined
     return {
       projectId,
       refreshKey,
+      linkedColumns,
       onLinkNew: readOnly ? undefined : () => setMode({ kind: 'add' }),
       onLinkAlias: readOnly ? undefined : alias => setMode({ kind: 'alias', alias }),
       onOpenDataPool: openDataPool,
@@ -48,12 +53,13 @@ export function useScriptDataPoolLinking({
         replaceScript({ ...script, data_sources: sources.map((source, at) => (at === index ? { ...source, ...patch } : source)) })
       },
     }
-  }, [openDataPool, projectId, readOnly, refreshKey, replaceScript, script])
+  }, [linkedColumns, openDataPool, projectId, readOnly, refreshKey, replaceScript, script])
 
   const dialog: LinkDataPoolDialogMountProps | null = mode && projectId ? {
     projectId,
     script,
     mode,
+    refreshKey,
     onClose: () => setMode(null),
     onCreateDataPool: createDataPool ? () => { setMode(null); createDataPool() } : undefined,
     onLink: source => {
@@ -64,5 +70,5 @@ export function useScriptDataPoolLinking({
     },
   } : null
 
-  return { linking, dialog }
+  return { linking, dialog, linkedColumns }
 }

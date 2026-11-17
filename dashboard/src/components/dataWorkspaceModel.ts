@@ -1,7 +1,8 @@
 import type { ScriptDefinition } from '../types/scripts'
-import { dataSourceColumns, isDelimitedDataSource } from './inlineDataCodec'
+import { isDelimitedDataSource } from './inlineDataCodec'
 import { isLinkedDataset, linkedDatasetSubtitle } from './linkedDatasetModel'
 import { parameterUsages } from './parameterIntegrity'
+import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
 import { usesTableSteps, type DataAliasUsage } from './scriptDataUsageModel'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { summarizeInlineData } from './scriptEditorUtils'
@@ -235,6 +236,8 @@ export function resolveDataWorkspaceSelection(
 export function forEachSourceOptions(
   script: ScriptDefinition,
   dataUsage: DataAliasUsage[],
+  /** A link's data pool columns now (useLinkedDataPools); a link left out offers its saved list. */
+  linkedColumns?: LinkedColumns,
 ): ForEachSourceOption[] {
   const seen = new Set<string>()
   const options: ForEachSourceOption[] = []
@@ -246,7 +249,7 @@ export function forEachSourceOptions(
     const key = name.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    options.push({ name, group: 'dataset', label: name, columns: dataSourceColumns(source) })
+    options.push({ name, group: 'dataset', label: name, columns: referenceColumns(source, linkedColumns).columns })
   }
 
   for (const usage of dataUsage) {

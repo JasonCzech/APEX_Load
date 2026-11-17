@@ -112,6 +112,15 @@ it('hides archived items of both kinds until Show archived, and names the bound 
   expect(api.listDataPools).toHaveBeenCalledWith('project', true)
 })
 
+it('names hidden archived data pools that scripts still link', async () => {
+  serve({ pools: [pool('p-1', 'Live accounts'), pool('p-old', 'Old accounts', { archived_at: '2026-10-01T00:00:00Z' }), pool('p-gone', 'Unused accounts', { archived_at: '2026-10-01T00:00:00Z' })] })
+  sharedAssetUsage.value = { project_id: 'project', data_pools: {}, live_tables: {}, data_pool_scripts: { 'p-old': [{ id: 'script-1', name: 'Checkout', dataset: 'customers' }] } }
+  await render()
+  expect(container.textContent).toContain('2 archived hidden')
+  expect(container.textContent).toContain('Still linked by scripts, which cannot create a test or start a replay while these are archived: Old accounts.')
+  expect(container.textContent).not.toContain('Still bound by scenarios')
+})
+
 it('opens what a link names from either list, turning Show archived on for an archived item', async () => {
   serve({ pools: [pool('p-1', 'Customers')], tables: [table('project-table-old', 'Old queue', { state: 'archived' })] })
   await render({ resourceId: 'project-table-old' })

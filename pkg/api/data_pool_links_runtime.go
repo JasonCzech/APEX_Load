@@ -127,6 +127,111 @@ func materializeDataPool(store dataPoolPersistence, poolID, projectID string) (m
 	return materializedDataPool{pool: pool, inlineData: inlineData, columns: columns, emptyColumns: emptyDataPoolColumns(rows, pool.Columns), rowCount: len(rows)}, nil
 }
 
+// dataPoolRunColumns is what a run reads of a data pool's columns, for an
+// editor that shows a link: the same rules linkedColumnProblem applies when a
+// test is created, over a bounded scan of the stored rows.
+type dataPoolRunColumns struct {
+	// Columns are the declared columns, then the other keys of active rows.
+	Columns []string `json:"columns"`
+	// RowColumns are the keys active rows carry (dataPoolRowColumns): a
+	// different spelling is judged against these.
+	RowColumns []string `json:"row_columns"`
+	// EmptyColumns are the columns, declared or carried, no active row fills
+	// (emptyDataPoolColumns).
+	EmptyColumns []string `json:"empty_columns"`
+	ActiveRows   int      `json:"active_rows"`
+	ScannedRows  int      `json:"scanned_rows"`
+	// Complete is false when the scan stopped before the last stored row, so
+	// a column not seen, or seen with no value, may still be in later rows.
+	Complete bool `json:"complete"`
+}
+
+// runColumnsAccumulator gathers what dataPoolRowColumns and
+// emptyDataPoolColumns report, row by row, without keeping the rows.
+type runColumnsAccumulator struct {
+	keys   map[string]bool
+	filled map[string]bool
+	active int
+}
+
+func (acc *runColumnsAccumulator) add(rows []*storage.SharedDataPoolRow) {
+	for _, row := range activeDataPoolRows(rows) {
+		acc.active++
+		for key, value := range row.Data {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			acc.keys[key] = true
+			if strings.TrimSpace(value) != "" {
+				acc.filled[key] = true
+			}
+		}
+	}
+}
+
+// scanDataPoolRunColumns reads up to replayLinkedScanLimit stored rows of a
+// data pool and reports its columns by the rules a run uses. It keeps only
+// the column names and which of them a row fills, never the rows.
+func scanDataPoolRunColumns(store dataPoolPersistence, pool *storage.SharedDataPool) (*dataPoolRunColumns, error) {
+	acc := &runColumnsAccumulator{keys: map[string]bool{}, filled: map[string]bool{}}
+	scanned, complete := 0, true
+	if pager, paged := store.(dataPoolRowPager); paged {
+		afterKey, afterID := "", ""
+		for {
+			if scanned >= replayLinkedScanLimit {
+				// At the limit: only a further stored row makes the scan partial.
+				more, _, err := pager.ListDataPoolRowsPageAfter(pool.ID, afterKey, afterID, 1)
+				if err != nil {
+					return nil, err
+				}
+				complete = len(more) == 0
+				break
+			}
+			page, nextKey, err := pager.ListDataPoolRowsPageAfter(pool.ID, afterKey, afterID, replayLinkedPageSize)
+			if err != nil {
+				return nil, err
+			}
+			scanned += len(page)
+			acc.add(page)
+			if len(page) < replayLinkedPageSize {
+				break
+			}
+			afterKey, afterID = nextKey, page[len(page)-1].ID
+		}
+	} else {
+		all, err := store.ListDataPoolRows(pool.ID)
+		if err != nil {
+			return nil, err
+		}
+		scanned = len(all)
+		acc.add(all)
+	}
+	// dataPoolRowColumns: the trimmed keys of active rows, sorted.
+	rowColumns := make([]string, 0, len(acc.keys))
+	for key := range acc.keys {
+		rowColumns = append(rowColumns, key)
+	}
+	sort.Strings(rowColumns)
+	columns := make([]string, 0, len(pool.Columns)+len(rowColumns))
+	seen := map[string]bool{}
+	for _, column := range append(append([]string(nil), pool.Columns...), rowColumns...) {
+		if column = strings.TrimSpace(column); column != "" && !seen[column] {
+			seen[column] = true
+			columns = append(columns, column)
+		}
+	}
+	// emptyDataPoolColumns: declared or carried columns no active row fills, sorted.
+	empty := []string{}
+	for column := range seen {
+		if !acc.filled[column] {
+			empty = append(empty, column)
+		}
+	}
+	sort.Strings(empty)
+	return &dataPoolRunColumns{Columns: columns, RowColumns: rowColumns, EmptyColumns: empty, ActiveRows: acc.active, ScannedRows: scanned, Complete: complete}, nil
+}
+
 // linkedDataPoolShape reads a data pool's columns, the ones no row fills,
 // and its active row count, without building the CSV a run reads.
 func linkedDataPoolShape(store dataPoolPersistence, poolID, projectID string) (materializedDataPool, error) {

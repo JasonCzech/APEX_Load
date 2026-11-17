@@ -3,7 +3,7 @@
 // "This step produces" panel and (later) the data panel. It follows the
 // engine's template roots (pkg/engine/vuser_resolve.go): var, param, data,
 // env, secret, file, run, fn and fake.
-import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
+import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { dataSourceColumns } from './inlineDataCodec'
 
 type Action = ScriptActionDefinition
@@ -264,12 +264,38 @@ export function stepTemplateText(action: Action): string {
   return text
 }
 
+/** What a read of a linked dataset's data pool gives steps, by lower-cased dataset name (useLinkedDataPools). */
+export type LinkedColumns = Record<string, { columns: string[]; poolName: string }>
+
+/**
+ * The columns steps can read from a script dataset: for a link whose data
+ * pool was read, the data pool's columns now; otherwise the dataset's own
+ * (for a link, its saved column list).
+ */
+export function referenceColumns(source: Partial<ScriptDataSource>, linkedColumns?: LinkedColumns): { columns: string[]; linked: boolean; poolName: string } {
+  const linked = (source.type || '').trim().toLowerCase() === 'data_pool' ? linkedColumns?.[(source.name || '').trim().toLowerCase()] : undefined
+  return {
+    columns: (linked?.columns || dataSourceColumns(source as ScriptDataSource)).filter(Boolean),
+    linked: Boolean(linked),
+    poolName: linked?.poolName || source.pool_name || '',
+  }
+}
+
 /**
  * What the step at `position` can reference: parameters, data columns, what
  * earlier steps set (an optional value set on some paths only says so),
  * environment and run values, secret names and built-in functions.
  */
-export function buildReferenceScope(script: ScriptDefinition, position: StepPosition, options: { secretNames?: string[]; dataAliases?: Record<string, string[]>; unboundAliases?: ReadonlySet<string> } = {}): ReferenceScope {
+export function buildReferenceScope(script: ScriptDefinition, position: StepPosition, options: {
+  secretNames?: string[]
+  dataAliases?: Record<string, string[]>
+  unboundAliases?: ReadonlySet<string>
+  /**
+   * The columns a linked dataset's data pool has now, by lower-cased dataset
+   * name (useLinkedDataPools). A link left out uses its saved column list.
+   */
+  linkedColumns?: LinkedColumns
+} = {}): ReferenceScope {
   const items: ReferenceItem[] = []
   const parameterNames = new Set((script.parameters || []).map(parameter => parameter.name).filter((name): name is string => Boolean(name)))
   for (const parameter of script.parameters || []) {
@@ -281,9 +307,10 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
   for (const source of script.data_sources || []) {
     if (!source.name) continue
     const key = source.name.trim().toLowerCase()
-    const columns = dataSourceColumns(source).filter(Boolean)
+    const { columns, linked, poolName } = referenceColumns(source, options.linkedColumns)
     dataSources.set(key, columns)
-    for (const column of columns) items.push({ group: 'data', expression: `data.${source.name}.${column}`, detail: `Column of data source ${source.name}` })
+    const detail = linked ? `Column of the data pool ${poolName || source.name}` : `Column of data source ${source.name}`
+    for (const column of columns) items.push({ group: 'data', expression: `data.${source.name}.${column}`, detail })
   }
   const aliasColumnsByKey = new Map<string, string[]>()
   const unboundAliasKeys = new Set(Array.from(options.unboundAliases || [], alias => alias.trim().toLowerCase()))

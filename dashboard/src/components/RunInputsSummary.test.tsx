@@ -35,6 +35,7 @@ describe('RunInputsSummary', () => {
         data: [
           { alias: 'users', columns: ['email', 'tier'], source: 'data_pool', pool_name: 'Customers', strategy: 'unique', replaces_script_source: true },
           { alias: 'orders', source: 'missing' },
+          { alias: 'accounts', source: 'data_pool', pool_name: 'Other accounts', replaces_script_source: true, replaced_source_type: 'data_pool' },
         ],
         parameters: [
           { name: 'region', effective: { name: 'region', type: 'list', values: ['east', 'west'], selection: 'random' }, overridden_fields: { selection: 'plan_entry', start_row: 'run' } },
@@ -48,6 +49,8 @@ describe('RunInputsSummary', () => {
     expect(text).toContain('Inputs')
     expect(text).toContain('Buyers')
     expect(text).toContain("Data pool Customers · replaces the script's data source")
+    // A binding that replaces a script's link says it replaces the script's data pool.
+    expect(text).toContain("Data pool Other accounts · replaces the script's data pool")
     expect(text).toContain('email, tier')
     expect(text).toContain('Unique rows')
     expect(text).toContain('Not supplied')

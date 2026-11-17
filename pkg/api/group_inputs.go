@@ -421,6 +421,26 @@ func replaceBoundScriptDataSources(sources []dsl.DataSource, bindings []storage.
 	return kept, replaced, nil
 }
 
+// replacedDataSourceTypes records the DSL type of each replaced data source,
+// by lower-cased name, from the sources before the replacement.
+func replacedDataSourceTypes(sources []dsl.DataSource, replaced []string) map[string]string {
+	if len(replaced) == 0 {
+		return nil
+	}
+	names := make(map[string]bool, len(replaced))
+	for _, name := range replaced {
+		names[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	types := make(map[string]string, len(replaced))
+	for _, source := range sources {
+		key := strings.ToLower(strings.TrimSpace(source.Name))
+		if _, done := types[key]; names[key] && !done {
+			types[key] = strings.ToLower(strings.TrimSpace(source.Type))
+		}
+	}
+	return types
+}
+
 // validateBoundParameterColumns rejects file and list parameters that read a
 // bound alias the binding cannot serve.
 func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storage.ScenarioDataPoolBinding, shared []dsl.DataSource) error {

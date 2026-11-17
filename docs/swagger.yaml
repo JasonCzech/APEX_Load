@@ -64616,6 +64616,37 @@ paths:
                         - updated_at
                         - version
                       nullable: true
+                  run_columns:
+                    type: object
+                    properties:
+                      active_rows:
+                        type: integer
+                        format: int64
+                      columns:
+                        type: array
+                        items:
+                          type: string
+                      complete:
+                        type: boolean
+                      empty_columns:
+                        type: array
+                        items:
+                          type: string
+                      row_columns:
+                        type: array
+                        items:
+                          type: string
+                      scanned_rows:
+                        type: integer
+                        format: int64
+                    required:
+                      - active_rows
+                      - columns
+                      - complete
+                      - empty_columns
+                      - row_columns
+                      - scanned_rows
+                    nullable: true
                   total:
                     type: integer
                     format: int64
@@ -64704,6 +64735,12 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: run_columns
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
       tags:
         - Data Pools
       x-handler: handleGetDataPool
@@ -109969,6 +110006,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -119063,6 +119104,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -128152,6 +128197,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -137253,6 +137302,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -146354,6 +146407,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -155455,6 +155512,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -164556,6 +164617,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -230958,6 +231023,8 @@ paths:
                                 type: string
                               reads_each_iteration:
                                 type: boolean
+                              replaced_source_type:
+                                type: string
                               replaces_script_source:
                                 type: boolean
                               source:
@@ -445350,6 +445417,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -468930,6 +469001,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -495533,6 +495608,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -499172,6 +499251,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -522524,6 +522607,10 @@ paths:
                                   type: string
                                 ramp_up:
                                   type: string
+                                replaced_script_source_types:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
                                 replaced_script_sources:
                                   type: array
                                   items:
@@ -524304,6 +524391,10 @@ paths:
                                   type: string
                                 ramp_up:
                                   type: string
+                                replaced_script_source_types:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
                                 replaced_script_sources:
                                   type: array
                                   items:
@@ -550883,6 +550974,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -574296,6 +574391,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -602480,6 +602579,8 @@ paths:
                                 type: string
                               reads_each_iteration:
                                 type: boolean
+                              replaced_source_type:
+                                type: string
                               replaces_script_source:
                                 type: boolean
                               source:
@@ -606802,6 +606903,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:
@@ -627243,6 +627348,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -629301,6 +629410,10 @@ paths:
                               type: string
                             ramp_up:
                               type: string
+                            replaced_script_source_types:
+                              type: object
+                              additionalProperties:
+                                type: string
                             replaced_script_sources:
                               type: array
                               items:
@@ -661945,6 +662058,10 @@ paths:
                           type: string
                         ramp_up:
                           type: string
+                        replaced_script_source_types:
+                          type: object
+                          additionalProperties:
+                            type: string
                         replaced_script_sources:
                           type: array
                           items:

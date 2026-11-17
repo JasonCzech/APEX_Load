@@ -1048,6 +1048,10 @@ type TestGroup struct {
 	ParameterOverrideSources map[string]map[string]string `json:"parameter_override_sources,omitempty"`
 	// ReplacedScriptSources lists the script data sources a binding alias replaced.
 	ReplacedScriptSources []string `json:"replaced_script_sources,omitempty"`
+	// ReplacedScriptSourceTypes records the DSL type of each data source a
+	// binding replaced, by lower-cased name, so effective inputs can say a
+	// binding overrides the script's data pool even without a base script.
+	ReplacedScriptSourceTypes map[string]string `json:"replaced_script_source_types,omitempty"`
 	// LinkedDataPools lists the script datasets whose rows were copied from the
 	// data pools they link when the test was created.
 	LinkedDataPools []LinkedDataPoolUse `json:"linked_data_pools,omitempty" openapi:"readonly"`

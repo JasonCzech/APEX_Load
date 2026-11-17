@@ -13,6 +13,7 @@ import type { LibraryAssignment, ScenarioAuthoringBaseline, ScriptAuthoringBasel
 import type { ScenarioGroupPayload, ScenarioUpsertPayload } from '../../components/scenarioPayloadUtils'
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type {
+  DataPoolRunColumns,
   ScenarioDataPoolBinding,
   SharedDataPool,
   SharedDataPoolListEntry,
@@ -157,6 +158,8 @@ type DataPoolListResponse = {
 type DataPoolDetailsResponse = {
   data_pool: SharedDataPool
   rows: SharedDataPoolRow[]
+  /** With runColumns: what a run reads of the data pool's columns. */
+  run_columns?: DataPoolRunColumns
   count?: number
   total?: number
   limit?: number
@@ -1780,13 +1783,15 @@ export function useScriptApi() {
     [],
   )
 
-  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string }) => {
+  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string; runColumns?: boolean }) => {
     const query = new URLSearchParams()
     if (page?.limit !== undefined) query.set('limit', String(page.limit))
     if (page?.offset !== undefined) query.set('offset', String(page.offset))
     // An explicitly empty cursor selects the first keyset page. Omitting the
     // field preserves the legacy bounded details request for other consumers.
     if (page?.cursor !== undefined) query.set('cursor', page.cursor)
+    // Opt-in: the columns a run reads, from a bounded scan of every row.
+    if (page?.runColumns) query.set('run_columns', 'true')
     const suffix = query.toString()
     return request<DataPoolDetailsResponse>(`/data-pools/${id}${suffix ? `?${suffix}` : ''}`)
   }, [])

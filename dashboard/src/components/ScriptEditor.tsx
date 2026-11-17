@@ -26,7 +26,7 @@ import ContextMenu, { type ContextMenuItem } from './ux/ContextMenu'
 import TransactionNameDialog from './TransactionNameDialog'
 import { defaultTransactionName, groupSpan, nestedNameConflict, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransaction, resolveWrapTarget, scriptTransactionNames, wrapInTransaction, type LocationRemap, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
 import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormContext } from './catalogActionFormModel'
-import { buildReferenceScope, type InsertionPoint } from './referenceScopeModel'
+import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import { AuthorInsertDialog, type InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
@@ -1001,11 +1001,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [publishRuntimeAdmission])
 
   const validateDraftForAssist = api.validateDraftScript
+  // Read live by the JSON editor's reference hover; set where the linked columns load.
+  const linkedDataPoolColumnsRef = useRef<LinkedColumns>({})
   const scriptAssistExtensions = useMemo(
     () => buildDslAssistExtensions(
       script => validateDraftForAssist(script as ScriptDefinition, projectId, folderId ?? undefined),
       () => replayVariableInspectorRef.current,
       () => replayVariableQualificationRef.current,
+      () => linkedDataPoolColumnsRef.current,
     ),
     [validateDraftForAssist, projectId, folderId],
   )
@@ -2136,6 +2139,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     openDataPool: poolId => setSharedAssetsDialog({ section: 'test-data', resourceId: poolId }),
     createDataPool: canManageDataPools ? () => setSharedAssetsDialog({ section: 'test-data' }) : undefined,
   })
+  // Autocomplete and reference checks read a linked data pool's columns as they are now.
+  const linkedDataPoolColumns = dataPoolLinking.linkedColumns
+  linkedDataPoolColumnsRef.current = linkedDataPoolColumns
 
   const applyReplaySuggestedLocator = useCallback((event: ReplayActionEvent, locator: string) => {
     const nextLocator = locator.trim()
@@ -7940,7 +7946,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // The data aliases the script reads or changes, and how saved scenarios bind them.
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
   const scenarioDataUsage = useMemo(() => sharedDataUsage(dataUsage), [dataUsage])
-  const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage), [dataUsage, script])
+  const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage, linkedDataPoolColumns), [dataUsage, linkedDataPoolColumns, script])
   const scenarioBindings = useScriptScenarioBindings(scriptId || undefined, projectId || undefined, scenarioDataUsage.length > 0)
   const scenarioBindingEntriesFor = useCallback((alias: string) => {
     const target = alias.trim().toLowerCase()
@@ -7973,8 +7979,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
     const dataAliases = Object.fromEntries(scenarioDataUsage.map(usage => [usage.alias, usage.columns]))
-    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases })
-  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioDataUsage, script, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
+    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases, linkedColumns: linkedDataPoolColumns })
+  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, linkedDataPoolColumns, scenarioDataUsage, script, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
   // The selected step's last replay: each check's and saved value's result, re-checked as they are edited.
   const currentLayoutKey = useMemo(() => replayLayoutKey === null ? null : stepLayoutKey(script), [replayLayoutKey, script])
   // The replay's steps are where they were and the structured script is the one being edited.
@@ -8122,6 +8128,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const referenceFieldContext: ReferenceFieldContextValue = {
     scope: referenceScope,
+    linkedColumns: linkedDataPoolColumns,
     onMakeParameter: makeFieldParameter,
     onAddExtractor: addExtractorForReference,
     onCreateParameter: name => { pushEditorHistory(script); return upsertParameterFromActionEditor({ selectedText: '', requestedName: name, existingName: null }) },

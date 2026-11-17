@@ -6,6 +6,7 @@ import { ParameterValuePreview } from './ParameterValuePreview'
 import ParameterAllocationPreview from './ParameterAllocationPreview'
 import ParameterRenameInput from './ParameterRenameInput'
 import { dataSourceColumns, hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
+import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
 import { parameterRemovalImpact, parameterUsages } from './parameterIntegrity'
 import { confirmAction } from './ux/confirmAction'
 import EmptyState from './ux/EmptyState'
@@ -542,6 +543,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           )}
           <ParameterDataDetail
             readOnly={readOnly}
+            linkedColumns={props.dataPoolLinking?.linkedColumns}
             detailTab={controlledDetailTab}
             onDetailTabChange={onDetailTabChange}
             onInspectUsage={props.onInspectUsage}
@@ -642,6 +644,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onDeepScan={onDeepScan}
             onScanAutoParameters={onScanAutoParameters}
             script={script}
+            linkedColumns={props.dataPoolLinking?.linkedColumns}
           />
         )}
       </div>
@@ -666,6 +669,8 @@ interface AddParameterDialogProps {
   onDeepScan?: () => void
   onScanAutoParameters?: () => void
   script: ScriptData
+  /** A link's data pool columns now; a link left out offers its saved list. */
+  linkedColumns?: LinkedColumns
 }
 
 function AddParameterDialog({
@@ -676,6 +681,7 @@ function AddParameterDialog({
   onDeepScan,
   onScanAutoParameters,
   script,
+  linkedColumns,
 }: AddParameterDialogProps) {
   const dialogRef = useEditorDialogRef(onClose)
   const { catalog } = useDslParameterCatalog()
@@ -735,7 +741,7 @@ function AddParameterDialog({
     if ('data_source' in patch && typeof patch.data_source === 'string') {
       const allSources = importedSource ? [...existingSources, importedSource] : existingSources
       const index = findDataSourceIndexByName(allSources, patch.data_source)
-      const columns = index !== null && allSources[index] ? dataSourceColumns(allSources[index]).filter(Boolean) : []
+      const columns = index !== null && allSources[index] ? referenceColumns(allSources[index], linkedColumns).columns : []
       if (columns.length && !columns.includes(next.column || '')) next.column = columns[0]
     }
     return next
@@ -930,6 +936,7 @@ function AddParameterDialog({
               dataSources={importedSource ? [...existingSources, importedSource] : existingSources}
               parameterNames={[]}
               readOnlyFields={importedSource ? ['data_source'] : undefined}
+              columnsForSource={source => referenceColumns(source, linkedColumns).columns}
               onChange={applyDraftPatch}
             />
 
@@ -1029,6 +1036,8 @@ interface ParameterDataDetailProps {
   readOnly?: boolean
   detailTab?: ParameterDetailTab
   onDetailTabChange?: (tab: ParameterDetailTab) => void
+  /** A link's data pool columns now; a link left out offers its saved list. */
+  linkedColumns?: LinkedColumns
 }
 
 function ParameterDataDetail({
@@ -1064,6 +1073,7 @@ function ParameterDataDetail({
   readOnly = false,
   detailTab: controlledDetailTab,
   onDetailTabChange,
+  linkedColumns,
 }: ParameterDataDetailProps) {
   const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>('info')
   const detailTab = controlledDetailTab ?? internalDetailTab
@@ -1311,6 +1321,7 @@ function ParameterDataDetail({
           selectedSource={selectedSource}
           selectedSourceIndex={selectedSourceIndex}
           summary={selectedSourceSummary}
+          linkedColumns={linkedColumns}
         />
         <ParameterAllocationPreview key={`${selectedParameterIdx}:allocation`} script={script} parameter={selectedParameter} />
       </section>
@@ -1336,6 +1347,7 @@ interface ParameterInfoPanelProps {
   selectedSourceIndex: number | null
   summary: { rows: number; columns: number } | null
   readOnly?: boolean
+  linkedColumns?: LinkedColumns
 }
 
 function ParameterInfoPanel({
@@ -1351,6 +1363,7 @@ function ParameterInfoPanel({
   selectedSourceIndex,
   summary,
   readOnly = false,
+  linkedColumns,
 }: ParameterInfoPanelProps) {
   const { catalog } = useDslParameterCatalog()
   const parameterType = parameter.type || 'list'
@@ -1375,7 +1388,7 @@ function ParameterInfoPanel({
         catalog={catalog}
         dataSources={dataSources}
         parameterNames={sameLineOptions.map(option => option.value)}
-        columnsForSource={dataSourceColumns}
+        columnsForSource={source => referenceColumns(source, linkedColumns).columns}
         nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
         onChange={patch => {
           for (const [field, value] of Object.entries(patch)) {

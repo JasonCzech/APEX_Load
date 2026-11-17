@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -3384,6 +3385,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			if err != nil {
 				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 			}
+			testGroup.ReplacedScriptSourceTypes = replacedDataSourceTypes(scriptCopy.DataSources, replaced)
 			scriptCopy.DataSources = append(kept, sharedDataSources...)
 			testGroup.ReplacedScriptSources = replaced
 		}
@@ -3402,6 +3404,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 	} else if revisionGroup != nil {
 		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
+		testGroup.ReplacedScriptSourceTypes = maps.Clone(revisionGroup.ReplacedScriptSourceTypes)
 		testGroup.LinkedDataPools = cloneLinkedDataPoolUses(revisionGroup.LinkedDataPools)
 	}
 	overridesApplied := false

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -96,6 +97,8 @@ type dataPoolDetailResponse struct {
 	Revision   string                       `json:"revision"`
 	HasMore    bool                         `json:"has_more"`
 	NextCursor string                       `json:"next_cursor"`
+	// RunColumns answers ?run_columns=true: the columns a run reads.
+	RunColumns *dataPoolRunColumns `json:"run_columns,omitempty"`
 }
 
 type dataPoolRowsResponse struct {
@@ -240,6 +243,15 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	if limit > maxDataPoolRowListLimit {
 		limit = maxDataPoolRowListLimit
 	}
+	// Opt-in: an editor showing a link asks what a run reads of the columns.
+	var runColumns *dataPoolRunColumns
+	if wantsRunColumns, _ := strconv.ParseBool(strings.TrimSpace(r.URL.Query().Get("run_columns"))); wantsRunColumns {
+		runColumns, err = scanDataPoolRunColumns(s.store, pool)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read data pool rows")
+			return
+		}
+	}
 	if r.URL.Query().Has("cursor") {
 		if strings.TrimSpace(r.URL.Query().Get("offset")) != "" {
 			writeError(w, http.StatusBadRequest, "cursor and offset cannot be combined")
@@ -253,7 +265,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total,
 			Limit: limit, Offset: page.Offset, Revision: page.Revision,
-			HasMore: page.HasMore, NextCursor: page.NextCursor,
+			HasMore: page.HasMore, NextCursor: page.NextCursor, RunColumns: runColumns,
 		})
 		return
 	}
@@ -273,7 +285,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	revision := s.dataPoolRowsPageRevision(pool.ID)
 	writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 		DataPool: pool, Rows: rows, Count: len(rows), Total: total, Limit: limit, Offset: offset,
-		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "",
+		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "", RunColumns: runColumns,
 	})
 }
 

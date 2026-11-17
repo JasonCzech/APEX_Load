@@ -31,6 +31,8 @@ export interface TestGroup {
 	transaction_response_time_sla_ms?: number
   parameter_override_sources?: Record<string, Record<string, InputLayer>>
   replaced_script_sources?: string[]
+  /** The DSL type of each data source a binding replaced, by lower-cased name. */
+  replaced_script_source_types?: Record<string, string>
   /** Script datasets whose rows the test copied from the data pools they link. */
   linked_data_pools?: LinkedDataPoolUse[]
   /** How the scenario's enabled-by-default continue-on-error policy resolved

@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -256,6 +258,198 @@ func TestEffectiveInputsDescribesALink(t *testing.T) {
 	available, issues = evaluateDataPoolLinkNeed(nil, storage.DefaultProjectID, "group", script.DataSources[0], []string{"customer_id", "region"}, &frozenNeed, frozen)
 	if frozenNeed.PoolName != "Customers then" || len(available) != 1 || available[0] != "customer_id" || len(issues) != 1 || !strings.Contains(issues[0].Message, `no row has a value for "region"`) {
 		t.Fatalf("frozen need=%#v available=%v issues=%#v", frozenNeed, available, issues)
+	}
+}
+
+// A binding that replaces a script dataset names the replaced dataset's type,
+// so a view can say it overrides the script's data pool rather than its own
+// rows, also for a created test whose replaced datasets are recorded.
+func TestEffectiveInputsNamesTheTypeOfAReplacedScriptDataset(t *testing.T) {
+	_, store, scriptID, _ := seedLinkedScriptServer(t, "customer_id")
+	script, err := store.GetScript(scriptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script.DataSources = append(script.DataSources, dsl.DataSource{Name: "orders", Type: "csv", Strategy: "sequential", FirstRowHeader: true, InlineData: "id\n1"})
+	script.Actions[0].Target = "/customers/{{data.customers.customer_id}}/{{data.orders.id}}"
+	bindings := []layeredDataBinding{
+		{layer: parameterPatchLayerScenario, binding: storage.ScenarioDataPoolBinding{Alias: "customers", PoolID: "pool-linked", AccessMode: "read_only", SelectionStrategy: "sequential"}},
+		{layer: parameterPatchLayerScenario, binding: storage.ScenarioDataPoolBinding{Alias: "orders", PoolID: "pool-linked", AccessMode: "read_only", SelectionStrategy: "sequential"}},
+	}
+	for name, replaced := range map[string]map[string]string{"editable": nil, "created test": {"customers": "data_pool", "orders": "csv"}} {
+		needs, _ := evaluateBindingDataNeeds(store, storage.DefaultProjectID, "group", script, script.Parameters, bindings, nil, replaced, false, true, dataPoolLinkMode{})
+		types := map[string]string{}
+		for _, need := range needs {
+			if !need.ReplacesScriptSource {
+				t.Fatalf("%s: %s does not replace the script dataset: %#v", name, need.Alias, need)
+			}
+			types[need.Alias] = need.ReplacedSourceType
+		}
+		if types["customers"] != dsl.DataSourceTypeDataPool || types["orders"] != "csv" {
+			t.Fatalf("%s: replaced types = %v", name, types)
+		}
+	}
+	// Without a binding nothing is replaced, so no type is named.
+	needs, _ := evaluateBindingDataNeeds(store, storage.DefaultProjectID, "group", script, script.Parameters, nil, nil, nil, false, true, dataPoolLinkMode{skip: true})
+	for _, need := range needs {
+		if need.ReplacedSourceType != "" {
+			t.Fatalf("unbound need names a replaced type: %#v", need)
+		}
+	}
+}
+
+// A created test with no base script has lost the dataset its binding
+// replaced; the type it recorded at creation still names a link.
+func TestCreatedTestRecordsTheTypeOfTheDatasetItsBindingReplaced(t *testing.T) {
+	server, store, scriptID, _ := seedLinkedScriptServer(t, "customer_id")
+	override := storage.ScenarioDataPoolBinding{Alias: "customers", PoolID: "pool-linked", AccessMode: "read_only", SelectionStrategy: "sequential"}
+	created, err := server.runner.CreateTest(linkedRunRequest(scriptID, override))
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	group := created.Groups[0]
+	if len(group.ReplacedScriptSources) != 1 || group.ReplacedScriptSourceTypes["customers"] != dsl.DataSourceTypeDataPool {
+		t.Fatalf("replaced = %v types = %v", group.ReplacedScriptSources, group.ReplacedScriptSourceTypes)
+	}
+	// The record survives storage, and effective inputs uses it without a base script.
+	restored := decodeStoredGroups(encodeStoredGroups(created.Groups))
+	if restored[0].ReplacedScriptSourceTypes["customers"] != dsl.DataSourceTypeDataPool {
+		t.Fatalf("restored types = %v", restored[0].ReplacedScriptSourceTypes)
+	}
+	restored[0].baseScript = nil
+	groups, _, err := (*TestRunner)(nil).evaluateManagedTestGroupsInputs(storage.DefaultProjectID, restored, []storage.ScenarioDataPoolBinding{override}, nil, store, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, need := range groups[0].Data {
+		if need.Alias == "customers" {
+			found = true
+			if !need.ReplacesScriptSource || need.ReplacedSourceType != dsl.DataSourceTypeDataPool {
+				t.Fatalf("need = %#v", need)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no customers need: %#v", groups[0].Data)
+	}
+	if types := replacedDataSourceTypes([]dsl.DataSource{{Name: "Users", Type: " CSV "}, {Name: "kept", Type: "csv"}}, []string{"users"}); len(types) != 1 || types["users"] != "csv" {
+		t.Fatalf("types = %v", types)
+	}
+}
+
+// syntheticRowPager serves a data pool of total rows page by page, without
+// storing them: row i has id and, from row late on, a late column.
+type syntheticRowPager struct {
+	total, late int
+	calls       int
+}
+
+func (p *syntheticRowPager) GetDataPool(string) (*storage.SharedDataPool, error) { return nil, nil }
+func (p *syntheticRowPager) ListDataPoolRows(string) ([]*storage.SharedDataPoolRow, error) {
+	return nil, errors.New("the scan must page")
+}
+func (p *syntheticRowPager) ListDataPoolRowsPageAfter(_, afterKey, _ string, limit int) ([]*storage.SharedDataPoolRow, string, error) {
+	p.calls++
+	start := 0
+	if afterKey != "" {
+		start, _ = strconv.Atoi(afterKey)
+	}
+	var page []*storage.SharedDataPoolRow
+	for i := start; i < p.total && len(page) < limit; i++ {
+		data := map[string]string{"id": strconv.Itoa(i)}
+		if p.late > 0 && i >= p.late {
+			data["late"] = "x"
+		}
+		page = append(page, &storage.SharedDataPoolRow{ID: fmt.Sprintf("row-%06d", i), Data: data})
+	}
+	return page, strconv.Itoa(start + len(page)), nil
+}
+
+// The scan reads up to replayLinkedScanLimit rows: a data pool of exactly
+// that many is complete, one more row makes it partial, and a column only
+// rows past the limit carry is not reported.
+func TestRunColumnScanIsCompleteAtTheLimitAndPartialPastIt(t *testing.T) {
+	pool := &storage.SharedDataPool{ID: "pool-big", Columns: []string{"id"}}
+	exact, err := scanDataPoolRunColumns(&syntheticRowPager{total: replayLinkedScanLimit}, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exact.Complete || exact.ScannedRows != replayLinkedScanLimit || exact.ActiveRows != replayLinkedScanLimit {
+		t.Fatalf("exact = %+v", exact)
+	}
+	past, err := scanDataPoolRunColumns(&syntheticRowPager{total: replayLinkedScanLimit + 1, late: replayLinkedScanLimit}, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if past.Complete || past.ScannedRows != replayLinkedScanLimit || fmt.Sprint(past.Columns) != "[id]" {
+		t.Fatalf("past = %+v", past)
+	}
+	small := &syntheticRowPager{total: 3, late: 1}
+	got, err := scanDataPoolRunColumns(small, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Complete || fmt.Sprint(got.Columns) != "[id late]" || fmt.Sprint(got.EmptyColumns) != "[]" || small.calls != 1 {
+		t.Fatalf("small = %+v calls=%d", got, small.calls)
+	}
+}
+
+// A data pool read can report what a run reads of its columns: declared
+// columns and active rows' keys, the columns no active row fills, and the
+// active row count, by the rules test creation applies.
+func TestDataPoolDetailReportsRunColumns(t *testing.T) {
+	server, store := newRuntimeOverrideTestServer(t)
+	now := time.Now().UTC()
+	pool := &storage.SharedDataPool{ID: "pool-run-columns", Name: "Accounts", ProjectID: storage.DefaultProjectID, Columns: []string{"id", "declared_only"}, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveDataPool(pool); err != nil {
+		t.Fatal(err)
+	}
+	rows := []storage.SharedDataPoolRow{
+		{ID: "r1", Data: map[string]string{"id": "1", "tier": ""}, Status: "ready"},
+		{ID: "r2", Data: map[string]string{"id": "2", "late": "x"}},
+		{ID: "r3", Data: map[string]string{"id": "3", "skipped": "y"}, Status: " Disabled "},
+	}
+	for i, row := range rows {
+		row := row
+		row.PoolID = pool.ID
+		row.CreatedAt = now.Add(time.Duration(i) * time.Millisecond)
+		row.UpdatedAt = now
+		if err := store.SaveDataPoolRow(&row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(query string) dataPoolDetailResponse {
+		w := serveLinkTestJSON(t, server, http.MethodGet, "/api/v1/data-pools/"+pool.ID+query, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", query, w.Code, w.Body.String())
+		}
+		var response dataPoolDetailResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	if plain := read("?limit=1"); plain.RunColumns != nil {
+		t.Fatalf("run columns without asking: %#v", plain.RunColumns)
+	}
+	got := read("?limit=1&run_columns=true").RunColumns
+	if got == nil {
+		t.Fatal("no run columns")
+	}
+	if fmt.Sprint(got.Columns) != "[id declared_only late tier]" || fmt.Sprint(got.RowColumns) != "[id late tier]" ||
+		fmt.Sprint(got.EmptyColumns) != "[declared_only tier]" || got.ActiveRows != 2 || got.ScannedRows != 3 || !got.Complete {
+		t.Fatalf("run columns = %#v", got)
+	}
+	// The same answers the runtime gives for these rows.
+	all, err := store.ListDataPoolRows(pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := activeDataPoolRows(all)
+	runtimeColumns, _ := dataPoolRowColumns(active)
+	if fmt.Sprint(runtimeColumns) != fmt.Sprint(got.RowColumns) || fmt.Sprint(emptyDataPoolColumns(active, pool.Columns)) != fmt.Sprint(got.EmptyColumns) {
+		t.Fatalf("runtime columns %v / empty %v differ from %#v", runtimeColumns, emptyDataPoolColumns(active, pool.Columns), got)
 	}
 }
 

@@ -46524,6 +46524,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -56999,6 +57000,7 @@ export interface operations {
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -71894,6 +71896,7 @@ export interface operations {
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -72781,6 +72784,7 @@ export interface operations {
                 "pool_name"?: string;
                 "project_table_id"?: string;
                 "reads_each_iteration"?: boolean;
+                "replaced_source_type"?: string;
                 "replaces_script_source"?: boolean;
                 "source": string;
                 "strategy"?: string;
@@ -81340,6 +81344,7 @@ export interface operations {
         "cursor"?: string;
         "limit"?: number;
         "offset"?: number;
+        "run_columns"?: string;
       };
     };
     requestBody?: never;
@@ -81373,6 +81378,14 @@ export interface operations {
               "updated_at": string;
               "version": number;
             }) | null>;
+            "run_columns"?: ({
+              "active_rows": number;
+              "columns": Array<string>;
+              "complete": boolean;
+              "empty_columns": Array<string>;
+              "row_columns": Array<string>;
+              "scanned_rows": number;
+            }) | null;
             "total": number;
           };
         };
@@ -91004,6 +91017,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -95303,6 +95317,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -96524,6 +96539,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -103354,6 +103370,7 @@ export interface operations {
                   "protocol": string;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
+                  "replaced_script_source_types"?: Record<string, string>;
                   "replaced_script_sources"?: Array<string>;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
@@ -103908,6 +103925,7 @@ export interface operations {
                   "protocol": string;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
+                  "replaced_script_source_types"?: Record<string, string>;
                   "replaced_script_sources"?: Array<string>;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
@@ -114113,6 +114131,7 @@ export interface operations {
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -122256,6 +122275,7 @@ export interface operations {
                 "pool_name"?: string;
                 "project_table_id"?: string;
                 "reads_each_iteration"?: boolean;
+                "replaced_source_type"?: string;
                 "replaces_script_source"?: boolean;
                 "source": string;
                 "strategy"?: string;
@@ -122554,6 +122574,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -123269,6 +123290,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -143051,6 +143073,7 @@ export interface operations {
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -164989,6 +165012,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -167887,6 +167911,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -170785,6 +170810,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -173683,6 +173709,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -176581,6 +176608,7 @@ export interface operations {
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -183112,6 +183140,7 @@ export interface operations {
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -217330,6 +217359,7 @@ export interface operations {
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({

@@ -57,6 +57,10 @@ test('a script links a data pool for a name it reads, and Test data and the scen
   await expect(deleting.getByRole('button', { name: 'Delete data pool', exact: true })).toBeDisabled()
   await deleting.getByRole('button', { name: 'Cancel', exact: true }).click()
 
+  // Another data pool a scenario can bind in the link's place.
+  const other = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Other accounts', columns: ['customer_id', 'tier'] } })))
+  await json(await request.post(`/api/v1/data-pools/${other}/rows`, { data: { data: { customer_id: 'C-900', tier: 'silver' } } }))
+
   // A scenario that runs the script shows the link as the script's own data.
   await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Linked customers run', duration: '1m', groups: [{ name: 'Accounts', script_id: scriptId, vusers: 1 }] } }))
   await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
@@ -66,6 +70,15 @@ test('a script links a data pool for a name it reads, and Test data and the scen
   const needs = page.getByRole('region', { name: 'Inputs' })
   await expect(needs).toContainText('From the script: data pool · Customer accounts')
   await expect(needs.getByRole('button', { name: 'Override customers', exact: true })).toBeVisible()
+  await expect(needs).not.toContainText('Overrides script data')
+
+  // Overriding the link with another data pool says it replaces the script's data pool.
+  await needs.getByRole('button', { name: 'Override customers', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Data pool', exact: true }).selectOption(other)
+  const customersRow = needs.getByRole('row').filter({ has: page.locator('td[data-label="Alias"] code', { hasText: /^customers$/ }) })
+  await expect(customersRow).toContainText("Overrides the script's data pool")
+  await expect(customersRow).not.toContainText('Overrides script data')
+  await expect(customersRow).toContainText('Data pool · Other accounts')
 })
 
 test('a data pool is linked as a new dataset from the Datasets list', async ({ page }) => {

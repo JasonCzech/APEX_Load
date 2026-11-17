@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -124,6 +125,9 @@ type EffectiveDataNeed struct {
 	ProjectTableID       string   `json:"project_table_id,omitempty"`
 	ReadsEachIteration   bool     `json:"reads_each_iteration,omitempty"`
 	UsesTableSteps       bool     `json:"uses_table_steps,omitempty"`
+	// ReplacedSourceType is the DSL type of the script dataset a binding
+	// replaces ("data_pool" for a link), so a view can say what it overrides.
+	ReplacedSourceType string `json:"replaced_source_type,omitempty"`
 }
 
 // EffectiveParameter describes the baseline script definition (when present),
@@ -733,7 +737,9 @@ func evaluateBindingDataNeeds(
 	parameters []dsl.Parameter,
 	bindings []layeredDataBinding,
 	sharedFallback []dsl.DataSource,
-	replacedSourcesOverride map[string]bool,
+	// replacedSourcesOverride, for a created test, names the script datasets
+	// its bindings replaced (lower-cased) and each one's DSL type when known.
+	replacedSourcesOverride map[string]string,
 	validatePoolRefs bool,
 	allowMissingPool bool,
 	links dataPoolLinkMode,
@@ -1138,10 +1144,21 @@ func evaluateBindingDataNeeds(
 			need.Alias = strings.TrimSpace(b.Alias)
 			need.Source = m.sourceKind
 			need.Strategy = b.SelectionStrategy
+			replacedType := ""
 			if replacedSourcesOverride != nil {
-				need.ReplacesScriptSource = replacedSourcesOverride[lower]
+				replacedType, need.ReplacesScriptSource = replacedSourcesOverride[lower]
 			} else {
 				need.ReplacesScriptSource = hasDS
+			}
+			if need.ReplacesScriptSource {
+				// A created test recorded the replaced dataset's type when its
+				// binding replaced it: without a base script, a dataset of that
+				// name is the binding's compiled rows, not the script's. Else the
+				// script's own dataset says.
+				if strings.TrimSpace(replacedType) == "" && hasDS {
+					replacedType = ds.Type
+				}
+				need.ReplacedSourceType = strings.ToLower(strings.TrimSpace(replacedType))
 			}
 			need.Layer = m.lb.layer
 			need.PoolID = b.PoolID
@@ -1403,10 +1420,10 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 			// datasets the test copied from data pools as the links they are.
 			dataScript.DataSources = linkedDataSourcesFromUses(dataScript.DataSources, group.LinkedDataPools)
 		}
-		replacedSet := make(map[string]bool, len(group.ReplacedScriptSources))
+		replacedSet := make(map[string]string, len(group.ReplacedScriptSources))
 		for _, srcName := range group.ReplacedScriptSources {
 			if key := strings.ToLower(strings.TrimSpace(srcName)); key != "" {
-				replacedSet[key] = true
+				replacedSet[key] = group.ReplacedScriptSourceTypes[key]
 			}
 		}
 		dataNeeds, dataIssues := evaluateBindingDataNeeds(
@@ -1484,6 +1501,7 @@ func cloneTestGroupInputSnapshotsLocked(groups []TestGroup) []TestGroup {
 		copyGroup.ParameterOverrides = dsl.CloneParameterPatches(g.ParameterOverrides)
 		copyGroup.ParameterOverrideSources = cloneParameterOverrideSources(g.ParameterOverrideSources)
 		copyGroup.ReplacedScriptSources = append([]string(nil), g.ReplacedScriptSources...)
+		copyGroup.ReplacedScriptSourceTypes = maps.Clone(g.ReplacedScriptSourceTypes)
 		copyGroup.LinkedDataPools = cloneLinkedDataPoolUses(g.LinkedDataPools)
 		copyGroup.sharedDataSources = cloneDataSources(g.sharedDataSources)
 		if g.script != nil {
