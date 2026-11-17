@@ -12,6 +12,8 @@ import EmptyState from './ux/EmptyState'
 import { buildDslDocument, lineRangeForTargetPath } from './dslJsonPointers'
 import { parameterUsageActionName } from './scriptSidebarModel'
 import { ParameterDatasetWorkspace } from './ParameterDatasetWorkspace'
+import type { DataPoolLinking } from './LinkedDatasetWorkspace'
+import { isLinkedDataset } from './linkedDatasetModel'
 import {
   buildDataWorkspaceNav,
   filterDataWorkspaceNav,
@@ -152,6 +154,8 @@ export interface ParameterDataDialogProps {
   onMoveDatasetToPool?: (index: number) => void
   moveDatasetBlocker?: (index: number) => string
   onAddDataset?: () => void
+  /** Linking datasets to project data pools; absent without a project. */
+  dataPoolLinking?: DataPoolLinking
   /** Deletes the named parameter. The dialog confirms first when it is referenced. */
   onRemoveParameter?: (name: string, index?: number) => void
   /** Deletes the named dataset. The dialog confirms first when it is referenced. */
@@ -445,6 +449,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 Add dataset
               </button>
             )}
+            {props.dataPoolLinking?.onLinkNew && (
+              <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={props.dataPoolLinking.onLinkNew}>
+                Link a data pool
+              </button>
+            )}
             {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
             {props.toolbarActions}
           </div>
@@ -582,8 +591,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 ? (
                   <EmptyState
                     title="No datasets yet."
-                    hint="A dataset is a table of rows stored in this script."
-                    action={props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={props.onAddDataset}>Add dataset</button>}
+                    hint="A dataset is a table of rows this script reads: stored in the script, or linked from a project data pool."
+                    action={(props.onAddDataset || props.dataPoolLinking?.onLinkNew) && <>
+                      {props.onAddDataset && <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={props.onAddDataset}>Add dataset</button>}
+                      {props.dataPoolLinking?.onLinkNew && <> <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly} onClick={props.dataPoolLinking.onLinkNew}>Link a data pool</button></>}
+                    </>}
                   />
                 )
                 : (
@@ -1096,6 +1108,12 @@ function ParameterDataDetail({
           {parameterName} is not mapped to a data source yet. Set Data source and Column above to display file data.
         </div>
       )
+    }
+    if (selectedSource && isLinkedDataset(selectedSource)) {
+      return <div className="parameter-empty-state">
+        Rows come from the data pool {selectedSource.pool_name || 'this dataset links'}.{' '}
+        {onOpenDataset && <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>}
+      </div>
     }
     if (selectedSource && !isDelimitedDataSource(selectedSource)) {
       return <div className="parameter-empty-state">{selectedSource.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</div>

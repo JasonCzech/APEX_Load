@@ -1,6 +1,8 @@
 import { useRef } from 'react'
 import DatasetReadExplainer from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
+import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
+import { isLinkedDataset } from './linkedDatasetModel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ParameterDataDialogProps } from './ScriptEditorParameterDataDialog'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
@@ -37,6 +39,19 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
     latestProps.current.onRemoveDataSource?.(name)
   }
   if (!source) return null
+  if (isLinkedDataset(source)) {
+    return <LinkedDatasetWorkspace
+      key={`${index}:${source.pool_id || ''}`}
+      script={props.script}
+      index={index}
+      source={source}
+      linking={props.dataPoolLinking}
+      readOnly={props.readOnly}
+      dataUsage={props.dataUsage}
+      onRequestRemove={props.onRemoveDataSource ? name => void requestRemoveDataSource(name) : undefined}
+      onShowParameter={props.onShowParameter}
+    />
+  }
   return <section className="dataset-workspace" aria-label={`Dataset ${source.name}`}>
     <>
       <div className="parameter-workspace-actions">

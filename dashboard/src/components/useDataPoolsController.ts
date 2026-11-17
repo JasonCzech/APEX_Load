@@ -5,7 +5,7 @@ import { type DataPoolImportResult } from '../hooks/api/useScriptApi'
 import { useApi } from '../hooks/useApi'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { Project, SharedDataPool, SharedDataPoolListEntry, SharedDataPoolRow } from '../types'
-import type { SharedAssetScenarioUse } from '../types/sharedAssets'
+import type { SharedAssetDataPoolScriptUse, SharedAssetScenarioUse } from '../types/sharedAssets'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { clearSettingsBreadcrumb, readSettingsBreadcrumb, writeSettingsBreadcrumb } from './settingsBreadcrumbs'
@@ -18,6 +18,8 @@ const DATA_POOL_ROW_PAGE_SIZE = 100
 const INACTIVE_DATA_POOL_ROW_STATUSES = new Set(['consumed', 'used', 'disabled', 'inactive', 'exhausted'])
 const DATA_POOL_NOTICE_BREADCRUMB = 'apexload.settings.dataPoolNotice'
 
+const noScriptUses = (): SharedAssetDataPoolScriptUse[] | undefined => []
+
 /** The navigation guard id of a project's "New data pool" draft. */
 export function dataPoolDraftGuardId(projectId: string | undefined): string {
   return `data-pool-draft-${projectId || 'none'}`
@@ -27,6 +29,8 @@ export interface DataPoolsControllerOptions {
   activeProject: Project | null | undefined
   /** The scenarios that bind a pool; undefined until known. */
   poolUses: (poolId: string) => SharedAssetScenarioUse[] | undefined
+  /** The script datasets that link a pool; undefined until known. A linked pool cannot be deleted. */
+  poolScriptUses?: (poolId: string) => SharedAssetDataPoolScriptUse[] | undefined
   /** Reads again what binds the pools, after a change that can alter it. */
   refreshUsage: () => void
 }
@@ -42,7 +46,7 @@ export type DataPoolListStatus = 'loading' | 'ready' | 'failed'
  * Archived pools are listed too. The page hides them until its Show archived
  * toggle is on, and a link can name one.
  */
-export function useDataPoolsController({ activeProject, poolUses, refreshUsage }: DataPoolsControllerOptions) {
+export function useDataPoolsController({ activeProject, poolUses, poolScriptUses = noScriptUses, refreshUsage }: DataPoolsControllerOptions) {
   const api = useApi()
   const [confirmDeletePool, setConfirmDeletePool] = useState<SharedDataPool | null>(null)
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<SharedDataPoolRow | null>(null)
@@ -703,6 +707,7 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
   return {
     activeProject,
     poolUses,
+    poolScriptUses,
     pools: dataPools,
     listStatus,
     listError,

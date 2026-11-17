@@ -37,6 +37,9 @@ import { ForEachSourceContext } from './forEachSourceContext'
 import NativeServicesEditor from './NativeServicesEditor'
 import { datasetHasForEachConsumer, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 import { useCanManageDataPools } from './useCanManageDataPools'
+import { useScriptDataPoolLinking } from './useScriptDataPoolLinking'
+import LinkAliasToDataPool from './LinkAliasToDataPool'
+import LinkDataPoolDialogMount from './LinkDataPoolDialogMount'
 import { useScriptScenarioBindings } from './useScriptScenarioBindings'
 import { checkFamily, lastStepEvent, replayEventStepKey, replayEventStepPath, replayResolver, type ChecksReplay } from './actionChecksModel'
 import CorrelationReviewDialog from './CorrelationReviewDialog'
@@ -2115,6 +2118,24 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setJsonText(formatScriptJson(nextScript))
     setJsonDirty(false)
   }, [pushEditorHistory, script, setJsonDirty, setJsonText, setScript])
+
+  // Test data may change a linked data pool; closing it reads them again.
+  const [dataPoolRefreshKey, setDataPoolRefreshKey] = useState(0)
+  const dataPoolLinking = useScriptDataPoolLinking({
+    projectId,
+    refreshKey: dataPoolRefreshKey,
+    readOnly: workspaceTab === 'debug',
+    script,
+    replaceScript: replaceScriptWithHistory,
+    onLinked: (index, source) => {
+      setDataWorkspaceSection('datasets')
+      setOpenDataEditor(index)
+      setError('')
+      setSuccess(`Linked ${source.name} to the data pool ${source.pool_name}. Save the script to keep the link.`)
+    },
+    openDataPool: poolId => setSharedAssetsDialog({ section: 'test-data', resourceId: poolId }),
+    createDataPool: canManageDataPools ? () => setSharedAssetsDialog({ section: 'test-data' }) : undefined,
+  })
 
   const applyReplaySuggestedLocator = useCallback((event: ReplayActionEvent, locator: string) => {
     const nextLocator = locator.trim()
@@ -9817,8 +9838,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setSharedAssetsDialog(null)
         // Back in the editor: what it shows of them, as they are now.
         if (sharedAssetsDialog.section === 'saved-blocks') void reloadAuthoringComponents()
-        else scenarioBindings.retry()
+        else {
+          scenarioBindings.retry()
+          if (sharedAssetsDialog.section === 'test-data') setDataPoolRefreshKey(key => key + 1)
+        }
       }} />}
+      {dataPoolLinking.dialog && <LinkDataPoolDialogMount {...dataPoolLinking.dialog} />}
       {moveDatasetIndex !== null && projectId && script.data_sources?.[moveDatasetIndex] && (() => {
         const source = script.data_sources![moveDatasetIndex]
         return (
@@ -10696,6 +10721,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           alsoDataset={item.suppliedByScript}
                           onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined}
                         >
+                          <LinkAliasToDataPool item={item} linking={dataPoolLinking.linking} />
                           <details open={item.nativeOperations.length > 0}>
                             <summary>Native code access</summary>
                             <NativeServicesEditor
@@ -10713,6 +10739,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       )
                     }}
                   onAddDataset={addParameterDataset}
+                  dataPoolLinking={dataPoolLinking.linking}
                   onRemoveParameter={removeParameter}
                   onRemoveDataSource={removeDataSource}
               onCreateParameter={createParameterFromDialog}

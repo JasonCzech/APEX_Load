@@ -448,7 +448,11 @@ export them.
 Both are addressed the same way from a script: `{{data.name.column}}`.
 
 A script data source can also **link** a data pool instead of holding rows (type
-`data_pool`, with the data pool's `pool_id`). The script then reads the data pool's
+`data_pool`, with the data pool's `pool_id`). In the Author page's **Data and parameters**
+tab, use **Link a data pool** to add one, or, for a name the script reads but does not
+hold, open it under shared data and choose **Link a data pool**; the linked dataset shows
+the data pool, the columns the script reads and its first rows, and Test data lists the
+script under **Linked by**. The script then reads the data pool's
 active rows under its own data source name and row strategy, with no scenario needed:
 a test copies the rows when it is created (a revised copy, including any group it adds,
 reuses the same rows), and a replay or debug session reads up to the first 10,000 rows of

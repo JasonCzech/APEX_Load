@@ -604,7 +604,8 @@ export default function InputsPanel({
                       : need.source === 'missing' || need.source === 'script'
                         ? 'Bind'
                         : 'Override'
-                    const actionAriaLabel = layerBinding ? `Edit binding ${need.alias}` : `Bind ${need.alias}`
+                    const scriptDataPool = need.source === 'data_pool' && need.layer === 'script'
+                    const actionAriaLabel = layerBinding ? `Edit binding ${need.alias}` : `${actionLabel} ${need.alias}`
                     return (
                       <Fragment key={need.alias}>
                         <tr>
@@ -629,9 +630,10 @@ export default function InputsPanel({
                               {need.source === 'missing' ? (
                                 <span className="inputs-missing">Missing — nothing supplies this alias</span>
                               ) : (
-                                <span>
-                                  {SOURCE_LABELS[need.source]}
+                                <span title={scriptDataPool ? 'The script links this data pool. A binding here replaces it.' : undefined}>
+                                  {scriptDataPool ? 'From the script: data pool' : SOURCE_LABELS[need.source]}
                                   {need.source === 'data_pool' ? ` · ${poolLabel || 'Unavailable data pool'}` : ''}
+                                  {scriptDataPool && <span className="sr-only">. The script links this data pool; a binding here replaces it.</span>}
                                 </span>
                               )}
                               {need.layer && (

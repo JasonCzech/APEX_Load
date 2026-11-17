@@ -1,4 +1,5 @@
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
+import { isLinkedDataset } from './linkedDatasetModel'
 import type { ProjectSecretStatus } from '../types/secrets'
 import {
   actionExecutionBlockerDetails,
@@ -415,6 +416,11 @@ function buildDataWarnings(script: ScriptDefinition): string[] {
   ;(script.data_sources || []).forEach(source => {
     const name = source.name?.trim()
     if (name) sourceNames.add(name)
+    if (isLinkedDataset(source)) {
+      // A link holds no rows: replay reads the data pool's when it starts.
+      if (!source.pool_id?.trim()) warnings.push(`Data source ${name || 'unnamed'} links a data pool that must be chosen again.`)
+      return
+    }
     const hasInlineData = Boolean(source.inline_data?.trim())
     const hasPath = Boolean(source.path?.trim())
     const hasStorageRef = Boolean(source.storage_ref?.trim())

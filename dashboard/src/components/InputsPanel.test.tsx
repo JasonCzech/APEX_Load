@@ -178,6 +178,35 @@ describe('InputsPanel', () => {
     expect(valueCell.getAttribute('title')).toBe(longValues.join(', '))
   })
 
+  it('shows a data pool the script links as coming from the script, with Override', async () => {
+    const effective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        ...baseEffective.groups[0],
+        data: [{ alias: 'users', columns: ['email'], available_columns: ['email'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'script', strategy: 'sequential' }],
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run', 'project'], editParameters: true }}
+          canManageDataPools
+          canImportRows
+        />,
+      )
+    })
+    await flush()
+    const usersRow = [...container.querySelectorAll('tr')].find(row => row.textContent?.includes('users'))!
+    expect(usersRow.textContent).toContain('From the script: data pool · Customers')
+    expect(usersRow.querySelector('button[aria-label="Override users"]')?.textContent).toBe('Override')
+  })
+
   it('shows provenance chips per parameter', async () => {
     const effective: EffectiveInputsResponse = {
       editable: true,
@@ -828,7 +857,7 @@ describe('InputsPanel', () => {
     expect(poolNotice?.textContent).toContain('Pool catalog offline')
 
     await act(async () => {
-      ;(container.querySelector('button[aria-label="Bind jobs"]') as HTMLButtonElement).click()
+      ;(container.querySelector('button[aria-label="Override jobs"]') as HTMLButtonElement).click()
     })
     const bound = onBindingsChange.mock.calls[0][0][0] as ScenarioDataPoolBinding
     expect(bound).toMatchObject({

@@ -40,6 +40,18 @@ const baseScript: ScriptDefinition = {
 }
 
 describe('buildLocalReplayPreflight', () => {
+  it('does not ask a linked data pool for rows, but names a link to choose again', () => {
+    const linked = (poolId: string): ScriptDefinition => ({
+      ...baseScript,
+      data_sources: [{ name: 'customers', type: 'data_pool', pool_id: poolId, pool_name: 'Customers', strategy: 'sequential', first_row_header: false }],
+    })
+    const ready = buildLocalReplayPreflight(linked('pool-1'))
+    expect(ready.data_source_issues || []).toEqual([])
+    expect((ready.warnings || []).join(' ')).not.toContain('needs a file path or inline data')
+    const unresolved = buildLocalReplayPreflight(linked(''))
+    expect(unresolved.warnings).toContain('Data source customers links a data pool that must be chosen again.')
+  })
+
   it('refuses a database driver this build does not link, as the server preflight does', () => {
     const database = (driver: string): ScriptDefinition => ({
       name: 'orders', version: '1.0', protocol: 'database',

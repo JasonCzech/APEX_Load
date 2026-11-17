@@ -1,5 +1,6 @@
 import type { ScriptDefinition } from '../types/scripts'
 import { dataSourceColumns, isDelimitedDataSource } from './inlineDataCodec'
+import { isLinkedDataset, linkedDatasetSubtitle } from './linkedDatasetModel'
 import { parameterUsages } from './parameterIntegrity'
 import { usesTableSteps, type DataAliasUsage } from './scriptDataUsageModel'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
@@ -60,6 +61,7 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
     parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(source.name),
   ).length
   const mappedSuffix = mappedCount > 0 ? ` · ${mappedCount} parameter${mappedCount === 1 ? '' : 's'}` : ''
+  if (isLinkedDataset(source)) return linkedDatasetSubtitle(source, mappedCount)
   const sourceType = (source.type || 'csv').trim().toLowerCase()
   if (sourceType === 'file') {
     const assetName = source.file_name?.trim() || source.path?.trim() || 'File asset'
@@ -127,7 +129,7 @@ export function buildDataWorkspaceNav({
       subtitle,
       badge,
       badgeTone: badge ? 'warning' : undefined,
-      searchText: [label, source.type, source.path, source.file_name, source.strategy, subtitle, badge]
+      searchText: [label, source.type, source.path, source.file_name, source.pool_name, source.strategy, subtitle, badge]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),
