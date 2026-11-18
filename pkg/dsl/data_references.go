@@ -176,3 +176,32 @@ func ScriptForEachSources(script *Script) []string {
 	})
 	return sources
 }
+
+// ScriptDataPoolLinks returns the script's data_pool sources in script order.
+// Each is a copy; callers may change them.
+func ScriptDataPoolLinks(script *Script) []DataSource {
+	if script == nil {
+		return nil
+	}
+	var links []DataSource
+	for _, source := range script.DataSources {
+		if source.IsDataPoolLink() {
+			source.Columns = append([]string(nil), source.Columns...)
+			links = append(links, source)
+		}
+	}
+	return links
+}
+
+// ScriptHasDataPoolLinks reports whether any data source links a data pool.
+func ScriptHasDataPoolLinks(script *Script) bool {
+	if script == nil {
+		return false
+	}
+	for _, source := range script.DataSources {
+		if source.IsDataPoolLink() {
+			return true
+		}
+	}
+	return false
+}

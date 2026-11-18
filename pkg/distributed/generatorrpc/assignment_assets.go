@@ -51,6 +51,10 @@ func PrepareDistributedScript(script *dsl.Script) ([]byte, string, []DataFile, e
 		if strings.TrimSpace(source.StagedAsset) != "" {
 			return nil, "", nil, fmt.Errorf("data source %q contains an internal staged_asset reference", source.Name)
 		}
+		if source.IsDataPoolLink() {
+			// Generators cannot read data pools, so a link never reaches one.
+			return nil, "", nil, fmt.Errorf("data source %q links a data pool; runs cannot read data pool links yet", source.Name)
+		}
 		// Inline content is already self-contained and has the same precedence in
 		// the local engine. Strip any dormant local reference before transport.
 		if strings.TrimSpace(source.InlineData) != "" {
@@ -188,6 +192,9 @@ func assignmentDataFiles(assignment *pb.WorkAssignment, script *dsl.Script, aggr
 
 	referenced := make(map[string]struct{}, len(assets))
 	for index, source := range script.DataSources {
+		if source.IsDataPoolLink() {
+			return nil, fmt.Errorf("data source %q links a data pool; runs cannot read data pool links yet", source.Name)
+		}
 		stagedName := strings.TrimSpace(source.StagedAsset)
 		if stagedName != "" {
 			if !validStagedAssetName(stagedName) || stagedName != source.StagedAsset {

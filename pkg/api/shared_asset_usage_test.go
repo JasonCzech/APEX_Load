@@ -32,6 +32,8 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 	}
 	mustDo("pool", store.SaveDataPool(&storage.SharedDataPool{ID: "usage-pool", Name: "Customers", ProjectID: "usage-p", CreatedAt: now}))
 	mustDo("unused pool", store.SaveDataPool(&storage.SharedDataPool{ID: "usage-idle", Name: "Idle", ProjectID: "usage-p", CreatedAt: now}))
+	mustDo("linking script", store.SaveScript(&dsl.Script{ID: "usage-linker", Name: "Linker", Protocol: "http", ProjectID: "usage-p", CreatedAt: now,
+		DataSources: []dsl.DataSource{{Name: "customers", Type: dsl.DataSourceTypeDataPool, PoolID: "usage-pool", PoolName: "Customers"}}}))
 	mustDo("scenario", store.SaveScenarioWithDataPoolBindings(&storage.Scenario{ID: "usage-scenario", Name: "Checkout run", Duration: "1m", CreatedAt: now},
 		[]storage.ScenarioScript{{ScenarioID: "usage-scenario", ScriptID: "usage-target"}},
 		[]storage.ScenarioDataPoolBinding{{ID: "usage-binding", PoolID: "usage-pool", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential"}}))
@@ -71,18 +73,19 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 		LearnedFrom: &SharedAssetScriptUse{ID: "usage-recorded", Name: "Recorded"},
 		AppliedTo:   []SharedAssetScriptUse{{ID: "usage-target", Name: "Target"}},
 	}}
-	want := SharedAssetUsageResponse{ProjectID: "usage-p", DataPools: &pools, LiveTables: &tables, ObjectRepositories: &repositories, CorrelationRulesets: &rulesets}
+	linked := map[string][]SharedAssetDataPoolScriptUse{"usage-pool": {{ID: "usage-linker", Name: "Linker", Dataset: "customers"}}}
+	want := SharedAssetUsageResponse{ProjectID: "usage-p", DataPools: &pools, DataPoolScripts: &linked, LiveTables: &tables, ObjectRepositories: &repositories, CorrelationRulesets: &rulesets}
 	if !reflect.DeepEqual(usage, want) {
 		t.Fatalf("usage = %#v, want %#v", usage, want)
 	}
 
 	// A section asks for its own kind; the others are left out, not reported empty.
 	w, usage = read("/api/v1/projects/usage-p/shared-asset-usage?include=correlation_rulesets")
-	if w.Code != http.StatusOK || usage.DataPools != nil || usage.ObjectRepositories != nil || !reflect.DeepEqual(usage.CorrelationRulesets, &rulesets) {
+	if w.Code != http.StatusOK || usage.DataPools != nil || usage.DataPoolScripts != nil || usage.ObjectRepositories != nil || !reflect.DeepEqual(usage.CorrelationRulesets, &rulesets) {
 		t.Fatalf("rulesets only: %d %s", w.Code, w.Body)
 	}
 	w, usage = read("/api/v1/projects/usage-p/shared-asset-usage?include=data_pools,live_tables")
-	if w.Code != http.StatusOK || !reflect.DeepEqual(usage.DataPools, &pools) || !reflect.DeepEqual(usage.LiveTables, &tables) || usage.ObjectRepositories != nil || usage.CorrelationRulesets != nil {
+	if w.Code != http.StatusOK || !reflect.DeepEqual(usage.DataPools, &pools) || !reflect.DeepEqual(usage.DataPoolScripts, &linked) || !reflect.DeepEqual(usage.LiveTables, &tables) || usage.ObjectRepositories != nil || usage.CorrelationRulesets != nil {
 		t.Fatalf("data only: %d %s", w.Code, w.Body)
 	}
 	if w, _ = read("/api/v1/projects/usage-p/shared-asset-usage?include=secrets"); w.Code != http.StatusBadRequest {
@@ -99,7 +102,7 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"data_pools", "live_tables", "object_repositories", "correlation_rulesets"} {
+	for _, key := range []string{"data_pools", "data_pool_scripts", "live_tables", "object_repositories", "correlation_rulesets"} {
 		if string(raw[key]) != "{}" {
 			t.Fatalf("%s = %s, want {}", key, raw[key])
 		}

@@ -977,8 +977,8 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := validateScriptFolderProject(s.store, script); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if err := validateScriptPlacement(s.store, script); err != nil {
+		writeScriptPlacementError(w, err)
 		return
 	}
 	if err := validateJavaVMParameterSafety(script); err != nil {
@@ -1126,6 +1126,11 @@ func (s *Server) handleCreateScript(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, storage.ErrScriptRefKeyTaken) {
 			writeError(w, http.StatusConflict, "script reference key is already in use; create the script without ref_key to get a new one")
+			return
+		}
+		if errors.Is(err, storage.ErrScriptDataPoolLink) {
+			// The pool was deleted between the pre-check and the write.
+			writeError(w, http.StatusConflict, dataPoolLinkErrorText(err))
 			return
 		}
 		// An unclassified failure may have committed; keep the receipt so a

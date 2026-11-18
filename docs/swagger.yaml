@@ -5856,6 +5856,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -27163,6 +27167,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -29396,6 +29404,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -31442,6 +31454,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -70869,6 +70885,10 @@ paths:
                         type: string
                       path:
                         type: string
+                      pool_id:
+                        type: string
+                      pool_name:
+                        type: string
                       staged_asset:
                         type: string
                       storage_ref:
@@ -71200,6 +71220,10 @@ paths:
                       name:
                         type: string
                       path:
+                        type: string
+                      pool_id:
+                        type: string
+                      pool_name:
                         type: string
                       staged_asset:
                         type: string
@@ -103156,6 +103180,26 @@ paths:
                           nullable: true
                       required:
                         - applied_to
+                    nullable: true
+                  data_pool_scripts:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          archived:
+                            type: boolean
+                          dataset:
+                            type: string
+                          id:
+                            type: string
+                          name:
+                            type: string
+                        required:
+                          - dataset
+                          - id
+                          - name
                     nullable: true
                   data_pools:
                     type: object
@@ -261879,6 +261923,10 @@ paths:
                                         type: string
                                       path:
                                         type: string
+                                      pool_id:
+                                        type: string
+                                      pool_name:
+                                        type: string
                                       staged_asset:
                                         type: string
                                       storage_ref:
@@ -263663,6 +263711,10 @@ paths:
                                   name:
                                     type: string
                                   path:
+                                    type: string
+                                  pool_id:
+                                    type: string
+                                  pool_name:
                                     type: string
                                   staged_asset:
                                     type: string
@@ -266093,6 +266145,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -267376,6 +267432,10 @@ paths:
                                     name:
                                       type: string
                                     path:
+                                      type: string
+                                    pool_id:
+                                      type: string
+                                    pool_name:
                                       type: string
                                     staged_asset:
                                       type: string
@@ -269161,6 +269221,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -270617,6 +270681,10 @@ paths:
                                       type: string
                                     path:
                                       type: string
+                                    pool_id:
+                                      type: string
+                                    pool_name:
+                                      type: string
                                     staged_asset:
                                       type: string
                                     storage_ref:
@@ -272401,6 +272469,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -274440,6 +274512,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -276841,6 +276917,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -278121,6 +278201,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -279906,6 +279990,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -281267,6 +281355,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -283051,6 +283143,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -286616,6 +286712,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -292668,6 +292768,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -298397,6 +298501,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -300422,6 +300530,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -301866,6 +301978,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -304153,6 +304269,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -306178,6 +306298,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -307622,6 +307746,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -311018,6 +311146,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -314608,6 +314740,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -318337,6 +318473,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -320121,6 +320261,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -322026,6 +322170,10 @@ paths:
                       name:
                         type: string
                       path:
+                        type: string
+                      pool_id:
+                        type: string
+                      pool_name:
                         type: string
                       staged_asset:
                         type: string
@@ -324104,6 +324252,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -326161,6 +326313,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -328319,6 +328475,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -330377,6 +330537,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -332383,6 +332547,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -333891,6 +334059,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -334599,6 +334771,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -336505,6 +336681,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -340258,6 +340438,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -344791,6 +344975,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -346808,6 +346996,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -349064,6 +349256,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -352697,6 +352893,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -357179,6 +357379,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -357995,6 +358199,10 @@ paths:
                         type: string
                       path:
                         type: string
+                      pool_id:
+                        type: string
+                      pool_name:
+                        type: string
                       staged_asset:
                         type: string
                       storage_ref:
@@ -358735,6 +358943,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -360362,6 +360574,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -362276,6 +362492,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -364638,6 +364858,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -366539,6 +366763,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -368574,6 +368802,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -370667,6 +370899,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -373374,6 +373610,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -374801,6 +375041,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -376607,6 +376851,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -379136,6 +379384,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -380275,6 +380527,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -382884,6 +383140,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -384913,6 +385173,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -386874,6 +387138,10 @@ paths:
                                     type: string
                                   path:
                                     type: string
+                                  pool_id:
+                                    type: string
+                                  pool_name:
+                                    type: string
                                   staged_asset:
                                     type: string
                                   storage_ref:
@@ -388628,6 +388896,10 @@ paths:
                                   name:
                                     type: string
                                   path:
+                                    type: string
+                                  pool_id:
+                                    type: string
+                                  pool_name:
                                     type: string
                                   staged_asset:
                                     type: string
@@ -390770,6 +391042,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -392799,6 +393075,10 @@ paths:
                                   type: string
                                 path:
                                   type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
+                                  type: string
                                 staged_asset:
                                   type: string
                                 storage_ref:
@@ -394760,6 +395040,10 @@ paths:
                                     type: string
                                   path:
                                     type: string
+                                  pool_id:
+                                    type: string
+                                  pool_name:
+                                    type: string
                                   staged_asset:
                                     type: string
                                   storage_ref:
@@ -396514,6 +396798,10 @@ paths:
                                   name:
                                     type: string
                                   path:
+                                    type: string
+                                  pool_id:
+                                    type: string
+                                  pool_name:
                                     type: string
                                   staged_asset:
                                     type: string
@@ -399129,6 +399417,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -401130,6 +401422,10 @@ paths:
                             name:
                               type: string
                             path:
+                              type: string
+                            pool_id:
+                              type: string
+                            pool_name:
                               type: string
                             staged_asset:
                               type: string
@@ -403365,6 +403661,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -405194,6 +405494,10 @@ paths:
                               type: string
                             path:
                               type: string
+                            pool_id:
+                              type: string
+                            pool_name:
+                              type: string
                             staged_asset:
                               type: string
                             storage_ref:
@@ -406931,6 +407235,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -410339,6 +410647,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -413924,6 +414236,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -418410,6 +418726,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -420420,6 +420740,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -422403,6 +422727,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -424427,6 +424755,10 @@ paths:
                                 name:
                                   type: string
                                 path:
+                                  type: string
+                                pool_id:
+                                  type: string
+                                pool_name:
                                   type: string
                                 staged_asset:
                                   type: string
@@ -426859,6 +427191,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string
@@ -429584,6 +429920,10 @@ paths:
                           name:
                             type: string
                           path:
+                            type: string
+                          pool_id:
+                            type: string
+                          pool_name:
                             type: string
                           staged_asset:
                             type: string

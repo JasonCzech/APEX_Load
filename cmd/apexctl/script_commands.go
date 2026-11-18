@@ -33,6 +33,9 @@ type scriptValidationResult struct {
 	// HTTP3 says what the script's HTTP/3 policies need to run; it is not
 	// a validation issue.
 	HTTP3 string `json:"http3,omitempty"`
+	// DataPools says the script links data pools, which only a controller can
+	// read; it is not a validation issue.
+	DataPools string `json:"data_pools,omitempty"`
 }
 
 type scriptExplainResult struct {
@@ -344,12 +347,30 @@ func validateScriptFile(path string) scriptValidationResult {
 		return scriptValidationResult{Valid: false, Issues: []string{scrubCLIText(err.Error(), rc)}}
 	}
 	return scriptValidationResult{
-		Valid:    true,
-		Script:   scrubCLIText(script.Name, rc),
-		Protocol: script.Protocol,
-		Issues:   []string{},
-		HTTP3:    scriptHTTP3Note(script),
+		Valid:     true,
+		Script:    scrubCLIText(script.Name, rc),
+		Protocol:  script.Protocol,
+		Issues:    []string{},
+		HTTP3:     scriptHTTP3Note(script),
+		DataPools: scriptDataPoolNote(script, rc),
 	}
+}
+
+// scriptDataPoolNote names the datasets that link data pools, which runs
+// refuse: they cannot read data pool links yet.
+func scriptDataPoolNote(script *dsl.Script, rc *engine.RedactionConfig) string {
+	links := dsl.ScriptDataPoolLinks(script)
+	if len(links) == 0 {
+		return ""
+	}
+	names := make([]string, len(links))
+	for i, link := range links {
+		names[i] = scrubCLIText(link.Name, rc)
+	}
+	if len(names) == 1 {
+		return fmt.Sprintf("%s links a data pool; runs cannot read data pool links yet", names[0])
+	}
+	return fmt.Sprintf("%s link data pools; runs cannot read data pool links yet", strings.Join(names, ", "))
 }
 
 func scrubCLIURLOrText(raw string, rc *engine.RedactionConfig) string {
@@ -433,6 +454,9 @@ func writeScriptValidation(args scriptArgs, result scriptValidationResult) {
 	fmt.Printf("Status:   %s\n", status)
 	if result.HTTP3 != "" {
 		fmt.Printf("HTTP/3:   %s\n", result.HTTP3)
+	}
+	if result.DataPools != "" {
+		fmt.Printf("Data:     %s\n", result.DataPools)
 	}
 	for _, issue := range result.Issues {
 		fmt.Printf("  - %s\n", issue)

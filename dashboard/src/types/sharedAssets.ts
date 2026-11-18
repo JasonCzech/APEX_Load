@@ -13,6 +13,12 @@ export interface SharedAssetScriptUse {
   archived?: boolean
 }
 
+/** One script dataset that links a data pool. */
+export interface SharedAssetDataPoolScriptUse extends SharedAssetScriptUse {
+  /** The script's dataset name for the link. */
+  dataset: string
+}
+
 /** Where a correlation rule set was learned, and the scripts it was applied to (copies). */
 export interface SharedAssetRulesetUse {
   learned_from?: SharedAssetScriptUse
@@ -29,6 +35,8 @@ export type SharedAssetUsageKind = 'data_pools' | 'live_tables' | 'object_reposi
 export interface SharedAssetUsage {
   project_id: string
   data_pools?: Record<string, SharedAssetScenarioUse[]>
+  /** Scripts whose datasets link each data pool; present with data_pools. */
+  data_pool_scripts?: Record<string, SharedAssetDataPoolScriptUse[]>
   live_tables?: Record<string, SharedAssetScenarioUse[]>
   object_repositories?: Record<string, SharedAssetScriptUse[]>
   correlation_rulesets?: Record<string, SharedAssetRulesetUse>

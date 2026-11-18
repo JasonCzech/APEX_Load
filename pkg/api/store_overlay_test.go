@@ -5128,6 +5128,15 @@ func (o *sqliteStoreOverlay) ListPowerBIPublishesForTest(a0 string, a1 int) ([]*
 	return o.base().ListPowerBIPublishesForTest(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListProjectDataPoolScriptLinks(a0 string) ([]storage.DataPoolScriptLink, error) {
+	if fake, ok := o.fake.(interface {
+		ListProjectDataPoolScriptLinks(string) ([]storage.DataPoolScriptLink, error)
+	}); ok {
+		return fake.ListProjectDataPoolScriptLinks(a0)
+	}
+	return o.base().ListProjectDataPoolScriptLinks(a0)
+}
+
 func (o *sqliteStoreOverlay) ListProjectLiveTableAttachments(a0 context.Context, a1 string, a2 string) ([]storage.ProjectLiveTableAttachment, error) {
 	if fake, ok := o.fake.(interface {
 		ListProjectLiveTableAttachments(context.Context, string, string) ([]storage.ProjectLiveTableAttachment, error)

@@ -1272,9 +1272,14 @@ func validateDataSourceIssues(script *Script) []string {
 				issues = append(issues, fmt.Sprintf("%s %q: strategy must be sequential, random, unique, or pop", label, name))
 			}
 		}
+		if sourceType != DataSourceTypeDataPool && (strings.TrimSpace(source.PoolID) != "" || strings.TrimSpace(source.PoolName) != "") {
+			issues = append(issues, fmt.Sprintf("%s %q: pool_id and pool_name are only used by data_pool sources", label, name))
+		}
 		switch sourceType {
 		case "", "csv", "dat", "jsonl":
 			continue
+		case DataSourceTypeDataPool:
+			issues = append(issues, validateDataPoolLinkIssues(label, name, source)...)
 		case "file":
 			if !fileDataSourceHasContent(source) {
 				issues = append(issues, fmt.Sprintf("%s %q: file data source requires inline_data, path, or storage_ref", label, name))
@@ -1287,6 +1292,69 @@ func validateDataSourceIssues(script *Script) []string {
 		default:
 			issues = append(issues, fmt.Sprintf("%s %q: unsupported type %q", label, name, source.Type))
 		}
+	}
+	return issues
+}
+
+// maxDataPoolLinkIDBytes bounds pool_id. pool_name is only a display hint and
+// copies the data pool's name, which has no limit of its own.
+const maxDataPoolLinkIDBytes = 256
+
+// validateDataPoolLinkIssues checks the shape of a data_pool link. A link
+// holds no data: the controller supplies the rows, so every content and
+// parsing field belongs to the data pool, not the script. An empty pool_id
+// with a pool_name is a link waiting to be chosen again (for example after
+// an import into another project); it saves but cannot run.
+func validateDataPoolLinkIssues(label, name string, source DataSource) []string {
+	issues := make([]string, 0)
+	if source.Type != DataSourceTypeDataPool {
+		// Other types are matched without regard to case; a link is new, so it
+		// has one spelling, and the stored and in-memory scripts always agree.
+		issues = append(issues, fmt.Sprintf("%s %q: type must be written %q", label, name, DataSourceTypeDataPool))
+	}
+	poolID := strings.TrimSpace(source.PoolID)
+	poolName := strings.TrimSpace(source.PoolName)
+	if poolID == "" && poolName == "" {
+		issues = append(issues, fmt.Sprintf("%s %q: a data_pool source needs pool_id or pool_name", label, name))
+	}
+	if poolID != source.PoolID || len(poolID) > maxDataPoolLinkIDBytes || strings.IndexFunc(poolID, unicode.IsControl) >= 0 {
+		issues = append(issues, fmt.Sprintf("%s %q: pool_id must be an unpadded id of at most %d bytes", label, name, maxDataPoolLinkIDBytes))
+	}
+	var held []string
+	for _, field := range []struct {
+		name string
+		set  bool
+	}{
+		{"inline_data", source.InlineData != ""},
+		{"path", strings.TrimSpace(source.Path) != ""},
+		{"storage_ref", strings.TrimSpace(source.StorageRef) != ""},
+		{"staged_asset", strings.TrimSpace(source.StagedAsset) != ""},
+		{"encoding", strings.TrimSpace(source.Encoding) != ""},
+		{"file_name", strings.TrimSpace(source.FileName) != ""},
+		{"content_type", strings.TrimSpace(source.ContentType) != ""},
+		{"delimiter", strings.TrimSpace(source.Delimiter) != ""},
+		{"first_row_header", source.FirstRowHeader},
+		{"fields", len(source.Fields) > 0},
+	} {
+		if field.set {
+			held = append(held, field.name)
+		}
+	}
+	if len(held) > 0 {
+		issues = append(issues, fmt.Sprintf("%s %q: a data_pool source holds no data of its own and cannot set %s", label, name, strings.Join(held, ", ")))
+	}
+	seen := make(map[string]struct{}, len(source.Columns))
+	for _, column := range source.Columns {
+		trimmed := strings.TrimSpace(column)
+		if trimmed == "" || trimmed != column {
+			issues = append(issues, fmt.Sprintf("%s %q: columns must be non-empty names without surrounding spaces", label, name))
+			break
+		}
+		if _, dup := seen[column]; dup {
+			issues = append(issues, fmt.Sprintf("%s %q: columns lists %q more than once", label, name, column))
+			break
+		}
+		seen[column] = struct{}{}
 	}
 	return issues
 }
