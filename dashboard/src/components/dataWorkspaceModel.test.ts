@@ -194,4 +194,14 @@ describe('dataWorkspaceModel', () => {
       { name: 'orders', group: 'shared', label: 'orders', columns: ['id'] },
     ])
   })
+
+  it('offers a linked dataset\'s data pool columns now as for_each columns, else its saved list', () => {
+    const linkedScript: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [{ name: 'Customers', type: 'data_pool', pool_id: 'pool-1', pool_name: 'Customer accounts', strategy: 'sequential', first_row_header: false, columns: ['id', 'old'] }],
+    }
+    const usage = scriptDataUsage(linkedScript)
+    expect(forEachSourceOptions(linkedScript, usage)[0].columns).toEqual(['id', 'old'])
+    expect(forEachSourceOptions(linkedScript, usage, { customers: { columns: ['id', 'newcol'], poolName: 'Customer accounts' } })[0].columns).toEqual(['id', 'newcol'])
+  })
 })

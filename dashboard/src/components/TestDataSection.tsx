@@ -187,6 +187,8 @@ export default function TestDataSection({ project, canManage, resourceId, initia
   const visibleRows = rows.filter(row => inFilter(row) && (showArchived || !row.archived))
   const hiddenArchived = showArchived ? [] : rows.filter(row => inFilter(row) && row.archived)
   const boundHiddenArchived = hiddenArchived.filter(row => (row.kind === 'snapshot' ? poolUses(row.id) : tableUses(row.id))?.length)
+  // A script that links an archived data pool cannot create a test or replay.
+  const linkedHiddenArchived = hiddenArchived.filter(row => row.kind === 'snapshot' && poolScriptUses(row.id)?.length)
   const selectedRow = selected ? rows.find(row => row.kind === selected.kind && row.id === selected.id) : undefined
   const selectedOutOfView = Boolean(selectedRow && !visibleRows.includes(selectedRow))
 
@@ -429,6 +431,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
         {`${hiddenArchived.length} archived hidden · `}
         <button type="button" className="link-button" onClick={() => setShowArchived(true)}>Show archived</button>
         {boundHiddenArchived.length > 0 && <span>{` Still bound by scenarios, so their launches will fail: ${boundHiddenArchived.map(row => row.name).join(', ')}.`}</span>}
+        {linkedHiddenArchived.length > 0 && <span>{` Still linked by scripts, which cannot create a test or start a replay while these are archived: ${linkedHiddenArchived.map(row => row.name).join(', ')}.`}</span>}
       </p>}
     </div>
 

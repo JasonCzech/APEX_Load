@@ -357,7 +357,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 			return nil, false
 		}
 	}
-	script, issues, warnings, actionGraphDigest, linkUses, prepared := s.prepareClassicReplayScriptWithDigest(
+	script, issues, warnings, actionGraphDigest, linkChecks, prepared := s.prepareClassicReplayScriptWithDigest(
 		w,
 		opts.Script,
 		opts.ComputeActionDigest,
@@ -378,10 +378,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 	}
 	secretResolver := overlayRuntimeSecretResolver(opts.RuntimeSecretValues, s.runner.secretResolverForScript(script))
 	preflight := withoutSealedSessionSecretNames(script, buildReplayPreflight(script, opts.Variables, issues, warnings, secretResolver))
-	// Which rows each linked dataset reads: the debugger and replay show it.
-	if preflight != nil {
-		preflight.Checks = append(preflight.Checks, replayDataPoolChecks(linkUses)...)
-	}
+	preflight.Checks = append(preflight.Checks, linkChecks...)
 	if !preflight.Valid {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"script_id": opts.ScriptID,
@@ -637,12 +634,14 @@ func (s *Server) prepareClassicReplayScript(
 	return preparedScript, issues, warnings, ok
 }
 
+// prepareClassicReplayScriptWithDigest also returns one preflight check per
+// linked data pool, saying which of its rows the replay reads.
 func (s *Server) prepareClassicReplayScriptWithDigest(
 	w http.ResponseWriter,
 	script *dsl.Script,
 	computeDigest bool,
 	trusted bool,
-) (*dsl.Script, []string, []string, string, []LinkedDataPoolUse, bool) {
+) (*dsl.Script, []string, []string, string, []ReplayPreflightCheck, bool) {
 	preparedScript, prepared := prepareTransientExecutableScript(
 		w,
 		script,
@@ -681,16 +680,55 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	if s.store != nil {
 		linkStore = s.store
 	}
-	linkedScript, linkWarnings, linkIssues, linkUses := resolveReplayDataPoolLinksWithUses(linkStore, preparedScript)
-	preparedScript = linkedScript
-	refWarnings = append(refWarnings, linkWarnings...)
-	refIssues = append(refIssues, linkIssues...)
+	linked := resolveReplayDataPoolLinksDetailed(linkStore, preparedScript)
+	preparedScript = linked.script
+	refWarnings = append(refWarnings, linked.warnings...)
+	refIssues = append(refIssues, linked.issues...)
 	issues := append(
 		s.transientStaticIssues(script, preparedScript, trusted),
 		refIssues...,
 	)
 	warnings := append(validationWarnings(preparedScript), refWarnings...)
-	return preparedScript, issues, warnings, actionGraphDigest, linkUses, true
+	return preparedScript, issues, warnings, actionGraphDigest, linked.checks, true
+}
+
+// applyLinkedDataPoolReplayReadiness makes a script validation's replay
+// preflight judge the script's linked data pools as a replay start would
+// refuse them, without reading their rows: the dashboard's JSON editor
+// validates its draft on edits, so this check reads only each data pool's
+// record and an active-row count. A link that must be chosen again, a data
+// pool that is missing, in another project, archived or without active rows
+// fails the data source check and the preflight; the columns the script
+// reads are checked against the rows when the replay starts. Validity of the
+// script itself is unchanged: an unservable link blocks replays and runs,
+// not saves.
+//
+// It judges the script as validated, not the copy a replay prepares: that
+// preparation resolves object-repository selectors and checks script
+// content, and changes none of what is judged here (the data sources, their
+// data pool ids and the script's project).
+func (s *Server) applyLinkedDataPoolReplayReadiness(response *scriptValidationResponse, script *dsl.Script) {
+	if s == nil || response == nil || response.Preflight == nil || script == nil || !dsl.ScriptHasDataPoolLinks(script) {
+		return
+	}
+	var linkStore dataPoolPersistence
+	if s.store != nil {
+		linkStore = s.store
+	}
+	issues, checks := linkedDataPoolReadiness(linkStore, script)
+	preflight := response.Preflight
+	if len(issues) > 0 {
+		preflight.Valid = false
+		preflight.Issues = appendUniqueStrings(preflight.Issues, issues...)
+		preflight.DataSourceIssues = appendUniqueStrings(preflight.DataSourceIssues, issues...)
+		for index := range preflight.Checks {
+			if preflight.Checks[index].ID == "data_sources" {
+				preflight.Checks[index].Status = "fail"
+				preflight.Checks[index].Detail = replayDataSourceDetail(script, preflight.DataSourceIssues)
+			}
+		}
+	}
+	preflight.Checks = append(preflight.Checks, checks...)
 }
 
 // replayExecutionFenceError preserves the more specific replay-session lease

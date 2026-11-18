@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
 import LinkDataPoolDialog from './LinkDataPoolDialog'
 import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
 import { isActiveDataPoolRow, linkedDatasetFor, linkedSourceLabel, parameterColumnForLink } from './linkedDatasetModel'
 import { AddDataPoolColumnButton } from './ParameterDataPoolActions'
+import { clearLinkedDataPoolReads } from './useLinkedDataPool'
 import { useScriptDataPoolLinking, type ScriptDataPoolLinkingOptions } from './useScriptDataPoolLinking'
 
 const apiMock = vi.hoisted(() => ({
@@ -22,6 +23,8 @@ vi.mock('../hooks/useMaybeApi', () => ({ useMaybeApi: () => apiMock }))
 vi.mock('../hooks/api/useScriptApi', () => ({ useScriptApi: () => apiMock }))
 vi.mock('./dslActionCatalog', () => ({ useDslActionCatalog: () => ({ catalog: null }) }))
 vi.mock('./ux/confirmAction', () => ({ confirmAction: confirmMock }))
+// What steps read from each link is tested on its own (useLinkedDataPools.test.tsx); here its reads would mix with the copy's pages.
+vi.mock('./useLinkedDataPools', () => ({ useLinkedDataPools: () => ({}) }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,6 +41,7 @@ let root: Root
 let project = 100
 beforeEach(() => {
   vi.resetAllMocks()
+  clearLinkedDataPoolReads()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -48,12 +52,20 @@ afterEach(async () => {
   container.remove()
 })
 const link0 = () => linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['tier'])
-const flush = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }) }
+// A copy loads its reader on first use: a few turns of the event loop let it land.
+const flush = async () => { for (let turn = 0; turn < 3; turn++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }) }
+beforeAll(async () => { await import('./linkedRowsCopy') })
 const button = (label: string) => Array.from(document.querySelectorAll('button')).find(candidate => candidate.textContent?.trim() === label) as HTMLButtonElement | undefined
 
 describe('replacing a dataset with a data pool', () => {
-  it('keeps the name, refuses a data pool missing a column the script reads, and offers the rows for export', async () => {
+  // What a run reads of each data pool's columns, by id.
+  const runColumns = (columns: string[], extra: Record<string, unknown> = {}) => ({ columns, row_columns: columns, empty_columns: [], active_rows: 2, scanned_rows: 2, complete: true, ...extra })
+
+  it('keeps the name, refuses a data pool missing a column the script reads, and confirms the rows go with an export offer', async () => {
     apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('short', 'Short'), pool('full', 'Full', { columns: ['email', 'tier'] })], count: 2 })
+    apiMock.getDataPool.mockImplementation((id: string) => Promise.resolve(id === 'short'
+      ? { data_pool: pool('short', 'Short'), rows: [], total: 2, run_columns: runColumns(['email', 'id']) }
+      : { data_pool: pool('full', 'Full', { columns: ['email', 'tier'] }), rows: [], total: 2, run_columns: runColumns(['email', 'tier']) }))
     const onLink = vi.fn()
     const onExportRows = vi.fn()
     await act(async () => {
@@ -61,21 +73,28 @@ describe('replacing a dataset with a data pool', () => {
     })
     await flush()
     expect(document.body.textContent).toContain('users keeps its name')
-    expect(document.body.textContent).toContain('The 2 rows stored in this script are removed')
-    await act(async () => { button('Export rows')!.click() })
-    expect(onExportRows).toHaveBeenCalled()
     const radios = Array.from(document.querySelectorAll('input[type="radio"]')) as HTMLInputElement[]
     await act(async () => { radios[0].click() })
-    expect(document.body.textContent).toContain('This data pool has no column tier, which this script reads.')
-    // The declared list can lag the rows: they decide, on submit.
-    apiMock.getDataPool.mockResolvedValueOnce({ data_pool: pool('short', 'Short'), rows: [{ id: 'r', pool_id: 'short', data: { email: 'a', id: '1' } }] })
-    await act(async () => { button('Use this data pool')!.click() })
+    await flush()
+    // The controller's answer over every row says what a run would refuse.
+    expect(document.body.textContent).toContain('The data pool has no column tier, which this script reads.')
+    await act(async () => { button('Continue')!.click() })
     await flush()
     expect(onLink).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain('Short has no column tier, which this script reads.')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The data pool has no column tier, which this script reads. Choose another data pool')
     await act(async () => { radios[1].click() })
-    await act(async () => { button('Use this data pool')!.click() })
     await flush()
+    await act(async () => { button('Continue')!.click() })
+    await flush()
+    // A separate step says the script's own rows go, and offers them as CSV first.
+    expect(document.body.textContent).toContain('Replace the rows of users?')
+    expect(document.body.textContent).toContain('The 2 rows stored in this script are removed from it; Undo structural edit restores them.')
+    // Focus moves to the confirm step's heading, so it is read out.
+    expect(document.activeElement?.textContent).toBe('Replace the rows of users?')
+    await act(async () => { button('Export rows as CSV')!.click() })
+    expect(onExportRows).toHaveBeenCalled()
+    expect(onLink).not.toHaveBeenCalled()
+    await act(async () => { button('Replace rows with the data pool')!.click() })
     expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ name: 'users', type: 'data_pool', pool_id: 'full', strategy: 'random' }))
   })
 
@@ -136,40 +155,43 @@ describe('replacing a dataset with a data pool', () => {
     expect(latest!.dialog?.mode).toMatchObject({ kind: 'replace', rows: 3 })
   })
 
-  it('checks the columns it learns from the rows when the data pool has no column list', async () => {
+  it('judges a data pool from its rows when the controller gives no run columns', async () => {
     apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('bare', 'Bare', { columns: [] })], count: 1 })
-    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('bare', 'Bare', { columns: [] }), rows: [{ id: 'r', pool_id: 'bare', data: { email: 'a' } }] })
-    const onLink = vi.fn()
-    await act(async () => {
-      root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'replace', index: 0, expected: script().data_sources![0], name: 'users', rows: 2 }} onLink={onLink} onClose={vi.fn()} />)
-    })
-    await flush()
-    const radio = document.querySelector('input[type="radio"]') as HTMLInputElement
-    await act(async () => { radio.click() })
-    await act(async () => { button('Use this data pool')!.click() })
-    await flush()
-    expect(onLink).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain('Bare has no column tier, which this script reads.')
-  })
-
-  it('accepts a data pool whose rows carry a column its declared list lacks', async () => {
-    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('lagging', 'Lagging', { columns: ['email'] })], count: 1 })
-    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('lagging', 'Lagging', { columns: ['email'] }), rows: [{ id: 'r', pool_id: 'lagging', data: { email: 'a', tier: 'gold' } }] })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('bare', 'Bare', { columns: [] }), rows: [{ id: 'r', pool_id: 'bare', data: { email: 'a' } }], total: 1 })
     const onLink = vi.fn()
     await act(async () => {
       root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'replace', index: 0, expected: script().data_sources![0], name: 'users', rows: 2 }} onLink={onLink} onClose={vi.fn()} />)
     })
     await flush()
     await act(async () => { (document.querySelector('input[type="radio"]') as HTMLInputElement).click() })
-    await act(async () => { button('Use this data pool')!.click() })
     await flush()
-    expect(apiMock.getDataPool).toHaveBeenCalledWith('lagging', { limit: 100, cursor: '' })
+    await act(async () => { button('Continue')!.click() })
+    await flush()
+    expect(onLink).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('The data pool has no column tier, which this script reads.')
+  })
+
+  it('accepts a data pool whose rows carry a column its declared list lacks, read through the shared reader', async () => {
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('lagging', 'Lagging', { columns: ['email'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('lagging', 'Lagging', { columns: ['email'] }), rows: [], total: 900, run_columns: runColumns(['email', 'tier'], { active_rows: 900, scanned_rows: 900 }) })
+    const onLink = vi.fn()
+    await act(async () => {
+      root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'replace', index: 0, expected: script().data_sources![0], name: 'users', rows: 2 }} onLink={onLink} onClose={vi.fn()} />)
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[type="radio"]') as HTMLInputElement).click() })
+    await flush()
+    await act(async () => { button('Continue')!.click() })
+    await flush()
+    await act(async () => { button('Replace rows with the data pool')!.click() })
+    expect(apiMock.getDataPool).toHaveBeenCalledTimes(1)
+    expect(apiMock.getDataPool).toHaveBeenCalledWith('lagging', { limit: 5, runColumns: true })
     expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ pool_id: 'lagging', columns: ['email', 'tier'] }))
   })
 
   it('reads the rows a parameter will pick its column from, counting only active rows', async () => {
     apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('lagging', 'Lagging', { columns: ['id', 'name'] })], count: 1 })
-    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('lagging', 'Lagging', { columns: ['id', 'name'] }), rows: [
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('lagging', 'Lagging', { columns: ['id', 'name'] }), total: 2, rows: [
       { id: 'a', pool_id: 'lagging', data: { id: '1', name: 'n', email: 'e' } },
       { id: 'b', pool_id: 'lagging', data: { id: '2', retired: 'x' }, status: 'consumed' },
     ] })
@@ -182,6 +204,61 @@ describe('replacing a dataset with a data pool', () => {
     await act(async () => { button('Link data pool')!.click() })
     await flush()
     expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ columns: ['id', 'name', 'email'] }))
+  })
+
+  it('links under StrictMode instead of hanging on Linking…', async () => {
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('full', 'Full', { columns: ['email', 'tier'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('full', 'Full'), rows: [], total: 2, run_columns: runColumns(['email', 'tier']) })
+    const onLink = vi.fn()
+    await act(async () => {
+      root.render(<StrictMode><LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'add' }} onLink={onLink} onClose={vi.fn()} /></StrictMode>)
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[type="radio"]') as HTMLInputElement).click() })
+    await flush()
+    await act(async () => { button('Link data pool')!.click() })
+    await flush()
+    expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ pool_id: 'full', columns: ['email', 'tier'] }))
+  })
+
+  it('shows Create a data pool disabled with the reason, and tells only a viewer known to lack access to ask an editor', async () => {
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [], count: 0 })
+    const show = async (blocker: string, onRetryAccess?: () => void) => {
+      await act(async () => {
+        root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'add' }} onLink={vi.fn()} onClose={vi.fn()} onCreateDataPool={vi.fn()} createDataPoolBlocker={blocker} onRetryAccess={onRetryAccess} />)
+      })
+      await flush()
+    }
+    await show('Checking permission…')
+    expect(button('Create a data pool')!.disabled).toBe(true)
+    expect(document.body.textContent).toContain('Checking permission…')
+    expect(document.body.textContent).not.toContain('Ask a project editor')
+    await show('This needs the manage data pools permission.')
+    expect(button('Create a data pool')!.disabled).toBe(true)
+    expect(document.body.textContent).toContain('Ask a project editor to create one in Test data.')
+    const retry = vi.fn()
+    await show('Could not check whether you can manage data pools.', retry)
+    expect(document.body.textContent).not.toContain('Ask a project editor')
+    await act(async () => { button('Try again')!.click() })
+    expect(retry).toHaveBeenCalled()
+    await show('')
+    expect(button('Create a data pool')!.disabled).toBe(false)
+  })
+
+  it('words the confirm step for a dataset that holds no rows here, and names the export by its format', async () => {
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('full', 'Full', { columns: ['email', 'tier'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('full', 'Full'), rows: [], total: 2, run_columns: runColumns(['email', 'tier']) })
+    const external = { name: 'users', type: 'dat', strategy: 'sequential', first_row_header: true, path: 'users.dat' }
+    await act(async () => {
+      root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'replace', index: 0, expected: external, name: 'users', rows: 0 }} onLink={vi.fn()} onClose={vi.fn()} onExportRows={vi.fn()} exportFormat="DAT" />)
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[type="radio"]') as HTMLInputElement).click() })
+    await flush()
+    await act(async () => { button('Continue')!.click() })
+    await flush()
+    expect(document.body.textContent).toContain('It holds no rows in this script; where it reads its rows from now is removed, and Undo structural edit restores that.')
+    expect(button('Export rows as DAT')).toBeDefined()
   })
 
   it('says there is no other data pool when changing the only one', async () => {
@@ -356,7 +433,7 @@ describe('copying a data pool into the script', () => {
     expect(options.onReplaced).toHaveBeenCalledWith(0, expect.anything(), expect.any(String), false)
   })
 
-  it('lets another script copy while one copy finishes, and reports nothing there when the old copy fails', async () => {
+  it('lets another script copy while one copy finishes, and says the old copy stopped', async () => {
     let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
     function Harness(props: ScriptDataPoolLinkingOptions) {
       latest = useScriptDataPoolLinking(props)
@@ -369,14 +446,16 @@ describe('copying a data pool into the script', () => {
     apiMock.getDataPool.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
     await act(async () => { latest!.linking!.onCopyIntoScript!(0) })
     await act(async () => root.render(<Harness {...options} scope="script-b" />))
-    expect(latest!.linking!.copyingIndex).toBeNull()
+    expect(latest!.linking!.copyingSource).toBeNull()
     apiMock.getDataPool.mockResolvedValueOnce({ data_pool: pool('pool-1', 'Customers'), rows: [{ id: 'r', pool_id: 'pool-1', data: { tier: 'gold' } }], has_more: false })
     await act(async () => { latest!.linking!.onCopyIntoScript!(0) })
     await flush()
     expect(options.replaceScript).toHaveBeenCalledTimes(1)
     await act(async () => { fail(Object.assign(new Error('drift'), { status: 409 })) })
     await flush()
-    expect(options.onError).not.toHaveBeenCalled()
+    // The old copy says only that it stopped, not why its read failed.
+    expect(options.onError).toHaveBeenCalledTimes(1)
+    expect(options.onError).toHaveBeenCalledWith(expect.stringContaining('stopped: the editor now shows a different script, or this script was saved meanwhile'))
   })
 
   it('runs one copy at a time', async () => {
@@ -393,13 +472,13 @@ describe('copying a data pool into the script', () => {
     apiMock.getDataPool.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
     await act(async () => { latest!.linking!.onCopyIntoScript!(0) })
     await flush()
-    expect(latest!.linking!.copyingIndex).toBe(0)
+    expect(latest!.linking!.copyingSource).toEqual(link)
     await act(async () => { latest!.linking!.onCopyIntoScript!(0) })
     await flush()
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(1)
     await act(async () => { release({ data_pool: pool('pool-1', 'Customers'), rows: [{ id: 'r', pool_id: 'pool-1', data: { email: 'a' } }], has_more: false }) })
     await flush()
-    expect(latest!.linking!.copyingIndex).toBeNull()
+    expect(latest!.linking!.copyingSource).toBeNull()
     expect(options.replaceScript).toHaveBeenCalledTimes(1)
   })
 
@@ -410,21 +489,52 @@ describe('copying a data pool into the script', () => {
 })
 
 describe('the linked view\'s actions', () => {
-  it('offers change and copy, says a data pool was made while editing, and names a column no row fills', async () => {
-    const linking = { projectId: 'p', onOpenDataPool: vi.fn(), onUpdateLink: vi.fn(), onChangeDataPool: vi.fn(), onCopyIntoScript: vi.fn(), createdDataPools: new Set(['pool-1']) }
+  it('offers change and copy, says a link is not saved yet, and names a column no row fills', async () => {
+    const linking = { projectId: 'p', onOpenDataPool: vi.fn(), onUpdateLink: vi.fn(), onChangeDataPool: vi.fn(), onCopyIntoScript: vi.fn(), linkNotSaved: () => true }
     apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers', { columns: ['email', 'tier'] }), rows: [{ id: 'r', pool_id: 'pool-1', data: { email: 'a', tier: '' } }], total: 1 })
     await act(async () => {
       root.render(<LinkedDatasetWorkspace script={script()} index={0} source={linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['email', 'tier'])} linking={linking} onShowParameter={vi.fn()} />)
     })
     await flush()
-    expect(document.body.textContent).toContain('You created this data pool while editing this script.')
-    expect(document.body.textContent).toContain('No row has a value for tier yet.')
+    expect(document.body.textContent).toContain('This link is not saved yet.')
+    expect(document.body.textContent).toContain('No row has a value for tier yet. Runs that read it are blocked until rows are filled in.')
     await act(async () => { button('Change data pool')!.click() })
     expect(linking.onChangeDataPool).toHaveBeenCalledWith(0)
     await act(async () => { button('Copy into this script')!.click() })
     expect(linking.onCopyIntoScript).toHaveBeenCalledWith(0)
     await act(async () => { button('Fill in values')!.click() })
     expect(linking.onOpenDataPool).toHaveBeenCalledWith('pool-1')
+  })
+
+  it('shows "Copying rows…" on the dataset being copied, wherever it is in the list now', async () => {
+    const copied = linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['email'])
+    const other = linkedDatasetFor({ id: 'pool-2', name: 'Orders' }, 'orders', ['id'])
+    apiMock.getDataPool.mockImplementation((id: string) => Promise.resolve({ data_pool: pool(id, id === 'pool-1' ? 'Customers' : 'Orders'), rows: [{ id: 'r', pool_id: id, data: { email: 'a', id: '1' } }], total: 1 }))
+    const linking = { projectId: 'p', onOpenDataPool: vi.fn(), onCopyIntoScript: vi.fn(), copyingSource: copied }
+    // The copied dataset moved to index 1; index 0 is another link.
+    await act(async () => { root.render(<LinkedDatasetWorkspace script={script({ data_sources: [other, copied] })} index={0} source={other} linking={linking} onShowParameter={vi.fn()} />) })
+    await flush()
+    expect(button('Copying rows…')).toBeUndefined()
+    expect(button('Copy into this script')!.disabled).toBe(true)
+    await act(async () => { root.render(<LinkedDatasetWorkspace script={script({ data_sources: [other, copied] })} index={1} source={copied} linking={linking} onShowParameter={vi.fn()} />) })
+    await flush()
+    expect(button('Copying rows…')).toBeDefined()
+  })
+})
+
+describe('renaming a link', () => {
+  it('offers Use the new name whatever the rows, and sends only the name', async () => {
+    const onUpdateLink = vi.fn(() => true)
+    // Archived, and no active row: the rename is still offered.
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers 2026', { archived_at: '2026-11-02T00:00:00Z', columns: ['email'] }), rows: [], total: 0, run_columns: { columns: ['email'], row_columns: [], empty_columns: ['email'], active_rows: 0, scanned_rows: 0, complete: true } })
+    await act(async () => {
+      root.render(<LinkedDatasetWorkspace script={script()} index={0} source={linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['email'])} linking={{ projectId: 'p', onOpenDataPool: vi.fn(), onUpdateLink }} onShowParameter={vi.fn()} />)
+    })
+    await flush()
+    expect(document.body.textContent).toContain('The data pool is now named Customers 2026.')
+    expect(button('Update columns')).toBeUndefined()
+    await act(async () => { button('Use the new name')!.click() })
+    expect(onUpdateLink).toHaveBeenCalledWith(0, { pool_name: 'Customers 2026' })
   })
 })
 
@@ -439,16 +549,19 @@ describe('adding a column for a parameter', () => {
 
   it('adds the column to the data pool with its concurrency token, updates the link and points the parameter at it', async () => {
     const onUpdateLink = vi.fn(() => true)
+    const recordAddedColumn = vi.fn()
     apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers', { columns: ['email'] }), rows: [], total: 0 })
     apiMock.updateDataPool.mockResolvedValue(pool('pool-1', 'Customers', { columns: ['email', 'tier'] }))
-    const onAdded = await render({ manageAccess: 'allowed', onUpdateLink })
+    const onAdded = await render({ manageAccess: 'allowed', onUpdateLink, recordAddedColumn })
     await act(async () => { button('Add a column to this data pool')!.click() })
     await act(async () => { button('Add column')!.click() })
     await flush()
+    // A fresh read, with what a run reads of the columns and the current edit token.
+    expect(apiMock.getDataPool).toHaveBeenCalledWith('pool-1', { limit: 1, runColumns: true })
     expect(apiMock.updateDataPool).toHaveBeenCalledWith('pool-1', { name: 'Customers', columns: ['email', 'tier'], updated_at: '2026-11-01T00:00:00Z' })
+    expect(recordAddedColumn).toHaveBeenCalledWith({ poolId: 'pool-1', poolName: 'Customers', column: 'tier' })
     expect(onUpdateLink).toHaveBeenCalledWith(3, { columns: ['email', 'tier'], pool_name: 'Customers' }, { expected: link, parameter: undefined })
     expect(onAdded).toHaveBeenCalledWith('tier')
-    expect(document.body.textContent).toContain('No row of Customers has a value for tier yet.')
   })
 
   it('says when the data pool changed meanwhile, and when the viewer may not add columns', async () => {
@@ -516,7 +629,7 @@ describe('adding a column for a parameter', () => {
     await act(async () => { button('Add column')!.click() })
     await flush()
     expect(onUpdateLink).toHaveBeenCalledWith(3, { columns: ['email', 'tier'], pool_name: 'Customers' }, { expected: link, parameter: { index: 2, name: 'tier', column: 'tier' } })
-    expect(document.body.textContent).toContain('The column tier was added to Customers, but the dataset or the parameter tier changed while this was running')
+    expect(document.body.textContent).toContain('The column tier was added to Customers, but the dataset or the parameter tier changed')
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   })
 
@@ -531,22 +644,87 @@ describe('adding a column for a parameter', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('drops the note about an added column once the parameter reads another one', async () => {
-    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers', { columns: ['email'] }), rows: [], total: 0 })
-    apiMock.updateDataPool.mockResolvedValue(pool('pool-1', 'Customers', { columns: ['email', 'tier'] }))
+  it('says a column no row fills, from what a run reads, every time the parameter reads it', async () => {
+    const linkedColumns = { users: { columns: ['email', 'tier'], poolName: 'Customers', emptyColumns: ['tier'], complete: true } }
     const draw = async (currentColumn: string) => {
       await act(async () => {
-        root.render(<AddDataPoolColumnButton linking={{ projectId: 'p', onOpenDataPool: vi.fn(), manageAccess: 'allowed', onUpdateLink: vi.fn(() => true) }} source={link} sourceIndex={3} defaultColumn="tier" currentColumn={currentColumn} />)
+        root.render(<AddDataPoolColumnButton linking={{ projectId: 'p', onOpenDataPool: vi.fn(), manageAccess: 'allowed', linkedColumns }} source={link} sourceIndex={3} defaultColumn="tier" currentColumn={currentColumn} />)
       })
     }
+    await draw('tier')
+    expect(document.body.textContent).toContain('No row has a value for tier yet. Runs that read it are blocked until rows are filled in.')
+    expect(button('Fill in values')).toBeDefined()
     await draw('email')
+    expect(document.body.textContent).not.toContain('has a value for')
+    // Shown again whenever the parameter reads it, not only right after adding it.
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await draw('tier')
+    expect(document.body.textContent).toContain('No row has a value for tier yet.')
+  })
+
+  it('refuses to change the data pool while Source edits are waiting', async () => {
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers', { columns: ['email'] }), rows: [], total: 0 })
+    await render({ manageAccess: 'allowed', onUpdateLink: vi.fn(() => true), editBlocker: () => 'Apply or reset your Source changes first.' })
     await act(async () => { button('Add a column to this data pool')!.click() })
     await act(async () => { button('Add column')!.click() })
     await flush()
-    await draw('tier')
-    expect(document.body.textContent).toContain('No row of Customers has a value for tier yet.')
-    await draw('email')
-    expect(document.body.textContent).not.toContain('has a value for tier')
+    expect(apiMock.getDataPool).not.toHaveBeenCalled()
+    expect(apiMock.updateDataPool).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Apply or reset your Source changes first.')
+  })
+
+  it('says it is checking permission, and offers a retry when the check failed', async () => {
+    await render({ manageAccess: 'unknown' })
+    expect(button('Add a column to this data pool')!.disabled).toBe(true)
+    expect(document.body.textContent).toContain('Checking permission…')
+    const retryManageAccess = vi.fn()
+    await render({ manageAccess: 'failed', retryManageAccess })
+    expect(document.body.textContent).toContain('Could not check whether you can add columns.')
+    await act(async () => { button('Try again')!.click() })
+    expect(retryManageAccess).toHaveBeenCalled()
+  })
+
+  it('works under StrictMode: the dialog finishes and updates the script', async () => {
+    const onUpdateLink = vi.fn(() => true)
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers', { columns: ['email'] }), rows: [], total: 0 })
+    apiMock.updateDataPool.mockResolvedValue(pool('pool-1', 'Customers', { columns: ['email', 'tier'] }))
+    await act(async () => {
+      root.render(<StrictMode><AddDataPoolColumnButton linking={{ projectId: 'p', onOpenDataPool: vi.fn(), manageAccess: 'allowed', onUpdateLink }} source={link} sourceIndex={3} defaultColumn="tier" /></StrictMode>)
+    })
+    await act(async () => { button('Add a column to this data pool')!.click() })
+    await act(async () => { button('Add column')!.click() })
+    await flush()
+    expect(onUpdateLink).toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('points the column field at its problem only while the problem is shown', async () => {
+    await render({ manageAccess: 'allowed', onUpdateLink: vi.fn(() => true) })
+    await act(async () => { button('Add a column to this data pool')!.click() })
+    const input = document.querySelector('[role="dialog"] input') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, '')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const described = input.getAttribute('aria-describedby')
+    expect(described).toBeTruthy()
+    expect(document.getElementById(described!)?.textContent).toBe('Enter a column name.')
+  })
+
+  it('keeps a saved column the read did not reach when it adds one', async () => {
+    const onUpdateLink = vi.fn(() => true)
+    // A partial scan: email seen, the saved column legacy not reached.
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool('pool-1', 'Customers', { columns: ['email'] }), rows: [], total: 80000, run_columns: { columns: ['email'], row_columns: ['email'], empty_columns: [], active_rows: 50000, scanned_rows: 50000, complete: false } })
+    apiMock.updateDataPool.mockResolvedValue(pool('pool-1', 'Customers', { columns: ['email', 'tier'] }))
+    await act(async () => {
+      root.render(<AddDataPoolColumnButton linking={{ projectId: 'p', onOpenDataPool: vi.fn(), manageAccess: 'allowed', onUpdateLink }} source={linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['email', 'legacy'])} sourceIndex={0} defaultColumn="tier" />)
+    })
+    await act(async () => { button('Add a column to this data pool')!.click() })
+    await act(async () => { button('Add column')!.click() })
+    await flush()
+    expect(onUpdateLink).toHaveBeenCalledWith(0, { columns: ['email', 'legacy', 'tier'], pool_name: 'Customers' }, expect.anything())
   })
 
   it('says why a link with no data pool cannot gain a column', async () => {

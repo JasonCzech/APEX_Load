@@ -9,9 +9,9 @@ export function isLinkedDataPoolCheck(check: Pick<ReplayPreflightCheck, 'id'>): 
   return check.id.startsWith(LINKED_DATA_POOL_CHECK_PREFIX)
 }
 
-/** The check id for a dataset: its trimmed, lower-cased name, as the controller forms it. */
-export function linkedDataPoolCheckId(dataset: string): string {
-  return `${LINKED_DATA_POOL_CHECK_PREFIX}${dataset.trim().toLowerCase()}`
+/** The check id for a dataset, as the controller forms it: the prefix and the dataset's stored name. */
+export function linkedDataPoolCheckId(storedName: string): string {
+  return `${LINKED_DATA_POOL_CHECK_PREFIX}${storedName}`
 }
 
 /** What the editor read of one linked data pool for a replay. */
@@ -94,105 +94,23 @@ export function linkedReplayReadDetail(read: LinkedReplayRead): string {
  */
 export function linkedDataPoolReplayChecks(reads: readonly LinkedReplayRead[]): ReplayPreflightCheck[] {
   return reads.map(read => ({
-    id: linkedDataPoolCheckId(read.dataset),
-    label: `Dataset ${read.dataset}`,
+    id: linkedDataPoolCheckId(read.storedName),
+    label: `Data pool for "${read.storedName}"`,
     status: read.state === 'ready' ? 'pass' : 'fail',
     detail: read.state === 'ready' ? linkedReplayReadDetail(read) : linkedReplayReadProblem(read),
   }))
 }
 
-const SIMPLE_ESCAPES: Record<string, string> = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', '"': '"', "'": "'" }
-
-/**
- * Reads the Go-quoted string literal (as %q writes it) that starts at
- * text[start], a '"': its value and the index just past its closing quote,
- * or null when it is not one. Reading the controller's quoting back, rather
- * than reproducing it, matches every name whatever Go chose to escape.
- */
-export function readGoQuoted(text: string, start: number): { value: string; end: number } | null {
-  if (text[start] !== '"') return null
-  let value = ''
-  let index = start + 1
-  const hex = (digits: number) => {
-    const code = text.slice(index, index + digits)
-    if (code.length !== digits || !/^[0-9a-fA-F]+$/.test(code)) return null
-    index += digits
-    return parseInt(code, 16)
-  }
-  while (index < text.length) {
-    const char = text[index]
-    if (char === '"') return { value, end: index + 1 }
-    if (char !== '\\') {
-      value += char
-      index++
-      continue
-    }
-    const kind = text[index + 1]
-    index += 2
-    if (kind === undefined) return null
-    if (SIMPLE_ESCAPES[kind] !== undefined) {
-      value += SIMPLE_ESCAPES[kind]
-      continue
-    }
-    if (kind === 'x') {
-      const byte = hex(2)
-      if (byte === null) return null
-      // Go writes \xNN at or above 0x80 only for a byte of invalid UTF-8,
-      // and Go's JSON (how the name reached this page) writes each such byte
-      // as U+FFFD: read it the same way, one per byte.
-      value += byte < 0x80 ? String.fromCharCode(byte) : '\ufffd'
-      continue
-    }
-    if (kind === 'u' || kind === 'U') {
-      const code = hex(kind === 'u' ? 4 : 8)
-      if (code === null || code > 0x10ffff) return null
-      value += String.fromCodePoint(code)
-      continue
-    }
-    if (/[0-7]/.test(kind)) {
-      const octal = text.slice(index - 1, index + 2)
-      if (!/^[0-7]{3}$/.test(octal)) return null
-      index += 2
-      value += String.fromCharCode(parseInt(octal, 8))
-      continue
-    }
-    return null
-  }
-  return null
-}
-
-/** The names a message quotes after `prefix` (`data source `, say), read back as Go wrote them. */
-export function goQuotedNamesAfter(message: string, prefix: string): Array<{ value: string; next: string }> {
-  const names: Array<{ value: string; next: string }> = []
-  let from = 0
-  for (;;) {
-    const at = message.indexOf(`${prefix}"`, from)
-    if (at < 0) return names
-    const quoted = readGoQuoted(message, at + prefix.length)
-    if (!quoted) {
-      from = at + prefix.length + 1
-      continue
-    }
-    names.push({ value: quoted.value, next: message[quoted.end] || '' })
-    from = quoted.end
-  }
-}
-
-/** Whether a controller message already judges this dataset's link: its issues name `data source "users" …`, the stored name quoted. */
-function controllerJudgedDataset(preflight: ReplayPreflight, storedName: string): boolean {
-  return [...(preflight.issues || []), ...(preflight.data_source_issues || [])]
-    .some(message => goQuotedNamesAfter(message, 'data source ').some(name => name.value === storedName && (name.next === ' ' || name.next === ':')))
-}
-
 /**
  * Adds the editor's linked data pool checks to whichever preflight is shown:
  * one per linked dataset the preflight does not account for already. The
- * controller's own check for a dataset (same id), or an issue of its naming
- * the dataset, wins. A failing check added here also refuses the start.
+ * controller's own check for a dataset (same id: it reports one for every
+ * link it judges, refused ones included) wins. A failing check added here
+ * also refuses the start.
  */
 export function withLinkedDataPoolChecks(preflight: ReplayPreflight, reads: readonly LinkedReplayRead[]): ReplayPreflight {
   const present = new Set((preflight.checks || []).map(check => check.id))
-  const added = reads.filter(read => !present.has(linkedDataPoolCheckId(read.dataset)) && !controllerJudgedDataset(preflight, read.storedName))
+  const added = reads.filter(read => !present.has(linkedDataPoolCheckId(read.storedName)))
   if (added.length === 0) return preflight
   const known = new Set(preflight.data_source_issues || [])
   const problems = added.filter(read => read.state !== 'ready').map(linkedReplayReadProblem).filter(problem => !known.has(problem))

@@ -528,31 +528,31 @@ func TestImportRelinkIgnoresAReferenceKeyShapedID(t *testing.T) {
 	}
 }
 
-// A data pool read can count the rows a run reads, leaving out rows runs
-// skip, for the editor's replay check; only a read that asks counts them.
-func TestDataPoolReadCountsActiveRowsOnRequest(t *testing.T) {
+// A data pool read with run_columns counts the rows a run reads, leaving out
+// rows runs skip whatever spaces their status carries; the editor's replay
+// check reads its active row count there.
+func TestDataPoolRunColumnsCountActiveRows(t *testing.T) {
 	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "active.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	seedLinkWarningDataPool(t, store)
-	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{ID: "row-off", PoolID: "pool-here", Status: " Disabled ", Data: map[string]string{"email": "c@example.test"}}); err != nil {
+	if err := store.SaveDataPoolRow(&storage.SharedDataPoolRow{ID: "row-off", PoolID: "pool-here", Status: " Disabled\t", Data: map[string]string{"email": "c@example.test"}}); err != nil {
 		t.Fatal(err)
 	}
 	server := NewServer(ServerConfig{Store: store})
 	var detail struct {
-		Total       int  `json:"total"`
-		ActiveTotal *int `json:"active_total"`
+		Total      int `json:"total"`
+		RunColumns *struct {
+			ActiveRows int  `json:"active_rows"`
+			Complete   bool `json:"complete"`
+		} `json:"run_columns"`
 	}
-	response := serveLinkTestJSON(t, server, http.MethodGet, "/api/v1/data-pools/pool-here?limit=1&active_total=true", nil)
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &detail) != nil || detail.Total != 3 || detail.ActiveTotal == nil || *detail.ActiveTotal != 1 {
+	response := serveLinkTestJSON(t, server, http.MethodGet, "/api/v1/data-pools/pool-here?limit=1&run_columns=true", nil)
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &detail) != nil || detail.Total != 3 || detail.RunColumns == nil ||
+		detail.RunColumns.ActiveRows != 1 || !detail.RunColumns.Complete {
 		t.Fatalf("detail = %d %s", response.Code, response.Body.String())
-	}
-	detail.ActiveTotal = nil
-	response = serveLinkTestJSON(t, server, http.MethodGet, "/api/v1/data-pools/pool-here?limit=1", nil)
-	if json.Unmarshal(response.Body.Bytes(), &detail) != nil || detail.ActiveTotal != nil {
-		t.Fatalf("an unasked read counted active rows: %s", response.Body.String())
 	}
 }
 

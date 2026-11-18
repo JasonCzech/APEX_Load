@@ -1325,6 +1325,7 @@ func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 		resolver := s.runner.secretResolverForBinding(binding)
 		response := buildScriptValidationResponse(id, durable.Script, resolver)
 		response.ValidatedContentRevision = durable.ContentRevision
+		s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
 		s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
 		writeJSON(w, http.StatusOK, response)
 		return
@@ -1332,6 +1333,7 @@ func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 	binding := s.runner.secretBindingForScript(script.Script)
 	resolver := s.runner.secretResolverForBinding(binding)
 	response := buildScriptValidationResponse(id, script.Script, resolver)
+	s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
 	s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
 	writeJSON(w, http.StatusOK, response)
 }
@@ -1468,6 +1470,7 @@ func (s *Server) handleValidateDraftScript(w http.ResponseWriter, r *http.Reques
 			validateStoredExecutionScript(executed),
 			resolver,
 		)
+		s.applyLinkedDataPoolReplayReadiness(&response, executed)
 	} else {
 		response = buildDraftScriptValidationResponseWithVariables(
 			"",
@@ -1475,6 +1478,7 @@ func (s *Server) handleValidateDraftScript(w http.ResponseWriter, r *http.Reques
 			wrapper.Variables,
 			resolver,
 		)
+		s.applyLinkedDataPoolReplayReadiness(&response, script)
 	}
 	response.ValidatedFingerprint = wrapper.Fingerprint
 	if scopeErr == nil {

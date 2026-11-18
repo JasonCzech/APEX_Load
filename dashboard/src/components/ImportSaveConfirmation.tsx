@@ -4,7 +4,7 @@ import { viewToLocationHash } from '../appRouting'
 import { addRecent } from '../desktop/desktopRecents'
 import { savedScenarioBuilderHash } from './importScenario'
 import { importScenarioName } from './useImportScenario'
-import { readGoQuoted } from './linkedDataPoolReplay'
+import { readGoQuoted } from './goQuoted'
 import { type ImportedSaveResult } from './useScriptsAuthoringState'
 
 interface Props {

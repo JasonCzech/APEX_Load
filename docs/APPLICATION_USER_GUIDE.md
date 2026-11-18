@@ -449,42 +449,71 @@ Both are addressed the same way from a script: `{{data.name.column}}`.
 
 A script data source can also **link** a data pool instead of holding rows (type
 `data_pool`, with the data pool's `pool_id`). In the Author page's **Data and parameters**
-tab, use **Link a data pool** to add one, or, for a name the script reads but does not
-hold, open it under **Data a scenario supplies** and choose **Link a data pool**; the linked dataset shows
-the data pool, the columns the script reads and its first rows, and Test data lists the
-script under **Linked by**. A dataset that holds its own rows offers **Move rows to a data
-pool** (creates a data pool from them and links the dataset to it; steps and parameters keep
-reading it by name) and **Use a data pool instead** (replaces its rows with an existing data
-pool that has every column the script reads). A linked dataset offers **Change data pool**
-and **Copy into this script**, which copies the data pool's active rows back into the
-script and stops following it. A parameter that reads a linked dataset can **Add a column
-to this data pool** (editors and project admins); no row has a value for the new column until
-someone fills it in Test data, and runs and replays that read it are refused until then. The script then reads the data pool's
-active rows under its own data source name and row strategy, with no scenario needed:
-a test copies the rows when it is created (a revised copy, including any group it adds,
-reuses the same rows), and a replay or debug session reads up to the first 10,000 rows of
-each linked data pool when it starts, within 8 MiB shared equally among the links (it
-looks at no more than the first 50,000 stored rows, active or not). A link
-can name only a data pool of the script's own project, and a data pool that a script
-links cannot be deleted. Creating a test or starting a replay is refused when the
-linked data pool is archived, has no active rows, or lacks a column the script reads;
+tab, **Add dataset** offers **New dataset in this script** and **Link a data pool…**; for a
+name the script reads but does not hold, open it under **Data a scenario supplies** and
+choose **Link a data pool**. The linked dataset shows the data pool, its row count, the
+columns the script reads with their status, its other columns and its first rows, and Test
+data lists the script under **Linked by** (a data pool that a script links cannot be
+deleted).
+
+A dataset that holds its own rows offers:
+
+- **Move rows to a data pool**: creates a project data pool from the rows and links the
+  dataset to it in one step; steps and parameters keep reading it by name.
+- **Use a data pool instead**: replaces its rows with an existing data pool. The picker marks
+  each data pool **Has every column this script reads** or names the columns it lacks (a
+  missing column blocks the replace). A separate confirm says the script's own rows are
+  removed (Undo structural edit restores them) and offers **Export rows as** CSV (or the
+  dataset's format) to keep a copy first.
+
+A linked dataset offers **Open data pool**, **Change data pool**, **Copy into this script**
+(copies the data pool's active rows back into the script and stops following it) and
+**Delete dataset** (the data pool stays). When the data pool has changed since the link was
+saved it says so: **Update columns** saves the columns the data pool now has, and **Use the
+new name** takes its new name. A parameter that reads a linked dataset can **Add a column to
+this data pool** (editors and project admins). Until rows are filled in, the parameter and
+dataset say `No row has a value for <column> yet. Runs that read it are blocked until rows are
+filled in.`, with **Fill in values** to open the data pool.
+
+Moving rows and adding a column change shared data at once, while the script edit is still
+unsaved. A link that is not saved yet says `This link is not saved yet. Save the script to keep
+it; the data pool stays in Test data either way.`, and leaving the script with unsaved changes
+says which data pools you created stay in Test data. After an undo or a discard, a data pool
+you created in this editor that nothing uses and nobody changed since is offered for
+**Delete data pool** — the next time you open a script in this project, until this page
+reloads. Nothing shared is deleted automatically.
+
+The script then reads the data pool's active rows under its own dataset name and row
+strategy, with no scenario needed. A test copies the rows when it is created (a revised copy,
+including any group it adds, reuses the same rows). Creating a test is refused when the
+compiled script, with its datasets and data pool rows, is larger than a load generator
+accepts (`APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES`, 64 MiB when unset). A replay or debug
+session reads up to the first 10,000 active rows of each linked data pool when it starts,
+within 8 MiB shared equally among the links (it looks at no more than the first 50,000
+stored rows, active or not), and warns when it read only part of one: `replay used the first
+N of M rows`, a `for_each` loop over the dataset that runs only N times, and a parameter whose
+`start_row` is past the rows read. A link can name only a data pool of the script's own
+project. Creating a test or starting a replay is refused when the linked data pool must be
+chosen again, is missing or archived, has no active rows, or lacks a column the script reads;
 a column no row has a value for yet (including one whose cells are all blank) is named as
 such. Saving a script or a scenario is never refused because of a link's data pool.
-Before a replay or debug session starts, its **Checks & readiness** lists each linked
-dataset with the data pool it reads, how many active rows (the rows a run reads) it has and
-which row a single iteration takes (for example `Data pool Customer accounts, 1,204 rows,
-first row for a single iteration.`); a link whose data pool is missing, archived, has no
-active rows or must be chosen again is listed as a problem and the replay does not start.
-The data pools are read again each time **Checks & readiness** opens and on **Recheck**, so
-a data pool restored or refilled in Test data is not refused from an older read. These rows
-stay in view rather than folding into the passed checks, also after a **Recheck**. After the replay, the preflight lists each
-linked dataset with the data pool it read and how many rows (and says when it read only the
-first rows).
+
+Before a replay or debug session starts, its **Checks & readiness** lists each linked dataset
+with the data pool it reads, how many active rows (the rows a run reads) it has and which row
+a single iteration takes (for example `Data pool Customer accounts, 1,204 rows, first row for
+a single iteration.`); a link whose data pool is missing, archived, has no active rows or must
+be chosen again is listed as a problem and the replay does not start. The data pools are read
+again each time **Checks & readiness** opens and on **Recheck**, so a data pool restored or
+refilled in Test data is not refused from an older read. These rows stay in view rather than
+folding into the passed checks; once the controller has judged a link (on **Recheck**, or when
+the replay starts) its own check replaces the editor's, saying how many rows the replay reads
+and whether it read only the first of them.
 
 A scenario that runs the script lists each linked dataset in the **Inputs** of its Data step
 as **From the script: data pool** with the data pool's name. **Override** binds a different
-data pool or live table under the same name for that scenario, and the binding replaces the
-script's link in that scenario's runs.
+data pool or live table under the same name for that scenario; the binding is badged
+**Overrides the script's data pool** and replaces the script's link in that scenario's runs.
+A binding, like a link, blocks a run while a column the script reads has no value in any row.
 
 A script that arrives from elsewhere (a library pull, a GitHub sync, or an import) keeps a
 link whose data pool is in this project. When it updates a script here, a dataset keeps the
@@ -494,11 +523,23 @@ it waits to be chosen again in the script editor, and the pull, sync or import s
 scripts need it: each warning names the script and the dataset (for example `script
 "Checkout": dataset "users" links the data pool "Accounts", which this project does not
 have; choose its data pool again in the script editor`). An import lists these warnings
-when it saves, and `apexctl library import` prints them. A relinked dataset records the
-data pool's declared columns plus the columns of the active rows among its first 1,000 rows. Archiving data pools
-from the Application repository says first how many scripts that link them stop running. Removing a column from a data pool that scripts link asks first and names them:
-a script that reads the column is already refused (no row has a value for it), and once
-the column is gone only removing it from the script, or adding the column back, fixes that.
+when it saves, and `apexctl library import` and `apexctl bruno import` print them. A relinked
+dataset records the data pool's declared columns plus the columns of the active rows among
+its first 1,000 rows. Archiving data pools from the Application repository says first how
+many scripts that link them stop running. Removing a column from a data pool that scripts
+link asks first and names them: a script that reads the column is already refused (no row has
+a value for it), and once the column is gone only removing it from the script, or adding the
+column back, fixes that.
+
+For API clients: `GET /api/v1/data-pools/{id}?run_columns=true` also returns `run_columns`,
+what a run reads of the data pool (its columns, the columns no active row fills, its active
+row count and whether the scan reached its last row). `POST /api/v1/data-pools` accepts a
+client-chosen `id`, so a retried create makes the data pool once (`409` with code
+`data_pool_id_exists` when the id is taken). `DELETE /api/v1/data-pools/{id}` and the rows
+import accept `if_updated_at`, `if_rows_revision` and `if_columns` (a JSON array): the change
+applies only while the data pool is as the client read it, else `409` with code
+`data_pool_changed`. A delete refused because a scenario binds the data pool or a script
+links it answers `409` with code `data_pool_in_use`.
 
 When a binding's alias equals a script data source's name (compared case-insensitively),
 the binding replaces that source for the run, linked data pools included. The save or run is refused when the script

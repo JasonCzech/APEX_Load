@@ -155,7 +155,7 @@ func TestBuildSharedDataSourcesRejectsLegacyWritableModeBeforeReadingRows(t *tes
 	runner.dataPoolStore = spy
 	_, err := runner.buildSharedDataSourcesLocked([]storage.ScenarioDataPoolBinding{{
 		PoolID: "pool-contract", Alias: "customers", AccessMode: "read_write", SelectionStrategy: "sequential",
-	}})
+	}}, newDataPoolLinkResolver(runner.dataPoolStore, storage.DefaultProjectID))
 	if err == nil || !strings.Contains(err.Error(), "invalid executable data pool bindings") || !strings.Contains(err.Error(), "use \"read_only\" or \"live\"") {
 		t.Fatalf("buildSharedDataSourcesLocked error = %v, want explicit read-only execution error", err)
 	}

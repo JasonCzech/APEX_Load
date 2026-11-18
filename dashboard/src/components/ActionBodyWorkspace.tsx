@@ -1,6 +1,6 @@
 import { ActionParameterMenu } from './ScriptEditorActionEditor'
 import type { ActionEditorSelectionState } from './scriptEditorJsonModel'
-import { bodyLanguage, bodyTemplateReferences, extractedBodyReferences } from './actionBodyModel'
+import { bodyLanguage, bodyTemplateReferences, dataColumnReferences, extractedBodyReferences } from './actionBodyModel'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { ReferenceSearch, ReferenceWarnings } from './ReferenceField'
@@ -13,7 +13,6 @@ import { openSearchPanel } from '@codemirror/search'
 import type { ScriptActionDefinition, ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import type { ActionEditorParameterDraft } from './scriptEditorState'
 import { apexCodeMirrorTheme } from './codeMirrorTheme'
-import { dataSourceColumns } from './inlineDataCodec'
 import { sanitizeVarName } from './scriptEditorUtils'
 import { BODY_ENCODING_OPTIONS, knownBodyEncoding } from './bodyEncodings'
 import { MultipartPartsEditor } from './MultipartPartsEditor'
@@ -53,18 +52,18 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
     return () => { document.removeEventListener('mousedown', dismiss); document.removeEventListener('keydown', escape) }
   }, [menu])
   const references = bodyTemplateReferences(action.body || '')
-  const { scope } = useReferenceFieldContext()
+  const { scope, linkedColumns } = useReferenceFieldContext()
   const [picking, setPicking] = useState(false)
   // What exists before this step, when the editor knows the step; else every name the script uses.
   const completions = useMemo(() => (scope
     ? scope.items.map(item => ({ label: item.expression, detail: item.mayBeUnset ? 'may be unset here' : undefined, info: item.detail, type: 'variable', apply: `${item.expression}}}` }))
     : Array.from(new Set([
       ...parameters.map(p => `param.${p.name}`),
-      ...(script?.data_sources || []).flatMap(source => dataSourceColumns(source).filter(Boolean).map(column => `data.${source.name}.${column}`)),
+      ...dataColumnReferences(script?.data_sources, linkedColumns),
       ...extractedBodyReferences(script ? [...(script.init || []), ...script.actions, ...(script.teardown || [])] : [action]),
       ...bodyTemplateReferences(JSON.stringify(script || action)),
       ...['fn.uuid()', 'fn.timestamp.iso8601()', 'fake.email()'],
-    ])).map(label => ({ label, type: 'variable', apply: `${label}}}` }))), [action, parameters, scope, script])
+    ])).map(label => ({ label, type: 'variable', apply: `${label}}}` }))), [action, linkedColumns, parameters, scope, script])
   const insertReference = (expression: string) => {
     setPicking(false)
     const view = viewRef.current

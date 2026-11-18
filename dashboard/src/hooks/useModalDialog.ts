@@ -146,6 +146,8 @@ export function useModalDialog({
         // A search box that clears itself on Escape takes the first press while
         // it holds text; the next Escape closes the dialog.
         if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-escape-clears') && event.target.value !== '') return
+        // A menu open inside the dialog closes itself on Escape, and only itself.
+        if (event.target instanceof Element && event.target.closest('[data-escape-closes-menu]')) return
         event.preventDefault()
         event.stopImmediatePropagation()
         onCloseRef.current?.()

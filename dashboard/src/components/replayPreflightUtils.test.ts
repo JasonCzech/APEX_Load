@@ -9,7 +9,7 @@ import {
   replayReviewGateIssues,
   withRefusedReviewGates,
 } from './replayPreflightUtils'
-import { linkedReplayReads, readGoQuoted, withLinkedDataPoolChecks } from './linkedDataPoolReplay'
+import { linkedReplayReads, withLinkedDataPoolChecks } from './linkedDataPoolReplay'
 
 interface ReadinessParityCase {
   name: string
@@ -67,11 +67,11 @@ describe('buildLocalReplayPreflight', () => {
     ])
     const ready = buildLocalReplayPreflight(linked('pool-ready'), undefined, pools)
     expect(ready.valid).toBe(true)
-    expect(ready.checks?.find(check => check.id === 'linked-data-pool:customers')).toEqual({
-      id: 'linked-data-pool:customers', label: 'Dataset Customers', status: 'pass',
+    expect(ready.checks?.find(check => check.id === 'linked-data-pool:Customers ')).toEqual({
+      id: 'linked-data-pool:Customers ', label: 'Data pool for "Customers "', status: 'pass',
       detail: 'Data pool Customer accounts, 1,204 rows, first row for a single iteration.',
     })
-    expect(buildLocalReplayPreflight(linked('pool-ready', 'random'), undefined, pools).checks?.find(check => check.id === 'linked-data-pool:customers')?.detail)
+    expect(buildLocalReplayPreflight(linked('pool-ready', 'random'), undefined, pools).checks?.find(check => check.id === 'linked-data-pool:Customers ')?.detail)
       .toBe('Data pool Customer accounts, 1,204 rows, a random row for a single iteration.')
     for (const [poolId, problem] of [
       ['pool-archived', 'Data source Customers links the data pool Customer accounts, which is archived.'],
@@ -82,7 +82,7 @@ describe('buildLocalReplayPreflight', () => {
       const refused = buildLocalReplayPreflight(linked(poolId), undefined, pools)
       expect(refused.valid).toBe(false)
       expect(refused.data_source_issues).toEqual([problem])
-      expect(refused.checks?.find(check => check.id === 'linked-data-pool:customers')).toMatchObject({ status: 'fail', detail: problem })
+      expect(refused.checks?.find(check => check.id === 'linked-data-pool:Customers ')).toMatchObject({ status: 'fail', detail: problem })
       // Said once: not again in the data sources check or the warnings.
       expect(refused.checks?.find(check => check.id === 'data_sources')?.detail).not.toContain(problem)
       expect(refused.warnings || []).not.toContain(problem)
@@ -112,42 +112,29 @@ describe('buildLocalReplayPreflight', () => {
     expect(merged.checks?.map(check => check.id)).toEqual(['validation', 'linked-data-pool:users', 'linked-data-pool:orders'])
     expect(merged.data_source_issues).toEqual(['Data source users links the data pool Users, which is archived.'])
     // The controller's own check for a dataset wins.
-    const judged = withLinkedDataPoolChecks({ ...server, checks: [...server.checks!, { id: 'linked-data-pool:users', label: 'Dataset users', status: 'pass', detail: 'Reads 3 rows of the data pool "Users".' }] }, reads)
+    const judged = withLinkedDataPoolChecks({ ...server, checks: [...server.checks!, { id: 'linked-data-pool:users', label: 'Data pool for "users"', status: 'pass', detail: 'Replay reads all 3 rows of the data pool "Users".' }] }, reads)
     expect(judged.valid).toBe(true)
     expect(judged.checks?.filter(check => check.id === 'linked-data-pool:users')).toHaveLength(1)
-    expect(judged.checks?.find(check => check.id === 'linked-data-pool:users')?.detail).toBe('Reads 3 rows of the data pool "Users".')
-    // So does a refusal of its naming the dataset.
-    const refused = withLinkedDataPoolChecks({ ...server, valid: false, issues: ['data source "users" links the data pool "Users", which is archived'] }, reads)
-    expect(refused.checks?.map(check => check.id)).toEqual(['validation', 'linked-data-pool:orders'])
-    expect(refused.data_source_issues).toBeUndefined()
+    expect(judged.checks?.find(check => check.id === 'linked-data-pool:users')?.detail).toBe('Replay reads all 3 rows of the data pool "Users".')
+
   })
 
-  it('knows a controller refusal by reading the name Go quoted back, untrimmed and escaped', () => {
+  it('leaves a dataset the controller judged, refused or not, to its own check', () => {
     const named = (name: string): ScriptDefinition => ({
       ...baseScript,
       data_sources: [{ name, type: 'data_pool', pool_id: 'pool-archived', pool_name: 'Users', strategy: 'sequential', first_row_header: false }],
     })
     const pools = new Map([['pool-archived', { name: 'Users', archived: true, activeRows: 3 }]])
     const base: ReplayPreflight = { valid: false, action_count: 1, expected_action_count: 1, data_source_count: 1, parameter_count: 0, browser_required: false, checks: [] }
-    // Each name with the quoting Go's %q gives it (confirmed with fmt.Printf("%q")).
-    const cases: Array<[string, string]> = [
-      ['Customers ', String.raw`"Customers "`],
-      ['Cust"om\\ers', String.raw`"Cust\"om\\ers"`],
-      ['a\u200bb\u2028c\ufeffd\u3000e\ue000f\u{e0001}g\u00a0h\u00ad', String.raw`"a\u200bb\u2028c\ufeffd\u3000e\ue000f\U000e0001g\u00a0h\u00ad"`],
-      ['Zo\u00eb\tx\x01', String.raw`"Zoë\tx\x01"`],
-    ]
-    for (const [name, quoted] of cases) {
-      expect(readGoQuoted(quoted, 0)).toEqual({ value: name, end: quoted.length })
-      const refused = withLinkedDataPoolChecks({ ...base, issues: [`data source ${quoted} links the data pool "Users", which is archived`] }, linkedReplayReads(named(name), pools))
-      expect(refused.checks).toEqual([])
-      expect(refused.data_source_issues).toBeUndefined()
-    }
-    // A trimmed spelling is another name: the editor's own check stands.
-    const other = withLinkedDataPoolChecks({ ...base, issues: ['data source "Customers" links the data pool "Users", which is archived'] }, linkedReplayReads(named('Customers '), pools))
-    expect(other.checks?.map(check => check.id)).toEqual(['linked-data-pool:customers'])
-    expect(readGoQuoted(String.raw`"unterminated`, 0)).toBeNull()
-    // Go writes a byte of invalid UTF-8 as \xNN; its JSON carries each as U+FFFD.
-    expect(readGoQuoted(String.raw`"a\xff\xfeb\x7f"`, 0)?.value).toBe('a\ufffd\ufffdb\x7f')
+    // The controller's check id is the dataset's name as stored, spaces included.
+    const refusal = 'data source "Customers " links the data pool "Users", which is archived'
+    const judged = withLinkedDataPoolChecks({ ...base, issues: [refusal], checks: [{ id: 'linked-data-pool:Customers ', label: 'Data pool for "Customers "', status: 'fail', detail: refusal }] }, linkedReplayReads(named('Customers '), pools))
+    expect(judged.checks?.map(check => check.detail)).toEqual([refusal])
+    expect(judged.data_source_issues).toBeUndefined()
+    // An older controller that names no check: the editor's own check and blocker stand.
+    const older = withLinkedDataPoolChecks({ ...base, issues: [refusal] }, linkedReplayReads(named('Customers '), pools))
+    expect(older.checks?.map(check => check.id)).toEqual(['linked-data-pool:Customers '])
+    expect(older.data_source_issues).toEqual(['Data source Customers links the data pool Users, which is archived.'])
   })
 
   it('refuses a database driver this build does not link, as the server preflight does', () => {

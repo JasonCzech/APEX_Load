@@ -37,6 +37,11 @@ SESSION_OVERRIDE_HINT = (
     "and explicit iterations, ignore_think_time and continue_on_error win over it. "
     f"Rules: {RUNTIME_OVERRIDE_REFERENCE}."
 )
+LINKED_DATA_POOL_REPLAY_HINT = (
+    "A dataset of type data_pool reads a bounded sample of its linked data pool: the first active rows, up to 10,000 rows and 8 MiB across the script's links; "
+    "the preflight's linked-data-pool:<dataset> check and warnings say how many of the data pool's rows were read, and a missing, archived or empty data pool, "
+    "or a column no row has a value for, refuses the start."
+)
 PLAN_ENTRY_HINT = (
     "Each entries[].runtime_overrides row merges onto the scenario's runtime defaults. " + RUNTIME_ROW_HINT + " "
     "Credentials in it must be {{secret.NAME}} references: a typed credential, a [REDACTED] value read back from a masked plan, "
@@ -114,18 +119,18 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("release_sla_waiver_create", "POST", "/releases/{id}/sla-governance/waivers", f"{DESTRUCTIVE} Create an SLA waiver.", True, True),
 
     EndpointTool("script_list", "GET", "/scripts", f"{READ} List scripts.", default_project=True),
-    EndpointTool("script_create", "POST", "/scripts", f"{WRITE} Create a script.", True, False, True),
+    EndpointTool("script_create", "POST", "/scripts", f"{WRITE} Create a script. A data_sources entry may be type data_pool with pool_id (a data pool in the script's project), optional pool_name and columns, and strategy, and no rows of its own: tests copy the data pool's active rows when they are created, and a scenario binding with the same name replaces it.", True, False, True),
     EndpointTool("script_archive", "POST", "/scripts/{id}/archive", f"{WRITE} Archive a script; provide its current updated_at in body.", True),
     EndpointTool("script_restore", "POST", "/scripts/{id}/restore", f"{WRITE} Restore a script; provide its current updated_at in body.", True),
     EndpointTool("script_get", "GET", "/scripts/{id}", f"{READ} Get a script. Use query.view=authoring to read its editable projection and response etag for a conditional save."),
-    EndpointTool("script_update", "PUT", "/scripts/{id}", f"{WRITE} Update a script. Pass if_match with the etag from script_get(query.view=authoring); required when the project requires conditional saves. A 412 requires reading and reconciling the current document, not retrying automatically.", True),
+    EndpointTool("script_update", "PUT", "/scripts/{id}", f"{WRITE} Update a script. A data_sources entry may be type data_pool with pool_id (a data pool in the script's project), optional pool_name and columns, and strategy, and no rows of its own. Pass if_match with the etag from script_get(query.view=authoring); required when the project requires conditional saves. A 412 requires reading and reconciling the current document, not retrying automatically.", True),
     EndpointTool("script_delete", "DELETE", "/scripts/{id}", f"{DESTRUCTIVE} Delete a script.", True, True),
     EndpointTool("script_move", "PATCH", "/scripts/{id}/move", f"{WRITE} Move a script.", True),
     EndpointTool("script_recording_status", "GET", "/scripts/{id}/recording/status", f"{READ} Check whether a recorded baseline exists for a script."),
     EndpointTool("script_diagnose_replay", "POST", "/scripts/{id}/diagnose-replay", f"{WRITE} Diff a replay against the script's recorded baseline and return ranked correlation repair suggestions.", True),
     EndpointTool("script_validate_draft", "POST", "/scripts/validate", "Validate a draft script without saving."),
-    EndpointTool("script_replay_draft", "POST", "/scripts/replay", f"{WRITE} Replay a draft script. {SESSION_OVERRIDE_HINT}", True, False, True),
-    EndpointTool("script_browser_replay_draft", "POST", "/scripts/browser-replay/sessions", f"{WRITE} Start draft browser replay. {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_replay_draft", "POST", "/scripts/replay", f"{WRITE} Replay a draft script. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_browser_replay_draft", "POST", "/scripts/browser-replay/sessions", f"{WRITE} Start draft browser replay. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True, False, True),
     EndpointTool("script_browser_to_http_preview", "POST", "/scripts/browser-to-http/preview", "Preview browser-to-HTTP conversion."),
     EndpointTool("script_authoring_capabilities", "GET", "/scripts/authoring/capabilities", f"{READ} Get authoring capabilities."),
     EndpointTool("script_authoring_templates", "GET", "/scripts/authoring/templates", f"{READ} Get authoring templates."),
@@ -138,8 +143,8 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("script_authoring_session_approve", "POST", "/scripts/authoring/sessions/{id}/approve", f"{WRITE} Approve and promote an authoring session.", True),
     EndpointTool("script_authoring_correlation_preview", "POST", "/scripts/authoring/sessions/{id}/correlations/preview", "Preview or apply authoring correlation repair; use payload.apply=false unless confirmed."),
     EndpointTool("script_validate_saved", "POST", "/scripts/{id}/validate", "Validate a saved script."),
-    EndpointTool("script_replay_saved", "POST", "/scripts/{id}/replay", f"{WRITE} Replay a saved script. {SESSION_OVERRIDE_HINT}", True),
-    EndpointTool("script_browser_replay_saved", "POST", "/scripts/{id}/browser-replay/sessions", f"{WRITE} Start saved-script browser replay. {SESSION_OVERRIDE_HINT}", True),
+    EndpointTool("script_replay_saved", "POST", "/scripts/{id}/replay", f"{WRITE} Replay a saved script. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True),
+    EndpointTool("script_browser_replay_saved", "POST", "/scripts/{id}/browser-replay/sessions", f"{WRITE} Start saved-script browser replay. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True),
     EndpointTool("script_export", "POST", "/scripts/{id}/export", f"{WRITE} Export a script artifact from the controller.", True),
     EndpointTool("script_download", "GET", "/scripts/{id}/download", f"{READ} Download a script."),
     EndpointTool("script_runtime_settings_report", "GET", "/scripts/{id}/runtime-settings/report", f"{READ} Get script runtime settings report."),
@@ -166,7 +171,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("scenario_list", "GET", "/scenarios", f"{READ} List scenarios.", default_project=True),
     EndpointTool("scenario_create", "POST", "/scenarios", f"{WRITE} Create a scenario. Supply per-group parameter overrides at groups[].parameter_overrides as {{param: patch}} (sparse dsl.ParameterPatch map). A data binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Use scenario_effective_inputs to preview each group's data sources and effective parameters across layers before saving. payload.runtime_settings is the scenario's row and payload.groups[].runtime_settings each group's. {RUNTIME_ROW_HINT}", True, False, True),
     EndpointTool("scenario_validate_load_model", "POST", "/scenarios/validate-load-model", "Validate a scenario load model without saving."),
-    EndpointTool("scenario_effective_inputs", "POST", "/scenarios/effective-inputs", f"{READ} Preview each group's data sources and effective parameters for a scenario draft, with optional plan_entry and run layers. Note: run.data_pools (and plan_entry.data_pools) overlay base bindings by alias for preview convenience, whereas POST /tests payload.data_pools (when non-nil, including []) replaces the scenario's complete binding list."),
+    EndpointTool("scenario_effective_inputs", "POST", "/scenarios/effective-inputs", f"{READ} Preview each group's data sources and effective parameters for a scenario draft, with optional plan_entry and run layers. A script dataset that links a data pool appears with source data_pool and layer script (a binding of the same name replaces it); issue codes for it are data_pool_link_unresolved, data_pool_link_unavailable (missing or not in the project), data_pool_link_archived, data_pool_link_empty, data_pool_link_unreadable and data_pool_link_missing_column, and binding_empty_column marks a bound column no active row has a value for. Note: run.data_pools (and plan_entry.data_pools) overlay base bindings by alias for preview convenience, whereas POST /tests payload.data_pools (when non-nil, including []) replaces the scenario's complete binding list."),
     EndpointTool("scenario_archive", "POST", "/scenarios/{id}/archive", f"{WRITE} Archive a scenario; provide its current updated_at in body.", True),
     EndpointTool("scenario_restore", "POST", "/scenarios/{id}/restore", f"{WRITE} Restore a scenario; provide its current updated_at in body.", True),
     EndpointTool("scenario_get", "GET", "/scenarios/{id}", f"{READ} Get a scenario. Use query.view=authoring to read its editable projection and response etag for a conditional save."),
@@ -177,7 +182,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("scenario_results", "GET", "/scenarios/{id}/results", f"{READ} List scenario runs/results."),
     EndpointTool("scenario_runtime_settings_report", "GET", "/scenarios/{id}/runtime-settings/report", f"{READ} Get scenario runtime settings report."),
     EndpointTool("scenario_data_pools", "GET", "/scenarios/{id}/data-pools", f"{READ} List scenario data-pool bindings."),
-    EndpointTool("scenario_data_pools_update", "PUT", "/scenarios/{id}/data-pools", f"{WRITE} Update scenario data-pool bindings. A binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced). Re-run scenario_effective_inputs after updating pools to verify bindings and column coverage.", True),
+    EndpointTool("scenario_data_pools_update", "PUT", "/scenarios/{id}/data-pools", f"{WRITE} Update scenario data-pool bindings. A binding whose alias matches a non-file script data source replaces it (file sources cannot be replaced), including a script dataset that links a data pool (type data_pool). Re-run scenario_effective_inputs after updating pools to verify bindings and column coverage.", True),
     EndpointTool("scenario_schedule_list", "GET", "/scenarios/{id}/schedules", f"{READ} List scenario schedules."),
     EndpointTool("scenario_schedule_create", "POST", "/scenarios/{id}/schedules", f"{WRITE} Create a scenario schedule.", True),
     EndpointTool("scenario_schedule_update", "PUT", "/scenarios/{id}/schedules/{schedule_id}", f"{WRITE} Update a scenario schedule.", True),
@@ -376,10 +381,10 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("results_imports", "GET", "/results/imports", f"{READ} List external result imports.", default_project=True),
 
     # Unified Script Debugger & Replay Session Tools
-    EndpointTool("script_debug_session_start_draft", "POST", "/scripts/debug/sessions", f"{WRITE} Start an interactive script debug session for a draft script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace). {SESSION_OVERRIDE_HINT}", True, False, True),
-    EndpointTool("script_debug_session_start_saved", "POST", "/scripts/{id}/debug/sessions", f"{WRITE} Start an interactive script debug session for a saved script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace). Pass payload.expected_content_revision to refuse (409) a script that changed since it was read. {SESSION_OVERRIDE_HINT}", True),
-    EndpointTool("script_replay_session_start_draft", "POST", "/scripts/replay/sessions", f"{WRITE} Start an asynchronous replay session for a draft script. {SESSION_OVERRIDE_HINT}", True, False, True),
-    EndpointTool("script_replay_session_start_saved", "POST", "/scripts/{id}/replay/sessions", f"{WRITE} Start an asynchronous replay session for a saved script. Pass payload.expected_content_revision to refuse (409) a script that changed since it was read. {SESSION_OVERRIDE_HINT}", True),
+    EndpointTool("script_debug_session_start_draft", "POST", "/scripts/debug/sessions", f"{WRITE} Start an interactive script debug session for a draft script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace). {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_debug_session_start_saved", "POST", "/scripts/{id}/debug/sessions", f"{WRITE} Start an interactive script debug session for a saved script (supports breakpoints, step-through, log_level='debug'|'trace', and runtime_profile.network_trace). Pass payload.expected_content_revision to refuse (409) a script that changed since it was read. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True),
+    EndpointTool("script_replay_session_start_draft", "POST", "/scripts/replay/sessions", f"{WRITE} Start an asynchronous replay session for a draft script. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True, False, True),
+    EndpointTool("script_replay_session_start_saved", "POST", "/scripts/{id}/replay/sessions", f"{WRITE} Start an asynchronous replay session for a saved script. Pass payload.expected_content_revision to refuse (409) a script that changed since it was read. {LINKED_DATA_POOL_REPLAY_HINT} {SESSION_OVERRIDE_HINT}", True),
     EndpointTool("replay_session_get", "GET", "/replay/sessions/{session_id}", f"{READ} Get a replay or debug session's status, step events, snapshots, protocol_evidence.network_trace, and DEBUG/TRACE log entries."),
     EndpointTool("replay_session_export", "GET", "/replay/sessions/{session_id}/export", f"{READ} Export a replay or debug session artifact; pass query.format='json'|'har'|'log' ('log' exports full DEBUG/TRACE wire and transport logs)."),
     EndpointTool("replay_session_pause", "POST", "/replay/sessions/{session_id}/pause", f"{WRITE} Pause a running replay or debug session at the next step boundary.", True),

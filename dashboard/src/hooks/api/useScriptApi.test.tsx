@@ -903,10 +903,12 @@ describe('useScriptApi import wrappers', () => {
   it('encodes a data pool id from a draft in every data pool path', async () => {
     ;(request as Mock).mockReset()
     ;(request as Mock).mockResolvedValue({})
-    await api.getDataPool('pool/../x?y', { limit: 1, activeTotal: true })
-    expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F..%2Fx%3Fy?limit=1&active_total=true')
+    await api.getDataPool('pool/../x?y', { limit: 1, runColumns: true })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F..%2Fx%3Fy?limit=1&run_columns=true')
     await api.deleteDataPoolRow('pool/1', 'row#2')
     expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1/rows/row%232', { method: 'DELETE' })
+    await api.deleteDataPool('pool/1')
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1', { method: 'DELETE' })
   })
 
   it('keeps data-pool exports as blobs instead of materializing a second text copy', async () => {

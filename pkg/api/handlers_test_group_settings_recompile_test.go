@@ -320,6 +320,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 		"unreadableRuntimeSettings":   "a run whose stored group row cannot be read is refused before it starts and cannot be restored for execution, so a started group never carries one into a recompile",
 		"dataPoolLinks":               "the recompile passes the prior group as its revision source, so links reuse the rows the test copied instead of reading the data pool again",
 		"deferDataPoolLinks":          "set only while validating a load model, never for run compilation",
+		"linkedRowsSource":            "the recompile passes the prior group as its revision source, which the link resolver prefers, so the rows that group copied are reused without it",
 	}
 	entryType := reflect.TypeOf(CreateGroupEntry{})
 	for i := 0; i < entryType.NumField(); i++ {

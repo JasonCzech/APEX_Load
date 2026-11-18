@@ -2,41 +2,36 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useScriptApi } from '../hooks/api/useScriptApi'
 import { useMaybeApi } from '../hooks/useMaybeApi'
-import type { SharedDataPool } from '../types/dataPools'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
+import { datasetPoolCSV } from './datasetPoolMoveModel'
 import { summarizeInlineData } from './inlineDataCodec'
 import type { LinkDataPoolMode } from './LinkDataPoolDialog'
 import type { LinkDataPoolDialogMountProps } from './LinkDataPoolDialogMount'
 import type { DataPoolLinking } from './LinkedDatasetWorkspace'
 import {
-  dataPoolColumns,
-  isActiveDataPoolRow,
   isLinkedDataset,
+  linkedDatasetFor,
   parameterColumnForLink,
   sameDataset,
   tableStepNameProblem,
 } from './linkedDatasetModel'
-import type { DataPoolManageAccess } from './useCanManageDataPools'
-import { rowsToCSV } from './ux/dataRowGridModel'
+import type { MoveDatasetToPoolDialogProps } from './MoveDatasetToPoolDialog'
+import type { LinkedColumns } from './referenceScopeModel'
+import { DATA_POOL_ACCESS_REASON, type DataPoolManageAccess } from './useCanManageDataPools'
+import { invalidateDataPools } from './useDataPools'
+import { useLinkedDataPools } from './useLinkedDataPools'
+import type { ScriptPoolSessionLedger } from './useScriptPoolSessionLedger'
 import { confirmAction } from './ux/confirmAction'
 
-/** The most a dataset copied into a script may hold, as the editor's own file import allows. */
-export const COPY_INTO_SCRIPT_MAX_BYTES = 8 * 1024 * 1024
-const COPY_PAGE_ROWS = 100
 
 const CHANGED_MESSAGE = 'The datasets changed while this was running, so nothing was replaced. Try again.'
-
-function isConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { status?: unknown }).status === 409
-}
 
 /** "the data pool Users", or "the data pool" when the link has no name. */
 const namedPool = (source: Pick<ScriptDataSource, 'pool_name'>) => {
   const name = (source.pool_name || '').trim()
   return name ? `the data pool ${name}` : 'the data pool'
 }
-const NamedPool = (source: Pick<ScriptDataSource, 'pool_name'>) => `T${namedPool(source).slice(1)}`
 
 export interface ScriptDataPoolLinkingOptions {
   projectId: string | null | undefined
@@ -54,64 +49,87 @@ export interface ScriptDataPoolLinkingOptions {
   onReplaced?: (index: number, source: ScriptDataSource, message: string, navigate: boolean) => void
   /** Reports an edit done where the author is (a parameter was pointed at a new link). */
   onNotice?: (message: string) => void
-  /** Why the dataset at index cannot be replaced now (edits not applied yet), or ''. */
+  /** Why the dataset at index cannot be replaced now (data edits not applied yet), or ''. */
   replaceBlocker?: (index: number) => string
-  /** Why no structural edit can land now (unapplied Source edits), or ''. Checked when a background copy finishes. */
+  /**
+   * Why no structural edit can land now (unapplied Source edits would be
+   * overwritten), or ''. Checked before every action starts, before it
+   * changes shared data, and again when it lands.
+   */
   editBlocker?: () => string
   openDataPool: (poolId: string) => void
   /** Changes when a data pool may have changed; linked views read again. */
   refreshKey?: number
-  /** Opens Test data to create a data pool, for viewers who may. */
+  /** Opens Test data to create a data pool. Offered disabled, with the reason, when the viewer may not. */
   createDataPool?: () => void
   /** Downloads the rows a local dataset holds (before a data pool replaces them). */
   exportRows?: (source: ScriptDataSource, index: number) => void
-  /** The script being edited (its id, or its project when new): data pools noted as created belong to it. */
+  /** The script being edited: its id, or '' for a new one. */
   scope?: string
   /** Whether the viewer may change data pools (create one, add a column). */
   manageAccess?: DataPoolManageAccess
+  /** Checks the viewer's access again after a failed check. */
+  retryManageAccess?: () => void
+  /** The shared data this unsaved edit changed: data pools created, columns added. */
+  ledger?: ScriptPoolSessionLedger
   /** Reports a failure the editor shows. */
   onError?: (message: string) => void
 }
 
-/** The editor's linking of datasets to project data pools: what the data dialog offers, and the dialog itself. */
-export function useScriptDataPoolLinking({
-  projectId,
-  readOnly,
-  script,
-  replaceScript,
-  onLinked,
-  onReplaced,
-  onNotice,
-  replaceBlocker,
-  editBlocker,
-  openDataPool,
-  refreshKey = 0,
-  createDataPool,
-  exportRows,
-  scope = '',
-  manageAccess = 'denied',
-  onError,
-}: ScriptDataPoolLinkingOptions): {
+export interface ScriptDataPoolLinkingResult {
   linking: DataPoolLinking | undefined
   dialog: LinkDataPoolDialogMountProps | null
-  /** Records a data pool made while editing (Move rows), so its link says so. */
-  noteCreatedDataPool: (poolId: string) => void
+  /** The Move rows dialog while it is open. */
+  moveDialog: MoveDatasetToPoolDialogProps | null
+  /** Opens Move rows for the dataset at index. */
+  startMove: (index: number) => void
   /**
    * Turns the dataset at index into source, in place, when it is still the
    * dataset `expected` names. Returns false (and reports why, as changedMessage
    * when given) when it is not.
    */
   replaceWithLink: (index: number, expected: ScriptDataSource, source: ScriptDataSource, message: string, changedMessage?: string, navigate?: boolean) => boolean
-} {
+  /** What steps can read from each link's data pool now, for autocomplete and checks. */
+  linkedColumns: LinkedColumns
+}
+
+/** The editor's linking of datasets to project data pools: what the data dialog offers, and its dialogs. */
+export function useScriptDataPoolLinking({
+  projectId,
+  readOnly,
+  script,
+  refreshKey = 0,
+  scope = '',
+  manageAccess = 'denied',
+  ledger,
+  ...callbackOptions
+}: ScriptDataPoolLinkingOptions): ScriptDataPoolLinkingResult {
+  // The editor's callbacks are new every render: read through a ref, so what the views get stays stable.
+  const callbacks = useRef(callbackOptions)
+  callbacks.current = callbackOptions
+  const onError = useCallback((message: string) => callbacks.current.onError?.(message), [])
+  const onNotice = useCallback((message: string) => callbacks.current.onNotice?.(message), [])
+  const onLinked = useCallback((index: number, source: ScriptDataSource) => callbacks.current.onLinked(index, source), [])
+  const onReplaced = useCallback((index: number, source: ScriptDataSource, message: string, navigate: boolean) => callbacks.current.onReplaced?.(index, source, message, navigate), [])
+  const replaceScript = useCallback((next: ScriptDefinition, before: ScriptDefinition) => callbacks.current.replaceScript(next, before), [])
+  const replaceBlocker = useCallback((index: number) => callbacks.current.replaceBlocker?.(index) || '', [])
+  const editBlocker = useCallback(() => callbacks.current.editBlocker?.() || '', [])
+  const openDataPool = useCallback((poolId: string) => callbacks.current.openDataPool(poolId), [])
+  const retryManageAccess = useCallback(() => callbacks.current.retryManageAccess?.(), [])
+  const hasRetry = Boolean(callbackOptions.retryManageAccess)
+  const createDataPool = callbackOptions.createDataPool
+  const exportRows = callbackOptions.exportRows
   const api = useMaybeApi()
   const { getDataPool: scriptGetDataPool } = useScriptApi()
   const getDataPool = api?.getDataPool ?? scriptGetDataPool
   const [mode, setMode] = useState<LinkDataPoolMode | null>(null)
-  // Data pools created while editing this script; another script starts with none.
-  const [createdState, setCreatedState] = useState<{ scope: string; ids: ReadonlySet<string> }>({ scope, ids: new Set() })
-  const created = useMemo<ReadonlySet<string>>(() => (createdState.scope === `${projectId || ''}:${scope}` ? createdState.ids : new Set()), [createdState, projectId, scope])
-  // The copy running, and the script it started in: another script shows none.
-  const [copying, setCopying] = useState<{ scope: string; index: number } | null>(null)
+  // The dataset Move rows started from, and the script it started in.
+  const [moving, setMoving] = useState<{ index: number; source: ScriptDataSource; scope: string; projectId: string } | null>(null)
+  // What steps can read from each link's data pool now, for autocomplete and checks.
+  const linkedColumns = useLinkedDataPools(projectId, script.data_sources, refreshKey)
+  const copyScope = `${projectId || ''}:${scope}`
+  // The copy running: the script it started in and the dataset it copies. Another script shows none.
+  const [copying, setCopying] = useState<{ scope: string; source: ScriptDataSource } | null>(null)
   // The script a running copy started in, if any: a copy in another script does not hold this one up.
   const copyingRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
@@ -121,6 +139,27 @@ export function useScriptDataPoolLinking({
   }, [])
   const scriptRef = useRef(script)
   scriptRef.current = script
+  const readOnlyRef = useRef(readOnly)
+  readOnlyRef.current = readOnly
+  const scopeRef = useRef(copyScope)
+  scopeRef.current = copyScope
+  const editBlockerRef = useRef(editBlocker)
+  editBlockerRef.current = editBlocker
+  const ledgerRef = useRef(ledger)
+  ledgerRef.current = ledger
+
+  /** Reports (to report, or the editor) and answers true when unapplied Source edits would be overwritten. */
+  const blocked = useCallback((prefix = '', report?: (message: string) => void) => {
+    const blocker = editBlockerRef.current?.() || ''
+    if (blocker) (report ?? onError)(`${prefix}${blocker}`)
+    return Boolean(blocker)
+  }, [onError])
+
+  // Another script (or project) now: a flow started in the last one does not carry over.
+  useEffect(() => {
+    setMode(null)
+    setMoving(null)
+  }, [copyScope])
 
   const replaceWithLink = useCallback((index: number, expected: ScriptDataSource, source: ScriptDataSource, message: string, changedMessage?: string, navigate = true) => {
     const current = scriptRef.current
@@ -135,92 +174,42 @@ export function useScriptDataPoolLinking({
     return true
   }, [onError, onReplaced, replaceScript])
 
-  const createdScope = `${projectId || ''}:${scope}`
-  const scopeRef = useRef(createdScope)
-  scopeRef.current = createdScope
-  const noteCreatedDataPool = useCallback((poolId: string) => {
-    setCreatedState(previous => ({ scope: createdScope, ids: new Set([...(previous.scope === createdScope ? previous.ids : []), poolId]) }))
-  }, [createdScope])
-
   const copyIntoScript = useCallback(async (index: number) => {
     if (copyingRef.current === scopeRef.current) return
     const source = scriptRef.current.data_sources?.[index]
     if (!source || !isLinkedDataset(source) || !source.pool_id) return
-    const poolId = source.pool_id
+    if (blocked()) return
     const accepted = await confirmAction(
       `Copy the active rows of ${namedPool(source)} into this script as ${source.name}? The dataset stops following the data pool: later changes to it will not reach this script.`,
       { title: 'Copy into this script?', confirmLabel: 'Copy rows' },
     )
     if (!accepted || copyingRef.current === scopeRef.current) return
-    const startBlocker = editBlocker?.()
-    if (startBlocker) {
-      onError?.(startBlocker)
-      return
-    }
+    if (blocked()) return
     const startedIn = scopeRef.current
     copyingRef.current = startedIn
-    setCopying({ scope: startedIn, index })
+    setCopying({ scope: startedIn, source })
     try {
-      // The rows a test would copy: every active row, read page by page.
-      const tooLarge = () => onError?.(`${NamedPool(source)} is too large to copy into a script (limit 8 MB). Keep the link, or export it from Test data.`)
-      const encoder = new TextEncoder()
-      const active: Array<Record<string, string>> = []
-      let bytes = 0
-      let pool: SharedDataPool | null = null
-      let cursor = ''
-      for (;;) {
-        const page = await getDataPool(poolId, { limit: COPY_PAGE_ROWS, cursor })
-        // The editor closed or moved to another script: stop reading.
-        if (!mountedRef.current || scopeRef.current !== startedIn) return
-        pool = page.data_pool
-        for (const row of page.rows || []) {
-          if (!isActiveDataPoolRow(row)) continue
-          const data = row.data || {}
-          // A running estimate stops early; the file itself is measured below.
-          bytes += Object.values(data).reduce((size, value) => size + encoder.encode(value).length + 1, 1)
-          if (bytes > COPY_INTO_SCRIPT_MAX_BYTES) {
-            tooLarge()
-            return
-          }
-          active.push(data)
-        }
-        if (!page.has_more) break
-        // More rows with no way to ask for them: stop rather than copy part of the data pool.
-        if (!page.next_cursor) throw new Error(`${NamedPool(source)} did not say how to read its next rows. Try again.`)
-        cursor = page.next_cursor
-      }
-      if (active.length === 0) {
-        onError?.(`${NamedPool(source)} has no active rows to copy. Keep the link, or add rows in Test data.`)
-        return
-      }
-      const columns = dataPoolColumns(pool, active.map(data => ({ data })))
-      const text = rowsToCSV(columns, active)
-      if (encoder.encode(text).length > COPY_INTO_SCRIPT_MAX_BYTES) {
-        tooLarge()
-        return
-      }
-      // The copy lands where the author is now: the same script, no Source edits waiting, and the link's strategy as it is now.
-      if (scopeRef.current !== startedIn) return
-      const blocker = editBlocker?.()
-      if (blocker) {
-        onError?.(`The rows of ${namedPool(source)} were not copied: ${blocker}`)
-        return
-      }
-      const now = scriptRef.current.data_sources?.[index]
-      const copy: ScriptDataSource = { name: source.name, type: 'csv', strategy: now?.strategy || source.strategy || 'sequential', first_row_header: true, inline_data: text }
-      const rows = active.length
-      replaceWithLink(index, source, copy, `Copied ${rows.toLocaleString()} row${rows === 1 ? '' : 's'} of ${namedPool(source)} into ${source.name}. Undo structural edit links it again.`, undefined, false)
+      // The copy itself loads on first use: most edits never copy rows.
+      const { copyLinkedRowsIntoScript } = await import('./linkedRowsCopy')
+      await copyLinkedRowsIntoScript({
+        index, source, startedIn, getDataPool, blocked, replaceWithLink,
+        scope: () => scopeRef.current,
+        onError: message => onError?.(message),
+        mounted: () => mountedRef.current,
+        readOnly: () => readOnlyRef.current,
+        sources: () => scriptRef.current.data_sources || [],
+      })
     } catch (error) {
-      // A copy from a script the editor no longer shows reports nothing here.
+      // The copy could not load: said only in the script it started in.
       if (!mountedRef.current || scopeRef.current !== startedIn) return
-      onError?.(isConflict(error)
-        ? `${NamedPool(source)} changed while its rows were being read. Try again.`
-        : getErrorMessage(error, 'Could not copy the data pool\'s rows.'))
+      onError?.(getErrorMessage(error, 'Could not copy the data pool\'s rows.'))
     } finally {
       if (copyingRef.current === startedIn) copyingRef.current = null
       if (mountedRef.current) setCopying(current => (current?.scope === startedIn ? null : current))
     }
-  }, [editBlocker, getDataPool, onError, replaceWithLink])
+  }, [blocked, getDataPool, onError, replaceWithLink])
+
+  const createBlocker = manageAccess === 'allowed' ? '' : DATA_POOL_ACCESS_REASON[manageAccess]
 
   const linking = useMemo<DataPoolLinking | undefined>(() => {
     if (!projectId) return undefined
@@ -228,20 +217,29 @@ export function useScriptDataPoolLinking({
     return {
       projectId,
       refreshKey,
-      createdDataPools: created,
+      linkedColumns,
       manageAccess,
-      copyingIndex: copying && copying.scope === createdScope ? copying.index : null,
-      onLinkNew: readOnly ? undefined : then => setMode({ kind: 'add', then }),
+      retryManageAccess: hasRetry ? retryManageAccess : undefined,
+      editBlocker,
+      copyingSource: copying && copying.scope === copyScope ? copying.source : null,
+      linkNotSaved: ledger?.linkNotSaved,
+      recordAddedColumn: ledger?.recordAddedColumn,
+      sessionOffers: ledger?.offers,
+      onDeleteSessionPool: ledger ? poolId => { void ledger.deletePool(poolId) } : undefined,
+      onKeepSessionPool: ledger?.keepPool,
+      onRecheckSessionPool: ledger?.recheckPool,
+      // A refusal goes to onRefused when the caller shows it itself (the Add parameter dialog), else to the editor.
+      onLinkNew: readOnly ? undefined : (then, onRefused) => { if (!blocked('', onRefused)) setMode({ kind: 'add', then, onRefused }) },
       onLinkForParameter: readOnly ? undefined : parameterIndex => {
         const parameter = scriptRef.current.parameters?.[parameterIndex]
-        if (!parameter) return
+        if (!parameter || blocked()) return
         setMode({ kind: 'add', parameter: { index: parameterIndex, name: parameter.name } })
       },
-      onLinkAlias: readOnly ? undefined : alias => setMode({ kind: 'alias', alias }),
+      onLinkAlias: readOnly ? undefined : alias => { if (!blocked()) setMode({ kind: 'alias', alias }) },
       onReplaceWithDataPool: readOnly ? undefined : (index, preselectPoolId) => {
         const source = sources[index]
         if (!source || isLinkedDataset(source)) return
-        const blocker = replaceBlocker?.(index) || tableStepNameProblem(script, source.name)
+        const blocker = editBlockerRef.current?.() || replaceBlocker?.(index) || tableStepNameProblem(script, source.name)
         if (blocker) {
           onError?.(blocker)
           return
@@ -250,12 +248,13 @@ export function useScriptDataPoolLinking({
       },
       onChangeDataPool: readOnly ? undefined : index => {
         const source = sources[index]
-        if (!source || !isLinkedDataset(source)) return
+        if (!source || !isLinkedDataset(source) || blocked()) return
         setMode({ kind: 'change', index, expected: source, name: source.name, poolId: source.pool_id || '', strategy: source.strategy })
       },
       onCopyIntoScript: readOnly ? undefined : index => { void copyIntoScript(index) },
       onOpenDataPool: openDataPool,
       onUpdateLink: readOnly ? undefined : (index, patch, options) => {
+        if (blocked()) return false
         const current = scriptRef.current
         const currentSources = current.data_sources || []
         if (!currentSources[index]) return false
@@ -272,7 +271,7 @@ export function useScriptDataPoolLinking({
         return true
       },
     }
-  }, [copyIntoScript, copying, createdScope, created, manageAccess, onError, openDataPool, projectId, readOnly, refreshKey, replaceBlocker, replaceScript, script])
+  }, [blocked, copyIntoScript, copying, copyScope, editBlocker, hasRetry, ledger, linkedColumns, manageAccess, onError, openDataPool, projectId, readOnly, refreshKey, replaceBlocker, replaceScript, retryManageAccess, script])
 
   // Rows stored as text can be exported; encoded rows cannot be saved as a file here.
   const exportable = mode?.kind === 'replace' && Boolean((mode.expected.inline_data || '').trim()) && !(mode.expected.encoding || '').trim()
@@ -288,11 +287,18 @@ export function useScriptDataPoolLinking({
     projectId,
     script,
     mode,
+    refreshKey,
     onClose: () => setMode(null),
     onCreateDataPool: createDataPool ? () => { setMode(null); createDataPool() } : undefined,
+    createDataPoolBlocker: createBlocker,
+    onRetryAccess: manageAccess === 'failed' && hasRetry ? retryManageAccess : undefined,
+    exportFormat: (mode.kind === 'replace' ? (mode.expected.type || 'csv') : 'csv').trim().toUpperCase(),
     onExportRows: mode.kind === 'replace' && exportRows && exportable ? () => exportExpected(mode.index, mode.expected) : undefined,
     onLink: source => {
       setMode(null)
+      const report = (mode.kind === 'add' && mode.onRefused) || onError
+      // The Source pane may have been edited while the dialog was open.
+      if (blocked('Nothing was linked: ', report)) return
       if (mode.kind === 'replace') {
         if (!replaceWithLink(mode.index, mode.expected, source, `${source.name} now reads ${namedPool(source)}. Undo structural edit restores its own rows. Save the script to keep the link.`)) return
       } else if (mode.kind === 'change') {
@@ -301,7 +307,7 @@ export function useScriptDataPoolLinking({
         const current = scriptRef.current
         const sources = current.data_sources || []
         if (sources.some(existing => existing.name.trim().toLowerCase() === source.name.trim().toLowerCase())) {
-          onError?.(`The script already has a dataset named ${source.name}. Choose another name.`)
+          report(`The script already has a dataset named ${source.name}. Choose another name.`)
           return
         }
         const parameterAt = mode.kind === 'add' && mode.parameter ? mode.parameter : null
@@ -332,5 +338,53 @@ export function useScriptDataPoolLinking({
     },
   } : null
 
-  return { linking, dialog, noteCreatedDataPool, replaceWithLink }
+  const startMove = useCallback((index: number) => {
+    const source = scriptRef.current.data_sources?.[index]
+    if (!source || readOnlyRef.current || blocked()) return
+    // The rows the author sees now: the structured dataset, with no Source edits waiting.
+    setMoving({ index, source, scope: scopeRef.current, projectId: projectId || '' })
+  }, [blocked, projectId])
+
+  const moveDialog: MoveDatasetToPoolDialogProps | null = moving && projectId ? {
+    source: moving.source,
+    projectId,
+    editBlocker: () => editBlockerRef.current?.() || '',
+    onClose: () => setMoving(null),
+    // Deleted again by the dialog that made it: not pending any more.
+    onDeleted: poolId => ledgerRef.current?.forgetPool(poolId),
+    // The data pool exists (and holds the rows it says): recorded even when the link cannot land, once,
+    // in the script the move started in; when the editor moved on or closed, the next editor is told.
+    onCreated: entry => {
+      invalidateDataPools(moving.projectId)
+      // The editor moved on or closed: the dialog tells the next editor, under the owner it opened under.
+      if (!mountedRef.current || scopeRef.current !== moving.scope) return false
+      ledgerRef.current?.recordCreatedPool(entry)
+      return true
+    },
+    onMoved: (pool, columns) => {
+      const { index, source } = moving
+      setMoving(null)
+      const rows = datasetPoolCSV(source).rows
+      const notLinked = `The data pool ${pool.name} was created with the ${rows} row${rows === 1 ? '' : 's'}, but ${source.name} was not linked to it`
+      if (blocked(`${notLinked}: `)) return
+      replaceWithLink(
+        index,
+        source,
+        linkedDatasetFor(pool, source.name, columns, source.strategy || 'sequential'),
+        `Moved ${rows} row${rows === 1 ? '' : 's'} to the new data pool ${pool.name} and linked ${source.name} to it. Save the script to keep the link; Undo structural edit restores the script's rows, and the data pool stays.`,
+        `${notLinked} because the datasets changed meanwhile. Use "Use a data pool instead" on the dataset to link ${pool.name}.`,
+      )
+    },
+    onLinkExisting: pool => {
+      const { index, source } = moving
+      setMoving(null)
+      if (!sameDataset(scriptRef.current.data_sources?.[index], source)) {
+        onError?.('The datasets changed while this was open, so nothing was replaced. Try again.')
+        return
+      }
+      linking?.onReplaceWithDataPool?.(index, pool.id)
+    },
+  } : null
+
+  return { linking, dialog, moveDialog, startMove, replaceWithLink, linkedColumns }
 }

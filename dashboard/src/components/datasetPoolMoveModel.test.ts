@@ -49,7 +49,7 @@ describe('datasetPoolMoveModel', () => {
     ])
     expect(datasetPoolMoveBlocker(clean, 0)).toBe('')
     expect(datasetPoolMoveBlocker(clean, 0, { manageAccess: 'denied' })).toMatch(/needs the manage data pools permission/)
-    expect(datasetPoolMoveBlocker(clean, 0, { manageAccess: 'unknown' })).toMatch(/^Checking whether/)
+    expect(datasetPoolMoveBlocker(clean, 0, { manageAccess: 'unknown' })).toMatch(/^Checking permission/)
     // The kind of dataset is said first: a file dataset is never offered a data pool.
     const file = baseScript([{ name: 'doc', type: 'file', strategy: 'sequential', first_row_header: false, path: 'a.bin' }])
     expect(datasetPoolMoveBlocker(file, 0, { manageAccess: 'denied' })).toMatch(/^Only CSV and DAT datasets/)
