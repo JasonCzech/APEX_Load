@@ -562,6 +562,10 @@ export default function SettingsPage({
     setProjectActionErrorState({ message, global: Boolean(message) && global })
   }, [])
   const [projectActionMessage, setProjectActionMessage] = useState('')
+  const clearProjectActionFeedback = useCallback(() => {
+    setProjectActionError('')
+    setProjectActionMessage('')
+  }, [setProjectActionError])
   const [archiveRetentionPlan, setArchiveRetentionPlan] = useState<ArchiveRetentionPlanResponse | null>(null)
   const [archiveRetentionActionError, setArchiveRetentionActionError] = useState('')
   const [archiveRetentionActionMessage, setArchiveRetentionActionMessage] = useState('')
@@ -2576,7 +2580,9 @@ export default function SettingsPage({
     try {
       created = await applicationApi.createRelease(applicationId, { name })
     } catch (error: unknown) {
-      setApplicationActionError(getErrorMessage(error, 'Unable to create release'))
+      if (activeApplicationIdRef.current === applicationId) {
+        setApplicationActionError(getErrorMessage(error, 'Unable to create release'))
+      }
       return false
     } finally {
       releaseCreateBusyRef.current = false
@@ -2584,21 +2590,24 @@ export default function SettingsPage({
     }
     const releaseApplicationId = created.application_id || applicationId
     committedManagedReleasesRef.current.set(created.id, created)
-    if (activeApplicationIdRef.current === releaseApplicationId) {
-      setManagedReleases(prev => [created, ...prev.filter(release => release.id !== created.id)])
-    }
+    if (activeApplicationIdRef.current !== releaseApplicationId) return true
+    setManagedReleases(prev => [created, ...prev.filter(release => release.id !== created.id)])
     setActiveRelease(created)
     setNewReleaseName('')
     setApplicationActionError('')
     try {
       await reconcileManagedReleaseCatalog(releaseApplicationId, created)
-      setApplicationReconciliationWarning(null)
+      if (activeApplicationIdRef.current === releaseApplicationId) {
+        setApplicationReconciliationWarning(null)
+      }
     } catch {
-      setApplicationReconciliationWarning({
-        message: `Release "${created.name}" was created, but the release list could not be refreshed. The create succeeded—do not create again. Retry synchronization below.`,
-        scope: 'releases',
-        applicationId: releaseApplicationId,
-      })
+      if (activeApplicationIdRef.current === releaseApplicationId) {
+        setApplicationReconciliationWarning({
+          message: `Release "${created.name}" was created, but the release list could not be refreshed. The create succeeded—do not create again. Retry synchronization below.`,
+          scope: 'releases',
+          applicationId: releaseApplicationId,
+        })
+      }
     }
     return true
   }
@@ -5456,8 +5465,10 @@ export default function SettingsPage({
                       canManage={canManageProjects}
                       onUpdate={updateProject}
                       onDirtyChange={setPoolQuotaDraftDirty}
+                      onEdit={clearProjectActionFeedback}
                       onUpdated={updated => {
                         commitSettingsProject(updated)
+                        setProjectActionError('')
                       }}
                     />
                   )}

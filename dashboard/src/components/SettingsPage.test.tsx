@@ -6498,6 +6498,117 @@ describe('SettingsPage', () => {
     })
     await flushPromises()
     expect(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).toHaveLength(0)
+
+    // Pool-quota-only failure from platform must clear when saved via the card's own
+    // "Save pool quotas" button or when the quota row is reverted to baseline.
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="limits" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await setFieldValue(container.querySelector<HTMLInputElement>('#settings-section-projects .pp-row input[type="number"]')!, '320')
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    projectApiMock.updateProject.mockRejectedValueOnce(new Error('Pool-only failure'))
+    await act(async () => findButton('Save pending settings')?.click())
+    await flushPromises()
+    await flushPromises()
+    expect(Array.from(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).map(node => node.textContent)).toEqual([
+      'Failed to save pool quotas for Pool Failover Project.',
+    ])
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="limits" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    projectApiMock.updateProject.mockResolvedValueOnce({
+      ...pooled,
+      settings: { max_vusers: 350, pool_quotas: { 'pool-east': { max_vusers: 320 } } },
+      updated_at: '2026-05-16T00:00:01Z',
+    })
+    await act(async () => findButton('Save pool quotas')?.click())
+    await flushPromises()
+    await flushPromises()
+    expect(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).toHaveLength(0)
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).toHaveLength(0)
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="limits" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await setFieldValue(container.querySelector<HTMLInputElement>('#settings-section-projects .pp-row input[type="number"]')!, '340')
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    projectApiMock.updateProject.mockRejectedValueOnce(new Error('Pool-only failure 2'))
+    await act(async () => findButton('Save pending settings')?.click())
+    await flushPromises()
+    await flushPromises()
+    expect(Array.from(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).map(node => node.textContent)).toEqual([
+      'Failed to save pool quotas for Pool Failover Project.',
+    ])
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="limits" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await setFieldValue(container.querySelector<HTMLInputElement>('#settings-section-projects .pp-row input[type="number"]')!, '320')
+    expect(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).toHaveLength(0)
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(container.querySelectorAll('.settings-main > .settings-error-inline[role="alert"]')).toHaveLength(0)
+  })
+
+  it('does not overwrite activeRelease or newReleaseName if activeApplication switches while release creation is in flight', async () => {
+    const appA = { id: 'app-a', project_id: 'project-1', name: 'Billing', created_at: '', updated_at: '' }
+    const appB = { id: 'app-b', project_id: 'project-1', name: 'Orders', created_at: '', updated_at: '' }
+    Object.assign(applicationContextMock, {
+      applications: [appA, appB],
+      activeApplication: appA,
+      releases: [],
+      activeRelease: null,
+    })
+    let resolveCreate!: (release: { id: string; application_id: string; name: string; created_at: string; updated_at: string }) => void
+    applicationApiMock.createRelease.mockReturnValue(
+      new Promise(resolve => {
+        resolveCreate = resolve
+      }),
+    )
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="applications" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    const releaseInput = container.querySelector<HTMLInputElement>('#settings-section-applications input[aria-label="Release name"]')!
+    await setFieldValue(releaseInput, '2026.06')
+    const createBtn = findButton('Create release')!
+    await act(async () => createBtn.click())
+
+    // Switch active application to App B while App A release create is still in flight, then type a draft for App B.
+    Object.assign(applicationContextMock, { activeApplication: appB })
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="applications" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const appBReleaseInput = container.querySelector<HTMLInputElement>('#settings-section-applications input[aria-label="Release name"]')!
+    await setFieldValue(appBReleaseInput, '2026.07')
+
+    await act(async () => {
+      resolveCreate({ id: 'rel-a', application_id: 'app-a', name: '2026.06', created_at: '', updated_at: '' })
+    })
+    await flushPromises()
+
+    expect(applicationContextMock.setActiveRelease).not.toHaveBeenCalled()
+    expect(container.querySelector<HTMLInputElement>('#settings-section-applications input[aria-label="Release name"]')?.value).toBe('2026.07')
   })
 
   it('preserves stored navigation section across Personal preferences and redirects Project Admins off stored domains', async () => {
