@@ -43,7 +43,7 @@ func (s *SQLiteStore) SaveScript(script *dsl.Script) error {
 	if err := validateScriptFolderProjectTx(tx, script.ProjectID, script.FolderID); err != nil {
 		return err
 	}
-	if err := validateScriptObjectRepositoryProjectsTx(tx, script.ProjectID, script); err != nil {
+	if err := validateScriptSharedAssetReferencesTx(tx, script.ProjectID, script); err != nil {
 		return err
 	}
 	if err := ensureObjectActiveTx(tx, "script", script.ID); err != nil {
@@ -135,7 +135,7 @@ func (s *SQLiteStore) createScriptAuthoringIfAbsent(script *dsl.Script, completi
 	if err := validateScriptFolderProjectTx(tx, script.ProjectID, script.FolderID); err != nil {
 		return nil, err
 	}
-	if err := validateScriptObjectRepositoryProjectsTx(tx, script.ProjectID, script); err != nil {
+	if err := validateScriptSharedAssetReferencesTx(tx, script.ProjectID, script); err != nil {
 		return nil, err
 	}
 	if err := CheckAuthoringReceiptFault(AuthoringReceiptFaultPostClaimPreResourceInsert, AuthoringPurposeScriptCreate, script.ID); err != nil {
@@ -288,7 +288,7 @@ func (s *SQLiteStore) updateScriptConditional(
 	if err := validateScriptFolderProjectTx(tx, script.ProjectID, script.FolderID); err != nil {
 		return nil, err
 	}
-	if err := validateScriptObjectRepositoryProjectsTx(tx, script.ProjectID, script); err != nil {
+	if err := validateScriptSharedAssetReferencesTx(tx, script.ProjectID, script); err != nil {
 		return nil, err
 	}
 	if rulesetID != "" {
@@ -500,6 +500,24 @@ type storedScriptJSON struct {
 	teardown    string
 }
 
+// canonicalStoredDataSources spells every data_pool link's type exactly, so
+// the stored text carries "type":"data_pool" and the delete guard's scan can
+// match it without lowercasing every script's data.
+func canonicalStoredDataSources(sources []dsl.DataSource) []dsl.DataSource {
+	for i := range sources {
+		if sources[i].IsDataPoolLink() && sources[i].Type != dsl.DataSourceTypeDataPool {
+			canonical := append([]dsl.DataSource(nil), sources...)
+			for j := i; j < len(canonical); j++ {
+				if canonical[j].IsDataPoolLink() {
+					canonical[j].Type = dsl.DataSourceTypeDataPool
+				}
+			}
+			return canonical
+		}
+	}
+	return sources
+}
+
 func marshalScriptForStorage(script *dsl.Script) (storedScriptJSON, error) {
 	var encoded storedScriptJSON
 	fields := []struct {
@@ -510,7 +528,7 @@ func marshalScriptForStorage(script *dsl.Script) (storedScriptJSON, error) {
 		{name: "metadata_json", value: script.Metadata, dst: &encoded.metadata},
 		{name: "goal_config_json", value: script.GoalConfig, dst: &encoded.goals},
 		{name: "config", value: script.Config, dst: &encoded.config},
-		{name: "data_sources", value: script.DataSources, dst: &encoded.dataSources},
+		{name: "data_sources", value: canonicalStoredDataSources(script.DataSources), dst: &encoded.dataSources},
 		{name: "parameters", value: script.Parameters, dst: &encoded.parameters},
 		{name: "init", value: script.Init, dst: &encoded.init},
 		{name: "actions", value: script.Actions, dst: &encoded.actions},

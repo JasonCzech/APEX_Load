@@ -1064,6 +1064,9 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 		}
 	}
 	script.ProjectID = projectID
+	// A data pool id names a pool of the source project. A link this project
+	// cannot resolve is kept by name, waiting to be chosen again.
+	clearUnresolvedDataPoolLinks(s.store, script, priorScript)
 	// These fields identify the destination workspace, not portable content.
 	// Updates restore them from the conditionally-observed local row below;
 	// creates allocate fresh local metadata.
@@ -1092,7 +1095,11 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 		stored, err = s.runner.CreateScriptDurable(script)
 	}
 	if err != nil || stored == nil {
-		return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "failed to persist imported script: " + err.Error()}
+		reason := "failed to persist imported script: " + err.Error()
+		if errors.Is(err, storage.ErrScriptDataPoolLink) {
+			reason = dataPoolLinkErrorText(err)
+		}
+		return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: reason}
 	}
 	if err := s.rememberLibraryLinkWithMutation(remoteID, projectID, item.Kind, item.SourceInstanceID, item.SourceItemID, stored.ID, item.SourceItemID, hashLibraryScript(stored.Script), item.ContentHash, item.importMutationID); err != nil {
 		slog.Warn("imported script but failed to persist library link", "script_id", stored.ID, "error", err)

@@ -242,7 +242,7 @@ func (s *SQLiteStore) CommitImportBatch(commit *ImportBatchCommit) (*ImportBatch
 				return nil, fmt.Errorf("import batch script %d destination must be a script folder", i+1)
 			}
 		}
-		if err := validateScriptObjectRepositoryProjectsTx(tx, batch.ProjectID, script); err != nil {
+		if err := validateScriptSharedAssetReferencesTx(tx, batch.ProjectID, script); err != nil {
 			return nil, err
 		}
 		var expectedUpdatedAt *time.Time
