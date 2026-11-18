@@ -68,8 +68,9 @@ test('telemetry policy remains immutable in live, archive and manifest views aft
     await expect(archived).not.toContainText('999 ms')
     await expect(archived).toContainText('Missing intervals remain unknown')
     await expect(archivePage.getByRole('heading', { name: 'Legacy telemetry classification', exact: true })).toBeVisible()
-    await expect(archivePage.locator('.archive-metadata-summary')).toContainText('Retained legacy mixed diagnostic classifications')
-    await expect(archivePage.locator('.archive-metadata-summary')).toContainText('exact run loss totals, or a telemetry CI verdict')
+    const metadataSummary = archivePage.getByRole('region', { name: 'Archive metadata summary', exact: true })
+    await expect(metadataSummary).toContainText('Retained legacy mixed diagnostic classifications')
+    await expect(metadataSummary).toContainText('exact run loss totals, or a telemetry CI verdict')
     await archived.screenshot({ path: test.info().outputPath('telemetry-policy-archive.png') })
     await archivePage.getByRole('tab', { name: 'Execution', exact: true }).click()
     // On Execution the receipt waits behind the configuration evidence disclosure.

@@ -3,13 +3,13 @@
 ## What This Is
 Kubernetes-native performance testing platform replacing LoadRunner Enterprise.
 Go-based load engine using goroutines as virtual users, with a deterministic
-assisted-authoring engine (external LLM integration is policy-gated and not wired by
-default), a React dashboard, and a Prometheus/Dynatrace telemetry pipeline.
+assisted-authoring engine (and an optional policy-gated AI agent for Runtime settings
+guidance, disabled by default), a React dashboard, and a Prometheus/Dynatrace telemetry pipeline.
 
 ## Architecture Overview
 - **Load Generators** (Go): VUsers are goroutines. Autoscaled Kubernetes targets use KEDA (typically min 2, configurable max); non-autoscaled local targets are static. Target: 10k VUsers/pod for HTTP (design target, not yet benchmarked).
 - **Test Controller** (Go): Orchestrates tests, distributes VUsers across generators, aggregates metrics via gRPC streams.
-- **Assisted-Authoring Engine** (Go): Produces and repairs JSON DSL drafts from OpenAPI specs, HAR files, and recordings using a deterministic-local provider. The MCP server exposes these as agent tools in its `full` toolset (`APEXLOAD_MCP_TOOLSETS=full`); its default `agent` toolset is the curated, verdict-first result tools (see `mcp/README.md`). External LLM providers are governed by policy and not enabled by default.
+- **Assisted-Authoring Engine** (Go): Produces and repairs JSON DSL drafts from OpenAPI specs, HAR files, and recordings using a deterministic-local provider. The MCP server exposes these as agent tools in its `full` toolset (`APEXLOAD_MCP_TOOLSETS=full`); its default `agent` toolset is the curated, verdict-first result tools (see `mcp/README.md`). An optional AI agent (`openai_compatible`, `anthropic`, or `gemini`) for Runtime settings Q&A and server-validated setting proposals can be configured under **Settings → AI agent** (disabled by default, governed by `APEXLOAD_AI_*` policy, envelope-encrypted credentials via `pkg/keywrap`, and host-masked minimized config context; see [docs/swagger.yaml](docs/swagger.yaml) for routes).
 - **Dashboard** (React 18 + TypeScript + Recharts): Real-time WebSocket-fed monitoring.
 - **Telemetry**: Prometheus scrape + W3C `traceparent` propagation + Dynatrace event webhooks + opt-in OTLP traces for controller HTTP, test lifecycle/orchestration, sampled engine actions, and controller↔generator gRPC. Percentiles come from mergeable duration sketches (`engine.DurationSketch`), each within 0.5% of the value at its rank; t-digests are still sent and stored beside them for older peers and archives. OpenTelemetry metrics/log export is not implemented.
 - **Storage**: SQLite by default (`apexload.db`); PostgreSQL is an optional enterprise backend (via pgx). Live state is in-memory with optional Redis/Valkey for HA. Archives are written to the local filesystem; S3/Azure Blob/GCS are optional enterprise backends.

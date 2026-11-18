@@ -62,7 +62,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
             </div>
           )}
           <div className="form-grid">
-            <label>
+            <label data-catalog-path="protocol">
               <span>Protocol</span>
               {canEditProtocol ? (
                 <select value={script.protocol} onChange={e => updateProtocol(e.target.value)} aria-label="Protocol">
@@ -83,7 +83,7 @@ export function ScriptConfigRuntimeSection({ script, sectionIsActive, onSelectSe
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateProtocol('http')}>Change protocol to HTTP</button>
               </div>
             )}
-            <label>
+            <label data-catalog-path="version">
               <span>Version</span>
               <input value={script.version} onChange={e => updateField('version', e.target.value)} placeholder="1.0.0" />
             </label>

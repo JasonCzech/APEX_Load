@@ -160,7 +160,7 @@ Execution posture: `supported` — Requires an admitted live-table binding. Unma
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
 | `params.alias` | string | yes | Static alias of a trusted run binding; never a remote URL or table credential. |
-| `params.operation` | enum | yes | One of: `read`, `next`, `push`, `pop`, `lease`, `renew`, `ack`, `release`, `update`, `increment`, `clear`, `rotate`, `create_column`, `read_column`. |
+| `params.operation` | enum | yes | Atomic live-table operation to execute (`read`, `next`, `push`, `pop`, `lease`, `renew`, `ack`, `release`, `update`, `increment`, `clear`, `rotate`, `create_column`, or `read_column`). One of: `read`, `next`, `push`, `pop`, `lease`, `renew`, `ack`, `release`, `update`, `increment`, `clear`, `rotate`, `create_column`, `read_column`. |
 | `params.result_prefix` | string |  | Static var namespace prefix. Row fields appear under <prefix>.values.<column>; metadata includes status, revision, record_id and record_version. Bounded ranges use JSON rows/cells/columns. Missing results clear prior outputs. For lease, also identifies the private lease reference. |
 | `params.record_id` | string |  | Stable native record ID; templates allowed. |
 | `params.position` | int |  | One-based position for operations supporting positional access. |
@@ -342,10 +342,10 @@ Registers, pauses, or resumes a positional per-VUser HTTP response check.
 |-------|------|----------|-------------|
 | `params.operation` | string | yes | register, pause, or resume |
 | `params.id` | string | yes | Stable check ID |
-| `params.text` | string |  |  |
+| `params.text` | string |  | Literal substring or pattern to match in the captured response |
 | `params.scope` | string |  | all, body, headers, noresource, or resource |
-| `params.fail_if_found` | bool |  |  |
-| `params.case_insensitive` | bool |  |  |
+| `params.fail_if_found` | bool |  | When true, fail the check if the text matches instead of requiring a match |
+| `params.case_insensitive` | bool |  | Perform ASCII case-insensitive substring matching |
 
 ### `source_xml`
 

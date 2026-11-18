@@ -5876,6 +5876,7 @@ describe('SettingsPage', () => {
     expect(dialog?.textContent).toContain('Controller & runtime')
     expect(dialog?.textContent).toContain('Alert & stop policies')
     expect(dialog?.textContent).toContain('Platform integrations')
+    expect(dialog?.textContent).toContain('AI agent')
   })
 
   it('resolves requestSettingsFocus integrations default to federation when router navigation is active (including StrictMode)', async () => {
@@ -7227,6 +7228,41 @@ describe('SettingsPage', () => {
     await blurField(workspaceInput)
     expect(workspaceInput.getAttribute('aria-invalid')).toBe('true')
     expect(workspaceInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 5b. AI agent suppresses pre-blur field errors when enabled or typing, then surfaces them on blur
+    await clickNavDestination('AI agent')
+    const aiAgentPanel = container.querySelector('#settings-integrations-panel-ai-agent')!
+    const aiEnableToggle = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="Enable AI agent"]')!
+    const aiModelInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent model"]')!
+    const aiBaseUrlInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent base URL"]')!
+    await act(async () => { aiEnableToggle.click() })
+    expect(aiModelInput.getAttribute('aria-invalid')).toBeNull()
+    expect(aiAgentPanel.querySelector('.settings-field-error')).toBeNull()
+    await changeWithoutBlur(aiBaseUrlInput, 'ftp://invalid.example.test')
+    expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBeNull()
+    await blurField(aiBaseUrlInput)
+    expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBe('true')
+    expect(aiBaseUrlInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('http or https')
+    await blurField(aiModelInput)
+    expect(aiModelInput.getAttribute('aria-invalid')).toBe('true')
+    expect(aiModelInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('Model name is required')
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // Switching AI agent provider to anthropic while temperature > 1 immediately surfaces the cross-field temperature error
+    const aiProviderSelect = aiAgentPanel.querySelector<HTMLSelectElement>('select[aria-label="AI agent provider"]')!
+    const aiTempInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent temperature"]')!
+    await changeWithoutBlur(aiTempInput, '1.5')
+    expect(aiTempInput.getAttribute('aria-invalid')).toBeNull()
+    const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      nativeSelectSetter?.call(aiProviderSelect, 'anthropic')
+      aiProviderSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(aiTempInput.getAttribute('aria-invalid')).toBe('true')
+    expect(aiTempInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('between 0 and 1')
     await act(async () => findButton('Discard Changes')?.click())
     await flushPromises()
 

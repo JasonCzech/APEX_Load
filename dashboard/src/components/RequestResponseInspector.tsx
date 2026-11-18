@@ -171,6 +171,7 @@ export interface RequestResponseInspectorProps {
   onCopySection: (key: string, value: string) => Promise<void>
   onEditAction: (event: BrowserReplayEvent) => void
   onOpenDebugOptions: () => void
+  sessionOverrideBadges?: string[]
   addExtractorDefinition?: (
     actionIndex: number,
     extractor: ScriptExtractorDefinition,
@@ -225,6 +226,7 @@ export default function RequestResponseInspector({
   onCopySection,
   onEditAction,
   onOpenDebugOptions,
+  sessionOverrideBadges = [],
   addExtractorDefinition,
   onAddExtractor,
   replaceExtractorDefinition,
@@ -1011,6 +1013,17 @@ export default function RequestResponseInspector({
         {methodTarget && <span className="replay-event-target rr-inspector-target" title={methodTarget}>{methodTarget}</span>}
         <span className={`rr-inspector-status ${event.success ? 'is-success' : 'is-failure'}`}>{inspectorStatusLabel(event)}</span>
         <span className="rr-inspector-duration">{formatMillisecondsAsSecondsLabel(event.duration_ms)}</span>
+        {sessionOverrideBadges.map(badge => (
+          <button
+            key={badge}
+            type="button"
+            className="ux-type-chip ux-type-chip--override"
+            title="Debug session override active — open Debug options"
+            onClick={onOpenDebugOptions}
+          >
+            {badge}
+          </button>
+        ))}
         <div className="rr-inspector-header-tools">
           {failureNav && onSelectEvent && (
             <div className="rr-inspector-failure-nav" role="group" aria-label="Failures">

@@ -119,6 +119,7 @@ describe('LinkedDatasetWorkspace', () => {
     // The data pool's settings date (row writes do not move it), and each column the script reads with its status.
     expect(document.body.textContent).toContain('Data pool settings updated')
     expect(document.body.textContent).toContain(formatDateTime('2026-11-01T00:00:00Z'))
+    expect(document.querySelector('.linked-dataset-strategy')?.getAttribute('data-datasource-field')).toBe('strategy')
     const reads = document.querySelector('ul[aria-label="Columns this script reads"]')!
     expect([...reads.querySelectorAll('li')].map(item => item.textContent)).toEqual(['email In the data pool', 'tier In the data pool'])
     // Update columns takes the columns only; a rename has its own action.

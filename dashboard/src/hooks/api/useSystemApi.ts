@@ -56,7 +56,11 @@ import type {
   UsageAccountingSnapshotsResponse,
   VersionResponse,
 } from '../../types/system'
-import type { DashboardSystemSettings, PowerBIDatasetRecreateResponse, PowerBITestConnectionResponse } from '../../types/settings'
+import type {
+  DashboardSystemSettings,
+  PowerBIDatasetRecreateResponse,
+  PowerBITestConnectionResponse,
+} from '../../types/settings'
 import { apiFetch, ApiError, request } from '../apiClient'
 
 // The controller completes its readiness probe in 2.5 seconds and Monitoring

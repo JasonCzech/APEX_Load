@@ -16,7 +16,8 @@ import ConnectionDiagnostics from './ConnectionDiagnostics'
 import RedactionPreview from './RedactionPreview'
 import NotificationDiagnostics from './NotificationDiagnostics'
 import { handleTabKey } from './tabKeyboard'
-import { destinationForValidationIssue, destinationPersistenceMode, SETTINGS_DESTINATIONS, destinationTitle, matchesSettingsSearch, settingsSearchControl, settingsDestination, settingsOwner, settingsPageDestination } from './settingsNavigation'
+import { SETTINGS_DESTINATIONS, destinationTitle, settingsDestination, settingsOwner, settingsPageDestination } from './settingsNavigation'
+import { destinationForValidationIssue, destinationPersistenceMode, matchesSettingsSearch, settingsSearchControl } from './settingsPageNavigation'
 import ComputeInfrastructureCard from './ComputeInfrastructureCard'
 import ClustersCard from './ClustersCard'
 import FleetPoolsCard from './FleetPoolsCard'
@@ -126,6 +127,7 @@ import LibraryFederationPanel from './LibraryFederationPanel'
 import GitHubIntegrationPanel from './GitHubIntegrationPanel'
 import ImportedDashboardsPanel from './ImportedDashboardsPanel'
 import PowerBIIntegrationPanel from './PowerBIIntegrationPanel'
+import AIAgentIntegrationPanel from './AIAgentIntegrationPanel'
 import ConfluenceConnectionsCard from './ConfluenceConnectionsCard'
 import PersonalSettings from './PersonalSettings'
 import { isDesktopSurface } from '../desktop/desktopBridge'
@@ -1285,8 +1287,9 @@ export default function SettingsPage({
     dashboards: 'Grafana import',
     powerbi: settings.powerbi?.enabled ? 'Enabled' : 'Disabled',
     confluence: activeProject?.name || 'Project scoped',
+    'ai-agent': settings.ai_agent?.enabled ? 'Enabled' : 'Disabled',
     notifications: `${notificationWebhookCount} webhook${notificationWebhookCount === 1 ? '' : 's'}`,
-  }), [activeProject?.name, notificationWebhookCount, settings.github.enabled, settings.prometheus.enabled, settings.powerbi?.enabled, settings.opensearch?.enabled, settings.grafana?.enabled])
+  }), [activeProject?.name, notificationWebhookCount, settings.github.enabled, settings.prometheus.enabled, settings.powerbi?.enabled, settings.ai_agent?.enabled, settings.opensearch?.enabled, settings.grafana?.enabled])
 
   useEffect(() => {
     setSectionOrder(prev => mergeSettingsOrder(prev))
@@ -6173,6 +6176,39 @@ export default function SettingsPage({
             </section>
 
             <section
+              id="settings-integrations-panel-ai-agent"
+              className="settings-subpanel"
+              role="tabpanel"
+              aria-labelledby="settings-integrations-tab-ai-agent"
+              hidden={activeIntegrationSubsection !== 'ai-agent'}
+            >
+              <div className="settings-group">
+                <AIAgentIntegrationPanel
+                  canEdit={canManageSystem}
+                  hasUnsavedChanges={JSON.stringify(settings.ai_agent) !== JSON.stringify(savedSettings.ai_agent)}
+                  fieldIssues={field => (isIssueAlwaysVisible(field) || touchedFields[field] || saveAttempted) ? settingsIssuesForField(validationIssues, field) : []}
+                  onFieldBlur={field => markFieldsTouched(field)}
+                  value={settings.ai_agent || DEFAULT_SETTINGS.ai_agent!}
+                  onChange={(next) => {
+                    setSettings(prev => ({ ...prev, ai_agent: next }))
+                    setSaveMessage('')
+                    setRequestError('')
+                  }}
+                  onCredentialsChanged={(hasStoredKey) => {
+                    setSettings(prev => ({
+                      ...prev,
+                      ai_agent: { ...(prev.ai_agent || DEFAULT_SETTINGS.ai_agent!), has_stored_api_key: hasStoredKey },
+                    }))
+                    setSavedSettings(prev => ({
+                      ...prev,
+                      ai_agent: { ...(prev.ai_agent || DEFAULT_SETTINGS.ai_agent!), has_stored_api_key: hasStoredKey },
+                    }))
+                  }}
+                />
+              </div>
+            </section>
+
+            <section
               id="settings-integrations-panel-notifications"
               className="settings-subpanel"
               role="tabpanel"
@@ -6483,7 +6519,7 @@ export default function SettingsPage({
           <li>Alert &amp; stop policies and telemetry latency budgets</li>
           <li>Capacity source, generator planning profile &amp; standing allocations</li>
           <li>Archive &amp; HAR retention policies</li>
-          <li>Platform integrations (GitHub, Prometheus, OpenSearch, Grafana, Power BI, Notifications)</li>
+          <li>Platform integrations (GitHub, Prometheus, OpenSearch, Grafana, Power BI, AI agent, Notifications)</li>
         </ul>
         <p style={{ color: 'var(--danger-text)', fontWeight: 600 }}>This action cannot be undone.</p>
       </SettingsConfirmDialog>

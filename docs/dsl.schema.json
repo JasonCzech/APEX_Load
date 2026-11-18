@@ -5773,6 +5773,7 @@
                     "type": "string"
                   },
                   "operation": {
+                    "description": "Atomic live-table operation to execute (`read`, `next`, `push`, `pop`, `lease`, `renew`, `ack`, `release`, `update`, `increment`, `clear`, `rotate`, `create_column`, or `read_column`).",
                     "enum": [
                       "read",
                       "next",
@@ -7382,9 +7383,11 @@
               "params": {
                 "properties": {
                   "case_insensitive": {
+                    "description": "Perform ASCII case-insensitive substring matching",
                     "type": "boolean"
                   },
                   "fail_if_found": {
+                    "description": "When true, fail the check if the text matches instead of requiring a match",
                     "type": "boolean"
                   },
                   "id": {
@@ -7400,6 +7403,7 @@
                     "type": "string"
                   },
                   "text": {
+                    "description": "Literal substring or pattern to match in the captured response",
                     "type": "string"
                   }
                 },

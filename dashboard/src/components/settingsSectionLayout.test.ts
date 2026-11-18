@@ -124,6 +124,7 @@ describe('settingsSectionLayout', () => {
       'dashboards',
       'powerbi',
       'confluence',
+      'ai-agent',
       'notifications',
     ])
     expect(isGovernanceSettingsSubsectionId('service-account-apis')).toBe(true)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { destinationForValidationIssue, destinationPersistenceMode, SETTINGS_DESTINATIONS, settingsDestination, settingsHref, settingsOwner, settingsPageDestination, workspaceHref } from './settingsNavigation'
+import { SETTINGS_DESTINATIONS, settingsDestination, settingsHref, settingsOwner, settingsPageDestination, workspaceHref } from './settingsNavigation'
+import { destinationForValidationIssue, destinationPersistenceMode } from './settingsPageNavigation'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 
 describe('settings task navigation', () => {

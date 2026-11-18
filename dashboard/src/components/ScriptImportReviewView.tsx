@@ -4,13 +4,14 @@ import { useMemo, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { json } from '@codemirror/lang-json'
 import { EditorView } from '@codemirror/view'
-import type { ScriptDefinition, ScriptImportMetadata } from '../types/scripts'
+import type { ScriptDefinition, ScriptImportMetadata, SourceReviewMapping } from '../types/scripts'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { apexCodeMirrorTheme } from './codeMirrorTheme'
 import SourceMappingReview from './SourceMappingReview'
 import SalesforceCorrelationReview from './SalesforceCorrelationReview'
 import RecordingEnvironmentReview from './RecordingEnvironmentReview'
 import type { SalesforceReview } from '../types/scriptImports'
+import { ImportedSourceRuntimeSection, type ImportedSourceRuntimeSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 import { sourceReviewIsSourceOnly } from './sourceReviewDomain'
 import {
   formatImportParameterMapping,
@@ -18,6 +19,7 @@ import {
   formatRuntimeSettingStatusLabel,
   formatTrueClientPromotionStatus,
   getImportedRuntimeSectionId,
+  hasImportedRuntimeArchive,
   type Web2ObjectDescriptorRow,
   type Web2SelectorCandidate,
 } from './scriptEditorImportModel'
@@ -458,15 +460,34 @@ export function ObjectDescriptorReviewDocument({
 // How an import's runtime settings fared: migration readiness and the parity
 // of each source setting. This belongs with the runtime settings, so Source
 // Mapping in the editor opens on the code map, as it does in the importer.
-export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings }: {
+export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings, onOpenSourceMapping }: {
   controller: ImportReviewController
   onOpenRuntimeSettings: (area?: string | null) => void
+  onOpenSourceMapping?: () => void
 }) {
   const { importSummary } = controller
   if (!importSummary.runtimeSettingReadiness && importSummary.runtimeSettingsParity.length === 0) return null
+  const blockingCount = importSummary.runtimeSettingReadiness?.blocking_settings.length || 0
   return (
-    <details className="imported-runtime-parity">
-      <summary>Imported runtime settings{importSummary.runtimeSettingReadiness ? ` · ${controller.runtimeSettingReadinessSummary}` : ''}</summary>
+    <details className="imported-runtime-parity" open={blockingCount > 0 ? undefined : false}>
+      <summary>
+        <span>
+          Imported runtime settings{importSummary.runtimeSettingReadiness ? ` · ${controller.runtimeSettingReadinessSummary}` : ''}
+        </span>
+        {onOpenSourceMapping && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={event => {
+              event.preventDefault()
+              event.stopPropagation()
+              onOpenSourceMapping()
+            }}
+          >
+            Review in Source Mapping →
+          </button>
+        )}
+      </summary>
       {importSummary.runtimeSettingReadiness && (
         <div className="import-correlation-section">
           <h4>Migration Readiness</h4>
@@ -511,6 +532,10 @@ export function SourceMappingReviewDocument({
   baselineScript, onChangeReview, draftDirty, onEditTarget,
   onSelectAction,
   script,
+  viewMode,
+  onChangeViewMode,
+  onSelectMapping,
+  importedSourceArchive,
 }: {
   controller: ImportReviewController
   onEditTarget?: (path: string) => void
@@ -519,12 +544,53 @@ export function SourceMappingReviewDocument({
   draftDirty?: boolean
   onSelectAction: (actionIndex: number) => void
   script: ScriptDefinition
+  viewMode?: 'mapping' | 'runtime-archive'
+  onChangeViewMode?: (mode: 'mapping' | 'runtime-archive') => void
+  onSelectMapping?: (mapping: SourceReviewMapping | null) => void
+  importedSourceArchive?: Omit<ImportedSourceRuntimeSectionProps, 'sectionIsActive' | 'onSelectSection'>
 }) {
   const { importSummary, sourceReview, trueClientPromotionReview } = controller
   const [showAllTrueClientWarnings, setShowAllTrueClientWarnings] = useState(false)
+  const [internalView, setInternalView] = useState<'mapping' | 'runtime-archive'>('mapping')
+  const activeView = viewMode ?? internalView
+  const setActiveView = onChangeViewMode ?? setInternalView
+  const hasRuntimeArchive = Boolean(
+    importedSourceArchive
+    && hasImportedRuntimeArchive(importedSourceArchive.importedRuntimeFileNames.length, importedSourceArchive.runLogic),
+  )
   return (
     <section id="imported-metadata-section" className="center-document import-metadata-panel config-panel imported-metadata-section open" aria-label="Source Mapping">
       <div className="import-metadata-body">
+        {hasRuntimeArchive && (
+          <div className="import-metadata-view-switcher">
+            <div className="ux-segmented-control" role="group" aria-label="Source Mapping view">
+              <button
+                type="button"
+                className="ux-segmented-item"
+                aria-pressed={activeView === 'mapping'}
+                onClick={() => setActiveView('mapping')}
+              >
+                Action &amp; correlation mapping
+              </button>
+              <button
+                type="button"
+                className="ux-segmented-item"
+                aria-pressed={activeView === 'runtime-archive'}
+                onClick={() => setActiveView('runtime-archive')}
+              >
+                Runtime archive
+              </button>
+            </div>
+          </div>
+        )}
+        {activeView === 'runtime-archive' && hasRuntimeArchive && importedSourceArchive ? (
+          <ImportedSourceRuntimeSection
+            {...importedSourceArchive}
+            sectionIsActive={() => true}
+            onSelectSection={() => {}}
+          />
+        ) : (
+          <>
         <RecordingEnvironmentReview script={script} />
         <SalesforceCorrelationReview preview={(controller.importMetadata?.preserved?.salesforce_review as SalesforceReview | undefined)?.native_preview} sourceReview={sourceReview || undefined} onViewSource={controller.focusSourceMapping} />
         {sourceReview && (
@@ -535,6 +601,7 @@ export function SourceMappingReviewDocument({
             baselineScript={baselineScript}
             onChangeReview={onChangeReview}
             onEditTarget={onEditTarget}
+            onSelectMapping={onSelectMapping}
             draftDirty={draftDirty}
             onToggleWorkspaceMaximized={controller.toggleSourceMappingWorkspaceMaximized}
             showTitle={false}
@@ -624,6 +691,8 @@ export function SourceMappingReviewDocument({
               ))}
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </section>

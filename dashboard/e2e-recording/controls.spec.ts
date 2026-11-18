@@ -171,7 +171,7 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
 
 test('capture modern web surfaces and preserve conversion warnings', async ({ page, harness:h },info)=>{
   await studio(page,h)
-  const rec=await startRecording(page,h,false,{ws:true,hovers:true})
+  const rec=await startRecording(page,h,false,{ws:true,hovers:true,scrubSensitive:true})
   try {
     const target=rec.target
     await target.getByLabel('Customer',{exact:true}).fill('keyboard-customer')

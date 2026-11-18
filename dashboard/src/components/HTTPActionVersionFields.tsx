@@ -19,7 +19,7 @@ export function HTTPActionVersionFields({ action, index, protocol, scriptVersion
   const settings = httpActionVersionSettings(action, protocol, scriptVersion)
   if (!settings) return null
   const observations = httpCapturedVersionEvidence(action.metadata)
-  return <section className="sub-section" aria-label="Request HTTP version policy">
+  return <section className="sub-section" aria-label="Request HTTP version policy" data-dsl-field="http_version">
     <label htmlFor={id}>Request HTTP version</label>
     <select id={id} className="settings-input" aria-invalid={!settings.valid} value={settings.selection}
       onChange={event => {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -325,6 +326,84 @@ func TestLegacyScenarioMigrationPreservesKeysWhenOldIDsConverge(t *testing.T) {
 		}
 		if count != 1 {
 			t.Fatalf("reference key %s owners = %d, want 1", refKey, count)
+		}
+	}
+}
+
+func TestEnsureLegacyApplicationConcurrentSQLiteInit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "concurrent-legacy-init.db")
+	seeded, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	now := time.Now().UTC()
+	projectIDs := []string{"concurrent-project-a", "concurrent-project-b", "concurrent-project-c"}
+	for _, projectID := range projectIDs {
+		if err := seeded.SaveProject(&Project{ID: projectID, Name: projectID, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatalf("SaveProject(%s): %v", projectID, err)
+		}
+		if _, err := seeded.db.Exec(`INSERT INTO tests (id, name, status, project_id, duration_ns, start_time, groups_json, runtime_settings_json, goal_config_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, "test-"+projectID, "Concurrent Legacy", "COMPLETE", projectID, int64(time.Minute), now, `[]`, `{}`, `{}`); err != nil {
+			t.Fatalf("insert test for %s: %v", projectID, err)
+		}
+	}
+	for _, projectID := range projectIDs {
+		if _, err := seeded.db.Exec(`DELETE FROM releases WHERE id = ?`, legacyReleaseID(projectID)); err != nil {
+			t.Fatalf("delete legacy release for %s: %v", projectID, err)
+		}
+		if _, err := seeded.db.Exec(`DELETE FROM applications WHERE id = ?`, legacyApplicationID(projectID)); err != nil {
+			t.Fatalf("delete legacy application for %s: %v", projectID, err)
+		}
+		if _, err := seeded.db.Exec(`UPDATE tests SET application_id = NULL, release_id = NULL WHERE project_id = ?`, projectID); err != nil {
+			t.Fatalf("clear test hierarchy for %s: %v", projectID, err)
+		}
+	}
+	if err := seeded.Close(); err != nil {
+		t.Fatalf("close seeded store: %v", err)
+	}
+
+	const workers = 4
+	start := make(chan struct{})
+	stores := make(chan *SQLiteStore, workers)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			store, openErr := NewSQLiteStore(path)
+			stores <- store
+			errs <- openErr
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(stores)
+	close(errs)
+
+	var opened []*SQLiteStore
+	for store := range stores {
+		if store != nil {
+			opened = append(opened, store)
+			t.Cleanup(func() { _ = store.Close() })
+		}
+	}
+	for openErr := range errs {
+		if openErr != nil {
+			t.Fatalf("concurrent NewSQLiteStore: %v", openErr)
+		}
+	}
+	if len(opened) != workers {
+		t.Fatalf("opened %d stores, want %d", len(opened), workers)
+	}
+	for _, projectID := range projectIDs {
+		var appID, relID string
+		if err := opened[0].db.QueryRow(`SELECT COALESCE(application_id, ''), COALESCE(release_id, '') FROM tests WHERE id = ?`, "test-"+projectID).Scan(&appID, &relID); err != nil {
+			t.Fatalf("query backfilled test for %s: %v", projectID, err)
+		}
+		if appID != legacyApplicationID(projectID) || relID != legacyReleaseID(projectID) {
+			t.Fatalf("test-%s backfilled (%q, %q), want (%q, %q)", projectID, appID, relID, legacyApplicationID(projectID), legacyReleaseID(projectID))
 		}
 	}
 }

@@ -204,6 +204,12 @@ describe('CatalogActionForm', () => {
     expect(current.params).toEqual({ alias: 'orders', operation: 'peek', position: 2 })
   })
 
+  it('tags the Operation discriminator control with spec.discriminator for contextual help', async () => {
+    await render({ type: 'live_table', params: { alias: 'orders', operation: 'next' } })
+    const opSelect = field('Operation') as HTMLSelectElement
+    expect(opSelect.closest('[data-dsl-field]')?.getAttribute('data-dsl-field')).toBe('params.operation')
+  })
+
   it('sends an unknown type to Source', async () => {
     await render({ type: 'teleport' })
     expect(container.textContent).toContain('does not describe the teleport action')

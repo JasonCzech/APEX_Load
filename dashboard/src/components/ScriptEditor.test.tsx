@@ -1,5 +1,7 @@
 import ScriptsAuthoringSurface from './ScriptsAuthoringSurface'
 import { setCachedDslActionCatalog } from './dslActionCatalog'
+import { resetCachedDslHelpCatalogForTests, setCachedDslHelpCatalogForTests } from './dslHelpCatalog'
+import { GENERATED_DSL_HELP_CATALOG } from '../test/generated/dslHelpCatalogFixture'
 import { LIVE_TABLE_SPEC } from './catalogActionFormFixture'
 import type { ScriptSaveOptions, StoredScript } from '../types/storedContent'
 // @vitest-environment jsdom
@@ -40,6 +42,14 @@ const { useWebSocketMock, activeWebSocketSubscribers } = vi.hoisted(() => ({
 }))
 
 const { replaySessionIdMock } = vi.hoisted(() => ({ replaySessionIdMock: vi.fn() }))
+
+const { aiAgentApiMock } = vi.hoisted(() => ({
+  aiAgentApiMock: {
+    getAIAgentStatus: vi.fn(),
+    getEffectiveAccess: vi.fn(),
+    sendAIAgentChat: vi.fn(),
+  },
+}))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -102,6 +112,7 @@ const apiMock = {
   deleteAuthoringComponent: vi.fn(),
   getAuthEffectiveAccess: vi.fn(),
   listDataPools: vi.fn(),
+  getDataPool: vi.fn(),
   createDataPool: vi.fn(),
   createDataPoolRow: vi.fn(),
   previewParameterAllocation: vi.fn(),
@@ -132,6 +143,10 @@ async function compatibleValidateScript(...args: unknown[]) {
 
 vi.mock('../hooks/useApi', () => ({
   useApi: () => compatibleApi,
+}))
+
+vi.mock('../hooks/api/useAIAgentApi', () => ({
+  useAIAgentApi: () => aiAgentApiMock,
 }))
 
 vi.mock('../hooks/useWebSocket', async () => {
@@ -588,6 +603,8 @@ function heldDebugSession(revision = '10', value = 'held-value') {
 // document after one act, whatever test runs first.
 beforeAll(async () => {
   await import('./ScriptRuntimeSettingsView')
+  await import('./DebugRuntimeSettingsWorkspace')
+  await import('./ScriptReplayDebuggerView')
   await import('./ScriptEditorParameterDataDialog')
 })
 
@@ -646,6 +663,7 @@ describe('ScriptEditor', () => {
 
   beforeEach(() => {
     vi.resetAllMocks()
+    setCachedDslHelpCatalogForTests(GENERATED_DSL_HELP_CATALOG)
     let debugRunNumber = 0
     replaySessionIdMock.mockImplementation(() => `debug-session-${++debugRunNumber}`)
     window.localStorage.clear()
@@ -671,12 +689,36 @@ describe('ScriptEditor', () => {
     codeMirrorScrollDoms.length = 0
     apiMock.getScript.mockResolvedValue({ script: initialScript })
     apiMock.listScenarios.mockResolvedValue({ scenarios: [] })
+    aiAgentApiMock.getAIAgentStatus.mockResolvedValue({
+      enabled: true,
+      configured: true,
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      status_reason: 'ready',
+    })
+    aiAgentApiMock.getEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      domain_id: 'dom-1',
+      resources: [
+        { id: 'scripts_and_imports', name: 'Scripts', description: '', operations: [{ id: 'manage_scripts', label: 'Edit scripts', allowed: true }] },
+        { id: 'system_configuration', name: 'System', description: '', operations: [{ id: 'manage_system', label: 'Manage system', allowed: true }] },
+      ],
+    })
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValue({
+      reply: 'Sample agent guidance.',
+      provider: 'openai_compatible',
+      model: 'gpt-4o-mini',
+      usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+    })
     apiMock.getAuthEffectiveAccess.mockResolvedValue({
       enabled: true,
       authenticated: true,
       resources: [{ id: 'authoring', operations: [{ id: 'manage_data_pools', allowed: true }] }],
     })
     apiMock.listDataPools.mockResolvedValue({ data_pools: [], count: 0 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: { id: 'pool-1', name: 'Customer Accounts', project_id: 'project-1', columns: ['email'], created_at: '', updated_at: '2026-11-01T00:00:00Z' }, rows: [], total: 0 })
     apiMock.previewParameterAllocation.mockResolvedValue({ block_size: 1, blocks: [] })
     apiMock.getScriptAuthoring.mockImplementation(async (id: string, projectId?: string) => authoringFixture((await apiMock.getScript(id)).script, id, projectId))
     apiMock.getScriptSecretStatus.mockResolvedValue({
@@ -900,6 +942,7 @@ describe('ScriptEditor', () => {
       root.unmount()
     })
     container.remove()
+    resetCachedDslHelpCatalogForTests()
     activeWebSocketSubscribers.clear()
     vi.clearAllMocks()
     window.location.hash = ''
@@ -908,6 +951,10 @@ describe('ScriptEditor', () => {
   it('passes APEX DSL semantic highlighting to the Script JSON editor', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const codeEditors = Array.from(container.querySelectorAll('[data-testid="codemirror-mock"]'))
@@ -1626,6 +1673,10 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
 
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
     const downloadButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'Download')
     expect(downloadButton).toBeTruthy()
@@ -1767,7 +1818,13 @@ describe('ScriptEditor', () => {
     const sessionControlLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('.debug-session-controls .topbar-debug-action .topbar-action-label')).map(label => label.textContent?.trim())
     expect(sessionControlLabels).toEqual(['Debug'])
     const sessionBarItems = Array.from(container.querySelector('.debug-session-bar')?.children || [])
-      .map(item => item.classList.contains('debug-session-controls') ? 'run controls' : item.querySelector('.topbar-action-label')?.textContent?.trim() || item.textContent?.trim().replace(/ \(\d+\)$/, ''))
+      .map(item => {
+        if (item.classList.contains('debug-session-controls')) return 'run controls'
+        if (item.classList.contains('debug-options-summary-trigger')) {
+          return (item.getAttribute('aria-label') || item.textContent || '').trim().replace(/ \(\d+\)$/, '')
+        }
+        return item.querySelector('.topbar-action-label')?.textContent?.trim() || item.textContent?.trim().replace(/ \(\d+\)$/, '')
+      })
     expect(sessionBarItems.slice(0, 3)).toEqual(['run controls', 'Debug options', 'Checks & readiness'])
     expect(sessionBarItems).not.toContain('Break on failure: off')
     expect(sessionBarItems).not.toContain('Export session')
@@ -2080,12 +2137,17 @@ describe('ScriptEditor', () => {
     expect(region.textContent).toContain('Captured request HTTP versionHTTP/2')
     expect(region.textContent).toContain('Captured response HTTP versionHTTP/1.1')
     await act(async () => { version.value = 'auto'; version.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
     expect(JSON.parse(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value).http_version).toBe('auto')
-    await act(async () => { version.value = 'inherit'; version.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    const versionAfter = container.querySelector('[aria-label="Request HTTP version policy"] select') as HTMLSelectElement
+    await act(async () => { versionAfter.value = 'inherit'; versionAfter.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
     const selected = JSON.parse(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value)
     expect(selected).not.toHaveProperty('http_version')
     expect(selected.vendor_extension).toEqual({ keep: true })
-    expect(region.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
+    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+    expect(container.querySelector('[aria-label="Request HTTP version policy"]')?.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click(); await Promise.resolve() })
     expect(apiMock.createScript).toHaveBeenCalledTimes(1)
     const payload = apiMock.createScript.mock.calls[0][0] as ScriptDefinition
@@ -2117,6 +2179,9 @@ describe('ScriptEditor', () => {
       .find(item => item.textContent?.includes('Checkout_Txn'))
     await act(async () => {
       parentRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const scopedEditor = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null
@@ -2159,6 +2224,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       subTwoRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const scopedEditor = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null
     expect(container.querySelector('.script-json-scope-bar')?.textContent).toContain('Selected Sub-action')
@@ -2166,7 +2234,12 @@ describe('ScriptEditor', () => {
     expect(scopedEditor?.value).toContain('"target": "/two"')
     expect(scopedEditor?.value).not.toContain('"Sub_One"')
 
-    const subTwoCheckbox = subTwoRow?.querySelector('.action-block-select') as HTMLInputElement | null
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const refreshedSubTwoRow = Array.from(container.querySelectorAll('.action-item-nested'))
+      .find(row => row.textContent?.includes('Sub_Two')) as HTMLElement | undefined
+    const subTwoCheckbox = refreshedSubTwoRow?.querySelector('.action-block-select') as HTMLInputElement | null
     await act(async () => {
       subTwoCheckbox?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -2327,7 +2400,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.editor-utility-sidebar')?.textContent).not.toContain('Address_Search_Aura')
     expect(container.querySelector('.editor-utility-sidebar')?.textContent).not.toContain('Checkout_Aura')
 
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([])
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
     expect(container.querySelector('.json-source-map')).toBeNull()
     expect(container.querySelector('.action-list')?.textContent).toContain('2 req')
     expect(container.querySelector('.action-list')?.textContent).toContain('1 ext')
@@ -2337,6 +2414,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
       await Promise.resolve()
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const findButton = findButtonByTitle(container, 'Find in script (⌘F / Ctrl+F)')
@@ -2630,11 +2710,13 @@ describe('ScriptEditor', () => {
       const save = container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!
       expect(save.disabled).toBe(true)
       expect(save.getAttribute('data-tooltip')).toBe('Fix action fields before saving')
-      await act(async () => { save.click(); findButtonByTitle(container, 'Recheck script readiness')!.click(); findButtonByText(container, 'Download')!.click() })
+      await act(async () => { save.click(); findButtonByTitle(container, 'Recheck script readiness')!.click() })
       expect(apiMock.createScript).not.toHaveBeenCalled()
       expect(apiMock.validateDraftScript).not.toHaveBeenCalled()
       expect(downloadTextFileMock).not.toHaveBeenCalled()
       await act(async () => findCenterTab(container, 'DSL')!.click())
+      await act(async () => findButtonByText(container, 'Download')!.click())
+      expect(downloadTextFileMock).not.toHaveBeenCalled()
       expect(container.querySelector('.script-json-scope-bar')?.textContent).toContain('Selected Action')
       await act(async () => findButtonByText(container.querySelector('.script-code-pane')!, 'Download')!.click())
       expect(downloadTextFileMock).not.toHaveBeenCalled()
@@ -2665,8 +2747,10 @@ describe('ScriptEditor', () => {
       expect(save.disabled).toBe(true)
       await act(async () => changeTextareaValue(input(), '{"next":"saved"}'))
       expect(save.disabled).toBe(false)
+      await act(async () => findCenterTab(container, 'DSL')!.click())
       await act(async () => findButtonByText(container, 'Download')!.click())
       expect(JSON.parse(downloadTextFileMock.mock.calls[0][0]).script.actions[0].params.options).toEqual({ next: 'saved' })
+      await act(async () => findCenterTab(container, 'Action editor')!.click())
       await act(async () => changeTextareaValue(input(), '{"next":"selected"}'))
       await act(async () => container.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="Options"]')!.click())
       await act(async () => findCenterTab(container, 'DSL')!.click())
@@ -2993,8 +3077,6 @@ describe('ScriptEditor', () => {
       expect(tab?.getAttribute('aria-keyshortcuts')).toBeNull()
     }
 
-    const runtimeDialog = container.querySelector('[aria-label="Runtime settings"]')
-    expect(runtimeDialog?.className).toContain('center-document-runtime')
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
     expect(container.querySelector('[aria-label="Script Debugger"]')).toBeNull()
 
@@ -3002,6 +3084,8 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    const runtimeDialog = container.querySelector('[aria-label="Runtime settings"]')
+    expect(runtimeDialog?.className).toContain('center-document-runtime')
     expect(runtimeTab.getAttribute('aria-selected')).toBe('true')
     expect(runtimeDialog?.textContent).toContain('Script configuration')
 
@@ -3151,6 +3235,9 @@ describe('ScriptEditor', () => {
 
     expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('.action-item.lifecycle-action.active')?.textContent).toContain('Cleanup')
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     expect(container.querySelector('.script-json-scope-bar')?.textContent).toContain('Selected Action')
     expect((container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null)?.value).toContain('"name": "Cleanup"')
   })
@@ -3185,9 +3272,15 @@ describe('ScriptEditor', () => {
       changeInputValue(warmupName!, 'Warmup_Edited')
       changeInputValue(warmupTarget!, '/healthz')
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     expect((container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null)?.value).toContain('"name": "Warmup_Edited"')
     expect((container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null)?.value).toContain('"target": "/healthz"')
 
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const cleanupRow = Array.from(container.querySelectorAll<HTMLElement>('.action-item'))
       .find(row => row.textContent?.includes('Teardown 1') && row.textContent?.includes('Cleanup'))
     await act(async () => {
@@ -3198,6 +3291,9 @@ describe('ScriptEditor', () => {
     expect(cleanupTarget).toBeDefined()
     await act(async () => {
       changeInputValue(cleanupTarget!, '/signed-out')
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect((container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null)?.value).toContain('"target": "/signed-out"')
   })
@@ -3233,6 +3329,9 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.action-item.active')?.textContent).toContain('Complete Checkout')
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('.author-main-action .action-editor-panel input'))
       .some(input => input.value === 'Complete Checkout')).toBe(true)
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     expect((container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null)?.value).toContain('"name": "Complete Checkout"')
   })
 
@@ -3469,11 +3568,12 @@ describe('ScriptEditor', () => {
     const parameters = debugRail.querySelector('details.debug-outline-parameters')!
     expect(parameters.querySelector('summary')?.textContent).toBe('Parameters 1')
     const sessionId = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.startsWith('session_id'))!
-    expect(sessionId.textContent).toContain('1 ref')
+    expect(sessionId.textContent).toContain('2 refs · 1 action')
     await act(async () => { sessionId.click() })
     expect(sessionId.getAttribute('aria-pressed')).toBe('true')
     const edit = Array.from(parameters.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Edit in Author')!
     expect(edit.getAttribute('aria-label')).toBe('Edit parameter session_id in Author')
+    await act(async () => { findCenterTab(container, 'DSL')?.click() })
     expect(container.querySelector('.script-code-title')?.textContent).toContain('Parameter: session_id (2 occurrences)')
 
     // Finding narrows the steps as in Author.
@@ -3928,7 +4028,6 @@ describe('ScriptEditor', () => {
     // Script Configuration is a Runtime Settings section, not a tab of its own.
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
     expect(findCenterTab(container, 'Script configuration')).toBeUndefined()
-    expect(container.querySelector('[aria-label="Runtime settings"]')?.textContent).toContain('Script configuration')
 
     const runtimeLauncher = findCenterTab(container, 'Runtime settings')
     expect(runtimeLauncher).toBeDefined()
@@ -3936,6 +4035,7 @@ describe('ScriptEditor', () => {
       runtimeLauncher?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('[aria-label="Runtime settings"]')?.textContent).toContain('Script configuration')
 
     const importedLauncher = findCenterTab(container, 'Source Mapping')
     expect(importedLauncher).toBeDefined()
@@ -3950,8 +4050,8 @@ describe('ScriptEditor', () => {
       parameterLauncher?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('[aria-label="Data and parameters"]')?.textContent).toContain('Parameter: session_id')
-    expect(container.querySelector('[aria-label="Data and parameters"]')?.textContent).toContain('{{param.session_id}}')
+    expect(container.querySelector('[aria-label="Data and parameters"] nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
+    expect((container.querySelector('[aria-label="Data and parameters"] input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
   })
 
   it('only exposes the Source Mapping and Metadata JSON center tabs for scripts with actual import metadata', async () => {
@@ -4008,9 +4108,9 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.debugger-center')?.classList.contains('collapsed')).toBe(false)
     expect(container.querySelector('.debugger-shell')?.classList.contains('debugger-detail-collapsed')).toBe(false)
 
-    // Right rail tabs contain only Variables and Run Configuration (no Request / Response).
+    // Right rail tabs contain Variables, Run configuration, Help, and Agent (no Request / Response).
     const rightRailTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
-    expect(rightRailTabs).toEqual(['Variables', 'Run configuration'])
+    expect(rightRailTabs).toEqual(['Variables', 'Run configuration', 'Help', 'Agent'])
 
     // Run Configuration tab displays all values without pagination.
     const runConfigTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-center-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'Run configuration')
@@ -4132,7 +4232,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.author-main-action .action-editor-panel')).not.toBeNull()
     expect(container.querySelector('.editor-utility-sidebar .action-editor-panel')).toBeNull()
     expect(container.querySelector('.script-code-inline-inspector .action-editor-panel')).toBeNull()
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([])
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
     expect(container.querySelector('.json-source-map')).toBeNull()
   })
 
@@ -4147,11 +4251,13 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('context-signals')).toBe(true)
     expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Insights')
-    // The opening selection adds its Details tab.
+    // The opening selection adds its Details tab alongside Help and Agent.
     expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
       'Insights',
       'Parameters',
       'Details',
+      'Help',
+      'Agent',
     ])
     expect(container.querySelector('.json-source-map')).toBeNull()
     expect(container.querySelector('.json-source-map-scroll-thumb')).toBeNull()
@@ -4375,6 +4481,9 @@ describe('ScriptEditor', () => {
   it('blocks save for invalid manual JSON and pins the error in Problems', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const codeArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null
@@ -4709,6 +4818,10 @@ describe('ScriptEditor', () => {
     const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'My_Test_Script')
     expect(nameInput?.getAttribute('value')).toBe('Checkout Flow')
 
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
     const baseUrlInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'https://api.example.com')
     expect(baseUrlInput?.getAttribute('value')).toBe('https://api.example.com')
     const configPanel = container.querySelector('[aria-label="Runtime settings"]')
@@ -4739,8 +4852,13 @@ describe('ScriptEditor', () => {
     expect(parameterDialog?.textContent).not.toContain('Auto Parameterization')
     expect(parameterDialog?.textContent).not.toContain('Named Parameters')
     expect(parameterDialog?.textContent).toContain('Counter')
+    // Right-hand Parameters palette remains open on Data and parameters and exposes Parameters | Help | Agent tabs.
+    expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(false)
     expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Parameters')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Counter')
+    expect(
+      Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
+    ).toEqual(['Parameters', 'Help', 'Agent'])
+    expect(parameterDialog?.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('COUNTER')
     expect(parameterDialog?.textContent).toContain('session_id')
 
     const firstAction = container.querySelector('.action-item')
@@ -4749,6 +4867,8 @@ describe('ScriptEditor', () => {
     })
 
     expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(false)
+    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Action context')
     expect(container.querySelector('.author-main-action .action-editor-panel')).not.toBeNull()
     expect(container.querySelector('.editor-utility-sidebar .action-editor-panel')).toBeNull()
   })
@@ -4899,7 +5019,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(document.body.querySelector('.add-parameter-dialog')).toBeNull()
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('param_1')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('param_1')
     expect((container.querySelector('input[value="param_1"]') as HTMLInputElement | null)?.value).toBe('param_1')
   })
 
@@ -4957,9 +5077,12 @@ describe('ScriptEditor', () => {
     })
 
     expect(document.body.querySelector('.add-parameter-dialog')).toBeNull()
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('customer_email')
-    expect(container.textContent).toContain('{{param.customer_email}}')
-    expect(container.textContent).toContain('customers.csv')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('customer_email')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('customer_email')
+    expect((container.querySelector('.parameter-info-panel select[aria-label="Data source for customer_email"]') as HTMLSelectElement | null)?.value).toBe('customers')
+    expect((container.querySelector('.parameter-info-panel select[aria-label="Column for customer_email"]') as HTMLSelectElement | null)?.value).toBe('email')
+    expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('customers')
+    expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('2 rows · 2 cols · 1 parameter')
   })
 
   it('creating a uuid parameter stores no inert fields', async () => {
@@ -5391,14 +5514,17 @@ describe('ScriptEditor', () => {
       })
     }
     const subsections = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
+    const verticalTabs = () => Array.from(container.querySelectorAll('.runtime-subcategory-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
 
     await openGroup('Think time')
+    expect(verticalTabs()).toEqual([])
     const thinkTimeEnable = container.querySelector('input[aria-label="Enable think time"]') as HTMLInputElement
     expect(thinkTimeEnable).not.toBeNull()
     expect(thinkTimeEnable.checked).toBe(true)
     expect(container.querySelector('fieldset')?.disabled).toBe(false)
 
     await openGroup('Error handling')
+    expect(verticalTabs()).toEqual(['Error handling', 'Logging'])
     expect(subsections()).toEqual(['Error handling', 'Logging'])
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
@@ -5406,12 +5532,18 @@ describe('ScriptEditor', () => {
     expect(errorCheckboxList?.querySelectorAll('label.checkbox-label')).toHaveLength(2)
 
     await openGroup('Iteration pacing')
+    expect(verticalTabs()).toEqual(['Run logic', 'Iteration pacing'])
     expect(subsections()).toEqual(['Run logic', 'Iteration pacing'])
 
-    // Transport & connections holds the HTTP connection and timeouts sub-sections.
+    // Transport & connections holds the HTTP connection and timeouts sub-sections in vertical tabs.
     await openGroup('Timeouts')
+    expect(verticalTabs()).toEqual(['HTTP connection', 'HTTP timeouts'])
     expect(subsections()).toEqual(['HTTP timeouts', 'HTTP connection'])
     expect(container.querySelector('.http-transport-tabs')).toBeNull()
+    const timeoutsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.runtime-subcategory-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'HTTP timeouts')
+    await act(async () => { timeoutsTab?.click() })
+    expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(false)
+    expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(true)
     expect(runtimeSectionText(container, 'http')).toContain('Connect timeout (ms)')
     expect(runtimeSectionText(container, 'http')).toContain('Maximum connections per host')
     expect(runtimeSectionText(container, 'think')).toBe('')
@@ -5438,6 +5570,10 @@ describe('ScriptEditor', () => {
 
     const jsonEditor = container.querySelector('.center-tab-panel.active textarea') as HTMLTextAreaElement | null
     expect(jsonEditor?.value).toContain('"connect_timeout_ms": 60001')
+
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     // Security, proxy & auth holds the HTTP TLS, proxy and authentication sub-sections.
     await openGroup('TLS / SSL')
@@ -5489,9 +5625,12 @@ describe('ScriptEditor', () => {
     })
 
     const nameInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'My_Test_Script')
+    expect(nameInput?.getAttribute('value')).toBe('Search Flow')
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const baseUrlInput = Array.from(container.querySelectorAll('input')).find(input => input.placeholder === 'https://api.example.com')
 
-    expect(nameInput?.getAttribute('value')).toBe('Search Flow')
     expect(baseUrlInput?.getAttribute('value')).toBe('https://search.example.com')
     expect(container.textContent).toContain('Search')
     expect(container.textContent).not.toContain('session_id')
@@ -5645,18 +5784,30 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedScript} />)
     })
 
-    const pageText = container.textContent || ''
-    expect(pageText).toContain('Source Mapping')
-    expect(pageText).toContain('Runtime settings parity')
-    expect(container.textContent).toContain('Migration Readiness')
-    expect(container.textContent).toContain('72%')
-    expect(container.textContent).toContain('Blocking runtime settings matched the selected block statuses')
-    expect(pageText).toContain('Executed: Run Logic')
-    expect(pageText).toContain('Partial: Logging')
-    expect(pageText).toContain('Iterations')
-    expect(pageText).toContain('default.cfg')
-    expect(container.textContent).toContain('Open Run Logic Settings')
-    expect(container.textContent).toContain('Open Logging Settings')
+    expect(container.textContent).toContain('Source Mapping')
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const runtimeText = container.textContent || ''
+    expect(runtimeText).toContain('Runtime settings parity')
+    expect(runtimeText).toContain('Migration Readiness')
+    expect(runtimeText).toContain('72%')
+    expect(runtimeText).toContain('Blocking runtime settings matched the selected block statuses')
+    expect(runtimeText).toContain('Executed: Run Logic')
+    expect(runtimeText).toContain('Partial: Logging')
+    expect(runtimeText).toContain('Iterations')
+    expect(runtimeText).toContain('default.cfg')
+    expect(runtimeText).toContain('Open Run Logic Settings')
+    expect(runtimeText).toContain('Open Logging Settings')
+    const centerTabLabels = Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())
+    const sourceMappingTabIndex = centerTabLabels.indexOf('Source Mapping')
+    expect(sourceMappingTabIndex).toBeGreaterThanOrEqual(0)
+    expect(centerTabLabels).not.toContain('Metadata JSON')
+    const importedMetadataTab = findCenterTab(container, 'Source Mapping')
+    expect(importedMetadataTab).toBeDefined()
+    await act(async () => {
+      importedMetadataTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     expect(container.textContent).toContain('Source Mapping')
     expect(container.textContent).toContain('Action.c:3')
     expect(container.textContent).toContain('web_url')
@@ -5677,15 +5828,6 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.actions-sidebar .editor-outline-nav')?.textContent).not.toContain('Outline')
     expect(container.querySelector('.actions-sidebar .editor-outline-nav')?.textContent).not.toContain('Conversion Mapping')
     expect(findCenterTab(container, 'Conversion Mapping')).toBeUndefined()
-    const centerTabLabels = Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())
-    const sourceMappingTabIndex = centerTabLabels.indexOf('Source Mapping')
-    expect(sourceMappingTabIndex).toBeGreaterThanOrEqual(0)
-    expect(centerTabLabels).not.toContain('Metadata JSON')
-    const importedMetadataTab = findCenterTab(container, 'Source Mapping')
-    expect(importedMetadataTab).toBeDefined()
-    await act(async () => {
-      importedMetadataTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
     expect(metadataSection?.querySelector('.source-map-header h4')).toBeNull()
     expect(metadataSection?.querySelector('.source-map-header p')).toBeNull()
     expect(metadataSection?.textContent).not.toContain('View preserved metadata JSON')
@@ -5724,6 +5866,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.imported-parameter-mappings-dialog')).toBeNull()
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const openMappingsButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingsButton).toBeDefined()
@@ -5890,6 +6037,11 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const openMappingListButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingListButton).toBeTruthy()
     if (!openMappingListButton) {
@@ -5922,7 +6074,15 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
+    expect(container.querySelector('nav[aria-label="Parameter selection"]')?.textContent).toContain('username')
+    const readButton = Array.from(container.querySelectorAll<HTMLButtonElement>('section[aria-label="Dataset users"] button')).find(
+      button => button.textContent?.trim() === 'How this data is read',
+    )
+    expect(readButton).toBeTruthy()
+    await act(async () => {
+      readButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('[aria-label="Dataset parameter mappings"]')?.textContent).toContain('username')
     expect(container.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
 
@@ -6165,9 +6325,9 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.textContent).toContain('Parameters')
     expect(container.textContent).not.toContain('Named Parameters')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Counter')
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('session_id')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.session_id}}')
+    expect(container.querySelector('.parameter-workspace-nav')?.textContent).toContain('COUNTER')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('session_id')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
   })
 
   it('groups parameters by type and shows the selected file parameter data source', async () => {
@@ -6226,12 +6386,12 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={sourceGroupedScript} initialFocusedSection="parameter-data" />)
     })
 
-    const sidebar = container.querySelector('.parameter-sidebar-card') as HTMLDivElement | null
-    expect(sidebar?.textContent).toContain('File')
-    expect(sidebar?.textContent).toContain('bbclink01')
-    expect(sidebar?.textContent).toContain('bbclink02')
-    expect(sidebar?.textContent).toContain('username')
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('bbclink01')
+    const nav = container.querySelector('.parameter-workspace-nav') as HTMLElement | null
+    expect(nav?.textContent).toContain('FILE')
+    expect(nav?.textContent).toContain('bbclink01')
+    expect(nav?.textContent).toContain('bbclink02')
+    expect(nav?.textContent).toContain('username')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('bbclink01')
     await activateParameterDataTab(container)
     expect(Array.from(container.querySelectorAll('.data-grid-table tbody tr[data-grid-row] input')).map(input => (input as HTMLInputElement).value)).toContain('https://bbc.example/a')
     const selectedDataView = container.querySelector('.parameter-data-selected-view') as HTMLDivElement | null
@@ -6259,13 +6419,13 @@ describe('ScriptEditor', () => {
     })
 
     expect((container.querySelector('.parameter-info-panel select[aria-label="Column for bbclink01"]') as HTMLSelectElement | null)?.value).toBe('Label')
-    const usernameItem = Array.from(container.querySelectorAll('.parameter-sidebar-item')).find(item => item.textContent?.includes('username'))
+    const usernameItem = Array.from(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).find(item => item.textContent?.includes('username'))
     expect(usernameItem).toBeDefined()
     await act(async () => {
       usernameItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
-    expect((container.querySelector('.parameter-info-panel') as HTMLDivElement | null)?.textContent).toContain('users.csv')
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('username')
+    expect((container.querySelector('.parameter-info-panel select[aria-label="Data source for username"]') as HTMLSelectElement | null)?.value).toBe('users')
   })
 
   it('summarizes record counts and edits behavior in the parameter information panel', async () => {
@@ -6314,13 +6474,12 @@ describe('ScriptEditor', () => {
     expect(infoPanel?.textContent).toContain('Values and selection')
     expect(infoPanel?.textContent).toContain('Allocation')
     expect(infoPanel?.textContent).toContain('Open the dataset')
-    expect(infoPanel?.textContent).toContain('Data statistics')
-
-    const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
-    const statValue = (label: string) => statRows.find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
-    // three records (Paris, Lyon, Paris); two distinct values in the mapped column
-    expect(statValue('Record count')).toBe('3')
-    expect(statValue('Distinct mapped values')).toBe('2')
+    expect(infoPanel?.querySelectorAll('.parameter-form-field .parameter-info-help')).toHaveLength(0)
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
+    expect(container.querySelector('.parameter-header-stats')).toBeNull()
+    expect(findButtonByText(container, 'View rows →')).toBeUndefined()
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('city')
+    expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('3 rows · 2 cols')
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
     const cadence = container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null
@@ -6414,12 +6573,11 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={pathBackedScript} initialFocusedSection="parameter-data" />)
     })
 
-    const statRows = Array.from(container.querySelectorAll('.parameter-info-stats-table tbody tr'))
-    const statValue = (label: string) => statRows.find(row => row.querySelector('th')?.textContent === label)?.querySelector('td')?.textContent
-    expect(statValue('Record count')).toBe('—')
-    expect(statValue('Distinct mapped values')).toBe('—')
-    expect(statValue('Columns')).toBe('—')
-    expect(container.querySelector('.parameter-info-panel')?.textContent).toContain('fixtures/users.csv')
+    expect(container.querySelector('.parameter-info-stats-table')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
+    expect(container.querySelector('.parameter-header-stats')).toBeNull()
+    expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('users')
+    expect(container.querySelector('.parameter-info-panel')?.textContent).toContain('belong to the dataset users')
 
     await activateParameterDataTab(container)
     expect(container.querySelector('.parameter-detail-data')?.textContent).toContain('Data lives in fixtures/users.csv; contents are not available for preview.')
@@ -6469,7 +6627,7 @@ describe('ScriptEditor', () => {
     expect(dataSection()?.hasAttribute('hidden')).toBe(true)
 
     // Generated parameters retain Settings and Usage without a dataset tab.
-    const counterItem = Array.from(container.querySelectorAll('.parameter-sidebar-item')).find(item => item.textContent?.includes('visit_no'))
+    const counterItem = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button')).find(item => item.textContent?.includes('visit_no'))
     expect(counterItem).toBeDefined()
     await act(async () => {
       counterItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6533,13 +6691,18 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={sourceMergeScript} initialFocusedSection="parameter-data" />)
     })
 
-    const sidebar = container.querySelector('.parameter-sidebar-card') as HTMLDivElement | null
-    const mergeButton = Array.from(sidebar?.querySelectorAll('button') || []).find(button =>
-      button.textContent?.trim() === 'Merge source files',
+    expect(container.querySelector('.editor-utility-sidebar .side-panel')).toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const parameterDialog = container.querySelector('.parameter-data-dialog') as HTMLDivElement | null
+    const mergeButton = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
     ) as HTMLButtonElement | undefined
     expect(mergeButton).toBeDefined()
     expect(mergeButton?.disabled).toBe(false)
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).not.toContain('Merge source files')
 
     await act(async () => {
       mergeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6547,12 +6710,18 @@ describe('ScriptEditor', () => {
 
     expect(container.textContent).toContain('Merged 2 parameter source files into merged_parameters.')
     expect(container.textContent).toContain('Save Script to make this file change persist.')
-    const parameterDialog = container.querySelector('.parameter-data-dialog') as HTMLDivElement | null
     expect(parameterDialog?.textContent).toContain('merged_parameters')
     expect(parameterDialog?.textContent).not.toContain('Users.csv')
     expect(parameterDialog?.textContent).not.toContain('Passwords.dat')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('File')
-    expect(container.querySelector('.parameter-sidebar-card')?.textContent).toContain('Current iteration')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const nav = container.querySelector('.parameter-workspace-nav')
+    expect(nav?.textContent).toContain('FILE')
+    expect(nav?.textContent).toContain('username')
+    expect(nav?.textContent).toContain('iteration')
     expect(parameterDialog?.querySelector('select[aria-label="Type for username"]')).toBeNull()
     expect(parameterDialog?.querySelector('.parameter-type-readonly[aria-label="Type for username: File"]')?.textContent).toContain('file')
     await activateParameterDataTab(container)
@@ -6573,13 +6742,18 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={initialScript} initialFocusedSection="parameter-data" />)
     })
 
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('session_id')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('session_id')
     const removeButton = Array.from(container.querySelectorAll('.parameter-data-dialog button')).find(button =>
       button.textContent?.trim() === 'Remove',
     )
     expect(removeButton).toBeUndefined()
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: session_id')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('{{param.session_id}}')
+    expect(container.querySelector('.parameter-workspace-detail .editor-dialog-header')).toBeNull()
+    expect(container.querySelector('.parameter-workspace-detail')?.textContent).not.toContain('Parameter: session_id')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
+    const toolbarActionLabels = Array.from(container.querySelectorAll('.parameter-workspace-toolbar .parameter-workspace-actions button'))
+      .map(button => button.textContent?.trim())
+    expect(toolbarActionLabels).toEqual(expect.arrayContaining(['+ Add parameter', 'Delete parameter']))
+    expect(toolbarActionLabels.indexOf('Delete parameter')).toBe(toolbarActionLabels.indexOf('+ Add parameter') + 1)
   })
 
   it('keeps the current parameter selected when its data source changes', async () => {
@@ -6605,9 +6779,9 @@ describe('ScriptEditor', () => {
       sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    expect(container.querySelector('.parameter-sidebar-item.selected')?.textContent).toContain('username')
+    expect(container.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('username')
     expect((container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement)?.value).toBe('passwords')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: username')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('username')
   })
 
   it('opens the requested data source when a draft opens with a data source focus hint', async () => {
@@ -6644,7 +6818,6 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
     expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
-    expect(container.textContent).toContain('Users.dat')
     expect(container.textContent).toContain('2 rows · 1 column · Auto: Comma')
     const columnNameInput = container.querySelector('.data-grid-head input[aria-label^="Column 1 name"]') as HTMLInputElement | null
     expect(columnNameInput?.value).toBe('username')
@@ -6657,6 +6830,10 @@ describe('ScriptEditor', () => {
       'Row 2, username for users',
     ])
     expect((container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement | null)?.value).toBe('auto')
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')?.value).toContain('Users.dat')
   })
 
   it('saves a focused parameter-grid edit in the exact keyboard-save snapshot and keeps it undoable', async () => {
@@ -7314,7 +7491,8 @@ describe('ScriptEditor', () => {
       afterFailure.dispatchEvent(new Event('change', { bubbles: true }))
       changeInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Run identity"]')!, 'ticket-42')
     })
-    expect(optionsButton.textContent).toBe('Debug options (2)')
+    expect(optionsButton.getAttribute('aria-label')).toBe('Debug options (2)')
+    expect(optionsButton.textContent).toContain('Debug options (2)')
     // Before any run, the effective configuration already reflects the choice.
     expect(failurePolicy()).toBe('Continue on error')
     const seeds = [{ alias: 'work', columns: ['id'], rows: [{ values: { id: 'isolated-input' } }] }]
@@ -8112,6 +8290,7 @@ describe('ScriptEditor', () => {
 
     await act(async () => findWorkspaceTab(container, 'Author')!.click())
     await flushReact()
+    await act(async () => findCenterTab(container, 'DSL')!.click())
     const source = JSON.parse(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value) as { script: ScriptDefinition }
     // One c_cshc, fixed in place: no c_cshc_2 beside a still-broken one, and its other settings kept.
     expect(source.script.actions[0].extractors).toEqual([{ name: 'c_cshc', source: 'body', type: 'regex', expression: 'cshc: (\\w+)', on_miss: 'fail' }])
@@ -8132,6 +8311,8 @@ describe('ScriptEditor', () => {
       success: false, error: login.error_message, events: [login],
     }))
     await act(async () => root.render(<ScriptEditor scriptId="script-1" initialScript={withExtractor} projectId="project-1" />))
+    await act(async () => findCenterTab(container, 'DSL')!.click())
+    await act(async () => findCenterTab(container, 'Action editor')!.click())
     await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
     await flushReact()
     await returnToDebugger(container)
@@ -8144,16 +8325,15 @@ describe('ScriptEditor', () => {
     await act(async () => { changeInputValue(correlation().querySelector<HTMLInputElement>('[aria-label="Extractor expression"]')!, 'cshc: (\\w+)') })
 
     // Make the script JSON dirty (the steps stay in place) under the mounted,
-    // seeded inspector. The debugger's DSL panel stays mounted while hidden, so
-    // its editor is driven directly: switching tabs would unmount the inspector,
-    // and a remount with dirty JSON starts the tester plain (no Update).
+    // seeded inspector. Once DSL has mounted in its persistent portal, it stays
+    // in DOM while hidden so its editor can be driven directly without leaving
+    // the inspector (switching tabs would unmount the inspector).
     const dslPanel = () => container.querySelector<HTMLElement>(`#${findCenterTab(container, 'DSL')!.getAttribute('aria-controls')}`)!
     const code = () => dslPanel().querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
     const edited = JSON.parse(code().value) as { script: ScriptDefinition }
     edited.script.name = 'Checkout Flow (edited)'
     await act(async () => changeTextareaValue(code(), JSON.stringify(edited, null, 2)))
     await flushReact()
-    expect(dslPanel().querySelector('.script-code-status.dirty')).not.toBeNull()
     expect(Array.from(correlation().querySelectorAll('h4')).some(node => node.textContent === 'Testing the failing extractor c_cshc')).toBe(true)
     const update = Array.from(correlation().querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Update extractor c_cshc')!
     expect(update).toBeDefined()
@@ -8162,7 +8342,9 @@ describe('ScriptEditor', () => {
     expect(correlation().querySelector('.extractor-tester-error')?.textContent).toBe('Could not update “c_cshc”: apply or discard the JSON edits first.')
     expect(correlation().querySelector('.extractor-tester-added')).toBeNull()
 
-    // Nothing changed underneath the unapplied JSON: the extractor is as authored.
+    // Switch to DSL to verify dirty status and preserved unapplied JSON.
+    await act(async () => findCenterTab(container, 'DSL')!.click())
+    expect(dslPanel().querySelector('.script-code-status.dirty')).not.toBeNull()
     const source = JSON.parse(code().value) as { script: ScriptDefinition }
     expect(source.script.name).toBe('Checkout Flow (edited)')
     expect(source.script.actions[0].extractors).toEqual([original])
@@ -8998,7 +9180,7 @@ describe('ScriptEditor', () => {
     expect(actionsResizer.getAttribute('role')).toBe('separator')
     expect(actionsResizer.getAttribute('aria-orientation')).toBe('vertical')
     expect(actionsResizer.getAttribute('aria-valuenow')).toBe('300')
-    expect(panelResizer.getAttribute('aria-valuenow')).toBe('320')
+    expect(panelResizer.getAttribute('aria-valuenow')).toBe('360')
     expect(bottomResizer.getAttribute('aria-orientation')).toBe('horizontal')
     expect(bottomResizer.getAttribute('aria-valuenow')).toBe('220')
 
@@ -9010,7 +9192,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(actionsResizer.getAttribute('aria-valuenow')).toBe('324')
-    expect(panelResizer.getAttribute('aria-valuenow')).toBe('344')
+    expect(panelResizer.getAttribute('aria-valuenow')).toBe('384')
     expect(bottomResizer.getAttribute('aria-valuenow')).toBe('244')
 
     await act(async () => {
@@ -9038,6 +9220,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} />)
     })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const configPanel = container.querySelector('[aria-label="Runtime settings"]')
     expect(configPanel?.textContent).toContain('Protocol')
@@ -9048,6 +9233,9 @@ describe('ScriptEditor', () => {
   it('allows protocol selection only for a blank unsaved draft', async () => {
     await act(async () => {
       root.render(<ScriptEditor />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const configPanel = container.querySelector('[aria-label="Runtime settings"]')
@@ -9060,6 +9248,9 @@ describe('ScriptEditor', () => {
   it('keeps protocol selection open after the first pick while the seeded step is untouched', async () => {
     await act(async () => {
       root.render(<ScriptEditor />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const protocolSelect = () => container.querySelector('[aria-label="Runtime settings"]')?.querySelector('select[aria-label="Protocol"]') as HTMLSelectElement | null
     for (const protocol of ['websocket', 'grpc']) {
@@ -9076,6 +9267,9 @@ describe('ScriptEditor', () => {
   it('keeps the protocol selector aligned with newer blank script protocols', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={{ ...initialScript, actions: [], protocol: 'kafka' }} />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const configPanel = container.querySelector('[aria-label="Runtime settings"]')
@@ -9098,6 +9292,9 @@ describe('ScriptEditor', () => {
 
     await act(async () => {
       root.render(<ScriptEditor initialScript={importedDraft} />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const configPanel = container.querySelector('[aria-label="Runtime settings"]')
@@ -9933,6 +10130,9 @@ describe('ScriptEditor', () => {
 
     await act(async () => {
       root.render(<ScriptEditor initialScript={importedScript} projectId="project-1" />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     expect(container.textContent).toContain('72%')
@@ -12049,7 +12249,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.editor-utility-sidebar .action-editor-panel')).toBeNull()
     expect(container.querySelector('.script-code-inline-inspector .action-editor-panel')).toBeNull()
 
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([])
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
     expect(container.querySelector('.json-source-map')).toBeNull()
   })
 
@@ -12240,6 +12444,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
     const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
@@ -12313,6 +12520,9 @@ describe('ScriptEditor', () => {
   it('creates a built-in random_number parameter from the Script JSON context menu', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
@@ -12396,6 +12606,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
     const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
@@ -12465,6 +12678,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={repeatedScript} />)
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
     const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
@@ -12531,6 +12747,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={repeatedScript} />)
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
     const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
@@ -12572,6 +12791,9 @@ describe('ScriptEditor', () => {
   it('creates a date/time built-in parameter with a shared format preset from Script JSON', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
@@ -12738,6 +12960,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={scriptWithToken} />)
     })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
     const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
@@ -12767,6 +12992,9 @@ describe('ScriptEditor', () => {
   it('does not offer parameterize when selecting a JSON property key', async () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
@@ -12842,7 +13070,6 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={soapScript} />)
     })
 
-    expect(container.textContent).toContain('SOAP scripts reuse the HTTP transport model')
     expect(container.textContent).toContain('SOAPAction')
     expect(container.textContent).toContain('CreateOrder')
 
@@ -12855,6 +13082,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    expect(container.textContent).toContain('SOAP scripts reuse the HTTP transport model')
 
     const soapToggle = runtimeGroupPill(container, 'SOAP settings')
     expect(soapToggle).toBeTruthy()
@@ -12914,7 +13142,6 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={databaseScript} initialFocusedActionName="Lookup_User" />)
     })
 
-    expect(container.textContent).toContain('Database scripts model secret-backed DSNs')
     expect(container.textContent).toContain('SQL And Binds')
     expect(container.textContent).toContain('Bind Parameters')
     expect(container.textContent).toContain('First value equals …')
@@ -12926,6 +13153,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    expect(container.textContent).toContain('Database scripts model secret-backed DSNs')
 
     const databaseToggle = runtimeGroupPill(container, 'Database runtime')
     expect(databaseToggle).toBeTruthy()
@@ -12974,10 +13202,13 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={networkScript} initialFocusedActionName="TCP_Check" />)
     })
 
-    expect(container.textContent).toContain('Network scripts model DNS, TCP, UDP')
     expect(container.textContent).toContain('Protocol Controls')
     expect(container.textContent).toContain('Read response')
     expect(container.textContent).toContain('Transcript contains …')
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Network scripts model DNS, TCP, UDP')
     expect(container.textContent).not.toContain('HTTP transport')
   })
 
@@ -13934,14 +14165,20 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedAuthoringScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime settings')
-    expect(configurationTab).toBeDefined()
+    const dslTab = findCenterTab(container, 'DSL')
+    expect(dslTab).toBeDefined()
     await act(async () => {
-      configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      dslTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    const insightsCompanionTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Script JSON companion panel"] button[role="tab"]'),
+    ).find(tab => tab.textContent === 'Insights')
+    if (insightsCompanionTab && insightsCompanionTab.getAttribute('aria-selected') !== 'true') {
+      await act(async () => {
+        insightsCompanionTab.click()
+      })
+    }
 
-    expect(container.querySelector('.actions-sidebar .editor-outline-nav')).not.toBeNull()
-    expect(container.querySelector('.actions-sidebar')?.textContent).not.toContain('Starter Blocks')
     expect(container.textContent).toContain('Ready for debug?')
     expect(container.textContent).not.toContain('Guided History')
     expect(container.textContent).not.toContain('Flow Assembly')
@@ -13952,9 +14189,30 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Parameter Source Inspector')
     expect(container.textContent).toContain('0 errors • 2 warnings')
 
+    const configurationTab = findCenterTab(container, 'Runtime settings')
+    expect(configurationTab).toBeDefined()
+    await act(async () => {
+      configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 25))
+    })
+
+    expect(container.querySelector('.actions-sidebar .editor-outline-nav')).not.toBeNull()
+    expect(container.querySelector('.actions-sidebar')?.textContent).not.toContain('Starter Blocks')
+    expect(container.textContent).toContain('Ready for debug?')
+    expect(container.querySelector('#script-details-panel .side-pane-header')?.textContent).toContain('Help')
+    expect(container.querySelector('#script-details-panel [data-testid="runtime-help-overview"]')?.textContent).toContain('Target & identity')
+
     // Imported parameter files are reviewed from the Parameters tab.
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const openMappingsButton = findButtonByText(container, 'Imported parameter files (1)')
     expect(openMappingsButton).toBeDefined()
@@ -14000,11 +14258,17 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={importedAuthoringScript} />)
     })
 
-    const configurationTab = findCenterTab(container, 'Runtime settings')
-    expect(configurationTab).toBeDefined()
     await act(async () => {
-      configurationTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    const insightsCompanionTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Script JSON companion panel"] button[role="tab"]'),
+    ).find(tab => tab.textContent === 'Insights')
+    if (insightsCompanionTab && insightsCompanionTab.getAttribute('aria-selected') !== 'true') {
+      await act(async () => {
+        insightsCompanionTab.click()
+      })
+    }
 
     const normalizeButton = Array.from(container.querySelectorAll('button')).find(button =>
       button.textContent?.includes('Normalize Names'),
@@ -14022,6 +14286,9 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Login_Request')
     expect(container.textContent).toContain('Login_Request_2')
 
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === '+ Add Action')?.click() })
     expect(Array.from(document.querySelectorAll('button')).some(button => button.textContent?.includes('GET request'))).toBe(true)
     expect(Array.from(document.querySelectorAll('button')).some(button => button.textContent?.includes('Poll status'))).toBe(true)
@@ -14179,9 +14446,6 @@ describe('ScriptEditor', () => {
       root.render(<ScriptEditor initialScript={javaScript} />)
     })
 
-    expect(container.textContent).toContain('java_serialized_object_base64')
-    expect(container.textContent).toContain('run the embedded helper')
-
     const runtimeToggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings'))
     expect(runtimeToggle).toBeTruthy()
     if (!runtimeToggle) {
@@ -14191,6 +14455,8 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    expect(container.textContent).toContain('java_serialized_object_base64')
+    expect(container.textContent).toContain('run the embedded helper')
 
     const javaToggle = runtimeGroupPill(container, 'Java over HTTP settings')
     expect(javaToggle).toBeTruthy()
@@ -14274,6 +14540,14 @@ describe('ScriptEditor', () => {
     })
     const issueChip = () => Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .topbar-meta-chip')).find(chip => /\d+ issues?$/.test(chip.textContent || ''))?.textContent
     const authorProblems = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => /^\d+ issues?$/.test(button.textContent || ''))!.textContent
+    const openAuthorProblems = async (buttonLabel?: string) => {
+      const authorChip = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip'))
+        .find(chip => chip.textContent?.trim() === 'Author')
+      if (authorChip && !authorChip.classList.contains('active')) {
+        await act(async () => { authorChip.click() })
+      }
+      await act(async () => { findButtonByText(container, buttonLabel || authorProblems() || '')!.click() })
+    }
     const selectionPath = () => container.querySelector('.inspector-selection-path small')?.textContent
     const notice = () => container.querySelector('.editor-toast.blocked[role="status"]')
 
@@ -14382,7 +14656,10 @@ describe('ScriptEditor', () => {
       expect(container.querySelector('.replay-live-badge')?.textContent).not.toBe('Running')
       expect(notice()?.textContent).toContain('Debug did not start: 2 problems block replay — Choose supported TLS settings (Init › web_set_sockets_option_0); Choose supported TLS settings (Init › web_set_sockets_option_2).')
       expect(topbarDebug().textContent).toBe('Resolve 2 blockers')
+      // Clicking the topbar issue badge in Debug focuses the bottom Problems tab.
       await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      expect(container.querySelector('.debugger-problems')?.textContent).toContain('Choose supported TLS settings')
+      await openAuthorProblems()
       const dialogText = document.querySelector('[role="dialog"]')?.textContent || ''
       expect(dialogText).not.toContain('script replay is blocked')
       expect(dialogText.match(/Choose supported TLS settings/g)).toHaveLength(2)
@@ -14572,7 +14849,7 @@ describe('ScriptEditor', () => {
       expect(topbarDebug().textContent).toBe('Save and debug')
       expect(topbarDebug().title).toBe('Your changes are not saved; the saved script still has 1 blocker. Save them, then debug.')
       // One row for the value, saying what clears it, not a missing value per step.
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const rows = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).map(copy => copy.textContent || '')
       expect(rows.filter(row => row.includes('sid'))).toEqual([expect.stringContaining('Save to update the import review for sid')])
       expect(rows.join(' ')).toContain('The draft now supplies sid, but 2 steps still carry the import review codes that name it missing. Saving re-evaluates their review codes.')
@@ -14850,7 +15127,7 @@ describe('ScriptEditor', () => {
       const reimport = 'A protected request body can be restored only while importing: import the source again to restore it.'
       const panel = () => container.querySelector<HTMLElement>('[data-blocker-repair]')
       const problemRow = async () => {
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const row = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).find(copy => copy.textContent?.includes('Restore protected request body'))?.textContent || ''
         await act(async () => { findButtonByText(document.body, 'Close')!.click() })
         return row
@@ -14893,7 +15170,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(topbarDebug().textContent).toBe('Resolve 2 blockers')
       // Each request is its own row, named by the request it sits on.
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const rows = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).filter(copy => copy.textContent?.includes('Restore protected request body'))
       expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual(['Actions › Checkout_Txn › Begin', 'Actions › Checkout_Txn › Confirm'])
       expect(issueChip()).toBe(`${/\d+/.exec(authorProblems() || '')?.[0]} issues`)
@@ -14922,7 +15199,7 @@ describe('ScriptEditor', () => {
       expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
       // The controller's words for it are the same problem as the check's.
       expect(authorProblems()).toBe(before)
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const errors = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy strong')).map(title => title.textContent)
       expect(errors.filter(title => /target/i.test(title || ''))).toEqual(['Action target is required for this protocol step.'])
       await act(async () => { document.querySelector<HTMLButtonElement>('[role="dialog"] .issue-details-header button')!.click() })
@@ -14971,7 +15248,7 @@ describe('ScriptEditor', () => {
         ['Choose supported TLS settings', 'Actions › Login › Request A'],
         ['Choose supported TLS settings', 'Actions › Login › Request B'],
       ])
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const sources = Array.from(document.querySelectorAll('[role="dialog"] button')).map(button => button.textContent || '').filter(text => text.includes('Choose supported TLS settings'))
       expect(sources.map(text => /Actions › Login › Request [AB]/.exec(text)?.[0])).toEqual(['Actions › Login › Request A', 'Actions › Login › Request B'])
     })
@@ -15010,7 +15287,7 @@ describe('ScriptEditor', () => {
       // Moving the producer cannot clear it, so it is not a producer-order problem.
       expect(notice()?.textContent).toContain('Debug did not start: 1 problem blocks replay — Replace configuration reference: host.')
       expect(topbarDebug().textContent).toBe('Resolve 1 blocker')
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const dialogText = document.querySelector('[role="dialog"]')?.textContent || ''
       expect(dialogText).toContain('Protocol configuration references host. Configuration is applied before any step runs, so replay refuses it. Replace the reference with a literal configuration value.')
       expect(dialogText).not.toContain('Check producer order: host')
@@ -15085,7 +15362,7 @@ describe('ScriptEditor', () => {
       const requestFrame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => { const id = ++nextFrame; frames.set(id, callback); return id })
       const cancelFrame = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id) })
       try {
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const row = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent?.includes('Replace configuration reference: host'))
         expect(row).toBeTruthy()
         await act(async () => { row!.click() })
@@ -15128,7 +15405,7 @@ describe('ScriptEditor', () => {
         // Its Author Problems row says where it is fixed, not the step, and opens the same place.
         await act(async () => { findCenterTab(container, 'Action editor')!.click() })
         expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('false')
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const row = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent?.includes('Replace configuration reference: host'))
         expect(row?.querySelector('small')?.textContent).toBe('Replay readiness')
         await act(async () => { row!.click() })
@@ -15202,7 +15479,7 @@ describe('ScriptEditor', () => {
       expect(topbarDebug().disabled).toBe(false)
       const chip = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .topbar-meta-chip')).find(item => /issues?$/.test(item.textContent || ''))
       expect(chip?.dataset.tone).toBe('warning')
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const note = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).find(copy => copy.textContent?.includes('Import review: Imported script is marked not promotable to executable.'))
       expect(note?.textContent).toContain('Promotion and load-test launch hold this imported script for review. Debug runs are not refused for it.')
     })
@@ -15289,7 +15566,7 @@ describe('ScriptEditor', () => {
       const count = (text?: string | null) => Number(/(\d+)/.exec(text || '')?.[1])
       expect(count(issueChip())).toBe(count(before.chip) + 1)
       expect(count(authorProblems())).toBe(count(before.problems) + 1)
-      await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+      await openAuthorProblems()
       const copies = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).map(copy => copy.textContent || '')
       expect(copies.filter(copy => copy.includes('Choose supported TLS settings'))).toHaveLength(2)
       expect(copies.filter(copy => copy.includes('Import review:'))).toEqual([expect.stringContaining(`Import review: ${trailing}`)])
@@ -15318,7 +15595,7 @@ describe('ScriptEditor', () => {
       const count = (text?: string | null) => Number(/(\d+)/.exec(text || '')?.[1] || 0)
       const before = { chip: count(issueChip()), problems: count(authorProblems()) }
       const reviewNotes = async () => {
-        await act(async () => { findButtonByText(container, authorProblems() || '')!.click() })
+        await openAuthorProblems()
         const copies = Array.from(document.querySelectorAll('[role="dialog"] .issue-details-copy')).map(copy => copy.textContent || '')
         await act(async () => { findButtonByText(document.body, 'Close')!.click() })
         return copies.filter(copy => copy.includes('import review') || copy.includes('Import review'))
@@ -15426,7 +15703,7 @@ describe('ScriptEditor', () => {
       // Other blockers may remain to repair, so a page hosting the editor keeps it open.
       expect(onSave).toHaveBeenCalledWith(stored, { keepAuthoringOpen: true })
       expect(apiMock.updateScript).not.toHaveBeenCalled()
-      await act(async () => { findButtonByText(container, `${before - 2} issue${before - 2 === 1 ? '' : 's'}`)!.click() })
+      await openAuthorProblems(`${before - 2} issue${before - 2 === 1 ? '' : 's'}`)
       expect(document.querySelector('[role="dialog"]')?.textContent || '').not.toContain('Current operation')
       // The next start runs against the repaired revision.
       // Close the Problems dialog first: while it is open it holds focus, which
@@ -15936,25 +16213,27 @@ describe('ScriptEditor', () => {
       }))
     })
 
-    it('places Close editor and History on the right side in both Author mode and Debug mode', async () => {
+    it('places Close editor and History in the topbar in both Author mode and Debug mode', async () => {
       const onClose = vi.fn()
       await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" onClose={onClose} />)) })
       await flushReact()
       const stateButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.script-evidence-states > button'))
         .map(btn => btn.textContent?.trim() || btn.getAttribute('aria-label'))
-      expect(stateButtons()).toEqual(['Close editor', 'History'])
-      expect(container.querySelectorAll('.script-evidence-states > button[aria-label="Close script editor"]')).toHaveLength(1)
-      expect(container.querySelector('.script-evidence-states > button.script-editor-more')?.textContent?.trim()).toBe('History')
+      const topbarButtonLabels = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="topbar-contribution"] > button'))
+        .map(btn => btn.textContent?.trim())
+      expect(topbarButtonLabels()).toEqual(expect.arrayContaining(['History', 'Close editor', 'Save']))
+      expect(stateButtons()).toEqual([])
       expect(container.querySelector('button[aria-label="More actions for script editor"]')).toBeNull()
       await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('[data-testid="topbar-contribution"] input[aria-label="Script name"]')!, 'Edited Name') })
       await flushReact()
-      expect(stateButtons()).toEqual(['Review changes', 'Close editor', 'History'])
-      expect(container.querySelectorAll('.script-evidence-states > button[aria-label="Close script editor"]')).toHaveLength(1)
+      expect(stateButtons()).toEqual(['Review changes'])
+      expect(topbarButtonLabels()).toEqual(expect.arrayContaining(['History', 'Close editor', 'Save']))
       await act(async () => { modeChip('Debug').click() })
       await flushReact()
       expect(container.querySelector('.script-evidence-states')).toBeNull()
-      expect(container.querySelectorAll('.debug-session-bar > button[aria-label="Close script editor"]')).toHaveLength(1)
-      expect(container.querySelector('.debug-session-bar > button.script-editor-more')?.textContent?.trim()).toBe('History')
+      expect(container.querySelectorAll('.debug-session-bar > button[aria-label="Close script editor"]')).toHaveLength(0)
+      expect(container.querySelector('.debug-session-bar > button.script-editor-more')).toBeNull()
+      expect(topbarButtonLabels()).toEqual(expect.arrayContaining(['History', 'Close editor', 'Save']))
     })
 
     it('operates the Debug run modes menu from the keyboard and keeps Escape inside it', async () => {
@@ -16147,7 +16426,7 @@ describe('ScriptEditor', () => {
       await flushReact()
 
       await act(async () => {
-        findCenterTab(container, 'Settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
       await flushReact()
 
@@ -17913,6 +18192,9 @@ describe('ScriptEditor', () => {
     await act(async () => {
       root.render(<ScriptEditor initialScript={initialScript} initialWorkspace="author" />)
     })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     await flushReact()
     expect(container.querySelector('[data-testid="runtime-settings-editor"]')?.getAttribute('data-runtime-editor-mode')).toBe('author')
     expect(container.querySelector('select[aria-label="Runtime preview context"]')).toBeNull()
@@ -17927,10 +18209,13 @@ describe('ScriptEditor', () => {
         </TopbarContributionProvider>,
       )
     })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     await flushReact()
-    expect(container.querySelector('[data-testid="runtime-settings-editor"]')?.getAttribute('data-runtime-editor-mode')).toBe('author')
-    expect(container.querySelector('.runtime-context-toolbar')?.textContent).toContain('Viewing: Script defaults')
-    expect(container.querySelector('select[aria-label="Runtime preview context"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="debug-runtime-workspace"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="debug-runtime-view-effective"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-testid="debug-single-vuser-contract"]')?.textContent).toContain('1 VUser')
   })
 
   it('opens a parameter in Author from the Debug outline', async () => {
@@ -17954,7 +18239,8 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Parameter: session_id')
+    expect(container.querySelector('.parameter-data-dialog nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
+    expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('session_id')
   })
 
   it('opens a dataset from an imported source review in the Datasets section', async () => {
@@ -18035,7 +18321,7 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
 
-    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).toBeNull()
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -18045,8 +18331,8 @@ describe('ScriptEditor', () => {
     expect(datasetTable()?.querySelector('input.data-grid-input')).toBeNull()
     expect(datasetTable()?.textContent).toContain('alice')
 
-    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
-    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    const toolbar = container.querySelector('.center-tab-panel.active .parameter-workspace-toolbar')!
+    await act(async () => { findButtonByText(toolbar, 'Edit in Author')?.click() })
     await flushReact()
 
     expect(modeChip('Author').classList.contains('active')).toBe(true)
@@ -18074,13 +18360,15 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
     await flushReact()
 
-    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    expect(container.querySelector('.center-tab-panel.active [data-testid="debug-runtime-workspace"]')).not.toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-defaults"]')?.click() })
+    await flushReact()
     expect(container.querySelector<HTMLElement>('.runtime-settings-detail fieldset.runtime-readonly-fieldset')).not.toBeNull()
     const baseUrlInput = container.querySelector<HTMLInputElement>('.runtime-settings-detail input')
     expect(baseUrlInput?.matches(':disabled')).toBe(true)
 
-    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
-    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
+    const editInAuthorBtn = container.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-edit-author"]')!
+    await act(async () => { editInAuthorBtn.click() })
     await flushReact()
 
     expect(modeChip('Author').classList.contains('active')).toBe(true)
@@ -18133,7 +18421,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
   })
 
-  it('tells where a session value can be overridden and opens Debug options', async () => {
+  it('omits the redundant debug read-only banner above Data and parameters while keeping toolbar Edit in Author and session-bar Debug options', async () => {
     const modeChip = (label: string) =>
       Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
         chip => chip.textContent?.trim() === label,
@@ -18152,16 +18440,19 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
 
-    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
-    expect(banner.textContent).toContain('Parameters cannot be overridden for a session')
-    expect(banner.textContent).toContain('{{data.<dataset>.<column>}}')
-
-    await act(async () => { findButtonByText(banner, 'Open Debug options')?.click() })
-    await flushReact()
+    const activePanel = container.querySelector('.center-tab-panel.active')!
+    expect(activePanel.querySelector('.debug-readonly-banner')).toBeNull()
+    expect(activePanel.textContent).not.toContain('Editing is off while debugging. Switch to Author to change the script.')
+    expect(activePanel.textContent).not.toContain('Parameters cannot be overridden for a session')
+    expect(activePanel.textContent).not.toContain('Open Debug options')
+    expect(findButtonByText(activePanel.querySelector('.parameter-workspace-toolbar')!, 'Edit in Author')).toBeDefined()
 
     const debugOptionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
       button => button.textContent?.startsWith('Debug options'),
     )!
+    await act(async () => { debugOptionsBtn.click() })
+    await flushReact()
+
     expect(debugOptionsBtn.getAttribute('aria-expanded')).toBe('true')
     const heading = Array.from(container.querySelectorAll('h3')).find(h => h.textContent === 'Session variables')
     expect(heading).toBeDefined()
@@ -18262,13 +18553,23 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     const rawTextarea = container.querySelector<HTMLTextAreaElement>('.center-tab-panel.active textarea[aria-label="Raw data for users"]')!
-    changeTextareaValue(rawTextarea, 'username\nalice\nbob')
+    await act(async () => {
+      changeTextareaValue(rawTextarea, 'username\nalice\nbob')
+    })
     await flushReact()
 
     await act(async () => { modeChip('Debug').click() })
-    await flushReact()
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
     await act(async () => { modeChip('Author').click() })
-    await flushReact()
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
 
     const activePanel = container.querySelector('.center-tab-panel.active')!
     const restoredTab = Array.from(activePanel.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
@@ -18276,5 +18577,2258 @@ describe('ScriptEditor', () => {
     )
     expect(restoredTab?.getAttribute('aria-selected')).toBe('true')
     expect(activePanel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for users"]')?.value).toBe('username\nalice\nbob')
+  })
+
+  it('adds Help and Agent companion tabs across Author Action editor, DSL, and Data and parameters while preserving readiness proxy and shared chat', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'GET',
+          protocols: ['http'],
+          summary: 'Sends an HTTP GET request to a target endpoint.',
+          fields: [{ name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Destination URL path or full URI.' }],
+        },
+        {
+          type: 'POST',
+          protocols: ['http'],
+          summary: 'Sends an HTTP POST request with a payload body.',
+          fields: [
+            { name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Destination endpoint.' },
+            { name: 'body', label: 'Request body', kind: 'string', doc: 'Serialized payload text or template.' },
+          ],
+        },
+      ],
+    })
+
+    const multiTabScript: ScriptDefinition = {
+      ...initialScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, columns: ['username'], inline_data: 'username\nalice' },
+      ],
+      parameters: [
+        { name: 'session_id', type: 'file', data_source: 'users', column: 'username', update: 'each_occurrence', selection: 'unique' },
+      ],
+      actions: [
+        {
+          name: 'SubmitOrder',
+          type: 'http_request',
+          method: 'POST',
+          target: 'https://checkout.internal/api/orders',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"id":"{{param.session_id}}"}',
+          extractors: [],
+          assertions: [{ type: 'status_code', expected: 201 }],
+        },
+      ],
+    }
+
+    try {
+      // Unselected Action editor (`actions: []`) shows Insights | Help | Agent and keeps readiness proxy mounted.
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-e2-empty" projectId="project-1" initialScript={{ ...multiTabScript, actions: [] }} />)
+      })
+      await flushReact()
+      expect(
+        Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
+      ).toEqual(['Insights', 'Help', 'Agent'])
+      const emptyHelpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Help')!
+      await act(async () => { emptyHelpTab.click() })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Action editor')
+
+      // Script with an action auto-selects step 0: Context | Help | Agent and resolves HTTP method catalog fallback.
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-e2" projectId="project-1" initialScript={multiTabScript} />)
+      })
+      await flushReact()
+
+      expect(
+        Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
+      ).toEqual(['Context', 'Help', 'Agent'])
+
+      const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Help')!
+      await act(async () => { helpTab.click() })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+
+      expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Sends an HTTP POST request with a payload body.')
+
+      // Switch to DSL: header appends Help | Agent and outline step selection preserves Help instead of snapping to Details.
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      const dslTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel .side-pane-header [role="tab"]'))
+      expect(dslTabs.map(tab => tab.textContent?.trim())).toEqual(['Insights', 'Parameters', 'Details', 'Help', 'Agent'])
+
+      await act(async () => {
+        dslTabs.find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+      await act(async () => {
+        container.querySelector<HTMLElement>('.action-item')?.click()
+      })
+      await flushReact()
+      const dslTabsAfterStep = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel .side-pane-header [role="tab"]'))
+      expect(dslTabsAfterStep.find(tab => tab.textContent?.trim() === 'Help')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
+
+      // Switch to Data and parameters: right rail stays open with selected parameter cadence help and Ask agent handoff.
+      await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+
+      // Select the parameter in the Data workspace parameter navigator or right rail Parameters first, then inspect Help.
+      const paramButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      const sessionParamBtn = paramButtons.find(button => button.textContent?.includes('session_id'))
+      await act(async () => { sessionParamBtn?.click() })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Every template reference')
+
+      // Click Ask agent -> switches to Agent tab with seeded prompt and sends non-runtime Author page_context.
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({
+        reply: 'Use each_occurrence when every template read needs a new token.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        usage: { total_tokens: 72 },
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click()
+      })
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      const composer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      expect(composer).toBeTruthy()
+      expect(composer.value).toContain('session_id')
+      expect(container.querySelector('#script-details-panel')?.textContent).toContain('Script structure & selected item · credentials and hostnames removed')
+
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+
+      expect(aiAgentApiMock.sendAIAgentChat).toHaveBeenCalledTimes(1)
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[0][0].page_context).toMatchObject({
+        workspace: 'author',
+        active_tab: 'parameter-data',
+        selected_parameter: 'session_id',
+        data_section: 'parameters',
+      })
+      expect(container.querySelector('[data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Use each_occurrence when every template read needs a new token.',
+      )
+
+      // Switching to Datasets in Data and parameters updates Help from Parameter to Dataset instead of showing stale parameter help.
+      const datasetsSectionBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+      await act(async () => { datasetsSectionBtn?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('users')
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('Every template reference')
+
+      // Switching to Action editor -> Agent preserves the shared conversation across Author tabs.
+      await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Agent')?.click()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Use each_occurrence when every template read needs a new token.',
+      )
+
+      // Dirty raw DSL edits block Apply to draft on proposals so raw JSON edits and config changes never diverge silently.
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Agent')?.click()
+      })
+      await flushReact()
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({
+        reply: 'Propose minimum TLS 1.3.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        proposals: [
+          {
+            path: 'config.http.tls.min_version',
+            label: 'Minimum TLS version',
+            baseline_value: '1.2',
+            proposed_value: '1.3',
+            reason: 'Prefer TLS 1.3.',
+          },
+        ],
+      })
+      const editFullJsonBtn = findButtonByText(container, 'Edit in Full Script JSON')
+      await act(async () => { editFullJsonBtn?.click() })
+      await flushReact()
+      const dslTextarea = container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')
+      const dslAgentComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      await act(async () => {
+        changeTextareaValue(dslAgentComposer, 'Check TLS')
+      })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(dslTextarea).toBeTruthy()
+      await act(async () => {
+        changeTextareaValue(dslTextarea!, `${dslTextarea!.value} `)
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="runtime-agent-proposal-blocked"]')?.textContent).toContain(
+        'Apply or reset your DSL changes',
+      )
+
+      // Parameterless script with dataset respects explicit Parameters (0) click and keeps dataset toolbar actions aligned when auto-resolved to datasets.
+      const datasetOnlyScript: ScriptDefinition = {
+        ...initialScript,
+        parameters: [],
+        data_sources: [
+          { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, columns: [], inline_data: 'email\na@b.com' },
+        ],
+        metadata: {
+          import: {
+            source: 'enterprise_script_archive',
+            source_script_name: 'accounts.usr',
+            preserved: {
+              parameter_files: ['Accounts.prm'],
+              parameter_file_sections: {
+                'Accounts.prm': {
+                  AccountEmail: {
+                    Type: 'File',
+                    Table: 'accounts.csv',
+                    ColumnName: 'email',
+                  },
+                },
+              },
+            },
+          },
+        },
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-dataset-only" projectId="project-1" initialScript={datasetOnlyScript} />)
+      })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+          .find(tab => tab.textContent?.trim() === 'Help')?.click()
+      })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('accounts')
+      expect(findButtonByText(container, 'Imported parameter files (1)')).toBeTruthy()
+
+      const paramsZeroBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters (0)'))
+      await act(async () => { paramsZeroBtn?.click() })
+      await flushReact()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Data and parameters')
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('{{data.accounts.<column>}}')
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it('wires Debug Help | Agent companion tabs, replay diagnosis help, shared Author->Debug chat, and Apply to session without dirtying draft', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'GET',
+          protocols: ['http'],
+          summary: 'Sends an HTTP GET request to a target endpoint.',
+          fields: [{ name: 'target', label: 'Target URL', required: true, kind: 'string', doc: 'Destination URL path or full URI.' }],
+        },
+      ],
+    })
+
+    const debugScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { name: 'Login', type: 'GET', target: '/login' },
+        { name: 'Get Products', type: 'GET', target: '/api/products' },
+      ],
+    }
+
+    const okStep = {
+      phase: 'action',
+      action_index: 0,
+      action_name: 'Login',
+      action_type: 'GET',
+      method: 'GET',
+      target: '/login',
+      status_code: 200,
+      success: true,
+      started_at: '2026-05-14T20:00:00Z',
+      completed_at: '2026-05-14T20:00:01Z',
+      duration_ms: 4,
+      snapshot: { request_url: '/login', response_status: 200, response_body: '{"ok":true}' },
+    }
+    const failedStep = {
+      phase: 'action',
+      action_index: 1,
+      action_name: 'Get Products',
+      action_type: 'GET',
+      method: 'GET',
+      target: '/api/products',
+      status_code: 403,
+      success: false,
+      error_message: 'CSRF token rejected',
+      started_at: '2026-05-14T20:00:01Z',
+      completed_at: '2026-05-14T20:00:02Z',
+      duration_ms: 12.7,
+      diagnosis: {
+        category: 'correlation',
+        severity: 'error',
+        cause: 'A rotated token was replayed.',
+        evidence: 'csrf differs from the recording',
+        action: 'Add an extractor.',
+        unresolved_variables: ['csrf_token'],
+      },
+      snapshot: { request_url: '/api/products', response_status: 403, response_body: '{"error":"csrf"}' },
+    }
+
+    aiAgentApiMock.sendAIAgentChat
+      .mockResolvedValueOnce({
+        reply: 'Check CSRF extractor and TLS minimum version.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        proposals: [
+          {
+            path: 'config.http.tls.min_version',
+            label: 'Minimum TLS version',
+            baseline_value: '1.2',
+            proposed_value: '1.3',
+            reason: 'Enforce TLS 1.3.',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        reply: 'Unresolved csrf_token caused the 403 response.',
+        provider: 'openai_compatible',
+        model: 'gpt-4o-mini',
+        proposals: [],
+      })
+
+    try {
+      const flushLazyModules = async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled()
+        })
+        await flushReact()
+      }
+
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-1" projectId="project-1" initialScript={debugScript} />)
+      })
+      await flushReact()
+
+      // Switch to Author, send an Agent message, verify shared history persists into Debug.
+      const authorModeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(button => button.textContent?.trim() === 'Author')!
+      await act(async () => { authorModeBtn.click() })
+      await flushLazyModules()
+      const authorAgentTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Agent')!
+      await act(async () => { authorAgentTab.click() })
+      await flushLazyModules()
+
+      const authorComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      await act(async () => { changeTextareaValue(authorComposer, 'Check Author setup') })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')
+          ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(container.querySelector('#script-details-panel [data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Check CSRF extractor and TLS minimum version.',
+      )
+
+      // Enter Debug: check pre-replay Help shows selected step catalog doc, then run replay with correlation failure on step 1.
+      apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        started_at: '2026-05-14T20:00:00Z',
+        completed_at: '2026-05-14T20:00:02Z',
+        success: false,
+        error: 'CSRF token rejected',
+        events: [okStep, failedStep],
+      }))
+      await act(async () => { findOpenDebuggerButton(container)?.click() })
+      await flushLazyModules()
+
+      const debugRailTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
+      expect(debugRailTabs).toEqual(['Variables', 'Run configuration', 'Help', 'Agent'])
+
+      const debugHelpTab = container.querySelector<HTMLButtonElement>('#debug-companion-tab-help')!
+      await act(async () => { debugHelpTab.click() })
+      await flushLazyModules()
+      const debugPanel = container.querySelector('#debug-detail-panel')!
+      expect(debugPanel.textContent).toContain('Sends an HTTP GET request to a target endpoint.')
+
+      await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
+      await flushReact()
+      await returnToDebugger(container)
+      await act(async () => { debugOutlineRow(container, 'Get Products')!.click() })
+      await flushReact()
+
+      expect(debugPanel.querySelector('[data-testid="contextual-help-diagnosis"]')?.textContent).toContain('A rotated token was replayed.')
+      expect(debugPanel.querySelector('[data-testid="contextual-help-diagnosis"]')?.textContent).toContain('{{var.csrf_token}}')
+
+      // Switching replay step preserves active Help tab instead of snapping back to Variables.
+      await act(async () => { debugOutlineRow(container, 'Login')!.click() })
+      await flushReact()
+      expect(container.querySelector('#debug-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+      expect(debugPanel.textContent).toContain('Sends an HTTP GET request to a target endpoint.')
+
+      // Return to failing step, hand off via Ask agent -> shared Author conversation + Debug context sent.
+      await act(async () => { debugOutlineRow(container, 'Get Products')!.click() })
+      await flushReact()
+      const askAgentBtn = debugPanel.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')!
+      await act(async () => { askAgentBtn.click() })
+      await flushLazyModules()
+
+      expect(container.querySelector('#debug-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+      expect(debugPanel.querySelector('[data-testid="runtime-agent-transcript"]')?.textContent).toContain(
+        'Check CSRF extractor and TLS minimum version.',
+      )
+      await act(async () => {
+        debugPanel.querySelector<HTMLFormElement>('form.runtime-agent-composer')
+          ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+
+      expect(aiAgentApiMock.sendAIAgentChat).toHaveBeenCalledTimes(2)
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[1][0].page_context).toMatchObject({
+        workspace: 'debug',
+        debug_context: {
+          diagnosis_category: 'correlation',
+          duration_ms: 13,
+          unresolved_variables: ['csrf_token'],
+        },
+      })
+
+      // Apply to session updates session overrides cleanly without dirtying the script draft.
+      const tlsProposalCard = debugPanel.querySelector('[data-proposal-path="config.http.tls.min_version"]')!
+      const applySessionBtn = Array.from(tlsProposalCard.querySelectorAll('button')).find(b => b.textContent === 'Apply to session')!
+      await act(async () => { applySessionBtn.click() })
+      await flushReact()
+      expect(tlsProposalCard.querySelector('[data-testid="runtime-agent-proposal-applied"]')?.textContent).toBe('Applied to session')
+
+      // Next debug run carries the applied session override and omits script body because draft remained clean.
+      apiMock.startScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+        group: 'Checkout Flow-debug',
+        protocol: 'http',
+        started_at: '2026-05-14T20:00:05Z',
+        completed_at: '2026-05-14T20:00:06Z',
+        success: true,
+        events: [okStep],
+      }))
+      await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
+      await flushReact()
+      const nextDebugReq = apiMock.startScriptDebugSession.mock.calls[1][1]
+      expect(nextDebugReq).not.toHaveProperty('script')
+      expect(nextDebugReq.runtime_overrides?.http?.tls?.min_version).toBe('1.3')
+
+      // Switch to Debug -> Runtime settings: Run configuration hides, Variables | Help | Agent remain, field selection shows provenance.
+      await returnToDebugger(container)
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
+      await flushLazyModules()
+      const debugRuntimeTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
+      expect(debugRuntimeTabs).toEqual([expect.stringMatching(/Variables$/), 'Help', 'Agent'])
+      expect(debugPanel.textContent).toContain('Group: Target & identity')
+      expect(debugPanel.textContent).not.toContain('Group: undefined')
+      expect(debugPanel.textContent).not.toContain('Group: target_identity')
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('#debug-companion-tab-help')?.click() })
+      await flushLazyModules()
+      const effectiveRow = container.querySelector<HTMLElement>('[data-testid="effective-override-row-http.tls.min_version"]')!
+      await act(async () => { effectiveRow.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushLazyModules()
+      expect(debugPanel.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
+      expect(debugPanel.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1.3')
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('#debug-companion-tab-agent')?.click() })
+      await flushLazyModules()
+      expect(debugPanel.textContent).toContain('Focus: Minimum TLS version (config.http.tls.min_version)')
+
+      // Focusing top-level Protocol / Version in Debug Runtime settings resolves friendly titles in Debug Agent too.
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-defaults"]')?.click() })
+      await flushLazyModules()
+      const protocolLabel = container.querySelector<HTMLElement>('[data-catalog-path="protocol"]')!
+      expect(protocolLabel).toBeTruthy()
+      await act(async () => { protocolLabel.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushLazyModules()
+      expect(debugPanel.textContent).toContain('Focus: Script protocol (protocol)')
+
+      const versionLabel = container.querySelector<HTMLElement>('[data-catalog-path="version"]')!
+      expect(versionLabel).toBeTruthy()
+      await act(async () => { versionLabel.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushLazyModules()
+      expect(debugPanel.textContent).toContain('Focus: Script version (version)')
+
+      // Returning to Author confirms the script draft itself stayed unedited (Save remains disabled).
+      const backToAuthorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Script workspace"] button'))
+        .find(button => button.textContent?.trim() === 'Author')!
+      await act(async () => { backToAuthorBtn.click() })
+      await flushReact()
+      expect(container.querySelector<HTMLButtonElement>('.actions-sidebar button[aria-label="Save script"]')?.disabled).toBe(true)
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it('lazy-mounts center tabs, preserves persistent DSL portal across Author <-> Debug, and detaches Source Mapping in Debug', async () => {
+    const importedScript: ScriptDefinition = {
+      ...initialScript,
+      metadata: {
+        import: {
+          source: 'enterprise_script_archive',
+          source_script_name: 'checkout.usr',
+          preserved: {
+            source_review: {
+              source_files: [
+                {
+                  path: 'Action.c',
+                  language: 'c',
+                  content: 'Action()\n{\n\tweb_url("Login", "URL=https://example.com/login", LAST);\n}',
+                  original_bytes: 64,
+                },
+              ],
+              mappings: [
+                {
+                  id: 'login-action',
+                  source_file: 'Action.c',
+                  start_line: 3,
+                  end_line: 3,
+                  function: 'web_url',
+                  target_path: 'actions[0]',
+                  target_name: 'Login',
+                  target_kind: 'action',
+                  status: 'converted',
+                },
+              ],
+            },
+          },
+        },
+      },
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={importedScript} />)
+    })
+
+    // Unvisited heavy tabs stay unmounted on initial load.
+    expect(container.querySelector('.script-code-pane')).toBeNull()
+    expect(container.querySelector('[aria-label="Runtime settings"]')).toBeNull()
+    expect(container.querySelector('#imported-metadata-section')).toBeNull()
+
+    // Visit DSL and capture its persistent portal host element.
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const dslHost = container.querySelector('.center-tab-portal-host[data-center-portal-host="source"]')
+    expect(dslHost).not.toBeNull()
+    expect(dslHost?.querySelector('.script-code-pane')).not.toBeNull()
+
+    // Visit Source Mapping in Author so it mounts.
+    await act(async () => {
+      findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('#imported-metadata-section')).not.toBeNull()
+
+    // Switch to Debug: Source Mapping detaches cleanly, while DSL portal DOM node is preserved.
+    await act(async () => {
+      findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('#imported-metadata-section')).toBeNull()
+
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.center-tab-portal-host[data-center-portal-host="source"]')).toBe(dslHost)
+
+    // Switch back to Author: persistent DSL portal stays intact and Source Mapping reattaches.
+    await act(async () => {
+      findWorkspaceTab(container, 'Author')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.center-tab-portal-host[data-center-portal-host="source"]')).toBe(dslHost)
+
+    await act(async () => {
+      findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('#imported-metadata-section')).not.toBeNull()
+  })
+
+  it('preserves metadata key order and restores exact JSON formatting on undo', async () => {
+    const goOrderedScript = {
+      name: 'Ordered Script',
+      version: '1.0.0',
+      protocol: 'http',
+      metadata: {
+        import: {
+          source: 'enterprise_script_archive',
+          preserved: {},
+        },
+      },
+      config: { base_url: 'https://api.example.com' },
+      actions: [{ name: 'Step1', type: 'GET', method: 'GET', target: '/one' }],
+      parameters: [],
+      data_sources: [],
+    } as unknown as ScriptDefinition
+    const expectedJson = JSON.stringify({ script: goOrderedScript }, null, 2)
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={goOrderedScript} />)
+    })
+
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const dslTextarea = () => container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    expect(dslTextarea().value).toBe(expectedJson)
+    expect(dslTextarea().value.indexOf('"metadata"')).toBeLessThan(dslTextarea().value.indexOf('"actions"'))
+
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const stepRow = Array.from(container.querySelectorAll('.action-item')).find(row => row.textContent?.includes('Step1'))
+    await act(async () => {
+      stepRow?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const targetInput = Array.from(container.querySelectorAll<HTMLInputElement>('.action-editor-panel input')).find(
+      input => input.value === '/one',
+    )!
+    expect(targetInput).toBeTruthy()
+    await act(async () => {
+      changeInputValue(targetInput, '/two')
+    })
+
+    const undoButton = container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!
+    expect(undoButton.disabled).toBe(false)
+    await act(async () => {
+      undoButton.click()
+    })
+
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByText(container, 'Full Script JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(dslTextarea().value).toBe(expectedJson)
+  })
+
+  it('resets active and hidden portal child state when switching scripts or drafts without resetting on save echoes', async () => {
+    const scriptA: ScriptDefinition = {
+      ...initialScript,
+      name: 'Script Alpha',
+      config: { ...initialScript.config, base_url: 'https://alpha.example.test' },
+    }
+    const scriptB: ScriptDefinition = {
+      ...initialScript,
+      name: 'Script Beta',
+      config: { ...initialScript.config, base_url: 'https://beta.example.test' },
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-a" initialScript={scriptA} projectId="project-1" />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modifiedCheckbox = () => container.querySelector<HTMLInputElement>('.runtime-settings-modified-toggle input[type="checkbox"]')!
+    expect(modifiedCheckbox().checked).toBe(false)
+    await act(async () => {
+      modifiedCheckbox().click()
+    })
+    expect(modifiedCheckbox().checked).toBe(true)
+
+    // Equivalent baseline / in-place re-render of the same script keeps portal-local UI state.
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-a" initialScript={{ ...scriptA }} projectId="project-1" />)
+    })
+    expect(modifiedCheckbox().checked).toBe(true)
+
+    // Switching to another script landing on the same active tab resets child-local portal state.
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-b" initialScript={scriptB} initialFocusedSection="runtime" projectId="project-1" />)
+    })
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+    expect(modifiedCheckbox().checked).toBe(false)
+
+    // Unsaved draft-to-draft switch (scriptId undefined) unmounts hidden visited portals.
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={scriptA} />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.script-code-pane')).not.toBeNull()
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={scriptB} />)
+    })
+    expect(container.querySelector('.script-code-pane')).toBeNull()
+  })
+
+  it('keeps Author and Debug runtime companion active group synchronized independently across mode switches', async () => {
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const thinkTimePill = runtimeGroupPill(container, 'Think time')
+    expect(thinkTimePill).toBeTruthy()
+    await act(async () => {
+      thinkTimePill?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-help-overview"] strong')?.textContent).toBe('Think time')
+
+    // Switch to Debug on Runtime settings -> Debug companion reflects Debug's Target & identity group.
+    await act(async () => {
+      findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#debug-companion-tab-help')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    await flushReact()
+    expect(container.querySelector('[aria-labelledby="debug-companion-tab-help"] [data-testid="runtime-help-overview"] strong')?.textContent).toBe('Target & identity')
+
+    // Return to Author -> Author companion must still reflect Think time, not Target & identity.
+    await act(async () => {
+      findWorkspaceTab(container, 'Author')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-help-overview"] strong')?.textContent).toBe('Think time')
+  })
+
+  it('resets companion mode, agent transcript/composer, and aborts in-flight agent requests on draft-to-draft switches, and marks inactive center panels inert', async () => {
+    let capturedSignal: AbortSignal | undefined
+    let resolveChat!: (value: unknown) => void
+    aiAgentApiMock.sendAIAgentChat.mockImplementationOnce((_req: unknown, signal?: AbortSignal) => {
+      capturedSignal = signal
+      return new Promise(resolve => {
+        resolveChat = resolve
+      })
+    })
+
+    const draftA: ScriptDefinition = { ...initialScript, name: 'Draft A' }
+    const draftB: ScriptDefinition = { ...initialScript, name: 'Draft B' }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={draftA} projectId="project-1" />)
+    })
+    await flushReact()
+
+    // Active vs inactive center tab panels keep inert attribute in sync.
+    const activePanel = container.querySelector('#center-tab-panel-action-list')
+    const inactivePanel = container.querySelector('#center-tab-panel-source')
+    expect(activePanel?.hasAttribute('inert')).toBe(false)
+    expect(inactivePanel?.hasAttribute('inert')).toBe(true)
+
+    // Switch right rail to Agent and send an in-flight chat message on Draft A.
+    const agentTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Agent')!
+    await act(async () => { agentTab.click() })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+
+    const composer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+    await act(async () => { changeTextareaValue(composer, 'Question from Draft A') })
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(capturedSignal?.aborted).toBe(false)
+    expect(container.querySelector('#script-details-panel [data-testid="runtime-agent-transcript"]')?.textContent).toContain('Question from Draft A')
+
+    // Switch to Draft B (scriptId stays undefined): aborts in-flight request and resets companion/agent state.
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={draftB} projectId="project-1" />)
+    })
+    await flushReact()
+    expect(capturedSignal?.aborted).toBe(true)
+
+    // Resolving the aborted request later must not pollute Draft B even if Agent is opened again.
+    await act(async () => {
+      resolveChat({ reply: 'Late reply for Draft A', provider: 'openai_compatible', model: 'gpt-4o-mini', proposals: [] })
+      await Promise.resolve()
+    })
+
+    // Author right sidebar companion mode returned to its default primary tab.
+    const selectedCompanionTab = container.querySelector('#script-details-panel [role="tab"][aria-selected="true"]')
+    expect(selectedCompanionTab?.textContent?.trim()).not.toBe('Agent')
+
+    const freshAgentTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Agent')!
+    await act(async () => { freshAgentTab.click() })
+    await flushReact()
+
+    expect(container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')?.value).toBe('')
+    const draftBTranscript = container.querySelector('#script-details-panel [data-testid="runtime-agent-transcript"]')?.textContent || ''
+    expect(draftBTranscript).not.toContain('Question from Draft A')
+    expect(draftBTranscript).not.toContain('Late reply for Draft A')
+    expect(draftBTranscript).toContain('Ask about the selected step')
+  })
+
+  it('preserves visited portals, active tab, and in-flight agent session when an unsaved draft is saved in place', async () => {
+    let capturedSignal: AbortSignal | undefined
+    let resolveChat!: (value: unknown) => void
+    aiAgentApiMock.sendAIAgentChat.mockImplementationOnce((_req: unknown, signal?: AbortSignal) => {
+      capturedSignal = signal
+      return new Promise(resolve => {
+        resolveChat = resolve
+      })
+    })
+    apiMock.createScript.mockImplementationOnce(async (script: ScriptDefinition) => savedAuthoringFixture(script, 'script-created-echo'))
+    const onSave = vi.fn((saved: StoredScript) => {
+      const projection = { projection: saved.authoring_projection!, etag: `"script-authoring-v1:${saved.content_revision}"` }
+      root.render(<KeyboardShortcutProvider><ScriptEditor scriptId={saved.id} initialScript={projection.projection.script} initialAuthoring={projection} projectId="project-1" onSave={onSave} /></KeyboardShortcutProvider>)
+    })
+
+    await act(async () => {
+      root.render(<KeyboardShortcutProvider><ScriptEditor initialScript={initialScript} initiallyDirty projectId="project-1" onSave={onSave} /></KeyboardShortcutProvider>)
+    })
+    await flushReact()
+
+    // Visit DSL so a hidden portal exists, then switch to Runtime settings and alter local UI state.
+    await act(async () => {
+      findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('.script-code-pane')).not.toBeNull()
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modifiedCheckbox = () => container.querySelector<HTMLInputElement>('.runtime-settings-modified-toggle input[type="checkbox"]')!
+    await act(async () => { modifiedCheckbox().click() })
+    expect(modifiedCheckbox().checked).toBe(true)
+
+    // Switch companion rail on Runtime settings to Agent and start an in-flight prompt.
+    const agentTab = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Agent')!
+    await act(async () => { agentTab().click() })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+
+    const composer = () => container.querySelector<HTMLTextAreaElement>('.editor-utility-sidebar textarea[aria-label="Ask the AI agent about runtime settings"]')!
+    await act(async () => { changeTextareaValue(composer(), 'Check think time on unsaved draft') })
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('.editor-utility-sidebar form.runtime-agent-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(capturedSignal?.aborted).toBe(false)
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-agent-transcript"]')?.textContent).toContain('Check think time on unsaved draft')
+
+    // Save the draft -> parent echoes scriptId='script-created-echo' as a canonicalEcho.
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    await flushReact()
+
+    expect(apiMock.createScript).toHaveBeenCalledTimes(1)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(findCenterTab(container, 'Runtime settings')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.script-code-pane')).not.toBeNull()
+    expect(modifiedCheckbox().checked).toBe(true)
+    expect(agentTab().getAttribute('aria-selected')).toBe('true')
+    expect(capturedSignal?.aborted).toBe(false)
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-agent-transcript"]')?.textContent).toContain('Check think time on unsaved draft')
+
+    await act(async () => {
+      resolveChat({ reply: 'Saved draft agent reply stays intact.', provider: 'openai_compatible', model: 'gpt-4o-mini', proposals: [] })
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-agent-transcript"]')?.textContent).toContain('Saved draft agent reply stays intact.')
+  })
+
+  it('preserves visited portals and active agent session when async initial authoring resolves with an unchanged baseline', async () => {
+    const loadedBaseline = authoringFixture(initialScript, 'script-async-echo', 'project-1')
+    let resolveAuthoring!: (value: ReturnType<typeof authoringFixture>) => void
+    apiMock.getScriptAuthoring.mockImplementationOnce(() => new Promise<ReturnType<typeof authoringFixture>>(resolve => {
+      resolveAuthoring = resolve
+    }))
+
+    let capturedSignal: AbortSignal | undefined
+    let resolveChat!: (value: unknown) => void
+    aiAgentApiMock.sendAIAgentChat.mockImplementationOnce((_req: unknown, signal?: AbortSignal) => {
+      capturedSignal = signal
+      return new Promise(resolve => {
+        resolveChat = resolve
+      })
+    })
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-async-echo" initialScript={loadedBaseline.projection.script} initialAuthoring={null} projectId="project-1" />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modifiedCheckbox = () => container.querySelector<HTMLInputElement>('.runtime-settings-modified-toggle input[type="checkbox"]')!
+    await act(async () => { modifiedCheckbox().click() })
+    expect(modifiedCheckbox().checked).toBe(true)
+
+    const agentTab = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Agent')!
+    await act(async () => { agentTab().click() })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+
+    const composer = container.querySelector<HTMLTextAreaElement>('.editor-utility-sidebar textarea[aria-label="Ask the AI agent about runtime settings"]')!
+    await act(async () => { changeTextareaValue(composer, 'Question before baseline resolves') })
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('.editor-utility-sidebar form.runtime-agent-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(capturedSignal?.aborted).toBe(false)
+
+    // Baseline resolves with identical script content -> must not reset portals or abort agent.
+    await act(async () => {
+      resolveAuthoring({
+        ...loadedBaseline,
+        projection: {
+          ...loadedBaseline.projection,
+          script: { ...loadedBaseline.projection.script },
+        },
+      })
+      await Promise.resolve()
+    })
+    await flushReact()
+
+    expect(modifiedCheckbox().checked).toBe(true)
+    expect(agentTab().getAttribute('aria-selected')).toBe('true')
+    expect(capturedSignal?.aborted).toBe(false)
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-agent-transcript"]')?.textContent).toContain('Question before baseline resolves')
+
+    await act(async () => {
+      resolveChat({ reply: 'Async hydration preserved agent session.', provider: 'openai_compatible', model: 'gpt-4o-mini', proposals: [] })
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="runtime-agent-transcript"]')?.textContent).toContain('Async hydration preserved agent session.')
+  })
+
+  it('allows subsequent saves after an in-place draft save and invalidates saved echo cache across script switches', async () => {
+    const scriptOne: ScriptDefinition = {
+      ...initialScript,
+      name: 'Saved Script One',
+      config: { ...initialScript.config, base_url: 'https://one.example.test' },
+    }
+    const scriptTwo: ScriptDefinition = {
+      ...initialScript,
+      name: 'Saved Script Two',
+      config: { ...initialScript.config, base_url: 'https://two.example.test' },
+    }
+    let currentSavedEcho = savedAuthoringFixture(scriptOne, 'script-echo-1')
+    apiMock.createScript.mockImplementationOnce(async (script: ScriptDefinition) => savedAuthoringFixture(script, 'script-echo-1'))
+    apiMock.updateScript.mockImplementation(async (id: string, script: ScriptDefinition) => {
+      currentSavedEcho = savedAuthoringFixture(script, id)
+      return currentSavedEcho
+    })
+    const onSave = vi.fn((saved: StoredScript) => {
+      const projection = { projection: saved.authoring_projection!, etag: `"script-authoring-v1:${saved.content_revision}"` }
+      root.render(<KeyboardShortcutProvider><ScriptEditor scriptId={saved.id} initialScript={projection.projection.script} initialAuthoring={projection} projectId="project-1" onSave={onSave} /></KeyboardShortcutProvider>)
+    })
+
+    // 1. Create a draft and save it in place -> transitions scriptId from undefined to 'script-echo-1'.
+    await act(async () => {
+      root.render(<KeyboardShortcutProvider><ScriptEditor initialScript={scriptOne} initiallyDirty projectId="project-1" onSave={onSave} /></KeyboardShortcutProvider>)
+    })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    await flushReact()
+    expect(apiMock.createScript).toHaveBeenCalledTimes(1)
+
+    // 2. Make a follow-up edit and save again -> must NOT stay blocked by savedScriptOpening.
+    const nameInput = () => container.querySelector<HTMLInputElement>('.side-panel-script-name input')!
+    expect(nameInput().value).toBe('Saved Script One')
+    await act(async () => {
+      changeInputValue(nameInput(), 'Saved Script One Updated')
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')?.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    await flushReact()
+    expect(apiMock.updateScript).toHaveBeenCalledTimes(1)
+    expect(nameInput().value).toBe('Saved Script One Updated')
+    expect(container.textContent).not.toContain('This script was saved and is opening.')
+
+    // 3. Switch in place to scriptTwo, mutate portal-local UI state, then switch back to 'script-echo-1' -> must NOT match stale saved echo.
+    await act(async () => {
+      root.render(<KeyboardShortcutProvider><ScriptEditor scriptId="script-two" initialScript={scriptTwo} projectId="project-1" onSave={onSave} /></KeyboardShortcutProvider>)
+    })
+    await flushReact()
+    expect(nameInput().value).toBe('Saved Script Two')
+    await act(async () => {
+      findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modifiedCheckbox = () => container.querySelector<HTMLInputElement>('.runtime-settings-modified-toggle input[type="checkbox"]')!
+    await act(async () => { modifiedCheckbox().click() })
+    expect(modifiedCheckbox().checked).toBe(true)
+
+    const updatedProjection = {
+      projection: currentSavedEcho.authoring_projection!,
+      etag: `"script-authoring-v1:${currentSavedEcho.content_revision}"`,
+    }
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            scriptId="script-echo-1"
+            initialScript={updatedProjection.projection.script}
+            initialAuthoring={updatedProjection}
+            initialFocusedSection="runtime"
+            projectId="project-1"
+            onSave={onSave}
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    expect(nameInput().value).toBe('Saved Script One Updated')
+    expect(modifiedCheckbox().checked).toBe(false)
+  })
+
+  it('hydrates via onHydrate when switching scripts with null initialScript even if JSON matches previous script', async () => {
+    const sharedBody: ScriptDefinition = {
+      ...initialScript,
+      name: 'Shared Template',
+      config: { ...initialScript.config, base_url: 'https://shared.example.test' },
+    }
+    const script1Baseline = authoringFixture(sharedBody, 'script-hydrate-a', 'project-1')
+    const script2Baseline = authoringFixture(sharedBody, 'script-hydrate-b', 'project-1')
+
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          scriptId="script-hydrate-a"
+          initialScript={script1Baseline.projection.script}
+          initialAuthoring={script1Baseline}
+          projectId="project-1"
+        />,
+      )
+    })
+    await flushReact()
+
+    const nameInput = () => container.querySelector<HTMLInputElement>('.side-panel-script-name input')!
+    await act(async () => {
+      changeInputValue(nameInput(), 'Unsaved Edit From Script A')
+    })
+    expect(nameInput().value).toBe('Unsaved Edit From Script A')
+
+    // Switch to script-hydrate-b with null initialScript + null initialAuthoring while async baseline loads.
+    let resolveScript2!: (value: ReturnType<typeof authoringFixture>) => void
+    apiMock.getScriptAuthoring.mockImplementationOnce(() => new Promise<ReturnType<typeof authoringFixture>>(resolve => {
+      resolveScript2 = resolve
+    }))
+
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          scriptId="script-hydrate-b"
+          initialScript={null}
+          initialAuthoring={null}
+          projectId="project-1"
+        />,
+      )
+    })
+    await flushReact()
+
+    // Even when script-hydrate-b matches sharedBody JSON from script-hydrate-a's baseline,
+    // onHydrate must hydrate script-hydrate-b cleanly and discard script-hydrate-a's unsaved edit.
+    await act(async () => {
+      resolveScript2({
+        ...script2Baseline,
+        projection: {
+          ...script2Baseline.projection,
+          script: script1Baseline.projection.script,
+        },
+      })
+      await Promise.resolve()
+    })
+    await flushReact()
+
+    expect(nameInput().value).toBe('Shared Template')
+  })
+
+  it('tracks field focus in Action editor and keyword/template selection in Author & Debug DSL Help', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'http_request',
+          protocols: ['http'],
+          summary: 'Dispatches an HTTP request.',
+          fields: [
+            { name: 'target', label: 'URL target', required: true, kind: 'string', doc: 'Relative or absolute HTTP endpoint.' },
+          ],
+        },
+      ],
+    })
+    const richScript: ScriptDefinition = {
+      ...initialScript,
+      config: {
+        ...initialScript.config,
+        http: { tls: { min_version: '1.3' } },
+      },
+      actions: [
+        {
+          name: 'CreateItem',
+          type: 'http_request',
+          method: 'POST',
+          target: '/api/items/{{fn.uuid()}}',
+          extractors: [{ name: 'item_id', source: 'body', type: 'json_path', expression: '$.id', on_miss: 'fail' }],
+        },
+      ],
+    }
+
+    try {
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-dsl-help" projectId="project-1" initialScript={richScript} />)
+      })
+      await flushReact()
+
+      // Focus Target URL field in Action editor -> Help shows Target field documentation
+      const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Help')!
+      await act(async () => { helpTab.click() })
+      await act(async () => { await vi.dynamicImportSettled(); await Promise.resolve() })
+
+      const targetInput = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input, [data-author-field="target"]')!
+      expect(targetInput).toBeTruthy()
+      await act(async () => {
+        targetInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('URL target')
+
+      // Switch to DSL -> Full Script JSON -> select `"min_version"` -> Help explains config.http.tls.min_version
+      await act(async () => {
+        findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        findButtonByText(container, 'Full Script JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+
+      const codeArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      expect(codeArea).toBeTruthy()
+      expect(codeArea.value).toContain('"min_version"')
+
+      const minVerOffset = codeArea.value.indexOf('"min_version"') + 4
+      await act(async () => {
+        codeArea.focus()
+        codeArea.setSelectionRange(minVerOffset, minVerOffset)
+        codeArea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('config.http.tls.min_version')
+
+      // Move cursor onto `{{fn.uuid()}}` template -> Help explains {{fn.uuid()}}
+      const uuidOffset = codeArea.value.indexOf('{{fn.uuid()}}') + 5
+      await act(async () => {
+        codeArea.focus()
+        codeArea.setSelectionRange(uuidOffset, uuidOffset)
+        codeArea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('{{fn.uuid()}}')
+
+      // Switch to Debug -> workspace transition clears stale Author DSL cursor selection;
+      // re-selecting inside Debug DSL populates Help under surface="source".
+      await act(async () => {
+        findOpenDebuggerButton(container)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#debug-companion-tab-help')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      expect(container.querySelector('[aria-labelledby="debug-companion-tab-help"] [data-testid="contextual-help-focused-item"]')).toBeNull()
+
+      const debugCodeArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      const debugUuidOffset = debugCodeArea.value.indexOf('{{fn.uuid()}}') + 5
+      await act(async () => {
+        debugCodeArea.focus()
+        debugCodeArea.setSelectionRange(debugUuidOffset, debugUuidOffset)
+        debugCodeArea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(container.querySelector('[aria-labelledby="debug-companion-tab-help"] [data-testid="contextual-help-focused-item"]')?.textContent).toContain('{{fn.uuid()}}')
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it('clears stale focus across tabs/scopes and sends sanitized control/params/secret paths to AI Agent', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [
+        {
+          type: 'http_request',
+          protocols: ['http'],
+          summary: 'Dispatches an HTTP request.',
+          fields: [
+            { name: 'target', label: 'URL target', required: true, kind: 'string', doc: 'Relative or absolute HTTP endpoint.' },
+          ],
+        },
+      ],
+    })
+    const testScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        {
+          name: 'SeqOrSecret',
+          type: 'request',
+          method: 'POST',
+          target: '/api/secret/{{secret.prod_api_key}}',
+          body: '{"hello":"world"}',
+          params: { execution_mode: 'parallel' },
+        },
+        {
+          name: 'LoopUsers',
+          type: 'control_loop',
+          target: '',
+          control: {
+            for_each: { source: 'users', var: 'u' },
+            steps: [{ name: 'GetU', type: 'http_request', method: 'GET', target: '/u/{{var.u}}' }],
+          },
+        },
+      ],
+    }
+
+    try {
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-stale-guard" projectId="project-1" initialScript={testScript} />)
+      })
+      await flushReact()
+      await act(async () => {
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+
+      // 1. Focus `target` in Action editor, then switch to Request body -> focus clears (shows Request body overview).
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      const targetInput = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input, [data-author-field="target"]')!
+      expect(targetInput).toBeTruthy()
+      await act(async () => {
+        targetInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('target')
+
+      const editBodyBtn = findButtonByText(container, 'Edit request body in center')!
+      expect(editBodyBtn).toBeTruthy()
+      await act(async () => {
+        editBodyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('SeqOrSecret')
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('URL target')
+
+      // 2. Focus `target` in Action editor -> switch to Debug (Request/Response) -> no stale selected_field_path sent to Debug Agent.
+      await act(async () => {
+        findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushReact()
+      const targetAgain = container.querySelector<HTMLInputElement>('[data-dsl-field="target"] input, [data-author-field="target"]')!
+      await act(async () => { targetAgain.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+      await act(async () => { findOpenDebuggerButton(container)?.click() })
+      await flushReact()
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Debug ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('#debug-companion-tab-agent')?.click()
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      const debugComposer = container.querySelector<HTMLTextAreaElement>('[aria-labelledby="debug-companion-tab-agent"] textarea[aria-label="Ask the AI agent"]')!
+      await act(async () => { changeTextareaValue(debugComposer, 'Inspect debug') })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('[aria-labelledby="debug-companion-tab-agent"] form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+
+      // 3. Return to Author -> DSL -> Full Script JSON -> select {{secret.prod_api_key}} -> Agent receives sanitized {{secret.<name>}};
+      // toggle to Selected Action JSON -> dslCursorContext clears cleanly.
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Author')?.click()
+      })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      const codeArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      const secOff = codeArea.value.indexOf('{{secret.prod_api_key}}') + 5
+      await act(async () => {
+        codeArea.focus()
+        codeArea.setSelectionRange(secOff, secOff)
+        codeArea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('{{secret.<name>}}')
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).not.toContain('prod_api_key')
+
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Secret ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click()
+        await vi.dynamicImportSettled()
+        await Promise.resolve()
+      })
+      const authorComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      expect(authorComposer).toBeTruthy()
+      await act(async () => { changeTextareaValue(authorComposer, 'Ask secret') })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBe('{{secret.<name>}}')
+
+      // Params key in Full Script JSON sends 'action.params'
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      const execModeOff = codeArea.value.indexOf('"execution_mode"') + 4
+      await act(async () => {
+        codeArea.focus()
+        codeArea.setSelectionRange(execModeOff, execModeOff)
+        codeArea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }))
+      })
+      aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Params ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+      const authorComposer2 = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
+      await act(async () => { changeTextareaValue(authorComposer2, 'Ask params') })
+      await act(async () => {
+        container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await flushReact()
+      expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBe('action.params')
+
+      // Switch to Selected Action JSON -> dslCursorContext resets cleanly (no stale params focus).
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      await act(async () => { findButtonByText(container, 'Selected Action')?.click() })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+
+      // Switch back to Full Script JSON, click "execution_mode", click Overview, then re-click exact same offset -> Help re-emits.
+      await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+      const codeAreaAgain = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      const execOffAgain = codeAreaAgain.value.indexOf('"execution_mode"') + 4
+      await act(async () => {
+        codeAreaAgain.focus()
+        codeAreaAgain.setSelectionRange(execOffAgain, execOffAgain)
+        codeAreaAgain.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('params.execution_mode')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-clear-selection"]')?.click()
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+      await act(async () => {
+        codeAreaAgain.focus()
+        codeAreaAgain.setSelectionRange(execOffAgain, execOffAgain)
+        codeAreaAgain.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('params.execution_mode')
+
+      // Non-collapsed selection in fallback textarea resolves at selection head (forward -> end, backward -> start).
+      const targetKeyOff = codeAreaAgain.value.indexOf('"target"') + 2
+      expect(targetKeyOff).toBeGreaterThan(-1)
+      expect(targetKeyOff).toBeLessThan(execOffAgain)
+      await act(async () => {
+        codeAreaAgain.setSelectionRange(targetKeyOff, execOffAgain, 'backward')
+        codeAreaAgain.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', shiftKey: true, bubbles: true }))
+      })
+      expect(codeAreaAgain.selectionDirection).toBe('backward')
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('target')
+      await act(async () => {
+        codeAreaAgain.setSelectionRange(targetKeyOff, execOffAgain, 'forward')
+        codeAreaAgain.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+      })
+      expect(codeAreaAgain.selectionDirection).toBe('forward')
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('params.execution_mode')
+
+      // Editing a non-type/protocol/version JSON value in place via input alone (`onInputCapture`, without keyup)
+      // immediately refreshes Current value / Active option pill.
+      await act(async () => { findButtonByText(container, 'Edit JSON')?.click() })
+      const editableArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      const modifiedJson = editableArea.value.replace('"execution_mode": "parallel"', '"execution_mode": "serial"')
+      const editedOff = modifiedJson.indexOf('"serial"') + 2
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      await act(async () => {
+        editableArea.focus()
+        setter?.call(editableArea, modifiedJson)
+        editableArea.setSelectionRange(editedOff, editedOff)
+        editableArea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('serial')
+
+      // Focusing an inline nested `ControlFlowFields` input inside an outer control_loop suppresses outer `selectedAction` count=10.
+      const nestedControlScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [
+          {
+            name: 'OuterLoop',
+            type: 'control_loop',
+            target: '',
+            control: {
+              count: 10,
+              steps: [
+                {
+                  name: 'InnerLoop',
+                  type: 'control_loop',
+                  target: '',
+                  control: { count: 3, steps: [] },
+                },
+              ],
+            },
+          },
+        ],
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-nested-ctrl" projectId="project-1" initialScript={nestedControlScript} />)
+      })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      const nestedCountInput = container.querySelector<HTMLInputElement>('[data-dsl-nested="true"] [data-dsl-field="control.count"] input')!
+      expect(nestedCountInput).toBeTruthy()
+      await act(async () => {
+        nestedCountInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      })
+      const nestedHelpText = container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent ?? ''
+      expect(nestedHelpText).toContain('Fixed Loop Count')
+      expect(nestedHelpText).toContain('control_loop')
+      expect(nestedHelpText).not.toContain('Current value10')
+
+      // Finding #4: Canceling ParameterDraftPanel clears `focusedDataField.draft` so Help returns to parameter context.
+      const draftCancelScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [
+          {
+            ...initialScript.actions[0],
+            type: 'POST',
+            body: '{"user":"demo_seed"}',
+          },
+        ],
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-draft-cancel" projectId="project-1" initialScript={draftCancelScript} />)
+      })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click()
+      })
+      const bodyArea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+      const demoStart = bodyArea.value.indexOf('demo_seed')
+      await act(async () => {
+        bodyArea.focus()
+        bodyArea.setSelectionRange(demoStart, demoStart + 'demo_seed'.length)
+        bodyArea.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 60 }))
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll('.action-parameter-menu button')).find(b => b.textContent?.includes('Parameterize selection'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        Array.from(container.querySelectorAll('.parameterize-dialog .parameter-choice-option')).find(b => b.textContent?.includes('File / data'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      const draftNameInput = container.querySelector<HTMLInputElement>('[data-parameter-draft="true"] [data-parameter-field="name"] input')!
+      expect(draftNameInput).toBeTruthy()
+      await act(async () => {
+        draftNameInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.name')
+      const draftCancelBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-draft-panel button')).find(b => b.textContent?.trim() === 'Cancel')!
+      expect(draftCancelBtn).toBeTruthy()
+      await act(async () => {
+        draftCancelBtn.click()
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+      const postCancelHelp = container.querySelector('[data-testid="contextual-help-card"]')?.textContent ?? ''
+      expect(postCancelHelp).toContain('session_id')
+      expect(postCancelHelp).not.toContain('parameter.name')
+
+      // Finding #2: Clicking Overview in Source Mapping Help and then re-clicking the same mapping row restores its Help card.
+      const mappingScript: ScriptDefinition = {
+        ...initialScript,
+        metadata: {
+          import: {
+            source: 'sample-import',
+            source_script_name: 'login.har',
+            preserved: {
+              source_review: {
+                source_files: [{ path: 'Action.c', language: 'c', content: 'Action()\n{\n\tweb_url("Login", "URL=/login", LAST);\n}', original_bytes: 55 }],
+                mappings: [{
+                  id: 'map-same-row',
+                  source_file: 'Action.c',
+                  start_line: 3,
+                  end_line: 3,
+                  function: 'web_url',
+                  target_path: 'actions[0]',
+                  target_name: 'Login',
+                  target_kind: 'action',
+                  status: 'converted',
+                  support_mode: 'native',
+                }],
+              },
+            },
+          },
+        },
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-mapping-reselect" projectId="project-1" initialScript={mappingScript} />)
+      })
+      await flushReact()
+      await act(async () => {
+        findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('web_url')
+
+      const clearMapBtn = container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-clear-selection"]')!
+      expect(clearMapBtn).toBeTruthy()
+      await act(async () => { clearMapBtn.click() })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Source Mapping')
+
+      const showMappingsBtn = container.querySelector<HTMLButtonElement>('.source-map-toggle-mappings')
+      if (showMappingsBtn?.getAttribute('aria-expanded') === 'false') {
+        await act(async () => { showMappingsBtn.click() })
+      }
+      const sameRowBtn = container.querySelector<HTMLButtonElement>('tr[data-mapping-id="map-same-row"] [data-mapping-select]')!
+      expect(sameRowBtn).toBeTruthy()
+      await act(async () => { sameRowBtn.click() })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('web_url')
+
+      // Round-10 fix: Modal dialogs (AddParameterDialog via DialogLayer portal) do not leak field focus into Help.
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-modal-guard" projectId="project-1" initialScript={initialScript} />)
+      })
+      await flushReact()
+      await act(async () => {
+        findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      const addParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-actions button'))
+        .find(b => b.textContent?.trim() === '+ Add parameter')!
+      expect(addParamBtn).toBeTruthy()
+      await act(async () => { addParamBtn.click() })
+      const addModal = document.body.querySelector('.add-parameter-dialog') as HTMLElement
+      expect(addModal).toBeTruthy()
+      const modalTypeSelect = addModal.querySelector<HTMLSelectElement>('select[aria-label="New parameter type"]')!
+      expect(modalTypeSelect).toBeTruthy()
+      await act(async () => {
+        modalTypeSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+        modalTypeSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+      const modalCancelBtn = Array.from(addModal.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Cancel')!
+      await act(async () => { modalCancelBtn.click() })
+      expect(document.body.querySelector('.add-parameter-dialog')).toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+
+      // Round-12 fixes:
+      // 1. portalScopeVersion increment while Source Mapping is active preserves child's fresh selectedSourceMapping
+      //    (render-phase reset runs before child mount effect, rather than parent useEffect overwriting to null).
+      // 2. sourceMappingSubView='runtime-archive' resets to 'mapping' on portalScopeVersion change so a script without
+      //    runtime archive is never trapped in an empty Runtime archive pane.
+      const mapWithRuntimeArchive: ScriptDefinition = {
+        ...initialScript,
+        metadata: {
+          import: {
+            source: 'loadrunner',
+            source_script_name: 'archive.lr',
+            preserved: {
+              runtime_files: { 'default.cfg': '[ThinkTime]\nOptions=NOTHINK' },
+              source_review: {
+                source_files: [{ path: 'Action.c', language: 'c', content: 'Action()\n{\n\tweb_url("A", "URL=/a", LAST);\n}', original_bytes: 50 }],
+                mappings: [{
+                  id: 'map-a',
+                  source_file: 'Action.c',
+                  start_line: 3,
+                  end_line: 3,
+                  function: 'web_url',
+                  target_path: 'actions[0]',
+                  target_name: 'A',
+                  target_kind: 'action',
+                  status: 'converted',
+                  support_mode: 'native',
+                }],
+              },
+            },
+          },
+        },
+      }
+      const mapWithoutRuntimeArchive: ScriptDefinition = {
+        ...initialScript,
+        config: { ...initialScript.config, run_logic: undefined },
+        metadata: {
+          import: {
+            source: 'har',
+            source_script_name: 'plain.har',
+            preserved: {
+              source_review: {
+                source_files: [{ path: 'trace.har', language: 'json', content: '{"log":{"entries":[]}}', original_bytes: 22 }],
+                mappings: [{
+                  id: 'map-b',
+                  source_file: 'trace.har',
+                  start_line: 1,
+                  end_line: 1,
+                  function: 'web_custom_request',
+                  target_path: 'actions[0]',
+                  target_name: 'B',
+                  target_kind: 'action',
+                  status: 'converted',
+                  support_mode: 'native',
+                }],
+              },
+            },
+          },
+        },
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-reload-map" projectId="project-1" initialScript={mapWithRuntimeArchive} />)
+      })
+      await flushReact()
+      await act(async () => {
+        findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      const runtimeArchiveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.import-metadata-view-switcher button'))
+        .find(b => b.textContent?.trim() === 'Runtime archive')!
+      expect(runtimeArchiveBtn).toBeTruthy()
+      await act(async () => { runtimeArchiveBtn.click() })
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Runtime archive')
+
+      // Trigger portalScopeVersion increment while Source Mapping stays the active center tab:
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-reload-map" projectId="project-1" initialScript={mapWithoutRuntimeArchive} />)
+      })
+      await flushReact()
+      expect(container.querySelector('#imported-source-mapping')).toBeTruthy()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('web_custom_request')
+
+      // Round-13 Fix #1a: Clicking "Review in Source Mapping →" in Runtime settings on a script with
+      // runtime_settings_parity + source_review (but NO runtime archive) does NOT trap Help on "Runtime archive".
+      const parityNoArchiveScript: ScriptDefinition = {
+        ...mapWithoutRuntimeArchive,
+        metadata: {
+          import: {
+            ...mapWithoutRuntimeArchive.metadata!.import!,
+            preserved: {
+              ...mapWithoutRuntimeArchive.metadata!.import!.preserved,
+              runtime_settings_parity: [{
+                id: 'logging',
+                area: 'Logging',
+                concept: 'Log level',
+                status: 'partial',
+                runtime_files: ['default.cfg'],
+              }],
+            },
+          },
+        },
+      }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-parity-no-archive" projectId="project-1" initialScript={parityNoArchiveScript} />)
+      })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const parityCtaBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(b => b.textContent?.trim() === 'Review in Source Mapping →')!
+      expect(parityCtaBtn).toBeTruthy()
+      await act(async () => { parityCtaBtn.click() })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('Runtime archive')
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('web_custom_request')
+
+      // Round-13 Fix #1b & #2: Removing runtime_files and then source_review in-session (without changing portalScopeVersion)
+      // clears Runtime archive viewMode and stale selectedSourceMapping.
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-insession-removal" projectId="project-1" initialScript={mapWithRuntimeArchive} />)
+      })
+      await flushReact()
+      await act(async () => { findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await act(async () => {
+        Array.from(container.querySelectorAll<HTMLButtonElement>('.import-metadata-view-switcher button'))
+          .find(b => b.textContent?.trim() === 'Runtime archive')?.click()
+      })
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+      await act(async () => { findButtonByText(container, 'Edit JSON')?.click() })
+      const jsonWithoutArchive: ScriptDefinition = {
+        ...mapWithRuntimeArchive,
+        config: { ...mapWithRuntimeArchive.config, run_logic: undefined },
+        metadata: {
+          import: {
+            source: 'loadrunner',
+            source_script_name: 'archive.lr',
+            preserved: {
+              source_review: mapWithRuntimeArchive.metadata!.import!.preserved!.source_review,
+            },
+          },
+        },
+      }
+      const dslTextarea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      await act(async () => { changeTextareaValue(dslTextarea, JSON.stringify({ script: jsonWithoutArchive }, null, 2)) })
+      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Apply changes')?.click() })
+      await act(async () => { findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).not.toContain('Runtime archive')
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('web_url')
+
+      // Now remove source_review while keeping import metadata -> selectedSourceMapping clears cleanly to Source Mapping overview.
+      await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+      await act(async () => { findButtonByText(container, 'Edit JSON')?.click() })
+      const jsonWithoutReview: ScriptDefinition = {
+        ...mapWithRuntimeArchive,
+        config: { ...mapWithRuntimeArchive.config, run_logic: undefined },
+        metadata: { import: { source: 'loadrunner', source_script_name: 'archive.lr', preserved: {} } },
+      }
+      const dslTextarea2 = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement
+      await act(async () => { changeTextareaValue(dslTextarea2, JSON.stringify({ script: jsonWithoutReview }, null, 2)) })
+      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Apply changes')?.click() })
+      await act(async () => { findCenterTab(container, 'Source Mapping')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushReact()
+      await act(async () => {
+        container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+          .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+      })
+      expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+      expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Source Mapping')
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it('clears focused local dataset field help and agent field path when a dataset is replaced in place with a data pool link', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./LinkDataPoolDialog'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const pool = {
+      id: 'pool-1',
+      name: 'Customer Accounts',
+      project_id: 'project-1',
+      columns: ['email'],
+      row_count: 2,
+      created_at: '',
+      updated_at: '2026-11-01T00:00:00Z',
+    }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool,
+      rows: [{ id: 'r1', pool_id: 'pool-1', data: { email: 'a@example.test' } }],
+      total: 2,
+      run_columns: { columns: ['email'], row_columns: ['email'], empty_columns: [], active_rows: 2, scanned_rows: 2, complete: true },
+    })
+
+    const initialScript: ScriptDefinition = {
+      name: 'Dataset Replace Help Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/{{data.users.email}}' }],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\n' }],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-replace-ds" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(b => b.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const delimiterSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Delimiter for users"]')!
+    expect(delimiterSelect).toBeTruthy()
+    await act(async () => {
+      delimiterSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      delimiterSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('data_source.delimiter')
+
+    const replaceBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.trim() === 'Use a data pool instead')!
+    expect(replaceBtn).toBeTruthy()
+    await act(async () => { replaceBtn.click() })
+    await flushReact()
+    await flushReact()
+
+    const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    const radio = dialog.querySelector<HTMLInputElement>('input[type="radio"]')!
+    expect(radio).toBeTruthy()
+    await act(async () => { radio.click() })
+    await flushReact()
+    await flushReact()
+
+    const continueBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.trim() === 'Continue')!
+    await act(async () => { continueBtn.click() })
+    await flushReact()
+
+    const confirmReplaceBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+      .find(b => b.textContent?.trim() === 'Replace rows with the data pool')!
+    expect(confirmReplaceBtn).toBeTruthy()
+    await act(async () => { confirmReplaceBtn.click() })
+    await flushReact()
+
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Data pool link')
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Customer Accounts')
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Linked pool ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+  })
+
+  it('retains data_source.columns focus when first_row_header is omitted and clears it when header mode is enabled', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./DatasetSettings'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const omittedHeaderSource = JSON.parse(
+      '{"name":"users","type":"csv","strategy":"sequential","columns":["email"],"inline_data":"email\\na@example.test\\n"}',
+    ) as NonNullable<ScriptDefinition['data_sources']>[number]
+    expect('first_row_header' in omittedHeaderSource).toBe(false)
+
+    const initialScript: ScriptDefinition = {
+      name: 'Omitted Header Columns Help',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/{{data.users.email}}' }],
+      data_sources: [omittedHeaderSource],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-omitted-header" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(b => b.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const columnsInput = container.querySelector<HTMLInputElement>('input[aria-label="Column names for users"]')!
+    expect(columnsInput).toBeTruthy()
+    await act(async () => {
+      columnsInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnsInput.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('data_source.columns')
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Columns ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBe('data_source.columns')
+
+    // Propose enabling header row, re-focus Column names while review modal is open, then apply the dataset change.
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+    const headerCheckbox = container.querySelector<HTMLInputElement>('input[aria-label="First row is a header for users"]')!
+    await act(async () => { headerCheckbox.click() })
+    await flushReact()
+
+    await act(async () => {
+      columnsInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnsInput.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('data_source.columns')
+
+    const applyDatasetChangeBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[aria-label="Review dataset change"] button'))
+      .find(b => b.textContent?.trim() === 'Apply dataset change')!
+    expect(applyDatasetChangeBtn).toBeTruthy()
+    await act(async () => { applyDatasetChangeBtn.click() })
+    await flushReact()
+    expect(container.querySelector('input[aria-label="Column names for users"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Dataset')
+  })
+
+  it('clears focused parameter field help and agent field path when switching parameter detail sub-tabs to Data or Usage', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./ParameterForm'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const initialScript: ScriptDefinition = {
+      name: 'Parameter Detail Sub-Tab Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/{{param.user_email}}' }],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\n' }],
+      parameters: [{ name: 'user_email', type: 'file', data_source: 'users', column: 'email', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' }],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-param-subtab" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const columnSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Column for user_email"]')!
+    expect(columnSelect).toBeTruthy()
+    await act(async () => {
+      columnSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.column')
+
+    const dataSubTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Data')!
+    expect(dataSubTab).toBeTruthy()
+    await act(async () => { dataSubTab.click() })
+    await flushReact()
+
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('user_email')
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Param overview ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+
+    // Return to Settings + Help, focus Column again, then switch to Usage.
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Settings')?.click()
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    await act(async () => {
+      columnSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.column')
+
+    const usageSubTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Usage')!
+    expect(usageSubTab).toBeTruthy()
+    await act(async () => { usageSubTab.click() })
+    await flushReact()
+
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('user_email')
+  })
+
+  it('clears source_owned parameter field help and agent field path when deleting or redoing across duplicate-named parameters', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./ParameterForm'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const initialScript: ScriptDefinition = {
+      name: 'Duplicate Parameter Source-Owned Help Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/' }],
+      parameters: [
+        { name: 'dup', type: 'counter', scope: 'vuser', start: 10 },
+        { name: 'dup', type: 'counter', start: 1 },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-dup-source-owned" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const scopeRow = container.querySelector<HTMLElement>('[data-parameter-field="scope"]')!
+    expect(scopeRow).toBeTruthy()
+    await act(async () => {
+      scopeRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.scope')
+
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector('[data-parameter-field="scope"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('dup')
+
+    // Undo restores parameters[0] with scope='vuser'; re-focus scope, then Redo document change to exercise the conditional source_owned effect directly.
+    await act(async () => {
+      findButtonByText(container, 'Undo structural edit')?.click()
+    })
+    await flushReact()
+    const restoredScopeRow = container.querySelector<HTMLElement>('[data-parameter-field="scope"]')!
+    expect(restoredScopeRow).toBeTruthy()
+    await act(async () => {
+      restoredScopeRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.scope')
+
+    const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo document change"]')!
+    expect(redoBtn).toBeTruthy()
+    await act(async () => { redoBtn.click() })
+    await flushReact()
+    expect(container.querySelector('[data-parameter-field="scope"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Dup parameter ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+  })
+
+  it('clears focused parameter.values help and agent field path when parameter.type transitions to omitted via redo', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./ParameterForm'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const omittedTypeParam = JSON.parse('{"name":"dup","values":["a"]}') as NonNullable<ScriptDefinition['parameters']>[number]
+    expect('type' in omittedTypeParam).toBe(false)
+
+    const initialScript: ScriptDefinition = {
+      name: 'Omitted Parameter Type Help Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/' }],
+      parameters: [
+        { name: 'dup', type: 'list', values: ['a'] },
+        omittedTypeParam,
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-omitted-param-type" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const valuesTextarea = container.querySelector<HTMLTextAreaElement>('[data-parameter-field="values"] textarea')!
+    expect(valuesTextarea).toBeTruthy()
+    await act(async () => {
+      valuesTextarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      valuesTextarea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.values')
+
+    // Delete parameters[0], Undo to restore it, re-focus values, then Redo so parameters[0] transitions from type='list' to omitted type without calling removeParameter.
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container, 'Undo structural edit')?.click()
+    })
+    await flushReact()
+
+    const restoredValuesTextarea = container.querySelector<HTMLTextAreaElement>('[data-parameter-field="values"] textarea')!
+    expect(restoredValuesTextarea).toBeTruthy()
+    await act(async () => {
+      restoredValuesTextarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      restoredValuesTextarea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.values')
+
+    const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo document change"]')!
+    await act(async () => { redoBtn.click() })
+    await flushReact()
+    expect(container.querySelector('[data-parameter-field="values"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Omitted type ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
   })
 })

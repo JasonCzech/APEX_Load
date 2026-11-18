@@ -1,4 +1,4 @@
-//go:generate go run ../../cmd/dslschema -schema ../../docs/dsl.schema.json -reference ../../docs/DSL_ACTION_REFERENCE.md -catalog-ts ../../dashboard/src/types/generated/runtimeConfigCatalog.ts
+//go:generate go run ../../cmd/dslschema -schema ../../docs/dsl.schema.json -reference ../../docs/DSL_ACTION_REFERENCE.md -catalog-ts ../../dashboard/src/types/generated/runtimeConfigCatalog.ts -help-ts ../../dashboard/src/test/generated/dslHelpCatalogFixture.ts
 
 package dsl
 

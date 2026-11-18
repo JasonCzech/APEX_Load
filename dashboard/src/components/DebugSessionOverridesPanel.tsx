@@ -69,6 +69,8 @@ export interface DebugSessionOverridesPanelProps {
   /** The debugger's Runtime overrides entry opened the panel: bring it into view and focus its search. */
   focusRequested?: boolean
   onFocusHandled?: () => void
+  onSelectField?: (path: string | null) => void
+  onActiveGroupChange?: (group: CanonicalRuntimeGroupId) => void
 }
 
 /** The select value for a spec's explicitEmptyLabel choice; the select's own "" is Inherit. */
@@ -92,6 +94,8 @@ export default function DebugSessionOverridesPanel({
   promoteDisabledReason,
   focusRequested,
   onFocusHandled,
+  onSelectField,
+  onActiveGroupChange,
 }: DebugSessionOverridesPanelProps) {
   const sectionRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -101,6 +105,9 @@ export default function DebugSessionOverridesPanel({
     onFocusHandled?.()
   }, [focusRequested, onFocusHandled])
   const [groupId, setGroupId] = useState<CanonicalRuntimeGroupId>('target_identity')
+  useEffect(() => {
+    onActiveGroupChange?.(groupId)
+  }, [groupId, onActiveGroupChange])
   const [headerName, setHeaderName] = useState('')
   const [headerValue, setHeaderValue] = useState('')
   const [notice, setNotice] = useState('')
@@ -306,7 +313,7 @@ export default function DebugSessionOverridesPanel({
           : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
       </p>
       <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
-      <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={setGroupId} provenance={provenance} searchFields={searchFields}>
+      <RuntimeSettingsEditor mode="debug" protocol={protocol} script={script} activeGroupId={groupId} onSelectGroup={next => { setGroupId(next); onSelectField?.(null) }} provenance={provenance} searchFields={searchFields}>
         <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled} data-canonical-group={groupId}>
           {groupNote && <p className="form-hint">{groupNote}</p>}
           {fields.map(spec => {
@@ -327,7 +334,7 @@ export default function DebugSessionOverridesPanel({
             )
           })}
           {showHeaders && (
-            <div className="full-width debug-session-header-overrides">
+            <div className="full-width debug-session-header-overrides" data-catalog-path="config.http.default_headers">
               <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
               {headerRows.map(row => {
                 const scriptValue = scriptDefaultHeaderValue(script.config, row.name)

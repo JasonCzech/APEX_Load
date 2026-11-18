@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+import { type AddressInfo } from 'node:net'
 import { test, expect, idOf, json, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
@@ -60,7 +62,11 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
     const actions = page.getByRole('complementary', { name: 'Actions', exact: true })
     await expect(actions.getByRole('treeitem', { name: /^Create order/ })).toBeVisible()
     expect((await actions.getByRole('tree').boundingBox())!.height).toBeGreaterThan(100)
-    await actions.locator('.debug-outline-parameters').getByRole('button', { name: /^customer/ }).click()
+    const debugParams = actions.locator('.debug-outline-parameters')
+    if (!await debugParams.evaluate(el => (el as HTMLDetailsElement).open)) {
+      await debugParams.locator('summary').click()
+    }
+    await debugParams.getByRole('button', { name: /^customer/ }).click()
     await expect(page.getByRole('region', { name: 'Debug parameter customer' })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Variable watches' })).toContainText('param.customer')
     await page.getByRole('button', { name: 'Expand logs and problems' }).click()
@@ -420,4 +426,375 @@ test('source mapping review decisions survive saving and moved or edited destina
   await reviewDialog.getByRole('combobox', { name: 'Review decision', exact: true }).selectOption('needs_changes')
   await reviewDialog.getByRole('button', { name: 'Record review decision', exact: true }).click()
   await expect(mapping).toContainText('Review & mapping details · Needs changes')
+})
+
+test('Runtime settings Help | Agent companion tabs support field handoff, minimized chat, and persistence across tab switches', async ({ page }) => {
+  test.setTimeout(120_000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  let capturedUpstreamBody = ''
+  const mockLLM = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', chunk => chunks.push(chunk))
+    req.on('end', () => {
+      capturedUpstreamBody = Buffer.concat(chunks).toString('utf8')
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        model: 'gpt-4o-mini',
+        choices: [{
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: 'Keep `min_version` at `1.2` unless only TLS 1.3 targets apply.',
+            tool_calls: [{
+              id: 'call_e2e_1',
+              type: 'function',
+              function: {
+                name: 'propose_setting_changes',
+                arguments: JSON.stringify({
+                  proposals: [
+                    {
+                      path: 'config.http.tls.min_version',
+                      value: '1.3',
+                      reason: 'Enforce TLS 1.3 for stricter handshake cipher negotiation.',
+                    },
+                    {
+                      path: 'config.http.tls.insecure_skip_verify',
+                      value: true,
+                      reason: 'Bypass untrusted self-signed cert only in isolated lab targets.',
+                    },
+                  ],
+                }),
+              },
+            }],
+          },
+        }],
+        usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
+      }))
+    })
+  })
+  await new Promise<void>(resolve => mockLLM.listen(0, '127.0.0.1', resolve))
+  const mockURL = `http://127.0.0.1:${(mockLLM.address() as AddressInfo).port}/v1`
+
+  try {
+    const settingsResp = await request.get('/api/v1/system/settings')
+    expect(settingsResp.ok()).toBe(true)
+    const etag = settingsResp.headers()['etag']
+    const currentSettings = await settingsResp.json()
+    const putResp = await request.put('/api/v1/system/settings', {
+      headers: etag ? { 'If-Match': etag } : undefined,
+      data: {
+        ...currentSettings,
+        ai_agent: {
+          enabled: true,
+          provider: 'openai_compatible',
+          base_url: mockURL,
+          model: 'gpt-4o-mini',
+          timeout_seconds: 30,
+          max_tokens: 2048,
+        },
+      },
+    })
+    expect(putResp.ok()).toBe(true)
+    const keyResp = await request.put('/api/v1/integrations/ai-agent/credentials', {
+      data: { api_key: 'sk-sidebar-e2e-key' },
+    })
+    expect(keyResp.ok()).toBe(true)
+
+    const workspace = await createWorkspace(request)
+    const scriptId = idOf(await json(await request.post('/api/v1/scripts', {
+      data: {
+        project_id: workspace.projectId,
+        script: {
+          name: 'Agent_Companion_HTTP',
+          version: '1.0',
+          protocol: 'http',
+          config: { base_url: 'http://secret-target.internal:8080' },
+          actions: [{ name: 'PostCheckout', type: 'request', method: 'POST', target: '/checkout', body: 'DO_NOT_LEAK_ACTION_BODY' }],
+        },
+      },
+    })))
+
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+    await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
+    await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+
+    const sidebar = page.locator('#script-details-panel')
+    await expect(sidebar.getByRole('tab', { name: 'Help', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(sidebar.getByRole('tab', { name: 'Agent', exact: true })).toHaveAttribute('aria-selected', 'false')
+
+    await page.getByTestId('runtime-settings-canonical-group-security_proxy_auth').click()
+    const tlsTab = page.getByRole('tab', { name: 'HTTP TLS', exact: true })
+    if (await tlsTab.isVisible()) await tlsTab.click()
+    const minTlsSelect = page.locator('[data-catalog-path="config.http.tls.min_version"] select')
+    await minTlsSelect.scrollIntoViewIfNeeded()
+    await minTlsSelect.focus()
+
+    await sidebar.getByTestId('runtime-help-ask-agent').click()
+    await expect(sidebar.getByRole('tab', { name: 'Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(sidebar.locator('.script-json-sidebar-header-title')).toHaveText('Agent')
+    await expect(sidebar).toContainText('Runtime config & selected field · credentials and hostnames removed')
+    await expect(sidebar.locator('details summary')).toContainText('What is sent')
+
+    const composer = sidebar.getByRole('textbox', { name: 'Ask the AI agent about runtime settings', exact: true })
+    await expect(composer).toBeFocused()
+    await expect(composer).toHaveValue(/config\.http\.tls\.min_version/)
+
+    await sidebar.getByRole('button', { name: 'Send', exact: true }).click()
+    const transcript = sidebar.getByTestId('runtime-agent-transcript')
+    await expect(transcript).toContainText('Keep min_version at 1.2 unless only TLS 1.3 targets apply.')
+    await expect(transcript).toContainText('150 tokens')
+
+    expect(capturedUpstreamBody).toContain('config.http.tls.min_version')
+    expect(capturedUpstreamBody).not.toContain('secret-target.internal')
+    expect(capturedUpstreamBody).not.toContain('DO_NOT_LEAK_ACTION_BODY')
+    const decodedUpstream = JSON.parse(capturedUpstreamBody) as { messages: { content: string }[] }
+    const ctxTurn = decodedUpstream.messages[1]?.content || ''
+    const startTag = '<untrusted_script_context>\n'
+    const endTag = '\n</untrusted_script_context>'
+    const ctxRaw = ctxTurn.slice(ctxTurn.indexOf(startTag) + startTag.length, ctxTurn.indexOf(endTag))
+    const decodedCtx = JSON.parse(ctxRaw) as { config: { base_url: string } }
+    expect(decodedCtx.config.base_url).toBe('http://<host>:8080')
+
+    // Switching to Help and back preserves conversation history.
+    await sidebar.getByRole('tab', { name: 'Help', exact: true }).click()
+    await expect(sidebar.getByTestId('runtime-field-help')).toBeVisible()
+    await sidebar.getByRole('tab', { name: 'Agent', exact: true }).click()
+    await expect(transcript).toContainText('Keep min_version at 1.2 unless only TLS 1.3 targets apply.')
+
+    // Apply validated scalar proposal and verify draft field + Save script dirty state update.
+    const tlsProposalCard = sidebar.locator('[data-proposal-path="config.http.tls.min_version"]')
+    await expect(tlsProposalCard).toBeVisible()
+    await tlsProposalCard.getByRole('button', { name: 'Apply to draft', exact: true }).click()
+    await expect(tlsProposalCard.getByTestId('runtime-agent-proposal-applied')).toHaveText('Applied')
+    await expect(minTlsSelect).toHaveValue('1.3')
+    await expect(page.getByRole('button', { name: 'Save script', exact: true })).toBeEnabled()
+
+    // Caution proposal requires 2-step Confirm apply before toggling draft checkbox.
+    const skipVerifyCheckbox = page.locator('[data-catalog-path="config.http.tls.insecure_skip_verify"] input[type="checkbox"]')
+    await expect(skipVerifyCheckbox).not.toBeChecked()
+    const cautionProposalCard = sidebar.locator('[data-proposal-path="config.http.tls.insecure_skip_verify"]')
+    await cautionProposalCard.getByRole('button', { name: 'Apply to draft', exact: true }).click()
+    await expect(skipVerifyCheckbox).not.toBeChecked()
+    await cautionProposalCard.getByRole('button', { name: 'Confirm apply', exact: true }).click()
+    await expect(cautionProposalCard.getByTestId('runtime-agent-proposal-applied')).toHaveText('Applied')
+    await expect(skipVerifyCheckbox).toBeChecked()
+
+    await sidebar.getByRole('button', { name: 'Clear', exact: true }).click()
+    await expect(sidebar.locator('[data-testid^="runtime-agent-turn-"]')).toHaveCount(0)
+  } finally {
+    await request.delete('/api/v1/integrations/ai-agent/credentials').catch(() => {})
+    const latestResp = await request.get('/api/v1/system/settings').catch(() => null)
+    if (latestResp && latestResp.ok()) {
+      const latestEtag = latestResp.headers()['etag']
+      const latest = await latestResp.json()
+      await request.put('/api/v1/system/settings', {
+        headers: latestEtag ? { 'If-Match': latestEtag } : undefined,
+        data: {
+          ...latest,
+          ai_agent: {
+            enabled: false,
+            provider: 'openai_compatible',
+            base_url: 'https://api.openai.com/v1',
+            model: '',
+            timeout_seconds: 30,
+            max_tokens: 2048,
+          },
+        },
+      }).catch(() => {})
+    }
+    mockLLM.closeAllConnections()
+    await new Promise<void>((resolve, reject) => mockLLM.close(err => err ? reject(err) : resolve()))
+  }
+})
+
+test('Companion Help | Agent persists across Author non-runtime tabs into Debug and applies session overrides without dirtying draft', async ({ page }) => {
+  test.setTimeout(120_000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const capturedUpstreamBodies: string[] = []
+  const mockLLM = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', chunk => chunks.push(chunk))
+    req.on('end', () => {
+      capturedUpstreamBodies.push(Buffer.concat(chunks).toString('utf8'))
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        model: 'gpt-4o-mini',
+        choices: [{
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: 'Use TLS 1.3 for this endpoint and verify request correlation.',
+            tool_calls: [{
+              id: 'call_e2e_debug_1',
+              type: 'function',
+              function: {
+                name: 'propose_setting_changes',
+                arguments: JSON.stringify({
+                  proposals: [
+                    {
+                      path: 'config.http.tls.min_version',
+                      value: '1.3',
+                      reason: 'Enforce TLS 1.3 in the current debug session.',
+                    },
+                  ],
+                }),
+              },
+            }],
+          },
+        }],
+        usage: { prompt_tokens: 90, completion_tokens: 24, total_tokens: 114 },
+      }))
+    })
+  })
+  await new Promise<void>(resolve => mockLLM.listen(0, '127.0.0.1', resolve))
+  const mockURL = `http://127.0.0.1:${(mockLLM.address() as AddressInfo).port}/v1`
+
+  try {
+    const settingsResp = await request.get('/api/v1/system/settings')
+    expect(settingsResp.ok()).toBe(true)
+    const etag = settingsResp.headers()['etag']
+    const currentSettings = await settingsResp.json()
+    const putResp = await request.put('/api/v1/system/settings', {
+      headers: etag ? { 'If-Match': etag } : undefined,
+      data: {
+        ...currentSettings,
+        ai_agent: {
+          enabled: true,
+          provider: 'openai_compatible',
+          base_url: mockURL,
+          model: 'gpt-4o-mini',
+          timeout_seconds: 30,
+          max_tokens: 2048,
+        },
+      },
+    })
+    expect(putResp.ok()).toBe(true)
+    const keyResp = await request.put('/api/v1/integrations/ai-agent/credentials', {
+      data: { api_key: 'sk-sidebar-e3-key' },
+    })
+    expect(keyResp.ok()).toBe(true)
+
+    const workspace = await createWorkspace(request)
+    const scriptId = idOf(await json(await request.post('/api/v1/scripts', {
+      data: {
+        project_id: workspace.projectId,
+        script: {
+          name: 'Agent_MultiSurface_HTTP',
+          version: '1.0',
+          protocol: 'http',
+          config: { base_url: 'http://secret-target.internal:8080' },
+          data_sources: [
+            { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, columns: ['email'], inline_data: 'email\na@b.com' },
+          ],
+          parameters: [
+            { name: 'auth_email', type: 'file', data_source: 'accounts', column: 'email', update: 'each_occurrence', selection: 'unique' },
+          ],
+          actions: [{ name: 'PostCheckout', type: 'request', method: 'POST', target: '/checkout', body: 'DO_NOT_LEAK_ACTION_BODY' }],
+        },
+      },
+    })))
+
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+    await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
+
+    // Author Data and parameters keeps the right rail expanded with Parameters | Help | Agent.
+    await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+    const authorSidebar = page.locator('#script-details-panel')
+    await expect(authorSidebar).toBeVisible()
+    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toBeVisible()
+    await expect(authorSidebar.getByRole('tab', { name: 'Help', exact: true })).toBeVisible()
+    await expect(authorSidebar.getByRole('tab', { name: 'Agent', exact: true })).toBeVisible()
+
+    // Author Action editor shows Context | Help | Agent, tracks field focus, and DSL keyword selection via live catalog.
+    await page.getByRole('tab', { name: 'Action editor', exact: true }).click()
+    await expect(authorSidebar.getByRole('tab', { name: 'Context', exact: true })).toBeVisible()
+    await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
+    await expect(authorSidebar.getByTestId('contextual-help-card')).toBeVisible()
+    await page.locator('.action-editor-panel [data-author-field="target"]').click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText(/target/i)
+
+    // Switch to DSL -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
+    await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+    await page.getByRole('button', { name: 'Full Script JSON', exact: true }).click()
+    await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
+    await page.locator('.script-code-editor .cm-content').getByText('"error_handling"', { exact: true }).first().click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText('config.error_handling')
+    await page.locator('.script-code-editor .cm-scroller').evaluate(el => { el.scrollTop = 0 })
+    await page.locator('.script-code-editor .cm-content').getByText('"base_url"', { exact: true }).first().click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText('config.base_url')
+    await authorSidebar.getByTestId('contextual-help-clear-selection').click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toHaveCount(0)
+    await page.locator('.script-code-editor .cm-content').getByText('"base_url"', { exact: true }).first().click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText('config.base_url')
+
+    // Return to Action editor Help and send minimized structure context on Ask agent.
+    await page.getByRole('tab', { name: 'Action editor', exact: true }).click()
+    await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
+    await expect(authorSidebar.getByTestId('contextual-help-card')).toBeVisible()
+    await authorSidebar.getByTestId('contextual-help-ask-agent').click()
+    await expect(authorSidebar.getByRole('tab', { name: 'Agent', exact: true })).toHaveAttribute('aria-selected', 'true')
+    const authorComposer = authorSidebar.getByRole('textbox', { name: 'Ask the AI agent', exact: true })
+    await expect(authorComposer).toBeFocused()
+    await authorSidebar.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(authorSidebar.getByTestId('runtime-agent-transcript')).toContainText(
+      'Use TLS 1.3 for this endpoint and verify request correlation.',
+    )
+
+    expect(capturedUpstreamBodies[0]).toBeTruthy()
+    expect(capturedUpstreamBodies[0]).not.toContain('secret-target.internal')
+    expect(capturedUpstreamBodies[0]).not.toContain('DO_NOT_LEAK_ACTION_BODY')
+
+    // Switch to Debug: #debug-detail-panel keeps Variables | Run configuration | Help | Agent and shared chat history.
+    await expect(page.getByRole('button', { name: 'Save script', exact: true })).toBeDisabled()
+    await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
+
+    const debugPanel = page.locator('#debug-detail-panel')
+    const debugTabs = debugPanel.locator('.debugger-center-tablist [role="tab"]')
+    await expect(debugTabs).toHaveText(['Variables', 'Run configuration', 'Help', 'Agent'])
+
+    await debugPanel.getByRole('tab', { name: 'Agent', exact: true }).click()
+    await expect(debugPanel).toContainText('Debug session, step & diagnosis · credentials and hostnames removed')
+    await expect(debugPanel.getByTestId('runtime-agent-transcript')).toContainText(
+      'Use TLS 1.3 for this endpoint and verify request correlation.',
+    )
+
+    // Apply to session updates Debug session overrides without enabling Save script.
+    const debugTlsProposal = debugPanel.locator('[data-proposal-path="config.http.tls.min_version"]')
+    await expect(debugTlsProposal.getByRole('button', { name: 'Apply to session', exact: true })).toBeVisible()
+    await debugTlsProposal.getByRole('button', { name: 'Apply to session', exact: true }).click()
+    await expect(debugTlsProposal.getByTestId('runtime-agent-proposal-applied')).toHaveText('Applied to session')
+    await expect(page.getByRole('button', { name: 'Save script', exact: true })).toBeDisabled()
+
+    await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+    await expect(page.getByTestId('effective-override-row-http.tls.min_version')).toContainText('1.3')
+
+    // Clear resets shared transcript back across workspaces.
+    await debugPanel.getByRole('button', { name: 'Clear', exact: true }).click()
+    await expect(debugPanel.locator('[data-testid^="runtime-agent-turn-"]')).toHaveCount(0)
+  } finally {
+    await request.delete('/api/v1/integrations/ai-agent/credentials').catch(() => {})
+    const latestResp = await request.get('/api/v1/system/settings').catch(() => null)
+    if (latestResp && latestResp.ok()) {
+      const latestEtag = latestResp.headers()['etag']
+      const latest = await latestResp.json()
+      await request.put('/api/v1/system/settings', {
+        headers: latestEtag ? { 'If-Match': latestEtag } : undefined,
+        data: {
+          ...latest,
+          ai_agent: {
+            enabled: false,
+            provider: 'openai_compatible',
+            base_url: 'https://api.openai.com/v1',
+            model: '',
+            timeout_seconds: 30,
+            max_tokens: 2048,
+          },
+        },
+      }).catch(() => {})
+    }
+    mockLLM.closeAllConnections()
+    await new Promise<void>((resolve, reject) => mockLLM.close(err => err ? reject(err) : resolve()))
+  }
 })

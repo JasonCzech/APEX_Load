@@ -37,6 +37,7 @@
         "read_column"
       ],
       "schema_enum": true,
+      "doc": "Atomic live-table operation to execute (`read`, `next`, `push`, `pop`, `lease`, `renew`, `ack`, `release`, `update`, `increment`, `clear`, `rotate`, `create_column`, or `read_column`).",
       "label": "Operation"
     },
     {

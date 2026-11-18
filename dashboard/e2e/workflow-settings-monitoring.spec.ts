@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+import { type AddressInfo } from 'node:net'
 import { test, expect, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
@@ -175,6 +177,78 @@ test('Settings search reveals and focuses each matching personal control', async
   await page.getByRole('searchbox', { name: 'Find settings' }).fill('theme')
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Personal preferences', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Dashboard Theme', exact: true })).toBeFocused()
+})
+
+test('Settings -> AI agent saves endpoint settings, sealed API key, and verifies Connection OK', async ({ page }) => {
+  let sawAuthHeader = ''
+  const mockLLM = createServer((req, res) => {
+    sawAuthHeader = String(req.headers.authorization || '')
+    req.resume()
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({
+      model: 'gpt-4o-mini',
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }],
+    }))
+  })
+  await new Promise<void>(resolve => mockLLM.listen(0, '127.0.0.1', resolve))
+  const mockURL = `http://127.0.0.1:${(mockLLM.address() as AddressInfo).port}/v1`
+
+  try {
+    await page.goto('/#/settings?setting=ai-agent')
+    await expect(page.getByRole('heading', { name: 'AI agent', exact: true })).toBeVisible()
+
+    const enableBox = page.getByRole('checkbox', { name: 'Enable AI agent', exact: true })
+    if (!(await enableBox.isChecked())) {
+      await enableBox.check()
+    }
+    await page.getByRole('textbox', { name: 'AI agent base URL', exact: true }).fill(mockURL)
+    await page.getByRole('textbox', { name: 'AI agent model', exact: true }).fill('gpt-4o-mini')
+
+    const saveSettingsResp = page.waitForResponse(r => r.url().includes('/api/v1/system/settings') && r.request().method() === 'PUT')
+    await page.getByRole('button', { name: /Save pending/ }).click()
+    expect((await saveSettingsResp).ok()).toBe(true)
+
+    const keyInput = page.getByLabel('AI agent stored API key', { exact: true })
+    await keyInput.fill('sk-e2e-secret-123')
+    const saveKeyResp = page.waitForResponse(r => r.url().includes('/api/v1/integrations/ai-agent/credentials') && r.request().method() === 'PUT')
+    await page.getByRole('button', { name: 'Save API key', exact: true }).click()
+    expect((await saveKeyResp).ok()).toBe(true)
+    await expect(keyInput).toHaveValue('')
+    await expect(page.getByText(/Stored API key configured/)).toBeVisible()
+    await expect(page.getByRole('button', { name: /Save pending/ })).toBeHidden()
+
+    await page.getByRole('button', { name: 'Test connection', exact: true }).click()
+    const resultBox = page.getByTestId('ai-agent-test-result')
+    await expect(resultBox).toContainText('Connection OK')
+    expect(sawAuthHeader).toBe('Bearer sk-e2e-secret-123')
+
+    await page.reload()
+    await expect(page.getByText(/Stored API key configured/)).toBeVisible()
+    await expect(page.getByLabel('AI agent stored API key', { exact: true })).toHaveValue('')
+  } finally {
+    await page.context().request.delete('/api/v1/integrations/ai-agent/credentials').catch(() => {})
+    const currentResp = await page.context().request.get('/api/v1/system/settings').catch(() => null)
+    if (currentResp && currentResp.ok()) {
+      const etag = currentResp.headers()['etag']
+      const current = await currentResp.json()
+      await page.context().request.put('/api/v1/system/settings', {
+        headers: etag ? { 'If-Match': etag } : undefined,
+        data: {
+          ...current,
+          ai_agent: {
+            enabled: false,
+            provider: 'openai_compatible',
+            base_url: 'https://api.openai.com/v1',
+            model: '',
+            timeout_seconds: 30,
+            max_tokens: 2048,
+          },
+        },
+      }).catch(() => {})
+    }
+    mockLLM.closeAllConnections()
+    await new Promise<void>((resolve, reject) => mockLLM.close(err => err ? reject(err) : resolve()))
+  }
 })
 
 test('expanded read-only deployment groups fit cleanly inside the narrow Settings nav drawer', async ({ page }) => {

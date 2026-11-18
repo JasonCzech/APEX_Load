@@ -82,6 +82,48 @@ func TestGeneratedConfigCatalogTSCarriesEveryRow(t *testing.T) {
 	}
 }
 
+// TestGeneratedHelpCatalogFixtureTSIsFresh fails when the dashboard's generated
+// test help catalog fixture no longer matches pkg/dsl — run `go run ./cmd/dslschema` to regenerate.
+func TestGeneratedHelpCatalogFixtureTSIsFresh(t *testing.T) {
+	generated, err := GenerateHelpCatalogFixtureTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(HelpCatalogFixtureTSPath)))
+	if err != nil {
+		t.Fatalf("read committed help catalog fixture: %v (run `go run ./cmd/dslschema`)", err)
+	}
+	if !bytes.Equal(generated, committed) {
+		t.Fatalf("%s is stale — run `go run ./cmd/dslschema`", HelpCatalogFixtureTSPath)
+	}
+}
+
+// TestGeneratedHelpCatalogFixtureTSCarriesEveryRow fails when a config help,
+// keyword help, or template help row is missing from the generated fixture.
+func TestGeneratedHelpCatalogFixtureTSCarriesEveryRow(t *testing.T) {
+	generated, err := GenerateHelpCatalogFixtureTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(generated)
+	catalog := dsl.HelpCatalog()
+	for _, entry := range catalog.ConfigFields {
+		if !strings.Contains(text, `{"path":"`+entry.Path+`"`) {
+			t.Errorf("config help %s missing from generated fixture", entry.Path)
+		}
+	}
+	for _, entry := range catalog.Keywords {
+		if !strings.Contains(text, `{"scope":"`+entry.Scope+`","key":"`+entry.Key+`"`) {
+			t.Errorf("keyword help %s.%s missing from generated fixture", entry.Scope, entry.Key)
+		}
+	}
+	for _, entry := range catalog.Templates {
+		if !strings.Contains(text, `{"key":"`+entry.Key+`"`) {
+			t.Errorf("template help %s missing from generated fixture", entry.Key)
+		}
+	}
+}
+
 // TestGeneratedReferenceTablesKeepTheirColumns fails when a field name or
 // description writes an unescaped pipe, which splits its row into extra cells.
 func TestGeneratedReferenceTablesKeepTheirColumns(t *testing.T) {

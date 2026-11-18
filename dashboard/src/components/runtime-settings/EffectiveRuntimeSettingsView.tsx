@@ -1,7 +1,6 @@
 import './EffectiveRuntimeSettingsView.css'
 import { createElement, useId, useState, type ReactNode } from 'react'
-import { RuntimeFieldProvenanceBadge } from './ScenarioOverrideFields'
-import { formatScriptProtocolLabel } from '../scriptEditorRuntimeSettingsModel'
+import { formatScriptProtocolLabel } from '../runtimeProtocolCapabilities'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigGroupLabel } from '../../types/generated/runtimeConfigCatalog'
 import { effectiveRuntimeValue } from '../runtimeSettingsModel'
 import { CANONICAL_RUNTIME_GROUP_IDS, catalogProtocolName, type CanonicalRuntimeGroupId } from './canonicalRuntimeTaxonomy'
@@ -15,7 +14,7 @@ import {
   type EffectiveRuntimeSummary,
   type StoredRuntimeRow,
 } from './effectiveRuntimeSummaryModel'
-import { RUNTIME_VALUE_PROVENANCE_LABELS } from './runtimeValueProvenance'
+import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './runtimeValueProvenance'
 
 // The one read-only view of the runtime settings each group runs with, shared
 // by the queued scenario preview, the test manifest, the run report and the
@@ -70,6 +69,14 @@ function EntryValue({ entry }: { entry: EffectiveRuntimeEntry }) {
   return <span className={`effective-runtime-value kind-${entry.kind}`}>{entry.text}</span>
 }
 
+function ProvenanceBadge({ provenance, label }: { provenance: RuntimeValueProvenance; label?: string }) {
+  return (
+    <span className={`repository-status-pill runtime-field-provenance provenance-${provenance}`} data-provenance={provenance}>
+      {label ?? RUNTIME_VALUE_PROVENANCE_LABELS[provenance]}
+    </span>
+  )
+}
+
 function Categories({ categories, groupName, level, scenarioRowLabel }: { categories: readonly EffectiveRuntimeCategory[]; groupName?: string; level: number; scenarioRowLabel: string }) {
   const id = useId()
   return categories.map(category => (
@@ -91,7 +98,7 @@ function Categories({ categories, groupName, level, scenarioRowLabel }: { catego
             <dd>
               <EntryValue entry={entry} />
               {entry.provenance && (
-                <RuntimeFieldProvenanceBadge
+                <ProvenanceBadge
                   provenance={entry.provenance}
                   label={entry.provenanceLabel ?? (entry.provenance === 'scenario_default' ? scenarioRowLabel : undefined)}
                 />

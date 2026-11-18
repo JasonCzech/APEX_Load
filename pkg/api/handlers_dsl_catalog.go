@@ -138,3 +138,24 @@ func (s *Server) handleBrowserEmulationCatalog(w http.ResponseWriter, r *http.Re
 		Languages: dsl.BrowserEmulationLanguages(),
 	})
 }
+
+// dslHelpCatalogResponse is the payload of GET /api/v1/dsl/help-catalog: the
+// domain-rich contextual documentation for runtime config fields, structural
+// DSL keywords across all scopes, and template namespaces/functions.
+type dslHelpCatalogResponse struct {
+	ConfigFields []dsl.ConfigFieldRichHelp `json:"config_fields"`
+	Keywords     []dsl.DSLKeywordHelp      `json:"keywords"`
+	Templates    []dsl.DSLTemplateHelp     `json:"templates"`
+}
+
+// handleDSLHelpCatalog returns the complete contextual help documentation
+// catalog for runtime settings, DSL keywords across all structural scopes,
+// and template namespaces/functions.
+func (s *Server) handleDSLHelpCatalog(w http.ResponseWriter, r *http.Request) {
+	catalog := dsl.HelpCatalog()
+	writeJSON(w, http.StatusOK, dslHelpCatalogResponse{
+		ConfigFields: catalog.ConfigFields,
+		Keywords:     catalog.Keywords,
+		Templates:    catalog.Templates,
+	})
+}

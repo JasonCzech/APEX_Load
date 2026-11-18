@@ -56,7 +56,7 @@ function SourceFunctionSummary({ action }: { action: Action }) {
   </div>
 }
 
-export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onAddHeader, onUpdateHeader, onRemoveHeader, onAddMetadata, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, checksReplay, checksUnavailable, blockerRepair }: {
+export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onAddHeader, onUpdateHeader, onRemoveHeader, onAddMetadata, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
   inspector?: boolean
   initialSection?: string
   onOpenBody?: () => void
@@ -89,6 +89,8 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
   catalogContext?: LiveTableFormContext
   /** Opens the action's JSON, for what a form cannot edit. */
   onOpenSource?: () => void
+  /** Opens Runtime settings -> Think time. */
+  onOpenThinkTimeSettings?: () => void
   /** The step's last replay, for each check's and saved value's result. */
   checksReplay?: ChecksReplay | null
   /** Why a replayed script has no result for this step, or ''. */
@@ -252,7 +254,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
 			</div>
 		  </details></div>
       <div hidden={inspector && section !== 'timing'} {...sectionPanel('timing')}>
-      {!isHTTPRuntimeControl && <ActionThinkTimeToggle action={action} index={index} onUpdate={onUpdate} />}
+      {!isHTTPRuntimeControl && <ActionThinkTimeToggle action={action} index={index} onUpdate={onUpdate} onOpenThinkTimeSettings={onOpenThinkTimeSettings} />}
 
       </div>
       <ActionParameterMenu selectionState={selectionState} onOpenParameterEditor={openParameterEditor} />
@@ -322,8 +324,8 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
   return (
     <>
       <div className="form-grid">
-        <label><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
-        <label><span>Action Type</span><input value="HTTP sequence" readOnly /></label>
+        <label data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
+        <label data-dsl-field="type"><span>Action Type</span><input value="HTTP sequence" readOnly /></label>
         <label className="full-width"><span>Source Transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
       </div>
       <div className="sub-section http-sequence-section">
@@ -340,7 +342,7 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
         </div>
         {execution && <section aria-label="HTTP sequence execution" className="http-sequence-execution">
           <div className="form-grid">
-            <label><span>Sequence execution mode</span>
+            <label data-dsl-field="params.execution_mode"><span>Sequence execution mode</span>
               <select aria-label="Sequence execution mode" disabled={execution.paramsInvalid} value={execution.mode === null || execution.paramsInvalid ? 'unsupported' : execution.defaultMode ? 'default' : execution.mode} onChange={event => {
                 const mode = event.target.value === 'default' ? undefined : event.target.value as HTTPSequenceExecutionMode
                 const updated = setHTTPSequenceExecutionMode(action, protocol, mode)
@@ -352,7 +354,7 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
                 <option value="concurrent">Concurrent</option>
               </select>
             </label>
-            <label><span>Maximum concurrent requests</span>
+            <label data-dsl-field="params.max_concurrency"><span>Maximum concurrent requests</span>
               <input aria-label="Maximum concurrent requests" type="number" min={1} max={16} step={1} disabled={execution.paramsInvalid} value={execution.limitInput} placeholder={execution.limitValid ? 'Automatic' : 'Invalid authored limit'} onChange={event => {
                 const updated = setHTTPSequenceMaxConcurrency(action, protocol, event.target.value === '' ? undefined : Number(event.target.value))
                 if (updated !== action) onUpdate(index, 'params', updated.params)
@@ -480,31 +482,32 @@ interface ConditionEditorProps {
   condition: Record<string, any>
   onChange: (patch: Record<string, unknown>) => void
   leftLabel?: string
+  fieldPrefix?: string
 }
 
 // Reusable left/op/right condition editor, shared by control_if, the while-loop
 // predicate, and the foreach early-exit predicate. (CEL `expr` conditions remain
 // editable through the JSON escape hatch.)
-function ConditionEditor({ condition, onChange, leftLabel = 'Condition Left' }: ConditionEditorProps) {
+function ConditionEditor({ condition, onChange, leftLabel = 'Condition Left', fieldPrefix = 'control.condition' }: ConditionEditorProps) {
   const unary = condition.op === 'exists' || condition.op === 'not_exists'
 	const hasExpression = Boolean(String(condition.expr || '').trim())
   return (
     <>
-		<label className="full-width">
+		<label className="full-width" data-dsl-field={`${fieldPrefix}.expr`}>
 			<span>CEL Expression (optional)</span>
 			<input value={condition.expr || ''} onChange={e => onChange({ expr: e.target.value })} placeholder="var.status == 'ready'" />
 		</label>
-      <label className="full-width">
+      <label className="full-width" data-dsl-field={`${fieldPrefix}.left`}>
         <span>{leftLabel}</span>
 		<input value={condition.left || ''} disabled={hasExpression} onChange={e => onChange({ left: e.target.value })} placeholder="{{var.status}}" />
       </label>
-      <label>
+      <label data-dsl-field={`${fieldPrefix}.op`}>
         <span>Operator</span>
 		<select value={condition.op || 'exists'} disabled={hasExpression} onChange={e => onChange({ op: e.target.value })}>
           {CONDITION_OPERATORS.map(op => <option key={op.value} value={op.value}>{op.label}</option>)}
         </select>
       </label>
-      <label>
+      <label data-dsl-field={`${fieldPrefix}.right`}>
         <span>Condition Right</span>
 		<input value={condition.right || ''} disabled={hasExpression || unary} onChange={e => onChange({ right: e.target.value })} placeholder="ready" />
       </label>
@@ -645,7 +648,7 @@ function ForEachSourceField({ value, onChange }: { value: string; onChange: (val
   const selectValue = customMode ? '__custom__' : matched ? matched.name : ''
   return (
     <>
-      <label>
+      <label data-dsl-field="control.for_each.source">
         <span>Data source</span>
         <select
           aria-label="Data source"
@@ -676,7 +679,7 @@ function ForEachSourceField({ value, onChange }: { value: string; onChange: (val
       </label>
       {customMode && (
         <>
-          <label>
+          <label data-dsl-field="control.for_each.source">
             <span>Data source name</span>
             <input aria-label="Data source name" value={value} onChange={e => onChange(e.target.value)} placeholder="users" />
           </label>
@@ -752,23 +755,27 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
 	}
 
   return (
-    <div className="sub-section control-flow-section">
+    <div
+      className="sub-section control-flow-section"
+      data-dsl-nested={depth > 0 ? 'true' : undefined}
+      data-dsl-action-type={depth > 0 ? action.type : undefined}
+    >
 	  <div className="sub-header"><h4>{isLoop ? 'Loop' : isSwitch ? 'Switch' : isParallel ? 'Parallel branches' : 'Condition'}</h4></div>
       <div className="form-grid">
 		{isParallel && (
 			<>
-				<label>
+				<label data-dsl-field="control.concurrency">
 					<span>Concurrency</span>
 					<input type="number" min="1" max="16" value={control.concurrency ?? 4} onChange={event => updateControl({ concurrency: Math.min(16, Math.max(1, Number(event.target.value) || 4)) })} />
 				</label>
-				<label className="dashboard-workspace-check">
+				<label className="dashboard-workspace-check" data-dsl-field="control.fail_fast">
 					<input type="checkbox" checked={Boolean(control.fail_fast)} onChange={event => updateControl({ fail_fast: event.target.checked })} />
 					<span>Fail fast</span>
 				</label>
 				{branches.map((branch, branchIndex) => (
 					<div className="control-switch-case full-width" key={branchIndex}>
 						<div className="control-switch-case-header">
-							<input aria-label={`Parallel branch ${branchIndex + 1} name`} value={branch.name || ''} placeholder={`branch_${branchIndex + 1}`} onChange={event => updateBranch(branchIndex, { name: event.target.value })} />
+							<input aria-label={`Parallel branch ${branchIndex + 1} name`} data-dsl-field="control.branches.name" value={branch.name || ''} placeholder={`branch_${branchIndex + 1}`} onChange={event => updateBranch(branchIndex, { name: event.target.value })} />
 							<button type="button" className="btn-icon" disabled={branchIndex === 0} aria-label={`Move branch ${branchIndex + 1} up`} onClick={() => moveBranch(branchIndex, -1)}>↑</button>
 							<button type="button" className="btn-icon" disabled={branchIndex === branches.length - 1} aria-label={`Move branch ${branchIndex + 1} down`} onClick={() => moveBranch(branchIndex, 1)}>↓</button>
 							<button type="button" className="btn-icon danger" disabled={branches.length <= 2} aria-label={`Remove branch ${branchIndex + 1}`} onClick={() => updateControl({ branches: branches.filter((_, current) => current !== branchIndex) })}>✕</button>
@@ -792,7 +799,7 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
 								<button type="button" className="btn-icon danger" aria-label={`Remove case ${caseIndex + 1}`} onClick={() => updateControl({ cases: cases.filter((_, current) => current !== caseIndex) })}>✕</button>
 							</div>
 							<div className="form-grid">
-								<ConditionEditor condition={caseCondition} onChange={patch => updateCase(caseIndex, { condition: { ...caseCondition, ...patch } })} />
+								<ConditionEditor condition={caseCondition} fieldPrefix="control.cases.condition" onChange={patch => updateCase(caseIndex, { condition: { ...caseCondition, ...patch } })} />
 								<ControlBranchEditor label={`Case ${caseIndex + 1} steps`} steps={switchCase.steps} onChange={steps => updateCase(caseIndex, { steps })} depth={depth} />
 							</div>
 						</div>
@@ -819,7 +826,7 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
         )}
 
         {isLoop && loopMode === 'count' && (
-          <label>
+          <label data-dsl-field="control.count">
             <span>Loop Count</span>
             <input type="number" min="0" value={control.count ?? 0} onChange={e => updateControl({ count: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
@@ -828,7 +835,7 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
         {isLoop && loopMode === 'foreach' && (
           <>
             <ForEachSourceField value={forEach.source || ''} onChange={source => updateForEach({ source })} />
-            <label>
+            <label data-dsl-field="control.for_each.var">
               <span>Row variable</span>
               <input value={forEach.var || ''} onChange={e => updateForEach({ var: e.target.value })} placeholder="row" />
             </label>
@@ -837,12 +844,12 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
                 ? `Each row binds ${matchedForEachOption.columns.slice(0, 6).map(column => `{{var.${forEachRowVar}.${column}}}`).join(', ')}${matchedForEachOption.columns.length > 6 ? ` (+${matchedForEachOption.columns.length - 6} more)` : ''} for the loop body.`
                 : `Each row binds as {{var.${forEachRowVar}.<column>}} for the loop body.`}
             </div>
-            <ConditionEditor condition={forEachCondition} onChange={updateForEachCondition} leftLabel="Stop-when Left (optional)" />
+            <ConditionEditor condition={forEachCondition} fieldPrefix="control.for_each.condition" onChange={updateForEachCondition} leftLabel="Stop-when Left (optional)" />
           </>
         )}
 
         {isLoop && (
-          <label>
+          <label data-dsl-field="control.max_iterations">
             <span>Max Iterations</span><small>0 uses the runtime limit of 1,000 for condition-driven loops. A positive value sets an explicit safety bound.</small>
             <input type="number" min="0" value={control.max_iterations ?? 0} onChange={e => updateControl({ max_iterations: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
@@ -944,7 +951,7 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
 		}
 	}
 
-  const typeField = (<label><span>{actionTypeLabel}</span>
+  const typeField = (<label data-dsl-field="type"><span>{actionTypeLabel}</span>
         <select value={action.type} onChange={e => changeActionType(e.target.value)}>
           {selectableActionTypes.map(type => <option key={type}>{type}</option>)}
         </select>
@@ -952,15 +959,15 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
   if (typeOnly) return typeField
   return (
     <div className="form-grid">
-      <label><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
+      <label data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
       {!hideActionType && typeField}
-      {actionTypes === HTTP_ACTION_TYPES && (action.type === 'request' || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(action.type)) && <label><span>HTTP method</span>
+      {actionTypes === HTTP_ACTION_TYPES && (action.type === 'request' || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(action.type)) && <label data-dsl-field="method"><span>HTTP method</span>
         <select aria-label="HTTP method" value={action.method || (action.type === 'request' ? 'GET' : action.type)} onChange={e => onUpdate(index, 'method', e.target.value)}>
           {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(method => <option key={method}>{method}</option>)}
         </select>
       </label>}
       {/* A transaction marker opens or closes a transaction itself; wrapping it in another is meaningless. */}
-      {action.type !== 'source_transaction' && <label><span id={transactionLabelId}>Transaction</span>
+      {action.type !== 'source_transaction' && <label data-dsl-field="metadata"><span id={transactionLabelId}>Transaction</span>
         <input
           aria-labelledby={transactionLabelId}
           aria-describedby={transactionHintId}
@@ -1013,20 +1020,20 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
       ) : htmlStepOf(action.params) ? (
         <div className="form-hint full-width" aria-label="HTML-mode step">HTML-mode step: {describeHTMLStep(htmlStepOf(action.params)!)}</div>
       ) : (
-        <label className="full-width"><span>{targetLabel}</span><ReferenceField value={action.target || ''} onChange={value => onUpdate(index, 'target', value)} field={['target']} label={targetLabel} inputProps={{ 'data-author-field': 'target', placeholder: targetPlaceholder }} /></label>
+        <label className="full-width" data-dsl-field="target"><span>{targetLabel}</span><ReferenceField value={action.target || ''} onChange={value => onUpdate(index, 'target', value)} field={['target']} label={targetLabel} inputProps={{ 'data-author-field': 'target', placeholder: targetPlaceholder }} /></label>
       )}
       {showSelector && (
-        <label className="full-width"><span>Selector Override</span><small>Overrides Target Selector for element lookup. An Object Repository Ref takes precedence when it resolves.</small><input data-author-field="selector" value={action.selector || ''} onChange={e => onUpdate(index, 'selector', e.target.value)} placeholder="#submit, input[name=email], [data-testid=save]" /></label>
+        <label className="full-width" data-dsl-field="selector"><span>Selector Override</span><small>Overrides Target Selector for element lookup. An Object Repository Ref takes precedence when it resolves.</small><input data-author-field="selector" value={action.selector || ''} onChange={e => onUpdate(index, 'selector', e.target.value)} placeholder="#submit, input[name=email], [data-testid=save]" /></label>
       )}
       {showSelector && (
-        <label className="full-width">
+        <label className="full-width" data-dsl-field="object_ref">
           <span>Object Repository Ref</span>
           <input list="object-ref-suggestions" value={action.object_ref || ''} onChange={e => onUpdate(index, 'object_ref', e.target.value)} placeholder="login or object-repo-…:login — resolves to a repository object" />
           <small>Binds to a project object repository by logical name; resolved to a selector + fallbacks at run time (takes precedence over the inline selector when it resolves).</small>
         </label>
       )}
       {showValue && (
-        <label className="full-width"><span>{action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'}</span><ReferenceField value={action.value || ''} onChange={value => onUpdate(index, 'value', value)} field={['value']} label={action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'} inputProps={{ placeholder: action.type === 'browser_set_files' ? 'governed asset path or {{data.files.path}}' : action.type === 'browser_press_key' ? 'Enter' : '{{data.users.email}}' }} /></label>
+        <label className="full-width" data-dsl-field="value"><span>{action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'}</span><ReferenceField value={action.value || ''} onChange={value => onUpdate(index, 'value', value)} field={['value']} label={action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'} inputProps={{ placeholder: action.type === 'browser_set_files' ? 'governed asset path or {{data.files.path}}' : action.type === 'browser_press_key' ? 'Enter' : '{{data.users.email}}' }} /></label>
       )}
     </div>
   )
@@ -1036,15 +1043,23 @@ interface ActionThinkTimeToggleProps {
   action: Action
   index: number
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
+  onOpenThinkTimeSettings?: () => void
 }
 
-function ActionThinkTimeToggle({ action, index, onUpdate }: ActionThinkTimeToggleProps) {
+function ActionThinkTimeToggle({ action, index, onUpdate, onOpenThinkTimeSettings }: ActionThinkTimeToggleProps) {
   return (
     <div className="sub-section">
-      <label className="checkbox-label">
+      <label className="checkbox-label" data-dsl-field="think_time_after">
         <input type="checkbox" checked={action.think_time_after ?? false} onChange={e => onUpdate(index, 'think_time_after', e.target.checked)} />
         <span>Apply think time after this action</span>
       </label>
+      {onOpenThinkTimeSettings && (
+        <div className="action-think-time-link">
+          <button type="button" className="link-button" onClick={onOpenThinkTimeSettings}>
+            View all step think-time overrides →
+          </button>
+        </div>
+      )}
     </div>
   )
 }

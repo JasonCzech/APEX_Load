@@ -27,20 +27,52 @@ export function ParameterValuePreview({ script, name }: { script: ScriptDefiniti
     } catch (cause) { if (keyRef.current === key) setError(cause instanceof Error ? cause.message : 'Preview could not be loaded.') }
     finally { setBusy(false) }
   }
-  return <section className="parameter-value-preview" aria-label="Parameter value preview">
-    <h4>Value preview</h4><p>Resolve this parameter with the execution engine, without running requests.</p>
-    <div className="parameter-workspace-actions">
-      <label>Virtual user<input aria-label="Preview virtual user" type="number" min="1" max="100000" value={vuser} onChange={event => setVuser(Number(event.target.value))} /></label>
-      <label>Iteration<input aria-label="Preview iteration" type="number" min="1" max="1000" value={iteration} onChange={event => setIteration(Number(event.target.value))} /></label>
-      <label>Occurrence<input aria-label="Preview occurrence" type="number" min="1" max="100" value={occurrence} onChange={event => setOccurrence(Number(event.target.value))} /></label>
-      <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => void runPreview()}>{busy ? 'Resolving…' : 'Preview value'}</button>
-    </div>
-    {error && <p role="alert">{error}</p>}
-    {preview ? <div role="status">
-      <output>{preview.resolved ? (preview.masked || !reveal ? '••••••••' : preview.value || '(empty value)') : 'Value unavailable'}</output>
-      {preview.resolved && !preview.masked && <button type="button" className="btn btn-sm btn-ghost" onClick={() => setReveal(!reveal)}>{reveal ? 'Hide value' : 'Reveal value'}</button>}
-      {preview.masked && <p>Credential-like values stay redacted.</p>}
-      <p>{preview.note}</p>
-    </div> : <p>Preview updates only when requested. Changing data or allocation invalidates the previous result.</p>}
-  </section>
+  return (
+    <section className="parameter-value-preview" aria-label="Parameter value preview">
+      <div className="parameter-value-preview-header">
+        <h4>Value preview</h4>
+        <span className="parameter-value-preview-hint" title="Changing data or allocation invalidates the previous result.">
+          Resolve with the execution engine without running requests.
+        </span>
+      </div>
+      <div className="parameter-value-preview-row">
+        <label>
+          <span>VUser</span>
+          <input aria-label="Preview virtual user" type="number" min="1" max="100000" value={vuser} onChange={event => setVuser(Number(event.target.value))} />
+        </label>
+        <label>
+          <span>Iteration</span>
+          <input aria-label="Preview iteration" type="number" min="1" max="1000" value={iteration} onChange={event => setIteration(Number(event.target.value))} />
+        </label>
+        <label>
+          <span>Occurrence</span>
+          <input aria-label="Preview occurrence" type="number" min="1" max="100" value={occurrence} onChange={event => setOccurrence(Number(event.target.value))} />
+        </label>
+        <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => void runPreview()}>
+          {busy ? 'Resolving…' : 'Preview value'}
+        </button>
+        {preview && (
+          <div className="parameter-value-preview-result" role="status">
+            <output>{preview.resolved ? (preview.masked || !reveal ? '••••••••' : preview.value || '(empty value)') : 'Value unavailable'}</output>
+            {preview.resolved && !preview.masked && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                aria-pressed={reveal}
+                onClick={() => setReveal(!reveal)}
+              >
+                {reveal ? 'Hide value' : 'Reveal value'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {error && <p className="parameter-value-preview-error" role="alert">{error}</p>}
+      {preview && (
+        <p className="parameter-value-preview-note">
+          {preview.masked ? `Credential-like values stay redacted. ${preview.note}` : preview.note}
+        </p>
+      )}
+    </section>
+  )
 }

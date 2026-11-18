@@ -77,7 +77,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
       <legend>Dataset settings</legend>
       <div className="parameter-data-file-controls">
         {applies('type') && (
-          <label>
+          <label data-datasource-field="type">
             <span>File type</span>
             {delimited ? (
               <select
@@ -96,7 +96,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
           </label>
         )}
         {sourceType !== 'file' && applies('strategy') && (
-          <label>
+          <label data-datasource-field="strategy">
             <span>{strategyLabel}</span>
             <select
               aria-label={`Row strategy for ${sourceLabel}`}
@@ -119,7 +119,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
               }
             }}
           >
-            <label>
+            <label data-datasource-field="delimiter">
               <span>Delimiter</span>
               <select
                 aria-label={`Delimiter for ${sourceLabel}`}
@@ -143,7 +143,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
               </select>
             </label>
             {effectiveChoice === 'custom' && (
-              <label>
+              <label data-datasource-field="delimiter">
                 <span>Custom delimiter</span>
                 <input
                   aria-label={`Custom delimiter for ${sourceLabel}`}
@@ -164,7 +164,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
           </div>
         )}
         {delimited && applies('first_row_header') && (
-          <label className="checkbox-label compact parameter-data-header-toggle">
+          <label data-datasource-field="first_row_header" className="checkbox-label compact parameter-data-header-toggle">
             <input
               type="checkbox"
               aria-label={`First row is a header for ${sourceLabel}`}
@@ -175,7 +175,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
           </label>
         )}
         {delimited && !headerChecked && applies('columns') && (
-          <label>
+          <label data-datasource-field="columns">
             <span>Column names</span>
             <input
               aria-label={`Column names for ${sourceLabel}`}

@@ -273,11 +273,12 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
       )
     })
     expect(container.querySelector('[aria-label="Runtime setting categories"]')).toBeNull()
-    expect(container.querySelector('[role="tab"]')).toBeNull()
+    expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.textContent)).toEqual(['Script configuration', 'Kafka'])
     const kafkaGroups = () => Array.from(container.querySelectorAll('[data-testid="kafka-runtime-section"] [data-canonical-group]')).map(block => block.getAttribute('data-canonical-group'))
     act(() => {
       pill('transport_connections')?.click()
     })
+    expect(container.querySelector('[role="tab"]')).toBeNull()
     expect(pill('transport_connections')?.getAttribute('aria-pressed')).toBe('true')
     expect(kafkaGroups()).toEqual(['transport_connections'])
     expect(fieldLabels()).toContain('Operation timeout (ms)')
@@ -671,18 +672,128 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(container.querySelector('[role="radiogroup"][aria-label="Java VM selection"]')).toBeTruthy()
   })
 
-  it('keeps the header short: one search, the group description folded, no second section list', () => {
+  it('keeps the header short: one search, no active-group summary accordion, no second section list', () => {
     act(() => {
       root.render(<AuthorView script={baseScript} />)
     })
     expect(container.querySelectorAll('input[type="search"]')).toHaveLength(1)
-    const about = container.querySelector<HTMLDetailsElement>('details[data-testid="runtime-editor-active-group-summary"]')
-    expect(about).toBeTruthy()
-    expect(about?.open).toBe(false)
-    expect(about?.querySelector('summary')?.textContent).toBe('Target & identity')
+    expect(container.querySelector('details[data-testid="runtime-editor-active-group-summary"]')).toBeNull()
     expect(container.querySelector('.runtime-settings-tabs, [aria-label="Runtime setting categories"]')).toBeNull()
     // The selected group's first field follows the header directly.
     const detail = container.querySelector('.runtime-settings-detail')
     expect(detail?.querySelector('input, select, textarea')).toBeTruthy()
+  })
+
+  it('renders vertical subcategory tabs for multi-panel groups and supports click, keyboard navigation, search auto-select, and Debug read-only', () => {
+    act(() => {
+      root.render(<AuthorView script={baseScript} />)
+    })
+
+    // Single-panel group renders no vertical subcategory tablist.
+    act(() => {
+      pill('think_time')?.click()
+    })
+    expect(container.querySelector('[role="tablist"]')).toBeNull()
+
+    // Multi-panel group renders vertical tabs with non-active subcategories hidden in DOM.
+    act(() => {
+      pill('transport_connections')?.click()
+    })
+    const tablist = container.querySelector<HTMLElement>('[role="tablist"]')
+    expect(tablist?.getAttribute('aria-orientation')).toBe('vertical')
+    expect(tablist?.getAttribute('aria-label')).toBe('Transport & connections subcategories')
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs.map(tab => tab.textContent)).toEqual(['HTTP connection', 'HTTP timeouts'])
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    expect(tabs[1].getAttribute('aria-selected')).toBe('false')
+    expect(tabs[0].hasAttribute('aria-controls')).toBe(false)
+    expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(false)
+    expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(true)
+
+    // Keyboard ArrowDown moves to HTTP timeouts and reveals its panel.
+    act(() => {
+      tabs[0].focus()
+      tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(true)
+    expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(false)
+
+    // Typing a query for another subcategory auto-selects it cleanly.
+    act(() => {
+      tabs[0].click()
+    })
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    typeRailSearch('request timeout')
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    typeRailSearch('')
+
+    // Initial unpinned Target & identity on Kafka retains its group pill when clicking Kafka subcategory tab.
+    act(() => {
+      root.render(
+        <AuthorView
+          script={{
+            ...baseScript,
+            protocol: 'kafka',
+            config: { kafka: { brokers: ['broker-1:9092'] } } as ScriptConfig,
+          }}
+        />,
+      )
+    })
+    expect(pill('target_identity')?.getAttribute('aria-pressed')).toBe('true')
+    const kafkaTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      tab => tab.textContent === 'Kafka',
+    )!
+    act(() => {
+      kafkaTab.click()
+    })
+    expect(pill('target_identity')?.getAttribute('aria-pressed')).toBe('true')
+    expect((container.querySelector('[data-runtime-section="kafka"]') as HTMLElement).hidden).toBe(false)
+    expect((container.querySelector('[data-runtime-section="script_config"]') as HTMLElement).hidden).toBe(true)
+
+    // SOAP Security, proxy & auth keeps its group pill active when switching to the SOAP vertical tab.
+    act(() => {
+      root.render(
+        <AuthorView
+          script={{
+            ...baseScript,
+            protocol: 'soap',
+            config: { base_url: 'https://soap.example.com', soap: { version: '1.1' } },
+          }}
+        />,
+      )
+    })
+    act(() => {
+      pill('security_proxy_auth')?.click()
+    })
+    const soapTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      tab => tab.textContent === 'SOAP',
+    )!
+    act(() => {
+      soapTab.click()
+    })
+    expect(pill('security_proxy_auth')?.getAttribute('aria-pressed')).toBe('true')
+    expect((container.querySelector('[data-runtime-section="soap"]') as HTMLElement).hidden).toBe(false)
+    expect((container.querySelector('[data-runtime-section="http"]') as HTMLElement).hidden).toBe(true)
+
+    // Debug readOnly keeps vertical subcategory tabs interactive while fieldset inputs remain disabled.
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          readOnly
+          hideSave
+          editorMode="debug"
+          script={baseScript}
+          activeSection="http"
+          activeHTTPTransportTab="connection"
+          onSelectSection={() => {}}
+          onSelectHTTPTransportTab={() => {}}
+        />,
+      )
+    })
+    const debugTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(debugTabs.map(tab => tab.textContent)).toEqual(['HTTP connection', 'HTTP timeouts'])
+    expect(debugTabs.every(tab => !tab.disabled)).toBe(true)
+    expect(container.querySelector<HTMLFieldSetElement>('fieldset.runtime-readonly-fieldset')?.disabled).toBe(true)
   })
 })

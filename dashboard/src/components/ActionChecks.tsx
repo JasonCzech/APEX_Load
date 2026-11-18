@@ -53,7 +53,7 @@ export default function ActionChecks({ action, index, protocol, isBrowserScript,
       <h4 id={`${id}-checks`}>Checks</h4>
       {!(action.assertions || []).length && <p className="action-checks-empty">None. A check fails the step when the response is not what it expects.</p>}
       {(action.assertions || []).map((assertion, at) => <Check key={at} assertion={assertion} at={at} index={index} protocol={protocol} result={replay ? checkResult(assertion, replay) : noReplay} onUpdate={(field, value) => onUpdateAssertion(index, at, field, value)} onRemove={() => onRemoveAssertion(index, at)} />)}
-      <label className="action-checks-add">Add a check
+      <label className="action-checks-add" data-dsl-field="assertions.type">Add a check
         <select value="" onChange={event => { add(event.target.value); event.currentTarget.value = '' }}>
           <option value="" disabled>Choose what to check…</option>
           {kinds.filter(kind => !kind.more).map(kind => <option key={kind.type} value={kind.type}>{kind.question}</option>)}
@@ -74,17 +74,17 @@ function SavedValue({ extractor, at, protocol, result, onUpdate, onRemove }: { e
   const expressionLabel = extractor.source === 'header' && !type ? 'Header' : 'Expression'
   return <div className="action-check-row" role="group" aria-label={`Saved value ${name}`}>
     <div className="action-check-fields">
-      <label>Save as<input aria-label={field('Save as')} value={extractor.name} onChange={event => onUpdate('name', event.target.value)} /></label>
-      <label>From<select aria-label={field('From')} value={extractor.source} onChange={event => onUpdate('source', event.target.value)}>
+      <label data-dsl-field="extractors.name">Save as<input aria-label={field('Save as')} value={extractor.name} onChange={event => onUpdate('name', event.target.value)} /></label>
+      <label data-dsl-field="extractors.source">From<select aria-label={field('From')} value={extractor.source} onChange={event => onUpdate('source', event.target.value)}>
         {withCurrentOption(extractorSourceOptions(protocol), extractor.source).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
-      <label>How<select aria-label={field('How')} value={type} onChange={event => onUpdate('type', event.target.value)}>
+      <label data-dsl-field="extractors.type">How<select aria-label={field('How')} value={type} onChange={event => onUpdate('type', event.target.value)}>
         {withCurrentOption(extractorTypeOptions(protocol, extractor.source), type).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       {boundary ? <>
-        <label>Left boundary<input aria-label={field('Left boundary')} value={boundary.left} onChange={event => onUpdate('expression', boundaryExpression(event.target.value, boundary.right))} /></label>
-        <label>Right boundary<input aria-label={field('Right boundary')} value={boundary.right} onChange={event => onUpdate('expression', boundaryExpression(boundary.left, event.target.value))} /></label>
-      </> : <label className="action-check-wide">{expressionLabel}<input aria-label={field(expressionLabel)} value={extractor.expression} placeholder={extractorExpressionPlaceholder(protocol, extractor.source)} onChange={event => onUpdate('expression', event.target.value)} /></label>}
+        <label data-dsl-field="extractors.expression">Left boundary<input aria-label={field('Left boundary')} value={boundary.left} onChange={event => onUpdate('expression', boundaryExpression(event.target.value, boundary.right))} /></label>
+        <label data-dsl-field="extractors.expression">Right boundary<input aria-label={field('Right boundary')} value={boundary.right} onChange={event => onUpdate('expression', boundaryExpression(boundary.left, event.target.value))} /></label>
+      </> : <label data-dsl-field="extractors.expression" className="action-check-wide">{expressionLabel}<input aria-label={field(expressionLabel)} value={extractor.expression} placeholder={extractorExpressionPlaceholder(protocol, extractor.source)} onChange={event => onUpdate('expression', event.target.value)} /></label>}
       <button type="button" className="btn-icon danger" aria-label={`Remove saved value ${name}`} onClick={onRemove}>✕</button>
     </div>
     <Result result={result} />
@@ -108,20 +108,20 @@ function Check({ assertion, at, index, protocol, result, onUpdate, onRemove }: {
     const makesParameter = typeof current !== 'number'
     switch (spec.input) {
       case 'reference':
-        return <label key={spec.key} className="action-check-reference" data-check-field={spec.key}>{spec.label}<ReferenceField value={text} onChange={value => { onUpdate(spec.key, value); if (titleInExpected) onUpdate('expected', undefined) }} field={path} label={name} makesParameter={makesParameter} /></label>
+        return <label key={spec.key} className="action-check-reference" data-check-field={spec.key} data-dsl-field={`assertions.${spec.key}`}>{spec.label}<ReferenceField value={text} onChange={value => { onUpdate(spec.key, value); if (titleInExpected) onUpdate('expected', undefined) }} field={path} label={name} makesParameter={makesParameter} /></label>
       case 'status':
         // A number, or a reference that resolves to one.
-        return <label key={spec.key} className="action-check-reference" data-check-field={spec.key}>{spec.label}<ReferenceField value={text} onChange={value => onUpdate(spec.key, statusExpectation(value))} field={path} label={name} makesParameter={makesParameter} inputProps={{ inputMode: 'numeric' }} /></label>
+        return <label key={spec.key} className="action-check-reference" data-check-field={spec.key} data-dsl-field={`assertions.${spec.key}`}>{spec.label}<ReferenceField value={text} onChange={value => onUpdate(spec.key, statusExpectation(value))} field={path} label={name} makesParameter={makesParameter} inputProps={{ inputMode: 'numeric' }} /></label>
       case 'number':
-        return <label key={spec.key} data-check-field={spec.key}>{spec.label}<input aria-label={name} type="number" min={0} value={text} onChange={event => onUpdate(spec.key, event.target.value === '' ? undefined : Number(event.target.value))} /></label>
+        return <label key={spec.key} data-check-field={spec.key} data-dsl-field={`assertions.${spec.key}`}>{spec.label}<input aria-label={name} type="number" min={0} value={text} onChange={event => onUpdate(spec.key, event.target.value === '' ? undefined : Number(event.target.value))} /></label>
       case 'source':
-        return <label key={spec.key} data-check-field={spec.key}>{spec.label}<select aria-label={name} value={assertion.source === 'body' ? '' : assertion.source ?? ''} onChange={event => onUpdate('source', event.target.value || undefined)}>
+        return <label key={spec.key} data-check-field={spec.key} data-dsl-field={`assertions.${spec.key}`}>{spec.label}<select aria-label={name} value={assertion.source === 'body' ? '' : assertion.source ?? ''} onChange={event => onUpdate('source', event.target.value || undefined)}>
           {TEXT_ASSERTION_SOURCES.map(([value, sourceName]) => <option key={value} value={value}>{sourceName}</option>)}
         </select></label>
       case 'checkbox':
-        return <label key={spec.key} className="checkbox-inline" data-check-field={spec.key}><input aria-label={name} type="checkbox" checked={Boolean(current)} onChange={event => onUpdate(spec.key, event.target.checked || undefined)} />{spec.label}</label>
+        return <label key={spec.key} className="checkbox-inline" data-check-field={spec.key} data-dsl-field={`assertions.${spec.key}`}><input aria-label={name} type="checkbox" checked={Boolean(current)} onChange={event => onUpdate(spec.key, event.target.checked || undefined)} />{spec.label}</label>
       default:
-        return <label key={spec.key} data-check-field={spec.key}>{spec.label}<input aria-label={name} value={text} placeholder={spec.placeholder} onChange={event => onUpdate(spec.key, event.target.value)} /></label>
+        return <label key={spec.key} data-check-field={spec.key} data-dsl-field={`assertions.${spec.key}`}>{spec.label}<input aria-label={name} value={text} placeholder={spec.placeholder} onChange={event => onUpdate(spec.key, event.target.value)} /></label>
     }
   }
   return <div className="action-check-row" role="group" aria-label={`${label}: ${kind.question}`} data-check-index={`${index}:${at}`}>

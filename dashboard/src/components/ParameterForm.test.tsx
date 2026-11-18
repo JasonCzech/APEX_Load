@@ -456,4 +456,27 @@ describe('ParameterForm', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Pad width for c_seq"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Pad character for c_seq"]')?.disabled).toBe(true)
   })
+
+  it('omits per-field prose descriptions across parameter types while preserving validation alerts and group notices', () => {
+    const cases: ScriptParameterDefinition[] = [
+      { name: 'p_file', type: 'file', data_source: 'users', column: 'id' },
+      { name: 'p_datetime', type: 'date_time', format: '2006-01-02', timezone: 'UTC' },
+      { name: 'p_rand', type: 'random_number', min: 1, max: 10 },
+      { name: 'p_uuid', type: 'uuid' },
+      { name: 'p_counter', type: 'counter', selection: 'unique' },
+    ]
+    for (const parameter of cases) {
+      renderForm({ parameter })
+      expect(container.querySelectorAll('.parameter-form-field .parameter-info-help')).toHaveLength(0)
+    }
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('A unique counter needs a block size.')
+
+    renderForm({
+      parameter: { name: 'p_imp', type: 'random_number', min: 1, max: 10, length: 12, scope: 'source_engine' },
+    })
+    expect(container.querySelectorAll('.parameter-form-field .parameter-info-help')).toHaveLength(0)
+    expect(container.querySelector('[aria-label="Imported behavior"] .parameter-info-help')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Ignored settings"] .parameter-info-help')).not.toBeNull()
+  })
 })

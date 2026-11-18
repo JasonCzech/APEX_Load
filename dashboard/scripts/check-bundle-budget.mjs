@@ -309,20 +309,38 @@ const mib = (value) => value * 1024 * 1024
 // model into the shared preflight chunk. Move the per-asset gzip ceiling to
 // 261 KiB (~0.4% headroom); raw per-asset, aggregate, CSS and every route and
 // startup guard stay unchanged.
+//
+// 2026-11-18 Script Editor UX redesign, Runtime Settings & multi-surface
+// contextual Help/Agent companion rails, DSL cursor/help catalog, and AI agent
+// integration settings merged onto Linked datasets + Settings UX P0-P2
+// (origin/main 428ff4461: JS 11,177,964 B / 3,250,743 B gzip, CSS 1136.07 KiB
+// raw / 209.56 KiB gzip; branch 66bd66cca alone: JS 11,223,810 B / 3,268,134 B
+// gzip, CSS 1145.64 KiB raw / 211.85 KiB gzip). Each branch fit inside the
+// aggregate totals on its own; code-splitting ScriptRuntimeSettingsSidebar,
+// RuntimeSettingsAgentPanel, ScriptContextualHelpPanel and
+// DebugRuntimeSettingsWorkspace, keeping AIAgentIntegrationPanel inside lazy
+// SettingsPage, and keeping AI agent admin calls in useAIAgentApi (out of
+// useSystemApi) keeps ScriptEditor at ~240.09 KiB gzip (<= 261 KiB) and
+// Initial shell (207.89 KiB <= 208 KiB), Scripts library and Test execution
+// route guards unchanged. Combined deferred feature chunks measure JS ~10.82 MiB
+// raw / 3.16 MiB gzip and CSS ~1147.54 KiB raw / 212.02 KiB gzip; move aggregate
+// JS to 11.00 MiB raw / 3.22 MiB gzip and aggregate CSS to 1168 KiB raw /
+// 216 KiB gzip (~1.5-2% headroom), leaving every per-asset, route, and startup
+// guard unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(10.75),
-    maxTotalGzipBytes: mib(3.12),
+    maxTotalBytes: mib(11.0),
+    maxTotalGzipBytes: mib(3.22),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1150),
-    maxTotalGzipBytes: kib(212),
+    maxTotalBytes: kib(1168),
+    maxTotalGzipBytes: kib(216),
   }),
 })
 

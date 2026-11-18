@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import {
@@ -34,6 +34,7 @@ import {
 } from './scriptEditorParameterDataModel'
 
 export function useScriptJsonDraftController({
+  formattedForScript,
   jsonDirty,
   jsonText,
   script,
@@ -44,6 +45,7 @@ export function useScriptJsonDraftController({
   setSuccess,
   onInvalidDraft,
 }: {
+  formattedForScript?: ScriptDefinition
   jsonDirty: boolean
   jsonText: string
   script: ScriptDefinition
@@ -54,7 +56,24 @@ export function useScriptJsonDraftController({
   setSuccess: ScriptEditorStateSetter<string>
   onInvalidDraft: () => void
 }) {
-  const formattedScriptJson = useMemo(() => formatScriptJson(script), [script])
+  const formattedCacheRef = useRef<{ script: ScriptDefinition; text: string } | null>(null)
+  const latestDraftSourceRef = useRef({ script, jsonDirty, jsonText, formattedForScript })
+  latestDraftSourceRef.current = { script, jsonDirty, jsonText, formattedForScript }
+  const formattedScriptJson = useMemo(() => {
+    const cached = formattedCacheRef.current
+    if (cached && cached.script === script) return cached.text
+    const latest = latestDraftSourceRef.current
+    const next = latest.script === script && latest.formattedForScript === script && !latest.jsonDirty && latest.jsonText
+      ? latest.jsonText
+      : formatScriptJson(script)
+    formattedCacheRef.current = { script, text: next }
+    return next
+  }, [script])
+  const formattedScriptJsonRef = useRef(formattedScriptJson)
+  formattedScriptJsonRef.current = formattedScriptJson
+  const latestDraftInputsRef = useRef({ jsonText, script })
+  latestDraftInputsRef.current = { jsonText, script }
+
   const draftState = useMemo(
     () => deriveScriptJsonDraftState(jsonText, jsonDirty, script),
     [jsonDirty, jsonText, script],
@@ -85,18 +104,19 @@ export function useScriptJsonDraftController({
 
   const applyJsonDraft = useCallback(() => {
     setSuccess('')
-    const parsed = parseScriptJsonDraft(jsonText)
+    const parsed = parseScriptJsonDraft(latestDraftInputsRef.current.jsonText)
     if (!parsed.ok) {
       setError(parsed.message)
       onInvalidDraft()
       return
     }
     commitJsonDraft(parsed.script, 'Applied script JSON to the authoring tools.')
-  }, [commitJsonDraft, jsonText, onInvalidDraft, setError, setSuccess])
+  }, [commitJsonDraft, onInvalidDraft, setError, setSuccess])
 
   const formatJsonDraft = useCallback(() => {
     setSuccess('')
-    const formatted = formatScriptJsonDraft(jsonText, script)
+    const latest = latestDraftInputsRef.current
+    const formatted = formatScriptJsonDraft(latest.jsonText, latest.script)
     if (!formatted.ok) {
       setError(formatted.message)
       onInvalidDraft()
@@ -105,22 +125,23 @@ export function useScriptJsonDraftController({
     setJsonText(formatted.text)
     setJsonDirty(formatted.dirty)
     setError('')
-  }, [jsonText, onInvalidDraft, script, setError, setJsonDirty, setJsonText, setSuccess])
+  }, [onInvalidDraft, setError, setJsonDirty, setJsonText, setSuccess])
 
   const resetJsonDraft = useCallback(() => {
-    setJsonText(formattedScriptJson)
+    setJsonText(formattedScriptJsonRef.current)
     setJsonDirty(false)
     setError('')
     setSuccess('Reset script JSON from the structured editor.')
-  }, [formattedScriptJson, setError, setJsonDirty, setJsonText, setSuccess])
+  }, [setError, setJsonDirty, setJsonText, setSuccess])
 
   const changeJsonDraft = useCallback((value: string) => {
-    // Same dirty rule as updateScriptJsonText, but compared against the memoized
-    // projection: re-serializing the whole script on every JSON-pane keystroke
-    // is an O(script) cost we already paid once for this script identity.
+    // Same dirty rule as updateScriptJsonText, but compared against the live
+    // memoized projection ref: re-serializing the whole script on every keystroke
+    // is an O(script) cost, and reading via ref avoids stale comparisons if a
+    // retained hidden editor invokes onChange before re-rendering.
     setJsonText(value)
-    setJsonDirty(value !== formattedScriptJson)
-  }, [formattedScriptJson, setJsonDirty, setJsonText])
+    setJsonDirty(value !== formattedScriptJsonRef.current)
+  }, [setJsonDirty, setJsonText])
 
   return {
     ...draftState,

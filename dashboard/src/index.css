@@ -53,6 +53,10 @@
   --text: var(--text-primary);
   --warning-soft: var(--warning-bg);
   --radius-sm: 8px;
+  --radius-tab: 0px;
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-pill: 9999px;
   /* Shared style for every theme: themes only change colour. */
   --font-sans: 'ATT Aleck Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --label-case: none;
@@ -141,6 +145,10 @@
   --info-bg: rgba(59, 130, 246, 0.1);
   --info-border: rgba(59, 130, 246, 0.3);
   --info-text: #60a5fa;
+  --changed-accent: var(--warning);
+  --changed-surface: var(--warning-bg);
+  --override-accent: var(--info);
+  --override-surface: var(--info-bg);
 
   --run-calendar-cron-bg: color-mix(in srgb, var(--success) 11%, var(--bg-secondary));
   --run-calendar-cron-border: color-mix(in srgb, var(--success) 42%, var(--border));
@@ -252,6 +260,10 @@
   --info-bg: rgba(0, 159, 219, 0.1);
   --info-border: rgba(0, 114, 178, 0.28);
   --info-text: #005a8c;
+  --changed-accent: var(--warning);
+  --changed-surface: var(--warning-bg);
+  --override-accent: var(--info);
+  --override-surface: var(--info-bg);
   color-scheme: light;
 }
 
@@ -336,6 +348,10 @@
   --info-bg: rgba(38, 139, 210, 0.12);
   --info-border: rgba(38, 139, 210, 0.25);
   --info-text: #66b8ed;
+  --changed-accent: var(--warning);
+  --changed-surface: var(--warning-bg);
+  --override-accent: var(--info);
+  --override-surface: var(--info-bg);
 
   --run-calendar-cron-bg: rgba(42, 161, 152, 0.18);
   --run-calendar-cron-border: rgba(42, 161, 152, 0.46);
@@ -427,6 +443,10 @@
   --info-bg: rgba(101, 123, 131, 0.12);
   --info-border: rgba(101, 123, 131, 0.25);
   --info-text: #40565e;
+  --changed-accent: var(--warning);
+  --changed-surface: var(--warning-bg);
+  --override-accent: var(--info);
+  --override-surface: var(--info-bg);
   color-scheme: light;
 }
 
@@ -513,6 +533,10 @@
   --info-bg: rgba(120, 220, 232, 0.12);
   --info-border: rgba(120, 220, 232, 0.25);
   --info-text: #90e2eb;
+  --changed-accent: var(--warning);
+  --changed-surface: var(--warning-bg);
+  --override-accent: var(--info);
+  --override-surface: var(--info-bg);
   color-scheme: dark;
 }
 

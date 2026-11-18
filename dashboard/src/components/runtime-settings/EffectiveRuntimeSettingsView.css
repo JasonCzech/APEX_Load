@@ -68,6 +68,9 @@ details.effective-runtime-group > summary .effective-runtime-group-name {
   margin: 0;
   font-size: 12px;
 }
+.effective-runtime-entry .runtime-field-provenance {
+  font-size: 11px;
+}
 @media (max-width: 640px) {
   .effective-runtime-entry {
     grid-template-columns: minmax(0, 1fr);

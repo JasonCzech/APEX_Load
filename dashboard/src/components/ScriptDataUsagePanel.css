@@ -1,4 +1,4 @@
-/* "Data this script uses": each alias, its columns, table steps and bindings. */
+/* "Data a scenario supplies": each alias, its columns, table steps and bindings. */
 .script-data-usage { display: grid; gap: 8px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-primary); }
 .script-data-usage h3, .script-data-usage h4, .script-data-usage p { margin: 0; }
 .script-data-aliases { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }

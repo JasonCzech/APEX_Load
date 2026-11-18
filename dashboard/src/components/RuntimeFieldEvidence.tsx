@@ -32,17 +32,19 @@ function supportTone(status: string): string {
   return ''
 }
 
-export function RuntimeFieldEvidence({ script, baseline, fields, sectionId, sectionLabel }: { script: ScriptDefinition; baseline?: ScriptConfig; fields: (keyof ScriptConfig)[]; sectionId?: RuntimeSettingsSectionId; sectionLabel?: string }) {
+export function RuntimeFieldEvidence({ script, baseline, fields, sectionId, sectionLabel, readOnly = false }: { script: ScriptDefinition; baseline?: ScriptConfig; fields: (keyof ScriptConfig)[]; sectionId?: RuntimeSettingsSectionId; sectionLabel?: string; readOnly?: boolean }) {
   const [catalog, setCatalog] = useState<{ support: SupportEntry[]; defaults: ScriptConfig } | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
+    if (readOnly) return
     let active = true
     void Promise.all([
       request<{ support_matrix: SupportEntry[] }>('/runtime-settings/support-matrix'),
       request<{ config: ScriptConfig }>('/dsl/config-defaults'),
     ]).then(([support, defaults]) => { if (active) setCatalog({ support: support.support_matrix, defaults: defaults.config }) }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [])
+  }, [readOnly])
+  if (readOnly) return null
   const importedFields = new Set(Object.values(readImportedRuntimeSettingDispositions(script.metadata?.import)).flatMap(sections => Object.values(sections).flatMap(keys => Object.values(keys).flatMap(item => item.fields || []))))
   const matchesSection = (path: string) => fields.some(field => path === `config.${field}` || path.startsWith(`config.${field}.`))
   const rows: EvidenceRow[] = (catalog?.support || []).flatMap(entry => (entry.fields || []).filter(matchesSection).map(path => ({
@@ -50,6 +52,7 @@ export function RuntimeFieldEvidence({ script, baseline, fields, sectionId, sect
     path,
     applicable: entry.protocols.includes(script.protocol) || entry.protocols.includes('*') || entry.protocols.includes('all'),
   })))
+  if (catalog && !failed && rows.length === 0) return null
   const applicableRows = rows.filter(row => row.applicable)
   const otherRows = rows.filter(row => !row.applicable)
 
