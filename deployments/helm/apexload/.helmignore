@@ -1,0 +1,26 @@
+# Patterns to ignore when building packages.
+.DS_Store
+.git/
+.gitignore
+.vscode/
+.idea/
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+# Test files and fixtures must never ship in the packaged Helm chart
+*_test.go
+*.test
+*.test.*
+*.spec
+*.spec.*
+*.node-test.mjs
+test_*.py
+*_test.py
+testdata/
+tests/
+__tests__/
+__fixtures__/
+e2e/
+e2e-recording/

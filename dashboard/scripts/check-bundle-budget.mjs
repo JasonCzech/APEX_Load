@@ -370,6 +370,36 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
   }),
 ])
 
+const FORBIDDEN_TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:test|tests|testdata|__tests__|__fixtures__|e2e|e2e-recording)\//
+
+const FORBIDDEN_TEST_MODULE_PATTERNS = [
+  /\.(?:test|spec|node-test)\.[cm]?[jt]sx?$/i,
+  FORBIDDEN_TEST_DIRECTORY_PATTERN,
+]
+
+const FORBIDDEN_TEST_ARTIFACT_PATTERNS = [
+  ...FORBIDDEN_TEST_MODULE_PATTERNS,
+  /\.(?:test|spec|node-test)-[^/]+\.(?:js|css)$/i,
+]
+
+/** Returns true when a built bundle path corresponds to a test or E2E artifact. */
+function isForbiddenTestArtifact(relativePath) {
+  const normalized = relativePath.replaceAll('\\', '/')
+  return FORBIDDEN_TEST_ARTIFACT_PATTERNS.some((pattern) => pattern.test(normalized))
+}
+
+/** Collects violations for any test or E2E source entry present in a Vite manifest. */
+function inspectManifestTestModules(manifest) {
+  const violations = []
+  for (const key of Object.keys(manifest).sort()) {
+    const normalized = key.replaceAll('\\', '/').split('?')[0]
+    if (FORBIDDEN_TEST_MODULE_PATTERNS.some((pattern) => pattern.test(normalized))) {
+      violations.push(`Vite manifest unexpectedly includes test module ${key.replaceAll('\\', '/')}`)
+    }
+  }
+  return violations
+}
+
 async function collectFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true })
   const files = []
@@ -411,6 +441,9 @@ export async function inspectRouteBudgets(root, routeBudgets = DEFAULT_ROUTE_BUD
   let manifest
   try {
     manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+      throw new Error('manifest must be a JSON object')
+    }
   } catch (error) {
     return {
       routes: [],
@@ -419,7 +452,7 @@ export async function inspectRouteBudgets(root, routeBudgets = DEFAULT_ROUTE_BUD
   }
 
   const routes = []
-  const violations = []
+  const violations = [...inspectManifestTestModules(manifest)]
   for (const budget of routeBudgets) {
     const entryKey = findRouteEntry(manifest, budget)
     if (!entryKey) {
@@ -460,6 +493,13 @@ export async function inspectBundle(directory, budgets = DEFAULT_BUNDLE_BUDGETS,
   const files = await collectFiles(root)
   const groups = {}
   const violations = []
+
+  for (const path of files) {
+    const relPath = relative(root, path).replaceAll('\\', '/')
+    if (isForbiddenTestArtifact(relPath)) {
+      violations.push(`Bundle unexpectedly includes test artifact ${relPath}`)
+    }
+  }
 
   for (const [extension, budget] of Object.entries(budgets)) {
     const assets = []
@@ -514,6 +554,21 @@ export async function inspectBundle(directory, budgets = DEFAULT_BUNDLE_BUDGETS,
     const routeResult = await inspectRouteBudgets(root, routeBudgets)
     routes = routeResult.routes
     violations.push(...routeResult.violations)
+  } else {
+    const manifestRelPath = '.vite/manifest.json'
+    if (files.some((path) => relative(root, path).replaceAll('\\', '/') === manifestRelPath)) {
+      try {
+        const manifest = JSON.parse(await readFile(join(root, manifestRelPath), 'utf8'))
+        if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+          throw new Error('manifest must be a JSON object')
+        }
+        violations.push(...inspectManifestTestModules(manifest))
+      } catch (error) {
+        violations.push(
+          `Bundle manifest: unable to read ${manifestRelPath} (${error instanceof Error ? error.message : String(error)})`,
+        )
+      }
+    }
   }
 
   return { root, groups, routes, violations }

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json && vite build --outDir ../pkg/api/static --emptyOutDir",
+    "build": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.build.json && vite build --outDir ../pkg/api/static --emptyOutDir",
     "check:node": "node ./scripts/check-node-version.mjs",
     "bundle:check": "node ./scripts/run-bundle-budget.mjs",
     "contracts:generate": "cd .. && go run ./cmd/openapits -in docs/swagger.yaml -out dashboard/src/types/generated/openapi.ts",

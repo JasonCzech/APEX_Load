@@ -1,7 +1,11 @@
 package scripts_test
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1087,4 +1091,406 @@ func TestContentConcurrencyGateIsRequiredAndIndependent(t *testing.T) {
 	if !strings.Contains(workflow, "      - content-concurrency\n") || !strings.Contains(workflow, "go-tests content-concurrency build") {
 		t.Fatal("ownership gate is absent from required aggregation")
 	}
+}
+
+func TestTestFilesAreTrackedInGitAndExcludedFromDeployments(t *testing.T) {
+	// 1. Representative source test files and fixtures must never be ignored by
+	// .gitignore so they remain part of GitHub sync.
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required")
+	}
+	representativeTests := []string{
+		"scripts/github_actions_ci_test.go",
+		"deployments/k8s/deployment_artifacts_test.go",
+		"dashboard/src/helpContent.test.ts",
+		"dashboard/e2e/workflow-local-auth.spec.ts",
+		"dashboard/scripts/check-bundle-budget.node-test.mjs",
+		"deployments/azure/appservice/launcher.test.js",
+		"pkg/convert/enterprisearchive/testdata/source_c_functions_26_1.txt",
+	}
+	for _, relPath := range representativeTests {
+		if _, err := os.Stat(filepath.Join("..", relPath)); err != nil {
+			t.Fatalf("expected tracked test/fixture path %s to exist: %v", relPath, err)
+		}
+		cmd := exec.Command("git", "check-ignore", relPath)
+		cmd.Dir = ".."
+		output, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("git check-ignore matched %s (%s); test files must stay included in GitHub sync", relPath, strings.TrimSpace(string(output)))
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("git check-ignore %s failed unexpectedly (%v): %s", relPath, err, output)
+		}
+	}
+
+	// 2. .dockerignore must evaluate sequentially so test files/suites/harnesses
+	// are excluded while keeping production //go:embed targets and runtime sources.
+	dockerIgnoreBytes, err := os.ReadFile("../.dockerignore")
+	if err != nil {
+		t.Fatalf("read .dockerignore: %v", err)
+	}
+	rules := parseDockerIgnoreRules(t, string(dockerIgnoreBytes))
+
+	mustInclude := []string{
+		"cmd/controller/main.go",
+		"dashboard/src/components/commandCenterPrototypeFixtures.ts",
+		"pkg/convert/enterprisearchive/testdata/source_c_functions_26_1.txt",
+		"pkg/convert/enterprisearchive/testdata/sapgui_functions_26_1.txt",
+		"pkg/convert/enterprisearchive/testdata/web_http_functions_26_1.txt",
+		"pkg/convert/enterprisearchive/testdata/java_lr_functions_26_1.txt",
+		"pkg/protocol/browser/third_party/web_vitals/web-vitals-5.1.0.iife.js",
+		"pkg/api/apidocs/swagger.yaml",
+		"pkg/api/apidocs/api-endpoint-catalog.json",
+		"pkg/recorder/browser/capture.js",
+		"pkg/api/cloudtest_parity_catalog.json",
+	}
+	for _, relPath := range mustInclude {
+		if dockerIgnoreExcludes(rules, relPath) {
+			t.Errorf(".dockerignore unexpectedly excludes required production path %s", relPath)
+		}
+	}
+
+	mustExclude := []string{
+		"pkg/api/server_test.go",
+		"scripts/github_actions_ci_test.go",
+		"pkg/convert/enterprisearchive/testdata/lr_web_parity/README.md",
+		"pkg/api/testdata/runtime_credential_leaves.json",
+		"testdata/sample.json",
+		"pkg/internal/paritytest/paritytest.go",
+		"pkg/internal/extractiontest/corpus.go",
+		"pkg/internal/aurafixture/fixture.go",
+		"dashboard/src/helpContent.test.ts",
+		"dashboard/src/components/SettingsPage.test.tsx",
+		"dashboard/src/components/runtimeTabs/overrideTabTestHarness.tsx",
+		"dashboard/src/components/runtimeTabs/groupEditorTestNavigation.ts",
+		"dashboard/src/components/__fixtures__/debugLoadAmplification.ts",
+		"dashboard/src/components/catalogActionFormFixture.ts",
+		"dashboard/src/test/vitestSetup.ts",
+		"dashboard/e2e/workflow-local-auth.spec.ts",
+		"dashboard/e2e-recording/smoke.spec.ts",
+		"dashboard/scripts/check-bundle-budget.node-test.mjs",
+		"mcp/tests/test_server.py",
+		"deployments/azure/terraform/tests/main.tftest.hcl",
+		"deployments/aws/terraform/tests/main.tftest.hcl",
+		"deployments/azure/appservice/launcher.test.js",
+	}
+	for _, relPath := range mustExclude {
+		if !dockerIgnoreExcludes(rules, relPath) {
+			t.Errorf(".dockerignore failed to exclude test/fixture path %s", relPath)
+		}
+	}
+
+	// 3. Dockerfiles must copy every deployment Help README referenced in the
+	// catalog individually rather than entire deployment trees containing tests.
+	catalogBytes, err := os.ReadFile("../docs/help-content-catalog.json")
+	if err != nil {
+		t.Fatalf("read docs/help-content-catalog.json: %v", err)
+	}
+	var catalog []struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(catalogBytes, &catalog); err != nil {
+		t.Fatalf("parse docs/help-content-catalog.json: %v", err)
+	}
+	deploymentDocs := make(map[string]bool)
+	for _, article := range catalog {
+		if strings.HasPrefix(article.Path, "deployments/") {
+			deploymentDocs[article.Path] = true
+		}
+	}
+	if len(deploymentDocs) == 0 {
+		t.Fatal("expected deployments/ Help articles in docs/help-content-catalog.json")
+	}
+	for _, dockerfilePath := range []string{"../Dockerfile", "../Dockerfile.controller"} {
+		contentBytes, err := os.ReadFile(dockerfilePath)
+		if err != nil {
+			t.Fatalf("read %s: %v", dockerfilePath, err)
+		}
+		content := string(contentBytes)
+		for _, forbidden := range []string{
+			"COPY deployments/ ./deployments/",
+			"COPY deployments/docker/ ./deployments/docker/",
+			"COPY deployments/helm/ ./deployments/helm/",
+			"COPY deployments/k8s/ ./deployments/k8s/",
+			"COPY deployments/azure/ ./deployments/azure/",
+			"COPY deployments/aws/ ./deployments/aws/",
+		} {
+			if strings.Contains(content, forbidden) {
+				t.Errorf("%s copies full deployment directory (%q) instead of individual Help READMEs", dockerfilePath, forbidden)
+			}
+		}
+		for docPath := range deploymentDocs {
+			requiredCopy := "COPY " + docPath + " ./" + docPath
+			if !strings.Contains(content, requiredCopy) {
+				t.Errorf("%s missing bundled Help doc copy %q", dockerfilePath, requiredCopy)
+			}
+		}
+	}
+
+	// 4. Dashboard production build must typecheck tsconfig.build.json (excluding
+	// test files and harnesses) while npm run typecheck keeps checking app and test tsconfigs.
+	tsconfigBuildBytes, err := os.ReadFile("../dashboard/tsconfig.build.json")
+	if err != nil {
+		t.Fatalf("read dashboard/tsconfig.build.json: %v", err)
+	}
+	var tsconfigBuild struct {
+		Extends string   `json:"extends"`
+		Exclude []string `json:"exclude"`
+	}
+	if err := json.Unmarshal(tsconfigBuildBytes, &tsconfigBuild); err != nil {
+		t.Fatalf("parse dashboard/tsconfig.build.json: %v", err)
+	}
+	if tsconfigBuild.Extends != "./tsconfig.json" {
+		t.Fatalf("dashboard/tsconfig.build.json extends = %q, want ./tsconfig.json", tsconfigBuild.Extends)
+	}
+	excludedSet := make(map[string]bool, len(tsconfigBuild.Exclude))
+	for _, pattern := range tsconfigBuild.Exclude {
+		excludedSet[pattern] = true
+	}
+	for _, required := range []string{
+		"src/**/*.test.ts",
+		"src/**/*.test.tsx",
+		"src/**/*.test.mts",
+		"src/**/*.spec.ts",
+		"src/**/*.spec.tsx",
+		"src/**/*.spec.mts",
+		"src/test/**",
+		"src/**/__tests__/**",
+		"src/**/__fixtures__/**",
+		"src/**/overrideTabTestHarness.tsx",
+		"src/**/groupEditorTestNavigation.ts",
+	} {
+		if !excludedSet[required] {
+			t.Errorf("dashboard/tsconfig.build.json missing exclude pattern %q", required)
+		}
+	}
+
+	packageBytes, err := os.ReadFile("../dashboard/package.json")
+	if err != nil {
+		t.Fatalf("read dashboard/package.json: %v", err)
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err := json.Unmarshal(packageBytes, &pkg); err != nil {
+		t.Fatalf("parse dashboard/package.json: %v", err)
+	}
+	if !strings.Contains(pkg.Scripts["build"], "-p tsconfig.build.json") {
+		t.Errorf("dashboard build script %q must use tsconfig.build.json", pkg.Scripts["build"])
+	}
+	if !strings.Contains(pkg.Scripts["typecheck"], "-p tsconfig.json") || !strings.Contains(pkg.Scripts["typecheck"], "-p tsconfig.node.json") {
+		t.Errorf("dashboard typecheck script %q must keep checking tsconfig.json and tsconfig.node.json", pkg.Scripts["typecheck"])
+	}
+
+	// 5. Helm packaging and release artifact archive verification must reject test files.
+	helmIgnoreBytes, err := os.ReadFile("../deployments/helm/apexload/.helmignore")
+	if err != nil {
+		t.Fatalf("read deployments/helm/apexload/.helmignore: %v", err)
+	}
+	helmIgnore := string(helmIgnoreBytes)
+	for _, required := range []string{"*_test.go", "*.test", "*.test.*", "*.spec", "*.spec.*", "*.node-test.mjs", "test_*.py", "*_test.py", "testdata/", "tests/", "__tests__/", "__fixtures__/", "e2e/", "e2e-recording/"} {
+		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(required) + `$`).MatchString(helmIgnore) {
+			t.Errorf("deployments/helm/apexload/.helmignore missing %q", required)
+		}
+	}
+
+	buildArtifactsBytes, err := os.ReadFile("release/build-artifacts.sh")
+	if err != nil {
+		t.Fatalf("read scripts/release/build-artifacts.sh: %v", err)
+	}
+	fnMatch := regexp.MustCompile(`(?ms)^assert_no_test_entries_in_archive\(\) \{.*?^\}`).FindString(string(buildArtifactsBytes))
+	if fnMatch == "" {
+		t.Fatal("scripts/release/build-artifacts.sh missing assert_no_test_entries_in_archive function")
+	}
+
+	tempDir := t.TempDir()
+	cleanTar := writeSyntheticTarGz(t, filepath.Join(tempDir, "clean.tar.gz"), []string{"controller", "generator"})
+	cleanHelm := writeSyntheticTarGz(t, filepath.Join(tempDir, "clean.tgz"), []string{"apexload/Chart.yaml", "apexload/values.schema.json"})
+	cleanZip := writeSyntheticZip(t, filepath.Join(tempDir, "clean.zip"), []string{"launcher.js", "package.json", "bin/controller"})
+	for _, archivePath := range []string{cleanTar, cleanHelm, cleanZip} {
+		if out, err := runArchiveTestCheck(fnMatch, archivePath); err != nil {
+			t.Fatalf("clean archive %s rejected by assert_no_test_entries_in_archive: %v\n%s", archivePath, err, out)
+		}
+	}
+
+	dirtyCases := []struct {
+		name  string
+		kind  string
+		entry string
+	}{
+		{name: "go test in tar.gz", kind: "tar.gz", entry: "pkg/server_test.go"},
+		{name: "compiled go test binary in tar.gz", kind: "tar.gz", entry: "bin/api.test"},
+		{name: "testdata in tgz", kind: "tgz", entry: "apexload/testdata/values.yaml"},
+		{name: "tests dir in tgz", kind: "tgz", entry: "apexload/templates/tests/test-connection.yaml"},
+		{name: "__tests__ dir in tgz", kind: "tgz", entry: "apexload/templates/__tests__/helpers.yaml"},
+		{name: "__fixtures__ dir in tgz", kind: "tgz", entry: "apexload/templates/__fixtures__/values.yaml"},
+		{name: "js test in zip", kind: "zip", entry: "launcher.test.js"},
+		{name: "node test in zip", kind: "zip", entry: "check.node-test.mjs"},
+		{name: "e2e dir in zip", kind: "zip", entry: "e2e/smoke.spec.ts"},
+		{name: "python test in zip", kind: "zip", entry: "test_helper.py"},
+	}
+	for _, tc := range dirtyCases {
+		archivePath := filepath.Join(tempDir, strings.ReplaceAll(tc.name, " ", "_")+"."+tc.kind)
+		if tc.kind == "zip" {
+			writeSyntheticZip(t, archivePath, []string{"launcher.js", tc.entry})
+		} else {
+			writeSyntheticTarGz(t, archivePath, []string{"Chart.yaml", tc.entry})
+		}
+		out, err := runArchiveTestCheck(fnMatch, archivePath)
+		if err == nil {
+			t.Fatalf("%s (%s) was unexpectedly accepted by assert_no_test_entries_in_archive:\n%s", tc.name, tc.entry, out)
+		}
+		if !strings.Contains(out, "unexpectedly contains test files") {
+			t.Fatalf("%s (%s) failed for unexpected reason instead of test-entry rejection:\n%s", tc.name, tc.entry, out)
+		}
+	}
+}
+
+type dockerIgnoreRule struct {
+	negated bool
+	re      *regexp.Regexp
+}
+
+func parseDockerIgnoreRules(t *testing.T, content string) []dockerIgnoreRule {
+	t.Helper()
+	var rules []dockerIgnoreRule
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		negated := strings.HasPrefix(line, "!")
+		if negated {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "!"))
+		}
+		line = strings.TrimPrefix(line, "./")
+		line = strings.TrimPrefix(line, "/")
+		line = strings.TrimSuffix(line, "/")
+		if line == "" {
+			continue
+		}
+		rules = append(rules, dockerIgnoreRule{
+			negated: negated,
+			re:      dockerPatternToRegex(t, line),
+		})
+	}
+	return rules
+}
+
+func dockerPatternToRegex(t *testing.T, pattern string) *regexp.Regexp {
+	t.Helper()
+	var b strings.Builder
+	b.WriteByte('^')
+	for i := 0; i < len(pattern); {
+		if strings.HasPrefix(pattern[i:], "**/") {
+			b.WriteString("(?:.+/)?")
+			i += 3
+			continue
+		}
+		if strings.HasPrefix(pattern[i:], "/**") && i+3 == len(pattern) {
+			b.WriteString("/.+")
+			i += 3
+			continue
+		}
+		if strings.HasPrefix(pattern[i:], "**") {
+			b.WriteString(".*")
+			i += 2
+			continue
+		}
+		switch pattern[i] {
+		case '*':
+			b.WriteString("[^/]*")
+		case '?':
+			b.WriteString("[^/]")
+		default:
+			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
+		}
+		i++
+	}
+	b.WriteByte('$')
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		t.Fatalf("compile dockerignore pattern %q -> %q: %v", pattern, b.String(), err)
+	}
+	return re
+}
+
+func dockerIgnoreExcludes(rules []dockerIgnoreRule, relPath string) bool {
+	parts := strings.Split(relPath, "/")
+	prefixes := make([]string, 0, len(parts))
+	for i := 1; i <= len(parts); i++ {
+		prefixes = append(prefixes, strings.Join(parts[:i], "/"))
+	}
+	excluded := false
+	for _, rule := range rules {
+		for _, prefix := range prefixes {
+			if rule.re.MatchString(prefix) {
+				excluded = !rule.negated
+				break
+			}
+		}
+	}
+	return excluded
+}
+
+func writeSyntheticTarGz(t *testing.T, path string, entries []string) string {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	gw := gzip.NewWriter(f)
+	tw := tar.NewWriter(gw)
+	for _, entry := range entries {
+		hdr := &tar.Header{Name: entry, Mode: 0o644, Size: 2}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("write tar header %s: %v", entry, err)
+		}
+		if _, err := tw.Write([]byte("ok")); err != nil {
+			t.Fatalf("write tar body %s: %v", entry, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar writer %s: %v", path, err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("close gzip writer %s: %v", path, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close archive file %s: %v", path, err)
+	}
+	return path
+}
+
+func writeSyntheticZip(t *testing.T, path string, entries []string) string {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	zw := zip.NewWriter(f)
+	for _, entry := range entries {
+		w, err := zw.Create(entry)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", entry, err)
+		}
+		if _, err := w.Write([]byte("ok")); err != nil {
+			t.Fatalf("write zip body %s: %v", entry, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip writer %s: %v", path, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close zip file %s: %v", path, err)
+	}
+	return path
+}
+
+func runArchiveTestCheck(fnDef, archivePath string) (string, error) {
+	script := "set -euo pipefail\ndie() { printf '%s\\n' \"$*\" >&2; exit 1; }\n" + fnDef + "\nassert_no_test_entries_in_archive \"$1\"\n"
+	cmd := exec.Command("bash", "-c", script, "bash", archivePath)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }

@@ -5,7 +5,7 @@ React 18 + TypeScript + Vite single-page application for authoring, scheduling, 
 ## Toolchain & Build Output
 
 - **Node.js**: `22.23.3` (enforced by `engines.node`, `preinstall` / `npm run check:node`, `.nvmrc`, and CI).
-- **Embedded static output**: `npm run build` typechecks `tsconfig.json` and `tsconfig.node.json`, then emits production assets directly into `../pkg/api/static/`, which `cmd/controller` and `desktop/` embed via `embed.FS`.
+- **Embedded static output**: `npm run build` typechecks `tsconfig.build.json` (production application sources, excluding test files), then emits production assets directly into `../pkg/api/static/`, which `cmd/controller` and `desktop/` embed via `embed.FS`.
 - **Generated OpenAPI contract**: `src/types/generated/openapi.ts` is generated from [../docs/swagger.yaml](../docs/swagger.yaml) by `cmd/openapits` (`npm run contracts:generate` or `go generate ./pkg/api`); never hand-edit it.
 - **Styling & UI conventions**: Standard `.css` stylesheets co-located with components plus global design tokens in `src/index.css` (no CSS Modules or Tailwind). Sentence-case labels (`src/labelCasing.test.ts`), canonical metric headers/units (`src/metricLabels.ts`), and distinct `LoadingState` / `EmptyState` UX primitives are test-enforced; see [../AGENTS.md](../AGENTS.md).
 
@@ -14,7 +14,7 @@ React 18 + TypeScript + Vite single-page application for authoring, scheduling, 
 | Script | Command / Purpose |
 | --- | --- |
 | `npm run dev` | Starts Vite dev server on `:4000`, proxying `/api` and WebSocket traffic to `http://127.0.0.1:8080`. |
-| `npm run build` | Runs `tsc --noEmit` across app and node tsconfigs and builds static assets into `../pkg/api/static` (`--emptyOutDir`). |
+| `npm run build` | Runs `tsc --noEmit -p tsconfig.build.json` (excluding test files) and builds static assets into `../pkg/api/static` (`--emptyOutDir`). |
 | `npm run preview` | Serves the built production bundle locally via `vite preview`. |
 | `npm run typecheck` | Runs `tsc --noEmit` on `tsconfig.json` and `tsconfig.node.json` (`--max-old-space-size=4096`). |
 | `npm run lint` | Runs ESLint across the workspace with `--max-warnings=0`. |

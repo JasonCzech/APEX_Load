@@ -19,6 +19,11 @@ bin/
 *.dylib
 # Static libraries, including DuckDB native dependency archives.
 *.a
+# Compiled Go test binaries (`go test -c`) only. Source test files and test
+# fixtures (*_test.go, *.test.ts/tsx, *.spec.ts, *.node-test.mjs, *.test.js,
+# test_*.py, testdata/, dashboard/e2e/, dashboard/e2e-recording/, mcp/tests/,
+# deployments/*/terraform/tests/) remain tracked in Git for GitHub sync and are
+# excluded only from deployment build contexts and packages.
 *.test
 *.prof
 dashboard/dist/

@@ -225,3 +225,58 @@ test('deferred Help remains charged to the exact aggregate boundary without ente
     assert.deepEqual(exceeded.routes[0].assets.map(asset => asset.path), ['assets/index.js'])
   })
 })
+
+test('rejects emitted test artifacts and test modules in the Vite manifest', async () => {
+  await withBundle(
+    {
+      '.vite/manifest.json': JSON.stringify({
+        'index.html': { file: 'assets/index.js', isEntry: true },
+        'src/components/SettingsPage.test.tsx?raw': { file: 'assets/raw-chunk.js', isDynamicEntry: true },
+        'src/components/__fixtures__/mock.ts': { file: 'assets/mock.js', isDynamicEntry: true },
+        'scripts/check.node-test.mjs': { file: 'assets/check.js', isDynamicEntry: true },
+        'e2e/smoke.spec.ts': { file: 'assets/smoke.js', isDynamicEntry: true },
+      }),
+      'assets/index.js': 'const app = true;',
+      'assets/check.node-test-abc123.js': 'const nodeTestChunk = true;',
+      'assets/settings-page.test-abc123.js': 'const testChunk = true;',
+      'assets/testdata/fixture.json': '{}',
+      'assets/raw-chunk.js': 'const raw = true;',
+      'assets/mock.js': 'const mock = true;',
+      'assets/check.js': 'const check = true;',
+      'assets/smoke.js': 'const smoke = true;',
+      'assets/style.css': '.app {}',
+    },
+    async (directory) => {
+      const result = await inspectBundle(directory, generousBudgets)
+
+      assert.deepEqual(result.violations, [
+        'Bundle unexpectedly includes test artifact assets/check.node-test-abc123.js',
+        'Bundle unexpectedly includes test artifact assets/settings-page.test-abc123.js',
+        'Bundle unexpectedly includes test artifact assets/testdata/fixture.json',
+        'Vite manifest unexpectedly includes test module e2e/smoke.spec.ts',
+        'Vite manifest unexpectedly includes test module scripts/check.node-test.mjs',
+        'Vite manifest unexpectedly includes test module src/components/SettingsPage.test.tsx?raw',
+        'Vite manifest unexpectedly includes test module src/components/__fixtures__/mock.ts',
+      ])
+    },
+  )
+})
+
+test('records a structured violation when the Vite manifest is not a JSON object', async () => {
+  await withBundle(
+    {
+      '.vite/manifest.json': 'null',
+      'assets/index.js': 'const app = true;',
+      'assets/style.css': '.app {}',
+    },
+    async (directory) => {
+      const bundleResult = await inspectBundle(directory, generousBudgets)
+      assert.equal(bundleResult.violations.length, 1)
+      assert.match(bundleResult.violations[0], /Bundle manifest: unable to read \.vite\/manifest\.json/)
+
+      const routeResult = await inspectRouteBudgets(directory)
+      assert.equal(routeResult.violations.length, 1)
+      assert.match(routeResult.violations[0], /Route budgets: unable to read \.vite\/manifest\.json/)
+    },
+  )
+})

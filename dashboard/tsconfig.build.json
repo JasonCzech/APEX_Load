@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/**/*.test.mts",
+    "src/**/*.spec.ts",
+    "src/**/*.spec.tsx",
+    "src/**/*.spec.mts",
+    "src/test/**",
+    "src/**/__tests__/**",
+    "src/**/__fixtures__/**",
+    "src/**/*.testFixtures.ts",
+    "src/**/*TestFixture.ts",
+    "src/**/*TestFixtures.ts",
+    "src/**/*.fixture.ts",
+    "src/**/overrideTabTestHarness.tsx",
+    "src/**/groupEditorTestNavigation.ts",
+    "src/**/catalogActionFormFixture.ts"
+  ]
+}

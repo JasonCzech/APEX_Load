@@ -29,9 +29,13 @@ COPY docs/guides/*.md ./docs/guides/
 COPY docs/help-content-catalog.json docs/dsl.schema.json ./docs/
 COPY mcp/README.md ./mcp/README.md
 COPY deployments/README.md ./deployments/README.md
-COPY deployments/docker/ ./deployments/docker/
-COPY deployments/helm/ ./deployments/helm/
-COPY deployments/k8s/ ./deployments/k8s/
+COPY deployments/docker/README.md ./deployments/docker/README.md
+COPY deployments/helm/apexload/README.md ./deployments/helm/apexload/README.md
+COPY deployments/k8s/local/README.md ./deployments/k8s/local/README.md
+COPY deployments/k8s/onprem/README.md ./deployments/k8s/onprem/README.md
+COPY deployments/k8s/aks/README.md ./deployments/k8s/aks/README.md
+COPY deployments/k8s/eks/README.md ./deployments/k8s/eks/README.md
+COPY deployments/azure/appservice/README.md ./deployments/azure/appservice/README.md
 COPY dashboard/ ./dashboard/
 # The dashboard build deliberately writes to /src/pkg/api/static, matching the
 # go:embed path used by the controller. Building it here makes image contents

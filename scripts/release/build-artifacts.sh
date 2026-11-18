@@ -73,6 +73,33 @@ helm package deployments/helm/apexload \
   --app-version "$version" \
   --destination "$output_dir" >/dev/null
 
+assert_no_test_entries_in_archive() {
+  local archive_path="$1"
+  local entries
+  case "$archive_path" in
+    *.tar.gz|*.tgz)
+      entries="$(tar -tzf "$archive_path")"
+      ;;
+    *.zip)
+      entries="$(unzip -Z1 "$archive_path")"
+      ;;
+    *)
+      die "unsupported archive format for test-file check: $archive_path"
+      ;;
+  esac
+  local match
+  match="$(printf '%s\n' "$entries" | grep -E '((^|/)(test|testdata|tests|__tests__|__fixtures__|e2e|e2e-recording)(/|$)|(_test\.go|\.(test|spec)(\.[^/]+)?|\.node-test\.mjs|(^|/)test_[^/]+\.py|.*_test\.py)$)' || true)"
+  if [[ -n "$match" ]]; then
+    die "deployment archive $archive_path unexpectedly contains test files: $match"
+  fi
+}
+
+for goarch in amd64 arm64; do
+  assert_no_test_entries_in_archive "$output_dir/apexload-server_${version}_linux_${goarch}.tar.gz"
+done
+assert_no_test_entries_in_archive "$output_dir/apexload-appservice_${version}_linux_amd64.zip"
+assert_no_test_entries_in_archive "$output_dir/apexload-${version}.tgz"
+
 if compgen -G "$output_dir/apexctl_*" >/dev/null; then
   chmod 0755 "$output_dir"/apexctl_*
 fi
