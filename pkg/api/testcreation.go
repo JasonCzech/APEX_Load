@@ -1658,6 +1658,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if revisionSource != nil && !revisionDataPoolsChanged {
 		var snapshotAvailable bool
 		sharedDataSources, snapshotAvailable = revisionSharedDataSourceSnapshot(revisionSource)
+		// The bound rows are the source's copy: a binding is judged on them,
+		// and told so, even when a link reads the same data pool now.
+		linkResolver.bindingsFrozen = true
 		if hasSnapshotDataPools(req.DataPools) && !snapshotAvailable && !allRevisionGroupsHaveRuntimeSnapshots(revisionSource, groups) {
 			return nil, fmt.Errorf("revision source test lacks an immutable shared data snapshot for newly added groups")
 		}
@@ -1681,6 +1684,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}
 	}
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
+	if err == nil {
+		err = tr.checkGeneratorScriptTotalLocked(groups, testGroups, req.Assignment)
+	}
 	if err == nil && len(req.planEntryParameterOverrides) > 0 {
 		err = unmatchedPlanEntryParameterOverrideError(req.planEntryParameterOverrides, testGroups)
 	}
@@ -3679,9 +3685,12 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	// feature adds. A script without them is dispatched as before.
 	carriesDataPoolRows := len(testGroup.LinkedDataPools) > 0 || len(sharedDataSources) > 0
 	if !runtimeAlreadyApplied && group.dataPoolLinks != nil && carriesDataPoolRows && tr.dispatchesToGeneratorsLocked() {
-		if err := checkGeneratorScriptBudget(&scriptCopy); err != nil {
+		size, err := measureGeneratorScriptBudget(&scriptCopy)
+		if err != nil {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 		}
+		// Kept for the test's total, which adds this script up with the others.
+		group.dataPoolLinks.scriptBytes[index] = size
 	}
 	testGroup.browserAuthoredDefinition = authoredDefinition
 	testGroup.script = &scriptCopy
@@ -3711,6 +3720,42 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 
 	return testGroup, engineGroup, nil
+}
+
+// checkGeneratorScriptTotalLocked is checkGeneratorScriptTotalBudget for a
+// test build: the compiled scripts of all its groups, on a controller that
+// dispatches to load generators. A build that leaves links unresolved
+// (load-model validation, which reports the total itself) is not checked, and
+// nothing is measured unless some group carries data pool rows.
+func (tr *TestRunner) checkGeneratorScriptTotalLocked(entries []CreateGroupEntry, groups []TestGroup, assignment *GeneratorAssignmentSettings) error {
+	if len(groups) < 2 || len(entries) != len(groups) || !tr.dispatchesToGeneratorsLocked() {
+		return nil
+	}
+	carried := false
+	for index := range groups {
+		if entries[index].dataPoolLinks == nil || groups[index].script == nil {
+			return nil
+		}
+		carried = carried || len(groups[index].LinkedDataPools) > 0 || len(groups[index].sharedDataSources) > 0
+	}
+	if !carried {
+		return nil
+	}
+	loads := make([]generatorScriptLoad, 0, len(groups))
+	for index := range groups {
+		group := groups[index]
+		// The size the per-group check measured, when it measured this one.
+		measured := int64(-1)
+		if size, known := entries[index].dataPoolLinks.scriptBytes[index]; known {
+			measured = size
+		}
+		load, err := newGeneratorScriptLoad(group, group.script, measured, assignment, len(group.LinkedDataPools) > 0 || len(group.sharedDataSources) > 0)
+		if err != nil {
+			return err
+		}
+		loads = append(loads, load)
+	}
+	return checkGeneratorScriptTotalBudget(loads)
 }
 
 // dispatchesToGeneratorsLocked reports whether this controller sends tests to

@@ -1136,11 +1136,13 @@ func (s *Server) handleImportDataPoolRows(w http.ResponseWriter, r *http.Request
 		}
 	}
 	// A client that read the data pool may ask to import only into it as it
-	// read it: its edit token and its rows revision, both read again here,
-	// after the replace fingerprint above. A rows change before this point is
-	// refused here, and one after it by the guarded write below; an edit of
-	// the data pool itself (a rename) after this point is not caught.
-	if !dataPoolImportPreconditionsHold(w, s, pool, r.FormValue("if_updated_at"), r.FormValue("if_rows_revision"), r.FormValue("if_columns")) {
+	// read it: its edit token, its rows revision and its columns. They are
+	// read again here, after the replace fingerprint above, so a stale client
+	// (and a dry run, which writes nothing) is answered early; the write
+	// below checks them once more under its own lock, so no change of the
+	// data pool or its rows can land between the check and the write.
+	expect, conditional, preconditionsHold := dataPoolImportPreconditionsHold(w, s, pool, r.FormValue("if_updated_at"), r.FormValue("if_rows_revision"), r.FormValue("if_columns"))
+	if !preconditionsHold {
 		return
 	}
 	incomingRuntimeRows := make([]map[string]string, 0, len(records))
@@ -1191,7 +1193,45 @@ func (s *Server) handleImportDataPoolRows(w http.ResponseWriter, r *http.Request
 		}
 		rows = append(rows, &storage.SharedDataPoolRow{ID: uuid.New().String(), PoolID: pool.ID, Data: record, Status: status})
 	}
-	if guarded, ok := s.store.(interface {
+	if conditional {
+		guarded, ok := s.store.(interface {
+			BulkWriteDataPoolRowsIfUnchanged(poolID string, rows []*storage.SharedDataPoolRow, replace bool, guard storage.DataPoolBulkWriteGuard) (bool, error)
+		})
+		if !ok {
+			writeError(w, http.StatusBadRequest, "this storage backend cannot import into a data pool conditionally")
+			return
+		}
+		// The rows this import was prepared against, as the unconditional
+		// writes below guard them: by fingerprint, or by count for a store
+		// that cannot fingerprint.
+		guard := storage.DataPoolBulkWriteGuard{Expect: expect}
+		switch {
+		case mode == "append":
+			fingerprint, err := storage.DataPoolRowsRevisionOf(existingPoolRows)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to fingerprint existing data pool rows")
+				return
+			}
+			guard.ExistingRowsFingerprint = fingerprint
+		case existingRevision != "":
+			guard.ExistingRowsFingerprint = existingRevision
+		default:
+			guard.ExistingRowCount, guard.HasExistingRowCount = existingRows, true
+		}
+		applied, err := guarded.BulkWriteDataPoolRowsIfUnchanged(pool.ID, rows, mode == "replace", guard)
+		if errors.Is(err, storage.ErrDataPoolChanged) {
+			writeDataPoolChangedBeforeImport(w)
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !applied {
+			writeError(w, http.StatusConflict, "data pool rows changed while the import was being prepared; retry the import")
+			return
+		}
+	} else if guarded, ok := s.store.(interface {
 		BulkAppendDataPoolRowsIfUnchanged(poolID string, rows, expectedExistingRows []*storage.SharedDataPoolRow) (bool, error)
 	}); ok && mode == "append" {
 		applied, err := guarded.BulkAppendDataPoolRowsIfUnchanged(pool.ID, rows, existingPoolRows)
@@ -1240,7 +1280,15 @@ func (s *Server) handleImportDataPoolRows(w http.ResponseWriter, r *http.Request
 		totalFallback += existingRows
 	}
 	total := s.countDataPoolRows(pool.ID, totalFallback)
-	s.rememberImportedDataPoolColumns(pool, columns, mode == "replace")
+	remembered := pool
+	if conditional && expect.HasColumns {
+		// The write just confirmed these are the data pool's columns; the
+		// handler's own read of them may be older.
+		confirmed := *pool
+		confirmed.Columns = append([]string(nil), expect.Columns...)
+		remembered = &confirmed
+	}
+	s.rememberImportedDataPoolColumns(remembered, columns, mode == "replace")
 	s.recordAuditEvent(r, "data_pool.rows.import", "success", "data_pool", pool.ID, pool.ProjectID, map[string]any{"name": pool.Name, "mode": mode, "imported": len(rows), "deleted": deleted})
 	writeJSON(w, http.StatusOK, map[string]any{"imported": len(rows), "deleted": deleted, "mode": mode, "columns": columns, "total": total, "warnings": warnings})
 }
@@ -1280,23 +1328,31 @@ func writeDataPoolChanged(w http.ResponseWriter) {
 	writeJSON(w, http.StatusConflict, map[string]string{"error": "the data pool changed since it was read; read it again", "code": "data_pool_changed"})
 }
 
+// writeDataPoolChangedBeforeImport answers an import whose preconditions the
+// data pool no longer meets.
+func writeDataPoolChangedBeforeImport(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": "the data pool changed since it was read; read it again before importing", "code": "data_pool_changed"})
+}
+
 // dataPoolImportPreconditionsHold checks an import's optional if_updated_at
 // (the data pool's updated_at as the client read it), if_columns (its column
 // list) and if_rows_revision (the rows revision the client read). A mismatch
-// answers 409 with code data_pool_changed; it reports whether the import may
-// go on.
-func dataPoolImportPreconditionsHold(w http.ResponseWriter, s *Server, pool *storage.SharedDataPool, ifUpdatedAt, ifRowsRevision, ifColumns string) bool {
+// answers 409 with code data_pool_changed. It returns the expectation and
+// whether any was set, for the write to check again under its lock, and
+// whether the import may go on. This read is not that check: the data pool
+// can change after it.
+func dataPoolImportPreconditionsHold(w http.ResponseWriter, s *Server, pool *storage.SharedDataPool, ifUpdatedAt, ifRowsRevision, ifColumns string) (storage.DataPoolExpectation, bool, bool) {
 	expect, conditional, err := parseDataPoolExpectation(ifUpdatedAt, ifRowsRevision, ifColumns)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return false
+		return expect, false, false
 	}
 	if !conditional {
-		return true
+		return expect, false, true
 	}
-	changed := func() bool {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "the data pool changed since it was read; read it again before importing", "code": "data_pool_changed"})
-		return false
+	changed := func() (storage.DataPoolExpectation, bool, bool) {
+		writeDataPoolChangedBeforeImport(w)
+		return expect, true, false
 	}
 	if expect.UpdatedAt != nil || expect.HasColumns {
 		// Read again: the upload may have taken a while since the handler first read it.
@@ -1306,7 +1362,7 @@ func dataPoolImportPreconditionsHold(w http.ResponseWriter, s *Server, pool *sto
 				return changed()
 			}
 			writeError(w, http.StatusInternalServerError, "failed to read the data pool")
-			return false
+			return expect, true, false
 		}
 		if expect.UpdatedAt != nil && !current.UpdatedAt.Equal(*expect.UpdatedAt) {
 			return changed()
@@ -1319,18 +1375,22 @@ func dataPoolImportPreconditionsHold(w http.ResponseWriter, s *Server, pool *sto
 		stateReader, ok := s.store.(dataPoolRowsPageStateReader)
 		if !ok {
 			writeError(w, http.StatusBadRequest, "this storage backend cannot check if_rows_revision")
-			return false
+			return expect, true, false
 		}
 		revision, _, err := stateReader.DataPoolRowsPageState(pool.ID)
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				// Deleted since the handler first read it.
+				return changed()
+			}
 			writeError(w, http.StatusInternalServerError, "failed to read the data pool rows revision")
-			return false
+			return expect, true, false
 		}
 		if revision != expect.RowsRevision {
 			return changed()
 		}
 	}
-	return true
+	return expect, true, true
 }
 
 // rememberImportedDataPoolColumns keeps the file's column order as the pool's

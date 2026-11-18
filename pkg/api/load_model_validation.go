@@ -91,7 +91,7 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 			draftOverrides[i] = req.Groups[i].ParameterOverrides
 		}
 	}
-	dataSourceItems, peakTPS := validateLoadModelDataSources(poolStore, preview.ProjectID, req.DataPools, preview.Groups, draftOverrides, checkGeneratorBudget)
+	dataSourceItems, peakTPS := validateLoadModelDataSourcesForPlacement(poolStore, preview.ProjectID, req.DataPools, preview.Groups, draftOverrides, checkGeneratorBudget, preview.Assignment)
 	report.PeakTargetTPS = peakTPS
 	report.Items = append(report.Items, dataSourceItems...)
 	if !tr.managedTestBuildFenceCurrent(buildRevision) {
@@ -308,7 +308,25 @@ func (tr *TestRunner) validateGroupPlacementLocked(test *ManagedTest) []LoadMode
 }
 
 func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID string, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup, overrides []map[string]dsl.ParameterPatch, checkGeneratorBudget bool) ([]LoadModelValidationItem, float64) {
+	return validateLoadModelDataSourcesForPlacement(poolStore, projectID, bindings, groups, overrides, checkGeneratorBudget, nil)
+}
+
+// validateLoadModelDataSourcesForPlacement is validateLoadModelDataSources
+// with the test-level generator assignment, which says which groups one load
+// generator may have to run together.
+func validateLoadModelDataSourcesForPlacement(poolStore dataPoolPersistence, projectID string, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup, overrides []map[string]dsl.ParameterPatch, checkGeneratorBudget bool, assignment *GeneratorAssignmentSettings) ([]LoadModelValidationItem, float64) {
 	items := make([]LoadModelValidationItem, 0)
+	// What one load generator would hold of this test: every group's
+	// compiled script, measured only when some group carries data pool rows.
+	type sizedGroup struct {
+		group       TestGroup
+		script      dsl.Script
+		carriesRows bool
+		// bytes is the script's size when the per-group check measured it,
+		// else negative.
+		bytes int64
+	}
+	var sizedGroups []sizedGroup
 	// One reader for bindings and links, as a test build uses: each data pool
 	// is read once.
 	linkResolver := newDataPoolLinkResolver(poolStore, projectID)
@@ -375,10 +393,16 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID strin
 		if linkErr == nil {
 			linkErr = checkDataSourceBudget(resolved, linked)
 		}
-		if linkErr == nil && checkGeneratorBudget && (len(linked) > 0 || len(sharedSources) > 0) {
-			sized := scriptCopy
-			sized.DataSources = resolved
-			linkErr = checkGeneratorScriptBudget(&sized)
+		carriesRows := len(linked) > 0 || len(sharedSources) > 0
+		sized := scriptCopy
+		sized.DataSources = resolved
+		sizedBytes := int64(-1)
+		if linkErr == nil && checkGeneratorBudget && carriesRows {
+			sizedBytes, linkErr = measureGeneratorScriptBudget(&sized)
+		}
+		if linkErr == nil && checkGeneratorBudget {
+			// A group already blocked is left out: the others' total stands.
+			sizedGroups = append(sizedGroups, sizedGroup{group: group, script: sized, carriesRows: carriesRows, bytes: sizedBytes})
 		}
 		if linkErr != nil {
 			items = append(items, LoadModelValidationItem{
@@ -448,6 +472,30 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID strin
 				Status:    "needs_review",
 				Summary:   issue.Message,
 			})
+		}
+	}
+	if len(sizedGroups) > 1 {
+		carried := false
+		for _, sized := range sizedGroups {
+			carried = carried || sized.carriesRows
+		}
+		if carried {
+			loads := make([]generatorScriptLoad, 0, len(sizedGroups))
+			var totalErr error
+			for index := range sizedGroups {
+				load, err := newGeneratorScriptLoad(sizedGroups[index].group, &sizedGroups[index].script, sizedGroups[index].bytes, assignment, sizedGroups[index].carriesRows)
+				if err != nil {
+					totalErr = err
+					break
+				}
+				loads = append(loads, load)
+			}
+			if totalErr == nil {
+				totalErr = checkGeneratorScriptTotalBudget(loads)
+			}
+			if totalErr != nil {
+				items = append(items, LoadModelValidationItem{Dimension: "data_source_fit", Status: "blocked", Summary: totalErr.Error()})
+			}
 		}
 	}
 	if len(bindings) == 0 && !hasDataSourceFitItem(items) {

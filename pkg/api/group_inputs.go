@@ -505,25 +505,27 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 
 // exactDataPoolColumns reads the pool's active rows and returns the union of
 // their keys (the columns a run would get). known is false when the pool has
-// no active rows or cannot be read.
-func exactDataPoolColumns(poolStore dataPoolPersistence, poolID string) ([]string, bool) {
+// no active rows or cannot be read. It pages through the rows without
+// keeping them and may stop once every column in wanted (matched without
+// regard to letter case, as its callers match) has been seen: the columns
+// returned then answer for wanted exactly, and list what the rows read
+// carry. listed are the columns the caller knows the data pool to list; a
+// row that carries another keeps the read going (see scanDataPoolColumns,
+// whose scan is returned for a cache).
+func exactDataPoolColumns(poolStore dataPoolPersistence, poolID string, wanted, listed []string) ([]string, bool, *dataPoolColumnScan) {
 	id := strings.TrimSpace(poolID)
 	if poolStore == nil || id == "" {
-		return nil, false
+		return nil, false, nil
 	}
-	rows, err := poolStore.ListDataPoolRows(id)
-	if err != nil {
-		return nil, false
+	scan, err := scanDataPoolColumns(poolStore, id, dataPoolColumnWant{keys: wanted, declared: listed})
+	if err != nil || scan.activeRows == 0 {
+		return nil, false, nil
 	}
-	active := activeDataPoolRows(rows)
-	if len(active) == 0 {
-		return nil, false
+	cols := scan.columns()
+	if len(cols) == 0 {
+		return nil, false, scan
 	}
-	cols, err := dataPoolRowColumns(active)
-	if err != nil || len(cols) == 0 {
-		return nil, false
-	}
-	return cols, true
+	return cols, true, scan
 }
 
 type scenarioBindingCheck struct {

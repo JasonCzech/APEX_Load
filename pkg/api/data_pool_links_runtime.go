@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,6 +71,11 @@ type materializedDataPool struct {
 	rowsRevision string
 	// frozen marks rows a revision's source test copied.
 	frozen bool
+	// unsettledColumns, after a read that stopped before the last row
+	// (linkedDataPoolShape), are the columns the data pool lists or a row
+	// read carries that no row read has a value for: a later row may fill
+	// them, so they are neither among emptyColumns nor known to be filled.
+	unsettledColumns []string
 }
 
 // dataPoolRowsError says why a data pool cannot supply rows. The caller words
@@ -274,17 +280,266 @@ func scanDataPoolRunColumns(store dataPoolPersistence, pool *storage.SharedDataP
 }
 
 // linkedDataPoolShape reads a data pool's columns, the ones no row fills,
-// and its active row count, without building the CSV a run reads.
-func linkedDataPoolShape(store dataPoolPersistence, poolID, projectID string) (materializedDataPool, error) {
-	pool, rows, _, err := readLinkedDataPoolRows(store, poolID, projectID, false)
-	if err != nil {
-		return materializedDataPool{pool: pool}, err
+// and its active row count, without building the CSV a run reads. It pages
+// through the rows and keeps only what it learns of the columns, never the
+// rows, and stops once the columns in wanted (the ones the caller's script
+// reads) have each been seen with a value: see scanDataPoolColumns. What it
+// says of a wanted column is exact. After an early stop its columns are
+// those of the rows read: a column with no value in them is reported as
+// unsettled, not as empty, and a column the data pool does not list and only
+// later rows carry is missing. The scan is returned so a cache can tell
+// whether it also answers another caller.
+func linkedDataPoolShape(store dataPoolPersistence, poolID, projectID string, wanted []string) (materializedDataPool, *dataPoolColumnScan, error) {
+	if store == nil {
+		return materializedDataPool{}, nil, errDataPoolRowsUnreadable
 	}
-	columns, err := dataPoolRowColumns(rows)
-	if err != nil {
-		return materializedDataPool{pool: pool}, errDataPoolRowsNoColumns
+	pool, err := store.GetDataPool(poolID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn("data pool could not be read", "pool_id", poolID, "error", err)
+		return materializedDataPool{}, nil, errDataPoolRowsUnreadable
 	}
-	return materializedDataPool{pool: pool, columns: columns, emptyColumns: emptyDataPoolColumns(rows, pool.Columns), rowCount: len(rows)}, nil
+	if pool == nil || normalizeProjectID(pool.ProjectID) != normalizeProjectID(projectID) {
+		return materializedDataPool{}, nil, errDataPoolRowsMissing
+	}
+	if pool.ArchivedAt != nil {
+		return materializedDataPool{pool: pool}, nil, errDataPoolRowsArchived
+	}
+	scan, err := scanDataPoolColumns(store, poolID, dataPoolColumnWant{filled: wanted, declared: pool.Columns, values: true})
+	if err != nil {
+		slog.Warn("data pool rows could not be read", "pool_id", poolID, "error", err)
+		return materializedDataPool{pool: pool}, nil, errDataPoolRowsUnreadable
+	}
+	if scan.activeRows == 0 {
+		return materializedDataPool{pool: pool}, scan, errDataPoolRowsEmpty
+	}
+	columns := scan.columns()
+	if len(columns) == 0 {
+		return materializedDataPool{pool: pool}, scan, errDataPoolRowsNoColumns
+	}
+	shape := materializedDataPool{pool: pool, columns: columns, rowCount: scan.activeRows}
+	if scan.complete {
+		shape.emptyColumns = scan.emptyColumns(pool.Columns)
+	} else {
+		// Stopped early: a column with no value so far is not known to be
+		// empty, only unsettled. None of them is a wanted column. A listed
+		// column the rows spell in another letter case is not one either: a
+		// read to the end would not list it, only the rows' spelling.
+		for _, column := range scan.emptyColumns(pool.Columns) {
+			if scan.keys[column] || !scan.carries(column) {
+				shape.unsettledColumns = append(shape.unsettledColumns, column)
+			}
+		}
+	}
+	return shape, scan, nil
+}
+
+// dataPoolColumnSettleRows bounds how far scanDataPoolColumns reads on, once
+// the columns its caller asked about are settled, to learn the rest of what
+// it reports: the columns rows carry, and which have a value. It stops
+// sooner only when nothing suggests a later row would add to that (see
+// restSettled). A data pool of fewer rows than this is therefore read whole
+// whenever something is still open. From this many rows on, a column with no
+// value in the rows read stays unsettled, and a column the data pool does
+// not list and no row read carried is not reported.
+const dataPoolColumnSettleRows = 5_000
+
+// dataPoolColumnWant names the columns a caller of scanDataPoolColumns needs
+// an exact answer for.
+type dataPoolColumnWant struct {
+	// filled columns, spelled exactly as the engine reads them, are settled
+	// when an active row has a value for them.
+	filled []string
+	// keys, in any letter case, are settled when an active row carries them.
+	keys []string
+	// declared are the columns the data pool lists, as far as the caller
+	// knows them.
+	declared []string
+	// values: the caller also reports which columns have a value, not only
+	// which columns the rows carry.
+	values bool
+}
+
+// dataPoolColumnScan is what a scan of a data pool's active rows learned of
+// its columns: what dataPoolRowColumns and emptyDataPoolColumns report of the
+// rows it read, gathered page by page.
+type dataPoolColumnScan struct {
+	keys   map[string]bool
+	filled map[string]bool
+	// activeRows counts the data pool's active rows: the ones read when the
+	// scan is complete; else what the store counts, never fewer than the rows
+	// read, which is also the figure when the count fails.
+	activeRows int
+	// complete: every row was read, so a column not seen is not there.
+	complete bool
+}
+
+func (scan *dataPoolColumnScan) add(rows []*storage.SharedDataPoolRow) {
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		scan.activeRows++
+		for key, value := range row.Data {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			scan.keys[key] = true
+			if strings.TrimSpace(value) != "" {
+				scan.filled[key] = true
+			}
+		}
+	}
+}
+
+// columns is dataPoolRowColumns over the rows read.
+func (scan *dataPoolColumnScan) columns() []string {
+	columns := make([]string, 0, len(scan.keys))
+	for key := range scan.keys {
+		columns = append(columns, key)
+	}
+	sort.Strings(columns)
+	return columns
+}
+
+// emptyColumns is emptyDataPoolColumns over the rows read.
+func (scan *dataPoolColumnScan) emptyColumns(declared []string) []string {
+	var empty []string
+	seen := map[string]bool{}
+	note := func(column string) {
+		if column != "" && !seen[column] {
+			seen[column] = true
+			if !scan.filled[column] {
+				empty = append(empty, column)
+			}
+		}
+	}
+	for _, column := range declared {
+		note(strings.TrimSpace(column))
+	}
+	for key := range scan.keys {
+		note(key)
+	}
+	sort.Strings(empty)
+	return empty
+}
+
+// settles reports whether the rows read answer want exactly: reading on
+// could not change what is known of a column it names.
+func (scan *dataPoolColumnScan) settles(want dataPoolColumnWant) bool {
+	if scan.complete {
+		return true
+	}
+	if len(scan.keys) == 0 {
+		return false
+	}
+	for _, column := range want.filled {
+		if !scan.filled[column] {
+			return false
+		}
+	}
+	for _, column := range want.keys {
+		if !scan.carries(column) {
+			return false
+		}
+	}
+	return true
+}
+
+// restSettled reports whether, beyond the columns the caller asked about,
+// the rows read give no reason to read on: the data pool lists every column
+// they carry (a data pool that lists none, or whose rows carry a column it
+// does not list, may carry yet another further on), and, for a caller that
+// reports values, every column it lists or they carry has one.
+func (scan *dataPoolColumnScan) restSettled(want dataPoolColumnWant) bool {
+	listed := make(map[string]bool, len(want.declared))
+	for _, column := range want.declared {
+		if column = strings.TrimSpace(column); column != "" {
+			listed[column] = true
+		}
+	}
+	if len(listed) == 0 {
+		return false
+	}
+	for key := range scan.keys {
+		if !listed[key] {
+			return false
+		}
+	}
+	return !want.values || len(scan.emptyColumns(want.declared)) == 0
+}
+
+func (scan *dataPoolColumnScan) carries(column string) bool {
+	column = strings.TrimSpace(column)
+	if scan.keys[column] {
+		return true
+	}
+	for key := range scan.keys {
+		if strings.EqualFold(key, column) {
+			return true
+		}
+	}
+	return false
+}
+
+// scanDataPoolColumns pages through a data pool's active rows and gathers its
+// columns, holding one page of rows at a time. It stops before the last row
+// once the rows read settle want and either nothing else is open
+// (restSettled) or dataPoolColumnSettleRows rows were read; the active row
+// count then comes from the store's count (or, if that fails, is the rows
+// read). A store that cannot count reads every row.
+func scanDataPoolColumns(store dataPoolPersistence, poolID string, want dataPoolColumnWant) (*dataPoolColumnScan, error) {
+	scan := &dataPoolColumnScan{keys: map[string]bool{}, filled: map[string]bool{}}
+	if active, ok := store.(activeDataPoolRowPager); ok {
+		afterKey, afterID := "", ""
+		scanned := 0
+		for {
+			page, err := active.ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID, replayLinkedPageSize)
+			if err != nil {
+				return nil, err
+			}
+			scan.add(page.Rows)
+			scanned += page.Scanned
+			if page.Scanned < replayLinkedPageSize {
+				scan.complete = true
+				return scan, nil
+			}
+			if scan.settles(want) && (scan.restSettled(want) || scanned >= dataPoolColumnSettleRows) {
+				// The count is a second read, and no verdict rests on it: it
+				// never reports fewer rows than were just read, and a count
+				// that fails leaves the rows read as the figure.
+				if total, err := active.CountActiveDataPoolRows(poolID); err != nil {
+					slog.Warn("data pool active rows could not be counted", "pool_id", poolID, "error", err)
+				} else {
+					scan.activeRows = max(scan.activeRows, total)
+				}
+				return scan, nil
+			}
+			afterKey, afterID = page.NextKey, page.NextID
+		}
+	}
+	if pager, ok := store.(dataPoolRowPager); ok {
+		afterKey, afterID := "", ""
+		for {
+			page, nextKey, err := pager.ListDataPoolRowsPageAfter(poolID, afterKey, afterID, replayLinkedPageSize)
+			if err != nil {
+				return nil, err
+			}
+			scan.add(activeDataPoolRows(page))
+			if len(page) < replayLinkedPageSize {
+				scan.complete = true
+				return scan, nil
+			}
+			afterKey, afterID = nextKey, page[len(page)-1].ID
+		}
+	}
+	all, err := store.ListDataPoolRows(poolID)
+	if err != nil {
+		return nil, err
+	}
+	scan.add(activeDataPoolRows(all))
+	scan.complete = true
+	return scan, nil
 }
 
 // readLinkedDataPoolRows loads a data pool and its active rows, refusing one
@@ -336,10 +591,17 @@ type dataPoolLinkResolver struct {
 	// seeded holds, by data pool id, the rows a revision's source test copied
 	// for a link. Only links read them; a binding reads the data pool now.
 	seeded map[string]materializedDataPool
+	// bindingsFrozen: the build's bound datasets are the rows a revision's
+	// source test copied, not rows this build read, whatever a link of the
+	// same data pool reads meanwhile.
+	bindingsFrozen bool
+	// scriptBytes holds, by group index, the size of each compiled script
+	// the build already measured for the per-group generator limit.
+	scriptBytes map[int]int64
 }
 
 func newDataPoolLinkResolver(store dataPoolPersistence, projectID string) *dataPoolLinkResolver {
-	return &dataPoolLinkResolver{store: store, projectID: projectID, cache: map[string]materializedDataPool{}, failures: map[string]error{}, seeded: map[string]materializedDataPool{}}
+	return &dataPoolLinkResolver{store: store, projectID: projectID, cache: map[string]materializedDataPool{}, failures: map[string]error{}, seeded: map[string]materializedDataPool{}, scriptBytes: map[int]int64{}}
 }
 
 // seedFromRevisionSource makes a revision read the rows its source test
@@ -596,6 +858,9 @@ type boundDataPoolValues struct {
 	poolName     string
 	columns      []string
 	emptyColumns []string
+	// frozen: judged on rows a test already copied (a revision's snapshot, a
+	// created test's dataset), which filling in the data pool does not change.
+	frozen bool
 }
 
 // emptyColumnServing reports whether column, read exactly as the engine
@@ -617,9 +882,19 @@ func boundDataPoolEmptyColumnProblem(alias, poolName, column string) string {
 	return fmt.Sprintf("data binding %q reads the column %q of the data pool %q, but no row has a value for %q yet; fill in its values in Test data", alias, column, poolName, column)
 }
 
+// frozenBoundDataPoolEmptyColumnProblem is boundDataPoolEmptyColumnProblem for
+// rows a test already copied: the remedy is a new test, as for a link's
+// copied rows, because filling in the data pool does not change them.
+func frozenBoundDataPoolEmptyColumnProblem(alias, poolName, column string) string {
+	return fmt.Sprintf("data binding %q reads the column %q, but none of the rows this test copied from the data pool %q has a value for it; fill it in and create the test again (a revised copy reuses these rows)", alias, column, poolName)
+}
+
 // emptyColumnsOfCSVSource reads a materialized dataset's header and rows and
 // lists the columns no row has a non-blank value for, as the engine reads it.
-func emptyColumnsOfCSVSource(source dsl.DataSource) ([]string, []string, bool) {
+// It answers for the columns in wanted only, and stops reading once each of
+// them that the header has is seen with a value, so a caller that asks about
+// the few columns a script reads does not parse a large dataset to its end.
+func emptyColumnsOfCSVSource(source dsl.DataSource, wanted []string) ([]string, []string, bool) {
 	if strings.TrimSpace(source.InlineData) == "" || !source.FirstRowHeader {
 		return nil, nil, false
 	}
@@ -628,16 +903,25 @@ func emptyColumnsOfCSVSource(source dsl.DataSource) ([]string, []string, bool) {
 	reader.LazyQuotes = true
 	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 	reader.FieldsPerRecord = -1
+	reader.ReuseRecord = true
 	header, err := reader.Read()
 	if err != nil {
 		return nil, nil, false
 	}
 	columns := make([]string, len(header))
 	filled := make([]bool, len(header))
+	// pending are the positions of wanted columns not yet seen with a value.
+	// A name the header repeats is judged on every copy (the engine's row and
+	// column views do not agree on which copy they read); the CSV a data pool
+	// becomes never repeats one.
+	var pending []int
 	for i, column := range header {
 		columns[i] = strings.TrimSpace(column)
+		if slices.Contains(wanted, columns[i]) {
+			pending = append(pending, i)
+		}
 	}
-	for {
+	for len(pending) > 0 {
 		record, readErr := reader.Read()
 		if readErr == io.EOF {
 			break
@@ -645,16 +929,20 @@ func emptyColumnsOfCSVSource(source dsl.DataSource) ([]string, []string, bool) {
 		if readErr != nil {
 			return nil, nil, false
 		}
-		for i := range columns {
+		remaining := pending[:0]
+		for _, i := range pending {
 			if i < len(record) && strings.TrimSpace(record[i]) != "" {
 				filled[i] = true
+				continue
 			}
+			remaining = append(remaining, i)
 		}
+		pending = remaining
 	}
 	var empty []string
-	for i, column := range columns {
-		if column != "" && !filled[i] {
-			empty = append(empty, column)
+	for _, i := range pending {
+		if columns[i] != "" && !filled[i] {
+			empty = append(empty, columns[i])
 		}
 	}
 	return columns, empty, true
@@ -666,9 +954,26 @@ func emptyColumnsOfCSVSource(source dsl.DataSource) ([]string, []string, bool) {
 // the {{data.<alias>.<column>}} reads. A column the data pool lacks entirely
 // is judged elsewhere, as it always was. pools holds the data pools this
 // build read; a binding whose rows came from elsewhere (a revision's
-// snapshot) is judged from those rows.
+// snapshot, a created test's own dataset) is judged from those rows, and the
+// error says they are a copy that only a new test replaces. Only the bound
+// datasets the script reads are looked at, and only as far as the columns it
+// reads need.
 func validateBoundDataPoolValues(script *dsl.Script, bindings []storage.ScenarioDataPoolBinding, shared []dsl.DataSource, pools *dataPoolLinkResolver) error {
 	if script == nil || len(bindings) == 0 {
+		return nil
+	}
+	refs := dsl.ScriptDataReferences(script)
+	readByLower := make(map[string][]string, len(refs))
+	for _, ref := range refs {
+		if len(ref.ColumnSpellings) == 0 {
+			continue
+		}
+		// Every exact spelling: the engine looks each one up as written.
+		columns := append([]string(nil), ref.ColumnSpellings...)
+		sort.Strings(columns)
+		readByLower[strings.ToLower(strings.TrimSpace(ref.Alias))] = columns
+	}
+	if len(readByLower) == 0 {
 		return nil
 	}
 	sharedByLower := make(map[string]dsl.DataSource, len(shared))
@@ -690,6 +995,10 @@ func validateBoundDataPoolValues(script *dsl.Script, bindings []storage.Scenario
 		if _, seen := values[lower]; seen {
 			continue
 		}
+		read, reads := readByLower[lower]
+		if !reads {
+			continue
+		}
 		poolID := strings.TrimSpace(binding.PoolID)
 		source, bound := sharedByLower[lower]
 		if !bound {
@@ -698,36 +1007,36 @@ func validateBoundDataPoolValues(script *dsl.Script, bindings []storage.Scenario
 		// Judged on the rows the run reads: what this build read from the
 		// data pool when the binding's dataset is exactly those rows (which
 		// also knows the columns the data pool lists but no row carries), else
-		// the dataset itself (a revision's snapshot).
-		if pools != nil {
+		// the dataset itself (rows a test already copied).
+		if pools != nil && !pools.bindingsFrozen {
 			if pool, ok := pools.cache[poolID]; ok && pool.inlineData == source.InlineData {
 				values[lower] = boundDataPoolValues{poolName: pool.pool.Name, columns: pool.columns, emptyColumns: pool.emptyColumns}
 				aliases[lower] = alias
 				continue
 			}
 		}
-		if columns, empty, parsed := emptyColumnsOfCSVSource(source); parsed {
+		if columns, empty, parsed := emptyColumnsOfCSVSource(source, read); parsed {
 			name := strings.TrimSpace(binding.PoolName)
 			if name == "" {
 				name = poolID
 			}
-			values[lower] = boundDataPoolValues{poolName: name, columns: columns, emptyColumns: empty}
+			values[lower] = boundDataPoolValues{poolName: name, columns: columns, emptyColumns: empty, frozen: true}
 			aliases[lower] = alias
 		}
 	}
-	if len(values) == 0 {
-		return nil
-	}
-	for _, ref := range dsl.ScriptDataReferences(script) {
+	// In alias order, so the first problem reported is the same one every
+	// time.
+	for _, ref := range refs {
 		lower := strings.ToLower(strings.TrimSpace(ref.Alias))
 		value, ok := values[lower]
 		if !ok {
 			continue
 		}
-		columns := append([]string(nil), ref.ColumnSpellings...)
-		sort.Strings(columns)
-		for _, column := range columns {
+		for _, column := range readByLower[lower] {
 			if _, empty := value.emptyColumnServing(column); empty {
+				if value.frozen {
+					return errors.New(frozenBoundDataPoolEmptyColumnProblem(aliases[lower], value.poolName, column))
+				}
 				return errors.New(boundDataPoolEmptyColumnProblem(aliases[lower], value.poolName, column))
 			}
 		}
@@ -892,60 +1201,235 @@ func inlineCSVWithinSourceLimits(data string, limits engine.DataProviderLimits) 
 // past the limit, so only scripts that carry them are checked; others are
 // dispatched as before.
 func checkGeneratorScriptBudget(script *dsl.Script) error {
+	_, err := measureGeneratorScriptBudget(script)
+	return err
+}
+
+// measureGeneratorScriptBudget is checkGeneratorScriptBudget that also
+// reports the script's size as dispatched, so a caller that goes on to total
+// several scripts does not encode this one again.
+func measureGeneratorScriptBudget(script *dsl.Script) (int64, error) {
 	if script == nil {
-		return nil
+		return 0, nil
 	}
 	encoded, err := json.Marshal(script)
 	if err != nil {
-		return fmt.Errorf("the compiled script could not be measured: %w", err)
+		return 0, fmt.Errorf("the compiled script could not be measured: %w", err)
 	}
+	size := int64(len(encoded))
 	limit := generatorrpc.GeneratorScriptMaxBytes()
-	if int64(len(encoded)) > limit {
-		return fmt.Errorf("the compiled script, with its datasets and data pool rows, is %.1f MiB, more than the %.1f MiB a load generator accepts (APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES); read fewer rows or columns, or split the data", float64(len(encoded))/(1<<20), float64(limit)/(1<<20))
+	if size > limit {
+		return size, fmt.Errorf("the compiled script, with its datasets and data pool rows, is %.1f MiB, more than the %.1f MiB a load generator accepts (APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES); read fewer rows or columns, or split the data", float64(size)/(1<<20), float64(limit)/(1<<20))
 	}
-	return nil
+	return size, nil
+}
+
+// generatorScriptLoad is one group's compiled script as a load generator
+// caches it, with where the group may run.
+type generatorScriptLoad struct {
+	group    string
+	scriptID string
+	bytes    int64
+	// targets are the load generators the group is pinned to; none means it
+	// may run on any.
+	targets []string
+	// carriesRows: the script holds data pool rows, linked or bound.
+	carriesRows bool
+}
+
+// newGeneratorScriptLoad measures a group's compiled script as dispatched,
+// unless its size is already known (measured is not negative).
+func newGeneratorScriptLoad(group TestGroup, script *dsl.Script, measured int64, inherited *GeneratorAssignmentSettings, carriesRows bool) (generatorScriptLoad, error) {
+	if measured < 0 {
+		encoded, err := json.Marshal(script)
+		if err != nil {
+			return generatorScriptLoad{}, fmt.Errorf("the compiled script of group %q could not be measured: %w", group.Name, err)
+		}
+		measured = int64(len(encoded))
+	}
+	return generatorScriptLoad{
+		group:       group.Name,
+		scriptID:    strings.TrimSpace(group.ScriptID),
+		bytes:       measured,
+		targets:     generatorScriptTargets(group, inherited),
+		carriesRows: carriesRows,
+	}, nil
+}
+
+// generatorScriptTargets lists the load generators placement confines a group
+// to: the hosts it, or the test it inherits from, selects (a Java host group
+// is confined the same way). It returns none for a group that may run on any
+// generator, and for a source-affine test, whose groups all share one
+// generator whatever hosts a group names.
+func generatorScriptTargets(group TestGroup, inherited *GeneratorAssignmentSettings) []string {
+	if inherited != nil && strings.TrimSpace(inherited.SourceAffinity) != "" {
+		return nil
+	}
+	effective := inherited
+	if !groupInheritsAssignment(group) {
+		effective = group.Assignment
+	}
+	if effective == nil || effective.Mode != generatorAssignmentModeSpecificHosts {
+		return nil
+	}
+	return orderedUniqueTargets(effective.SelectedTargets)
+}
+
+// checkGeneratorScriptTotalBudget refuses a test whose groups' compiled
+// scripts are together larger than one load generator holds. A generator
+// applies APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES to the total of the
+// scripts its assignments pin, and one generator can run several groups of a
+// test, so two groups that each fit can still be refused at run start. It
+// caches a script once per script id, so groups that run the same script
+// count once, at their largest compiled copy. Groups pinned to specific load
+// generators count only against the generators they name; any other group may
+// land on any of them. As with one script, only a total that data pool rows
+// (linked or bound) enlarge is refused. Scripts that other tests pin on the
+// same generator are not known here and are not counted.
+func checkGeneratorScriptTotalBudget(loads []generatorScriptLoad) error {
+	if len(loads) < 2 {
+		return nil
+	}
+	// The generators that could hold the most: each one a group names, and,
+	// when a group is free to run anywhere, one that no group names.
+	const anyGenerator = ""
+	candidates := []string{}
+	seen := map[string]bool{}
+	for _, load := range loads {
+		targets := load.targets
+		if len(targets) == 0 {
+			targets = []string{anyGenerator}
+		}
+		for _, target := range targets {
+			if !seen[target] {
+				seen[target] = true
+				candidates = append(candidates, target)
+			}
+		}
+	}
+	sort.Strings(candidates)
+	limit := generatorrpc.GeneratorScriptMaxBytes()
+	var worstTotal int64
+	var worstGroups []string
+	for _, candidate := range candidates {
+		sizes := map[string]int64{}
+		var groups []string
+		carriesRows := false
+		for index, load := range loads {
+			if len(load.targets) > 0 && !slices.Contains(load.targets, candidate) {
+				continue
+			}
+			key := load.scriptID
+			if key == "" {
+				// No script id to share a cache entry under.
+				key = fmt.Sprintf("\x00group-%d", index)
+			}
+			if size, counted := sizes[key]; !counted || load.bytes > size {
+				sizes[key] = load.bytes
+			}
+			groups = append(groups, load.group)
+			carriesRows = carriesRows || load.carriesRows
+		}
+		if len(sizes) < 2 || !carriesRows {
+			// One script is the per-group check's; a total without data pool
+			// rows is dispatched as before.
+			continue
+		}
+		var total int64
+		for _, size := range sizes {
+			total += size
+		}
+		if total > worstTotal {
+			worstTotal, worstGroups = total, groups
+		}
+	}
+	if worstTotal <= limit {
+		return nil
+	}
+	return fmt.Errorf("the compiled scripts of groups %s, with their datasets and data pool rows, total %.1f MiB, more than the %.1f MiB a load generator accepts (APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES), and one load generator may run them all; read fewer rows or columns, split the data, or assign the groups to different load generators", quotedNameList(worstGroups), float64(worstTotal)/(1<<20), float64(limit)/(1<<20))
+}
+
+// quotedNameList joins names as "a", "b" and "c", naming at most five.
+func quotedNameList(names []string) string {
+	const most = 5
+	quoted := make([]string, 0, most+1)
+	for index, name := range names {
+		if index == most {
+			quoted = append(quoted, fmt.Sprintf("%d more", len(names)-most))
+			break
+		}
+		quoted = append(quoted, fmt.Sprintf("%q", name))
+	}
+	if len(quoted) < 2 {
+		return strings.Join(quoted, "")
+	}
+	return strings.Join(quoted[:len(quoted)-1], ", ") + " and " + quoted[len(quoted)-1]
 }
 
 // dataPoolShapeCache reads each data pool once per effective-inputs request:
-// the shape a link sees and the columns a binding's active rows carry.
+// the shape a link sees and the columns a binding's active rows carry. A
+// read may stop before the last row (scanDataPoolColumns), so the cache
+// reads a data pool again only for a caller the first read does not settle.
 type dataPoolShapeCache struct {
 	store  dataPoolPersistence
-	shapes map[string]dataPoolShapeEntry
-	exact  map[string]dataPoolExactColumns
+	shapes map[string]*dataPoolShapeEntry
+	exact  map[string]*dataPoolExactColumns
 }
 
 type dataPoolShapeEntry struct {
-	pool materializedDataPool
-	err  error
+	pool   materializedDataPool
+	err    error
+	scan   *dataPoolColumnScan
+	wanted []string
 }
 
 type dataPoolExactColumns struct {
 	columns []string
 	known   bool
+	scan    *dataPoolColumnScan
+	wanted  []string
 }
 
 func newDataPoolShapeCache(store dataPoolPersistence) *dataPoolShapeCache {
-	return &dataPoolShapeCache{store: store, shapes: map[string]dataPoolShapeEntry{}, exact: map[string]dataPoolExactColumns{}}
+	return &dataPoolShapeCache{store: store, shapes: map[string]*dataPoolShapeEntry{}, exact: map[string]*dataPoolExactColumns{}}
 }
 
-func (c *dataPoolShapeCache) shape(poolID, projectID string) (materializedDataPool, error) {
+// shape is linkedDataPoolShape, read once per data pool unless a later
+// caller asks about a column the earlier read did not settle.
+func (c *dataPoolShapeCache) shape(poolID, projectID string, wanted []string) (materializedDataPool, error) {
 	key := normalizeProjectID(projectID) + "\x00" + poolID
-	if entry, ok := c.shapes[key]; ok {
+	entry, ok := c.shapes[key]
+	if ok && (entry.scan == nil || entry.scan.settles(dataPoolColumnWant{filled: wanted})) {
+		// No scan: the data pool itself was refused, whatever the columns.
 		return entry.pool, entry.err
 	}
-	pool, err := linkedDataPoolShape(c.store, poolID, projectID)
-	c.shapes[key] = dataPoolShapeEntry{pool: pool, err: err}
+	if ok {
+		wanted = append(append([]string(nil), entry.wanted...), wanted...)
+	}
+	pool, scan, err := linkedDataPoolShape(c.store, poolID, projectID, wanted)
+	c.shapes[key] = &dataPoolShapeEntry{pool: pool, err: err, scan: scan, wanted: append([]string(nil), wanted...)}
 	return pool, err
 }
 
-func (c *dataPoolShapeCache) exactColumns(poolID string) ([]string, bool) {
+// exactColumns is exactDataPoolColumns, read once per data pool unless a
+// later caller asks about a column the earlier read did not settle. listed
+// are the columns the caller already knows the data pool to list; they
+// decide how far a read goes, so a later caller that reuses an earlier read
+// gets that read's reach, not one for its own list. complete is false when
+// the read stopped before the last row: the columns then answer for wanted,
+// and a column only later rows carry is missing.
+func (c *dataPoolShapeCache) exactColumns(poolID string, wanted, listed []string) (columns []string, known, complete bool) {
 	key := strings.TrimSpace(poolID)
-	if entry, ok := c.exact[key]; ok {
-		return append([]string(nil), entry.columns...), entry.known
+	entry, ok := c.exact[key]
+	if !ok || (entry.scan != nil && !entry.scan.settles(dataPoolColumnWant{keys: wanted})) {
+		if ok {
+			wanted = append(append([]string(nil), entry.wanted...), wanted...)
+		}
+		entry = &dataPoolExactColumns{wanted: append([]string(nil), wanted...)}
+		entry.columns, entry.known, entry.scan = exactDataPoolColumns(c.store, key, wanted, listed)
+		c.exact[key] = entry
 	}
-	columns, known := exactDataPoolColumns(c.store, key)
-	c.exact[key] = dataPoolExactColumns{columns: columns, known: known}
-	return append([]string(nil), columns...), known
+	return append([]string(nil), entry.columns...), entry.known, entry.scan == nil || entry.scan.complete
 }
 
 // dataPoolLinkMode tells effective inputs how to treat links: skipped (a
@@ -971,8 +1455,9 @@ func (m dataPoolLinkMode) frozenFor(dataset string) *LinkedDataPoolUse {
 }
 
 // evaluateDataPoolLinkNeed describes, for effective inputs, the data pool a
-// script dataset links: its name and the filled columns of its active rows,
-// or of the rows a created test copied. It returns error issues a run would
+// script dataset links: its name and the filled columns of its active rows
+// (with those a partial read of a large data pool could not settle), or of
+// the rows a created test copied. It returns error issues a run would
 // also refuse: a link to choose again, a data pool that is gone or in another
 // project (one code, so an issue never tells which), archived, with no active
 // rows, unreadable, or a column the script reads that the rows cannot serve.
@@ -981,6 +1466,7 @@ func evaluateDataPoolLinkNeed(shapes *dataPoolShapeCache, projectID, groupName s
 		return EffectiveInputsIssue{Severity: effectiveInputsSeverityError, Code: code, Group: groupName, Alias: link.Name, Layer: "script", Message: message}
 	}
 	var use LinkedDataPoolUse
+	var unsettled []string
 	if frozen != nil {
 		use = *frozen
 		need.PoolID = use.PoolID
@@ -992,7 +1478,7 @@ func evaluateDataPoolLinkNeed(shapes *dataPoolShapeCache, projectID, groupName s
 		if shapes == nil {
 			shapes = newDataPoolShapeCache(nil)
 		}
-		pool, err := shapes.shape(poolID, projectID)
+		pool, err := shapes.shape(poolID, projectID, readColumns)
 		if pool.pool != nil && strings.TrimSpace(pool.pool.Name) != "" {
 			need.PoolName = pool.pool.Name
 		}
@@ -1009,17 +1495,31 @@ func evaluateDataPoolLinkNeed(shapes *dataPoolShapeCache, projectID, groupName s
 			return nil, []EffectiveInputsIssue{issue(code, dataPoolLinkError(link, pool.pool, err).Error())}
 		}
 		use = LinkedDataPoolUse{Dataset: link.Name, PoolID: poolID, PoolName: pool.pool.Name, RowCount: pool.rowCount, Columns: pool.columns, EmptyColumns: pool.emptyColumns}
+		unsettled = pool.unsettledColumns
 	}
 	need.PoolName = use.PoolName
 	empty := map[string]bool{}
 	for _, column := range use.EmptyColumns {
 		empty[column] = true
 	}
-	available := make([]string, 0, len(use.Columns))
+	available := make([]string, 0, len(use.Columns)+len(unsettled))
+	offered := map[string]bool{}
 	for _, column := range use.Columns {
 		if !empty[column] {
 			available = append(available, column)
+			offered[column] = true
 		}
+	}
+	// A column a partial read could not settle stays on offer: a later row
+	// may fill it, and a script that comes to read it is judged exactly.
+	for _, column := range unsettled {
+		if !offered[column] {
+			available = append(available, column)
+			offered[column] = true
+		}
+	}
+	if len(unsettled) > 0 {
+		sort.Strings(available)
 	}
 	var issues []EffectiveInputsIssue
 	for _, column := range readColumns {
@@ -1190,6 +1690,13 @@ type replayPoolSample struct {
 	failure error
 	// rowTooLarge: the first active row alone is larger than the share.
 	rowTooLarge bool
+	// tooManyColumns: the first active row alone has more columns than a run
+	// reads from one dataset.
+	tooManyColumns bool
+	// valuesNeeded, when not zero: the first active row alone, with its
+	// header, needs this many values, more than replay reads from this
+	// dataset.
+	valuesNeeded int64
 	// scanCapped: replay read replayLinkedScanLimit rows without finding an
 	// active one, and active rows lie beyond.
 	scanCapped   bool
@@ -1202,7 +1709,16 @@ type replayPoolSample struct {
 	totalKnown   bool
 }
 
+// readReplayPoolSample reads a data pool's replay sample within a byte share
+// and the most values the engine parses from one dataset.
 func readReplayPoolSample(store dataPoolPersistence, poolID, projectID string, share int) replayPoolSample {
+	return readReplayPoolSampleWithin(store, poolID, projectID, share, engine.DataLimits().SourceCells)
+}
+
+// readReplayPoolSampleWithin is readReplayPoolSample with the values (the
+// CSV's cells, header included) this dataset may hold: its share of what the
+// engine parses for one replay.
+func readReplayPoolSampleWithin(store dataPoolPersistence, poolID, projectID string, share int, cellShare int64) replayPoolSample {
 	pool, err := store.GetDataPool(poolID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		slog.Warn("linked data pool could not be read for replay", "pool_id", poolID, "error", err)
@@ -1234,23 +1750,43 @@ func readReplayPoolSample(store dataPoolPersistence, poolID, projectID string, s
 	}
 	inlineData, columns, err := inlineCSVFromDataPoolRows(rows)
 	// The estimate counts the values a row holds; the CSV writes a cell for
-	// every column. Trim until the CSV itself fits the share.
-	for err == nil && len(inlineData) > share && len(rows) > 1 {
-		keep := int(int64(len(rows)) * int64(share) / int64(len(inlineData)))
-		if keep >= len(rows) {
-			keep = len(rows) - 1
+	// every column. Trim until the CSV itself fits the share, and until the
+	// engine can load it: it parses no more than cellShare values (the header
+	// is a record too) and no more than columnLimit columns in a record. Fewer
+	// rows can also mean fewer columns, when only some rows carry a column.
+	columnLimit := engine.DataLimits().Columns
+	for err == nil && len(rows) > 1 {
+		keep := len(rows)
+		if len(inlineData) > share {
+			keep = min(keep, max(int(int64(len(rows))*int64(share)/int64(len(inlineData))), 1), len(rows)-1)
 		}
-		if keep < 1 {
-			keep = 1
+		if int64(len(rows)+1)*int64(len(columns)) > cellShare {
+			keep = min(keep, max(int(cellShare/int64(len(columns)))-1, 1))
+		}
+		if len(columns) > columnLimit {
+			keep = min(keep, max(leadingRowsWithinColumns(rows, columnLimit), 1))
+		}
+		if keep >= len(rows) {
+			break
 		}
 		rows, truncated = rows[:keep], true
 		inlineData, columns, err = inlineCSVFromDataPoolRows(rows)
 	}
 	if err != nil {
+		if kept, colErr := dataPoolRowColumns(rows); colErr != nil || len(kept) == 0 {
+			// The rows that fit carry no column.
+			return replayPoolSample{pool: pool, failure: errDataPoolRowsNoColumns}
+		}
 		return replayPoolSample{pool: pool, failure: errDataPoolRowsUnreadable}
 	}
 	if len(inlineData) > share {
 		return replayPoolSample{pool: pool, rowTooLarge: true}
+	}
+	if len(columns) > columnLimit {
+		return replayPoolSample{pool: pool, tooManyColumns: true}
+	}
+	if needed := int64(len(rows)+1) * int64(len(columns)); needed > cellShare {
+		return replayPoolSample{pool: pool, valuesNeeded: needed}
 	}
 	sample := replayPoolSample{pool: pool, inlineData: inlineData, columns: columns, emptyColumns: emptyDataPoolColumns(rows, pool.Columns), rows: len(rows), truncated: truncated}
 	if truncated {
@@ -1262,6 +1798,23 @@ func readReplayPoolSample(store dataPoolPersistence, poolID, projectID string, s
 		}
 	}
 	return sample
+}
+
+// leadingRowsWithinColumns counts the leading rows that together carry no
+// more than limit columns, as dataPoolRowColumns counts them.
+func leadingRowsWithinColumns(rows []*storage.SharedDataPoolRow, limit int) int {
+	seen := map[string]struct{}{}
+	for index, row := range rows {
+		for key := range row.Data {
+			if key = strings.TrimSpace(key); key != "" {
+				seen[key] = struct{}{}
+			}
+		}
+		if len(seen) > limit {
+			return index
+		}
+	}
+	return len(rows)
 }
 
 // replayLinkResolution is what a replay or debug start learns from the
@@ -1351,6 +1904,34 @@ func resolveReplayDataPoolLinksDetailed(store dataPoolPersistence, script *dsl.S
 		}
 	}
 	share := replayLinkedByteBudget / links
+	// Each link is a dataset to the engine, which parses a bounded number of
+	// values per dataset and for the whole replay. The script's own inline
+	// datasets count toward the replay's values first; the links share what
+	// is left. A dataset the engine cannot measure (one read from a path, or
+	// one it cannot load, which it reports itself) takes nothing here.
+	limits := engine.DataLimits()
+	var ownCells int64
+	for _, source := range script.DataSources {
+		if strings.EqualFold(strings.TrimSpace(source.Type), "file") {
+			// A file holds no values to parse.
+			continue
+		}
+		if _, cells, measured, err := engine.MeasureInlineDataSource(source); err == nil && measured {
+			ownCells += cells
+		}
+	}
+	cellShare := min(limits.SourceCells, max(limits.Cells-ownCells, 0)/int64(links))
+	if cellShare < 2 {
+		// Not a header and one value for each link.
+		message := fmt.Sprintf("the script's own datasets hold %d values, which leaves none of the %d a replay can read for its linked data pools; shorten the script's own datasets", ownCells, limits.Cells)
+		out := replayLinkResolution{script: script, issues: []string{message}}
+		for _, source := range script.DataSources {
+			if source.IsDataPoolLink() {
+				out.checks = append(out.checks, linkedDataPoolCheck(source.Name, "fail", message))
+			}
+		}
+		return out
+	}
 	resolved := *script
 	resolved.DataSources = append([]dsl.DataSource(nil), script.DataSources...)
 	var out replayLinkResolution
@@ -1371,7 +1952,7 @@ func resolveReplayDataPoolLinksDetailed(store dataPoolPersistence, script *dsl.S
 		}
 		sample, read := samples[poolID]
 		if !read {
-			sample = readReplayPoolSample(store, poolID, script.ProjectID, share)
+			sample = readReplayPoolSampleWithin(store, poolID, script.ProjectID, share, cellShare)
 			samples[poolID] = sample
 		}
 		switch {
@@ -1383,6 +1964,22 @@ func resolveReplayDataPoolLinksDetailed(store dataPoolPersistence, script *dsl.S
 			continue
 		case sample.rowTooLarge:
 			fail(fmt.Sprintf("data source %q: a row of the data pool %q is larger than the %d KiB a replay reads from it", link.Name, sample.pool.Name, share>>10))
+			continue
+		case sample.tooManyColumns:
+			fail(fmt.Sprintf("data source %q: a row of the data pool %q has more than %d columns, the most a replay reads from one dataset", link.Name, sample.pool.Name, limits.Columns))
+			continue
+		case sample.valuesNeeded > 0:
+			switch {
+			case ownCells > 0 && links > 1:
+				fail(fmt.Sprintf("data source %q: the header and first row of the data pool %q need %d values, and %d are left for it: the script's own datasets hold %d of the %d a replay can read, and its %d linked datasets share the rest; shorten the script's own datasets", link.Name, sample.pool.Name, sample.valuesNeeded, cellShare, ownCells, limits.Cells, links))
+			case ownCells > 0:
+				fail(fmt.Sprintf("data source %q: the header and first row of the data pool %q need %d values, and %d are left for it: the script's own datasets hold %d of the %d a replay can read; shorten the script's own datasets", link.Name, sample.pool.Name, sample.valuesNeeded, cellShare, ownCells, limits.Cells))
+			default:
+				// Not reachable with the engine's present limits (the most
+				// columns, twice, fit the share of the most datasets); kept
+				// so a change to them is still explained.
+				fail(fmt.Sprintf("data source %q: the header and first row of the data pool %q need %d values, more than the %d a replay reads for each of the script's %d linked datasets", link.Name, sample.pool.Name, sample.valuesNeeded, cellShare, links))
+			}
 			continue
 		}
 		warnings := replaySampleWarnings(script, link, sample)
@@ -1396,6 +1993,27 @@ func resolveReplayDataPoolLinksDetailed(store dataPoolPersistence, script *dsl.S
 		out.checks = append(out.checks, linkedDataPoolCheck(link.Name, status, detail))
 		resolved.DataSources[i] = dataPoolCSVSource(link.Name, linkRowStrategy(link), sample.inlineData, sample.columns)
 		uses = append(uses, LinkedDataPoolUse{Dataset: link.Name, PoolID: poolID, PoolName: sample.pool.Name, RowCount: sample.rows, Columns: sample.columns, EmptyColumns: sample.emptyColumns, sampled: sample.truncated})
+	}
+	if len(out.issues) == 0 {
+		// The samples fit on their own; with the script's own datasets the
+		// replay can still hold more than the engine loads.
+		if err := checkDataSourceBudget(resolved.DataSources, uses); err != nil {
+			out.issues = append(out.issues, err.Error())
+			// The check of the dataset the refusal names fails; one that
+			// names none is about them all.
+			named := false
+			for index := range out.checks {
+				if strings.HasPrefix(err.Error(), fmt.Sprintf("data source %q: ", strings.TrimPrefix(out.checks[index].ID, "linked-data-pool:"))) {
+					out.checks[index].Status, out.checks[index].Detail = "fail", err.Error()
+					named = true
+				}
+			}
+			for index := range out.checks {
+				if !named {
+					out.checks[index].Status, out.checks[index].Detail = "fail", err.Error()
+				}
+			}
+		}
 	}
 	if len(out.issues) == 0 {
 		if err := validateLinkedDataPoolColumns(&resolved, uses); err != nil {

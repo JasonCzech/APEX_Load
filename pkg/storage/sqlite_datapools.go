@@ -1043,7 +1043,7 @@ func advanceDataPoolRowsPageState(tx *storeTx, poolID string, countDelta int) er
 // row. File order is preserved by staggering created_at, which the row listing
 // orders on.
 func (s *SQLiteStore) BulkReplaceDataPoolRows(poolID string, rows []*SharedDataPoolRow, replace bool) error {
-	_, err := s.bulkReplaceDataPoolRows(poolID, rows, replace, -1, "")
+	_, err := s.bulkReplaceDataPoolRows(poolID, rows, replace, -1, "", nil)
 	return err
 }
 
@@ -1054,7 +1054,7 @@ func (s *SQLiteStore) BulkReplaceDataPoolRowsIfCount(poolID string, rows []*Shar
 	if expectedExistingRows < 0 {
 		return false, errors.New("expected existing data pool row count must be non-negative")
 	}
-	return s.bulkReplaceDataPoolRows(poolID, rows, replace, expectedExistingRows, "")
+	return s.bulkReplaceDataPoolRows(poolID, rows, replace, expectedExistingRows, "", nil)
 }
 
 // BulkReplaceDataPoolRowsIfRevision applies a full replacement only when the
@@ -1064,7 +1064,7 @@ func (s *SQLiteStore) BulkReplaceDataPoolRowsIfRevision(poolID string, rows []*S
 	if strings.TrimSpace(expectedRevision) == "" {
 		return false, errors.New("expected data pool row revision is required")
 	}
-	return s.bulkReplaceDataPoolRows(poolID, rows, true, -1, expectedRevision)
+	return s.bulkReplaceDataPoolRows(poolID, rows, true, -1, expectedRevision, nil)
 }
 
 // BulkAppendDataPoolRowsIfUnchanged protects the whole-pool shape check done by
@@ -1076,10 +1076,45 @@ func (s *SQLiteStore) BulkAppendDataPoolRowsIfUnchanged(poolID string, rows, exp
 	if err != nil {
 		return false, err
 	}
-	return s.bulkReplaceDataPoolRows(poolID, rows, false, -1, expectedRevision)
+	return s.bulkReplaceDataPoolRows(poolID, rows, false, -1, expectedRevision, nil)
 }
 
-func (s *SQLiteStore) bulkReplaceDataPoolRows(poolID string, rows []*SharedDataPoolRow, replace bool, expectedExistingRows int, expectedRevision string) (bool, error) {
+// DataPoolBulkWriteGuard is what a guarded bulk row write requires of a data
+// pool and its rows. All of it is checked under the lock the write takes, so
+// nothing can change between the check and the write.
+type DataPoolBulkWriteGuard struct {
+	// Expect is the data pool as the caller's client read it: its edit
+	// token, rows revision and columns, each when set. A data pool that is
+	// otherwise, or gone, is ErrDataPoolChanged.
+	Expect DataPoolExpectation
+	// ExistingRowCount, when HasExistingRowCount, is the number of rows the
+	// caller prepared the write against.
+	ExistingRowCount    int
+	HasExistingRowCount bool
+	// ExistingRowsFingerprint, when set, fingerprints the rows the caller
+	// prepared the write against, as DataPoolRowsRevision and
+	// DataPoolRowsRevisionOf do.
+	ExistingRowsFingerprint string
+}
+
+// BulkWriteDataPoolRowsIfUnchanged is the bulk row write of an import whose
+// client named the data pool as it read it. Under the same pool and project
+// lock the write takes, it checks guard.Expect (ErrDataPoolChanged when the
+// data pool is otherwise, and nothing is written), then the rows the caller
+// prepared against (false, with nothing written, when they changed), and
+// only then appends the rows or, with replace, replaces the existing ones.
+func (s *SQLiteStore) BulkWriteDataPoolRowsIfUnchanged(poolID string, rows []*SharedDataPoolRow, replace bool, guard DataPoolBulkWriteGuard) (bool, error) {
+	expectedExistingRows := -1
+	if guard.HasExistingRowCount {
+		if guard.ExistingRowCount < 0 {
+			return false, errors.New("expected existing data pool row count must be non-negative")
+		}
+		expectedExistingRows = guard.ExistingRowCount
+	}
+	return s.bulkReplaceDataPoolRows(poolID, rows, replace, expectedExistingRows, strings.TrimSpace(guard.ExistingRowsFingerprint), &guard.Expect)
+}
+
+func (s *SQLiteStore) bulkReplaceDataPoolRows(poolID string, rows []*SharedDataPoolRow, replace bool, expectedExistingRows int, expectedRevision string, expect *DataPoolExpectation) (bool, error) {
 	poolID = strings.TrimSpace(poolID)
 	if poolID == "" {
 		return false, errors.New("data pool id is required")
@@ -1090,10 +1125,37 @@ func (s *SQLiteStore) bulkReplaceDataPoolRows(poolID string, rows []*SharedDataP
 	}
 	defer tx.Rollback()
 	if _, err := lockDataPoolParentForMutation(tx, poolID); err != nil {
+		if expect != nil && errors.Is(err, sql.ErrNoRows) {
+			// Deleted since the caller read it.
+			return false, ErrDataPoolChanged
+		}
+		if expect != nil && errors.Is(err, ErrOwnedProjectNotFound) {
+			// Its project went between the lookup and the lock. The project's
+			// delete takes its data pools with it, so the data pool is gone
+			// too: read again to tell that from a data pool whose project row
+			// is simply missing (which the schema's foreign key rules out, and
+			// which would not be a change the caller could read).
+			var remaining int
+			if scanErr := tx.QueryRow(`SELECT COUNT(*) FROM shared_data_pools WHERE id = ?`, poolID).Scan(&remaining); scanErr == nil && remaining == 0 {
+				return false, ErrDataPoolChanged
+			}
+			return false, err
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, fmt.Errorf("data pool not found: %s", poolID)
 		}
 		return false, err
+	}
+	if expect != nil {
+		// Under the lock just taken: no edit of the data pool or its rows can
+		// land between this check and the write below.
+		matches, err := dataPoolMatchesTx(tx, poolID, *expect)
+		if err != nil {
+			return false, err
+		}
+		if !matches {
+			return false, ErrDataPoolChanged
+		}
 	}
 	var activePool int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM shared_data_pools WHERE id = ? AND archived_at IS NULL`, poolID).Scan(&activePool); err != nil {
