@@ -103,14 +103,16 @@ function CatalogFields({ spec, action, index, onUpdate, context, onOpenSource }:
   const groups = [...new Set(variants.map(item => item.group))]
 
   const renderField = (field: DslCatalogField) => (
-    <CatalogField key={field.name} field={field} action={action} required={required.has(field.name)} count={variant?.counts?.[field.name]} context={context} onChange={value => set(field.name, value)} />
+    <div key={field.name} data-dsl-field={field.name} style={{ display: 'contents' }}>
+      <CatalogField field={field} action={action} required={required.has(field.name)} count={variant?.counts?.[field.name]} context={context} onChange={value => set(field.name, value)} />
+    </div>
   )
 
   return (
     <div className="catalog-action-form full-width" aria-label={`${spec.type} settings`}>
       {variants.length > 0 && (
         <div className="catalog-operation">
-          <label>
+          <label data-dsl-field={spec.discriminator || 'type'}>
             <span>Operation</span>
             <select value={variant?.value || ''} aria-describedby={`${id}-operation`} onChange={event => { const next = variants.find(item => item.value === event.target.value); if (next) choose(next) }}>
               {!variant && <option value="">Choose an operation</option>}

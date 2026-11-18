@@ -118,6 +118,7 @@ export interface ScriptEditorDocumentHistoryState {
   script: ScriptDefinition
   jsonDirty: boolean
   jsonText: string
+  formattedForScript?: ScriptDefinition
   editorHistory: EditorHistory
   editGroup?: string
   editTime?: number
@@ -180,7 +181,7 @@ export type ScriptEditorEvent =
   | { type: 'importReview/update'; update: ScriptEditorStateUpdate<ScriptEditorImportReviewState> }
   | { type: 'replayDebug/update'; update: ScriptEditorStateUpdate<ScriptEditorReplayDebugState> }
   | { type: 'asyncOperations/update'; update: ScriptEditorStateUpdate<ScriptEditorAsyncOperationsState> }
-  | { type: 'editor/hydrate'; script: ScriptDefinition }
+  | { type: 'editor/hydrate'; script: ScriptDefinition; jsonText?: string }
   | { type: 'navigation/toggleSection'; id: string }
   | { type: 'parametersData/closeDialog' }
   | { type: 'replayDebug/closeScreenshot' }
@@ -239,6 +240,35 @@ export function cloneScriptForImportBaseline(source: ScriptDefinition): ScriptDe
   return baseline
 }
 
+function scriptProjectionWithPlaceholderMetadata(source: ScriptDefinition): ScriptDefinition {
+  if (source.metadata === undefined) return source
+  // Keep `metadata` in its original top-level key slot while excluding
+  // potentially multi-MB nested metadata contents from serialization/cloning.
+  return { ...source, metadata: null as unknown as ScriptDefinition['metadata'] }
+}
+
+// Precondition: callers replace `script.metadata` immutably rather than mutating
+// it in place.
+function scriptsEqual(a: ScriptDefinition, b: ScriptDefinition): boolean {
+  if (a === b) return true
+  if (a.metadata === b.metadata) {
+    return JSON.stringify(scriptProjectionWithPlaceholderMetadata(a))
+      === JSON.stringify(scriptProjectionWithPlaceholderMetadata(b))
+  }
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+export function cloneScriptForHistory(source: ScriptDefinition): ScriptDefinition {
+  if (source.metadata === undefined) {
+    return JSON.parse(JSON.stringify(source)) as ScriptDefinition
+  }
+  const cloned = JSON.parse(
+    JSON.stringify(scriptProjectionWithPlaceholderMetadata(source)),
+  ) as ScriptDefinition
+  cloned.metadata = source.metadata
+  return cloned
+}
+
 export function createScriptEditorState(initialScript?: ScriptDefinition | null): ScriptEditorState {
   const script = initialScript || { ...EMPTY_SCRIPT }
   return {
@@ -246,6 +276,7 @@ export function createScriptEditorState(initialScript?: ScriptDefinition | null)
       script,
       jsonDirty: false,
       jsonText: formatScriptJson(script),
+      formattedForScript: script,
       editorHistory: { past: [], future: [] },
     },
     navigation: {
@@ -297,19 +328,26 @@ export function scriptEditorReducer(state: ScriptEditorState, event: ScriptEdito
     case 'document/edit': {
       const previous = state.documentHistory
       const script = applyUpdate(previous.script, event.update)
-      if (script === previous.script || JSON.stringify(script) === JSON.stringify(previous.script)) return state
+      if (scriptsEqual(script, previous.script)) return state
       const past = previous.editorHistory.past
       const grouped = event.group && event.group === previous.editGroup && event.time - (previous.editTime || 0) < 750
-      const alreadyRecorded = past.length > 0 && JSON.stringify(past[past.length - 1]) === JSON.stringify(previous.script)
-      return { ...state, documentHistory: { ...previous, script,
+      const alreadyRecorded = past.length > 0 && scriptsEqual(past[past.length - 1], previous.script)
+      return { ...state, documentHistory: { ...previous, script, formattedForScript: undefined,
         editGroup: event.group, editTime: event.time,
-        editorHistory: { past: grouped || alreadyRecorded ? past : [...past, JSON.parse(JSON.stringify(previous.script)) as ScriptDefinition].slice(-30), future: [] },
+        editorHistory: { past: grouped || alreadyRecorded ? past : [...past, cloneScriptForHistory(previous.script)].slice(-30), future: [] },
       } }
     }
     case 'documentHistory/update': {
       let documentHistory = applyUpdate(state.documentHistory, event.update)
+      if (documentHistory === state.documentHistory) return state
+      if (
+        documentHistory.formattedForScript !== undefined
+        && (documentHistory.jsonDirty || documentHistory.script !== state.documentHistory.script || documentHistory.jsonText !== state.documentHistory.jsonText)
+      ) {
+        documentHistory = { ...documentHistory, formattedForScript: undefined }
+      }
       if (documentHistory.editorHistory !== state.documentHistory.editorHistory) documentHistory = { ...documentHistory, editGroup: undefined }
-      return documentHistory === state.documentHistory ? state : { ...state, documentHistory }
+      return { ...state, documentHistory }
     }
     case 'navigation/update': {
       const navigation = applyUpdate(state.navigation, event.update)
@@ -357,7 +395,7 @@ export function scriptEditorReducer(state: ScriptEditorState, event: ScriptEdito
         replayDebug: { ...state.replayDebug, replayScreenshotSelection: null },
       }
     case 'editor/hydrate': {
-      const jsonText = formatScriptJson(event.script)
+      const jsonText = event.jsonText ?? formatScriptJson(event.script)
       const hasImportMetadata = scriptHasImportMetadata(event.script)
       return {
         ...state,
@@ -368,6 +406,7 @@ export function scriptEditorReducer(state: ScriptEditorState, event: ScriptEdito
           editGroup: undefined,
           jsonDirty: false,
           jsonText,
+          formattedForScript: event.script,
         },
         navigation: {
           activeAction: null,

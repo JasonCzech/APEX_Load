@@ -104,10 +104,9 @@ export function RuntimeSettingsEditor({
     [currentSection, currentHttpTab],
   )
   const pinnedGroupId = groupPin.pinnedGroup((pinned, groupId) =>
-    pinned.section === currentSection &&
-    (isLocationInCanonicalGroup(groupId, currentSection, currentHttpTab) ||
-      currentSection !== 'http' ||
-      pinned.httpTransportTab === currentHttpTab))
+    isLocationInCanonicalGroup(groupId, currentSection, currentHttpTab) ||
+    (pinned.section === currentSection &&
+      (currentSection !== 'http' || pinned.httpTransportTab === currentHttpTab)))
   const currentGroupId = activeGroupId ?? pinnedGroupId ?? derivedGroupId
 
   // The paths a clicked pill stood for; once their panel renders, the first

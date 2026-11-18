@@ -38,7 +38,6 @@ import type {
 import { dialogBackdropProps } from './dialogBackdropProps'
 import {
   EMPTY_DATA_SOURCE,
-  countUniqueColumnValues,
   ensureUniqueParameterName,
   parseInlineData,
   sanitizeVarName,
@@ -68,7 +67,6 @@ import {
   normalizeParameterDataLookup,
 } from './scriptEditorImportModel'
 import {
-  formatDataSourceColumnLabel,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
   hasUnreviewedRawDraft,
@@ -85,20 +83,6 @@ type ScriptData = ScriptDefinition
 type DataSourceConfig = ScriptDataSource
 type ParameterConfig = ScriptParameterDefinition
 
-function getDataSourceFileName(source?: DataSourceConfig | null): string | null {
-  if (!source) return null
-  const path = (source.path || '').trim()
-  if (path) {
-    const parts = path.split(/[\\/]+/).filter(Boolean)
-    return parts[parts.length - 1] || path
-  }
-  const sourceName = (source.name || '').trim()
-  if (!sourceName) return null
-  if (/\.[A-Za-z0-9]+$/.test(sourceName)) return sourceName
-  const extension = (source.type || '').trim().toLowerCase()
-  return extension === 'csv' || extension === 'dat' ? `${sourceName}.${extension}` : sourceName
-}
-
 function getExternalDataSourceReference(source?: DataSourceConfig | null): string | null {
   if (!source || source.inline_data?.trim()) return null
   return source.path?.trim()
@@ -107,46 +91,11 @@ function getExternalDataSourceReference(source?: DataSourceConfig | null): strin
     || null
 }
 
-function getSelectedParameterHeaderDetails(
-  script: ScriptData,
-  selectedParameter: ParameterConfig | null,
-  selectedParameterIdx: number | null,
-) {
-  if (!selectedParameter || selectedParameterIdx === null) {
-    return {
-      title: 'Parameters',
-      token: '',
-      details: ['Select a parameter from the Parameters sidebar.'],
-    }
-  }
-
-  const parameterType = selectedParameter.type || 'list'
-  const parameterName = selectedParameter.name || `Parameter ${selectedParameterIdx + 1}`
-  const selectedSourceIndex = parameterType === 'file' || parameterType === 'list'
-    ? findDataSourceIndexByName(script.data_sources, selectedParameter.data_source)
-    : null
-  const selectedSource = selectedSourceIndex !== null ? script.data_sources?.[selectedSourceIndex] || null : null
-  const fileName = getDataSourceFileName(selectedSource)
-  const details = [
-    fileName,
-    selectedSource?.name && selectedSource.name !== fileName ? `Source ${selectedSource.name}` : '',
-    selectedParameter.column ? `Column ${selectedParameter.column}` : '',
-  ].filter(Boolean)
-
-  if (details.length === 0) {
-    details.push(formatParameterChoiceLabel('type', parameterType))
-  }
-
-  return {
-    title: `Parameter: ${parameterName}`,
-    token: selectedParameter.name ? `{{param.${selectedParameter.name}}}` : '',
-    details,
-  }
-}
-
 export interface ParameterDataDialogProps {
   section?: DataWorkspaceSection
   onSectionChange?: (section: DataWorkspaceSection) => void
+  userChoseSection?: boolean
+  onUserChoseSectionChange?: (chose: boolean) => void
   selectedSharedAlias?: string | null
   onSelectSharedAlias?: (alias: string | null) => void
   sharedUsage?: DataAliasUsage[]
@@ -213,6 +162,7 @@ export interface ParameterDataDialogProps {
   variant?: 'modal' | 'document'
   /** Show the saved draft without any way to change it (Debug). */
   readOnly?: boolean
+  onEditInAuthor?: () => void
   rawDrafts?: Record<string, DatasetRawDraft>
   onRawDraftsChange?: Dispatch<SetStateAction<Record<string, DatasetRawDraft>>>
   detailTab?: ParameterDetailTab
@@ -231,7 +181,10 @@ function DataWorkspaceNavButton({
   const badges = item.badges ?? (item.badge ? [item.badge] : [])
   return (
     <button type="button" aria-current={current ? 'true' : undefined} onClick={onClick}>
-      <strong>{item.label}</strong>
+      <span className="data-workspace-nav-top">
+        <strong>{item.label}</strong>
+        {item.typeChip && <span className="ux-type-chip">{item.typeChip}</span>}
+      </span>
       <small>{item.subtitle}</small>
       {badges.map(badge => <small key={badge} role="status">{badge}</small>)}
     </button>
@@ -295,14 +248,24 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const [showAddParameterDialog, setShowAddParameterDialog] = useState(false)
   const [internalSection, setInternalSection] = useState<DataWorkspaceSection>('parameters')
   const [internalSharedAlias, setInternalSharedAlias] = useState<string | null>(null)
-  const [userChoseSection, setUserChoseSection] = useState(false)
+  const [internalUserChoseSection, setInternalUserChoseSection] = useState(false)
+  const effectiveUserChoseSection = props.userChoseSection ?? internalUserChoseSection
   const [parameterSearch, setParameterSearch] = useState('')
+  const [fallbackDetailTab, setFallbackDetailTab] = useState<ParameterDetailTab | undefined>(undefined)
+  const activeDetailTab = controlledDetailTab ?? fallbackDetailTab
+  const handleDetailTabChange = (next: ParameterDetailTab) => {
+    setFallbackDetailTab(next)
+    onDetailTabChange?.(next)
+  }
   const [internalRawDrafts, setInternalRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
   const rawDrafts = controlledRawDrafts ?? internalRawDrafts
   const setRawDrafts = onRawDraftsChange ?? setInternalRawDrafts
   const activeSection = controlledSection ?? internalSection
   const setActiveSection = (next: DataWorkspaceSection, explicit = true) => {
-    if (explicit) setUserChoseSection(true)
+    if (explicit) {
+      setInternalUserChoseSection(true)
+      props.onUserChoseSectionChange?.(true)
+    }
     if (onSectionChange) onSectionChange(next)
     else setInternalSection(next)
   }
@@ -339,10 +302,6 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   }
   const selectedParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] || null : null
   const previousSelectedSourceRef = useRef<{ index: number; source: string } | null>(null)
-  const headerDetails = useMemo(
-    () => getSelectedParameterHeaderDetails(script, selectedParameter, selectedParameterIdx),
-    [script, selectedParameter, selectedParameterIdx],
-  )
   useEffect(() => {
     if (openDataEditor === null) return
     const sourceName = script.data_sources?.[openDataEditor]?.name
@@ -429,9 +388,9 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         sharedAlias: activeSharedAlias,
       },
       nav,
-      { preferNonEmpty: activeSection === 'parameters' && !userChoseSection },
+      { preferNonEmpty: activeSection === 'parameters' && !effectiveUserChoseSection },
     ),
-    [activeSection, activeSharedAlias, nav, openDataEditor, selectedParameterIdx, userChoseSection],
+    [activeSection, activeSharedAlias, effectiveUserChoseSection, nav, openDataEditor, selectedParameterIdx],
   )
   const selectedSourceIndexForParameter = findDataSourceIndexByName(script.data_sources, selectedParameter?.data_source)
 
@@ -444,17 +403,70 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         aria-label="Data and parameters"
       >
         <div className="parameter-workspace-toolbar">
-          <div><h3>Data and parameters</h3><p>Define parameters, edit this script&apos;s datasets, and see the shared data its scenarios supply.</p></div>
+          <div className="parameter-workspace-toolbar-lead">
+            <div className="ux-segmented-control" role="group" aria-label="Data workspace section">
+              <button
+                type="button"
+                className="ux-segmented-item"
+                aria-pressed={selection.section === 'parameters'}
+                onClick={() => setActiveSection('parameters')}
+              >
+                Parameters ({nav.counts.parameters})
+              </button>
+              <button
+                type="button"
+                className="ux-segmented-item"
+                aria-pressed={selection.section === 'datasets'}
+                onClick={() => setActiveSection('datasets')}
+              >
+                Datasets ({nav.counts.datasets})
+              </button>
+              {nav.counts.shared > 0 && (
+                <button
+                  type="button"
+                  className="ux-segmented-item"
+                  aria-pressed={selection.section === 'shared'}
+                  onClick={() => setActiveSection('shared')}
+                >
+                  Shared ({nav.counts.shared})
+                </button>
+              )}
+            </div>
+          </div>
           <div className="parameter-workspace-actions">
-            <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
-            <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={openAddParameterModal}>+ Add parameter</button>
-            <AddDatasetMenu
-              disabled={readOnly}
-              onNew={props.onAddDataset ? () => { props.onAddDataset!(); setActiveSection('datasets') } : undefined}
-              onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
-            />
-            {props.onMergeSources && <button type="button" className="btn btn-sm btn-secondary" disabled={readOnly || !props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>}
-            {props.toolbarActions}
+            {!readOnly ? (
+              <>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={!props.canUndoStructure} onClick={props.onUndoStructure}>Undo structural edit</button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={openAddParameterModal}>+ Add parameter</button>
+                {selection.section === 'parameters' && selectedParameter && props.onRemoveParameter && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => void requestRemoveParameter(selectedParameter.name, selectedParameterIdx ?? undefined)}
+                  >
+                    Delete parameter
+                  </button>
+                )}
+                <AddDatasetMenu
+                  onNew={props.onAddDataset ? () => { props.onAddDataset!(); setActiveSection('datasets') } : undefined}
+                  onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
+                />
+                {selection.section === 'datasets' && props.onMergeSources && (
+                  <button type="button" className="btn btn-sm btn-secondary" disabled={!props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>
+                )}
+                {props.toolbarActions}
+              </>
+            ) : (
+              <>
+                {props.onEditInAuthor && (
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={props.onEditInAuthor}>Edit in Author</button>
+                )}
+                {props.toolbarActions}
+              </>
+            )}
+            {onClose && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
+            )}
           </div>
         </div>
         <div className="parameter-workspace-layout">
@@ -509,27 +521,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
           </div>
           <div className="parameter-workspace-detail">
             {selection.section === 'parameters' && (
-              <>
-        <div className="editor-dialog-header">
-          <div className="parameter-data-selected-heading">
-            <h3 className="panel-title">
-              <span>{headerDetails.title}</span>
-              {headerDetails.token && <span className="cell-mono">{headerDetails.token}</span>}
-            </h3>
-            <p className="editor-dialog-subtitle">{headerDetails.details.join(' · ')}</p>
-          </div>
-          {selectedParameter && props.onRemoveParameter && (
-            <div className="parameter-dialog-actions">
-              <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => void requestRemoveParameter(selectedParameter.name, selectedParameterIdx ?? undefined)}>Delete parameter</button>
-            </div>
-          )}
-          {onClose && (
-            <div className="parameter-dialog-actions">
-              <button className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-            </div>
-          )}
-        </div>
-        <div className="editor-dialog-body">
+              <div className="editor-dialog-body">
           {!readOnly && pendingParameterDraft && (
             <ParameterDraftPanel
               draft={pendingParameterDraft}
@@ -543,8 +535,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             dataPoolLinking={props.dataPoolLinking}
             readOnly={readOnly}
             linkedColumns={props.dataPoolLinking?.linkedColumns}
-            detailTab={controlledDetailTab}
-            onDetailTabChange={onDetailTabChange}
+            detailTab={activeDetailTab}
+            onDetailTabChange={handleDetailTabChange}
             onInspectUsage={props.onInspectUsage}
             onShowUsesInSource={props.onShowUsesInSource}
             onOpenDataset={() => {
@@ -585,7 +577,6 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             script={script}
           />
         </div>
-              </>
             )}
             {selection.section === 'datasets' && (
               selection.datasetIndex === null
@@ -862,7 +853,7 @@ function AddParameterDialog({
                 <span className="cell-mono">{`{{param.${resolvedName}}}`}</span>
               </div>
               <div className="parameter-settings-grid">
-                <label>
+                <label data-parameter-field="name">
                   <span>Parameter name</span>
                   <input
                     aria-label="Parameter name"
@@ -871,7 +862,7 @@ function AddParameterDialog({
                     placeholder={defaultParameterName}
                   />
                 </label>
-                <label>
+                <label data-parameter-field="type">
                   <span>New parameter type</span>
                   <select
                     aria-label="New parameter type"
@@ -1109,9 +1100,14 @@ function ParameterDataDetail({
   onDetailTabChange,
   linkedColumns,
 }: ParameterDataDetailProps) {
-  const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>('info')
+  const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>(() => (readOnly ? 'data' : 'info'))
+  const [userChoseDetailTab, setUserChoseDetailTab] = useState(false)
   const detailTab = controlledDetailTab ?? internalDetailTab
-  const setDetailTab = onDetailTabChange ?? setInternalDetailTab
+  const setDetailTab = (next: ParameterDetailTab) => {
+    setUserChoseDetailTab(true)
+    if (onDetailTabChange) onDetailTabChange(next)
+    else setInternalDetailTab(next)
+  }
   if (!selectedParameter || selectedParameterIdx === null) {
     return (
       <div className="parameter-detail-panel empty">
@@ -1229,12 +1225,14 @@ function ParameterDataDetail({
     )
   }
 
-  const activeTab = detailTab === 'usage' ? 'usage' : detailTab === 'data' && isDataBacked ? 'data' : 'info'
+  const effectiveTab = readOnly && !controlledDetailTab && !userChoseDetailTab && isDataBacked ? 'data' : detailTab
+  const activeTab = effectiveTab === 'usage' ? 'usage' : effectiveTab === 'data' && isDataBacked ? 'data' : 'info'
 
   return (
     <div className="parameter-detail-panel">
+      {readOnly && <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />}
       {(
-        <TabList className="parameter-detail-tabs" role="tablist" aria-label="Parameter detail tabs" onKeyDown={handleTabKey}>
+        <TabList className="parameter-detail-tabs ux-underline-tabs" role="tablist" aria-label="Parameter detail tabs" onKeyDown={handleTabKey}>
           <button
             type="button"
             role="tab"
@@ -1257,7 +1255,7 @@ function ParameterDataDetail({
         </TabList>
       )}
       {activeTab === 'usage' && (() => {
-        const dslRanges = buildDslDocument({ script }).ranges
+        const dslRanges = buildDslDocument({ script }, { skipMetadataDescendants: true }).ranges
         const usages = parameterUsages(script, parameterName).map(usage => ({
           ...usage,
           actionName: parameterUsageActionName(script, usage.path),
@@ -1341,21 +1339,18 @@ function ParameterDataDetail({
         )
       })()}
       <section className="parameter-detail-info" aria-label="Parameter settings" role="tabpanel" hidden={activeTab !== 'info'}>
-        <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />
+        {!readOnly && <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />}
         <ParameterInfoPanel
           dataPoolLinking={dataPoolLinking}
           readOnly={readOnly}
-          columnIndexes={selectedColumnIndexes}
           dataSources={script.data_sources || []}
           onOpenDataset={onOpenDataset}
           onUpdateParameter={onUpdateParameter}
           parameter={selectedParameter}
           parameters={script.parameters || []}
-          parsed={selectedParsed}
           selectedParameterIdx={selectedParameterIdx}
           selectedSource={selectedSource}
           selectedSourceIndex={selectedSourceIndex}
-          summary={selectedSourceSummary}
           linkedColumns={linkedColumns}
         />
         <ParameterAllocationPreview key={`${selectedParameterIdx}:allocation`} script={script} parameter={selectedParameter} />
@@ -1371,104 +1366,104 @@ function ParameterDataDetail({
 
 interface ParameterInfoPanelProps {
   dataPoolLinking?: DataPoolLinking
-  columnIndexes: number[]
   dataSources: DataSourceConfig[]
   onOpenDataset?: () => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
   parameter: ParameterConfig
   parameters?: ParameterConfig[]
-  parsed: { columns: string[]; rows: string[][] } | null
   selectedParameterIdx: number | null
   selectedSource: DataSourceConfig | null
   selectedSourceIndex: number | null
-  summary: { rows: number; columns: number } | null
   readOnly?: boolean
   linkedColumns?: LinkedColumns
 }
 
 function ParameterInfoPanel({
   dataPoolLinking,
-  columnIndexes,
   dataSources,
   onOpenDataset,
   onUpdateParameter,
   parameter,
   parameters = [],
-  parsed,
   selectedParameterIdx,
   selectedSource,
   selectedSourceIndex,
-  summary,
   readOnly = false,
   linkedColumns,
 }: ParameterInfoPanelProps) {
   const { catalog } = useDslParameterCatalog()
   const parameterType = parameter.type || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const hasSource = Boolean(selectedSource && selectedSourceIndex !== null)
-  const delimited = isDelimitedDataSource(selectedSource)
-  const showsStats = isDataBacked && hasSource && Boolean(parsed && summary)
-  const statsUnavailable = Boolean(getExternalDataSourceReference(selectedSource)) || !delimited
-  const uniqueCount = parsed ? countUniqueColumnValues(parsed, columnIndexes) : 0
-  const mappedColumnLabel = parsed && columnIndexes.length
-    ? columnIndexes.map(idx => formatDataSourceColumnLabel(parsed.columns[idx], idx)).join(', ')
-    : '—'
-  const sourceFileLabel = selectedSource?.path || selectedSource?.storage_ref || selectedSource?.staged_asset || selectedSource?.name || parameter.data_source || '—'
   const sameLineOptions = getSameLineParameterOptions(parameters, selectedParameterIdx)
 
   return (
     <div className="parameter-info-panel">
-      <ParameterForm
-        mode="author"
-        disabled={readOnly}
-        parameter={parameter}
-        catalog={catalog}
-        dataSources={dataSources}
-        parameterNames={sameLineOptions.map(option => option.value)}
-        columnsForSource={source => referenceColumns(source, linkedColumns).columns}
-        sourceLabel={linkedSourceLabel}
-        fieldActions={dataPoolLinking && !readOnly && isDataBacked ? {
-          data_source: <LinkDataPoolForParameterButton
-            onLink={dataPoolLinking.onLinkForParameter && selectedParameterIdx !== null ? () => dataPoolLinking.onLinkForParameter!(selectedParameterIdx) : undefined}
-          />,
-          column: selectedSource && selectedSourceIndex !== null && isLinkedDataset(selectedSource)
-            ? <AddDataPoolColumnButton
-              key={`${selectedSourceIndex}:${selectedSource.pool_id || ''}:${parameter.name}`}
-              linking={dataPoolLinking}
-              source={selectedSource}
-              sourceIndex={selectedSourceIndex}
-              defaultColumn={parameter.name}
-              currentColumn={parameter.column || ''}
-              parameter={selectedParameterIdx !== null ? { index: selectedParameterIdx, name: parameter.name } : undefined}
-              onAdded={selectedParameterIdx === null ? column => onUpdateParameter('column', column) : undefined}
-            />
-            : null,
-        } : undefined}
-        nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
-        onChange={patch => {
-          for (const [field, value] of Object.entries(patch)) {
-            onUpdateParameter(field as keyof ParameterConfig, value)
-          }
-        }}
-      />
-
-      <section className="parameter-info-group" aria-label="Reference">
-        <h5 className="parameter-info-group-title">Reference</h5>
-        <table className="parameter-info-table">
-          <tbody>
-            <tr>
-              <th scope="row">Template token</th>
-              <td><span className="parameter-info-readonly cell-mono">{parameter.name ? `{{param.${parameter.name}}}` : 'Name this parameter to generate a template token'}</span></td>
-            </tr>
-            {isDataBacked && (
-              <tr>
-                <th scope="row">Source file</th>
-                <td><span className="parameter-info-readonly cell-mono">{sourceFileLabel}</span></td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </section>
+      {readOnly ? (
+        <dl className="parameter-debug-policy-strip" aria-label="Parameter policy summary">
+          <div>
+            <dt>Type</dt>
+            <dd>{formatParameterChoiceLabel('type', parameterType)}</dd>
+          </div>
+          {isDataBacked && (
+            <>
+              <div>
+                <dt>Data source</dt>
+                <dd>{selectedSource?.name || parameter.data_source || '—'}</dd>
+              </div>
+              <div>
+                <dt>Column</dt>
+                <dd>{parameter.column || '—'}</dd>
+              </div>
+              <div>
+                <dt>Selection</dt>
+                <dd>{formatParameterChoiceLabel('selection', parameter.selection || selectedSource?.strategy || 'sequential')}</dd>
+              </div>
+              <div>
+                <dt>Update cadence</dt>
+                <dd>{formatParameterChoiceLabel('update', parameter.update || 'each_iteration')}</dd>
+              </div>
+              <div>
+                <dt>Exhaustion</dt>
+                <dd>{formatParameterChoiceLabel('on_exhaustion', parameter.on_exhaustion || 'wrap')}</dd>
+              </div>
+            </>
+          )}
+        </dl>
+      ) : (
+        <ParameterForm
+          mode="author"
+          disabled={readOnly}
+          parameter={parameter}
+          catalog={catalog}
+          dataSources={dataSources}
+          parameterNames={sameLineOptions.map(option => option.value)}
+          columnsForSource={source => referenceColumns(source, linkedColumns).columns}
+          sourceLabel={linkedSourceLabel}
+          fieldActions={dataPoolLinking && !readOnly && isDataBacked ? {
+            data_source: <LinkDataPoolForParameterButton
+              onLink={dataPoolLinking.onLinkForParameter && selectedParameterIdx !== null ? () => dataPoolLinking.onLinkForParameter!(selectedParameterIdx) : undefined}
+            />,
+            column: selectedSource && selectedSourceIndex !== null && isLinkedDataset(selectedSource)
+              ? <AddDataPoolColumnButton
+                key={`${selectedSourceIndex}:${selectedSource.pool_id || ''}:${parameter.name}`}
+                linking={dataPoolLinking}
+                source={selectedSource}
+                sourceIndex={selectedSourceIndex}
+                defaultColumn={parameter.name}
+                currentColumn={parameter.column || ''}
+                parameter={selectedParameterIdx !== null ? { index: selectedParameterIdx, name: parameter.name } : undefined}
+                onAdded={selectedParameterIdx === null ? column => onUpdateParameter('column', column) : undefined}
+              />
+              : null,
+          } : undefined}
+          nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
+          onChange={patch => {
+            for (const [field, value] of Object.entries(patch)) {
+              onUpdateParameter(field as keyof ParameterConfig, value)
+            }
+          }}
+        />
+      )}
 
       {isDataBacked && selectedSource && selectedSourceIndex !== null && (
         <p className="parameter-scope-note">
@@ -1480,19 +1475,6 @@ function ParameterInfoPanel({
             </>
           )}
         </p>
-      )}
-      {showsStats && (
-        <section className="parameter-info-group">
-          <h5 className="parameter-info-group-title">Data statistics</h5>
-          <table className="parameter-info-table parameter-info-stats-table">
-            <tbody>
-              <tr><th scope="row">Record count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : groupThousands(summary?.rows ?? 0)}</td></tr>
-              <tr><th scope="row">Distinct mapped values</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : uniqueCount}</td></tr>
-              <tr><th scope="row">Columns</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.columns ?? 0)}</td></tr>
-              <tr><th scope="row">Mapped column</th><td className="cell-mono">{mappedColumnLabel}</td></tr>
-            </tbody>
-          </table>
-        </section>
       )}
     </div>
   )
@@ -1514,7 +1496,7 @@ function ParameterDraftPanel({
   onUpdateParameterDraftValue,
 }: ParameterDraftPanelProps) {
   return (
-    <div className="parameter-draft-panel">
+    <div className="parameter-draft-panel" data-parameter-draft="true">
       <div className="panel-title-row" style={{ marginBottom: 8 }}>
         <div>
           <strong style={{ display: 'block', marginBottom: 4 }}>Parameterize selection</strong>
@@ -1526,7 +1508,7 @@ function ParameterDraftPanel({
         </div>
       </div>
       <div className="parameter-draft-grid">
-        <label>
+        <label data-parameter-field="name">
           <span>Name</span>
           <input
             value={draft.requestedName}
@@ -1534,7 +1516,7 @@ function ParameterDraftPanel({
             placeholder="param_name"
           />
         </label>
-        <label>
+        <label data-parameter-field="values">
           <span>Value</span>
           <input
             value={draft.seedValue}

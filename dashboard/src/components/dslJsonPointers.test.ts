@@ -61,6 +61,58 @@ describe('buildDslDocument', () => {
     const actions = ranges.get('actions')!
     expect(actions.startLine).toBe(actions.endLine)
   })
+
+  it('fast-paths source_review and runtime_files while keeping metadata.import.preserved.* ranges by default', () => {
+    const script = {
+      name: 'Imported_Flow',
+      metadata: {
+        import: {
+          source: 'enterprise_script_archive',
+          preserved: {
+            browser_preferences: { headless: true, locale: 'en-US' },
+            runtime_files: { 'default.cfg': '[ThinkTime]\nFactor=1' },
+            source_review: {
+              source_files: [{ path: 'Action.c', content: 'web_url("Home", ...);' }],
+              mappings: [{ id: 'm1', target_path: 'actions[0]' }],
+            },
+          },
+        },
+      },
+      actions: [{ name: 'Home', type: 'GET' }],
+    }
+
+    const { text, ranges } = buildDslDocument(script)
+    expect(text).toBe(JSON.stringify(script, null, 2))
+    expect(lineRangeForTargetPath(ranges, 'metadata.import.preserved.browser_preferences')).toBeTruthy()
+    expect(ranges.get('metadata.import.preserved.source_review')).toBeTruthy()
+    expect(ranges.get('metadata.import.preserved.source_review.mappings[0]')).toBeUndefined()
+    expect(ranges.get('metadata.import.preserved.runtime_files')).toBeTruthy()
+  })
+
+  it('skips all metadata descendants when skipMetadataDescendants is enabled while matching JSON output', () => {
+    const wrapped = {
+      script: {
+        name: 'Wrapped_Flow',
+        metadata: {
+          import: {
+            source: 'har',
+            preserved: {
+              browser_preferences: { headless: true },
+            },
+          },
+        },
+        config: { base_url: 'https://example.test' },
+        actions: [{ name: 'Home', type: 'GET' }],
+      },
+    }
+
+    const { text, ranges } = buildDslDocument(wrapped, { skipMetadataDescendants: true })
+    expect(text).toBe(JSON.stringify(wrapped, null, 2))
+    expect(ranges.get('script.metadata')).toBeTruthy()
+    expect(ranges.get('script.metadata.import')).toBeUndefined()
+    expect(ranges.get('script.config.base_url')).toBeTruthy()
+    expect(ranges.get('script.actions[0]')).toBeTruthy()
+  })
 })
 
 describe('lineRangeForTargetPath', () => {

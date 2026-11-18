@@ -11,7 +11,7 @@ import { ParameterDatasetWorkspace } from './ParameterDatasetWorkspace'
 
 vi.mock('./ScriptEditorParameterDataSources', () => ({ ParameterDataEditor: () => null }))
 vi.mock('./DatasetSettings', () => ({ default: () => null }))
-vi.mock('./DatasetReadExplainer', () => ({ default: () => null }))
+vi.mock('./DatasetReadExplainer', () => ({ default: () => null, DatasetReadPopover: () => null }))
 
 const script: ScriptDefinition = {
   name: 's', version: '1', protocol: 'http', config: { base_url: 'https://example.test' } as ScriptDefinition['config'], actions: [],

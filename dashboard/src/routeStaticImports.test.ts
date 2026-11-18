@@ -51,48 +51,73 @@ function resolveSource(importer: string, specifier: string): string | undefined 
   return [joined, `${joined}.ts`, `${joined}.tsx`, `${joined}/index.ts`, `${joined}/index.tsx`].find(candidate => candidate in sources)
 }
 
-/** The import chain from entry to the first module that imports a forbidden package, or null. */
-function forbiddenImportChain(entry: string, forbidden: RegExp): string[] | null {
+/** Breadth-first search along static relative imports for an external pattern or local target module. */
+function findForbiddenImportChain(
+  entry: string,
+  options: { external?: RegExp; localTarget?: string },
+): string[] | null {
   const previous = new Map<string, string | null>([[entry, null]])
   const queue = [entry]
+  const buildChain = (leaf: string, module: string): string[] => {
+    const chain = [leaf]
+    for (let at: string | null = module; at; at = previous.get(at) ?? null) chain.unshift(at)
+    return chain
+  }
   while (queue.length > 0) {
     const module = queue.shift()!
     for (const specifier of staticSpecifiers(module, sources[module])) {
       if (!specifier.startsWith('.')) {
-        if (!forbidden.test(specifier)) continue
-        const chain = [specifier]
-        for (let at: string | null = module; at; at = previous.get(at) ?? null) chain.unshift(at)
-        return chain
+        if (options.external?.test(specifier)) return buildChain(specifier, module)
+      } else {
+        const resolved = resolveSource(module, specifier.split('?')[0])
+        if (resolved && resolved === options.localTarget) return buildChain(resolved, module)
+        if (resolved && !previous.has(resolved)) {
+          previous.set(resolved, module)
+          queue.push(resolved)
+        }
       }
-      const resolved = resolveSource(module, specifier.split('?')[0])
-      if (!resolved || previous.has(resolved)) continue
-      previous.set(resolved, module)
-      queue.push(resolved)
     }
   }
   return null
 }
 
+/** The import chain from entry to the first module that imports a forbidden package, or null. */
+function forbiddenImportChain(entry: string, forbidden: RegExp): string[] | null {
+  return findForbiddenImportChain(entry, { external: forbidden })
+}
+
+/** The import chain from entry to a forbidden local module path, or null. */
+function forbiddenLocalImportChain(entry: string, target: string): string[] | null {
+  return findForbiddenImportChain(entry, { localTarget: target })
+}
+
 const CODEMIRROR = /^(?:@codemirror\/|@lezer\/|@uiw\/(?:react-)?codemirror|codemirror(?:\/|$))/
 const CODEMIRROR_OR_THREE = new RegExp(`${CODEMIRROR.source}|^three(?:/|$)`)
+const VIRTUAL = /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/
 
 describe('route static imports', () => {
   it('resolves the route entries it guards', () => {
     expect(sources['/src/main.tsx']).toBeTruthy()
     expect(sources['/src/components/ScriptsPage.tsx']).toBeTruthy()
     expect(sources['/src/components/TestExecution.tsx']).toBeTruthy()
+    expect(sources['/src/components/scriptEditorRuntimeSettingsModel.ts']).toBeTruthy()
+    expect(sources['/src/components/runtime-settings/ScenarioOverrideFields.tsx']).toBeTruthy()
   })
 
   it('keeps CodeMirror and Three.js off the initial shell', () => {
     expect(forbiddenImportChain('/src/main.tsx', CODEMIRROR_OR_THREE)).toBeNull()
   })
 
-  it('keeps CodeMirror off the Scripts library route', () => {
+  it('keeps CodeMirror and virtual lists off the Scripts library route', () => {
     expect(forbiddenImportChain('/src/components/ScriptsPage.tsx', CODEMIRROR)).toBeNull()
+    expect(forbiddenImportChain('/src/components/ScriptsPage.tsx', VIRTUAL)).toBeNull()
   })
 
-  it('keeps CodeMirror and Three.js off the Test execution route', () => {
+  it('keeps CodeMirror, Three.js, virtual lists, and script-editor models off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', CODEMIRROR_OR_THREE)).toBeNull()
+    expect(forbiddenImportChain('/src/components/TestExecution.tsx', VIRTUAL)).toBeNull()
+    expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/scriptEditorRuntimeSettingsModel.ts')).toBeNull()
+    expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/runtime-settings/ScenarioOverrideFields.tsx')).toBeNull()
   })
 
   it('keeps the virtual list off the Test execution route', () => {

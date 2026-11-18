@@ -21,12 +21,14 @@ import { AuraEnvelopeDraftContext } from './AuraEnvelopeEditorDrafts'
 import { hasAuraEnvelopeDrafts, isAuraFormRequest, parseAuraFormEnvelope } from './auraEnvelopeModel'
 import { EditorTabFocusToggle } from './ScriptEditorTabFocus'
 import { editorTabFocusHint, useEditorTabMovesFocus } from './ScriptEditorTabFocusPreference'
+import { extractTemplateTokenAt, textareaSelectionHead } from './dslCursorContext'
 
-export function ActionBodyWorkspace({ action, index, path, parameters, script, onUpdate, onParameterize, onInspectReference }: {
+export function ActionBodyWorkspace({ action, index, path, parameters, script, onUpdate, onParameterize, onInspectReference, onTemplateTokenChange }: {
   action: ScriptActionDefinition; index: number; path: string; parameters: ScriptParameterDefinition[]; script?: ScriptDefinition
   onUpdate: (field: keyof ScriptActionDefinition, value: unknown) => void
   onParameterize: (draft: ActionEditorParameterDraft) => void
   onInspectReference?: (reference: string) => void
+  onTemplateTokenChange?: (token: string | null) => void
 }) {
   const viewRef = useRef<EditorView | null>(null)
   const [syntax, setSyntax] = useState(bodyLanguage(action))
@@ -39,6 +41,18 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
   const auraEnvelope = useMemo(() => (auraCandidate ? parseAuraFormEnvelope(action.body) : null), [action.body, auraCandidate])
   const [bodyMode, setBodyMode] = useState<'aura' | 'raw'>('aura')
   const effectiveBodyMode: 'aura' | 'raw' = auraEnvelope && bodyMode === 'aura' ? 'aura' : 'raw'
+  const rawCodeEditorActive = !action.body_multipart && effectiveBodyMode === 'raw'
+  useEffect(() => {
+    if (!rawCodeEditorActive) {
+      onTemplateTokenChange?.(null)
+    }
+  }, [onTemplateTokenChange, rawCodeEditorActive])
+  const clearNonBodyTemplateFocus = (target: EventTarget | null) => {
+    if (!onTemplateTokenChange || !(target instanceof Element)) return
+    if (target.matches('input, select, textarea') && !target.closest('[data-dsl-field="body"]')) {
+      onTemplateTokenChange(null)
+    }
+  }
   // Aura edits typed but not applied index the sub-actions of this body: a raw
   // edit leaves them no longer applying, so raw mode says so before one.
   const auraDraftOwner = useContext(AuraEnvelopeDraftContext)
@@ -64,6 +78,21 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
       ...bodyTemplateReferences(JSON.stringify(script || action)),
       ...['fn.uuid()', 'fn.timestamp.iso8601()', 'fake.email()'],
     ])).map(label => ({ label, type: 'variable', apply: `${label}}}` }))), [action, linkedColumns, parameters, scope, script])
+  const emitBodyTemplateAt = (
+    docLength: number,
+    sliceRange: (start: number, end: number) => string,
+    pos: number,
+  ) => {
+    if (!onTemplateTokenChange) return
+    const winStart = Math.max(0, pos - 96)
+    const winEnd = Math.min(docLength, pos + 96)
+    onTemplateTokenChange(extractTemplateTokenAt(sliceRange(winStart, winEnd), pos - winStart, false))
+  }
+  const syncTextareaBodyTemplateToken = (event: { target: EventTarget | null }) => {
+    if (!(event.target instanceof HTMLTextAreaElement)) return
+    const val = event.target.value
+    emitBodyTemplateAt(val.length, (start, end) => val.slice(start, end), textareaSelectionHead(event.target))
+  }
   const insertReference = (expression: string) => {
     setPicking(false)
     const view = viewRef.current
@@ -106,13 +135,13 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
   if (action.body_multipart) {
     // A multipart body needs at least one field; removing the last one goes
     // back to a plain body.
-    return <section className="center-document author-body-document" aria-label="Request body editor"><h3>{action.name} · Request body (multipart form)</h3><p>{path} · Changes are included in Save script.</p>
+    return <section className="center-document author-body-document" aria-label="Request body editor" data-dsl-field="body_multipart" onFocusCapture={event => clearNonBodyTemplateFocus(event.target)}><h3>{action.name} · Request body (multipart form)</h3><p>{path} · Changes are included in Save script.</p>
       <MultipartPartsEditor parts={action.body_multipart.parts || []} fileSources={fileSources} onChange={parts => onUpdate('body_multipart', parts.length > 0 ? { ...action.body_multipart, parts } : undefined)} />
-      <p><button className="btn btn-sm btn-secondary" type="button" onClick={() => onUpdate('body_multipart', undefined)}>Use a plain body instead</button></p>
+      <p><button className="btn btn-sm btn-secondary" type="button" data-dsl-field="body" onClick={() => onUpdate('body_multipart', undefined)}>Use a plain body instead</button></p>
     </section>
   }
-  return <section className="center-document author-body-document" aria-label="Request body editor"><h3>{action.name} · Request body</h3><p>{path} · Changes are included in Save script.</p>
-    {!action.body && !action.body_file && <p><button className="btn btn-sm btn-secondary" type="button" onClick={() => { onUpdate('body_encoding', undefined); onUpdate('body_multipart', { parts: [{ name: 'field_1', value: '' }] }) }}>Use multipart form fields</button></p>}
+  return <section className="center-document author-body-document" aria-label="Request body editor" onFocusCapture={event => clearNonBodyTemplateFocus(event.target)}><h3>{action.name} · Request body</h3><p>{path} · Changes are included in Save script.</p>
+    {!action.body && !action.body_file && <p><button className="btn btn-sm btn-secondary" type="button" data-dsl-field="body_multipart" onClick={() => { onTemplateTokenChange?.(null); onUpdate('body_encoding', undefined); onUpdate('body_multipart', { parts: [{ name: 'field_1', value: '' }] }) }}>Use multipart form fields</button></p>}
     {auraCandidate && (
       <div className="aura-envelope-mode-bar" role="group" aria-label="Aura body view">
         <div className="aura-envelope-mode-tabs">
@@ -122,7 +151,7 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
             aria-pressed={effectiveBodyMode === 'aura'}
             disabled={!auraEnvelope}
             title={!auraEnvelope ? 'This /aura body contains duplicate or non-JSON form fields and opens in Raw form body.' : undefined}
-            onClick={() => setBodyMode('aura')}
+            onClick={() => { onTemplateTokenChange?.(null); setBodyMode('aura') }}
           >
             Aura envelope
           </button>
@@ -156,8 +185,8 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
           This step has Aura envelope edits that are not applied. Apply them in Aura envelope first: editing the raw form body leaves them no longer applying, and they would have to be discarded.
         </p>}
         <div className="author-body-toolbar">
-          <label>Wire encoding<select aria-label="Wire encoding" value={knownBodyEncoding(action.body_encoding)?.value ?? action.body_encoding ?? ''} onChange={event => { onUpdate('body_encoding', event.target.value || undefined); if (event.target.value) setSyntax('text') }}>{BODY_ENCODING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value ? option.label : 'Text (as authored)'}</option>)}{action.body_encoding && !knownBodyEncoding(action.body_encoding) && <option value={action.body_encoding}>Preserved: {action.body_encoding}</option>}</select></label>
-          <label>Editor language<select aria-label="Editor language" value={syntax} onChange={e => { setSyntax(e.target.value as typeof syntax); setIssue('') }}><option value="text">Plain text</option><option value="json">JSON</option><option value="xml">XML</option></select></label>
+          <label data-dsl-field="body_encoding">Wire encoding<select aria-label="Wire encoding" value={knownBodyEncoding(action.body_encoding)?.value ?? action.body_encoding ?? ''} onChange={event => { onUpdate('body_encoding', event.target.value || undefined); if (event.target.value) setSyntax('text') }}>{BODY_ENCODING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.value ? option.label : 'Text (as authored)'}</option>)}{action.body_encoding && !knownBodyEncoding(action.body_encoding) && <option value={action.body_encoding}>Preserved: {action.body_encoding}</option>}</select></label>
+          <label>Editor language<select aria-label="Editor language" value={syntax} onChange={e => { onTemplateTokenChange?.(null); setSyntax(e.target.value as typeof syntax); setIssue('') }}><option value="text">Plain text</option><option value="json">JSON</option><option value="xml">XML</option></select></label>
           <button className="btn btn-sm btn-secondary" type="button" onClick={() => viewRef.current && openSearchPanel(viewRef.current)}>Find</button>
           <button className="btn btn-sm btn-secondary" type="button" onClick={validate}>Check syntax</button>
           <button className="btn btn-sm btn-secondary" type="button" onClick={format} disabled={syntax === 'text'}>Format body</button>
@@ -169,13 +198,21 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
           <EditorTabFocusToggle tabMovesFocus={tabMovesFocus} onChange={setTabMovesFocus} />
         </div>
         <p id="request-body-keyboard-hint">Editor language changes highlighting only. Formatting is explicit and can change whitespace. Content-Type remains in request headers. {editorTabFocusHint(tabMovesFocus, 'editor')}</p>
-        <div onContextMenu={event => {
+        <div data-dsl-field="body" onClickCapture={syncTextareaBodyTemplateToken} onInputCapture={syncTextareaBodyTemplateToken} onKeyUpCapture={syncTextareaBodyTemplateToken} onSelectCapture={syncTextareaBodyTemplateToken} onContextMenu={event => {
           const range = viewRef.current?.state.selection.main
           const selectedText = range ? (action.body || '').slice(range.from, range.to) : ''
           if (!range || !selectedText.trim()) return
           event.preventDefault()
           setMenu({ start: range.from, end: range.to, selectedText, x: event.clientX, y: event.clientY, existingName: /^{{\s*param\.([\w]+)\s*}}$/.exec(selectedText)?.[1] || null })
-        }}><CodeMirror theme="none" aria-label="Request body" value={action.body || ''} extensions={extensions} indentWithTab={!tabMovesFocus} onCreateEditor={view => { viewRef.current = view }} onUpdate={update => { if (update.selectionSet) setSelection({ from: update.state.selection.main.from, to: update.state.selection.main.to }) }} onChange={value => { onUpdate('body', value); setIssue('') }} basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: true }} /></div>
+        }}><CodeMirror theme="none" aria-label="Request body" value={action.body || ''} extensions={extensions} indentWithTab={!tabMovesFocus} onCreateEditor={view => { viewRef.current = view }} onUpdate={update => {
+          const { from, to, head } = update.state.selection.main
+          if (update.selectionSet) {
+            setSelection({ from, to })
+          }
+          if (update.selectionSet || update.docChanged || (update.focusChanged && update.view.hasFocus)) {
+            emitBodyTemplateAt(update.state.doc.length, (start, end) => update.state.sliceDoc(start, end), head)
+          }
+        }} onChange={value => { onUpdate('body', value); setIssue('') }} basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: true }} /></div>
         <ActionParameterMenu selectionState={menu} onOpenParameterEditor={parameterize} />
       </>
     )}

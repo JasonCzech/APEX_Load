@@ -123,15 +123,15 @@ describe('CanonicalRuntimeGroupRail', () => {
     expect(legend).toEqual(['Entry override', 'Scenario default', 'Script value', 'Engine default'])
   })
 
-  it('keeps the header to one line above one row of pills: chips, folded description with the legend, and search', async () => {
-    act(() => root.render(<CanonicalRuntimeGroupRail mode="debug" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
+  it('keeps the header to one line above one row of pills: chips, folded description with the legend in scenario mode, and search', async () => {
+    act(() => root.render(<CanonicalRuntimeGroupRail mode="scenario" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
     const header = container.querySelector('.runtime-canonical-header')!
     expect(Array.from(header.children).map(child => child.className.split(' ')[0])).toEqual([
       'runtime-canonical-header-meta',
       'runtime-canonical-group-search',
       'runtime-canonical-groups-rail',
     ])
-    // The value-source legend folds with the group description instead of taking its own row.
+    // In scenario mode the value-source legend folds with the group description instead of taking its own row.
     const about = container.querySelector<HTMLDetailsElement>('details[data-testid="runtime-editor-active-group-summary"]')!
     expect(about.open).toBe(false)
     expect(about.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeTruthy()
@@ -148,7 +148,7 @@ describe('CanonicalRuntimeGroupRail', () => {
     // gives way first, so they keep to one line instead of wrapping the
     // description under the chips: at a 768 px viewport the header's content
     // box is about 624 px and the chips with the description about 350 px.
-    const rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+    const rule = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
     expect(rule('.runtime-canonical-header-meta')).toMatch(/flex:\s*0 1 auto;/)
     const search = rule('.runtime-canonical-group-search')
     const searchBasis = Number(/flex:\s*1 1 (\d+)px;/.exec(search)?.[1])
@@ -191,10 +191,12 @@ describe('CanonicalRuntimeGroupRail', () => {
     }
   })
 
-  it('lists only the debug session layers in the debugger legend', () => {
-    act(() => root.render(<CanonicalRuntimeGroupRail mode="debug" protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
-    const legend = Array.from(container.querySelectorAll('[data-testid="runtime-settings-provenance-legend"] li')).map(item => item.getAttribute('data-provenance'))
-    expect(legend).toEqual(['session_override', 'script', 'engine_default'])
+  it('omits the active-group summary accordion in Script Editor author and debug modes', () => {
+    for (const mode of ['author', 'debug'] as const) {
+      act(() => root.render(<CanonicalRuntimeGroupRail mode={mode} protocol="http" currentGroupId="target_identity" onSelectGroup={() => {}} />))
+      expect(container.querySelector('[data-testid="runtime-editor-active-group-summary"]')).toBeNull()
+      expect(container.querySelector('[data-testid="runtime-settings-provenance-legend"]')).toBeNull()
+    }
   })
 
   it('names the layer the host edits in the mode badge', () => {

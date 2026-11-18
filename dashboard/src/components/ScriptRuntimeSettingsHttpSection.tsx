@@ -55,6 +55,8 @@ export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSection
    * timeouts, Security shows TLS, proxy and authentication).
    */
   httpTransportTabs: readonly HTTPTransportTabId[]
+  /** When set, hides all HTTP transport sub-panels except the active vertical tab while keeping them mounted. */
+  activeHttpTransportTab?: HTTPTransportTabId
   onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
 }
 
@@ -63,11 +65,12 @@ export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSection
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser scripts) the Playwright browser.
  */
-export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, httpTransportTabs, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
+export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, httpTransportTabs, activeHttpTransportTab, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
   const showTab = (tab: HTTPTransportTabId) => httpTransportTabs.includes(tab) && httpTransportTabIsAvailable(tab, script.protocol)
+  const panelHidden = (tab: HTTPTransportTabId) => (activeHttpTransportTab !== undefined && activeHttpTransportTab !== tab ? true : undefined)
   const isSoapScript = getRuntimeProtocolCapabilities(script.protocol).soap
   const httpVersionSettings = scriptHTTPVersionSettings(script.protocol, script.config.http?.version)
   // The policy the engine applies: an explicit config.http.version, else the
@@ -117,6 +120,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-request_defaults"
+            hidden={panelHidden('request_defaults')}
           >
             <h4 id="http-transport-heading-request_defaults" className="runtime-group-subsection-heading">
               {HTTP_TRANSPORT_PANEL_HEADINGS.request_defaults}
@@ -139,6 +143,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-session_cache"
+            hidden={panelHidden('session_cache')}
           >
             <h4 id="http-transport-heading-session_cache" className="runtime-group-subsection-heading">
               {HTTP_TRANSPORT_PANEL_HEADINGS.session_cache}
@@ -166,6 +171,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-timeouts"
+            hidden={panelHidden('timeouts')}
           >
             <h4 id="http-transport-heading-timeouts" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.timeouts}</h4>
             <div className="form-grid">
@@ -189,6 +195,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-connection"
+            hidden={panelHidden('connection')}
           >
             <h4 id="http-transport-heading-connection" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.connection}</h4>
             <div className="form-grid">
@@ -242,6 +249,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-tls"
+            hidden={panelHidden('tls')}
           >
             <h4 id="http-transport-heading-tls" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.tls}</h4>
             {tlsMaxVersionHttp3Warning && (
@@ -290,6 +298,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               className="settings-sub-group http-transport-tab-panel"
               role="group"
               aria-labelledby="http-transport-heading-proxy"
+              hidden={panelHidden('proxy')}
             >
               <h4 id="http-transport-heading-proxy" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.proxy}</h4>
               <div className="form-grid">
@@ -331,6 +340,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-authentication"
+            hidden={panelHidden('authentication')}
           >
             <h4 id="http-transport-heading-authentication" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.authentication}</h4>
             <div className="form-grid">
@@ -373,6 +383,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             className="settings-sub-group http-transport-tab-panel"
             role="group"
             aria-labelledby="http-transport-heading-browser"
+            hidden={panelHidden('browser')}
           >
             <h4 id="http-transport-heading-browser" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.browser}</h4>
             {/* The catalog files the Playwright settings under five groups; each

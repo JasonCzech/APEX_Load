@@ -8,8 +8,10 @@ import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfig
 import DebugSessionOverridesPanel from './DebugSessionOverridesPanel'
 import { isSessionOverridden, sessionOverrideValue, type DebugSessionOverrideDraft } from './debugSessionOverrides'
 import { partialRuntimeOverrideFromDraft } from './runtimeSettingsModel'
-import { DEBUG_OVERRIDE_FIELDS } from './debugSessionOverrideFields'
+import { DEBUG_OVERRIDE_FIELDS, debugOverrideSearchFields } from './debugSessionOverrideFields'
 import { effectiveRuntimeFieldLabel, hasCuratedRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
+import { canonicalGroupDescription } from './runtime-settings/canonicalRuntimeGroupSearch'
+import { getCanonicalRuntimeGroup } from './runtime-settings/canonicalRuntimeTaxonomy'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -411,25 +413,24 @@ describe('DebugSessionOverridesPanel', () => {
     expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]')).toBeTruthy()
   })
 
-  it('describes each group by the settings the session can override and searches that description', async () => {
-    // The group's label and description (the folded header also holds the value-source legend).
-    const summary = () => ['summary', '.runtime-canonical-group-description']
-      .map(selector => container.querySelector(`[data-testid="runtime-editor-active-group-summary"] ${selector}`)?.textContent ?? '')
-      .join(' ')
+  it('describes each group by the settings the session can override, omits the summary accordion in debug header, and searches those fields', async () => {
     await render(<Harness />)
+    expect(container.querySelector('[data-testid="runtime-editor-active-group-summary"]')).toBeNull()
     await selectGroup('transport_connections')
     // The full group description lists QUIC and other settings the debugger never offers.
-    expect(summary()).not.toMatch(/quic/i)
-    expect(summary()).toContain('Request timeout')
+    const transportDesc = canonicalGroupDescription(getCanonicalRuntimeGroup('transport_connections'), debugOverrideSearchFields('http'))
+    expect(transportDesc).not.toMatch(/quic/i)
+    expect(transportDesc).toContain('Request timeout')
     const search = container.querySelector<HTMLInputElement>('[data-testid="runtime-settings-canonical-group-search"]')!
-    // Every word of the shown description finds the group.
-    for (const word of summary().split(/[^A-Za-z]+/).filter(item => item.length > 3)) {
+    // Every word of the session-scoped group description finds the group.
+    for (const word of transportDesc.split(/[^A-Za-z]+/).filter(item => item.length > 3)) {
       await typeInto(search, word)
       expect(container.querySelector('[data-testid="runtime-settings-canonical-group-transport_connections"]'), word).toBeTruthy()
     }
     await typeInto(search, '')
     await selectGroup('protocol_behavior_session')
-    expect(summary()).toContain('Default headers')
+    const protocolDesc = canonicalGroupDescription(getCanonicalRuntimeGroup('protocol_behavior_session'), debugOverrideSearchFields('http'))
+    expect(protocolDesc).toContain('Default headers')
   })
 
   it('searches the default headers editor the panel renders for HTTP and nothing it hides', async () => {
@@ -500,5 +501,26 @@ describe('debug session override labels', () => {
     expect(shown('http.request_timeout_ms')).toBe('Request timeout (ms)')
     expect(shown('http.max_conns_per_host')).toBe('Maximum connections per host')
     expect(shown('think_time.mean_ms')).toBe('Mean delay (ms)')
+  })
+
+  it('places provenance pills inline immediately to the right of session override controls', async () => {
+    await render(<Harness />)
+    const baseUrlField = field('base_url')
+    expect(baseUrlField?.querySelector('.runtime-field-provenance')?.textContent).toBe('Script value')
+    expect(baseUrlField?.querySelector('input')?.getAttribute('aria-label')).toBe('Base URL')
+
+    await selectGroup('transport_connections')
+    const timeoutField = field('http.request_timeout_ms')
+    expect(timeoutField?.querySelector('.runtime-field-provenance')?.textContent).toBe('Engine default')
+    expect(timeoutField?.querySelector('input')?.getAttribute('aria-label')).toBe('Request timeout (ms)')
+
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const css = readFileSync(`${cwd}/src/components/DebugSessionOverridesPanel.css`, 'utf8') as string
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/)
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field > label,\s*\.debug-session-override-fields \.runtime-override-field > \.runtime-override-field-meta\s*\{\s*display:\s*contents;\s*\}/)
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field > label > :is\(input, select, textarea\)\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/)
+    expect(css).toMatch(/\.debug-session-override-fields \.runtime-override-field \.runtime-field-provenance\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;/)
   })
 })

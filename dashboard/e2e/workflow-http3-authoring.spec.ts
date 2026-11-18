@@ -118,6 +118,7 @@ test('HTTP/3 authoring: QUIC settings, field validation, capability note and the
     // A custom proxy keeps requests on TCP: the panel is disabled with the
     // reason, and exact HTTP/3 is refused at the version field.
     await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Security, proxy & auth/ }).click()
+    await runtime.getByRole('tab', { name: 'HTTP proxy', exact: true }).click()
     await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy mode$/ }) }).locator('select').selectOption('custom')
     await runtime.locator('label').filter({ has: page.locator('span', { hasText: /^Proxy server URL$/ }) }).locator('input').fill('http://proxy.example:3128')
     await page.getByRole('navigation', { name: 'Runtime settings sections' }).getByRole('button', { name: /Transport & connections/ }).click()

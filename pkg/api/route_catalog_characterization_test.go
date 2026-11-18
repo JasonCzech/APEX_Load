@@ -546,6 +546,7 @@ var accessRequirementGolden = map[string]string{
 	"GET /api/v1/dsl/config-catalog":                                  "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/scripts/import/settings/fields":                      "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/dsl/browser-emulation-catalog":                       "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/dsl/help-catalog":                                    "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"GET /api/v1/fleet/alerts":                                        "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"PATCH /api/v1/fleet/alerts/sample-id/ack":                        "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=65536 featureID=",
 	"GET /api/v1/fleet/capacity":                                      "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
@@ -996,4 +997,11 @@ var accessRequirementGolden = map[string]string{
 	"PUT /api/v1/scripts/sample-id":                                                                      "auth=false global=editor,project_admin,system_admin project=editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"PUT /api/v1/system/settings":                                                                        "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
 	"PUT /api/v1/tests/sample-id/report/annotations":                                                     "auth=false global=editor,project_admin,system_admin project=editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=0 featureID=",
+
+	// Runtime settings companion AI agent routes.
+	"GET /api/v1/ai/agent/status":                        "auth=false global=viewer,editor,project_admin,system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"PUT /api/v1/integrations/ai-agent/credentials":      "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"DELETE /api/v1/integrations/ai-agent/credentials":   "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/integrations/ai-agent/test-connection": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/ai/agent/chat":                         "auth=false global=editor,project_admin,system_admin project=editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=4194304 featureID=",
 }

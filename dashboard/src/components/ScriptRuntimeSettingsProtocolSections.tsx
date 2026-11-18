@@ -10,6 +10,8 @@ import ContentCheckRows from './runtimeTabs/ContentCheckRows'
 import { ParsedDraftTextarea } from './ParsedDraftText'
 import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
 import { CredentialField, KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
+import { isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
+import { isPasswordLikeFieldName } from './inspectorHeadersModel'
 import { jmsProviderForProtocol } from './scriptEditorHelpers'
 import { JMS_MESSAGE_VPN_HELP } from './runtime-settings/protocolOverrideFieldSpecs'
 import { SOAP_PASSWORD_TYPE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
@@ -844,6 +846,14 @@ export interface ImportedSourceRuntimeSectionProps {
   importedRuntimeDispositions: ImportedRuntimeDispositions
   importedDispositionSummary: { mapped: number; compatibility: number; nonApplicable: number; unclassified: number; total: number }
   runLogic?: ScriptDefinition['config']['run_logic']
+  onNavigateConfigField?: (fieldPath: string) => void
+  onOpenSourceMapping?: () => void
+}
+
+const LONG_INI_VALUE_CHARS = 120
+
+function isSensitiveIniKey(key: string): boolean {
+  return isSensitiveCredentialPreviewName(key) || isPasswordLikeFieldName(key)
 }
 
 // RunLogicBlockItem renders one imported run-logic block and its children.
@@ -872,18 +882,28 @@ export function ImportedSourceRuntimeSection({
   importedRuntimeDispositions,
   importedDispositionSummary,
   runLogic,
+  onNavigateConfigField,
+  onOpenSourceMapping,
 }: ImportedSourceRuntimeSectionProps) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
-  const [hiddenGroups, setHiddenGroups] = useState<Set<string>>(() => new Set())
   const groupCounts = new Map<string, number>()
+  let totalIniKeys = 0
   for (const sections of Object.values(importedRuntimeFiles)) {
     for (const [sectionName, keys] of Object.entries(sections)) {
       const count = Object.keys(keys).length
-      if (count > 0) groupCounts.set(sectionName, (groupCounts.get(sectionName) || 0) + count)
+      if (count > 0) {
+        groupCounts.set(sectionName, (groupCounts.get(sectionName) || 0) + count)
+        totalIniKeys += count
+      }
     }
   }
-  const groupNames = [...groupCounts.keys()].sort((left, right) => left.localeCompare(right))
+  const groupNames = [...groupCounts.keys()].sort((left, right) => left.trim().localeCompare(right.trim()))
+  const [hiddenGroups, setHiddenGroups] = useState<Set<string>>(() => (
+    totalIniKeys > 25 ? new Set(groupNames) : new Set()
+  ))
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({})
+  const [expandedLongKeys, setExpandedLongKeys] = useState<Record<string, boolean>>({})
   const selectedGroupCount = groupNames.filter(name => !hiddenGroups.has(name)).length
   const toggleGroup = (name: string) => setHiddenGroups(previous => {
     const next = new Set(previous)
@@ -891,6 +911,14 @@ export function ImportedSourceRuntimeSection({
     else next.add(name)
     return next
   })
+
+  const mappedConfigFields = Array.from(new Set(
+    Object.values(importedRuntimeDispositions).flatMap(sections =>
+      Object.values(sections).flatMap(keys =>
+        Object.values(keys).flatMap(item => (item.fields || []).filter(field => field.startsWith('config.'))),
+      ),
+    ),
+  )).sort()
 
   return (
     <div className={`settings-section ${runtimeSectionIsActive('imported_source') ? 'open' : ''}`}>
@@ -906,11 +934,6 @@ export function ImportedSourceRuntimeSection({
       </button>
       {runtimeSectionIsActive('imported_source') && (
         <div className="section-body">
-          {groupNames.length > 0 && <p className="new-test-inline-note">
-            Every runtime setting found in the imported LoadRunner archive, exactly as the source declared it, with the
-            disposition APEX Load applied. Mapped settings are editable in the sections on the left; compatibility-only and
-            not-applicable rows are preserved read-only so nothing from the source is silently dropped.
-          </p>}
           {runLogic?.blocks?.length ? (
             <section className="imported-runtime-run-order" aria-label="Imported run logic">
               <h4>Imported run logic</h4>
@@ -925,85 +948,183 @@ export function ImportedSourceRuntimeSection({
               <p>Implement branching or repetition in executable control-flow actions. Change action order in the Action editor.</p>
             </section>
           )}
-          {groupNames.length > 0 && <div className="imported-runtime-groups" role="group" aria-label="Imported runtime setting groups">
-            <div className="imported-runtime-groups-heading"><strong>Show groups</strong><span>{selectedGroupCount} of {groupNames.length} selected</span></div>
-            <div className="imported-runtime-group-actions"><button type="button" className="btn btn-sm btn-ghost" onClick={() => setHiddenGroups(new Set())} disabled={selectedGroupCount === groupNames.length}>All</button><button type="button" className="btn btn-sm btn-ghost" onClick={() => setHiddenGroups(new Set(groupNames))} disabled={selectedGroupCount === 0}>None</button></div>
-            <div className="imported-runtime-group-pills">{groupNames.map(name => <button type="button" key={name} className={`imported-runtime-group-pill ${hiddenGroups.has(name) ? '' : 'selected'}`} aria-pressed={!hiddenGroups.has(name)} onClick={() => toggleGroup(name)}>[{name}] <span>{groupCounts.get(name)}</span></button>)}</div>
-          </div>}
-          {groupNames.length > 0 && selectedGroupCount === 0 && <p className="imported-runtime-empty-groups" role="status">No groups selected. Choose a group or select All to show its settings.</p>}
-          <div className="parameter-sidebar-list">
-            {importedRuntimeFileNames.map(fileName => {
-              const sections = importedRuntimeFiles[fileName] || {}
-              const fileDispositions = importedRuntimeDispositions[fileName]
-              const selectedProfile = Boolean(fileDispositions)
-              const sectionNames = Object.keys(sections).filter(name => !hiddenGroups.has(name) && Object.keys(sections[name] || {}).length > 0).sort((left, right) => left.localeCompare(right))
-              if (sectionNames.length === 0) return null
-              return (
-                <section key={`imported-runtime-file-${fileName}`} className="imported-runtime-file">
-                <div className="imported-runtime-file-header">
-                  <strong>{fileName}</strong>
-                  <span className="repository-status-pill imported-runtime-file-tag">
-                    {selectedProfile ? 'Selected runtime profile' : 'Not selected at import — preserved only'}
-                  </span>
+          {onOpenSourceMapping ? (
+            <section className="imported-runtime-summary-card" aria-label="Imported runtime archive summary">
+              <div className="imported-runtime-summary-head">
+                <div>
+                  <h4>Preserved INI &amp; profile archive</h4>
+                  <p>
+                    {importedRuntimeFileNames.length} imported file{importedRuntimeFileNames.length === 1 ? '' : 's'} ({totalIniKeys} raw keys across {groupNames.length} section{groupNames.length === 1 ? '' : 's'}).
+                  </p>
                 </div>
-                {sectionNames.map(sectionName => {
-                  const keys = sections[sectionName] || {}
-                  const keyNames = Object.keys(keys).sort((left, right) => left.localeCompare(right))
-                  if (keyNames.length === 0) return null
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  data-testid="open-runtime-archive-button"
+                  onClick={onOpenSourceMapping}
+                >
+                  Inspect full INI archive in Source Mapping →
+                </button>
+              </div>
+              {mappedConfigFields.length > 0 && onNavigateConfigField && (
+                <div className="imported-runtime-mapped-chips" aria-label="Mapped runtime settings">
+                  <span>Mapped fields:</span>
+                  {mappedConfigFields.slice(0, 12).map(fieldPath => (
+                    <button
+                      key={fieldPath}
+                      type="button"
+                      className="ux-type-chip ux-type-chip--accent"
+                      onClick={() => onNavigateConfigField(fieldPath)}
+                    >
+                      {fieldPath.replace(/^config\./, '')}
+                    </button>
+                  ))}
+                  {mappedConfigFields.length > 12 && (
+                    <span className="ux-type-chip">+{mappedConfigFields.length - 12} more</span>
+                  )}
+                </div>
+              )}
+            </section>
+          ) : (
+            <>
+              {groupNames.length > 0 && <p className="new-test-inline-note">
+                Every runtime setting found in the imported LoadRunner archive, exactly as the source declared it, with the
+                disposition APEX Load applied. Mapped settings are editable in the sections on the left; compatibility-only and
+                not-applicable rows are preserved read-only so nothing from the source is silently dropped.
+              </p>}
+              {groupNames.length > 0 && <div className="imported-runtime-groups" role="group" aria-label="Imported runtime setting groups">
+                <div className="imported-runtime-groups-heading"><strong>Show groups</strong><span>{selectedGroupCount} of {groupNames.length} selected</span></div>
+                <div className="imported-runtime-group-actions"><button type="button" className="btn btn-sm btn-ghost" onClick={() => setHiddenGroups(new Set())} disabled={selectedGroupCount === groupNames.length}>All</button><button type="button" className="btn btn-sm btn-ghost" onClick={() => setHiddenGroups(new Set(groupNames))} disabled={selectedGroupCount === 0}>None</button></div>
+                <div className="imported-runtime-group-pills">{groupNames.map(name => <button type="button" key={name} className={`imported-runtime-group-pill ${hiddenGroups.has(name) ? '' : 'selected'}`} aria-pressed={!hiddenGroups.has(name)} onClick={() => toggleGroup(name)}>[{name.trim() || 'General'}] <span>{groupCounts.get(name)}</span></button>)}</div>
+              </div>}
+              {groupNames.length > 0 && selectedGroupCount === 0 && <p className="imported-runtime-empty-groups" role="status">No groups selected. Choose a group or select All to show its settings.</p>}
+              <div className="parameter-sidebar-list">
+                {importedRuntimeFileNames.map(fileName => {
+                  const sections = importedRuntimeFiles[fileName] || {}
+                  const fileDispositions = importedRuntimeDispositions[fileName]
+                  const selectedProfile = Boolean(fileDispositions)
+                  const sectionNames = Object.keys(sections).filter(name => !hiddenGroups.has(name) && Object.keys(sections[name] || {}).length > 0).sort((left, right) => left.trim().localeCompare(right.trim()))
+                  if (sectionNames.length === 0) return null
                   return (
-                    <div key={`imported-runtime-${fileName}-${sectionName}`} className="section-body imported-runtime-section">
-                      <h5 className="panel-title cell-mono imported-runtime-section-title">[{sectionName}]</h5>
-                      <div className="script-parameter-table-wrap imported-runtime-table-wrap">
-                        <table className="script-parameter-table imported-runtime-table" data-table-pagination="off">
-                          <colgroup>
-                            <col className="imported-runtime-col-key" />
-                            <col className="imported-runtime-col-value" />
-                            <col className="imported-runtime-col-disposition" />
-                          </colgroup>
-                          <thead>
-                            <tr>
-                              <th scope="col">Setting</th>
-                              <th scope="col">Source value</th>
-                              <th scope="col">Disposition</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {keyNames.map(key => {
-                              const disposition: ImportedRuntimeSettingDisposition | undefined = fileDispositions?.[sectionName]?.[key]
-                              const dispositionTone = disposition?.status === 'mapped'
-                                ? 'healthy'
-                                : disposition?.status === 'compatibility_only'
-                                  ? 'warning'
-                                  : disposition?.status === 'unclassified' || !disposition
-                                    ? 'danger'
-                                    : ''
-                              const tooltip = [
-                                disposition?.note,
-                                disposition?.fields?.length ? `Destination: ${disposition.fields.join(', ')}` : '',
-                                disposition?.parity_id ? `Parity entry: ${disposition.parity_id}` : '',
-                              ].filter(Boolean).join('\n')
-                              return (
-                                <tr key={`imported-runtime-${fileName}-${sectionName}-${key}`}>
-                                  <td className="cell-mono imported-runtime-key">{key}</td>
-                                  <td className="cell-mono imported-runtime-value">{keys[key] === '' ? <em>(empty)</em> : keys[key]}</td>
-                                  <td>
-                                    <span className={`repository-status-pill imported-runtime-disposition ${dispositionTone}`} title={tooltip || undefined}>
-                                      {selectedProfile ? formatRuntimeDispositionLabel(disposition) : 'Preserved (profile not selected)'}
-                                    </span>
-                                  </td>
-                                </tr>
-                              )
-                            })}
-                          </tbody>
-                        </table>
+                    <section key={`imported-runtime-file-${fileName}`} className="imported-runtime-file">
+                      <div className="imported-runtime-file-header">
+                        <strong>{fileName}</strong>
+                        <span className="repository-status-pill imported-runtime-file-tag">
+                          {selectedProfile ? 'Selected runtime profile' : 'Not selected at import — preserved only'}
+                        </span>
                       </div>
-                    </div>
+                      {sectionNames.map(sectionName => {
+                        const keys = sections[sectionName] || {}
+                        const keyNames = Object.keys(keys).sort((left, right) => left.localeCompare(right))
+                        if (keyNames.length === 0) return null
+                        const trimmedSectionName = sectionName.trim() || 'General'
+                        return (
+                          <div key={`imported-runtime-${fileName}-${sectionName}`} className="section-body imported-runtime-section">
+                            <h5 className="panel-title cell-mono imported-runtime-section-title">[{trimmedSectionName}]</h5>
+                            <div className="script-parameter-table-wrap imported-runtime-table-wrap">
+                              <table className="script-parameter-table imported-runtime-table" data-table-pagination="off">
+                                <colgroup>
+                                  <col className="imported-runtime-col-key" />
+                                  <col className="imported-runtime-col-value" />
+                                  <col className="imported-runtime-col-disposition" />
+                                </colgroup>
+                                <thead>
+                                  <tr>
+                                    <th scope="col">Setting</th>
+                                    <th scope="col">Source value</th>
+                                    <th scope="col">Disposition</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {keyNames.map(key => {
+                                    const disposition: ImportedRuntimeSettingDisposition | undefined = fileDispositions?.[sectionName]?.[key]
+                                    const dispositionTone = disposition?.status === 'mapped'
+                                      ? 'healthy'
+                                      : disposition?.status === 'compatibility_only'
+                                        ? 'warning'
+                                        : disposition?.status === 'unclassified' || !disposition
+                                          ? 'danger'
+                                          : ''
+                                    const tooltip = [
+                                      disposition?.note,
+                                      disposition?.fields?.length ? `Destination: ${disposition.fields.join(', ')}` : '',
+                                      disposition?.parity_id ? `Parity entry: ${disposition.parity_id}` : '',
+                                    ].filter(Boolean).join('\n')
+                                    const rowId = `${fileName}:${sectionName}:${key}`
+                                    const rawValue = keys[key] ?? ''
+                                    const sensitive = isSensitiveIniKey(key) && rawValue !== ''
+                                    const isRevealed = Boolean(revealedKeys[rowId])
+                                    const isLong = rawValue.length > LONG_INI_VALUE_CHARS
+                                    const isExpanded = Boolean(expandedLongKeys[rowId])
+                                    const shownValue = sensitive && !isRevealed
+                                      ? '••••••'
+                                      : (isLong && !isExpanded ? `${rawValue.slice(0, LONG_INI_VALUE_CHARS)}…` : rawValue)
+                                    const clickableFields = onNavigateConfigField
+                                      ? (disposition?.fields || []).filter(field => field.startsWith('config.'))
+                                      : []
+                                    return (
+                                      <tr key={`imported-runtime-${fileName}-${sectionName}-${key}`}>
+                                        <td className="cell-mono imported-runtime-key">{key}</td>
+                                        <td className="cell-mono imported-runtime-value">
+                                          {rawValue === '' ? <em>(empty)</em> : (
+                                            <div className="imported-runtime-value-cell">
+                                              <span>{shownValue}</span>
+                                              {sensitive && (
+                                                <button
+                                                  type="button"
+                                                  className="btn btn-sm btn-ghost"
+                                                  aria-pressed={isRevealed}
+                                                  aria-label={`${isRevealed ? 'Hide' : 'Reveal'} value for ${key}`}
+                                                  onClick={() => setRevealedKeys(prev => ({ ...prev, [rowId]: !prev[rowId] }))}
+                                                >
+                                                  {isRevealed ? 'Hide' : 'Reveal'}
+                                                </button>
+                                              )}
+                                              {(!sensitive || isRevealed) && isLong && (
+                                                <button
+                                                  type="button"
+                                                  className="btn btn-sm btn-ghost"
+                                                  aria-expanded={isExpanded}
+                                                  onClick={() => setExpandedLongKeys(prev => ({ ...prev, [rowId]: !prev[rowId] }))}
+                                                >
+                                                  {isExpanded ? 'Collapse' : 'Expand'}
+                                                </button>
+                                              )}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td>
+                                          <div className="imported-runtime-disposition-cell">
+                                            <span className={`repository-status-pill imported-runtime-disposition ${dispositionTone}`} title={tooltip || undefined}>
+                                              {selectedProfile ? formatRuntimeDispositionLabel(disposition) : 'Preserved (profile not selected)'}
+                                            </span>
+                                            {clickableFields.map(fieldPath => (
+                                              <button
+                                                key={fieldPath}
+                                                type="button"
+                                                className="ux-type-chip ux-type-chip--accent"
+                                                onClick={() => onNavigateConfigField?.(fieldPath)}
+                                              >
+                                                Open {fieldPath.replace(/^config\./, '')} →
+                                              </button>
+                                            ))}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    )
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </section>
                   )
                 })}
-                </section>
-              )
-            })}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

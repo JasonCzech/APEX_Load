@@ -22,6 +22,26 @@ import {
 } from './settingsPageFormatters'
 import type { CapacitySettingsSubsectionId, SettingsSectionId } from './settingsSectionLayout'
 
+export type AIAgentProviderId = 'openai_compatible' | 'anthropic' | 'gemini'
+
+export const AI_AGENT_DEFAULT_BASE_URLS: Record<AIAgentProviderId, string> = {
+  openai_compatible: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+}
+
+export function normalizeAIAgentProviderId(provider?: string): string {
+  const normalized = (provider ?? 'openai_compatible').trim().toLowerCase().replace(/-/g, '_')
+  return normalized || 'openai_compatible'
+}
+
+export function defaultAIAgentBaseUrlForProvider(provider?: string): string {
+  const normalized = normalizeAIAgentProviderId(provider)
+  if (normalized === 'anthropic') return AI_AGENT_DEFAULT_BASE_URLS.anthropic
+  if (normalized === 'gemini') return AI_AGENT_DEFAULT_BASE_URLS.gemini
+  return AI_AGENT_DEFAULT_BASE_URLS.openai_compatible
+}
+
 export const DEFAULT_SETTINGS: DashboardSystemSettings = {
   general: {
     api_endpoint: ':8080',
@@ -141,6 +161,17 @@ export const DEFAULT_SETTINGS: DashboardSystemSettings = {
     api_base_url: '',
     scope: '',
     timeout_seconds: 30,
+  },
+  ai_agent: {
+    enabled: false,
+    provider: 'openai_compatible',
+    base_url: 'https://api.openai.com/v1',
+    model: '',
+    api_key_env_var: '',
+    ca_cert_file: '',
+    system_prompt: '',
+    timeout_seconds: 30,
+    max_tokens: 2048,
   },
   client_app: {
     availability: 'disabled',
@@ -849,6 +880,52 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       push('integrations', 'powerbi', 'powerbi.timeout_seconds', 'Power BI timeout must be an integer between 1 and 60 seconds.')
     }
   }
+  if (settings.ai_agent) {
+    const ai = settings.ai_agent
+    const provider = normalizeAIAgentProviderId(ai.provider)
+    if (provider !== 'openai_compatible' && provider !== 'anthropic' && provider !== 'gemini') {
+      push('integrations', 'ai-agent', 'ai_agent.provider', 'AI agent provider must be openai_compatible, anthropic, or gemini.')
+    }
+    const baseUrl = ai.base_url?.trim() || ''
+    if (!baseUrl) {
+      push('integrations', 'ai-agent', 'ai_agent.base_url', 'AI agent base URL is required.')
+    } else {
+      try {
+        const parsed = new URL(baseUrl)
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          push('integrations', 'ai-agent', 'ai_agent.base_url', 'AI agent base URL must use http or https.')
+        } else if (parsed.username || parsed.password) {
+          push('integrations', 'ai-agent', 'ai_agent.base_url', 'AI agent base URL must not contain embedded credentials.')
+        } else if (parsed.search || parsed.hash) {
+          push('integrations', 'ai-agent', 'ai_agent.base_url', 'AI agent base URL must not include a query string or fragment.')
+        }
+      } catch {
+        push('integrations', 'ai-agent', 'ai_agent.base_url', 'AI agent base URL must be a valid http or https URL.')
+      }
+    }
+    const timeout = ai.timeout_seconds ?? 30
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 120) {
+      push('integrations', 'ai-agent', 'ai_agent.timeout_seconds', 'AI agent timeout must be an integer between 1 and 120 seconds.')
+    }
+    const maxTokens = ai.max_tokens ?? 2048
+    if (!Number.isInteger(maxTokens) || maxTokens < 64 || maxTokens > 8192) {
+      push('integrations', 'ai-agent', 'ai_agent.max_tokens', 'AI agent max tokens must be an integer between 64 and 8192.')
+    }
+    const maxTemperature = provider === 'anthropic' ? 1 : 2
+    if (ai.temperature !== undefined && (!Number.isFinite(ai.temperature) || ai.temperature < 0 || ai.temperature > maxTemperature)) {
+      push('integrations', 'ai-agent', 'ai_agent.temperature', `AI agent temperature must be a number between 0 and ${maxTemperature}.`)
+    }
+    const envVar = ai.api_key_env_var?.trim() || ''
+    if (envVar && !/^APEXLOAD_[A-Za-z0-9_]+$/.test(envVar)) {
+      push('integrations', 'ai-agent', 'ai_agent.api_key_env_var', 'Environment variable name must start with APEXLOAD_ and use letters, digits, or underscores.')
+    }
+    if ((ai.system_prompt?.length || 0) > 4000) {
+      push('integrations', 'ai-agent', 'ai_agent.system_prompt', 'Administrator system prompt must not exceed 4000 characters.')
+    }
+    if (ai.enabled && !ai.model?.trim()) {
+      push('integrations', 'ai-agent', 'ai_agent.model', 'Model name is required when AI agent is enabled.')
+    }
+  }
   const clientAppAvailability = settings.client_app?.availability || 'disabled'
   if (clientAppAvailability !== 'enabled' && clientAppAvailability !== 'disabled') {
     push('general', 'platform', 'client_app.availability', 'Desktop client availability must be enabled or disabled.')
@@ -967,6 +1044,15 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.powerbi,
       enabled: Boolean(settings.powerbi?.enabled),
       timeout_seconds: Number(settings.powerbi?.timeout_seconds || DEFAULT_SETTINGS.powerbi!.timeout_seconds),
+    },
+    ai_agent: {
+      ...DEFAULT_SETTINGS.ai_agent!,
+      ...settings.ai_agent,
+      enabled: Boolean(settings.ai_agent?.enabled),
+      provider: normalizeAIAgentProviderId(settings.ai_agent?.provider || DEFAULT_SETTINGS.ai_agent!.provider),
+      base_url: settings.ai_agent?.base_url?.trim() || defaultAIAgentBaseUrlForProvider(settings.ai_agent?.provider || DEFAULT_SETTINGS.ai_agent!.provider),
+      timeout_seconds: Number(settings.ai_agent?.timeout_seconds || DEFAULT_SETTINGS.ai_agent!.timeout_seconds),
+      max_tokens: Number(settings.ai_agent?.max_tokens || DEFAULT_SETTINGS.ai_agent!.max_tokens),
     },
     client_app: {
       ...DEFAULT_SETTINGS.client_app,

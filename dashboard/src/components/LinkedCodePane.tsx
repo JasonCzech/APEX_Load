@@ -12,6 +12,7 @@ import { type GutterStatus } from './sourceMappingModel'
 import { apexCodeMirrorTheme } from './codeMirrorTheme'
 import { apexDslSemanticHighlighting } from './apexDslSemanticHighlighting'
 import { routeLinkedCodePaneWheel } from './linkedCodePaneWheel'
+import { shouldWrapScriptJsonLines } from './scriptEditorJsonModel'
 
 // Effect + field that hold the "linked" line range highlighted from the other
 // pane. Updated imperatively (see the effect below) so changing the selection
@@ -171,6 +172,7 @@ export default function LinkedCodePane({
 }: Props) {
   const offset = contextLines != null && fullRange ? Math.max(0, fullRange.startLine - contextLines - 1) : 0
   const value = contextLines != null && fullRange ? fullValue.split('\n').slice(offset, fullRange.endLine + contextLines).join('\n') : fullValue
+  const effectiveWrapLines = wrapLines && shouldWrapScriptJsonLines(value)
   const activeRange = fullRange ? { startLine: fullRange.startLine - offset, endLine: fullRange.endLine - offset } : null
   const gutterStatuses = useMemo(() => fullStatuses ? new Map([...fullStatuses].map(([line, status]) => [line - offset, status])) : undefined, [fullStatuses, offset])
   const offsetRef = useRef(offset)
@@ -230,7 +232,7 @@ export default function LinkedCodePane({
       linkedRangeField,
       filterDecorationsField,
       scrollWithinPane,
-      ...(wrapLines ? [EditorView.lineWrapping] : []),
+      ...(effectiveWrapLines ? [EditorView.lineWrapping] : []),
       EditorView.editable.of(false),
       EditorView.contentAttributes.of({
         role: 'textbox',
@@ -259,7 +261,7 @@ export default function LinkedCodePane({
       exts.push(statusGutter(gutterStatuses))
     }
     return exts
-  }, [language, semanticMode, gutterStatuses, wrapLines, offset, ariaLabel])
+  }, [language, semanticMode, gutterStatuses, effectiveWrapLines, offset, ariaLabel])
 
   // Apply the linked-line highlight and scroll it into view whenever the active
   // range (or the underlying document) changes. Depend on the range's line

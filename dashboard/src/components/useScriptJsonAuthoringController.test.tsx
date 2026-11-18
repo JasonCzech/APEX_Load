@@ -330,6 +330,106 @@ describe('useScriptJsonAuthoringController', () => {
     expect(workCounts.reserialize).toBe(0)
   })
 
+  it('compares captured changeJsonDraft callbacks against the latest formattedScriptJson ref', async () => {
+    let capturedChangeJsonDraft: ((value: string) => void) | null = null
+    let latestDirty = false
+    function StaleCallbackHarness() {
+      const [structured, setStructured] = useState(() => script('Before'))
+      const [jsonText, setJsonText] = useState(() => formatScriptJson(structured))
+      const [jsonDirty, setJsonDirty] = useState(false)
+      const [, setError] = useState('')
+      const [, setSuccess] = useState('')
+      latestDirty = jsonDirty
+      const controller = useScriptJsonDraftController({
+        jsonDirty,
+        jsonText,
+        script: structured,
+        setError,
+        setJsonDirty,
+        setJsonText,
+        setScript: setStructured,
+        setSuccess,
+        onInvalidDraft: () => {},
+      })
+      if (!capturedChangeJsonDraft) {
+        capturedChangeJsonDraft = controller.changeJsonDraft
+      }
+      return (
+        <div>
+          <span data-testid="dirty">{String(jsonDirty)}</span>
+          <button type="button" onClick={() => setStructured(script('After'))}>Update script</button>
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<StaleCallbackHarness />))
+    const staleFormatted = formatScriptJson(script('Before'))
+    await act(async () => (container.querySelector('button') as HTMLButtonElement).click())
+    const updatedFormatted = formatScriptJson(script('After'))
+
+    await act(async () => {
+      capturedChangeJsonDraft?.(staleFormatted)
+    })
+    expect(latestDirty).toBe(true)
+
+    await act(async () => {
+      capturedChangeJsonDraft?.(updatedFormatted)
+    })
+    expect(latestDirty).toBe(false)
+  })
+
+  it('uses latest formattedScriptJson and jsonText refs in captured resetJsonDraft, formatJsonDraft, and applyJsonDraft callbacks', async () => {
+    let capturedReset: (() => void) | null = null
+    let capturedFormat: (() => void) | null = null
+    let capturedApply: (() => void) | null = null
+    let latestState = { jsonText: '', structuredName: '' }
+
+    function StaleActionsHarness() {
+      const [structured, setStructured] = useState(() => script('First'))
+      const [jsonText, setJsonText] = useState(() => formatScriptJson(structured))
+      const [jsonDirty, setJsonDirty] = useState(false)
+      const [, setError] = useState('')
+      const [, setSuccess] = useState('')
+      latestState = { jsonText, structuredName: structured.name }
+      const controller = useScriptJsonDraftController({
+        jsonDirty,
+        jsonText,
+        script: structured,
+        setError,
+        setJsonDirty,
+        setJsonText,
+        setScript: setStructured,
+        setSuccess,
+        onInvalidDraft: () => {},
+      })
+      if (!capturedReset) {
+        capturedReset = controller.resetJsonDraft
+        capturedFormat = controller.formatJsonDraft
+        capturedApply = controller.applyJsonDraft
+      }
+      return (
+        <div>
+          <button type="button" onClick={() => setStructured(script('Second'))}>Next</button>
+          <button type="button" onClick={() => {
+            setJsonText('{"script":{"name":"Edited","version":"1.0.0","protocol":"http","config":{},"actions":[]}}')
+            setJsonDirty(true)
+          }}>Dirty</button>
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<StaleActionsHarness />))
+    await act(async () => (Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Next')!).click())
+    await act(async () => { capturedReset?.() })
+    expect(JSON.parse(latestState.jsonText).script.name).toBe('Second')
+
+    await act(async () => (Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Dirty')!).click())
+    await act(async () => { capturedFormat?.() })
+    expect(latestState.jsonText).toContain('\n  "script":')
+    await act(async () => { capturedApply?.() })
+    expect(latestState.structuredName).toBe('Edited')
+  })
+
   it('coordinates parameter-reference and line-jump navigation', async () => {
     await act(async () => root.render(<NavigationHarness />))
     const buttons = Array.from(container.querySelectorAll('button'))

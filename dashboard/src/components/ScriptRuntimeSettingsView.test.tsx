@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
-import { ScriptRuntimeSettingsSidebar, ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
+import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
+import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -400,16 +401,27 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     { protocol: 'http/2', version: '1.1', expected: 'HTTP/1.1 required', selection: '1.1' },
     { protocol: 'http/1.1', version: 'HTTP/2.0', expected: 'HTTP/2 required (no fallback)', selection: '2' },
     { protocol: 'http/2', version: '  ', expected: 'Auto-negotiate (HTTP/2 or HTTP/1.1)', selection: 'existing-auto' },
-  ])('aligns the summary and global select for $protocol setting $version', ({ protocol, version, expected, selection }) => {
+  ])('aligns the help sidebar and global select for $protocol setting $version', async ({ protocol, version, expected, selection }) => {
     const onUpdateField = vi.fn()
     const script: ScriptDefinition = { name: 'Version settings', version: '1', protocol, config: { base_url: '', http: { version } }, actions: [] }
     act(() => root.render(<>
-      <ScriptRuntimeSettingsSidebar script={script} parityEntries={[]} readiness={null} />
+      <ScriptRuntimeSettingsSidebar script={script} parityEntries={[]} selectedFieldPath="config.http.version" />
       <ScriptRuntimeSettingsView activeHTTPTransportTab="connection" activeSection="http" canEditProtocol={false}
         onSave={vi.fn()} onSelectHTTPTransportTab={vi.fn()} onSelectSection={vi.fn()} onUpdateField={onUpdateField}
         onUpdateProtocol={vi.fn()} saveDisabled saving={false} script={script} />
     </>))
-    expect(container.querySelector('.utility-list')?.textContent).toContain(`HTTP version: ${expected}`)
+    await act(async () => {
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const helpCard = container.querySelector('[data-testid="runtime-field-help"]')
+    expect(helpCard?.textContent).toContain('config.http.version')
+    const expectedHelpValue = version === undefined || version === ''
+      ? 'Unset (uses default)'
+      : version.trim() === ''
+        ? JSON.stringify(version)
+        : version
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe(expectedHelpValue)
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select')).find(item => item.parentElement?.textContent?.includes('HTTP version'))!
     expect(select.value).toBe(selection)
     expect(select.getAttribute('aria-invalid')).toBe('false')
@@ -420,26 +432,32 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(Array.from(select.options).filter(option => !option.disabled).map(option => option.value)).toEqual(['', '1.1', '2', 'auto+h3', '3'])
   })
 
-  it('summarizes think time and log level like the other summaries and lists HTTP rows only for HTTP replay scripts', () => {
-    const summaryText = (script: ScriptDefinition) => {
-      act(() => root.render(<ScriptRuntimeSettingsSidebar script={script} parityEntries={[]} readiness={null} />))
-      return Array.from(container.querySelectorAll('.utility-list-item')).map(item => item.textContent)
+  it('shows protocol-aware help overview counts and selected field help for think time, log level, and proxy fields', async () => {
+    const renderHelp = async (script: ScriptDefinition, selectedFieldPath?: string, activeGroupId?: 'security_proxy_auth' | 'think_time') => {
+      act(() => root.render(<ScriptRuntimeSettingsSidebar script={script} parityEntries={[]} activeGroupId={activeGroupId} selectedFieldPath={selectedFieldPath} />))
+      await act(async () => {
+        await Promise.resolve()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      return container.querySelector('#script-details-panel, [data-testid="runtime-field-help"], [data-testid="runtime-help-overview"]')?.textContent ?? ''
     }
-    const http = summaryText({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '', think_time: { type: 'gaussian', mean_ms: 3000 }, log: { level: 'extended' } }, actions: [] } as ScriptDefinition)
-    expect(http).toContain('Think time: Gaussian · 3000 ms (3 s) × 1')
-    expect(http).toContain('Log level: Extended')
-    expect(http.some(item => item?.startsWith('HTTP version:'))).toBe(true)
-    expect(http).toContain('Proxy: Default')
 
-    const browser = summaryText({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { server: 'http://proxy:3128' } } }, actions: [] } as ScriptDefinition)
-    expect(browser).toContain('Think time: No think-time delay')
-    expect(browser).toContain('Log level: Standard')
-    expect(browser.some(item => item?.startsWith('HTTP version:'))).toBe(false)
-    expect(browser).toEqual(expect.arrayContaining(['Proxy: Browser proxy configured']))
-    expect(browser).not.toContain('Proxy: Default')
+    const httpThink = await renderHelp({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '', think_time: { type: 'gaussian', mean_ms: 3000 }, log: { level: 'extended' } }, actions: [] } as ScriptDefinition, 'config.think_time.type')
+    expect(httpThink).toContain('gaussian')
+    const httpLog = await renderHelp({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '', log: { level: 'extended' } }, actions: [] } as ScriptDefinition, 'config.log.level')
+    expect(httpLog).toContain('extended')
 
-    const kafka = summaryText({ name: 'Orders', version: '1', protocol: 'kafka', config: { base_url: '' }, actions: [] } as ScriptDefinition)
-    expect(kafka.some(item => item?.startsWith('HTTP version:') || item?.startsWith('Proxy:'))).toBe(false)
+    const browserProxy = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { server: 'http://proxy:3128' } } }, actions: [] } as ScriptDefinition, 'config.browser.proxy.server')
+    expect(browserProxy).toContain('Set')
+    expect(browserProxy).not.toContain('http://proxy:3128')
+
+    const unsetBrowserProxy = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '' }, actions: [] } as ScriptDefinition, 'config.browser.proxy.server')
+    expect(unsetBrowserProxy).toContain('Not set')
+
+    const kafkaSecurity = await renderHelp({ name: 'Orders', version: '1', protocol: 'kafka', config: { base_url: '' }, actions: [] } as ScriptDefinition, undefined, 'security_proxy_auth')
+    expect(kafkaSecurity).toContain('Security, proxy & auth')
+    const httpSecurity = await renderHelp({ name: 'Api', version: '1', protocol: 'http', config: { base_url: '' }, actions: [] } as ScriptDefinition, undefined, 'security_proxy_auth')
+    expect(kafkaSecurity).not.toEqual(httpSecurity)
   })
 
   it.each([null, 'auto', '1.0', 2, {}, []].map(value => ({ value })))('retains malformed global $value visibly until an intentional edit', ({ value }) => {

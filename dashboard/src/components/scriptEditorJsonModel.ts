@@ -28,7 +28,7 @@ export type JsonDraftParseResult =
   | { ok: false; message: string }
 
 export type ScriptJsonStatus = 'synced' | 'dirty' | 'invalid'
-export type ScriptJsonSidebarTab = 'insights' | 'auto-params' | 'details'
+export type ScriptJsonSidebarTab = 'insights' | 'auto-params' | 'details' | 'help' | 'agent'
 
 export const SCRIPT_JSON_DEFAULT_COMPANION_TAB: ScriptJsonSidebarTab = 'insights'
 

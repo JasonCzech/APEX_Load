@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 801,
+    "routes": 807,
     "public": 31,
-    "protected": 770,
-    "rbac": 765,
+    "protected": 776,
+    "rbac": 771,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 801,
+    "green": 807,
     "partial": 0,
     "missing": 0
   },
@@ -28,6 +28,61 @@
       "anonymous_assertion": "route is registered without HTTP auth middleware",
       "role_assertion": "not applicable to public route",
       "allowed_roles": {}
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/agent/chat",
+      "operation_id": "handleAIAgentChat",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/agent/status",
+      "operation_id": "handleGetAIAgentStatus",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin",
+          "viewer"
+        ],
+        "project": [
+          "editor",
+          "project_admin",
+          "viewer"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "read",
+      "conditions": [
+        "project_id supplied"
+      ]
     },
     {
       "method": "GET",
@@ -4609,6 +4664,28 @@
       "service_account_scope": "read"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/dsl/help-catalog",
+      "operation_id": "handleDSLHelpCatalog",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin",
+          "viewer"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "read"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/dsl/parameter-allocation-preview",
       "operation_id": "handlePreviewParameterAllocation",
@@ -5718,6 +5795,63 @@
       "anonymous_assertion": "route is registered without HTTP auth middleware",
       "role_assertion": "not applicable to public route",
       "allowed_roles": {}
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/integrations/ai-agent/credentials",
+      "operation_id": "handleDeleteAIAgentCredentials",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/ai-agent/credentials",
+      "operation_id": "handlePutAIAgentCredentials",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/ai-agent/test-connection",
+      "operation_id": "handleTestAIAgentConnection",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "write"
     },
     {
       "method": "GET",

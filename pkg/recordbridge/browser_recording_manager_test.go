@@ -1424,6 +1424,9 @@ func TestBrowserHTTPServiceAndConversionScrubSensitiveContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start raw session: %v", err)
 	}
+	if fakeRaw.opts.ScrubSensitive || fakeRaw.opts.Scrubber != nil {
+		t.Fatalf("raw session recorder options = (ScrubSensitive=%v, Scrubber=%v), want (false, nil)", fakeRaw.opts.ScrubSensitive, fakeRaw.opts.Scrubber != nil)
+	}
 	stopRec := httptest.NewRecorder()
 	stopReq := httptest.NewRequest(http.MethodPost, "/api/v1/browser-recorder/sessions/"+startedRaw.ID+"/stop", nil)
 	stopReq.SetPathValue("id", startedRaw.ID)
@@ -1472,6 +1475,9 @@ func TestBrowserHTTPServiceAndConversionScrubSensitiveContract(t *testing.T) {
 	svcScrub.HandleStartBrowserRecording(startRec, startReq)
 	if startRec.Code != http.StatusCreated || strings.Contains(startRec.Body.String(), "start-query-secret") || strings.Contains(startRec.Body.String(), "name-secret") {
 		t.Fatalf("scrubbed start response leaked secret: status=%d body=%s", startRec.Code, startRec.Body.String())
+	}
+	if !fakeScrub.opts.ScrubSensitive || fakeScrub.opts.Scrubber == nil {
+		t.Fatalf("scrub_sensitive session recorder options = (ScrubSensitive=%v, Scrubber=%v), want (true, non-nil)", fakeScrub.opts.ScrubSensitive, fakeScrub.opts.Scrubber != nil)
 	}
 	var startedEnvelope struct {
 		Session BrowserRecordingSession `json:"session"`

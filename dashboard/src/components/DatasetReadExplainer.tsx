@@ -1,8 +1,10 @@
-import { useMemo } from 'react'
+import { useEffect, useId, useMemo } from 'react'
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { DATA_ROW_STRATEGY_HELP, STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { scriptDataUsage, type DataAliasUsage } from './scriptDataUsageModel'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
+import { useAnchoredPopover } from './ux/useAnchoredPopover'
+import './ux/ux.css'
 
 type ScriptParameter = NonNullable<ScriptDefinition['parameters']>[number]
 
@@ -63,6 +65,8 @@ export interface DatasetReadExplainerProps {
   source: ScriptDataSource
   dataUsage?: DataAliasUsage[]
   onShowParameter: (index: number) => void
+  /** Omit the outer region landmark and heading when rendered inside an explicit dialog wrapper. */
+  hideHeading?: boolean
 }
 
 export default function DatasetReadExplainer({
@@ -70,6 +74,7 @@ export default function DatasetReadExplainer({
   source,
   dataUsage,
   onShowParameter,
+  hideHeading = false,
 }: DatasetReadExplainerProps) {
   const sourceKey = normalizeParameterDataLookup(source.name)
   const mappedParameters = useMemo(
@@ -99,18 +104,24 @@ export default function DatasetReadExplainer({
   const strategyHelp = DATA_ROW_STRATEGY_HELP[strategy] || ''
   const hasAnyConsumer = mappedParameters.length > 0 || Boolean(directUsage) || forEachLoops.length > 0
 
+  const fileBody = (
+    <p>Steps read this file&apos;s content as <code>{`{{file.${source.name}}}`}</code>. It has no rows.</p>
+  )
+
   if (sourceType === 'file') {
+    if (hideHeading) {
+      return <div className="dataset-read-explainer">{fileBody}</div>
+    }
     return (
       <section className="dataset-read-explainer" aria-label={`How ${source.name} is read`}>
         <h4>How this data is read</h4>
-        <p>Steps read this file&apos;s content as <code>{`{{file.${source.name}}}`}</code>. It has no rows.</p>
+        {fileBody}
       </section>
     )
   }
 
-  return (
-    <section className="dataset-read-explainer" aria-label={`How ${source.name} is read`}>
-      <h4>How this data is read</h4>
+  const datasetBody = (
+    <>
       {!hasAnyConsumer && (
         <p className="parameter-info-help">Nothing in this script reads this dataset yet.</p>
       )}
@@ -178,6 +189,78 @@ export default function DatasetReadExplainer({
       <p className="parameter-info-help">
         A scenario data binding with the alias <code>{source.name}</code> replaces this dataset for that scenario&apos;s runs.
       </p>
+    </>
+  )
+
+  if (hideHeading) {
+    return <div className="dataset-read-explainer">{datasetBody}</div>
+  }
+
+  return (
+    <section className="dataset-read-explainer" aria-label={`How ${source.name} is read`}>
+      <h4>How this data is read</h4>
+      {datasetBody}
     </section>
+  )
+}
+
+/**
+ * Anchored non-blocking dialog trigger showing how parameters, direct data
+ * references, and for-each loops consume the active dataset.
+ */
+export function DatasetReadPopover({
+  script,
+  source,
+  dataUsage,
+  onShowParameter,
+}: Omit<DatasetReadExplainerProps, 'hideHeading'>) {
+  const { open, position, toggle, close, containerRef, triggerRef, panelRef } = useAnchoredPopover({ align: 'end' })
+  const panelId = useId()
+  const titleId = useId()
+
+  useEffect(() => {
+    if (open) panelRef.current?.focus()
+  }, [open, panelRef])
+
+  return (
+    <div ref={element => { containerRef.current = element }} className="ux-info-popover dataset-read-popover">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="btn btn-sm btn-secondary"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={toggle}
+      >
+        How this data is read
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          id={panelId}
+          className="ux-info-popover-panel dataset-read-popover-panel"
+          role="dialog"
+          aria-labelledby={titleId}
+          tabIndex={-1}
+          style={position || undefined}
+        >
+          <div className="dataset-read-popover-header">
+            <h4 id={titleId} className="ux-info-popover-title">How this data is read</h4>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => close(true)}>Close</button>
+          </div>
+          <DatasetReadExplainer
+            script={script}
+            source={source}
+            dataUsage={dataUsage}
+            hideHeading
+            onShowParameter={index => {
+              close(false)
+              onShowParameter(index)
+            }}
+          />
+        </div>
+      )}
+    </div>
   )
 }

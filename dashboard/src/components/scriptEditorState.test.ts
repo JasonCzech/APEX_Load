@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
 import {
+  cloneScriptForHistory,
   cloneScriptForImportBaseline,
   continuesEditBurst,
   createScriptEditorDispatchers,
@@ -185,5 +186,57 @@ describe('continuesEditBurst', () => {
     const tracked = { key: 'a', at: 0, before: s1, after: s2 }
     expect(continuesEditBurst(tracked, 'a', 100, s2)).toBe(true)
     expect(continuesEditBurst(tracked, 'a', 100, s3)).toBe(false)
+  })
+})
+
+describe('cloneScriptForHistory and metadata key order sensitivity', () => {
+  it('shares immutable metadata while preserving key order and deep-cloning script body', () => {
+    const metadata = { import: { source: 'enterprise_script_archive', preserved: { raw: 'large' } } }
+    const orderedSource = {
+      name: 'Ordered',
+      version: '1.0.0',
+      protocol: 'http',
+      metadata,
+      config: { base_url: 'https://example.test' },
+      actions: [{ name: 'Home', type: 'GET', target: '/', headers: {}, body: '' }],
+      parameters: [],
+      data_sources: [],
+    } as unknown as ScriptDefinition
+
+    const cloned = cloneScriptForHistory(orderedSource)
+    expect(cloned.metadata).toBe(metadata)
+    expect(cloned.actions).not.toBe(orderedSource.actions)
+    expect(Object.keys(cloned)).toEqual(Object.keys(orderedSource))
+  })
+
+  it('detects top-level metadata key-position changes even when metadata reference is shared', () => {
+    const sharedMetadata = { import: { source: 'har', preserved: {} } }
+    const metadataFirst = {
+      name: 'Flow',
+      version: '1.0.0',
+      protocol: 'http',
+      metadata: sharedMetadata,
+      config: { base_url: 'https://example.test' },
+      actions: [],
+    } as unknown as ScriptDefinition
+    const metadataLast = {
+      name: 'Flow',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      metadata: sharedMetadata,
+    } as unknown as ScriptDefinition
+
+    const initial = createScriptEditorState(metadataFirst)
+    const updated = scriptEditorReducer(initial, {
+      type: 'document/edit',
+      update: () => metadataLast,
+      time: 100,
+    })
+
+    expect(updated).not.toBe(initial)
+    expect(updated.documentHistory.editorHistory.past).toHaveLength(1)
+    expect(Object.keys(updated.documentHistory.script)).toEqual(Object.keys(metadataLast))
   })
 })

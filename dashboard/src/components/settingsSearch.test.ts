@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { matchesSettingsSearch, settingsDestination, settingsSearchControl, SETTINGS_DESTINATIONS } from './settingsNavigation'
+import { settingsDestination, SETTINGS_DESTINATIONS } from './settingsNavigation'
+import { matchesSettingsSearch, settingsSearchControl } from './settingsPageNavigation'
 describe('Settings search', () => {
  it.each(['theme', 'DARK', 'word wrap', 'rows', 'motion', '  appearance  '])('finds personal controls for %s', query => {
   expect(SETTINGS_DESTINATIONS.filter(item => matchesSettingsSearch(item, query)).map(item => item.id)).toContain('preferences')

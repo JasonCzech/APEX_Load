@@ -16,7 +16,7 @@ test('archive, restore, dependency admission and retained deleted history', asyn
   const scenarioId = await seedScenario(request, workspace, scriptId, `${name} scenario`)
   await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`); await page.reload()
   // History lives on the right side of the editor toolbar and opens loaded.
-  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await page.getByRole('button', { name: 'Script history', exact: true }).click()
   const historyDialog = page.getByRole('dialog', { name: `History · ${name}` })
   const history = historyDialog.getByRole('region', { name: 'Object history' })
   await expect(history).toContainText('Created by')

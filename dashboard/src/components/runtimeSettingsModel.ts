@@ -1363,7 +1363,7 @@ function overridePathShape(path: string): OverridePathShape | undefined {
 
 /** True when `field` names a single map or env key. A key is opaque (it may hold
  * dots), so it covers only itself (backend runtimeOverridePathIsMapKey). */
-function isMapKeyOverridePath(field: string): boolean {
+export function isMapKeyOverridePath(field: string): boolean {
   const kind = overridePathShape(field)?.kind
   return kind === 'map_key' || kind === 'env_key'
 }

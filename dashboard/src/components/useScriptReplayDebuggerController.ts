@@ -33,7 +33,7 @@ import {
   type ScriptPhaseActionRow,
 } from './scriptEditorWorkbench'
 
-export type DebuggerTab = 'request' | 'browser' | 'variables' | 'run-config'
+export type DebuggerTab = 'request' | 'browser' | 'variables' | 'run-config' | 'help' | 'agent'
 export type DebuggerBottomTab = 'console' | 'timeline' | 'problems'
 
 export function selectDebugEvents(

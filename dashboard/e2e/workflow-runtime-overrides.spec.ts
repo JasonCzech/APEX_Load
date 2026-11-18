@@ -230,3 +230,46 @@ test('the canonical group rail moves between groups in Author and in the scenari
   await expect(page.getByTestId('runtime-editor-mode-badge').first()).toHaveText('Runtime overrides')
   await walkRail()
 })
+
+test('Author Runtime settings Help companion rail shows group overview and contextual rich help for TLS', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const script = await seedResultsScript(request, workspace, 'Runtime_Help_HTTP', 'http://127.0.0.1:1')
+
+  await page.goto(`/#/scripts?mode=edit&scriptId=${script}&${scopeQuery(workspace)}`)
+  await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+
+  const sidebar = page.locator('#script-details-panel')
+  await expect(sidebar.locator('.side-pane-header')).toContainText('Help')
+  const overview = sidebar.getByTestId('runtime-help-overview')
+  await expect(overview).toBeVisible()
+  await expect(overview).toContainText('Target & identity')
+
+  await page.getByTestId('runtime-settings-canonical-group-security_proxy_auth').click()
+  await expect(overview).toContainText('Security, proxy & auth')
+
+  const tlsTab = page.getByRole('tab', { name: 'HTTP TLS', exact: true })
+  if (await tlsTab.isVisible()) {
+    await tlsTab.click()
+  }
+
+  const minTlsSelect = page.locator('[data-catalog-path="config.http.tls.min_version"] select')
+  await minTlsSelect.scrollIntoViewIfNeeded()
+  await minTlsSelect.focus()
+
+  const fieldHelp = sidebar.getByTestId('runtime-field-help')
+  await expect(fieldHelp).toBeVisible()
+  await expect(fieldHelp).toContainText('Minimum TLS version')
+  await expect(fieldHelp).toContainText('config.http.tls.min_version')
+  await expect(fieldHelp).toContainText('Implications')
+  for (const version of ['1.0', '1.1', '1.2', '1.3']) {
+    await expect(sidebar.getByTestId(`runtime-help-option-${version}`)).toBeVisible()
+  }
+  await expect(sidebar.getByTestId('runtime-help-option-1.2')).toHaveAttribute('data-current', 'true')
+
+  await sidebar.getByRole('button', { name: 'Group overview', exact: true }).click()
+  await expect(overview).toBeVisible()
+  await expect(overview).toContainText('Security, proxy & auth')
+})

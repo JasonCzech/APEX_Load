@@ -1,0 +1,1282 @@
+package dsl
+
+// extendedConfigRichHelpEntries provides authored contextual help for the core,
+// transport, security, timing, run-logic, and diagnostic config catalog paths.
+var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
+	// --- target_identity ---
+	{
+		Path:         "config.native_services.live_tables",
+		WhatItDoes:   "Declares the named Live Tables (`{{table}}`) and operations (`pop`, `push`, `update`, etc.) required when this script executes.",
+		Implications: "Allows pre-run validation and dashboard planning to verify bound queue/table aliases before dispatching VUsers across distributed generators.",
+	},
+	{
+		Path:         "config.sampler_schedules",
+		WhatItDoes:   "Defines shared rate-shaping schedules referenced by individual action pacing IDs.",
+		Implications: "Use when specific endpoints or polling actions must follow an independent rate schedule inside an iteration without slowing the rest of the VUser flow.",
+	},
+	{
+		Path:         "config.jmeter.profile",
+		WhatItDoes:   "Records the source-engine compatibility profile preserved when importing a JMeter test plan.",
+		Implications: "Metadata for import provenance and parity auditing; editing protocol-native APEX Load fields supersedes JMeter compatibility defaults.",
+	},
+	{
+		Path:         "config.jmeter.source_plan_id",
+		WhatItDoes:   "Identifies the originating JMeter `.jmx` Test Plan node from which this script was converted.",
+		Implications: "Used for source traceability and re-import mapping; does not change runtime traffic generation.",
+	},
+	{
+		Path:         "config.jmeter.source_group_id",
+		WhatItDoes:   "Identifies the specific JMeter Thread Group element that produced this APEX Load script.",
+		Implications: "Helps operators correlate imported scenarios back to multi-thread-group JMeter test plans during validation.",
+	},
+	{
+		Path:         "config.jmeter.timezone",
+		WhatItDoes:   "IANA timezone identifier preserved for imported JMeter `__time` and date formatting functions.",
+		Implications: "Ensures time-stamped payloads behave consistently with the original JMeter environment regardless of generator pod TZ.",
+	},
+	{
+		Path:         "config.jmeter.context_confirmed",
+		WhatItDoes:   "Marks that an operator has reviewed and confirmed the imported JMeter execution and messaging context.",
+		Implications: "Imported plans requiring operator confirmation should be verified in Shakeout before running at production VUser scale.",
+	},
+	{
+		Path:         "config.jmeter.configuration_id",
+		WhatItDoes:   "Associates this script with a named broker or client configuration element extracted from the source JMeter plan.",
+		Implications: "Audit identifier linking generated config back to its original JMeter Config Element.",
+	},
+	{
+		Path:         "config.jmeter.producer_lifecycle",
+		WhatItDoes:   "Captures the JMS/Kafka messaging producer reuse model imported from JMeter.",
+		Implications: "Creating producers per action inflates connection churn and broker handshake overhead compared with per-thread or shared lifecycles.",
+		OptionNotes: map[string]string{
+			"per_thread":    "Reuses one producer instance per VUser thread across iterations.",
+			"per_iteration": "Creates and closes the producer on every iteration boundary.",
+			"per_action":    "Creates a fresh producer for every messaging step (highest handshake overhead).",
+			"shared":        "Shares a pooled producer instance across multiple virtual users.",
+		},
+	},
+	{
+		Path:         "config.jmeter.sample_timing",
+		WhatItDoes:   "Defines which acknowledgement boundary marks the end of a measured messaging sampler.",
+		Implications: "Switch carefully between `send_only` and `round_trip` when comparing legacy JMeter latency baselines.",
+		OptionNotes: map[string]string{
+			"send_only":  "Stops the timer as soon as the outbound message leaves the client buffer.",
+			"broker_ack": "Measures through broker acknowledgement of message persistence or enqueue.",
+			"round_trip": "Measures full request-reply latency including waiting for the correlated response.",
+		},
+	},
+	{
+		Path:         "config.websocket.origin",
+		WhatItDoes:   "Sets the HTTP `Origin` header sent during the WebSocket `Upgrade` handshake.",
+		Implications: "Required by WebSocket gateways and CSRF-protected servers that enforce allowed WebSocket origins; leave unset if the server does not check `Origin`.",
+	},
+	{
+		Path:         "config.grpc.authority",
+		WhatItDoes:   "Overrides the HTTP/2 `:authority` pseudo-header transmitted on outbound gRPC calls.",
+		Implications: "Useful when routing through IP addresses, port-forwards, or multi-tenant proxies where TLS SNI or `:authority` virtual routing must match the upstream service name.",
+	},
+	{
+		Path:         "config.database.driver",
+		WhatItDoes:   "Selects the compiled SQL driver backend used for database actions.",
+		Implications: "Only PostgreSQL (`postgres`) and SQLite (`sqlite`/`sqlite3`) execute natively; legacy `mysql`, `oracle`, or `odbc` values from imports load for review but fail validation before running.",
+		OptionNotes: map[string]string{
+			"postgres": "Uses the native Go `pgx` PostgreSQL driver with parameterized bindings and connection pooling.",
+			"sqlite":   "Executes against local/embedded SQLite database files.",
+			"sqlite3":  "Compatibility alias for `sqlite`.",
+		},
+	},
+	{
+		Path:         "config.network.subprotocol",
+		WhatItDoes:   "Selects the low-level transport or application protocol executed by `network_*` steps.",
+		Implications: "Must match the `config.network.address` / `port` endpoint and action family authored in the script.",
+		OptionNotes: map[string]string{
+			"dns":     "DNS lookup queries over UDP/TCP.",
+			"tcp":     "Raw TCP socket connect, send, and receive.",
+			"udp":     "Connectionless UDP datagram send/receive.",
+			"winsock": "LoadRunner Winsock-imported raw socket scripts.",
+			"ftp":     "FTP/FTPS file transfer commands.",
+			"smtp":    "SMTP/SMTPS mail submission (`from`, `to` defaults apply).",
+			"pop3":    "POP3/POP3S mailbox retrieval.",
+			"imap":    "IMAP/IMAPS mailbox inspection.",
+			"ldap":    "LDAP/LDAPS directory bind and search (`base_dn` applies).",
+		},
+	},
+	{
+		Path:         "config.network.host",
+		WhatItDoes:   "Default target hostname or IP address for network protocol operations.",
+		Implications: "Pairs with `config.network.port` when a combined `config.network.address` is not provided.",
+	},
+	{
+		Path:         "config.network.port",
+		WhatItDoes:   "Default TCP or UDP port number for network protocol connections.",
+		Implications: "Action-level host/port settings override this script default when specified.",
+	},
+	{
+		Path:         "config.network.address",
+		WhatItDoes:   "Combined `host:port` target endpoint for network protocol sockets.",
+		Implications: "Takes precedence over or complements separate `host` and `port` fields depending on action parameters; supports IPv6 bracket notation (`[::1]:port`).",
+	},
+	{
+		Path:         "config.appium.server_url",
+		WhatItDoes:   "URL of the Appium WebDriver server controlling the real device or simulator observer.",
+		Implications: "Appium runs as a single-device observer alongside load generators; ensure the URL is reachable from the controller or designated runner.",
+	},
+	{
+		Path:         "config.browser.device_profile",
+		WhatItDoes:   "Applies a curated Playwright device preset (viewport dimensions, pixel ratio, touch capabilities, and user agent).",
+		Implications: "Preset values act as defaults that explicit `viewport`, `user_agent`, or `touch_mode` fields can selectively override.",
+		OptionNotes: map[string]string{
+			"":              "Uses custom viewport dimensions or desktop 1440x900 defaults.",
+			"desktop_1080p": "Standard 1920x1080 desktop Chromium profile with mouse pointer semantics.",
+			"galaxy_s24":    "Android mobile profile for Samsung Galaxy S24 with touch enabled.",
+			"ipad_air":      "Tablet profile for iPad Air with touch enabled.",
+			"iphone_15_pro": "High-DPI iOS mobile profile for iPhone 15 Pro.",
+			"iphone_se":     "Compact iOS mobile profile testing responsive narrow layouts.",
+			"pixel_8":       "Android Pixel 8 mobile profile with touch enabled.",
+		},
+	},
+	{
+		Path:         "config.browser.orientation",
+		WhatItDoes:   "Selects portrait or landscape orientation when using a responsive or mobile `device_profile`.",
+		Implications: "Swapping orientation exchanges effective viewport width and height, affecting responsive breakpoints and element visibility.",
+		OptionNotes: map[string]string{
+			"":          "Keeps the chosen device profile's native default orientation.",
+			"portrait":  "Orients the viewport vertically (height >= width).",
+			"landscape": "Orients the viewport horizontally (width >= height).",
+		},
+	},
+	{
+		Path:         "config.browser.user_agent",
+		WhatItDoes:   "Explicit `User-Agent` string configured on the Chromium browser context.",
+		Implications: "Overrides the device profile default; avoid setting mismatched UA headers when targeting bot-sensitive or browser-version-gated portals.",
+	},
+	{
+		Path:         "config.browser.locale",
+		WhatItDoes:   "BCP 47 locale tag (such as `en-US` or `fr-FR`) injected into `navigator.language` and formatting APIs.",
+		Implications: "Controls `Accept-Language` and `Intl` date/number formatting during real-browser execution.",
+	},
+	{
+		Path:         "config.browser.system_language",
+		WhatItDoes:   "Explicit language value exposed to page scripts via `navigator.language`.",
+		Implications: "Use alongside `config.browser.locale` when web applications gate copy or localization bundles on JS navigator properties.",
+	},
+	{
+		Path:         "config.browser.timezone",
+		WhatItDoes:   "IANA timezone identifier (for example `America/New_York` or `UTC`) emulated inside the browser context.",
+		Implications: "Prevents generator host timezone differences from breaking date-pickers or timezone-sensitive assertions.",
+	},
+	{
+		Path:         "config.browser.touch_mode",
+		WhatItDoes:   "Forces `hasTouch` support on or off in the browser context.",
+		Implications: "Leave unset to inherit from `config.browser.device_profile`; enabling on desktop sizes may alter hover menus to touch handlers.",
+	},
+	{
+		Path:         "config.browser.available_screen_width",
+		WhatItDoes:   "Sets emulated `window.screen.availWidth` in CSS pixels.",
+		Implications: "0 leaves screen width derived automatically from viewport or device profile.",
+	},
+	{
+		Path:         "config.browser.available_screen_height",
+		WhatItDoes:   "Sets emulated `window.screen.availHeight` in CSS pixels.",
+		Implications: "0 leaves screen height derived automatically from viewport or device profile.",
+	},
+	{
+		Path:         "config.browser.viewport.width",
+		WhatItDoes:   "Browser viewport width in CSS pixels (default 1440 when unset and no device profile overrides it).",
+		Implications: "Ensure sufficient width so navigation menus and action buttons referenced by CSS/text selectors are visible without unexpected responsive collapse.",
+	},
+	{
+		Path:         "config.browser.viewport.height",
+		WhatItDoes:   "Browser viewport height in CSS pixels (default 900).",
+		Implications: "Affects above-the-fold layout checks and LCP target visibility for client metrics.",
+	},
+	{
+		Path:         "config.browser.geolocation.latitude",
+		WhatItDoes:   "Latitude in decimal degrees supplied when the page requests browser geolocation.",
+		Implications: "Requires `longitude` as well to form a valid emulated coordinate.",
+	},
+	{
+		Path:         "config.browser.geolocation.longitude",
+		WhatItDoes:   "Longitude in decimal degrees supplied when the page requests browser geolocation.",
+		Implications: "Requires `latitude` as well to form a valid emulated coordinate.",
+	},
+	{
+		Path:         "config.browser.geolocation.accuracy",
+		WhatItDoes:   "Reported positional accuracy radius in meters for emulated geolocation.",
+		Implications: "Defaults to exact precision when omitted; raise only if testing coarse location UX.",
+	},
+	{
+		Path:         "config.sapgui.connection_string",
+		WhatItDoes:   "SAP GUI router string or application server connection specification.",
+		Implications: "Note that `sap_gui` actions are authorable and importable for coverage review, but no runtime `sap_gui` protocol executor is bundled yet.",
+	},
+	{
+		Path:         "config.sapgui.client",
+		WhatItDoes:   "Three-digit SAP client/mandant number (for example `100`).",
+		Implications: "Preserved from LoadRunner SAP GUI imports for target environment identification.",
+	},
+	{
+		Path:         "config.sapgui.language",
+		WhatItDoes:   "Two-letter SAP logon language code (default `EN`).",
+		Implications: "Determines localized screen labels and status bar messages during SAP GUI imports.",
+	},
+	{
+		Path:         "config.jms.provider",
+		WhatItDoes:   "Identifies the target JMS broker family (`solace`, `servicebus`, or `ibmmq`).",
+		Implications: "Fixed automatically by the script protocol (`jms-solace`, `jms-servicebus`, `jms-ibmmq`); scenario overrides may restate only the matching provider.",
+		OptionNotes: map[string]string{
+			"solace":     "Solace PubSub+ broker (supports AMQP built-in or optional sidecar adapter).",
+			"servicebus": "Azure Service Bus queue/topic messaging.",
+			"ibmmq":      "IBM MQ queue/topic messaging.",
+		},
+	},
+	{
+		Path:         "config.jms.broker_url",
+		WhatItDoes:   "JMS broker connection URI or endpoint host:port.",
+		Implications: "Include the scheme expected by the provider (such as `amqps://...`); ignored when `config.jms.mock` is true.",
+	},
+	{
+		Path:         "config.jms.message_vpn",
+		WhatItDoes:   "Solace PubSub+ Message VPN name passed only to the optional Solace sidecar adapter (`properties.adapter=sidecar`).",
+		Implications: "The built-in AMQP adapter derives the Solace VPN from port or TLS SNI and ignores this field.",
+	},
+	{
+		Path:         "config.jms.client_id",
+		WhatItDoes:   "Client identifier registered on the JMS connection for durable topic subscriptions.",
+		Implications: "Avoid setting a static `client_id` across many concurrent VUsers if the broker enforces unique active client IDs per connection.",
+	},
+	{
+		Path:         "config.jms.destination",
+		WhatItDoes:   "Default queue or topic name used when a JMS produce/consume action omits an explicit destination.",
+		Implications: "Reduces duplication across actions and simplifies targeting staging vs production queues via runtime overrides.",
+	},
+	{
+		Path:         "config.kafka.brokers",
+		WhatItDoes:   "List of `host:port` Kafka bootstrap broker endpoints.",
+		Implications: "Ignored when `config.kafka.mock` is enabled; requires a binary built with `-tags kafka_real` for real network clusters.",
+	},
+	{
+		Path:         "config.kafka.client_id",
+		WhatItDoes:   "Logical `client.id` string sent in Kafka protocol requests for broker quota tracking and logs.",
+		Implications: "Useful for identifying APEX Load traffic cleanly in broker request logs and client-id quotas.",
+	},
+	{
+		Path:         "config.kafka.topic",
+		WhatItDoes:   "Default Kafka topic used by `kafka_produce`, `kafka_consume`, and `kafka_request_reply` when not set on the step.",
+		Implications: "Supports templating or scenario overrides to isolate load tests on dedicated perf topics.",
+	},
+	{
+		Path:         "config.kafka.schema_registry_url",
+		WhatItDoes:   "Confluent-compatible Schema Registry base URL used when serializing Avro or JSON Schema records.",
+		Implications: "Applies when `config.kafka.serialization` is `json_schema` or `avro` unless a fixed `schema_id` is configured.",
+	},
+	{
+		Path:         "config.eventhubs.namespace",
+		WhatItDoes:   "Fully qualified Azure Event Hubs namespace host (for example `my-ns.servicebus.windows.net`).",
+		Implications: "Required when authenticating with Azure AD (`auth_type: aad`); ignored when using `config.eventhubs.mock`.",
+	},
+	{
+		Path:         "config.eventhubs.event_hub",
+		WhatItDoes:   "Default Event Hub entity name targeted by `eventhubs_produce` and `eventhubs_consume` actions.",
+		Implications: "Individual actions may override the hub name per step if needed.",
+	},
+
+	// --- think_time ---
+	{
+		Path:         "config.think_time.min_percent",
+		WhatItDoes:   "Lower percentage bound (relative to recorded `delay_ms`) when `config.think_time.type` is `random_percentage`.",
+		Implications: "For example, `50` means a 2000 ms action delay pauses for at least 1000 ms before scaling by `multiplier`.",
+	},
+	{
+		Path:         "config.think_time.max_percent",
+		WhatItDoes:   "Upper percentage bound (relative to recorded `delay_ms`) when `config.think_time.type` is `random_percentage`.",
+		Implications: "Must be greater than or equal to `min_percent` to keep uniform random percentage sampling well-defined.",
+	},
+	{
+		Path:         "config.think_time.std_ms",
+		WhatItDoes:   "Standard deviation in milliseconds when `config.think_time.distribution` uses normal/Gaussian jitter.",
+		Implications: "Higher values increase think-time dispersion; resulting delays stay clamped by `min_ms`, `max_ms`, and `limit_ms`.",
+	},
+	{
+		Path:         "config.think_time.min_ms",
+		WhatItDoes:   "Minimum think-time delay floor in milliseconds.",
+		Implications: "Prevents zero-delay bursts when random or Gaussian distributions dip too low.",
+	},
+	{
+		Path:         "config.think_time.max_ms",
+		WhatItDoes:   "Maximum think-time delay ceiling in milliseconds inside random distributions.",
+		Implications: "Note the difference from `limit_ms`: `max_ms` shapes distribution tails while `limit_ms` caps any final scaled delay.",
+	},
+	{
+		Path:         "config.think_time.force",
+		WhatItDoes:   "Boolean flag that only applies when set on an individual `think_time` action (`params.force`).",
+		Implications: "When set on a `think_time` step, it forces that exact pause even when `ignore` or `multiplier` is active; setting it under top-level `config.think_time` has no runtime effect.",
+	},
+
+	// --- run_logic_pacing ---
+	{
+		Path:         "config.run_logic.global_iterations",
+		WhatItDoes:   "Sets a shared total iteration budget coordinated across all VUsers in the scenario group.",
+		Implications: "Use for finite batch workloads (such as draining exactly 10,000 CSV records across 100 VUsers) rather than fixed-duration soak tests.",
+	},
+	{
+		Path:         "config.run_logic.max_transactions",
+		WhatItDoes:   "Stops the group once the aggregate count of completed named business transactions reaches this threshold.",
+		Implications: "Allows exact transaction-count termination regardless of per-VUser throughput skew.",
+	},
+	{
+		Path:         "config.run_logic.blocks",
+		WhatItDoes:   "Declares named sequential, random, or percentage execution blocks inside the main action flow.",
+		Implications: "Used with `config.run_logic.block_scheduling` (`sequential`, `random`, `percentage`) to model realistic multi-branch user mixes in one script.",
+	},
+	{
+		Path:         "config.run_logic.action_sequence",
+		WhatItDoes:   "Records the ordered lifecycle sections imported from legacy LoadRunner or JMeter sources.",
+		Implications: "Informational provenance for section ordering; does not reorder execution, except on `java_vuser` where any non-empty value disables shared-JVM pooling.",
+		OptionNotes: map[string]string{
+			"init":       "Native APEX Load initialization section.",
+			"action":     "Native APEX Load repeated iteration section.",
+			"teardown":   "Native APEX Load cleanup section.",
+			"vuser_init": "Imported LoadRunner `vuser_init` block.",
+			"vuser_end":  "Imported LoadRunner `vuser_end` block.",
+		},
+	},
+	{
+		Path:         "config.pacing.min_delay_ms",
+		WhatItDoes:   "Lower bound in milliseconds for uniform random post-iteration delay when `pacing.type` is `random_delay`.",
+		Implications: "Sleeps a uniformly sampled delay between `min_delay_ms` and `max_delay_ms` after each iteration finishes.",
+	},
+	{
+		Path:         "config.pacing.max_delay_ms",
+		WhatItDoes:   "Upper bound in milliseconds for uniform random post-iteration delay when `pacing.type` is `random_delay`.",
+		Implications: "Must be >= `min_delay_ms`; widens inter-iteration randomization to prevent synchronized request spikes.",
+	},
+	{
+		Path:         "config.pacing.min_interval_ms",
+		WhatItDoes:   "Lower bound in milliseconds for start-to-start iteration interval when `pacing.type` is `random_interval`.",
+		Implications: "Keeps throughput less sensitive to minor backend latency shifts compared with `random_delay`.",
+	},
+	{
+		Path:         "config.pacing.max_interval_ms",
+		WhatItDoes:   "Upper bound in milliseconds for start-to-start iteration interval when `pacing.type` is `random_interval`.",
+		Implications: "Must be >= `min_interval_ms`.",
+	},
+	{
+		Path:         "config.pacing.burstiness",
+		WhatItDoes:   "Gamma shape parameter (`k > 0`) controlling arrival clumping when `pacing.arrival_process` is `gamma`.",
+		Implications: "Open workloads only: `k < 1` creates burstier traffic clusters than Poisson (`k = 1`), while `k > 1` smooths arrivals toward constant spacing.",
+	},
+	{
+		Path:         "config.pacing.seed",
+		WhatItDoes:   "Deterministic PRNG seed governing random pacing delays and open-workload arrival processes.",
+		Implications: "Set a fixed non-zero seed when you need repeatable randomized inter-arrival timings across A/B benchmark runs.",
+	},
+	{
+		Path:         "config.pacing.rate_stages",
+		WhatItDoes:   "Time-bounded TPS stages (`duration` and target rate) defining multi-step arrival ramps for rate-driven workloads.",
+		Implications: "Replaces constant `config.pacing.tps` with stepped soak/spike profiles inside a single script or plan configuration.",
+	},
+	{
+		Path:         "config.pacing.quota.tpm",
+		WhatItDoes:   "Target tokens-per-minute quota ceiling for AI/LLM gateway load shaping.",
+		Implications: "Works with `estimated_tokens_per_request` and `adaptive_aimd` to drive right up to tenant TPM quotas without triggering cascading 429 storms unless desired.",
+	},
+	{
+		Path:         "config.pacing.quota.rpm",
+		WhatItDoes:   "Target requests-per-minute quota ceiling for rate-limited LLM or API endpoints.",
+		Implications: "Enforced alongside `tpm`; whichever bucket fills first governs request admission.",
+	},
+	{
+		Path:         "config.pacing.quota.estimated_tokens_per_request",
+		WhatItDoes:   "Initial prompt+completion token reservation deducted from the TPM bucket before the response returns.",
+		Implications: "Set close to your dataset's average total tokens so initial burst admission does not overshoot TPM quotas.",
+	},
+	{
+		Path:         "config.pacing.quota.burst_tokens",
+		WhatItDoes:   "Maximum burst token capacity stored in the client-side TPM token bucket.",
+		Implications: "Keep tight for strict per-second provider limiters; allow higher values when testing short burst absorption.",
+	},
+	{
+		Path:         "config.pacing.quota.default_tokens",
+		WhatItDoes:   "Fallback per-request token count used when `estimated_tokens_per_request` is 0 (falls back to 1000 when both are 0).",
+		Implications: "Prevents zero-cost token accounting if prompt estimation metadata is missing.",
+	},
+	{
+		Path:         "config.pacing.quota.headroom_ratio",
+		WhatItDoes:   "Fraction of configured TPM/RPM limits targeted (for example `0.90` for 90%; 0 targets 100%).",
+		Implications: "Leaving a 5–10% safety margin helps avoid jitter-induced HTTP 429 throttling against shared tenant limits.",
+	},
+	{
+		Path:         "config.browser.session.start_gap_ms",
+		WhatItDoes:   "Stagger delay in milliseconds separating startup of individual browser observers across generators.",
+		Implications: "Reduces simultaneous Chromium launch CPU spikes and SSO login storms at test start.",
+	},
+
+	// --- transport_connections ---
+	{
+		Path:         "config.http.ip_version",
+		WhatItDoes:   "Restricts outbound HTTP TCP/UDP dialing to IPv4, IPv6, or system auto-selection.",
+		Implications: "Pin `ipv4` if dual-stack generators hit broken AAAA DNS records inside an IPv4-only test environment.",
+		OptionNotes: map[string]string{
+			"auto": "Uses Go's dual-stack Happy Eyeballs dialing across IPv4 and IPv6 addresses.",
+			"ipv4": "Forces IPv4 (`tcp4`/`udp4`) resolution and sockets only.",
+			"ipv6": "Forces IPv6 (`tcp6`/`udp6`) resolution and sockets only.",
+		},
+	},
+	{
+		Path:         "config.http.receive_buffer_bytes",
+		WhatItDoes:   "Configures the per-read buffer size in bytes used when streaming and draining HTTP response bodies (0 uses default).",
+		Implications: "Raise cautiously for multi-megabyte downloads; oversized buffers increase memory per concurrent VUser.",
+	},
+	{
+		Path:         "config.http.page_timeout_ms",
+		WhatItDoes:   "Aggregate deadline in milliseconds covering a primary HTML request plus all discovered embedded sub-resources.",
+		Implications: "0 defers strictly to per-request `request_timeout_ms`; set an explicit page budget when large static assets must not stall page SLA completion.",
+	},
+	{
+		Path:         "config.http.challenge_delay_ms",
+		WhatItDoes:   "Artificial pause in milliseconds before retrying with credentials after an HTTP 401/407 authentication challenge.",
+		Implications: "Useful for simulating interactive auth negotiation delays or avoiding rate-limit triggers on strict identity providers.",
+	},
+	{
+		Path:         "config.http.quic.handshake_timeout_ms",
+		WhatItDoes:   "Maximum wait time in milliseconds for a TLS 1.3 QUIC handshake on HTTP/3 (`auto`/`h3`) requests (default 5000 ms).",
+		Implications: "If QUIC handshakes fail (e.g., UDP blocked), requests count toward QUIC failures and fall back according to `config.http.version` and `broken_ttl_ms`.",
+	},
+	{
+		Path:         "config.http.quic.max_idle_timeout_ms",
+		WhatItDoes:   "Maximum idle time in milliseconds before an unused HTTP/3 QUIC connection closes (default 30000 ms).",
+		Implications: "Raise when long VUser think times exceed 30 s so warm QUIC sessions remain reusable across actions.",
+	},
+	{
+		Path:         "config.http.quic.keep_alive_ms",
+		WhatItDoes:   "Interval in milliseconds for QUIC PING keep-alive frames on idle HTTP/3 connections (0 disables pings).",
+		Implications: "Useful across aggressive NAT/firewall gateways that drop idle UDP mappings; adds light packet traffic.",
+	},
+	{
+		Path:         "config.http.quic.alt_svc_cache",
+		WhatItDoes:   "Controls whether HTTP/3 `Alt-Svc` upgrade discoveries persist for the VUser lifetime or reset every iteration.",
+		Implications: "Choose `per_iteration` when modeling cold first-time browser users landing on HTTP/2 before discovering HTTP/3.",
+		OptionNotes: map[string]string{
+			"per_vuser":     "Retains discovered HTTP/3 `Alt-Svc` endpoints across iterations for that VUser.",
+			"per_iteration": "Clears `Alt-Svc` knowledge at the start of every iteration.",
+		},
+	},
+	{
+		Path:         "config.http.quic.broken_ttl_ms",
+		WhatItDoes:   "Cooldown duration in milliseconds before retrying HTTP/3 against an origin whose QUIC handshake failed (default 300000 ms, 5 min).",
+		Implications: "Prevents every subsequent request from wasting `handshake_timeout_ms` on blocked UDP ports while still allowing recovery.",
+	},
+	{
+		Path:         "config.browser.quic",
+		WhatItDoes:   "Enables or disables Chromium's HTTP/3 QUIC transport inside real-browser observers.",
+		Implications: "Set to `off` when troubleshooting captive firewalls or comparing pure TCP/HTTP2 browser timings.",
+		OptionNotes: map[string]string{
+			"auto": "Allows Chromium to negotiate HTTP/3 QUIC normally when advertised by the server.",
+			"off":  "Disables QUIC in Chromium (`--disable-quic`) so traffic stays over HTTP/2 or HTTP/1.1.",
+		},
+	},
+	{
+		Path:         "config.websocket.read_timeout_ms",
+		WhatItDoes:   "Maximum wait in milliseconds for reading a WebSocket frame or response (default 30000 ms).",
+		Implications: "Raise if server push intervals or chat/streaming replies legitimately pause beyond 30 seconds.",
+	},
+	{
+		Path:         "config.websocket.write_timeout_ms",
+		WhatItDoes:   "Maximum wait in milliseconds when transmitting an outbound WebSocket frame (default 10000 ms).",
+		Implications: "Prevents slow-consumer backpressure from stalling VUsers indefinitely.",
+	},
+	{
+		Path:         "config.websocket.max_message_size",
+		WhatItDoes:   "Maximum inbound WebSocket message payload size in bytes (default 1048576 bytes, 1 MiB).",
+		Implications: "Increase carefully for large real-time payloads; larger limits raise worst-case buffer memory per connection.",
+	},
+	{
+		Path:         "config.websocket.compression",
+		WhatItDoes:   "Negotiates RFC 7692 `permessage-deflate` compression during the WebSocket handshake.",
+		Implications: "Saves network bandwidth for repetitive JSON frames at the cost of extra generator CPU per message.",
+	},
+	{
+		Path:         "config.websocket.reconnect",
+		WhatItDoes:   "Automatically re-establishes the WebSocket connection if a socket drops mid-iteration (default enabled).",
+		Implications: "Disable when testing resilience or when a dropped WebSocket session should immediately fail the step instead of transparently reconnecting.",
+	},
+	{
+		Path:         "config.grpc.max_recv_msg_size",
+		WhatItDoes:   "Maximum inbound gRPC payload size in bytes (unset or 0 uses and caps at 8388608 bytes, 8 MiB).",
+		Implications: "Ensures oversized server responses fail cleanly rather than exhausting generator heap memory.",
+	},
+	{
+		Path:         "config.grpc.timeout_ms",
+		WhatItDoes:   "Default per-RPC deadline in milliseconds for gRPC unary and streaming calls (default 30000 ms).",
+		Implications: "Propagated as the gRPC request deadline (`grpc-timeout`), letting servers abort stale work cleanly.",
+	},
+	{
+		Path:         "config.java_vuser.max_processes",
+		WhatItDoes:   "Operator-governed ceiling on concurrent JVM processes spawned on a generator (`APEXLOAD_JAVA_VUSER_*`).",
+		Implications: "Read-only in replay: generator operators enforce host capacity via environment configuration rather than script JSON.",
+	},
+	{
+		Path:         "config.java_vuser.jvm_sharing",
+		WhatItDoes:   "Determines whether each Java VUser gets its own OS JVM process or multiplexes inside shared JVMs (default `dedicated`).",
+		Implications: "Shared JVMs reduce memory usage substantially, provided user Java code does not mutate static globals across VUsers and `run_logic.action_sequence` is empty.",
+		OptionNotes: map[string]string{
+			"dedicated": "Spawns an isolated JVM process per VUser for strict static/heap isolation.",
+			"shared":    "Pools VUsers sequentially/cooperatively across shared JVM processes.",
+			"threads":   "Executes multiple Java VUsers as threads inside shared JVM processes.",
+		},
+	},
+	{
+		Path:         "config.java_vuser.startup_timeout_ms",
+		WhatItDoes:   "Maximum wait in milliseconds for JVM launch and `vuser_init` completion (unset/0 imposes no startup cap).",
+		Implications: "Set an explicit startup timeout in CI so hung class initializers fail promptly.",
+	},
+	{
+		Path:         "config.java_vuser.action_timeout_ms",
+		WhatItDoes:   "Maximum execution deadline in milliseconds per Java VUser action dispatch (default 30000 ms).",
+		Implications: "Raise for slow legacy enterprise SDK calls, or lower to surface deadlocks quickly.",
+	},
+	{
+		Path:         "config.java_vuser.vusers_per_jvm",
+		WhatItDoes:   "Upper cap on VUsers multiplexed into a single shared JVM process when `jvm_sharing` is `shared` or `threads`.",
+		Implications: "Balances JVM heap footprint against GC pause blast radius per process.",
+	},
+	{
+		Path:         "config.database.max_open_conns",
+		WhatItDoes:   "Upper limit on open connections in Go's `database/sql` pool (unset/0 is unlimited).",
+		Implications: "Essential for high-VUser DB tests so 500 VUsers share a bounded connection pool rather than exhausting PostgreSQL `max_connections`.",
+	},
+	{
+		Path:         "config.database.max_idle_conns",
+		WhatItDoes:   "Maximum idle connections retained warm in the SQL pool between queries (unset/0 keeps Go default).",
+		Implications: "Align closely with `max_open_conns` to avoid continuous TCP/TLS teardown and reconnect churn under fluctuating concurrency.",
+	},
+	{
+		Path:         "config.database.conn_max_lifetime_ms",
+		WhatItDoes:   "Maximum age in milliseconds before a pooled SQL connection is retired and replaced (unset/0 never expires by age).",
+		Implications: "Set slightly below upstream firewall, PgBouncer, or cloud load balancer idle-drop timeouts.",
+	},
+	{
+		Path:         "config.database.query_timeout_ms",
+		WhatItDoes:   "Default query context cancellation timeout in milliseconds (default 30000 ms).",
+		Implications: "Prevents runaway analytical queries or lock waits from hanging VUsers indefinitely.",
+	},
+	{
+		Path:         "config.network.timeout_ms",
+		WhatItDoes:   "Default connect, read, and write deadline in milliseconds for raw network protocol sockets (default 30000 ms).",
+		Implications: "Tighten for fast internal TCP health tests or raise for large FTP/LDAP payloads.",
+	},
+	{
+		Path:         "config.appium.session_timeout_ms",
+		WhatItDoes:   "Maximum time in milliseconds allowed to reserve a device and launch an Appium WebDriver session (default 180000 ms).",
+		Implications: "Mobile clouds and iOS WDA cold starts commonly need 60–180 seconds.",
+	},
+	{
+		Path:         "config.appium.element_timeout_ms",
+		WhatItDoes:   "Implicit wait timeout in milliseconds for locating mobile UI elements during Appium actions (default 15000 ms).",
+		Implications: "Balance against step responsiveness: too small flakes slow renders; too large slows failure detection.",
+	},
+	{
+		Path:         "config.sapgui.sync_timeout_ms",
+		WhatItDoes:   "Imported timeout ceiling in milliseconds waiting for SAP GUI screen synchronization (default 30000 ms).",
+		Implications: "Preserved for imported SAP GUI scripts; runtime execution of `sap_gui` is not bundled.",
+	},
+	{
+		Path:         "config.jms.timeout_ms",
+		WhatItDoes:   "Default send, receive, and request-reply wait timeout in milliseconds for JMS operations (default 5000 ms).",
+		Implications: "Raise if request-reply brokers or slow consumers legitimately take more than 5 seconds.",
+	},
+	{
+		Path:         "config.kafka.timeout_ms",
+		WhatItDoes:   "Default Kafka produce and consume operation deadline in milliseconds (default 5000 ms).",
+		Implications: "Also governs wait windows when polling partitions in `kafka_consume` unless overridden per step.",
+	},
+	{
+		Path:         "config.kafka.max_message_bytes",
+		WhatItDoes:   "Maximum produced Kafka record size in bytes (unset uses client max; `eventhubs` profile caps at 1048576 bytes / 1 MiB).",
+		Implications: "Keep aligned with broker `message.max.bytes` so oversized synthetic records fail validation early.",
+	},
+	{
+		Path:         "config.kafka.compression",
+		WhatItDoes:   "Batch compression codec used by the Kafka producer (`none` default).",
+		Implications: "Compression shrinks network bandwidth and broker disk I/O for JSON/text events at a small generator CPU cost.",
+		OptionNotes: map[string]string{
+			"none":   "Sends uncompressed batches (lowest client CPU).",
+			"gzip":   "Highest standard compression ratio with higher CPU cost.",
+			"snappy": "Fast lightweight compression common in JVM/Kafka estates.",
+			"lz4":    "Very fast compression/decompression balanced for high throughput.",
+			"zstd":   "Modern high-ratio compression with tunable speed/size balance.",
+		},
+	},
+	{
+		Path:         "config.kafka.producer.retries",
+		WhatItDoes:   "Maximum transient produce retries attempted before failing a record batch.",
+		Implications: "Higher retry counts mask brief leader elections while extending worst-case produce tail latency.",
+	},
+	{
+		Path:         "config.kafka.producer.linger_ms",
+		WhatItDoes:   "Time in milliseconds the Kafka producer waits for additional records to coalesce into one batch.",
+		Implications: "0 optimizes minimal per-message latency; 5–20 ms dramatically boosts throughput for high-rate small events.",
+	},
+	{
+		Path:         "config.kafka.producer.batch_bytes",
+		WhatItDoes:   "Maximum byte size accumulated per partition batch before flushing immediately.",
+		Implications: "Pairs with `linger_ms` to tune network packet efficiency versus tail latency.",
+	},
+	{
+		Path:         "config.kafka.producer.buffer_bytes",
+		WhatItDoes:   "Total in-memory buffer bytes allocated to unsent Kafka producer records.",
+		Implications: "Undersized buffers block `kafka_produce` callers under broker backpressure until `admission_timeout_ms` expires.",
+	},
+	{
+		Path:         "config.kafka.producer.admission_timeout_ms",
+		WhatItDoes:   "Maximum block time in milliseconds waiting for free buffer space when the Kafka producer queue is full.",
+		Implications: "Prevents stalled generators when downstream Kafka brokers stop draining batches.",
+	},
+	{
+		Path:         "config.kafka.producer.delivery_timeout_ms",
+		WhatItDoes:   "Total end-to-end deadline in milliseconds covering buffering, sends, retries, and broker acks.",
+		Implications: "Should exceed `linger_ms + request_timeout_ms` to allow retries to actually execute.",
+	},
+	{
+		Path:         "config.kafka.producer.request_timeout_ms",
+		WhatItDoes:   "Maximum time in milliseconds waiting for a single Kafka broker `Produce` response.",
+		Implications: "Triggers retry (when configured) or request failure if exceeded.",
+	},
+	{
+		Path:         "config.kafka.producer.max_in_flight_requests",
+		WhatItDoes:   "Maximum unacknowledged produce batches pipelined per broker connection.",
+		Implications: "Higher values improve throughput over high-latency links; with `idempotence` enabled, ordering stays guaranteed up to broker limits.",
+	},
+	{
+		Path:         "config.eventhubs.processor_max_partitions",
+		WhatItDoes:   "Upper limit on concurrent partition worker goroutines per Event Hubs consumer instance (default 32).",
+		Implications: "Match or exceed the target Event Hub partition count unless intentionally throttling consumer concurrency.",
+	},
+	{
+		Path:         "config.eventhubs.timeout_ms",
+		WhatItDoes:   "Default AMQP send and receive operation deadline in milliseconds for Azure Event Hubs (default 5000 ms).",
+		Implications: "Raise when testing cross-region namespaces or large batch publishes.",
+	},
+
+	// --- security_proxy_auth ---
+	{
+		Path:         "config.http.tls.client_cert_file",
+		WhatItDoes:   "Path or governed asset reference pointing to the PEM client certificate for HTTP mutual TLS (mTLS).",
+		Implications: "Must be paired with `config.http.tls.client_key_file`; distributed generator pods require an uploaded governed asset reference rather than a workstation path.",
+	},
+	{
+		Path:         "config.http.tls.client_key_file",
+		WhatItDoes:   "Path or governed asset reference holding the unencrypted PEM private key matching `client_cert_file`.",
+		Implications: "Marked sensitive (`secret: true`); prefer governed project secrets/assets over inline paths.",
+	},
+	{
+		Path:         "config.http.tls.ca_cert_file",
+		WhatItDoes:   "Path or asset reference to a custom PEM Certificate Authority bundle trusted in addition to system roots.",
+		Implications: "Prefer pinning an internal corporate CA bundle here instead of setting `insecure_skip_verify: true`.",
+	},
+	{
+		Path:         "config.http.proxy.pac_url",
+		WhatItDoes:   "HTTP/HTTPS URL serving a Proxy Auto-Config (PAC) script when `proxy_mode` uses PAC resolution.",
+		Implications: "Ensure the PAC URL itself is reachable without authentication from generator pods.",
+	},
+	{
+		Path:         "config.http.proxy.url",
+		WhatItDoes:   "Explicit outbound HTTP/HTTPS proxy URL (for example `http://proxy.corp:8080`) when `proxy_mode` is `custom` or default-routed.",
+		Implications: "Must not resolve to loopback/metadata addresses blocked by SSRF protections.",
+	},
+	{
+		Path:         "config.http.proxy.username",
+		WhatItDoes:   "Username presented for `Proxy-Authorization` against an authenticated outbound HTTP proxy.",
+		Implications: "Supports templating (`{{secret.*}}` / `{{env.*}}`) to keep operator accounts out of exported JSON.",
+	},
+	{
+		Path:         "config.http.proxy.password",
+		WhatItDoes:   "Password or secret reference (`{{secret.name}}`) used for outbound HTTP proxy authentication.",
+		Implications: "Marked `sealed` conditional: literals must not leak into shared plans or exported archives without sealing.",
+	},
+	{
+		Path:         "config.http.proxy.no_proxy",
+		WhatItDoes:   "List of hostnames, domain suffixes, or CIDRs that bypass the configured HTTP proxy.",
+		Implications: "Include internal target hosts or local mock services if external SaaS calls must traverse a proxy while internal endpoints stay direct.",
+	},
+	{
+		Path:         "config.http.auth.username",
+		WhatItDoes:   "Username used by Basic, Digest, NTLM, or Negotiate HTTP authentication.",
+		Implications: "Use `{{data.*}}` or `{{var.*}}` if each VUser needs a distinct account rather than sharing one service login.",
+	},
+	{
+		Path:         "config.http.auth.password",
+		WhatItDoes:   "Password or secret reference (`{{secret.*}}`) used for HTTP Basic/Digest/NTLM/Negotiate authentication.",
+		Implications: "Use a `{{secret.*}}` reference whenever possible so credentials stay sealed and redacted from evidence.",
+	},
+	{
+		Path:         "config.http.auth.token",
+		WhatItDoes:   "Static or templated Bearer token injected into `Authorization: Bearer ...` headers.",
+		Implications: "For short-lived OAuth tokens, extract fresh tokens into a `{{var.*}}` per VUser rather than hardcoding an expiring token at script level.",
+	},
+	{
+		Path:         "config.http.auth.domain",
+		WhatItDoes:   "Windows Active Directory domain name used when `config.http.auth.type` is `ntlm` or `negotiate`.",
+		Implications: "Required by many legacy IIS/SharePoint intranets alongside `username` and `password`.",
+	},
+	{
+		Path:         "config.http.auth.hosts",
+		WhatItDoes:   "Optional allowlist of `host` or `host:port` origins authorized to receive `config.http.auth` credentials.",
+		Implications: "Strongly recommended when pages follow cross-domain redirects or load CDN sub-resources so `Authorization` headers never leak to third parties.",
+	},
+	{
+		Path:         "config.soap.ws_security.username_token.username",
+		WhatItDoes:   "Username inserted into SOAP `wsse:Security` / `wsse:UsernameToken` XML headers.",
+		Implications: "Applied automatically across SOAP actions when configured.",
+	},
+	{
+		Path:         "config.soap.ws_security.username_token.password",
+		WhatItDoes:   "Password or secret reference encoded inside the WS-Security `wsse:Password` element.",
+		Implications: "Always store real service credentials via `{{secret.*}}` so XML logs remain redacted.",
+	},
+	{
+		Path:         "config.soap.ws_security.username_token.password_type",
+		WhatItDoes:   "Selects plaintext (`text`) vs hashed (`digest`) WS-Security `UsernameToken` password representation (default `text`).",
+		Implications: "`digest` combines nonce + created timestamp + password SHA-1; verify which profile your SOAP gateway accepts.",
+		OptionNotes: map[string]string{
+			"text":   "Sends `PasswordText` inside the SOAP security header over TLS.",
+			"digest": "Sends `PasswordDigest` computed with a per-request nonce and UTC creation timestamp.",
+		},
+	},
+	{
+		Path:         "config.soap.ws_security.username_token.nonce",
+		WhatItDoes:   "Injects a fresh random base64 `wsse:Nonce` element into each SOAP `UsernameToken`.",
+		Implications: "Typically required alongside `created` and `password_type: digest` to block replay attacks.",
+	},
+	{
+		Path:         "config.soap.ws_security.username_token.created",
+		WhatItDoes:   "Injects a `wsu:Created` UTC timestamp element inside SOAP `UsernameToken`.",
+		Implications: "Ensure generator clocks stay NTP-synced within the server's clock-skew tolerance.",
+	},
+	{
+		Path:         "config.soap.ws_security.timestamp.ttl_seconds",
+		WhatItDoes:   "Sets `wsu:Timestamp` expiration lifetime in seconds whenever the `timestamp` block is present (0 uses 300 s).",
+		Implications: "Remove the `timestamp` object entirely if the endpoint rejects `wsu:Timestamp` elements.",
+	},
+	{
+		Path:         "config.grpc.plain_text",
+		WhatItDoes:   "Disables TLS on gRPC connections (`WithInsecure` / `h2c`).",
+		Implications: "Use only for trusted local/in-cluster plaintext services; production endpoints normally require TLS.",
+	},
+	{
+		Path:         "config.database.dsn",
+		WhatItDoes:   "Connection string or secret template used to open the target SQL database.",
+		Implications: "Marked `secret: true` and `sealed: conditional`; prefer `dsn_secret` or `{{secret.*}}` so database passwords never sit unencrypted in Git.",
+	},
+	{
+		Path:         "config.database.dsn_secret",
+		WhatItDoes:   "Named project secret resolved at execution time to supply the database DSN.",
+		Implications: "Recommended way to bind environment-specific PostgreSQL credentials without storing inline DSNs in script JSON.",
+	},
+	{
+		Path:         "config.network.tls",
+		WhatItDoes:   "Wraps low-level TCP/FTP/SMTP/POP3/IMAP/LDAP sockets in TLS (`FTPS`, `SMTPS`, `IMAPS`, `LDAPS`).",
+		Implications: "Verify the target port expects implicit TLS rather than STARTTLS negotiation.",
+	},
+	{
+		Path:         "config.network.username",
+		WhatItDoes:   "Username or LDAP bind DN used for authenticated network subprotocols.",
+		Implications: "Applies to FTP, SMTP, POP3, IMAP, and LDAP bind operations.",
+	},
+	{
+		Path:         "config.network.password",
+		WhatItDoes:   "Password or secret reference used alongside `config.network.username`.",
+		Implications: "Prefer `{{secret.*}}` references over plaintext literals.",
+	},
+	{
+		Path:         "config.browser.storage_state",
+		WhatItDoes:   "Project secret name holding a Playwright `storageState` JSON snapshot (cookies + localStorage).",
+		Implications: "Lets browser scripts start pre-authenticated without automating complex MFA login UIs on every VUser.",
+	},
+	{
+		Path:         "config.browser.http_credentials.username",
+		WhatItDoes:   "Username for browser-native HTTP Basic/Digest authentication popups.",
+		Implications: "Avoids browser modal auth dialogs that DOM selectors cannot dismiss.",
+	},
+	{
+		Path:         "config.browser.http_credentials.password",
+		WhatItDoes:   "Password or secret reference for browser HTTP Basic/Digest auth popups.",
+		Implications: "Marked `sealed: conditional`; keep sensitive credentials in project secrets.",
+	},
+	{
+		Path:         "config.browser.http_credentials.origin",
+		WhatItDoes:   "Restricts browser HTTP credentials strictly to matching scheme/host/port origins.",
+		Implications: "Recommended whenever the browser navigates across multiple domains so credentials are not replayed elsewhere.",
+	},
+	{
+		Path:         "config.browser.http_credentials.send",
+		WhatItDoes:   "Controls whether browser HTTP credentials are sent preemptively or only on 401 challenge.",
+		Implications: "`always` cuts a round trip on authenticated APIs, while `unauthorized` avoids leaking headers on anonymous pages.",
+		OptionNotes: map[string]string{
+			"":             "Uses Playwright default challenge-response behavior (`unauthorized`).",
+			"unauthorized": "Sends credentials only in response to an HTTP 401 challenge.",
+			"always":       "Sends Basic auth headers preemptively on matching origin requests.",
+		},
+	},
+	{
+		Path:         "config.browser.proxy.server",
+		WhatItDoes:   "Outbound proxy URL (`http://host:port` or `socks5://host:port`) routed by the Chromium browser instance.",
+		Implications: "Must allow CONNECT tunneling if HTTPS pages are tested.",
+	},
+	{
+		Path:         "config.browser.proxy.bypass",
+		WhatItDoes:   "Comma-separated hosts/domains bypassed by `config.browser.proxy.server`.",
+		Implications: "Use for internal metrics or static origins that must connect directly.",
+	},
+	{
+		Path:         "config.browser.proxy.username",
+		WhatItDoes:   "Username passed to the browser's outbound proxy.",
+		Implications: "Pairs with `config.browser.proxy.password`.",
+	},
+	{
+		Path:         "config.browser.proxy.password",
+		WhatItDoes:   "Password or secret reference passed to the browser's outbound proxy.",
+		Implications: "Use `{{secret.*}}` so proxy passwords remain sealed across shared workspaces.",
+	},
+	{
+		Path:         "config.browser.client_certificates",
+		WhatItDoes:   "Origin-scoped PEM mTLS client certificate bindings attached to Playwright browser contexts.",
+		Implications: "Required for browser journeys targeting mutual-TLS portals or corporate smart-card test certs.",
+	},
+	{
+		Path:         "config.browser.review_policy.allow_reviewed_javascript",
+		WhatItDoes:   "Permits execution of `browser_evaluate` steps explicitly marked as operator-reviewed.",
+		Implications: "Blocked by default as a defense-in-depth safeguard against arbitrary JavaScript injection from untrusted imports.",
+	},
+	{
+		Path:         "config.browser.review_policy.allow_review_required",
+		WhatItDoes:   "Permits execution of imported browser steps flagged as `review_required`.",
+		Implications: "Keep disabled until imported steps (such as complex selectors or evaluate snippets) have been inspected and signed off.",
+	},
+	{
+		Path:         "config.browser.session.strategy",
+		WhatItDoes:   "Defines how each browser observer acquires an authenticated application session before actions start.",
+		Implications: "Choose pre-seeded pools or JWT bridges over UI `login_steps` when running MFA-protected or rate-limited portals.",
+		OptionNotes: map[string]string{
+			"":                   "Runs steps as authored with no managed session bootstrap.",
+			"storage_state_pool": "Draws pre-authenticated `storageState` sessions from `session.identities` per observer.",
+			"salesforce_jwt":     "Exchanges a JWT bearer assertion for a Salesforce UI frontdoor session before navigating.",
+			"login_steps":        "Runs scripted login steps to establish session cookies prior to measured transactions.",
+		},
+	},
+	{
+		Path:         "config.browser.session.identities",
+		WhatItDoes:   "Pool of per-observer browser identities (username, password secret, or storageState secret).",
+		Implications: "Assign at least as many distinct identities as concurrent observers if the target portal enforces single-active-session rules.",
+	},
+	{
+		Path:         "config.browser.session.preflight_url",
+		WhatItDoes:   "Authenticated destination opened before test actions to confirm the observer session is valid.",
+		Implications: "Fails fast before measurement if pooled cookies expired or JWT exchange failed.",
+	},
+	{
+		Path:         "config.browser.session.jwt.login_url",
+		WhatItDoes:   "OAuth 2.0 token endpoint base URL used when `session.strategy` is `salesforce_jwt`.",
+		Implications: "Must match the target sandbox or My Domain login host (typically HTTPS).",
+	},
+	{
+		Path:         "config.browser.session.jwt.client_id",
+		WhatItDoes:   "Connected App OAuth Consumer Key (`iss` claim) or secret reference for `salesforce_jwt`.",
+		Implications: "The Connected App must pre-authorize the target user profiles/permission sets.",
+	},
+	{
+		Path:         "config.browser.session.jwt.private_key",
+		WhatItDoes:   "Project secret holding the PEM RSA private key matching the certificate uploaded to the Connected App.",
+		Implications: "Never paste raw private keys into JSON; reference a sealed project secret.",
+	},
+	{
+		Path:         "config.browser.session.jwt.audience",
+		WhatItDoes:   "Explicit JWT `aud` claim overriding `login_url` (e.g., `https://test.salesforce.com`) when My Domain is active.",
+		Implications: "Salesforce frequently validates `aud` against `login.salesforce.com` or `test.salesforce.com` even when calling a My Domain token endpoint.",
+	},
+	{
+		Path:         "config.browser.session.jwt.start_url",
+		WhatItDoes:   "Relative landing path opened via frontdoor authentication right after JWT token exchange.",
+		Implications: "Use a lightweight landing page to keep session bootstrap fast.",
+	},
+	{
+		Path:         "config.sapgui.username",
+		WhatItDoes:   "SAP GUI logon username preserved on imported SAP scripts.",
+		Implications: "Informational/import field; execution of `sap_gui` requires a future protocol runner.",
+	},
+	{
+		Path:         "config.sapgui.password",
+		WhatItDoes:   "Password or secret reference for SAP GUI logon.",
+		Implications: "Replace recorded plaintext values with a `{{secret.*}}` reference before sharing scripts.",
+	},
+	{
+		Path:         "config.jms.username",
+		WhatItDoes:   "Username sent during JMS broker authentication (AMQP SASL or sidecar client).",
+		Implications: "Pairs with `config.jms.password`.",
+	},
+	{
+		Path:         "config.jms.password",
+		WhatItDoes:   "Password or secret reference (`{{secret.*}}`) for JMS broker authentication.",
+		Implications: "Keep broker passwords in project secrets rather than inline script literals.",
+	},
+	{
+		Path:         "config.jms.tls.ca_cert_secret",
+		WhatItDoes:   "Name of a project secret holding the custom PEM root CA certificate for JMS TLS.",
+		Implications: "Prefer pinning broker CA certificates here over disabling certificate validation.",
+	},
+	{
+		Path:         "config.jms.tls.trust_store_ref",
+		WhatItDoes:   "Governed trust-store asset reference used when authenticating JMS TLS connections.",
+		Implications: "Useful for sidecar or JKS/PKCS12 broker trust chains imported from JMeter.",
+	},
+	{
+		Path:         "config.jms.tls.insecure_skip_verify",
+		WhatItDoes:   "Disables TLS certificate verification for JMS broker connections.",
+		Implications: "Use strictly in non-production test environments with self-signed broker certificates.",
+	},
+	{
+		Path:         "config.kafka.security_protocol",
+		WhatItDoes:   "Transport encryption and authentication mode used with Kafka brokers (default `plaintext`).",
+		Implications: "Production clusters typically require `ssl` or `sasl_ssl`.",
+		OptionNotes: map[string]string{
+			"plaintext":      "Unencrypted TCP without SASL authentication (local/dev clusters only).",
+			"ssl":            "TLS-encrypted transport (supports custom CA and mTLS client certificates).",
+			"sasl_plaintext": "SASL authentication over unencrypted TCP.",
+			"sasl_ssl":       "TLS-encrypted transport paired with SASL authentication (recommended for managed Kafka/Event Hubs).",
+		},
+	},
+	{
+		Path:         "config.kafka.sasl_mechanism",
+		WhatItDoes:   "SASL authentication mechanism negotiated when `security_protocol` uses SASL.",
+		Implications: "Must match the broker's enabled listener (`plain`, SCRAM-SHA, or `oauthbearer`).",
+		OptionNotes: map[string]string{
+			"":              "Leaves SASL disabled (unless `security_protocol` implies one).",
+			"plain":         "Simple username/password PLAIN SASL (pair with `sasl_ssl`).",
+			"scram-sha-256": "Challenge-response SCRAM-SHA-256 authentication.",
+			"scram-sha-512": "Challenge-response SCRAM-SHA-512 authentication.",
+			"oauthbearer":   "OAuth 2.0 bearer token SASL flow (supported for client-credentials and Event Hubs Azure AD).",
+		},
+	},
+	{
+		Path:         "config.kafka.sasl_username",
+		WhatItDoes:   "Username presented for SASL PLAIN or SCRAM Kafka authentication.",
+		Implications: "For Azure Event Hubs Kafka endpoint using connection strings, this is `$ConnectionString`.",
+	},
+	{
+		Path:         "config.kafka.sasl_password",
+		WhatItDoes:   "Password, API secret, or connection string for Kafka SASL (`{{secret.*}}` supported).",
+		Implications: "Alternatively reference a named secret via `sasl_password_secret`.",
+	},
+	{
+		Path:         "config.kafka.sasl_password_secret",
+		WhatItDoes:   "Logical project secret name resolved at execution time for the Kafka SASL password.",
+		Implications: "Keeps broker credentials isolated per environment and outside script JSON.",
+	},
+	{
+		Path:         "config.kafka.oauth_scope",
+		WhatItDoes:   "Target OAuth resource scope requested when using `sasl_mechanism: oauthbearer` with the `eventhubs` profile.",
+		Implications: "Defaults appropriately for Azure Event Hubs managed identity when using `config.kafka.profile: eventhubs`.",
+	},
+	{
+		Path:         "config.kafka.oauth.mode",
+		WhatItDoes:   "OAuth 2.0 token acquisition flow used by `sasl_mechanism: oauthbearer`.",
+		Implications: "Supports automated client-credentials grant without manual token rotation.",
+		OptionNotes: map[string]string{
+			"client_credentials": "Exchanges OAuth client_id and client_secret at `token_url` for bearer tokens.",
+		},
+	},
+	{
+		Path:         "config.kafka.oauth.authentication_method",
+		WhatItDoes:   "Controls how OAuth client credentials are encoded when posting to `token_url`.",
+		Implications: "Choose `client_secret_post` if your IdP expects form fields instead of HTTP Basic auth.",
+		OptionNotes: map[string]string{
+			"":                    "Uses standard HTTP Basic authentication (`client_secret_basic`).",
+			"client_secret_basic": "Sends client_id and client_secret in an HTTP `Authorization: Basic` header.",
+			"client_secret_post":  "Sends client_id and client_secret inside the `application/x-www-form-urlencoded` body.",
+			"kafka_3_3_1_basic":   "Applies legacy Kafka 3.3.1 client-credentials Basic encoding compatibility.",
+		},
+	},
+	{
+		Path:         "config.kafka.oauth.token_url",
+		WhatItDoes:   "OAuth 2.0 token endpoint URL queried for Kafka `oauthbearer` access tokens.",
+		Implications: "Must be HTTPS (unless explicitly permitted for local mocks) and reachable from generators.",
+	},
+	{
+		Path:         "config.kafka.oauth.client_id",
+		WhatItDoes:   "OAuth 2.0 client identifier for Kafka `oauthbearer` token requests.",
+		Implications: "Bind client secret via `client_secret_ref` or `{{secret.*}}`.",
+	},
+	{
+		Path:         "config.kafka.oauth.client_secret",
+		WhatItDoes:   "OAuth 2.0 client secret value or secret template for Kafka `oauthbearer`.",
+		Implications: "Prefer `client_secret_ref` so secrets remain managed at the project level.",
+	},
+	{
+		Path:         "config.kafka.oauth.client_secret_ref",
+		WhatItDoes:   "Logical project secret name storing the OAuth 2.0 client secret for Kafka `oauthbearer`.",
+		Implications: "Recommended over inline secrets for shared repositories and scenario plans.",
+	},
+	{
+		Path:         "config.kafka.oauth.scope",
+		WhatItDoes:   "Space-separated OAuth 2.0 `scope` parameter included in client-credentials token requests.",
+		Implications: "Ensure the requested scope grants Kafka cluster produce/consume permissions.",
+	},
+	{
+		Path:         "config.kafka.tls.min_version",
+		WhatItDoes:   "Minimum TLS protocol version accepted on Kafka broker sockets (default `1.2`).",
+		Implications: "Enforce `1.3` when validating brokers configured strictly for TLS 1.3.",
+		OptionNotes: map[string]string{
+			"1.2": "Allows TLS 1.2 or higher during broker handshakes.",
+			"1.3": "Requires TLS 1.3 exclusively for Kafka broker connections.",
+		},
+	},
+	{
+		Path:         "config.kafka.tls.max_version",
+		WhatItDoes:   "Maximum TLS protocol version negotiated with Kafka brokers (default `1.3`).",
+		Implications: "Pin `1.2` only when testing legacy broker compatibility or diagnosing TLS 1.3 cipher issues.",
+		OptionNotes: map[string]string{
+			"1.2": "Caps broker TLS negotiation at TLS 1.2.",
+			"1.3": "Allows negotiation up to TLS 1.3.",
+		},
+	},
+	{
+		Path:         "config.kafka.tls.insecure_skip_verify",
+		WhatItDoes:   "Skips server certificate hostname and trust verification for Kafka TLS connections.",
+		Implications: "Unsafe for sensitive environments; prefer supplying `ca_cert_file` for internal CAs.",
+	},
+	{
+		Path:         "config.kafka.tls.client_cert_file",
+		WhatItDoes:   "PEM client certificate path or governed asset reference for Kafka mTLS authentication.",
+		Implications: "Requires matching `config.kafka.tls.client_key_file`.",
+	},
+	{
+		Path:         "config.kafka.tls.client_key_file",
+		WhatItDoes:   "PEM private key path or governed asset reference for Kafka mTLS.",
+		Implications: "Sensitive credential material; bind as a governed asset or project secret.",
+	},
+	{
+		Path:         "config.kafka.tls.ca_cert_file",
+		WhatItDoes:   "Custom PEM root CA bundle verifying Kafka broker TLS certificates.",
+		Implications: "Required for brokers signed by private/enterprise Certificate Authorities.",
+	},
+	{
+		Path:         "config.eventhubs.auth_type",
+		WhatItDoes:   "Selects SAS connection string vs Azure Active Directory (`aad`) authentication for Event Hubs.",
+		Implications: "When unset, uses `connection_string` / `connection_string_secret` if provided, falling back to Azure AD.",
+		OptionNotes: map[string]string{
+			"connection_string": "Authenticates using a Shared Access Signature Event Hubs connection string.",
+			"aad":               "Authenticates using Azure Active Directory workload/managed identity or service principal credentials.",
+		},
+	},
+	{
+		Path:         "config.eventhubs.connection_string",
+		WhatItDoes:   "Event Hubs SAS connection string or secret template (`{{secret.*}}`).",
+		Implications: "Grant only Send or Listen claims appropriate to the test script's role; prefer `connection_string_secret`.",
+	},
+	{
+		Path:         "config.eventhubs.connection_string_secret",
+		WhatItDoes:   "Logical project secret name storing the Event Hubs SAS connection string.",
+		Implications: "Safest way to keep SAS keys out of script definitions and archives.",
+	},
+
+	// --- errors_logging_diagnostics ---
+	{
+		Path:         "config.browser.traceparent",
+		WhatItDoes:   "Injects W3C `traceparent` headers onto outbound browser network requests.",
+		Implications: "Enables end-to-end RUM/APM correlation between real-browser interactions and backend Dynatrace/OTLP traces, assuming target CORS permits `traceparent`.",
+	},
+	{
+		Path:         "config.browser.client_metrics",
+		WhatItDoes:   "Collects Core Web Vitals (LCP, CLS, INP) and browser paint timings during real-browser runs.",
+		Implications: "Incurs minimal observer overhead while enriching test reports with real front-end rendering percentiles.",
+	},
+	{
+		Path:         "config.browser.capture_document_metrics",
+		WhatItDoes:   "Records browser Navigation Timing milestones (DNS, TCP, TLS, TTFB, DOMContentLoaded, load) per page load.",
+		Implications: "Essential for separating network/backend TTFB from client JS rendering bottlenecks.",
+	},
+	{
+		Path:         "config.browser.capture_interactions",
+		WhatItDoes:   "Records sanitized click/input gesture telemetry and target descriptor metadata on browser steps.",
+		Implications: "Useful for debugging flaky UI actions during shakeout without logging sensitive form values.",
+	},
+	{
+		Path:         "config.browser.experience_canary",
+		WhatItDoes:   "Runs low-concurrency real-browser experience checks alongside high-scale HTTP load generation.",
+		Implications: "Captures real UX degradation (layout shifts, broken hydration, SPAs stalling) caused by backend load.",
+	},
+	{
+		Path:         "config.browser.ept_calibration",
+		WhatItDoes:   "Appends `eptVisible=1` for Salesforce Lightning pages and captures Experienced Page Time (EPT) counters.",
+		Implications: "Enable strictly when benchmarking Salesforce Lightning UI responsiveness.",
+	},
+	{
+		Path:         "config.browser.har_capture",
+		WhatItDoes:   "Controls when scrubbed HAR 1.2 network traces are saved for real-browser iterations (default `off`).",
+		Implications: "Prefer `on_error` or `on_sla_breach` in sustained load tests to retain actionable evidence without filling generator disk space.",
+		OptionNotes: map[string]string{
+			"off":           "Never generates HAR archives during browser runs.",
+			"on_error":      "Saves a scrubbed HAR archive only when an iteration or action fails.",
+			"on_sla_breach": "Saves a scrubbed HAR archive when an action duration exceeds `har_sla_threshold_ms`.",
+			"manual":        "Saves a HAR only when explicitly triggered by diagnostic actions/API.",
+			"always":        "Saves a scrubbed HAR on every iteration (best reserved for short shakeouts).",
+		},
+	},
+	{
+		Path:         "config.browser.har_sla_threshold_ms",
+		WhatItDoes:   "Duration threshold in milliseconds that triggers HAR capture when `har_capture` is `on_sla_breach`.",
+		Implications: "Set just above your p95 browser step SLO to isolate slow-tail network waterfalls automatically.",
+	},
+	{
+		Path:         "config.browser.har_artifact_dir",
+		WhatItDoes:   "Directory path where standalone shakeout replays write temporary HAR working files.",
+		Implications: "Author-visible script setting, but full managed runs always route HAR output to the controller's governed archive directory and block runtime overrides.",
+	},
+	{
+		Path:         "config.browser.capture_screenshots",
+		WhatItDoes:   "Controls automatic viewport screenshot capture in browser observers (default `on_error`).",
+		Implications: "Explicit `browser_screenshot` steps still capture even when this policy is `off`.",
+		OptionNotes: map[string]string{
+			"off":        "Disables automatic screenshots even when actions fail.",
+			"on_error":   "Captures a diagnostic screenshot automatically on action failures.",
+			"per_action": "Captures a screenshot after every browser step (significant disk/time overhead; keep for short debugging runs).",
+		},
+	},
+	{
+		Path:         "config.eventhubs.observe_partition_tail",
+		WhatItDoes:   "Periodically queries Event Hubs partition properties so consumer lag can be tracked alongside throughput.",
+		Implications: "Adds periodic AMQP management calls controlled by `tail_poll_interval_ms`.",
+	},
+	{
+		Path:         "config.eventhubs.tail_poll_interval_ms",
+		WhatItDoes:   "Interval in milliseconds between Event Hubs partition-tail lag queries (default 10000 ms).",
+		Implications: "Keep at 5000 ms or higher so management polling does not compete with consumer throughput.",
+	},
+	{
+		Path:         "config.error_handling.fail_transaction_on_error_message",
+		WhatItDoes:   "Marks enclosing business transactions failed whenever a `log` / script error message is emitted.",
+		Implications: "Ensures soft application errors surfaced via custom error logging properly fail SLA transaction pass rates.",
+	},
+	{
+		Path:         "config.error_handling.retry_on",
+		WhatItDoes:   "Selects failure categories eligible for automatic retry when `max_retries > 0`.",
+		Implications: "Avoid retrying non-idempotent POST/payment writes unless your API supports idempotency keys.",
+		OptionNotes: map[string]string{
+			"429":     "Retries HTTP 429 Too Many Requests responses.",
+			"5xx":     "Retries transient HTTP 500–599 server error responses.",
+			"timeout": "Retries actions that exceeded client read/request timeouts.",
+			"network": "Retries low-level TCP/DNS/connection reset transport errors.",
+		},
+	},
+	{
+		Path:         "config.error_handling.retry_delay_ms",
+		WhatItDoes:   "Base wait interval in milliseconds before performing the first action retry (default 1000 ms).",
+		Implications: "Scaled on subsequent retries according to `retry_backoff` (`fixed`, `exponential`, or `retry_after`).",
+	},
+	{
+		Path:         "config.error_handling.honor_retry_after",
+		WhatItDoes:   "Honors server-returned `Retry-After` headers on HTTP 429 and 503 responses instead of solely using `retry_delay_ms`.",
+		Implications: "Essential for realistic LLM/API backoff benchmarking against rate limiters; bounded by `retry_after_max_ms`.",
+	},
+	{
+		Path:         "config.error_handling.retry_after_max_ms",
+		WhatItDoes:   "Caps the maximum sleep honored from a server `Retry-After` header in milliseconds (0 uses 60000 ms / 60 s).",
+		Implications: "Prevents a runaway `Retry-After: 86400` header from freezing VUsers past test stop timeouts.",
+	},
+	{
+		Path:         "config.error_handling.snapshot_on_error",
+		WhatItDoes:   "Retains sanitized request and response payload evidence whenever an action fails.",
+		Implications: "Invaluable for diagnosing sporadic failures under load; respect `max_response_bytes` so memory stays bounded.",
+	},
+	{
+		Path:         "config.results.property_analytics",
+		WhatItDoes:   "Configures custom extracted properties promoted into structured run analytics aggregations.",
+		Implications: "Keep cardinality bounded (avoid unique IDs like UUIDs or order numbers) to protect controller/Prometheus aggregation memory.",
+	},
+	{
+		Path:         "config.results.csv_exports",
+		WhatItDoes:   "Defines structured CSV result tables written into the test run archive.",
+		Implications: "Ideal for exporting custom extracted telemetry rows without parsing full verbose logs.",
+	},
+	{
+		Path:         "config.results.message_detail.sample_rate",
+		WhatItDoes:   "Fraction (`0.0` to `1.0`) of HTTP-family exchanges recorded when `message_detail.mode` is `sampled` or `adaptive`.",
+		Implications: "Use tiny rates (`0.001`–`0.01`) during high-TPS tests so capture caps (`max_items` / `max_total_bytes`) cover the full run window instead of filling in seconds.",
+	},
+	{
+		Path:         "config.results.message_detail.include_resources",
+		WhatItDoes:   "Includes embedded page resources (CSS, JS, images) inside message-detail archive captures.",
+		Implications: "Usually disabled so capture slots remain focused on primary API/HTML documents.",
+	},
+	{
+		Path:         "config.results.message_detail.max_items",
+		WhatItDoes:   "Caps total retained message-detail exchange records per run (0 uses 128; maximum 4096).",
+		Implications: "Balances post-test inspection breadth against archive disk footprint.",
+	},
+	{
+		Path:         "config.results.message_detail.max_item_bytes",
+		WhatItDoes:   "Caps payload bytes retained per captured HTTP exchange (0 uses 1048576 bytes, 1 MiB).",
+		Implications: "Truncates oversized payloads gracefully rather than dropping important headers/metadata.",
+	},
+	{
+		Path:         "config.results.message_detail.max_total_bytes",
+		WhatItDoes:   "Aggregate byte ceiling across all retained message-detail captures in a run (0 uses 16777216 bytes, 16 MiB).",
+		Implications: "Hard upper guardrail preventing multi-gigabyte debug dumps during heavy runs.",
+	},
+	{
+		Path:         "config.results.protocol_mix.max_fallback_ratio",
+		WhatItDoes:   "Maximum acceptable share (`0.0` to `1.0`, default `0.05`) of `auto`/`h3` HTTP requests falling back to TCP.",
+		Implications: "Flags degraded UDP/QUIC reachability or Alt-Svc issues when exceeded once `min_samples` is met.",
+	},
+	{
+		Path:         "config.results.protocol_mix.max_quic_failure_ratio",
+		WhatItDoes:   "Maximum acceptable share (`0.0` to `1.0`, default `0.05`) of QUIC connection or request failures.",
+		Implications: "Evaluated alongside `min_samples` to detect broken HTTP/3 edge/proxy deployments.",
+	},
+	{
+		Path:         "config.results.protocol_mix.min_samples",
+		WhatItDoes:   "Minimum eligible HTTP/3 requests required before evaluating protocol-mix fallback/failure thresholds (default 20).",
+		Implications: "Prevents tiny smoke runs from triggering false protocol-mix warnings.",
+	},
+	{
+		Path:         "config.observability.external_metrics",
+		WhatItDoes:   "Lists external Prometheus or JSON metric endpoints polled as auxiliary telemetry during runs.",
+		Implications: "Endpoints must comply with outbound SSRF/network policies; prefer governed monitoring integrations for infrastructure metrics.",
+	},
+	{
+		Path:         "config.observability.trace_carrier",
+		WhatItDoes:   "Controls W3C trace context header propagation across asynchronous messaging steps (`jms`, `kafka`, `eventhubs`).",
+		Implications: "Setting `w3c` embeds `traceparent` headers inside message properties so downstream consumers link spans accurately.",
+		OptionNotes: map[string]string{
+			"":     "Uses default script/observability trace carrier behavior.",
+			"none": "Disables inserting trace context headers into messaging records.",
+			"w3c":  "Propagates W3C `traceparent` metadata into outbound messaging headers/properties.",
+		},
+	},
+	{
+		Path:         "config.log.on_error_only",
+		WhatItDoes:   "Buffers extended/standard iteration logs in memory and flushes them only if an action in that iteration fails.",
+		Implications: "Gives full debugging trace context around failures at scale without disk/console I/O overhead during healthy iterations.",
+	},
+	{
+		Path:         "config.log.error_buffer_bytes",
+		WhatItDoes:   "Per-VUser ring-buffer size in bytes used to retain iteration logs when `on_error_only` is enabled (0 uses 102400 bytes, 100 KiB).",
+		Implications: "Multiply `error_buffer_bytes` by concurrent VUsers per generator pod when sizing pod memory limits.",
+	},
+	{
+		Path:         "config.log.extended_options",
+		WhatItDoes:   "Selects sub-categories emitted when `config.log.level` is `extended`.",
+		Implications: "Enable only needed categories (such as `parameter_substitution`) to diagnose specific issues without drowning in verbose dumps.",
+		OptionNotes: map[string]string{
+			"parameter_substitution": "Logs resolved template expressions (`{{param.*}}`, `{{var.*}}`, `{{data.*}}`).",
+			"data_returned":          "Logs truncated server response headers and bodies received during actions.",
+			"advanced_trace":         "Logs low-level transport/protocol state transitions and internal diagnostics.",
+		},
+	},
+	{
+		Path:         "config.log.redact_run_evidence",
+		WhatItDoes:   "Scrubs script-authored credential values from run logs, error snapshots, and debug archives.",
+		Implications: "Enable for regulated environments or shared teams even when test scripts temporarily contain inline credentials.",
+	},
+}

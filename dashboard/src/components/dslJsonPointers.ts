@@ -24,6 +24,22 @@ function isSerializable(value: unknown): boolean {
   return !(value === undefined || type === 'function' || type === 'symbol')
 }
 
+function countNewlines(text: string): number {
+  let count = 0
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) === 10 /* \n */) count += 1
+  }
+  return count
+}
+
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  const candidate = value as { toJSON?: unknown }
+  return typeof candidate.toJSON !== 'function'
+}
+
 /**
  * Serialize `root` to pretty JSON (2-space indent, matching
  * JSON.stringify(root, null, 2)) while recording the line range of every nested
@@ -31,16 +47,18 @@ function isSerializable(value: unknown): boolean {
  * object members use dot notation ("config.base_url"), matching the convention
  * used by SourceReviewMapping.target_path and resolvePathValue.
  */
-export function buildDslDocument(root: unknown): DslDocument {
+export function buildDslDocument(
+  root: unknown,
+  options?: { skipMetadataDescendants?: boolean },
+): DslDocument {
+  const skipMetadataDescendants = Boolean(options?.skipMetadataDescendants)
   const ranges = new Map<string, LineRange>()
-  let out = ''
+  const chunks: string[] = []
   let line = 1
 
   const emit = (text: string) => {
-    out += text
-    for (let index = 0; index < text.length; index += 1) {
-      if (text.charCodeAt(index) === 10 /* \n */) line += 1
-    }
+    chunks.push(text)
+    line += countNewlines(text)
   }
 
   const serialize = (value: unknown, indent: string, path: string) => {
@@ -61,9 +79,8 @@ export function buildDslDocument(root: unknown): DslDocument {
         emit(`${indent}]`)
       }
     } else if (typeof value === 'object') {
-      const keys = Object.keys(value as Record<string, unknown>).filter(key =>
-        isSerializable((value as Record<string, unknown>)[key]),
-      )
+      const record = value as Record<string, unknown>
+      const keys = Object.keys(record).filter(key => isSerializable(record[key]))
       if (keys.length === 0) {
         emit('{}')
       } else {
@@ -72,7 +89,22 @@ export function buildDslDocument(root: unknown): DslDocument {
         keys.forEach((key, index) => {
           emit(`${childIndent}${JSON.stringify(key)}: `)
           const childPath = path ? `${path}.${key}` : key
-          serialize((value as Record<string, unknown>)[key], childIndent, childPath)
+          const propVal = record[key]
+          const shouldFastPath = isPlainJsonObject(propVal) && (
+            (skipMetadataDescendants && (path === '' || path === 'script') && key === 'metadata')
+            || (
+              (path === 'metadata.import.preserved' || path === 'script.metadata.import.preserved')
+              && (key === 'source_review' || key === 'runtime_files')
+            )
+          )
+          if (shouldFastPath) {
+            const propStartLine = line
+            const serialized = JSON.stringify(propVal, null, 2)
+            emit(serialized.includes('\n') ? serialized.replace(/\n/g, `\n${childIndent}`) : serialized)
+            ranges.set(childPath, { startLine: propStartLine, endLine: line })
+          } else {
+            serialize(propVal, childIndent, childPath)
+          }
           emit(index < keys.length - 1 ? ',\n' : '\n')
         })
         emit(`${indent}}`)
@@ -87,7 +119,7 @@ export function buildDslDocument(root: unknown): DslDocument {
   }
 
   serialize(root, '', '')
-  return { text: out, ranges }
+  return { text: chunks.join(''), ranges }
 }
 
 /** Normalize a target_path so "[n]" and ".n" index forms both resolve. */

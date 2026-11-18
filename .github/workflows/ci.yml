@@ -309,7 +309,7 @@ jobs:
     name: Go tests (${{ matrix.lane }})
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
-    timeout-minutes: 75
+    timeout-minutes: 105
     # pkg/api (about 6,300 tests) and pkg/storage run on the pure-Go SQLite
     # driver, which the race detector slows past any single job: pkg/api alone
     # needs hours under -race. Every other package runs under -race in one

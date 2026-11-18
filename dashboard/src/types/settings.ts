@@ -213,6 +213,36 @@ export interface PowerBIDatasetRecreateResponse {
   schema_version: number
 }
 
+export interface DashboardAIAgentSettings {
+  enabled: boolean
+  provider?: string
+  base_url?: string
+  model?: string
+  api_key_env_var?: string
+  ca_cert_file?: string
+  system_prompt?: string
+  timeout_seconds?: number
+  max_tokens?: number
+  temperature?: number
+  has_stored_api_key?: boolean
+  has_env_api_key?: boolean
+  key_storage_available?: boolean
+}
+
+export interface AIAgentTestConnectionResponse {
+  ok: boolean
+  provider?: string
+  model?: string
+  latency_ms?: number
+  error?: string
+}
+
+export interface AIAgentCredentialsResponse {
+  ok: boolean
+  has_stored_api_key: boolean
+  updated_at?: string
+}
+
 export interface DashboardClientAppSettings {
   availability: 'enabled' | 'disabled' | string
 }
@@ -242,6 +272,7 @@ export interface DashboardSystemSettings {
   opensearch?: DashboardOpenSearchSettings
   grafana?: DashboardGrafanaSettings
   powerbi?: DashboardPowerBISettings
+  ai_agent?: DashboardAIAgentSettings
   client_app: DashboardClientAppSettings
   client_downloads: DashboardClientDownloadsSettings
   script_imports: DashboardScriptImportSettings

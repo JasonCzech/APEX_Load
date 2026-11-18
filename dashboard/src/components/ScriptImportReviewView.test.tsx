@@ -241,4 +241,53 @@ describe('saved recording environment review', () => {
       'Open use step for correlation',
     ])
   })
+
+  it('falls back from runtime-archive viewMode to mapping when no runtime archive exists', async () => {
+    const controller = {
+      importMetadata: script.metadata?.import,
+      sourceReview: {
+        source_files: [{ path: 'trace.har', language: 'json', content: '{"log":{}}' }],
+        mappings: [{
+          id: 'm1',
+          source_file: 'trace.har',
+          start_line: 1,
+          end_line: 1,
+          function: 'web_custom_request',
+          target_path: 'actions[0]',
+          target_kind: 'action',
+          status: 'converted',
+        }],
+      },
+      trueClientPromotionReview: null,
+      draftDiffSummary: null,
+      reviewBaselineScript: null,
+      importSummary: { runtimeSettingsParity: [], correlationSuggestions: [] },
+      importedCorrelationFocusTargets: [],
+      sourceMappingFocus: { mappingId: '', requestId: 0 },
+      sourceMappingWorkspaceMaximized: false,
+      toggleSourceMappingWorkspaceMaximized: () => {},
+      focusSourceMapping: () => {},
+    } as unknown as Parameters<typeof SourceMappingReviewDocument>[0]['controller']
+
+    await act(async () => {
+      root.render(
+        <SourceMappingReviewDocument
+          controller={controller}
+          script={script}
+          viewMode="runtime-archive"
+          importedSourceArchive={{
+            importedRuntimeFileNames: [],
+            importedRuntimeFiles: {},
+            importedRuntimeDispositions: {},
+            importedDispositionSummary: { mapped: 0, compatibility: 0, nonApplicable: 0, unclassified: 0, total: 0 },
+            onNavigateConfigField: () => {},
+          }}
+          onSelectAction={() => {}}
+        />,
+      )
+    })
+
+    expect(container.querySelector('#imported-source-mapping')).not.toBeNull()
+    expect(container.textContent).not.toContain('Preserved source files')
+  })
 })

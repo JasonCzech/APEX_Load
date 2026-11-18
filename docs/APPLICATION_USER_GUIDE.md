@@ -164,8 +164,7 @@ In **Author**, select a step in the outline to edit its properties in the main
 sub-transaction around one request folds into that request's row, under the name
 of what it measures (Salesforce Aura calls read as `Class.method`), and a script
 with more than 200 steps opens with its transactions collapsed. The editor opens on the first problem, or on the first action when
-there is none. Rename the script in place in the top bar. **DSL**, **Runtime
-Settings**, **Data and parameters** (which holds the script's data sources, parameters, and the **Data this script uses** list), and, for imports, **Source Mapping** are always available
+there is none. Rename the script in place in the top bar. **DSL**, **Runtime settings**, **Data and parameters** (which holds the script's parameters, datasets, and **Data a scenario supplies** alongside the right-rail **Parameters**, **Help**, and **Agent** tabs), and, for imports, **Source Mapping** are always available
 as tabs above the editor. **Overview & bulk** exposes multi-step selection and reusable
 block tools. **Add Action** stages a new action or block: choose its phase and
 place it before, after, inside a supported block, or at the end of the phase.
@@ -659,8 +658,8 @@ a row was got (**When the row was read**, **When a row was leased**), and your s
 in that block before it. A failed iteration leaves the lease to expire, and the row is
 delivered again. A block you save from selected steps keeps its links,
 and inserting it again gives its table steps new result names. The **Data and parameters** tab
-shows **Data this script uses** (each script data source with its columns and which saved
-scenarios bind it) and **Data a scenario supplies** (each alias with its columns, table
+organizes **Parameters**, **Datasets** (inline CSV/DAT/JSONL/file assets and project data pool
+links), and **Data a scenario supplies** (each alias with its columns, table
 steps, whether it expects a row each iteration, and which saved scenarios bind it, or "Bind in
 a scenario before running").
 
@@ -769,7 +768,7 @@ The replay debugger gives you:
   step, or press `F9` (or `Cmd/Ctrl` + `B`) on the focused step. An open sequence starts with **All requests**, which sets or
   clears a breakpoint on every request. Each step shows whether it passed, failed or is
   running, and the bottom dock's **Timeline** lists every execution, loop passes included.
-  The **Parameters** section below the outline opens a parameter's uses and captured values.
+  The **Parameters** section below the outline (collapsed by default in Debug) opens a parameter's uses and captured values.
 - **Stepping** in three modes:
   - `into` — run one leaf action, then pause.
   - `over` — run through the current container or sub-request scope, then pause before
@@ -2023,9 +2022,10 @@ GitHub.com with OIDC and GHES with a scoped API key.
 | **Dynatrace** | Native SaaS Classic/Grail test monitoring; separate webhook notifications | [Monitoring setup](DYNATRACE.md), [Settings → Notification routes](#/settings?setting=notifications) |
 | **OpenTelemetry** | Opt-in OTLP traces from standalone controller and generators; metrics remain Prometheus, with no native OTLP metrics/log export | Deployment configuration |
 | **GitHub / GHES** | Script sync between a repository and a project, plus pull-request checks | [Settings → GitHub](#/settings?setting=github) |
+| **AI agent** | Advisory Script Editor Author & Debug companion backed by an admin-configured OpenAI-compatible, Anthropic, or Gemini model endpoint | [Settings → AI agent](#/settings?setting=ai-agent) |
 | **Kubernetes clusters** | Register AKS/EKS/generic control planes so an administrator can place generator pools on them with per-pool CPU, memory, and node placement | Admin cluster registry |
 
-Each has its own reference document: [Prometheus metrics](OBSERVABILITY_INTEGRATIONS.md#prometheus-scrape-endpoint), [Power BI](OBSERVABILITY_INTEGRATIONS.md#power-bi-publishing-workflow), [Dynatrace webhooks and monitoring](DYNATRACE.md), [OpenTelemetry](OBSERVABILITY_INTEGRATIONS.md#opentelemetry-tracing), [GitHub integration](CICD_INTEGRATION.md#github-enterprise-integration), and [Cluster connections](CLUSTERS_AND_CLOUD.md#cluster-connections--host-resource-allocation).
+Each has its own reference document: [Prometheus metrics](OBSERVABILITY_INTEGRATIONS.md#prometheus-scrape-endpoint), [Power BI](OBSERVABILITY_INTEGRATIONS.md#power-bi-publishing-workflow), [Dynatrace webhooks and monitoring](DYNATRACE.md), [OpenTelemetry](OBSERVABILITY_INTEGRATIONS.md#opentelemetry-tracing), [GitHub integration](CICD_INTEGRATION.md#github-enterprise-integration), [AI-assisted workflows](AI_ASSISTED_WORKFLOWS.md#runtime-settings-ai-agent), and [Cluster connections](CLUSTERS_AND_CLOUD.md#cluster-connections--host-resource-allocation).
 
 ## Troubleshooting And FAQ
 

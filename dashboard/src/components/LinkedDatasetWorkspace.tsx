@@ -231,7 +231,7 @@ export default function LinkedDatasetWorkspace({
           )}
         </p>
       )}
-      <label className="linked-dataset-strategy">
+      <label className="linked-dataset-strategy" data-datasource-field="strategy">
         Row strategy
         <select value={strategy} disabled={!canEdit} onChange={event => linking?.onUpdateLink?.(index, { strategy: event.target.value })}>
           {STRATEGIES.map(option => <option key={option} value={option}>{STRATEGY_OPTION_LABELS[option] || option}</option>)}

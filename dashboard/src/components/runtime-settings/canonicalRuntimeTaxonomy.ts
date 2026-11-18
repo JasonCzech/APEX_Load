@@ -5,12 +5,12 @@ import { isBrowserSharedRuntimePath } from './browserSharedRuntimePaths'
 import {
   httpTransportTabIsAvailable,
   runtimeSettingsSectionIsAvailable,
-} from '../scriptEditorRuntimeSettingsModel'
+} from '../runtimeProtocolCapabilities'
 import type {
   HTTPTransportTabId,
   RuntimeProtocolContext,
   RuntimeSettingsSectionId,
-} from '../scriptEditorRuntimeSettingsModel'
+} from '../runtimeProtocolCapabilities'
 import type { RuntimeValueProvenance } from './runtimeValueProvenance'
 
 /** The canonical group ids, generated from pkg/dsl/config_catalog.go. */

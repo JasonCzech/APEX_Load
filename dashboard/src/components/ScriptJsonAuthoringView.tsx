@@ -30,6 +30,12 @@ import {
   type ScriptCodeMatchRange,
 } from './scriptCodeDecorations'
 import type { LineRange } from './dslJsonPointers'
+import {
+  resolveDslCursorContextFallback,
+  resolveDslCursorContextFromTree,
+  textareaSelectionHead,
+  type DslCursorContext,
+} from './dslCursorContext'
 import { buildParameterizeSelectionRequest } from './scriptEditorUtils'
 import CodeLineWrapToggle from './CodeLineWrapToggle'
 import { useCodeLineWrapPreference } from './codeLineWrapPreference'
@@ -67,6 +73,7 @@ export interface ScriptCodePaneProps {
   subtitle?: string
   allowDirectEdit?: boolean
   defaultEditEnabled?: boolean
+  inactive?: boolean
   jumpToLineRequest?: ScriptCodeLineJumpRequest | null
   candidateMatchRanges?: ScriptCodeMatchRange[]
   parameterMatchRanges?: ScriptCodeMatchRange[]
@@ -78,6 +85,9 @@ export interface ScriptCodePaneProps {
   onFormat: () => void
   onReset: () => void
   onRequestParameterize?: (selection: JsonPaneSelectionRequest) => void
+  onCursorContextChange?: (context: DslCursorContext | null) => void
+  cursorContextActive?: boolean
+  cursorRootScope?: 'script' | 'action'
   /** Why the pane cannot be edited, shown on the Read-only pill. */
   readOnlyReason?: string
 }
@@ -98,6 +108,7 @@ export function ScriptCodePane({
   subtitle,
   allowDirectEdit = true,
   defaultEditEnabled = false,
+  inactive = false,
   jumpToLineRequest,
   candidateMatchRanges = [],
   parameterMatchRanges = [],
@@ -109,11 +120,38 @@ export function ScriptCodePane({
   onFormat,
   onReset,
   onRequestParameterize,
+  onCursorContextChange,
+  cursorContextActive,
+  cursorRootScope = 'script',
   readOnlyReason,
 }: ScriptCodePaneProps) {
   const viewRef = useRef<EditorView | null>(null)
   const onDocumentChangeRef = useRef(onChange)
   onDocumentChangeRef.current = onChange
+  const onCursorContextChangeRef = useRef(onCursorContextChange)
+  onCursorContextChangeRef.current = onCursorContextChange
+  const inactiveRef = useRef(inactive)
+  inactiveRef.current = inactive
+  const lastCursorContextKeyRef = useRef<string | null>(null)
+  const pendingCursorRafRef = useRef<number | null>(null)
+  const cursorRootScopeRef = useRef(cursorRootScope)
+  cursorRootScopeRef.current = cursorRootScope
+
+  useEffect(() => {
+    if (cursorContextActive === false) {
+      lastCursorContextKeyRef.current = null
+    }
+  }, [cursorContextActive])
+
+  useEffect(() => {
+    lastCursorContextKeyRef.current = null
+    return () => {
+      if (pendingCursorRafRef.current != null) {
+        cancelAnimationFrame(pendingCursorRafRef.current)
+        pendingCursorRafRef.current = null
+      }
+    }
+  }, [inactive, cursorRootScope])
   const handleDocumentChange = useCallback((nextValue: string) => onDocumentChangeRef.current(nextValue), [])
   const parameterNavigationRef = useRef<{ name?: string; editorReadyVersion: number }>({ editorReadyVersion: -1 })
   const [jsonEditEnabled, setJsonEditEnabled] = useState(() => Boolean(allowDirectEdit && defaultEditEnabled))
@@ -165,6 +203,22 @@ export function ScriptCodePane({
       ...(isDirectlyEditable ? { 'aria-describedby': keyboardHintId } : {}),
     }),
     ...(wrapLines ? [EditorView.lineWrapping] : []),
+    EditorView.updateListener.of(update => {
+      if (inactiveRef.current || !onCursorContextChangeRef.current) return
+      if (!update.selectionSet && !(update.focusChanged && update.view.hasFocus) && !update.docChanged) return
+      if (pendingCursorRafRef.current != null) cancelAnimationFrame(pendingCursorRafRef.current)
+      pendingCursorRafRef.current = requestAnimationFrame(() => {
+        pendingCursorRafRef.current = null
+        if (inactiveRef.current || !onCursorContextChangeRef.current) return
+        const pos = update.state.selection.main.head
+        const next = resolveDslCursorContextFromTree(update.state, pos, cursorRootScopeRef.current)
+        const nextKey = next?.contextKey ?? null
+        if (nextKey !== lastCursorContextKeyRef.current) {
+          lastCursorContextKeyRef.current = nextKey
+          onCursorContextChangeRef.current(next)
+        }
+      })
+    }),
     ...(assistExtensions ?? []),
   ], [ariaLabel, assistExtensions, isDirectlyEditable, keyboardHintId, title, wrapLines])
 
@@ -289,6 +343,21 @@ export function ScriptCodePane({
     onRequestParameterize({ ...request, x: coords?.left ?? 0, y: coords?.bottom ?? 0 })
   }, [onRequestParameterize])
 
+  const handleTextareaCursorActivity = useCallback((event: { target: EventTarget | null }) => {
+    if (inactiveRef.current || !onCursorContextChangeRef.current) return
+    if (!(event.target instanceof HTMLTextAreaElement)) return
+    const next = resolveDslCursorContextFallback(
+      event.target.value,
+      textareaSelectionHead(event.target),
+      cursorRootScopeRef.current,
+    )
+    const nextKey = next?.contextKey ?? null
+    if (nextKey !== lastCursorContextKeyRef.current) {
+      lastCursorContextKeyRef.current = nextKey
+      onCursorContextChangeRef.current(next)
+    }
+  }, [])
+
   return (
     <section className={`script-code-pane ${className}`} aria-label={ariaLabel}>
       <div className="script-code-toolbar">
@@ -314,9 +383,11 @@ export function ScriptCodePane({
             </button>
           )}
           {allowDirectEdit && <button type="button" className="btn btn-sm btn-secondary" aria-pressed={jsonEditEnabled} onClick={() => setJsonEditEnabled(true)}>Edit JSON</button>}
-          {allowDirectEdit && (jsonEditEnabled || status !== 'synced') && <>
+          {allowDirectEdit && (jsonEditEnabled || status !== 'synced') && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={onFormat}>Format</button>
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => { onApply(); if (status !== 'invalid') setJsonEditEnabled(false) }} disabled={status === 'invalid' || status === 'synced'}>Apply changes</button>
+          )}
+          {allowDirectEdit && jsonEditEnabled && status === 'synced' && <>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => { onApply(); setJsonEditEnabled(false) }} disabled>Apply changes</button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => { onReset(); setJsonEditEnabled(false) }}>Discard JSON edits</button>
           </>}
           <button type="button" className="btn btn-sm btn-ghost" onClick={onCopy}>Copy</button>
@@ -328,19 +399,32 @@ export function ScriptCodePane({
           {editorTabFocusHint(tabMovesFocus, 'JSON editor')}
         </p>
       )}
+      {allowDirectEdit && status !== 'synced' && (
+        <div className="script-code-unapplied-banner" role="status">
+          <span>Unapplied DSL edits ({status === 'invalid' ? 'fix JSON syntax before applying' : 'unsaved raw changes'})</span>
+          <div className="script-code-unapplied-actions">
+            <button type="button" className="btn btn-sm btn-primary" disabled={status === 'invalid'} onClick={() => { onApply(); if (status !== 'invalid') setJsonEditEnabled(false) }}>Apply changes</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => { onReset(); setJsonEditEnabled(false) }}>Discard JSON edits</button>
+          </div>
+        </div>
+      )}
       <div
         className="script-code-editor"
         data-dirty={status === 'dirty' ? 'true' : 'false'}
         data-invalid={status === 'invalid' ? 'true' : 'false'}
         data-readonly={isDirectlyEditable ? 'false' : 'true'}
         onContextMenu={handleEditorContextMenu}
+        onClickCapture={handleTextareaCursorActivity}
+        onInputCapture={handleTextareaCursorActivity}
+        onKeyUpCapture={handleTextareaCursorActivity}
+        onSelectCapture={handleTextareaCursorActivity}
       >
         <CodeMirror
           value={value}
           onChange={handleDocumentChange}
           extensions={extensions}
           theme="none"
-          editable={allowDirectEdit && jsonEditEnabled}
+          editable={!inactive && allowDirectEdit && jsonEditEnabled}
           indentWithTab={!tabMovesFocus}
           basicSetup={sourceEditorBasicSetup}
           onCreateEditor={view => {
@@ -377,10 +461,10 @@ export function ScriptJsonScopeBar({
         <strong>{showFullScriptJson || unavailable ? 'Full Script JSON' : selectedLabel}</strong>
         <span title={scope.path}>{scope.label}</span>
       </div>
-      <div className="script-json-scope-toggle" role="group" aria-label="JSON display scope">
+      <div className="script-json-scope-toggle ux-segmented-control" role="group" aria-label="JSON display scope">
         {!fullScriptOnly && <button
           type="button"
-          className={!showFullScriptJson && !unavailable ? 'active' : ''}
+          className={`ux-segmented-item${!showFullScriptJson && !unavailable ? ' active' : ''}`}
           aria-pressed={!showFullScriptJson && !unavailable}
           disabled={unavailable}
           title={unavailable ? 'Resolve or reset raw JSON edits before returning to selected action JSON.' : `Show only ${selectedLabel.toLowerCase()} JSON`}
@@ -390,7 +474,7 @@ export function ScriptJsonScopeBar({
         </button>}
         <button
           type="button"
-          className={showFullScriptJson || unavailable ? 'active' : ''}
+          className={`ux-segmented-item${showFullScriptJson || unavailable ? ' active' : ''}`}
           aria-pressed={showFullScriptJson || unavailable}
           onClick={() => onShowFullScriptJson(true)}
         >
@@ -404,6 +488,7 @@ export function ScriptJsonScopeBar({
 
 export function ScriptJsonDocument({
   fullScriptOnly = false,
+  inactive = false,
   readOnly = false,
   scope,
   selectedJsonText,
@@ -418,9 +503,12 @@ export function ScriptJsonDocument({
   onOpenParameterEditor,
   onOpenExistingParameter,
   onOpenOccurrenceReview,
+  onCursorContextChange,
+  cursorContextActive,
   sourceActions,
 }: {
   fullScriptOnly?: boolean
+  inactive?: boolean
   readOnly?: boolean
   scope: AuthorJsonScope | null
   selectedJsonText: string
@@ -435,10 +523,22 @@ export function ScriptJsonDocument({
   onOpenParameterEditor: (nextExistingName?: string | null) => void
   onOpenExistingParameter: () => void
   onOpenOccurrenceReview: () => void
+  onCursorContextChange?: (context: DslCursorContext | null) => void
+  cursorContextActive?: boolean
   /** Further actions on the script's source (e.g. imported metadata), shown in the scope bar. */
   sourceActions?: ReactNode
 }) {
   const [pendingFullScriptEdit, setPendingFullScriptEdit] = useState(false)
+  const docOnCursorContextChangeRef = useRef(onCursorContextChange ?? sourcePane.onCursorContextChange)
+  docOnCursorContextChangeRef.current = onCursorContextChange ?? sourcePane.onCursorContextChange
+  const activeCursorDocKey = showSelectedActionJson && scope ? `action:${scope.key}` : 'script'
+  const prevCursorDocKeyRef = useRef(activeCursorDocKey)
+  useEffect(() => {
+    if (prevCursorDocKeyRef.current !== activeCursorDocKey) {
+      prevCursorDocKeyRef.current = activeCursorDocKey
+      docOnCursorContextChangeRef.current?.(null)
+    }
+  }, [activeCursorDocKey])
   useEffect(() => {
     if (!showSelectedActionJson && pendingFullScriptEdit) {
       setPendingFullScriptEdit(false)
@@ -473,6 +573,10 @@ export function ScriptJsonDocument({
           activeRange={null}
           actionCount={1}
           allowDirectEdit={false}
+          inactive={inactive}
+          cursorRootScope="action"
+          cursorContextActive={cursorContextActive ?? sourcePane.cursorContextActive}
+          onCursorContextChange={onCursorContextChange ?? sourcePane.onCursorContextChange}
           readOnlyReason={readOnly ? 'Editing is off while debugging.' : undefined}
           ariaLabel={selectedTitle}
           title={selectedTitle}
@@ -490,25 +594,25 @@ export function ScriptJsonDocument({
   return (
     <>
       {scopeBar}
-      {readOnly ? (
-        <ScriptCodePane
-          {...sourcePane}
-          allowDirectEdit={false}
-          defaultEditEnabled={false}
-          onRequestParameterize={undefined}
-          readOnlyReason="Editing is off while debugging."
+      <ScriptCodePane
+        {...sourcePane}
+        inactive={inactive}
+        cursorRootScope="script"
+        cursorContextActive={cursorContextActive ?? sourcePane.cursorContextActive}
+        onCursorContextChange={onCursorContextChange ?? sourcePane.onCursorContextChange}
+        allowDirectEdit={readOnly ? false : sourcePane.allowDirectEdit}
+        defaultEditEnabled={readOnly ? false : (pendingFullScriptEdit || sourcePane.defaultEditEnabled)}
+        onRequestParameterize={readOnly ? undefined : sourcePane.onRequestParameterize}
+        readOnlyReason={readOnly ? 'Editing is off while debugging.' : sourcePane.readOnlyReason}
+      />
+      {!readOnly && (
+        <ActionParameterMenu
+          selectionState={selectionState}
+          onOpenParameterEditor={onOpenParameterEditor}
+          onOpenExistingParameter={onOpenExistingParameter}
+          onOpenOccurrenceReview={onOpenOccurrenceReview}
+          variant="json"
         />
-      ) : (
-        <>
-          <ScriptCodePane {...sourcePane} defaultEditEnabled={pendingFullScriptEdit || sourcePane.defaultEditEnabled} />
-          <ActionParameterMenu
-            selectionState={selectionState}
-            onOpenParameterEditor={onOpenParameterEditor}
-            onOpenExistingParameter={onOpenExistingParameter}
-            onOpenOccurrenceReview={onOpenOccurrenceReview}
-            variant="json"
-          />
-        </>
       )}
     </>
   )
@@ -525,21 +629,31 @@ export function ScriptJsonCompanionHeader({
   title: string
   onChange: (tab: ScriptJsonSidebarTab) => void
 }) {
+  const tabRefs = useRef<Partial<Record<ScriptJsonSidebarTab, HTMLButtonElement | null>>>({})
+  useEffect(() => {
+    tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeTab])
   return (
     <div className="script-json-sidebar-header">
       <span className="script-json-sidebar-header-title">{title}</span>
       <TabList className="script-json-sidebar-tabs" role="tablist" aria-label="Script JSON companion panel" onKeyDown={handleTabKey}>
-        <button type="button" role="tab" aria-selected={activeTab === 'insights'} className={`script-json-sidebar-tab ${activeTab === 'insights' ? 'active' : ''}`} onClick={() => onChange('insights')} tabIndex={(activeTab === 'insights') ? 0 : -1}>
+        <button ref={el => { tabRefs.current.insights = el }} type="button" role="tab" aria-selected={activeTab === 'insights'} className={`script-json-sidebar-tab ${activeTab === 'insights' ? 'active' : ''}`} onClick={() => onChange('insights')} tabIndex={(activeTab === 'insights') ? 0 : -1}>
           Insights
         </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'auto-params'} className={`script-json-sidebar-tab ${activeTab === 'auto-params' ? 'active' : ''}`} onClick={() => onChange('auto-params')} tabIndex={(activeTab === 'auto-params') ? 0 : -1}>
+        <button ref={el => { tabRefs.current['auto-params'] = el }} type="button" role="tab" aria-selected={activeTab === 'auto-params'} className={`script-json-sidebar-tab ${activeTab === 'auto-params' ? 'active' : ''}`} onClick={() => onChange('auto-params')} tabIndex={(activeTab === 'auto-params') ? 0 : -1}>
           Parameters
         </button>
         {hasDetailsTab && (
-          <button type="button" role="tab" aria-selected={activeTab === 'details'} className={`script-json-sidebar-tab ${activeTab === 'details' ? 'active' : ''}`} onClick={() => onChange('details')} tabIndex={(activeTab === 'details') ? 0 : -1}>
+          <button ref={el => { tabRefs.current.details = el }} type="button" role="tab" aria-selected={activeTab === 'details'} className={`script-json-sidebar-tab ${activeTab === 'details' ? 'active' : ''}`} onClick={() => onChange('details')} tabIndex={(activeTab === 'details') ? 0 : -1}>
             Details
           </button>
         )}
+        <button ref={el => { tabRefs.current.help = el }} type="button" role="tab" aria-selected={activeTab === 'help'} className={`script-json-sidebar-tab ${activeTab === 'help' ? 'active' : ''}`} onClick={() => onChange('help')} tabIndex={(activeTab === 'help') ? 0 : -1}>
+          Help
+        </button>
+        <button ref={el => { tabRefs.current.agent = el }} type="button" role="tab" aria-selected={activeTab === 'agent'} className={`script-json-sidebar-tab ${activeTab === 'agent' ? 'active' : ''}`} onClick={() => onChange('agent')} tabIndex={(activeTab === 'agent') ? 0 : -1}>
+          Agent
+        </button>
       </TabList>
     </div>
   )

@@ -13,6 +13,26 @@
       "access": "Public (no authentication required)"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/ai/agent/chat",
+      "operationId": "handleAIAgentChat",
+      "summary": "AI Agent Chat",
+      "category": "AI Assistance",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/agent/status",
+      "operationId": "handleGetAIAgentStatus",
+      "summary": "Get AI Agent Status",
+      "category": "AI Assistance",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read; when project_id is supplied, project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/ai/authoring/contract",
       "operationId": "handleAIAuthoringContract",
@@ -1996,6 +2016,16 @@
       "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/dsl/help-catalog",
+      "operationId": "handleDSLHelpCatalog",
+      "summary": "DSL Help Catalog",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/dsl/parameter-allocation-preview",
       "operationId": "handlePreviewParameterAllocation",
@@ -2494,6 +2524,36 @@
       "public": true,
       "authenticated": false,
       "access": "Public (no authentication required)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/integrations/ai-agent/credentials",
+      "operationId": "handleDeleteAIAgentCredentials",
+      "summary": "Delete AI Agent Credentials",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/ai-agent/credentials",
+      "operationId": "handlePutAIAgentCredentials",
+      "summary": "Put AI Agent Credentials",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/ai-agent/test-connection",
+      "operationId": "handleTestAIAgentConnection",
+      "summary": "Test AI Agent Connection",
+      "category": "Integrations \u0026 Protocols",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write"
     },
     {
       "method": "GET",

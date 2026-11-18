@@ -1,4 +1,26 @@
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
+
+/** Reads a segment sequence of own properties safely (ignoring Object.prototype properties). */
+export function readOwnSegments(root: unknown, segments: readonly string[]): unknown {
+  if (segments.length === 0) return undefined
+  let current: unknown = root
+  for (const segment of segments) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined
+    if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined
+    current = (current as Record<string, unknown>)[segment]
+  }
+  return current
+}
+
+/** Reads a dot-separated own-property path safely (ignoring Object.prototype properties). */
+export function readOwnPropertyPath(root: unknown, path: string): unknown {
+  return path ? readOwnSegments(root, path.split('.')) : undefined
+}
+
+/** Reads a nested scalar/object value from script config by dotted config.* path. */
+export function readConfigValueAtPath(config: ScriptConfig | undefined, path: string): unknown {
+  return readOwnPropertyPath(config, path.replace(/^config\./, ''))
+}
 
 /**
  * The script with `value` at the dot-separated `path` (config.http.tls.max_version,

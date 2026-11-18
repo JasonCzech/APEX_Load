@@ -9,6 +9,7 @@ import { RuntimeFieldEvidence } from './RuntimeFieldEvidence'
 import { RuntimeCountLimit } from './RuntimeCountLimit'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
 import { RuntimeContextSummary } from './RuntimeContextSummary'
+import { collectActionThinkTimeEntries } from './runtimeThinkTimeModel'
 import { setSessionOverride } from './debugSessionOverrides'
 import { formatRuntimeEvidenceValue } from './runtimeFieldEvidenceModel'
 import { request } from '../hooks/apiClient'
@@ -169,7 +170,8 @@ describe('settings workspace review regressions', () => {
   it('shows the global percentage policy on recorded action waits', () => {
     const percentageScript = { ...script, config: { ...script.config, think_time: { type: 'random_percentage', min_percent: 25, max_percent: 75 } }, actions: [{ name: 'wait', type: 'source_runtime', target: '', think_time_after: true, think_time: { type: 'fixed', mean_ms: 4000 } }] }
     act(() => root.render(<RuntimeContextSummary script={percentageScript} />))
-    expect(container.querySelector('li')?.textContent).toContain('25–75% of recorded action delays')
+    expect(container.querySelector('.runtime-context-details summary')?.textContent).toContain('1 action overrides think time')
+    expect(collectActionThinkTimeEntries(percentageScript).active[0]?.label).toContain('25–75% of recorded action delays')
   })
   it('previews the session runtime overrides in the Debug scope', () => {
     const runtimeOverrides = setSessionOverride(undefined, 'think_time.mean_ms', 500)

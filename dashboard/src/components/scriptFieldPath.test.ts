@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition } from '../types/scripts'
-import { withScriptFieldValue } from './scriptFieldPath'
+import { readConfigValueAtPath, withScriptFieldValue } from './scriptFieldPath'
 
 const script: ScriptDefinition = {
   name: 'Checkout',
@@ -31,5 +31,11 @@ describe('withScriptFieldValue', () => {
     const next = withScriptFieldValue(withScalar, 'config.log.level', 'extended')
     expect(next.config.log).toEqual({ level: 'extended' })
     expect(withScriptFieldValue(script, 'version', '2.0.0').version).toBe('2.0.0')
+  })
+
+  it('reads nested config values and returns undefined when missing', () => {
+    expect(readConfigValueAtPath(script.config, 'config.http.tls.min_version')).toBe('1.2')
+    expect(readConfigValueAtPath(script.config, 'config.http.tls.max_version')).toBeUndefined()
+    expect(readConfigValueAtPath(undefined, 'config.base_url')).toBeUndefined()
   })
 })

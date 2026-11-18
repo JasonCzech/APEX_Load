@@ -2017,7 +2017,7 @@ func (s *Server) handleHealthCheck(w http.ResponseWriter, r *http.Request) {
 // OpenAPI-Responses: 200
 func (s *Server) handleGetSystemSettings(w http.ResponseWriter, r *http.Request) {
 	settings := s.systemSettingsDomainService().Get()
-	writeSystemSettingsResponse(w, http.StatusOK, settings)
+	s.writeSystemSettingsResponseForRequest(r.Context(), w, http.StatusOK, settings)
 }
 
 // OpenAPI-Responses: 200, 409, 412, 428
@@ -2132,7 +2132,21 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		s.recordAuditEvent(r, "system.settings.update", "success", "system_settings", "global", "", auditDetails)
 	}
 
-	writeSystemSettingsResponse(w, http.StatusOK, result.Updated)
+	s.writeSystemSettingsResponseForRequest(r.Context(), w, http.StatusOK, result.Updated)
+}
+
+func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w http.ResponseWriter, status int, settings SystemSettings) {
+	revision := systemSettingsRevision(settings)
+	w.Header().Set("ETag", systemSettingsETag(revision))
+	response := redactedSystemSettingsResponse(settings)
+	if aiAgent, ok := response["ai_agent"].(map[string]any); ok {
+		normalizedAgent := normalizeAIAgentSettings(settings.AIAgent)
+		aiAgent["has_stored_api_key"] = s.hasActiveAIAgentStoredKey(ctx, normalizedAgent)
+		aiAgent["has_env_api_key"] = normalizedAgent.hasEnvAPIKey()
+		aiAgent["key_storage_available"] = s.aiAgentKeyStorageAvailable()
+	}
+	response["revision"] = revision
+	writeJSON(w, status, response)
 }
 
 func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings SystemSettings) {

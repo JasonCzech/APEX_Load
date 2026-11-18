@@ -273,3 +273,83 @@
 .ux-context-menu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ux-context-menu-shortcut { flex: 0 0 auto; color: var(--text-secondary); font: inherit; font-size: 12px; }
 .ux-context-menu-tip { position: fixed; z-index: 1001; max-width: 260px; }
+
+/* Joined segmented mode/view toggles and compact 4px type/namespace tags. */
+.ux-segmented-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--subtle-fill);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.ux-segmented-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ux-segmented-item:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.ux-segmented-item[aria-pressed='true'],
+.ux-segmented-item.active {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 16%);
+}
+.ux-segmented-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.ux-segmented-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ux-type-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--subtle-fill);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ux-type-chip--accent {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ux-type-chip--override {
+  border-color: var(--info-border);
+  background: var(--override-surface);
+  color: var(--info-text);
+}
+.ux-type-chip--changed {
+  border-color: var(--warning-border);
+  background: var(--changed-surface);
+  color: var(--warning-text);
+}

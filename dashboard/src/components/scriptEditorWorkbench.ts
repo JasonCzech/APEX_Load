@@ -82,7 +82,7 @@ export const CENTER_WORKBENCH_TAB_IDS: readonly CenterWorkbenchTabId[] = [
 export const DEBUGGER_LAYOUT_DEFAULTS: Record<DebuggerResizeKind, number> = {
   // The outline plus its breakpoint gutter, at the room Author's outline has.
   rail: 300,
-  vars: 320,
+  vars: 360,
   bottom: 220,
 }
 
