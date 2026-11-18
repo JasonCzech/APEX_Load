@@ -97,7 +97,7 @@ export function ScriptDataAliasDetail({
   const { catalog } = useDslActionCatalog()
   const variants = catalog?.actions.find(action => action.type === 'live_table')?.variants || []
   const operationLabel = (value: string) => variants.find(variant => variant.value === value)?.label || value
-  return <section className="script-data-usage" aria-label="Shared data the script reads">
+  return <section className="script-data-usage" aria-label="Data a scenario supplies">
     <h3><code>{item.alias}</code></h3>
     <p>Most scripts need no table steps: a scenario binding can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. The aliases live in this script; each scenario chooses the table behind them.</p>
     <ScriptDataUsageStatus saved={saved} bindings={bindings} />

@@ -26,7 +26,7 @@ import ContextMenu, { type ContextMenuItem } from './ux/ContextMenu'
 import TransactionNameDialog from './TransactionNameDialog'
 import { defaultTransactionName, groupSpan, nestedNameConflict, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransaction, resolveWrapTarget, scriptTransactionNames, wrapInTransaction, type LocationRemap, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
 import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormContext } from './catalogActionFormModel'
-import { buildReferenceScope, type InsertionPoint } from './referenceScopeModel'
+import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import { AuthorInsertDialog, type InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
@@ -35,8 +35,15 @@ import { earlierVariables, scriptActionNames, scriptDataUsage, takenVariableName
 import { forEachSourceOptions, sharedDataUsage, type DataWorkspaceSection } from './dataWorkspaceModel'
 import { ForEachSourceContext } from './forEachSourceContext'
 import NativeServicesEditor from './NativeServicesEditor'
-import { datasetHasForEachConsumer, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
-import { useCanManageDataPools } from './useCanManageDataPools'
+import { datasetPoolMoveBlocker } from './datasetPoolMoveModel'
+import { useDataPoolManageAccessState } from './useCanManageDataPools'
+import { savedScriptDataSources } from './scriptPoolSessionLedger'
+import { useScriptPoolSessionLedger } from './useScriptPoolSessionLedger'
+import { datasetReplacedHandler } from './datasetReplacedState'
+import { nextLinkedDataPoolRefresh, useScriptReplayDataPools } from './useLinkedDataPool'
+import { useScriptDataPoolLinking } from './useScriptDataPoolLinking'
+import LinkAliasToDataPool from './LinkAliasToDataPool'
+import LinkDataPoolDialogMount from './LinkDataPoolDialogMount'
 import { useScriptScenarioBindings } from './useScriptScenarioBindings'
 import { checkFamily, lastStepEvent, replayEventStepKey, replayEventStepPath, replayResolver, type ChecksReplay } from './actionChecksModel'
 import CorrelationReviewDialog from './CorrelationReviewDialog'
@@ -326,6 +333,7 @@ import {
   type ParameterDataCellDraftChange,
 } from './ScriptEditorParameterDataSources'
 import {
+  autoParamsSourceName,
   buildMergedParameterSourceScript,
   hasUnreviewedRawDraft,
   pruneDatasetRawDrafts,
@@ -360,6 +368,8 @@ const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView
 const ParameterDataDialog = lazy(() => import('./ScriptEditorParameterDataDialog').then(module => ({ default: module.ParameterDataDialog })))
 // Moving a dataset to a data pool is a dialog opened on request.
 const MoveDatasetToPoolDialog = lazy(() => import('./MoveDatasetToPoolDialog'))
+// Shown only after an undo leaves a created data pool unused: loaded then.
+const PoolSessionOffers = lazy(() => import('./PoolSessionOffers'))
 
 // Focuses what locate finds, waiting up to `frames` animation frames for it to
 // render: a field in the on-demand Runtime Settings document can appear a few
@@ -998,11 +1008,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [publishRuntimeAdmission])
 
   const validateDraftForAssist = api.validateDraftScript
+  // Read live by the JSON editor's reference hover; set where the linked columns load.
+  const linkedDataPoolColumnsRef = useRef<LinkedColumns>({})
   const scriptAssistExtensions = useMemo(
     () => buildDslAssistExtensions(
       script => validateDraftForAssist(script as ScriptDefinition, projectId, folderId ?? undefined),
       () => replayVariableInspectorRef.current,
       () => replayVariableQualificationRef.current,
+      () => linkedDataPoolColumnsRef.current,
     ),
     [validateDraftForAssist, projectId, folderId],
   )
@@ -1181,8 +1194,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   useEffect(() => {
     setParameterRawDrafts(current => pruneDatasetRawDrafts(current, script.data_sources))
   }, [script.data_sources])
-  const [moveDatasetIndex, setMoveDatasetIndex] = useState<number | null>(null)
-  const canManageDataPools = useCanManageDataPools(projectId || undefined)
+  const { access: dataPoolManageAccess, retry: retryDataPoolManageAccess } = useDataPoolManageAccessState(projectId || undefined)
+  // Shared data this unsaved edit changed (data pools created, columns added): the leave prompt names it.
+  const savedBaselineJson = baselineJsonRef.current
+  const savedDataSources = useMemo(() => savedScriptDataSources(savedBaselineJson), [savedBaselineJson])
+  const poolSessionLedger = useScriptPoolSessionLedger({ projectId, scope: scriptId || '', sources: script.data_sources, savedSources: savedDataSources, readSavedSources: () => savedScriptDataSources(baselineJsonRef.current), savedKey: savedBaselineJson, onError: message => { setSuccess(''); setError(message) }, onNotice: message => { setError(''); setSuccess(message) } })
   // Holds the pending selection while the Parameterize choice dialog (File vs Built-in function)
   // is open. Cleared once the user picks a branch.
   const [parameterizeChoice, setParameterizeChoice] = useState<ActionEditorParameterDraft | null>(null)
@@ -1760,6 +1776,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [, setComponentLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [validationEvidence, setValidationEvidence] = useState<ValidationEvidence | null>(null)
   const [validationReplayPreflight, setValidationReplayPreflight] = useState<ReplayPreflight | null>(null)
+  // Test data may change a linked data pool; closing it reads them again.
+  const [dataPoolRefreshKey, setDataPoolRefreshKey] = useState(0)
+  // The linked data pools, read again when Checks & readiness opens, a
+  // Recheck runs or Test data closes, say which rows each linked dataset
+  // reads and refuse a missing, archived or empty one, whichever preflight
+  // is shown; a stored one keeps its own verdict only until they are read again.
+  const { pools: replayLinkedDataPools, refresh: refreshReplayPools, withChecks: withLinkedDataPoolChecks } = useScriptReplayDataPools(currentDraftScript, projectId, debuggerReadinessOpen, dataPoolRefreshKey, validationReplayPreflight, browserReplaySession?.id)
   // Whether a debug start's response set it rather than a check; it then
   // describes the document and session variables that run started with, as
   // the run's own preflight does (a check's binding covers both).
@@ -1810,6 +1833,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (pendingParameterDataCellEditsRef.current.size === 0) return
     pendingParameterDataCellEditsRef.current.clear()
     setPendingParameterDataCellEditCount(0)
+  }, [])
+  // pendingParameterDataCellEditCount re-renders when staged cells change, so this reads them fresh.
+  const hasPendingCellEditsFor = (sourceIndex: number) => {
+    for (const edit of pendingParameterDataCellEditsRef.current.values()) if (edit.sourceIndex === sourceIndex) return true
+    return false
+  }
+  const clearPendingCellEditsFor = useCallback((sourceIndex: number) => {
+    const edits = pendingParameterDataCellEditsRef.current
+    for (const [key, edit] of edits) if (edit.sourceIndex === sourceIndex) edits.delete(key)
+    setPendingParameterDataCellEditCount(edits.size)
   }, [])
   const ownSavedEditorEchoRef = useRef<{ id: string; projectId?: string; documentKey: string; submitted: ScriptData; baseline: ScriptAuthoringBaseline | null } | null>(null)
   // The document a guided repair saved and the editor adopted, with the
@@ -1945,6 +1978,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     navigation: {
       id: `script-editor-${scriptId || 'new'}`,
       label: scriptId ? 'Edit script' : 'Create script',
+      leaveNote: poolSessionLedger.leaveNote,
+      holdsSharedChanges: poolSessionLedger.holdsUnlinkedPools,
       // While the saved script opens, the prompt shows why it cannot save.
       save: () => savedScriptOpeningRef.current ? Promise.reject(new Error(SAVED_SCRIPT_OPENING)) : handleSaveRef.current(),
       onClose,
@@ -2115,6 +2150,53 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setJsonText(formatScriptJson(nextScript))
     setJsonDirty(false)
   }, [pushEditorHistory, script, setJsonDirty, setJsonText, setScript])
+
+  const dataPoolLinking = useScriptDataPoolLinking({
+    projectId,
+    refreshKey: dataPoolRefreshKey,
+    readOnly: workspaceTab === 'debug',
+    script,
+    replaceScript: replaceScriptWithHistory,
+    replaceBlocker: index => (hasUnreviewedRawDraft(script.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index)
+      ? 'Apply or discard the data edits not applied yet before replacing this dataset with a data pool.'
+      : ''),
+    editBlocker: () => (currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid
+      ? 'Apply or reset your Source changes first: this change would overwrite them.'
+      : ''),
+    onNotice: message => {
+      setError('')
+      setSuccess(message)
+    },
+    onLinked: (index, source) => {
+      setDataWorkspaceSection('datasets')
+      setOpenDataEditor(index)
+      setError('')
+      setSuccess(`Linked ${source.name} to the data pool ${source.pool_name}. Save the script to keep the link.`)
+    },
+    openDataPool: poolId => setSharedAssetsDialog({ section: 'test-data', resourceId: poolId }),
+    createDataPool: workspaceTab === 'debug' ? undefined : () => setSharedAssetsDialog({ section: 'test-data' }),
+    manageAccess: dataPoolManageAccess,
+    retryManageAccess: retryDataPoolManageAccess,
+    ledger: poolSessionLedger,
+    exportRows: (source, index) => { void exportDataSourceFile(source, index) },
+    scope: scriptId || '',
+    onReplaced: datasetReplacedHandler({
+      clearPendingCellEditsFor,
+      setDataSourceHistory,
+      setDataEditorMode,
+      setDatasetChange,
+      setParameterRawDrafts,
+      showDataset: index => { setDataWorkspaceSection('datasets'); setOpenDataEditor(index) },
+      notify: message => { setError(''); setSuccess(message) },
+    }),
+    onError: message => {
+      setSuccess('')
+      setError(message)
+    },
+  })
+  // Autocomplete and reference checks read a linked data pool's columns as they are now.
+  const linkedDataPoolColumns = dataPoolLinking.linkedColumns
+  linkedDataPoolColumnsRef.current = linkedDataPoolColumns
 
   const applyReplaySuggestedLocator = useCallback((event: ReplayActionEvent, locator: string) => {
     const nextLocator = locator.trim()
@@ -3953,6 +4035,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const handleValidateScript = async () => {
+    refreshReplayPools()
     const requestResourceScope = editorResourceScopeRef.current
     setError('')
     if (keepSuccessOnNextValidateRef.current) keepSuccessOnNextValidateRef.current = false
@@ -4863,11 +4946,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const runDescribesDraft = replayDocumentFingerprint !== null && replayDocumentFingerprint === currentDocumentFingerprint && replayRunVariablesKey === currentReplayVariablesKey
     const sessionPreflight = runDescribesDraft ? browserReplaySession?.preflight : undefined
     const checkedPreflight = !validationPreflightFromRun || runDescribesDraft ? validationReplayPreflight : null
-    const preflight = (!jsonDirty && (refused?.preflight || sessionPreflight || checkedPreflight))
-      || buildLocalReplayPreflight(currentDraftScript, replayConfiguredVariables)
+    const stored = !jsonDirty && (refused?.preflight || sessionPreflight || checkedPreflight)
+    const preflight = stored || buildLocalReplayPreflight(currentDraftScript, replayConfiguredVariables, replayLinkedDataPools)
     // A refusal naming only its gates adds them to what this draft lists.
-    return refused && !refused.preflight && refused.gateIssues.length > 0 ? withRefusedReviewGates(preflight, refused.gateIssues) : preflight
-  }, [appliedReplayRefusal?.refusal, browserReplaySession?.preflight, currentDocumentFingerprint, currentDraftScript, currentReplayVariablesKey, jsonDirty, replayConfiguredVariables, replayDocumentFingerprint, replayRunVariablesKey, validationPreflightFromRun, validationReplayPreflight])
+    const gated = refused && !refused.preflight && refused.gateIssues.length > 0 ? withRefusedReviewGates(preflight, refused.gateIssues) : preflight
+    // A refused start's own preflight stands as that start's answer.
+    return withLinkedDataPoolChecks(gated, stored && !refused?.preflight ? (sessionPreflight ? 'session' : 'validation') : null)
+  }, [appliedReplayRefusal?.refusal, browserReplaySession?.preflight, currentDocumentFingerprint, currentDraftScript, currentReplayVariablesKey, jsonDirty, replayConfiguredVariables, replayDocumentFingerprint, replayLinkedDataPools, replayRunVariablesKey, validationPreflightFromRun, validationReplayPreflight, withLinkedDataPoolChecks])
   // A secret only a proxy credential that is not in use references is not
   // required, even where an older controller's status lists it.
   const requiredProjectSecretNames = withoutInactiveProxySecretNames(Array.from(new Set([
@@ -6285,7 +6370,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return
     }
     const base = (source.name || `source_${idx + 1}`).replace(/[^a-zA-Z0-9_-]+/g, '_')
-    const ext = (source.type || 'csv').toLowerCase() === 'dat' ? 'dat' : 'csv'
+    const type = (source.type || 'csv').trim().toLowerCase()
+    const ext = type === 'dat' || type === 'jsonl' ? type : 'csv'
     await exportGeneratedTextFile(content, `${base}.${ext}`, `Exported ${base}.${ext}`)
   }
 
@@ -6519,9 +6605,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return
     }
 
+    // Never a link: its rows live in a data pool.
+    const autoSourceName = autoParamsSourceName(script.data_sources)
     const replacementMap = new Map<string, string>()
     selected.forEach(candidate => {
-      replacementMap.set(candidate.id, `{{data.auto_params.${candidate.varName}}}`)
+      replacementMap.set(candidate.id, `{{data.${autoSourceName}.${candidate.varName}}}`)
     })
 
     pushEditorHistory(script)
@@ -6561,7 +6649,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         return updated
       })
 
-      const autoSourceIdx = (next.data_sources || []).findIndex(source => source.name === 'auto_params')
+      const autoSourceIdx = (next.data_sources || []).findIndex(source => source.name === autoSourceName)
       const existing = autoSourceIdx >= 0 ? next.data_sources?.[autoSourceIdx] : undefined
       const existingParsed = existing ? parseInlineData(existing) : { columns: [] as string[], rows: [] as string[][] }
       const mergedColumns = [...existingParsed.columns]
@@ -6583,7 +6671,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
       const sourcePayload: DataSourceConfig = {
         ...(existing || EMPTY_DATA_SOURCE),
-        name: 'auto_params',
+        name: autoSourceName,
         type: (existing?.type || 'csv'),
         strategy: existing?.strategy || 'sequential',
         first_row_header: true,
@@ -7919,7 +8007,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // The data aliases the script reads or changes, and how saved scenarios bind them.
   const dataUsage = useMemo(() => scriptDataUsage(script), [script])
   const scenarioDataUsage = useMemo(() => sharedDataUsage(dataUsage), [dataUsage])
-  const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage), [dataUsage, script])
+  const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage, linkedDataPoolColumns), [dataUsage, linkedDataPoolColumns, script])
   const scenarioBindings = useScriptScenarioBindings(scriptId || undefined, projectId || undefined, scenarioDataUsage.length > 0)
   const scenarioBindingEntriesFor = useCallback((alias: string) => {
     const target = alias.trim().toLowerCase()
@@ -7952,8 +8040,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
     const dataAliases = Object.fromEntries(scenarioDataUsage.map(usage => [usage.alias, usage.columns]))
-    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases })
-  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioDataUsage, script, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
+    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases, linkedColumns: linkedDataPoolColumns })
+  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, linkedDataPoolColumns, scenarioDataUsage, script, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
   // The selected step's last replay: each check's and saved value's result, re-checked as they are edited.
   const currentLayoutKey = useMemo(() => replayLayoutKey === null ? null : stepLayoutKey(script), [replayLayoutKey, script])
   // The replay's steps are where they were and the structured script is the one being edited.
@@ -8101,6 +8189,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const referenceFieldContext: ReferenceFieldContextValue = {
     scope: referenceScope,
+    linkedColumns: linkedDataPoolColumns,
     onMakeParameter: makeFieldParameter,
     onAddExtractor: addExtractorForReference,
     onCreateParameter: name => { pushEditorHistory(script); return upsertParameterFromActionEditor({ selectedText: '', requestedName: name, existingName: null }) },
@@ -9661,6 +9750,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   return (<>
+    {/* Data pools this edit created and no longer uses: offered here, whatever tab the undo happened in. */}
+    {/* A chunk that fails to load stays here: it never takes the editor (and its unsaved edits) down. */}
+    {Boolean(dataPoolLinking.linking?.sessionOffers?.length) && <LazyLoadBoundary title="The note about data pools created while editing could not be loaded."><Suspense fallback={null}><PoolSessionOffers linking={dataPoolLinking.linking} /></Suspense></LazyLoadBoundary>}
     {catalogFieldDrafts.problem && <div className="form-error" role="alert">
       Fix action fields before saving: {catalogFieldDrafts.problem}{' '}
       <button type="button" className="btn btn-ghost btn-sm" onClick={clearCatalogOnlyFieldDrafts}>Discard field edits</button>
@@ -9817,31 +9909,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setSharedAssetsDialog(null)
         // Back in the editor: what it shows of them, as they are now.
         if (sharedAssetsDialog.section === 'saved-blocks') void reloadAuthoringComponents()
-        else scenarioBindings.retry()
+        else {
+          scenarioBindings.retry()
+          if (sharedAssetsDialog.section === 'test-data') setDataPoolRefreshKey(nextLinkedDataPoolRefresh())
+        }
       }} />}
-      {moveDatasetIndex !== null && projectId && script.data_sources?.[moveDatasetIndex] && (() => {
-        const source = script.data_sources![moveDatasetIndex]
-        return (
-          <Suspense fallback={null}>
-          <MoveDatasetToPoolDialog
-            source={source}
-            projectId={projectId}
-            hasForEachConsumer={datasetHasForEachConsumer(script, source.name)}
-            onClose={() => setMoveDatasetIndex(null)}
-            onMoved={pool => {
-              removeDataSource(source.name)
-              setMoveDatasetIndex(null)
-              setOpenDataEditor(null)
-              setDataWorkspaceSection('shared')
-              setSelectedSharedAlias(source.name)
-              setError('')
-              setSuccess(`Moved ${source.name} to the data pool ${pool.name}. Save the script, then bind ${source.name} in its scenarios.`)
-              scenarioBindings.retry()
-            }}
-          />
-          </Suspense>
-        )
-      })()}
+      {dataPoolLinking.dialog && <LinkDataPoolDialogMount {...dataPoolLinking.dialog} />}
+      {dataPoolLinking.moveDialog && <Suspense fallback={null}><MoveDatasetToPoolDialog {...dataPoolLinking.moveDialog} /></Suspense>}
       {secretBindingsOpen && scriptId && projectId && (
         <ScriptSecretBindingsDialog
           scriptId={scriptId}
@@ -10680,9 +10754,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     dataUsage={dataUsage}
                     unboundAliases={unboundAliases}
                     mismatchAliases={mismatchAliases}
-                    onMoveDatasetToPool={workspaceTab === 'debug' ? undefined : (projectId && canManageDataPools ? setMoveDatasetIndex : undefined)}
+                    onMoveDatasetToPool={workspaceTab === 'debug' || !projectId ? undefined : dataPoolLinking.startMove}
                     moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index, {
-                      hasUnreviewedRawChanges: hasUnreviewedRawDraft(script.data_sources?.[index], parameterRawDrafts),
+                      hasUnreviewedRawChanges: hasUnreviewedRawDraft(script.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index),
+                      manageAccess: dataPoolManageAccess,
                     })}
                     sharedDetail={alias => {
                       const item = scenarioDataUsage.find(usage => usage.alias.toLowerCase() === alias.toLowerCase())
@@ -10696,6 +10771,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           alsoDataset={item.suppliedByScript}
                           onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined}
                         >
+                          <LinkAliasToDataPool item={item} linking={dataPoolLinking.linking} />
                           <details open={item.nativeOperations.length > 0}>
                             <summary>Native code access</summary>
                             <NativeServicesEditor
@@ -10713,6 +10789,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       )
                     }}
                   onAddDataset={addParameterDataset}
+                  dataPoolLinking={dataPoolLinking.linking}
                   onRemoveParameter={removeParameter}
                   onRemoveDataSource={removeDataSource}
               onCreateParameter={createParameterFromDialog}

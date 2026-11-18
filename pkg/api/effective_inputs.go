@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -34,11 +35,25 @@ const (
 	effectiveInputsIssueMissCol     = "binding_missing_column"
 	effectiveInputsIssueLiveParam   = "live_binding_file_parameter"
 	effectiveInputsIssueLiveForEach = "live_binding_for_each"
-	effectiveInputsSeverityError    = "error"
-	effectiveInputsSeverityWarning  = "warning"
-	parameterPatchLayerScenario     = "scenario"
-	parameterPatchLayerPlanEntry    = "plan_entry"
-	parameterPatchLayerRun          = "run"
+	// A script dataset that links a data pool cannot be served: the link must
+	// be chosen again; the data pool is gone or in another project (one code,
+	// so an issue never reveals that an id exists elsewhere); it is archived,
+	// has no active rows (or rows with no columns), could not be read, or
+	// cannot serve a column the script reads.
+	effectiveInputsIssueLinkUnresolved = "data_pool_link_unresolved"
+	effectiveInputsIssueLinkMissing    = "data_pool_link_unavailable"
+	effectiveInputsIssueLinkArchived   = "data_pool_link_archived"
+	effectiveInputsIssueLinkEmpty      = "data_pool_link_empty"
+	effectiveInputsIssueLinkUnreadable = "data_pool_link_unreadable"
+	effectiveInputsIssueLinkMissCol    = "data_pool_link_missing_column"
+	// A binding's data pool has no value in any active row for a column the
+	// script reads.
+	effectiveInputsIssueBindingEmptyCol = "binding_empty_column"
+	effectiveInputsSeverityError        = "error"
+	effectiveInputsSeverityWarning      = "warning"
+	parameterPatchLayerScenario         = "scenario"
+	parameterPatchLayerPlanEntry        = "plan_entry"
+	parameterPatchLayerRun              = "run"
 )
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
@@ -117,6 +132,9 @@ type EffectiveDataNeed struct {
 	ProjectTableID       string   `json:"project_table_id,omitempty"`
 	ReadsEachIteration   bool     `json:"reads_each_iteration,omitempty"`
 	UsesTableSteps       bool     `json:"uses_table_steps,omitempty"`
+	// ReplacedSourceType is the DSL type of the script dataset a binding
+	// replaces ("data_pool" for a link), so a view can say what it overrides.
+	ReplacedSourceType string `json:"replaced_source_type,omitempty"`
 }
 
 // EffectiveParameter describes the baseline script definition (when present),
@@ -165,6 +183,11 @@ type evaluateGroupInputsSpec struct {
 	AllowMissingPool bool
 	PoolStore        dataPoolPersistence
 	ProjectID        string
+	// Shapes memoizes data pool reads across the groups of one request.
+	Shapes *dataPoolShapeCache
+	// CheckBindingValues reports a bound column no active row has a value
+	// for, as test creation refuses it.
+	CheckBindingValues bool
 }
 
 type groupInputsEvalResult struct {
@@ -290,6 +313,8 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 	)
 	allIssues = append(allIssues, bindingIssues...)
 
+	// Each data pool is read once for the whole request.
+	shapes := newDataPoolShapeCache(poolStore)
 	outGroups := make([]EffectiveInputsGroup, 0, len(resolvedGroups))
 	for index, rg := range resolvedGroups {
 		layers := []dsl.ParameterPatchLayer{
@@ -298,16 +323,18 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 			{Name: parameterPatchLayerRun, Patches: matchingPlanEntryParameterPatches(runOverrides, rg.name)},
 		}
 		res, err := evaluateGroupInputs(evaluateGroupInputsSpec{
-			GroupIndex:       index,
-			GroupName:        rg.name,
-			ScriptID:         strings.TrimSpace(rg.req.ScriptID),
-			Script:           rg.script,
-			Layers:           layers,
-			Bindings:         layeredBindings,
-			CheckBindings:    true,
-			ValidatePoolRefs: true,
-			PoolStore:        poolStore,
-			ProjectID:        projectID,
+			GroupIndex:         index,
+			GroupName:          rg.name,
+			ScriptID:           strings.TrimSpace(rg.req.ScriptID),
+			Script:             rg.script,
+			Layers:             layers,
+			Bindings:           layeredBindings,
+			CheckBindings:      true,
+			ValidatePoolRefs:   true,
+			PoolStore:          poolStore,
+			ProjectID:          projectID,
+			Shapes:             shapes,
+			CheckBindingValues: true,
 		})
 		if err != nil {
 			return nil, err
@@ -703,6 +730,7 @@ func evaluateGroupInputs(spec evaluateGroupInputsSpec) (groupInputsEvalResult, e
 			nil,
 			spec.ValidatePoolRefs,
 			spec.AllowMissingPool,
+			dataPoolLinkMode{shapes: spec.Shapes, checkBindingValues: spec.CheckBindingValues},
 		)
 		out.Group.Data = dataNeeds
 		out.Issues = append(out.Issues, bindingIssues...)
@@ -725,12 +753,21 @@ func evaluateBindingDataNeeds(
 	parameters []dsl.Parameter,
 	bindings []layeredDataBinding,
 	sharedFallback []dsl.DataSource,
-	replacedSourcesOverride map[string]bool,
+	// replacedSourcesOverride, for a created test, names the script datasets
+	// its bindings replaced (lower-cased) and each one's DSL type when known.
+	replacedSourcesOverride map[string]string,
 	validatePoolRefs bool,
 	allowMissingPool bool,
+	links dataPoolLinkMode,
 ) ([]EffectiveDataNeed, []EffectiveInputsIssue) {
 	if script == nil {
 		return []EffectiveDataNeed{}, nil
+	}
+	// Callers that evaluate several groups share one cache, built on the same
+	// store they pass here.
+	shapes := links.shapes
+	if shapes == nil {
+		shapes = newDataPoolShapeCache(poolStore)
 	}
 
 	effectiveScript := cloneScriptWithParameters(script, parameters)
@@ -853,12 +890,39 @@ func evaluateBindingDataNeeds(
 		m.known = known
 		return m
 	}
+	// readColumnsOf lists the columns the script reads through an alias, in
+	// its templates and its parameters: the ones an exact read of the bound
+	// data pool's rows must answer for, so it need not read every row.
+	readColumnsOf := func(lower string) []string {
+		var columns []string
+		if ref, reads := refByLower[lower]; reads {
+			columns = append(columns, ref.Columns...)
+			columns = append(columns, ref.ColumnSpellings...)
+			columns = append(columns, ref.ParameterColumns...)
+		}
+		for _, param := range parameters {
+			if strings.ToLower(strings.TrimSpace(param.DataSource)) != lower {
+				continue
+			}
+			if column := strings.TrimSpace(param.Column); column != "" {
+				columns = append(columns, column)
+			}
+		}
+		return columns
+	}
 	confirmExactForReadOnly := func(lower string, m *resolvedBindingMeta) {
 		if m == nil || m.projectInvalid || m.checkedExact || m.lb.binding.Scope == "project" || m.lb.binding.AccessMode == "live" {
 			return
 		}
 		m.checkedExact = true
-		if exactCols, exactKnown := exactDataPoolColumns(poolStore, m.lb.binding.PoolID); exactKnown {
+		if exactCols, exactKnown, complete := shapes.exactColumns(m.lb.binding.PoolID, readColumnsOf(lower), m.cols); exactKnown {
+			if !complete {
+				// The read stopped once it had answered for every column the
+				// script reads here, so a column only later rows carry is
+				// not in it: the columns already known stay on offer.
+				seen := map[string]bool{}
+				exactCols = appendUniqueColumns(appendUniqueColumns(nil, seen, exactCols...), seen, m.cols...)
+			}
 			m.cols = exactCols
 			m.known = true
 		} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
@@ -918,6 +982,21 @@ func evaluateBindingDataNeeds(
 							Layer:    lb.layer,
 							Message:  fmt.Sprintf("data pool %q is archived; restore it before binding or running it", pool.Name),
 						})
+					} else if pool.ArchivedAt == nil && !allowMissingPool && links.checkBindingValues && !isLiveDataBinding(lb.binding) {
+						// Test creation refuses a read-only data pool with no
+						// active rows, or one it cannot read. Only a draft is
+						// judged on the data pool now: a created test runs the
+						// rows it copied.
+						if _, shapeErr := shapes.shape(strings.TrimSpace(lb.binding.PoolID), pool.ProjectID, nil); errors.Is(shapeErr, errDataPoolRowsEmpty) || errors.Is(shapeErr, errDataPoolRowsNoColumns) || errors.Is(shapeErr, errDataPoolRowsUnreadable) {
+							issues = append(issues, EffectiveInputsIssue{
+								Severity: effectiveInputsSeverityError,
+								Code:     effectiveInputsIssueInvalid,
+								Group:    groupName,
+								Alias:    lb.binding.Alias,
+								Layer:    lb.layer,
+								Message:  dataPoolBindingError(lb.binding, pool, shapeErr).Error(),
+							})
+						}
 					}
 				} else if !allowMissingPool {
 					issues = append(issues, EffectiveInputsIssue{
@@ -1091,6 +1170,50 @@ func evaluateBindingDataNeeds(
 		}
 	}
 
+	// A read-only data pool binding serves a column only if some active row
+	// has a value for it; test creation refuses one none fills, as for a link.
+	if links.checkBindingValues && poolStore != nil {
+		judged := make(map[string]bool, len(bindings))
+		for _, lb := range bindings {
+			lower := strings.ToLower(strings.TrimSpace(lb.binding.Alias))
+			if lower == "" || judged[lower] {
+				continue
+			}
+			judged[lower] = true
+			m := resolveBinding(lower)
+			if m == nil || m.projectInvalid || m.sourceKind != "data_pool" || strings.TrimSpace(m.lb.binding.PoolID) == "" {
+				continue
+			}
+			ref, reads := refByLower[lower]
+			if !reads || len(ref.ColumnSpellings) == 0 {
+				continue
+			}
+			pool, err := shapes.shape(strings.TrimSpace(m.lb.binding.PoolID), projectID, ref.ColumnSpellings)
+			if err != nil {
+				// A missing, archived, empty or unreadable data pool is
+				// reported above when the caller asks for those checks.
+				continue
+			}
+			values := boundDataPoolValues{poolName: pool.pool.Name, columns: pool.columns, emptyColumns: pool.emptyColumns}
+			columns := append([]string(nil), ref.ColumnSpellings...)
+			sort.Strings(columns)
+			alias := strings.TrimSpace(m.lb.binding.Alias)
+			for _, column := range columns {
+				if _, empty := values.emptyColumnServing(column); !empty {
+					continue
+				}
+				issues = append(issues, EffectiveInputsIssue{
+					Severity: effectiveInputsSeverityError,
+					Code:     effectiveInputsIssueBindingEmptyCol,
+					Group:    groupName,
+					Alias:    alias,
+					Layer:    m.lb.layer,
+					Message:  boundDataPoolEmptyColumnProblem(alias, pool.pool.Name, column),
+				})
+			}
+		}
+	}
+
 	// Build EffectiveDataNeed list across non-file script sources and script-referenced aliases.
 	scriptSourceByLower := make(map[string]dsl.DataSource, len(script.DataSources))
 	for _, ds := range script.DataSources {
@@ -1129,10 +1252,21 @@ func evaluateBindingDataNeeds(
 			need.Alias = strings.TrimSpace(b.Alias)
 			need.Source = m.sourceKind
 			need.Strategy = b.SelectionStrategy
+			replacedType := ""
 			if replacedSourcesOverride != nil {
-				need.ReplacesScriptSource = replacedSourcesOverride[lower]
+				replacedType, need.ReplacesScriptSource = replacedSourcesOverride[lower]
 			} else {
 				need.ReplacesScriptSource = hasDS
+			}
+			if need.ReplacesScriptSource {
+				// A created test recorded the replaced dataset's type when its
+				// binding replaced it: without a base script, a dataset of that
+				// name is the binding's compiled rows, not the script's. Else the
+				// script's own dataset says.
+				if strings.TrimSpace(replacedType) == "" && hasDS {
+					replacedType = ds.Type
+				}
+				need.ReplacedSourceType = strings.ToLower(strings.TrimSpace(replacedType))
 			}
 			need.Layer = m.lb.layer
 			need.PoolID = b.PoolID
@@ -1143,6 +1277,18 @@ func evaluateBindingDataNeeds(
 			}
 			if !m.projectInvalid {
 				need.AvailableColumns = append([]string(nil), m.cols...)
+			}
+		} else if hasDS && ds.IsDataPoolLink() {
+			need.Alias = ds.Name
+			need.Source = "data_pool"
+			need.Layer = "script"
+			need.Strategy = ds.Strategy
+			need.PoolID = strings.TrimSpace(ds.PoolID)
+			need.PoolName = strings.TrimSpace(ds.PoolName)
+			if !links.skip {
+				available, linkIssues := evaluateDataPoolLinkNeed(shapes, projectID, groupName, ds, ref.ColumnSpellings, &need, links.frozenFor(ds.Name))
+				need.AvailableColumns = available
+				issues = append(issues, linkIssues...)
 			}
 		} else if hasDS {
 			need.Alias = ds.Name
@@ -1339,6 +1485,7 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 	editable bool,
 ) ([]EffectiveInputsGroup, []EffectiveInputsIssue, error) {
 	layeredBindings := layeredBindingsForTest(dataPools, scenarioBindings)
+	shapes := newDataPoolShapeCache(poolStore)
 	outGroups := make([]EffectiveInputsGroup, 0, len(groups))
 	var issues []EffectiveInputsIssue
 	for index, group := range groups {
@@ -1377,11 +1524,15 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 		dataScript := cloneScriptWithParameters(effectiveScript, effectiveScript.Parameters)
 		if group.baseScript != nil {
 			dataScript.DataSources = cloneDataSources(group.baseScript.DataSources)
+		} else {
+			// Without a base script the compiled sources stand in; show the
+			// datasets the test copied from data pools as the links they are.
+			dataScript.DataSources = linkedDataSourcesFromUses(dataScript.DataSources, group.LinkedDataPools)
 		}
-		replacedSet := make(map[string]bool, len(group.ReplacedScriptSources))
+		replacedSet := make(map[string]string, len(group.ReplacedScriptSources))
 		for _, srcName := range group.ReplacedScriptSources {
 			if key := strings.ToLower(strings.TrimSpace(srcName)); key != "" {
-				replacedSet[key] = true
+				replacedSet[key] = group.ReplacedScriptSourceTypes[key]
 			}
 		}
 		dataNeeds, dataIssues := evaluateBindingDataNeeds(
@@ -1395,6 +1546,8 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 			replacedSet,
 			editable,
 			!editable,
+			// A created test reads the rows it copied, not the data pool now.
+			dataPoolLinkMode{frozen: group.LinkedDataPools, shapes: shapes},
 		)
 		issues = append(issues, dataIssues...)
 
@@ -1457,6 +1610,8 @@ func cloneTestGroupInputSnapshotsLocked(groups []TestGroup) []TestGroup {
 		copyGroup.ParameterOverrides = dsl.CloneParameterPatches(g.ParameterOverrides)
 		copyGroup.ParameterOverrideSources = cloneParameterOverrideSources(g.ParameterOverrideSources)
 		copyGroup.ReplacedScriptSources = append([]string(nil), g.ReplacedScriptSources...)
+		copyGroup.ReplacedScriptSourceTypes = maps.Clone(g.ReplacedScriptSourceTypes)
+		copyGroup.LinkedDataPools = cloneLinkedDataPoolUses(g.LinkedDataPools)
 		copyGroup.sharedDataSources = cloneDataSources(g.sharedDataSources)
 		if g.script != nil {
 			s := *g.script

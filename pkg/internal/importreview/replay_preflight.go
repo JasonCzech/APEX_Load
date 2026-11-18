@@ -137,11 +137,23 @@ func BuildReplayPreflight(script *dsl.Script, variables map[string]string, issue
 	}
 	preflight.RequiredSecrets, preflight.MissingSecrets = ReplaySecretRefs(script, secretResolver)
 	dataWarnings := ReplayDataSourceWarnings(script)
+	// Issues about a named data source (for example a linked data pool the
+	// replay cannot read) refuse replay through issues; they are data source
+	// readiness too, so the data source check reports them.
+	var dataIssues []string
+	for _, issue := range issues {
+		if strings.HasPrefix(issue, `data source "`) {
+			dataIssues = append(dataIssues, issue)
+		}
+	}
+	if len(dataIssues) > 0 {
+		preflight.DataSourceIssues = append(preflight.DataSourceIssues, dataIssues...)
+	}
 	if len(dataWarnings) > 0 {
 		preflight.Warnings = append(preflight.Warnings, dataWarnings...)
 		// They are worded as warnings but refuse replay (see Valid below), so
 		// they are also listed on their own for a client to show as blockers.
-		preflight.DataSourceIssues = append([]string(nil), dataWarnings...)
+		preflight.DataSourceIssues = append(preflight.DataSourceIssues, dataWarnings...)
 	}
 	preflight.Warnings = append(preflight.Warnings, ReplaySecretWarnings(script, preflight.MissingSecrets, controllerManagedSecrets)...)
 	preflight.Warnings = append(preflight.Warnings, ReplayInactiveProxySecretNotes(script, secretResolver)...)
@@ -180,8 +192,8 @@ func BuildReplayPreflight(script *dsl.Script, variables map[string]string, issue
 		{
 			ID:     "data_sources",
 			Label:  "Data source readiness",
-			Status: ReplayCheckStatus(len(dataWarnings) == 0, len(ScriptDataSources(script)) > 0),
-			Detail: ReplayDataSourceDetail(script, dataWarnings),
+			Status: ReplayCheckStatus(len(dataWarnings) == 0 && len(dataIssues) == 0, len(ScriptDataSources(script)) > 0),
+			Detail: ReplayDataSourceDetail(script, append(append([]string(nil), dataIssues...), dataWarnings...)),
 		},
 		{
 			ID:     "runtime",
@@ -883,7 +895,8 @@ func ReplayDataSourceWarnings(script *dsl.Script) []string {
 			continue
 		}
 		if source.IsDataPoolLink() {
-			warnings = append(warnings, fmt.Sprintf("data source %q links a data pool, which replay does not read yet", NonEmptyLabel(name, "unnamed")))
+			// Replay reads the linked data pool's rows when it starts; a link
+			// it cannot serve refuses the replay with its own message.
 			continue
 		}
 		if strings.TrimSpace(source.Path) == "" && strings.TrimSpace(source.InlineData) == "" {

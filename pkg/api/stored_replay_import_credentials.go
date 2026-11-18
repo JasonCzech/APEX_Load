@@ -33,6 +33,7 @@ var serverOwnedPreservedImportMetadataKeys = []string{
 	dsl.ImportPreservedEnterpriseJavaVMSourceKey,
 	dsl.ImportPreservedEnterpriseJavaJDBCSourceKey,
 	contentcontract.ImportSourceCommitFenceMetadataKey,
+	contentcontract.ImportDataPoolLinkWriteMetadataKey,
 	"recorded_input_secret_columns",
 	"recorded_resource_urls",
 	"effective_settings",

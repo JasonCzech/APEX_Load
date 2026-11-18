@@ -18,8 +18,7 @@ import { hoverTooltip, type Tooltip } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
 import { APEX_DSL_SEMANTIC_MAX_DOC_CHARS } from './apexDslSemanticHighlighting'
-import { dataSourceColumns } from './inlineDataCodec'
-import type { ScriptDataSource } from '../types/scripts'
+import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
 import {
   dslActionTypesForProtocol,
   dslSpecForActionType,
@@ -591,12 +590,14 @@ export function describeTemplateReference(
   model: ScriptReferenceModel,
   runtimeValues?: Record<string, string> | null,
   runtimeQualification?: string,
+  /** A linked dataset's data pool columns as they are now; a link left out uses its saved list. */
+  linkedColumns?: LinkedColumns,
 ): TemplateReferenceInfo {
   const trimmed = expr.trim()
   const dot = trimmed.indexOf('.')
   const namespace = (dot === -1 ? trimmed : trimmed.slice(0, dot)).trim()
   const rest = dot === -1 ? '' : trimmed.slice(dot + 1).trim()
-  const info = describeBase(namespace, rest, trimmed, model)
+  const info = describeBase(namespace, rest, trimmed, model, linkedColumns)
   // Secrets are masked; never surface a concrete value for them.
   if (runtimeValues && namespace !== 'secret' && ['var', 'param', 'env', 'data'].includes(namespace)) {
     const key = Object.prototype.hasOwnProperty.call(runtimeValues, trimmed) ? trimmed : namespace === 'var' ? rest : null
@@ -609,7 +610,7 @@ export function describeTemplateReference(
   return info
 }
 
-function describeBase(namespace: string, rest: string, trimmed: string, model: ScriptReferenceModel): TemplateReferenceInfo {
+function describeBase(namespace: string, rest: string, trimmed: string, model: ScriptReferenceModel, linkedColumns?: LinkedColumns): TemplateReferenceInfo {
   switch (namespace) {
     case 'param': {
       const match = model.parameters.find(parameter => parameter.name === rest)
@@ -627,7 +628,7 @@ function describeBase(namespace: string, rest: string, trimmed: string, model: S
       if (!source) {
         return { title: `data.${rest}`, detail: `Data source "${sourceName}" is not defined in this script.`, status: 'unknown' }
       }
-      const columns = dataSourceColumns(source as ScriptDataSource).filter(Boolean)
+      const { columns } = referenceColumns(source, linkedColumns)
       if (column && columns.length > 0 && !columns.includes(column)) {
         return { title: `data.${rest}`, detail: `Column "${column}" is not in data source "${sourceName}" (${columns.join(', ')}).`, status: 'unknown' }
       }
@@ -678,11 +679,11 @@ function truncateValue(value: string, max = 160): string {
   return value.length > max ? `${value.slice(0, max)}…` : value
 }
 
-function makeTemplateReferenceHover(getRuntimeValues: RuntimeValueSource, getQualification: () => string): Extension {
+function makeTemplateReferenceHover(getRuntimeValues: RuntimeValueSource, getQualification: () => string, getLinkedColumns: () => LinkedColumns | undefined): Extension {
   return hoverTooltip((view, pos): Tooltip | null => {
     const token = templateTokenAt(view.state, pos)
     if (!token) return null
-    const info = describeTemplateReference(token.expr, readScriptReferenceModel(view.state), getRuntimeValues(), getQualification())
+    const info = describeTemplateReference(token.expr, readScriptReferenceModel(view.state), getRuntimeValues(), getQualification(), getLinkedColumns())
     return {
       pos: token.from,
       end: token.to,
@@ -751,12 +752,15 @@ export function diagnosticsFromIssues(state: EditorState, issues: string[], seve
  * Build the assist extensions: completion, `{{...}}` reference hover, JSON
  * syntax lint, and debounced server-side draft validation through
  * `validateDraft`. `getRuntimeValues` is read live on hover so resolved values
- * from a debug run appear without rebuilding the editor.
+ * from a debug run appear without rebuilding the editor; `getLinkedColumns`
+ * is read live too, so a linked data pool's columns as they are now check
+ * `{{data.<link>.<column>}}`.
  */
 export function buildDslAssistExtensions(
   validateDraft: (script: unknown) => Promise<DslValidationOutcome>,
   getRuntimeValues: RuntimeValueSource = () => null,
   getRuntimeQualification: () => string = () => 'Retained runtime evidence',
+  getLinkedColumns: () => LinkedColumns | undefined = () => undefined,
 ): Extension[] {
   const validationLinter = linter(
     async view => {
@@ -786,7 +790,7 @@ export function buildDslAssistExtensions(
   )
   return [
     autocompletion({ override: [dslCompletionSource] }),
-    makeTemplateReferenceHover(getRuntimeValues, getRuntimeQualification),
+    makeTemplateReferenceHover(getRuntimeValues, getRuntimeQualification, getLinkedColumns),
     linter(jsonParseLinter()),
     validationLinter,
   ]

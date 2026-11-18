@@ -1,9 +1,12 @@
 import type { ScriptDefinition } from '../types/scripts'
-import { dataSourceColumns, isDelimitedDataSource } from './inlineDataCodec'
+import { isDelimitedDataSource } from './inlineDataCodec'
+import { isLinkedDataset, linkedDatasetSubtitle } from './linkedDatasetModel'
 import { parameterUsages } from './parameterIntegrity'
+import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
 import { usesTableSteps, type DataAliasUsage } from './scriptDataUsageModel'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { summarizeInlineData } from './scriptEditorUtils'
+import { groupThousands } from '../utils/numberFormat'
 
 export type DataWorkspaceSection = 'parameters' | 'datasets' | 'shared'
 
@@ -60,6 +63,7 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
     parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(source.name),
   ).length
   const mappedSuffix = mappedCount > 0 ? ` · ${mappedCount} parameter${mappedCount === 1 ? '' : 's'}` : ''
+  if (isLinkedDataset(source)) return linkedDatasetSubtitle(source, mappedCount)
   const sourceType = (source.type || 'csv').trim().toLowerCase()
   if (sourceType === 'file') {
     const assetName = source.file_name?.trim() || source.path?.trim() || 'File asset'
@@ -72,7 +76,7 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
     return `External ${sourceType.toUpperCase()} file${mappedSuffix}`
   }
   const summary = summarizeInlineData(source)
-  return `${summary.rows} row${summary.rows === 1 ? '' : 's'} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
+  return `${groupThousands(summary.rows)} row${summary.rows === 1 ? '' : 's'} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
 }
 
 export function buildDataWorkspaceNav({
@@ -127,7 +131,7 @@ export function buildDataWorkspaceNav({
       subtitle,
       badge,
       badgeTone: badge ? 'warning' : undefined,
-      searchText: [label, source.type, source.path, source.file_name, source.strategy, subtitle, badge]
+      searchText: [label, source.type, source.path, source.file_name, source.pool_name, source.strategy, subtitle, badge]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),
@@ -233,6 +237,8 @@ export function resolveDataWorkspaceSelection(
 export function forEachSourceOptions(
   script: ScriptDefinition,
   dataUsage: DataAliasUsage[],
+  /** A link's data pool columns now (useLinkedDataPools); a link left out offers its saved list. */
+  linkedColumns?: LinkedColumns,
 ): ForEachSourceOption[] {
   const seen = new Set<string>()
   const options: ForEachSourceOption[] = []
@@ -244,7 +250,7 @@ export function forEachSourceOptions(
     const key = name.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    options.push({ name, group: 'dataset', label: name, columns: dataSourceColumns(source) })
+    options.push({ name, group: 'dataset', label: name, columns: referenceColumns(source, linkedColumns).columns })
   }
 
   for (const usage of dataUsage) {

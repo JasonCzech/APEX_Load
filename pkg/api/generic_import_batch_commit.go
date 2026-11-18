@@ -176,7 +176,7 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusConflict, "completed import batch receipt is inconsistent: "+loadErr.Error())
 			return
 		}
-		writeImportBatchCommitResponse(w, stored)
+		writeImportBatchCommitResponse(w, stored, nil)
 		return
 	}
 
@@ -203,13 +203,19 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 	// digest; it never authorizes a new create with an invalid token.
 	// A script to update exists before the save, so its presence proves
 	// nothing; recovery compares exact content after preparation instead.
-	if attempt != nil && !attempt.created && !anyNonEmpty(importSessionIDs) && !updatesExisting {
+	// A retry fences the earlier attempt's adoption before anything reads
+	// what it wrote: the relink below restores the links it stored.
+	if attempt != nil && !attempt.created {
 		if !s.fenceImportBatchAdoption(w, genericImportBatchWorkflow, attempt, projectID, plannedIDs, "") {
 			return
 		}
+	}
+	if attempt != nil && !attempt.created && !anyNonEmpty(importSessionIDs) && !updatesExisting {
 		stored, _, loadErr := batch.loadRecovery(projectID, plannedIDs, "", nil, nil)
 		if loadErr == nil {
-			if !recoveredImportScriptBatchIdentityMatches(stored, requestScripts, func(script *dsl.Script) bool {
+			// The first attempt stored drafts with their data pool links relinked;
+			// compare against the same, as the request digest stays on what was sent.
+			if !recoveredImportScriptBatchIdentityMatches(stored, s.relinkedImportRecoveryRequest(requestScripts, plannedIDs, attempt), func(script *dsl.Script) bool {
 				return genericImportSourceProfilesCompatible(requestedProfile, genericImportDraftProfile(script, ""))
 			}) {
 				writeError(w, http.StatusConflict, "a script from the prior import batch changed before recovery; use a new operation id")
@@ -250,7 +256,7 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 				writeError(w, http.StatusInternalServerError, "failed to reconcile import batch receipt")
 				return
 			}
-			writeImportBatchCommitResponse(w, stored)
+			writeImportBatchCommitResponse(w, stored, nil)
 			return
 		}
 	}
@@ -273,6 +279,7 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 	updates := make(map[string]*StoredScript)
 	baselines := make([]*attestedRecordingBaseline, len(requestScripts))
 	baselineSourcesUnavailable := make([]bool, len(requestScripts))
+	linkWarnings := make([][]string, len(requestScripts))
 	for index, submitted := range requestScripts {
 		draft := cloneScriptDefinition(submitted)
 		if draft == nil {
@@ -387,6 +394,10 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("script %d: %v", index+1, err))
 			return
 		}
+		// A link to another project's data pool (a GitHub file, say) is not
+		// refused. A retry restores the links its earlier attempt provably
+		// wrote (relinkImportDraft).
+		linkWarnings[index] = s.relinkImportDraft(draft, updateTargets[index], importLinkOperationFor(attempt, plannedIDs[index]))
 		if status, err := s.applyProtectedImportFolderOverride(draft, requestedFolderIDs[index]); err != nil {
 			writeError(w, status, err.Error())
 			return
@@ -505,7 +516,7 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 				return
 			}
 			completeImportBatchDraftClaims(s, "generic import batch", claims, stored)
-			writeImportBatchCommitResponse(w, stored)
+			writeImportBatchCommitResponse(w, stored, linkWarnings)
 			return
 		}
 	}
@@ -539,7 +550,7 @@ func (s *Server) handleCommitGenericImportBatch(w http.ResponseWriter, r *http.R
 		return
 	}
 	completeImportBatchDraftClaims(s, "generic import batch", claims, stored)
-	writeImportBatchCommitResponse(w, stored)
+	writeImportBatchCommitResponse(w, stored, linkWarnings)
 }
 
 func validateUnattestedCloudTestDraft(script *dsl.Script) error {

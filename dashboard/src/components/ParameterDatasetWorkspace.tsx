@@ -1,6 +1,9 @@
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
 import DatasetReadExplainer from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
+import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
+import { isLinkedDataset } from './linkedDatasetModel'
+import { DATASET_POOL_MOVE_ACCESS_FAILED } from './datasetPoolMoveModel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import type { ParameterDataDialogProps } from './ScriptEditorParameterDataDialog'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
@@ -24,6 +27,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   const source = sources[index]
   const parameters = props.script.parameters?.filter(parameter => parameter.data_source?.trim().toLowerCase() === source?.name.trim().toLowerCase()) || []
   const blocker = !props.readOnly && props.onMoveDatasetToPool && source ? (props.moveDatasetBlocker?.(index) || '') : ''
+  const moveReasonId = `${useId()}-move-reason`
   const requestRemoveDataSource = async (name: string) => {
     const impact = datasetRemovalImpact(props.script, name)
     if (impact.parameters.length > 0 || impact.stepPaths.length > 0) {
@@ -37,6 +41,19 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
     latestProps.current.onRemoveDataSource?.(name)
   }
   if (!source) return null
+  if (isLinkedDataset(source)) {
+    return <LinkedDatasetWorkspace
+      key={`${index}:${source.pool_id || ''}`}
+      script={props.script}
+      index={index}
+      source={source}
+      linking={props.dataPoolLinking}
+      readOnly={props.readOnly}
+      dataUsage={props.dataUsage}
+      onRequestRemove={props.onRemoveDataSource ? name => void requestRemoveDataSource(name) : undefined}
+      onShowParameter={props.onShowParameter}
+    />
+  }
   return <section className="dataset-workspace" aria-label={`Dataset ${source.name}`}>
     <>
       <div className="parameter-workspace-actions">
@@ -47,9 +64,15 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
             className="btn btn-sm btn-secondary"
             disabled={Boolean(blocker)}
             title={blocker || undefined}
+            aria-describedby={blocker ? moveReasonId : undefined}
             onClick={() => props.onMoveDatasetToPool!(index)}
           >
-            Move to a data pool
+            Move rows to a data pool
+          </button>
+        )}
+        {!props.readOnly && props.dataPoolLinking?.onReplaceWithDataPool && (source.type || 'csv').trim().toLowerCase() !== 'file' && (
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => props.dataPoolLinking!.onReplaceWithDataPool!(index)}>
+            Use a data pool instead
           </button>
         )}
         {props.onRemoveDataSource && (
@@ -58,7 +81,13 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
           </button>
         )}
       </div>
-      {blocker && <p className="new-test-inline-note">{blocker}</p>}
+      {blocker && (
+        <p id={moveReasonId} className="new-test-inline-note" tabIndex={-1}>
+          <span role="status">{blocker}</span>
+          {/* The button goes while the check runs: focus stays on the note, which says so. */}
+          {blocker === DATASET_POOL_MOVE_ACCESS_FAILED && props.dataPoolLinking?.retryManageAccess && <>{' '}<button type="button" className="btn btn-sm btn-ghost" onClick={() => { document.getElementById(moveReasonId)?.focus(); props.dataPoolLinking!.retryManageAccess!() }}>Try again</button></>}
+        </p>
+      )}
       <p>Dataset · {parameters.length} parameter mappings. Changes to rows and file structure apply to every mapping.</p>
       <DatasetSettings index={index} source={source} readOnly={props.readOnly} onUpdateDataSource={props.onUpdateDataSource} />
       <DatasetReadExplainer script={props.script} source={source} dataUsage={props.dataUsage} onShowParameter={props.onShowParameter} />

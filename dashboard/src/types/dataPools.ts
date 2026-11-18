@@ -21,6 +21,20 @@ export interface SharedDataPoolListEntry extends SharedDataPool {
   row_count?: number | null
 }
 
+/** What a run reads of a data pool's columns (GET /data-pools/{id}?run_columns=true). */
+export interface DataPoolRunColumns {
+  /** Declared columns, then the other keys active rows carry. */
+  columns: string[]
+  /** The keys active rows carry. */
+  row_columns: string[]
+  /** Columns, declared or carried, no active row fills. */
+  empty_columns: string[]
+  active_rows: number
+  scanned_rows: number
+  /** False when the scan stopped before the last stored row. */
+  complete: boolean
+}
+
 export interface SharedDataPoolRow {
   id: string
   pool_id: string

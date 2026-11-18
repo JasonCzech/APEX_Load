@@ -93,10 +93,7 @@ func libraryCmd() {
 		if args.format == "json" {
 			writeCLIJSON(result)
 		} else {
-			fmt.Printf("Imported %d item(s); %d conflict(s)\n", len(result.Items), len(result.Conflicts))
-			for _, conflict := range result.Conflicts {
-				fmt.Printf("  - %s %s: %s\n", conflict.Kind, conflict.SourceItemID, conflict.Reason)
-			}
+			writeLibraryImportText(os.Stdout, result)
 		}
 		if conflicted {
 			os.Exit(exitCodeTestFailure)
@@ -307,4 +304,18 @@ func libraryUsage() string {
   apexctl library import --api <url> --project <id> --file bundle.json [--application <id>] [--release <id>]
 
 Both commands accept --api-key, --bearer-token, and --format text|json.`
+}
+
+// writeLibraryImportText prints an import's outcome: the count, each
+// conflict, and each warning (a dataset whose data pool must be chosen
+// again, say).
+func writeLibraryImportText(w io.Writer, result *librarycontract.LibraryImportResponse) {
+	if result == nil {
+		return
+	}
+	fmt.Fprintf(w, "Imported %d item(s); %d conflict(s)\n", len(result.Items), len(result.Conflicts))
+	for _, conflict := range result.Conflicts {
+		fmt.Fprintf(w, "  - %s %s: %s\n", conflict.Kind, conflict.SourceItemID, conflict.Reason)
+	}
+	writeImportWarningsText(w, result.Warnings)
 }

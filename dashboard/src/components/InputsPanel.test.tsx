@@ -178,6 +178,105 @@ describe('InputsPanel', () => {
     expect(valueCell.getAttribute('title')).toBe(longValues.join(', '))
   })
 
+  it('shows a data pool the script links as coming from the script, with Override', async () => {
+    const effective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        ...baseEffective.groups[0],
+        data: [{ alias: 'users', columns: ['email'], available_columns: ['email'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'script', strategy: 'sequential' }],
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run', 'project'], editParameters: true }}
+          canManageDataPools
+          canImportRows
+        />,
+      )
+    })
+    await flush()
+    const usersRow = [...container.querySelectorAll('tr')].find(row => row.textContent?.includes('users'))!
+    expect(usersRow.textContent).toContain('From the script: data pool · Customers')
+    expect(usersRow.querySelector('button[aria-label="Override users"]')?.textContent).toBe('Override')
+  })
+
+  it('names an override of a script\'s data pool in a run, where the server names the replaced dataset\'s type', async () => {
+    // A run's inputs dialog passes no scripts, and the scenario's binding already replaces the link.
+    const effective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        ...baseEffective.groups[0],
+        data: [
+          { alias: 'users', columns: ['email'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'scenario', strategy: 'sequential', replaces_script_source: true, replaced_source_type: 'data_pool' },
+          { alias: 'orders', columns: ['id'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'scenario', strategy: 'sequential', replaces_script_source: true, replaced_source_type: 'csv' },
+        ],
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="run"
+          inherited={effective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run', 'project'], editParameters: true }}
+          canManageDataPools
+          canImportRows
+        />,
+      )
+    })
+    await flush()
+    const rowFor = (alias: string) => [...container.querySelectorAll('tbody tr')].find(row => row.querySelector('td[data-label="Alias"] code')?.textContent === alias)!
+    expect(rowFor('users').textContent).toContain("Overrides the script's data pool")
+    expect(rowFor('orders').textContent).toContain('Overrides script data')
+  })
+
+  it('names a binding that replaces a script\'s linked data pool, and a plain dataset generically', async () => {
+    const effective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        ...baseEffective.groups[0],
+        data: [
+          { alias: 'users', columns: ['email'], available_columns: ['email'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'script', strategy: 'sequential' },
+          { alias: 'orders', columns: ['id'], available_columns: ['id'], source: 'script', strategy: 'sequential' },
+        ],
+      }],
+    }
+    const bindings: ScenarioDataPoolBinding[] = [
+      { pool_id: 'pool-1', alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' },
+      { pool_id: 'pool-1', alias: 'orders', access_mode: 'read_only', selection_strategy: 'sequential' },
+    ]
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={bindings}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run', 'project'], editParameters: true }}
+          canManageDataPools
+          canImportRows
+        />,
+      )
+    })
+    await flush()
+    const rowFor = (alias: string) => [...container.querySelectorAll('tbody tr')].find(row => row.querySelector('td[data-label="Alias"] code')?.textContent === alias)!
+    expect(rowFor('users').textContent).toContain("Overrides the script's data pool")
+    expect(rowFor('users').textContent).not.toContain('Overrides script data')
+    expect(rowFor('orders').textContent).toContain('Overrides script data')
+  })
+
   it('shows provenance chips per parameter', async () => {
     const effective: EffectiveInputsResponse = {
       editable: true,
@@ -828,7 +927,7 @@ describe('InputsPanel', () => {
     expect(poolNotice?.textContent).toContain('Pool catalog offline')
 
     await act(async () => {
-      ;(container.querySelector('button[aria-label="Bind jobs"]') as HTMLButtonElement).click()
+      ;(container.querySelector('button[aria-label="Override jobs"]') as HTMLButtonElement).click()
     })
     const bound = onBindingsChange.mock.calls[0][0][0] as ScenarioDataPoolBinding
     expect(bound).toMatchObject({

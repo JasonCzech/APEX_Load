@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -70,6 +71,7 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 	snapshot.mu.RLock()
 	report.Items = append(report.Items, snapshot.validateGroupPlacementLocked(preview)...)
 	poolStore := snapshot.dataPoolStore
+	checkGeneratorBudget := snapshot.dispatchesToGeneratorsLocked()
 	snapshot.mu.RUnlock()
 	if !tr.managedTestBuildFenceCurrent(buildRevision) {
 		return nil, fmt.Errorf("controller content changed while load-model validation was being compiled; retry")
@@ -89,7 +91,7 @@ func (tr *TestRunner) ValidateScenarioLoadModel(req CreateScenarioRequest) (*Loa
 			draftOverrides[i] = req.Groups[i].ParameterOverrides
 		}
 	}
-	dataSourceItems, peakTPS := validateLoadModelDataSources(poolStore, preview.ProjectID, req.DataPools, preview.Groups, draftOverrides)
+	dataSourceItems, peakTPS := validateLoadModelDataSourcesForPlacement(poolStore, preview.ProjectID, req.DataPools, preview.Groups, draftOverrides, checkGeneratorBudget, preview.Assignment)
 	report.PeakTargetTPS = peakTPS
 	report.Items = append(report.Items, dataSourceItems...)
 	if !tr.managedTestBuildFenceCurrent(buildRevision) {
@@ -104,6 +106,7 @@ func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestReq
 	groups := append([]CreateGroupEntry(nil), req.Groups...)
 	for i := range groups {
 		groups[i].deferParameterOverrides = true
+		groups[i].deferDataPoolLinks = true
 	}
 	return CreateTestRequest{
 		Name:             req.Name,
@@ -304,9 +307,30 @@ func (tr *TestRunner) validateGroupPlacementLocked(test *ManagedTest) []LoadMode
 	return items
 }
 
-func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID string, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup, overrides []map[string]dsl.ParameterPatch) ([]LoadModelValidationItem, float64) {
+func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID string, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup, overrides []map[string]dsl.ParameterPatch, checkGeneratorBudget bool) ([]LoadModelValidationItem, float64) {
+	return validateLoadModelDataSourcesForPlacement(poolStore, projectID, bindings, groups, overrides, checkGeneratorBudget, nil)
+}
+
+// validateLoadModelDataSourcesForPlacement is validateLoadModelDataSources
+// with the test-level generator assignment, which says which groups one load
+// generator may have to run together.
+func validateLoadModelDataSourcesForPlacement(poolStore dataPoolPersistence, projectID string, bindings []storage.ScenarioDataPoolBinding, groups []TestGroup, overrides []map[string]dsl.ParameterPatch, checkGeneratorBudget bool, assignment *GeneratorAssignmentSettings) ([]LoadModelValidationItem, float64) {
 	items := make([]LoadModelValidationItem, 0)
-	sharedSources, poolItems, poolRowCounts := validateLoadModelDataPoolBindings(poolStore, bindings)
+	// What one load generator would hold of this test: every group's
+	// compiled script, measured only when some group carries data pool rows.
+	type sizedGroup struct {
+		group       TestGroup
+		script      dsl.Script
+		carriesRows bool
+		// bytes is the script's size when the per-group check measured it,
+		// else negative.
+		bytes int64
+	}
+	var sizedGroups []sizedGroup
+	// One reader for bindings and links, as a test build uses: each data pool
+	// is read once.
+	linkResolver := newDataPoolLinkResolver(poolStore, projectID)
+	sharedSources, poolItems, poolRowCounts := validateLoadModelDataPoolBindings(linkResolver, bindings)
 	items = append(items, poolItems...)
 	bindingAliases := dataBindingAliases(bindings)
 
@@ -358,6 +382,49 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID strin
 			}
 			scriptCopy.DataSources = append(kept, sharedSources...)
 		}
+		// Links a binding did not replace are read as a run would read them, so
+		// the fit report below counts their real rows.
+		// A link it cannot serve is one blocked item; the group's other checks
+		// still run, on the script with the link left in place.
+		resolved, linked, linkErr := resolveDataPoolLinks(scriptCopy.DataSources, linkResolver, nil)
+		if linkErr == nil {
+			linkErr = validateLinkedDataPoolColumns(&scriptCopy, linked)
+		}
+		if linkErr == nil {
+			linkErr = checkDataSourceBudget(resolved, linked)
+		}
+		carriesRows := len(linked) > 0 || len(sharedSources) > 0
+		sized := scriptCopy
+		sized.DataSources = resolved
+		sizedBytes := int64(-1)
+		if linkErr == nil && checkGeneratorBudget && carriesRows {
+			sizedBytes, linkErr = measureGeneratorScriptBudget(&sized)
+		}
+		if linkErr == nil && checkGeneratorBudget {
+			// A group already blocked is left out: the others' total stands.
+			sizedGroups = append(sizedGroups, sizedGroup{group: group, script: sized, carriesRows: carriesRows, bytes: sizedBytes})
+		}
+		if linkErr != nil {
+			items = append(items, LoadModelValidationItem{
+				Dimension: "data_source_fit",
+				Group:     group.Name,
+				Status:    "blocked",
+				Summary:   linkErr.Error(),
+			})
+		} else {
+			scriptCopy.DataSources = resolved
+		}
+		// A bound column no row has a value for blocks a run, as for a link.
+		if len(bindings) > 0 {
+			if valueErr := validateBoundDataPoolValues(&scriptCopy, bindings, sharedSources, linkResolver); valueErr != nil {
+				items = append(items, LoadModelValidationItem{
+					Dimension: "data_source_fit",
+					Group:     group.Name,
+					Status:    "blocked",
+					Summary:   valueErr.Error(),
+				})
+			}
+		}
 		if len(sharedSources) > 0 {
 			items = append(items, dataPoolStrategyItems(
 				group.Name,
@@ -407,6 +474,30 @@ func validateLoadModelDataSources(poolStore dataPoolPersistence, projectID strin
 			})
 		}
 	}
+	if len(sizedGroups) > 1 {
+		carried := false
+		for _, sized := range sizedGroups {
+			carried = carried || sized.carriesRows
+		}
+		if carried {
+			loads := make([]generatorScriptLoad, 0, len(sizedGroups))
+			var totalErr error
+			for index := range sizedGroups {
+				load, err := newGeneratorScriptLoad(sizedGroups[index].group, &sizedGroups[index].script, sizedGroups[index].bytes, assignment, sizedGroups[index].carriesRows)
+				if err != nil {
+					totalErr = err
+					break
+				}
+				loads = append(loads, load)
+			}
+			if totalErr == nil {
+				totalErr = checkGeneratorScriptTotalBudget(loads)
+			}
+			if totalErr != nil {
+				items = append(items, LoadModelValidationItem{Dimension: "data_source_fit", Status: "blocked", Summary: totalErr.Error()})
+			}
+		}
+	}
 	if len(bindings) == 0 && !hasDataSourceFitItem(items) {
 		items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Status: "ready", Summary: "No shared data pools are bound to this scenario."})
 	}
@@ -423,16 +514,17 @@ func dataPoolStrategyVUsers(group TestGroup) int {
 	return vusers
 }
 
-func validateLoadModelDataPoolBindings(poolStore dataPoolPersistence, bindings []storage.ScenarioDataPoolBinding) ([]dsl.DataSource, []LoadModelValidationItem, map[string]int) {
+func validateLoadModelDataPoolBindings(pools *dataPoolLinkResolver, bindings []storage.ScenarioDataPoolBinding) ([]dsl.DataSource, []LoadModelValidationItem, map[string]int) {
 	if len(bindings) == 0 {
 		return nil, nil, nil
 	}
 	sources := make([]dsl.DataSource, 0, len(bindings))
 	items := make([]LoadModelValidationItem, 0, len(bindings))
 	rowCounts := make(map[string]int, len(bindings))
-	if poolStore == nil {
+	if pools == nil || pools.store == nil {
 		return nil, []LoadModelValidationItem{{Dimension: "data_pool_rows", Status: "blocked", Summary: "Data pool storage is not configured for this controller."}}, nil
 	}
+	poolStore := pools.store
 	for _, binding := range bindings {
 		alias := strings.TrimSpace(binding.Alias)
 		if alias == "" {
@@ -446,45 +538,38 @@ func validateLoadModelDataPoolBindings(poolStore dataPoolPersistence, bindings [
 			items = append(items, liveItem)
 			continue
 		}
-		pool, err := poolStore.GetDataPool(binding.PoolID)
-		if err != nil {
-			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: fmt.Sprintf("Could not load data pool: %v", err)})
-			continue
-		}
-		if archivedErr := errDataPoolArchived(pool); archivedErr != nil {
-			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: "Data pool is archived; restore it before running this scenario."})
-			continue
-		}
 		if binding.AccessMode == "live" {
+			pool, err := poolStore.GetDataPool(binding.PoolID)
+			if err != nil {
+				items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: fmt.Sprintf("Could not load data pool: %v", err)})
+				continue
+			}
+			if archivedErr := errDataPoolArchived(pool); archivedErr != nil {
+				items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: "Data pool is archived; restore it before running this scenario."})
+				continue
+			}
 			items = append(items, liveItem)
 			continue
 		}
-		rows, err := poolStore.ListDataPoolRows(binding.PoolID)
+		pool, err := pools.load(strings.TrimSpace(binding.PoolID))
 		if err != nil {
-			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: fmt.Sprintf("Could not load data pool rows: %v", err)})
-			continue
-		}
-		if len(rows) == 0 {
-			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: "Data pool has no rows available for scenario execution."})
-			continue
-		}
-		activeRows := activeDataPoolRows(rows)
-		if len(activeRows) == 0 {
-			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: "Data pool has no active rows available for scenario execution; inactive rows are excluded from runs."})
-			continue
-		}
-		inlineData, columns, err := inlineCSVFromDataPoolRows(activeRows)
-		if err != nil {
-			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: fmt.Sprintf("Could not prepare data pool rows: %v", err), AvailableRows: len(activeRows)})
+			summary := dataPoolBindingError(binding, pool.pool, err).Error()
+			switch {
+			case errors.Is(err, errDataPoolRowsArchived):
+				summary = "Data pool is archived; restore it before running this scenario."
+			case errors.Is(err, errDataPoolRowsEmpty):
+				summary = "Data pool has no active rows, so no rows are available for scenario execution; inactive rows are excluded from runs."
+			}
+			items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "blocked", Summary: summary})
 			continue
 		}
 		strategy := binding.SelectionStrategy
 		if strategy == "" {
 			strategy = "sequential"
 		}
-		sources = append(sources, dsl.DataSource{Name: alias, Type: "csv", InlineData: inlineData, Strategy: strategy, FirstRowHeader: true, Columns: columns})
-		rowCounts[alias] = len(activeRows)
-		items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "ready", Summary: fmt.Sprintf("Data pool exposes %d active row%s for load-model validation.", len(activeRows), pluralSuffix(len(activeRows))), AvailableRows: len(activeRows)})
+		sources = append(sources, dataPoolCSVSource(alias, strategy, pool.inlineData, pool.columns))
+		rowCounts[alias] = pool.rowCount
+		items = append(items, LoadModelValidationItem{Dimension: "data_pool_rows", Group: alias, Status: "ready", Summary: fmt.Sprintf("Data pool exposes %d active row%s for load-model validation.", pool.rowCount, pluralSuffix(pool.rowCount)), AvailableRows: pool.rowCount})
 	}
 	return sources, items, rowCounts
 }

@@ -780,3 +780,25 @@ func TestDataSourceStrategyOptionsLoad(t *testing.T) {
 		t.Fatalf("err = %v, want unsupported data source strategy", err)
 	}
 }
+
+// MeasureInlineDataSource counts what the provider counts toward its
+// aggregate limits: the header as a record, a file's decoded bytes, and
+// nothing for content that lives elsewhere or a data pool link.
+func TestMeasureInlineDataSource(t *testing.T) {
+	csvBytes, csvCells, measured, err := MeasureInlineDataSource(dsl.DataSource{Name: "c", Type: "csv", FirstRowHeader: true, Delimiter: ",", InlineData: "a,b\n1,2\n3,4\n"})
+	if err != nil || !measured || csvBytes != 12 || csvCells != 6 {
+		t.Fatalf("csv: bytes=%d cells=%d measured=%v err=%v", csvBytes, csvCells, measured, err)
+	}
+	fileBytes, fileCells, measured, err := MeasureInlineDataSource(dsl.DataSource{Name: "f", Type: "file", Encoding: "base64", InlineData: "aGVsbG8="})
+	if err != nil || !measured || fileBytes != 5 || fileCells != 0 {
+		t.Fatalf("file: bytes=%d cells=%d measured=%v err=%v", fileBytes, fileCells, measured, err)
+	}
+	for _, source := range []dsl.DataSource{
+		{Name: "p", Type: "csv", Path: "/data/users.csv"},
+		{Name: "l", Type: dsl.DataSourceTypeDataPool, PoolID: "pool-1"},
+	} {
+		if _, _, measured, err := MeasureInlineDataSource(source); measured || err != nil {
+			t.Fatalf("%s: measured=%v err=%v", source.Name, measured, err)
+		}
+	}
+}

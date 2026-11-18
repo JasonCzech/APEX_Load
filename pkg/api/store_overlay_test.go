@@ -520,6 +520,15 @@ func (o *sqliteStoreOverlay) BulkReplaceDataPoolRowsIfRevision(a0 string, a1 []*
 	return o.base().BulkReplaceDataPoolRowsIfRevision(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) BulkWriteDataPoolRowsIfUnchanged(a0 string, a1 []*storage.SharedDataPoolRow, a2 bool, a3 storage.DataPoolBulkWriteGuard) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		BulkWriteDataPoolRowsIfUnchanged(string, []*storage.SharedDataPoolRow, bool, storage.DataPoolBulkWriteGuard) (bool, error)
+	}); ok {
+		return fake.BulkWriteDataPoolRowsIfUnchanged(a0, a1, a2, a3)
+	}
+	return o.base().BulkWriteDataPoolRowsIfUnchanged(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) BumpArchiveRefreshJob(a0 string) (*storage.ArchiveRefreshJob, error) {
 	if fake, ok := o.fake.(interface {
 		BumpArchiveRefreshJob(string) (*storage.ArchiveRefreshJob, error)
@@ -1254,6 +1263,13 @@ func (o *sqliteStoreOverlay) ConsumePreparation(a0 string, a1 int64, a2 string, 
 		return fake.ConsumePreparation(a0, a1, a2, a3, a4)
 	}
 	return o.base().ConsumePreparation(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) CountActiveDataPoolRows(a0 string) (int, error) {
+	if fake, ok := o.fake.(interface{ CountActiveDataPoolRows(string) (int, error) }); ok {
+		return fake.CountActiveDataPoolRows(a0)
+	}
+	return o.base().CountActiveDataPoolRows(a0)
 }
 
 func (o *sqliteStoreOverlay) CountActiveGlobalRoleHolders(a0 string) (int, error) {
@@ -2012,6 +2028,15 @@ func (o *sqliteStoreOverlay) DeleteDataPool(a0 string) error {
 		return fake.DeleteDataPool(a0)
 	}
 	return o.base().DeleteDataPool(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteDataPoolIfUnchanged(a0 string, a1 storage.DataPoolExpectation) error {
+	if fake, ok := o.fake.(interface {
+		DeleteDataPoolIfUnchanged(string, storage.DataPoolExpectation) error
+	}); ok {
+		return fake.DeleteDataPoolIfUnchanged(a0, a1)
+	}
+	return o.base().DeleteDataPoolIfUnchanged(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) DeleteDataPoolRow(a0 string) error {
@@ -4187,6 +4212,15 @@ func (o *sqliteStoreOverlay) InitializeRendezvous(a0 context.Context, a1 storage
 	return o.base().InitializeRendezvous(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) InsertDataPool(a0 *storage.SharedDataPool) error {
+	if fake, ok := o.fake.(interface {
+		InsertDataPool(*storage.SharedDataPool) error
+	}); ok {
+		return fake.InsertDataPool(a0)
+	}
+	return o.base().InsertDataPool(a0)
+}
+
 func (o *sqliteStoreOverlay) InvalidateDynatraceSecretPreparations(a0 string, a1 string, a2 time.Time) ([]storage.Preparation, error) {
 	if fake, ok := o.fake.(interface {
 		InvalidateDynatraceSecretPreparations(string, string, time.Time) ([]storage.Preparation, error)
@@ -4316,6 +4350,15 @@ func (o *sqliteStoreOverlay) LatestScenarioScheduleOccurrence(a0 string) (*stora
 		return fake.LatestScenarioScheduleOccurrence(a0)
 	}
 	return o.base().LatestScenarioScheduleOccurrence(a0)
+}
+
+func (o *sqliteStoreOverlay) ListActiveDataPoolRowsPageAfter(a0 string, a1 string, a2 string, a3 int) (storage.ActiveDataPoolRowsPage, error) {
+	if fake, ok := o.fake.(interface {
+		ListActiveDataPoolRowsPageAfter(string, string, string, int) (storage.ActiveDataPoolRowsPage, error)
+	}); ok {
+		return fake.ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
+	}
+	return o.base().ListActiveDataPoolRowsPageAfter(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) ListAllExecutionPlanScheduleOccurrences() ([]*storage.ExecutionPlanScheduleOccurrence, error) {

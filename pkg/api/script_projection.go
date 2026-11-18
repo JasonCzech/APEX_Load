@@ -194,7 +194,13 @@ func maskStoredScript(stored *StoredScript) *StoredScript {
 	if stored == nil {
 		return nil
 	}
-	return cloneStoredScriptForReadLocked(stored)
+	view := cloneStoredScriptForReadLocked(stored)
+	// An import's record of the links it wrote is server-owned retry state:
+	// no read or response shows it.
+	if view != nil {
+		stripImportLinkWrite(view.Script)
+	}
+	return view
 }
 
 // viewStoredScript returns an isolated deep copy of stored for authenticated

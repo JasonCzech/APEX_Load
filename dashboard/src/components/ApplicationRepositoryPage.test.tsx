@@ -34,6 +34,7 @@ const projectApiMock = {
 	createProject: vi.fn(),
 	updateProject: vi.fn(),
   deleteProject: vi.fn(),
+  getSharedAssetUsage: vi.fn(),
 }
 
 vi.mock('../hooks/api/useProjectApi', () => ({
@@ -182,6 +183,7 @@ describe('ApplicationRepositoryPage', () => {
     repositoryApiMock.archiveRelease.mockResolvedValue({ id: 'release-1', application_id: 'app-1', project_id: project.id, name: '2026.05', archived_at: '2026-05-10T00:00:00Z', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-02T00:00:00Z' })
     repositoryApiMock.deleteRelease.mockResolvedValue({ deleted: 'release-1' })
     projectApiMock.deleteProject.mockResolvedValue({ deleted: project.id })
+    projectApiMock.getSharedAssetUsage.mockResolvedValue({ project_id: project.id, data_pools: {}, data_pool_scripts: {} })
 		projectApiMock.listProjects.mockResolvedValue({ projects: [project], count: 1 })
 		projectApiMock.createProject.mockResolvedValue(project)
 		projectApiMock.updateProject.mockResolvedValue(project)
@@ -902,6 +904,189 @@ describe('ApplicationRepositoryPage', () => {
     expect(confirmSpy).toHaveBeenCalledWith('Delete 1 selected item? This cannot be undone.')
     expect(scriptApiMock.deleteScript).toHaveBeenCalledWith('script-1')
     expect(testApiMock.deleteTest).not.toHaveBeenCalled()
+    confirmSpy.mockRestore()
+  })
+
+  it('says how many scripts stop running before it archives a data pool they link', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    projectApiMock.getSharedAssetUsage.mockResolvedValue({
+      project_id: project.id,
+      data_pools: {},
+      data_pool_scripts: {
+        'pool-1': [
+          { id: 'script-a', name: 'Checkout', dataset: 'users' },
+          { id: 'script-b', name: 'Login', dataset: 'users' },
+          { id: 'script-a', name: 'Checkout', dataset: 'admins' },
+          { id: 'script-old', name: 'Retired', dataset: 'users', archived: true },
+        ],
+        'pool-other': [{ id: 'script-c', name: 'Search', dataset: 'terms' }],
+      },
+    })
+    await act(async () => {
+      root.render(
+        <ApplicationRepositoryPage
+          domains={[domain]}
+          activeDomain={domain}
+          activeApplication={application}
+          applicationRepository={repository}
+          categories={[category]}
+          projects={[project]}
+          canManageRepository
+          canManageProjects
+          canManageReleases
+          onDomainChange={vi.fn()}
+          onRepositoryRefresh={vi.fn()}
+          onProjectsRefresh={vi.fn()}
+          onProjectCreated={vi.fn()}
+          onOpenScript={vi.fn()}
+          onOpenTest={vi.fn()}
+          onCreateTestFromScenario={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      findCheckbox(container, 'Select Checkout Users')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButton(container, 'Archive selected (1)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(projectApiMock.getSharedAssetUsage).toHaveBeenCalledWith(project.id, ['data_pools'], expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(confirmSpy).toHaveBeenCalledWith("Archive 1 selected item? Archived scripts and scenarios can be restored from their library's archived view. 2 scripts that link this data pool stop running until it is restored or they link another data pool.")
+    expect(scriptApiMock.updateDataPool).not.toHaveBeenCalled()
+    confirmSpy.mockRestore()
+  })
+
+  it('stays busy while it counts the scripts a data pool archive stops, and confirms once', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    let resolveUsage: ((value: unknown) => void) | undefined
+    projectApiMock.getSharedAssetUsage.mockImplementation(() => new Promise(resolve => { resolveUsage = resolve }))
+    await act(async () => {
+      root.render(
+        <ApplicationRepositoryPage
+          domains={[domain]}
+          activeDomain={domain}
+          activeApplication={application}
+          applicationRepository={repository}
+          categories={[category]}
+          projects={[project]}
+          canManageRepository
+          canManageProjects
+          canManageReleases
+          onDomainChange={vi.fn()}
+          onRepositoryRefresh={vi.fn()}
+          onProjectsRefresh={vi.fn()}
+          onProjectCreated={vi.fn()}
+          onOpenScript={vi.fn()}
+          onOpenTest={vi.fn()}
+          onCreateTestFromScenario={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      findCheckbox(container, 'Select Checkout Users')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButton(container, 'Archive selected (1)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(findButton(container, 'Archive selected (1)')?.disabled).toBe(true)
+    expect(container.textContent).toContain('Checking which scripts link the selected data pools')
+    await act(async () => {
+      findButton(container, 'Archive selected (1)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(projectApiMock.getSharedAssetUsage).toHaveBeenCalledTimes(1)
+    await act(async () => resolveUsage?.({ project_id: project.id, data_pool_scripts: { 'pool-1': [{ id: 'script-a', name: 'Checkout', dataset: 'users' }] } }))
+    await flushPromises()
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(confirmSpy.mock.calls[0][0]).toContain('1 script that links this data pool stops running')
+    expect(findButton(container, 'Archive selected (1)')?.disabled).toBe(false)
+    confirmSpy.mockRestore()
+  })
+
+  it('says to choose Archive again when the selection changes while it counts linking scripts', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    let resolveUsage: ((value: unknown) => void) | undefined
+    projectApiMock.getSharedAssetUsage.mockImplementation(() => new Promise(resolve => { resolveUsage = resolve }))
+    await act(async () => {
+      root.render(
+        <ApplicationRepositoryPage
+          domains={[domain]}
+          activeDomain={domain}
+          activeApplication={application}
+          applicationRepository={repository}
+          categories={[category]}
+          projects={[project]}
+          canManageRepository
+          canManageProjects
+          canManageReleases
+          onDomainChange={vi.fn()}
+          onRepositoryRefresh={vi.fn()}
+          onProjectsRefresh={vi.fn()}
+          onProjectCreated={vi.fn()}
+          onOpenScript={vi.fn()}
+          onOpenTest={vi.fn()}
+          onCreateTestFromScenario={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      findCheckbox(container, 'Select Checkout Users')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButton(container, 'Archive selected (1)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findCheckbox(container, 'Select 2026.05')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => resolveUsage?.({ project_id: project.id, data_pool_scripts: {} }))
+    await flushPromises()
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('The selection changed while the scripts that link it were counted. Choose Archive again.')
+    confirmSpy.mockRestore()
+  })
+
+  it('opens no archive dialog when the page goes away while it counts linking scripts', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    let resolveUsage: ((value: unknown) => void) | undefined
+    projectApiMock.getSharedAssetUsage.mockImplementation(() => new Promise(resolve => { resolveUsage = resolve }))
+    await act(async () => {
+      root.render(
+        <ApplicationRepositoryPage
+          domains={[domain]}
+          activeDomain={domain}
+          activeApplication={application}
+          applicationRepository={repository}
+          categories={[category]}
+          projects={[project]}
+          canManageRepository
+          canManageProjects
+          canManageReleases
+          onDomainChange={vi.fn()}
+          onRepositoryRefresh={vi.fn()}
+          onProjectsRefresh={vi.fn()}
+          onProjectCreated={vi.fn()}
+          onOpenScript={vi.fn()}
+          onOpenTest={vi.fn()}
+          onCreateTestFromScenario={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      findCheckbox(container, 'Select Checkout Users')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButton(container, 'Archive selected (1)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => root.render(<div />))
+    await act(async () => resolveUsage?.({ project_id: project.id, data_pool_scripts: {} }))
+    await flushPromises()
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(scriptApiMock.updateDataPool).not.toHaveBeenCalled()
     confirmSpy.mockRestore()
   })
 

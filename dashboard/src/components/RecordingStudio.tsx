@@ -94,6 +94,7 @@ import { isNoReusableCorrelationNote } from "./importIssueWorkspaceModel";
 import { requirementNeedsSecretBinding } from "./secretBindingUtils";
 import type { RecordingProfile } from "../types/recordingProfiles";
 import { formatDateTime } from "../utils/dateTime";
+import { importWarningsText } from "./importSaveWarnings";
 
 type RecentRecording =
   | { kind: "browser"; session: BrowserRecorderSession; at: string }
@@ -2433,11 +2434,12 @@ export default function RecordingStudio({
       const persistedScript = withFallbackPersistedScript(savedScript, script);
       onImported?.({
         scripts: [persistedScript],
+        ...(response.warnings?.length ? { warnings: response.warnings } : {}),
         ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
       });
       if (!requestIsCurrent()) return;
       showFeedback(
-        `Script "${script.name}" created with ${convertTask.value?.correlations?.length || 0} correlations detected`,
+        `Script "${script.name}" created with ${convertTask.value?.correlations?.length || 0} correlations detected${importWarningsText(response.warnings)}`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) showFeedback(e.message, "error");
@@ -2624,11 +2626,12 @@ export default function RecordingStudio({
       const savedScript = response.scripts[0];
       onImported?.({
         scripts: [withFallbackPersistedScript(savedScript, script)],
+        ...(response.warnings?.length ? { warnings: response.warnings } : {}),
         ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
       });
       if (!requestIsCurrent()) return;
       showFeedback(
-        `Salesforce HTTP script "${script.name}" saved to the script library`,
+        `Salesforce HTTP script "${script.name}" saved to the script library${importWarningsText(response.warnings)}`,
       );
     } catch (e: any) {
       if (requestIsCurrent()) showFeedback(e.message, "error");

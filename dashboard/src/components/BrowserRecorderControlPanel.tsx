@@ -54,6 +54,7 @@ import { summarizeRecordingIssues } from './recordingIssues'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
 import './RecordingStudio.css'
+import { importWarningsText } from './importSaveWarnings'
 
 const SECTIONS: { value: string; label: string }[] = [
   { value: 'init', label: 'Init' },
@@ -1100,7 +1101,7 @@ export default function BrowserRecorderControlPanel({
     profile: 'browser_recorder' | 'salesforce',
     source: RecorderImportResult | SalesforceImportResult,
     assertCanPersist: () => void = () => {},
-  ): Promise<StoredScript[]> => {
+  ): Promise<{ scripts: StoredScript[]; warnings: string[] }> => {
     assertCanPersist()
     const destinationFolderID = scripts[0]?.folder_id ?? folderId ?? null
     if (scripts.some(script => (script.folder_id ?? folderId ?? null) !== destinationFolderID)) {
@@ -1131,7 +1132,11 @@ export default function BrowserRecorderControlPanel({
       throw new Error('The atomic save did not return every script. Retry the same save to reconcile its result.')
     }
     genericBatchSaveRef.current = null
-    return response.scripts.map((stored, index) => withFallbackPersistedScript(stored, scripts[index]))
+    return {
+      scripts: response.scripts.map((stored, index) => withFallbackPersistedScript(stored, scripts[index])),
+      // Each dataset whose data pool link must be chosen again in this project.
+      warnings: response.warnings || [],
+    }
   }
 
   // Headed-browser drafts must be persisted through the server-side conversion
@@ -1189,6 +1194,7 @@ export default function BrowserRecorderControlPanel({
     // controller cannot run the conversion for them, so their reviewed
     // scripts are created directly (without a source recording session id).
     let persisted: StoredScript[]
+    let warnings: string[] = []
     if (api.browserRecorderBridge) {
       // The preview token belongs to the local recording agent. Transfer the
       // reviewed exact draft to a remote-owned one-shot attestation before
@@ -1203,10 +1209,12 @@ export default function BrowserRecorderControlPanel({
         throw new Error('The remote controller did not attest every reviewed browser recording script')
       }
       if (importDraftHasExpired(remoteDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-      persisted = await saveScriptsAtomically(remoteScripts, 'browser_recorder', result, () => {
+      const saved = await saveScriptsAtomically(remoteScripts, 'browser_recorder', result, () => {
         if (!isCurrentSession()) throw new Error('The recording session changed while scripts were being saved.')
         if (importDraftHasExpired(remoteDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
       })
+      persisted = saved.scripts
+      warnings = saved.warnings
     } else {
       persisted = await saveThroughServerConversion(scripts)
     }
@@ -1221,16 +1229,16 @@ export default function BrowserRecorderControlPanel({
       // Persistence already succeeded. Publish the durable result to the
       // captured owner callback so a late panel/session transition cannot
       // leave newly created scripts untracked.
-      onImported?.({ scripts: persisted, stayInImportReview: true })
+      onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}), stayInImportReview: true })
       return
     }
     setSavedScript(persisted[0])
     setSavedPreviewGeneration(previewReviewGenerationRef.current)
-    onImported?.({ scripts: persisted })
+    onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}) })
     setSaveFeedback({
-      message: persisted.length === 1
+      message: (persisted.length === 1
         ? `Script "${persisted[0].name}" saved to the script library`
-        : `Saved ${persisted.length} scripts to the script library`,
+        : `Saved ${persisted.length} scripts to the script library`) + importWarningsText(warnings),
       type: 'success',
     })
   }
@@ -1757,7 +1765,7 @@ export default function BrowserRecorderControlPanel({
       }
       if (!isCurrentSession()) return
       if (importDraftHasExpired(currentSalesforceDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
-      const persisted = await saveScriptsAtomically(scripts, 'salesforce', currentSalesforceDraft, () => {
+      const { scripts: persisted, warnings } = await saveScriptsAtomically(scripts, 'salesforce', currentSalesforceDraft, () => {
         if (!isCurrentSession()) throw new Error('The recording session changed while scripts were being saved.')
         if (importDraftHasExpired(currentSalesforceDraft)) throw new Error(IMPORT_DRAFT_EXPIRED_MESSAGE)
       })
@@ -1768,14 +1776,14 @@ export default function BrowserRecorderControlPanel({
         // The durable save succeeded. Unmount/dismiss cleanup will retry.
       })
       if (!isCurrentSession()) {
-        onImported?.({ scripts: persisted, stayInImportReview: true })
+        onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}), stayInImportReview: true })
         return
       }
       setSavedScript(persisted[0])
       setSavedSalesforceGeneration(salesforceReviewGenerationRef.current)
-      onImported?.({ scripts: persisted })
+      onImported?.({ scripts: persisted, ...(warnings.length ? { warnings } : {}) })
       setSalesforceSaveFeedback({
-        message: `Saved ${persisted.length === 1 ? `Salesforce HTTP script "${persisted[0].name}"` : `${persisted.length} Salesforce HTTP scripts`} to the script library`,
+        message: `Saved ${persisted.length === 1 ? `Salesforce HTTP script "${persisted[0].name}"` : `${persisted.length} Salesforce HTTP scripts`} to the script library${importWarningsText(warnings)}`,
         type: 'success',
       })
     } catch (e: unknown) {

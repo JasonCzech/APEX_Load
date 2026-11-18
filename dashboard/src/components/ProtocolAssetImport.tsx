@@ -907,9 +907,20 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   const [asyncAPISavedScripts, setAsyncAPISavedScripts] = useState<Record<number, StoredScript>>({})
   const settledSourceSecretSelectionsRef = useRef(new Map<string, SecretBindingSelection[]>())
   const asyncAPICredentialBatchRequiredRef = useRef(false)
+  // The save warnings of each saved AsyncAPI script, by its index, so the
+  // confirmation lists every one, not only the last save's.
+  const asyncAPISavedWarningsRef = useRef<Record<number, string[]>>({})
+  const [asyncAPISavedWarnings, setAsyncAPISavedWarnings] = useState<Record<number, string[]>>({})
+  const recordAsyncAPISavedWarnings = useCallback((byIndex: Record<number, string[]>) => {
+    asyncAPISavedWarningsRef.current = { ...asyncAPISavedWarningsRef.current, ...byIndex }
+    setAsyncAPISavedWarnings(asyncAPISavedWarningsRef.current)
+    return asyncAPISavedWarningsRef.current
+  }, [])
   const resetAsyncAPISavedScripts = useCallback(() => {
     asyncAPISavedScriptsRef.current = {}
     setAsyncAPISavedScripts({})
+    asyncAPISavedWarningsRef.current = {}
+    setAsyncAPISavedWarnings({})
   }, [])
   const [, setConversionScope] = useState(0)
   const [secondaryHARFile, setSecondaryHARFile] = useState<File | null>(null)
@@ -1879,7 +1890,15 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
 
   const handleSave = async (destination: ImportSaveDestination = 'stay') => {
     if (savedResult && !asyncAPIMultiScript) return
-    const publish = (result: ImportedSaveResult) => publishSaved(result, destination)
+    // Each dataset whose data pool link must be chosen again, as the save answered.
+    let saveWarnings: string[] = []
+    // Positional with a batch save's scripts, when it said.
+    let saveScriptWarnings: string[][] | undefined
+    const publish = (result: ImportedSaveResult) => publishSaved({
+      ...result,
+      ...(saveWarnings.length > 0 ? { warnings: saveWarnings } : {}),
+      ...(saveScriptWarnings && result.scripts.length === saveScriptWarnings.length ? { scriptWarnings: saveScriptWarnings } : {}),
+    }, destination)
     const sourceGeneration = reviewGenerationRef.current
     const sourceProjectId = reviewProjectIdRef.current
     const sourceScriptIndex = selectedScriptIndexRef.current
@@ -1976,6 +1995,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 : { mode: 'create' as const }),
           }
           const response = await api.commitOpenAPIImport(payload)
+          saveWarnings = response.warnings || []
           const storedScript = response.stored_script || response.scripts?.[0]
           if (!storedScript) throw new Error('OpenAPI import commit did not return a stored script')
           return storedScript
@@ -2015,6 +2035,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 : { mode: 'create' as const }),
           }
           const response = await api.savePostmanImport(payload)
+          saveWarnings = response.warnings || []
           const storedScript = response.stored_script || response.scripts?.[0]
           if (!storedScript) throw new Error('Postman import save did not return a stored script')
           return storedScript
@@ -2035,6 +2056,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               ? { mode: 'replace' as const, ...reimportReplaceFields(reimportTarget) }
               : { mode: 'create' as const }),
           })
+          saveWarnings = response.warnings || []
           const storedScript = response.stored_script || response.scripts?.[0]
           if (!storedScript) throw new Error('AsyncAPI import commit did not return a stored script')
           return storedScript
@@ -2050,6 +2072,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             }
             asyncAPISavedScriptsRef.current = nextSavedScripts
             setAsyncAPISavedScripts(nextSavedScripts)
+            const savedWarnings = recordAsyncAPISavedWarnings({ [sourceScriptIndex]: saveWarnings })
             const nextPendingIndex = currentGeneratedScripts.findIndex((_script, index) => !nextSavedScripts[index])
             if (nextPendingIndex >= 0) {
               setPreparedCredentialSummary(null)
@@ -2061,7 +2084,9 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               const orderedScripts = currentGeneratedScripts
                 .map((_script, index) => nextSavedScripts[index])
                 .filter((script): script is StoredScript => !!script)
-              publish({ scripts: orderedScripts })
+              const orderedWarnings = currentGeneratedScripts.flatMap((_script, index) => nextSavedScripts[index] ? [savedWarnings[index] || []] : [])
+              const allWarnings = orderedWarnings.flat()
+              publishSaved({ scripts: orderedScripts, ...(allWarnings.length ? { warnings: allWarnings, scriptWarnings: orderedWarnings } : {}) }, destination)
             }
           } else {
             publish({ scripts: [persisted] })
@@ -2107,6 +2132,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             import_session_ids: currentResult.import_session_ids,
             ...(batchUpdateTargets ? { update_targets: batchUpdateTargets } : {}),
           })
+          saveWarnings = response.warnings || []
+          saveScriptWarnings = response.script_warnings
           if (response.count !== batchScripts.length || response.scripts.length !== batchScripts.length) {
             throw new Error('The CloudTest batch save did not return every Clip script. Retry the same save to reconcile its result.')
           }
@@ -2153,6 +2180,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           source_profile: sourceProfile,
           ...(reimportTarget ? { update_targets: [reimportTarget] } : {}),
         })
+        saveWarnings = response.warnings || []
         if (response.count !== 1 || response.scripts.length !== 1) {
           throw new Error('The atomic import save did not return the stored script. Retry the same save to reconcile its result.')
         }
@@ -2318,6 +2346,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
         operationId: operationID,
       }
       let batchResponseScripts: StoredScript[] = []
+      let batchWarnings: string[] = []
+      let batchScriptWarnings: string[][] = []
       await saveTask.run(async () => {
         if (!requestIsCurrent() || latestResultRef.current !== sourceResult) {
           throw new Error('The import result changed before the atomic save began. Review the current draft and try again.')
@@ -2335,13 +2365,20 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
         batchResponseScripts = response.scripts.map((storedScript, index) => (
           withFallbackPersistedScript(storedScript, pendingScripts[index])
         ))
+        batchWarnings = response.warnings || []
+        batchScriptWarnings = response.script_warnings || []
         return batchResponseScripts[0]
       })
       const newlySavedScriptsByIndex = Object.fromEntries(pendingScriptIndices.map((scriptIndex, index) => (
         [scriptIndex, batchResponseScripts[index]]
       ))) as Record<number, StoredScript>
       if (!requestIsCurrent() || latestResultRef.current !== sourceResult) {
-        publishSaved({ scripts: batchResponseScripts, stayInImportReview: true })
+        publishSaved({
+          scripts: batchResponseScripts,
+          ...(batchWarnings.length ? { warnings: batchWarnings } : {}),
+          ...(batchScriptWarnings.length === batchResponseScripts.length ? { scriptWarnings: batchScriptWarnings } : {}),
+          stayInImportReview: true,
+        })
         return
       }
       asyncAPIBatchSaveOperationRef.current = null
@@ -2352,10 +2389,15 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
         }
         asyncAPISavedScriptsRef.current = allSavedScriptsByIndex
         setAsyncAPISavedScripts(allSavedScriptsByIndex)
+        // Each saved script keeps its own warnings: the batch's by position,
+        // with those of scripts saved one at a time before it.
+        const savedWarnings = recordAsyncAPISavedWarnings(Object.fromEntries(pendingScriptIndices.map((scriptIndex, index) => [scriptIndex, batchScriptWarnings[index] || []])))
         const orderedScripts = scriptsToSave
           .map((_script, index) => allSavedScriptsByIndex[index])
           .filter((script): script is StoredScript => !!script)
-        publishSaved({ scripts: orderedScripts })
+        const orderedWarnings = scriptsToSave.flatMap((_script, index) => allSavedScriptsByIndex[index] ? [savedWarnings[index] || []] : [])
+        const allWarnings = orderedWarnings.flat()
+        publishSaved({ scripts: orderedScripts, ...(allWarnings.length ? { warnings: allWarnings, scriptWarnings: orderedWarnings } : {}) })
       }
     } catch (error: unknown) {
       if (requestIsCurrent()) {
@@ -2691,7 +2733,14 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     }
   }
 
-  const confirmationResult = asyncAPIMultiScript ? { scripts: generatedScripts.flatMap((_, index) => asyncAPISavedScripts[index] ? [asyncAPISavedScripts[index]] : []) } : savedResult
+  const confirmationScriptWarnings = asyncAPIMultiScript ? generatedScripts.flatMap((_, index) => asyncAPISavedScripts[index] ? [asyncAPISavedWarnings[index] || []] : []) : []
+  const confirmationWarnings = confirmationScriptWarnings.flat()
+  const confirmationResult = asyncAPIMultiScript
+    ? {
+        scripts: generatedScripts.flatMap((_, index) => asyncAPISavedScripts[index] ? [asyncAPISavedScripts[index]] : []),
+        ...(confirmationWarnings.length ? { warnings: confirmationWarnings, scriptWarnings: confirmationScriptWarnings } : {}),
+      }
+    : savedResult
   return (
     <div className="sample-import">
       <ImportSaveConfirmation

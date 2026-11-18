@@ -156,7 +156,7 @@ func TestContentScriptMutationsReleaseLiveRunnerDuringRepositoryIO(t *testing.T)
 		}},
 		{"github", "github", func(r *TestRunner, s *dsl.Script) error {
 			s.ID = "github-new"
-			_, _, err := r.StoreGitHubScriptImportDurable(s, &storage.GitHubScriptLink{Owner: "example", Repo: "repo", Branch: "main", Path: "script.json"})
+			_, _, err := r.StoreGitHubScriptImportDurable(s, &storage.GitHubScriptLink{Owner: "example", Repo: "repo", Branch: "main", Path: "script.json"}, nil)
 			return err
 		}},
 	} {

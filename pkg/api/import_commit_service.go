@@ -589,6 +589,9 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 	// A commit fence is server-owned retry state. Imported or caller-submitted
 	// metadata can never nominate its owner or script fingerprint.
 	stripProtectedImportSourceCommitFence(script)
+	// So is an import's record of the data pool links it wrote, on a create
+	// and a replace alike; a create records its own below.
+	stripImportLinkWrite(script)
 
 	mode, replaceMode, err := normalizeImportCommitModes(*req, spec)
 	if err != nil {
@@ -597,12 +600,16 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 	}
 
 	if mode == "create" {
+		// A server-derived create id is this commit's identity across its
+		// retries; a caller-supplied id is not.
+		linkOperation := importLinkOperation{}
 		if candidateClaim != nil {
 			// The protected session is the durable create identity. If the script
 			// write commits but claim completion is interrupted, a recovered claim
 			// must address the same create-only row instead of allocating a second
 			// script ID.
 			script.ID = protectedImportCreateScriptID(spec.sourceProfile, candidateClaim.ID)
+			linkOperation = importLinkOperation{identity: "protected-import-create:" + script.ID, scriptID: script.ID, retry: true}
 		} else if draftAttestationClaim != nil &&
 			strings.TrimSpace(script.ID) == "" {
 			// The attestation token is the legacy path's stable create identity.
@@ -612,10 +619,18 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 				spec.sourceProfile,
 				draftAttestationClaim.Token,
 			)
+			linkOperation = importLinkOperation{identity: "protected-import-create:" + script.ID, scriptID: script.ID, retry: true}
 		}
 		if !s.requireImportProject(w, script.ProjectID) {
 			return
 		}
+		// A link to another project's data pool takes the one data pool here
+		// with its name, or arrives to be chosen again in the editor, which
+		// shows it: storage would refuse the import otherwise.
+		// A retry of a server-identified create whose first attempt stored it
+		// relinks as that attempt did, with proof, so it is answered as a
+		// replay. A caller-supplied id never takes another script's links.
+		linkWarnings := s.relinkImportDraft(script, nil, linkOperation)
 		script, preflight, err := finalizeImportCommitScript(
 			script,
 			spec.sourceProfile,
@@ -658,7 +673,7 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		}
 		diff := openAPIImportDiff{Mode: "create", Added: len(script.Actions)}
 		if req.DryRun {
-			spec.writeResponse(w, http.StatusOK, map[string]any{"dry_run": true, "diff": diff, "preflight": preflight})
+			spec.writeResponse(w, http.StatusOK, map[string]any{"dry_run": true, "diff": diff, "preflight": preflight, "warnings": nonNilStrings(scriptLinkWarnings(script.Name, linkWarnings))})
 			return
 		}
 		if candidateLease != nil {
@@ -779,6 +794,7 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 			"dry_run":           false,
 			"diff":              diff,
 			"preflight":         preflight,
+			"warnings":          nonNilStrings(scriptLinkWarnings(stored.Name, linkWarnings)),
 		})
 		return
 	}
@@ -909,6 +925,9 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		}
 		keepAPEXScriptSettings(next, existing.Script)
 	}
+	// As on create; a link the replaced script chose here for the same
+	// dataset is kept.
+	linkWarnings := clearUnresolvedDataPoolLinks(s.store, next, existing.Script)
 	next, preflight, err := finalizeImportCommitScript(
 		next,
 		spec.sourceProfile,
@@ -985,7 +1004,7 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		return
 	}
 	if req.DryRun {
-		spec.writeResponse(w, http.StatusOK, map[string]any{"dry_run": true, "replaced": true, "diff": diff, "preflight": preflight})
+		spec.writeResponse(w, http.StatusOK, map[string]any{"dry_run": true, "replaced": true, "diff": diff, "preflight": preflight, "warnings": nonNilStrings(scriptLinkWarnings(next.Name, linkWarnings))})
 		return
 	}
 
@@ -1105,6 +1124,7 @@ func (s *Server) handleImportCommit(w http.ResponseWriter, r *http.Request, spec
 		"dry_run":       false,
 		"diff":          diff,
 		"preflight":     preflight,
+		"warnings":      nonNilStrings(scriptLinkWarnings(updated.Name, linkWarnings)),
 	})
 }
 

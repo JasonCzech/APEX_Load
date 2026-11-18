@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1326,6 +1327,8 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].ParameterOverrides = dsl.CloneParameterPatches(groups[i].ParameterOverrides)
 		cloned[i].ParameterOverrideSources = cloneParameterOverrideSources(groups[i].ParameterOverrideSources)
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
+		cloned[i].ReplacedScriptSourceTypes = maps.Clone(groups[i].ReplacedScriptSourceTypes)
+		cloned[i].LinkedDataPools = cloneLinkedDataPoolUses(groups[i].LinkedDataPools)
 		cloned[i].runtimeSecretValues = nil
 	}
 	return cloned

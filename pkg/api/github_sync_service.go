@@ -37,8 +37,12 @@ type githubSyncSummaryItem struct {
 }
 
 type githubSyncSummary struct {
-	Errors             []githubSyncSummaryItem `json:"errors,omitempty"`
-	Conflicts          []githubSyncSummaryItem `json:"conflicts,omitempty"`
+	Errors    []githubSyncSummaryItem `json:"errors,omitempty"`
+	Conflicts []githubSyncSummaryItem `json:"conflicts,omitempty"`
+	// Warnings are imported scripts that need attention, such as a dataset
+	// whose data pool must be chosen again. They do not fail the job.
+	Warnings           []githubSyncSummaryItem `json:"warnings,omitempty"`
+	WarningsTruncated  int                     `json:"warnings_truncated,omitempty"`
 	ErrorsTruncated    int                     `json:"errors_truncated,omitempty"`
 	ConflictsTruncated int                     `json:"conflicts_truncated,omitempty"`
 	Strategy           string                  `json:"strategy,omitempty"`
@@ -89,6 +93,14 @@ func (b *githubSyncSummaryBuilder) addConflict(issue githubSyncSummaryItem) {
 	b.summary.Conflicts = append(b.summary.Conflicts, sanitizeGitHubSyncSummaryItem(issue))
 }
 
+func (b *githubSyncSummaryBuilder) addWarning(issue githubSyncSummaryItem) {
+	if len(b.summary.Warnings) >= githubSyncSummaryMaxItems {
+		b.summary.WarningsTruncated++
+		return
+	}
+	b.summary.Warnings = append(b.summary.Warnings, sanitizeGitHubSyncSummaryItem(issue))
+}
+
 func (b *githubSyncSummaryBuilder) setPullRequest(branch, pullURL string, pullNumber int) {
 	b.summary.Strategy = "pr"
 	b.summary.Branch = branch
@@ -118,7 +130,7 @@ func githubSyncJobLogReasons(summaryJSON string) (firstError string, firstConfli
 }
 
 func (b *githubSyncSummaryBuilder) JSON() string {
-	if len(b.summary.Errors) == 0 && len(b.summary.Conflicts) == 0 && b.summary.Strategy == "" {
+	if len(b.summary.Errors) == 0 && len(b.summary.Conflicts) == 0 && len(b.summary.Warnings) == 0 && b.summary.Strategy == "" {
 		return ""
 	}
 	encoded, err := json.Marshal(b.summary)
@@ -296,6 +308,15 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 		blobSHA   string
 		target    storage.GitHubScriptSyncTarget
 		commitSHA string
+		// linkWarnings name links left to choose again, reported once stored.
+		linkWarnings []string
+		// prior is the stored script of this project the file updates, if any.
+		// The write is fenced on it: a link chosen after it was read is not
+		// overwritten.
+		prior *dsl.Script
+		// arriving is the file's script before any relink, which a retry
+		// relinks again from.
+		arriving *dsl.Script
 	}
 	candidates := make([]importCandidate, 0, len(entries))
 	targets := make(map[string]string)
@@ -367,15 +388,25 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 	if job.Errors != 0 || job.Conflicts != 0 {
 		return
 	}
-	for _, candidate := range candidates {
-		// A link to a data pool outside this project is refused here, before any
-		// file of the directory is committed, rather than by storage mid-batch.
-		if err := validateScriptDataPoolLinks(svc.runner.dataPoolStore, candidate.script); err != nil {
-			job.Errors++
-			summary.addError(githubSyncSummaryItem{Error: err.Error(), Path: candidate.path})
-			refreshSummary()
-			continue
+	for index := range candidates {
+		candidate := &candidates[index]
+		// A link to a data pool outside this project takes the one data pool
+		// here with its name, or waits to be chosen again, before any file of
+		// the directory is committed: storage would refuse it mid-batch.
+		var prior *dsl.Script
+		// The file's id must name the script itself, not one whose reference
+		// key it happens to spell.
+		if local, ok := svc.runner.GetScript(candidate.script.ID); ok && local != nil && local.Script != nil &&
+			local.ID == candidate.script.ID &&
+			normalizeProjectID(local.Script.ProjectID) == normalizeProjectID(candidate.script.ProjectID) {
+			prior = local.Script
 		}
+		candidate.prior = prior
+		// A repository file never carries an import's record of the links it
+		// wrote: that is server-owned state.
+		stripImportLinkWrite(candidate.script)
+		candidate.arriving = cloneScriptDefinition(candidate.script)
+		candidate.linkWarnings = clearUnresolvedDataPoolLinks(svc.runner.dataPoolStore, candidate.script, prior)
 		if err := svc.runner.PreflightGitHubScriptImport(candidate.script, candidate.target); err != nil {
 			if errors.Is(err, errScriptConcurrentChange) || storage.IsGitHubScriptSyncBusy(err) {
 				job.Conflicts++
@@ -392,7 +423,7 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].path < candidates[j].path })
 	for _, candidate := range candidates {
-		stored, outcome, err := svc.runner.StoreGitHubScriptImportDurable(candidate.script, &storage.GitHubScriptLink{
+		link := &storage.GitHubScriptLink{
 			ScriptID:        candidate.script.ID,
 			Owner:           candidate.target.Owner,
 			Repo:            candidate.target.Repo,
@@ -401,14 +432,27 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 			LastCommitSHA:   candidate.blobSHA,
 			RemoteBlobSHA:   candidate.blobSHA,
 			RemoteCommitSHA: candidate.commitSHA,
-		})
+		}
+		stored, outcome, err := svc.runner.StoreGitHubScriptImportDurable(candidate.script, link, candidate.prior)
+		if errors.Is(err, storage.ErrScriptDataPoolLink) && candidate.arriving != nil {
+			// A data pool the relink chose went away since the preflight: relink
+			// the file's script again, not the rewritten one, rather than leave
+			// the directory half imported.
+			candidate.script = cloneScriptDefinition(candidate.arriving)
+			candidate.linkWarnings = clearUnresolvedDataPoolLinks(svc.runner.dataPoolStore, candidate.script, candidate.prior)
+			stored, outcome, err = svc.runner.StoreGitHubScriptImportDurable(candidate.script, link, candidate.prior)
+		}
 		if err != nil {
 			if errors.Is(err, errScriptConcurrentChange) || storage.IsGitHubScriptSyncBusy(err) {
 				job.Conflicts++
 				summary.addConflict(githubSyncSummaryItem{Error: err.Error(), Path: candidate.path})
 			} else {
+				message := err.Error()
+				if errors.Is(err, storage.ErrScriptDataPoolLink) {
+					message = dataPoolLinkErrorText(err)
+				}
 				job.Errors++
-				summary.addError(githubSyncSummaryItem{Error: err.Error(), Path: candidate.path})
+				summary.addError(githubSyncSummaryItem{Error: message, Path: candidate.path})
 			}
 			refreshSummary()
 			continue
@@ -424,6 +468,13 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 			job.Created++
 		case storage.GitHubScriptImportUpdated:
 			job.Updated++
+		}
+		// An unchanged script still names a link waiting to be chosen, as a library pull does.
+		if outcome == storage.GitHubScriptImportCreated || outcome == storage.GitHubScriptImportUpdated || outcome == storage.GitHubScriptImportUnchanged {
+			for _, warning := range candidate.linkWarnings {
+				summary.addWarning(githubSyncSummaryItem{Error: warning, ScriptID: stored.ID, Path: candidate.path})
+			}
+			refreshSummary()
 		}
 		if outcome == storage.GitHubScriptImportCreated || outcome == storage.GitHubScriptImportUpdated {
 			event := &storage.ObjectActivityEvent{ID: uuid.NewString(), Action: "modify", ActorType: "system", ActorSubject: "github-sync", ActorDisplayName: "GitHub Sync", InitiatedBy: job.StartedBy, ProjectID: job.ProjectID, ResourceType: "script", ResourceID: stored.ID, ResourceName: disclosureSafeScriptName(stored.Name, stored.Script), Status: "success", ChangedFields: []string{"content_or_settings"}, CreatedAt: time.Now().UTC()}

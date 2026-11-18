@@ -23,6 +23,28 @@ describe('ReplayPreflightCard', () => {
     container.remove()
   })
 
+  it('keeps the data pool rows a linked dataset reads in view on a compact card', () => {
+    act(() => {
+      root.render(<ReplayPreflightCard compact preflight={{
+        valid: true,
+        action_count: 1,
+        expected_action_count: 1,
+        data_source_count: 1,
+        parameter_count: 0,
+        browser_required: false,
+        checks: [
+          { id: 'validation', label: 'Script validation', status: 'pass', detail: 'Ready' },
+          { id: 'linked-data-pool:customers', label: 'Dataset customers', status: 'pass', detail: 'Reads 1,204 rows of the data pool "Customer accounts".' },
+        ],
+      }} />)
+    })
+    const summary = container.querySelector('details summary')
+    expect(summary?.textContent).toBe('Passed static checks (1)')
+    const visible = [...container.querySelectorAll(':scope .replay-preflight-card > .replay-preflight-checks .replay-preflight-check')].map(check => check.textContent)
+    expect(visible).toEqual(['Dataset customersPassedReads 1,204 rows of the data pool "Customer accounts".'])
+    expect(container.querySelector('details')?.textContent).not.toContain('Dataset customers')
+  })
+
   it('surfaces expected replay action count when control flow expands fixed loops', () => {
     act(() => {
       root.render(<ReplayPreflightCard preflight={{

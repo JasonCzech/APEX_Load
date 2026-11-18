@@ -5,6 +5,7 @@ import './RepositoryWorkspace.css'
 import { repositoryDataPoolHref } from './repositoryAssetNavigation'
 import TabList from './ux/TabList'
 import { confirmAction } from './ux/confirmAction'
+import { dataPoolArchiveWarning, scriptsStoppedByArchivingDataPools } from './dataPoolArchiveImpact'
 import { handleTabKey } from './tabKeyboard'
 import { settingsHref } from './settingsNavigation'
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -57,6 +58,9 @@ import {
   createRepositoryCatalogTaskLimiter,
   type RepositoryCatalogTaskLimiter,
 } from './applicationRepositoryConcurrency'
+
+// The selected rows an archive acts on, as one comparable key.
+const archiveSelectionKey = (rows: Array<{ kind: string; id: string }>) => rows.map(row => `${row.kind}:${row.id}`).sort().join('\n')
 
 interface Props {
   domains: Domain[]
@@ -908,6 +912,16 @@ export default function ApplicationRepositoryPage({
     () => selectedVisibleRows.filter(canArchiveRow),
     [canArchiveRow, selectedVisibleRows],
   )
+  // The selection now, for an archive that read data pool usage first.
+  const archiveableSelectedRowsRef = useRef(archiveableSelectedRows)
+  archiveableSelectedRowsRef.current = archiveableSelectedRows
+  // Aborted when the page goes away: a usage read then opens no dialog.
+  const archiveUsageAbortRef = useRef(new AbortController())
+  useEffect(() => {
+    const controller = new AbortController()
+    archiveUsageAbortRef.current = controller
+    return () => controller.abort()
+  }, [])
 
   const deleteRepositoryRow = useCallback(async (row: RepositoryAssetRow) => {
     switch (row.kind) {
@@ -1056,7 +1070,25 @@ export default function ApplicationRepositoryPage({
   const handleBulkArchive = async () => {
     if (bulkBusy || archiveableSelectedRows.length === 0) return
     const count = archiveableSelectedRows.length
-    if (!(await confirmAction(`Archive ${plural(count, 'selected item')}? Archived scripts and scenarios can be restored from their library's archived view.`, { title: 'Archive items', confirmLabel: 'Archive' }))) return
+    // An archived data pool stops the scripts that link it from running: say
+    // how many. The archive is busy while the count is read, and a read the
+    // page left behind, or a selection changed meanwhile, opens no dialog.
+    const dataPools = archiveableSelectedRows.filter(row => row.kind === 'data_pool').map(row => ({ id: row.id, projectId: row.projectId }))
+    let stoppedScripts: number | null = 0
+    if (dataPools.length > 0) {
+      setBulkBusy(true)
+      setStatus('Checking which scripts link the selected data pools…')
+      const selectionKey = archiveSelectionKey(archiveableSelectedRows)
+      stoppedScripts = await scriptsStoppedByArchivingDataPools(dataPools, projectApi.getSharedAssetUsage, { signal: archiveUsageAbortRef.current.signal })
+      if (archiveUsageAbortRef.current.signal.aborted) return
+      setBulkBusy(false)
+      setStatus('')
+      if (archiveSelectionKey(archiveableSelectedRowsRef.current) !== selectionKey) {
+        setStatus('The selection changed while the scripts that link it were counted. Choose Archive again.')
+        return
+      }
+    }
+    if (!(await confirmAction(`Archive ${plural(count, 'selected item')}? Archived scripts and scenarios can be restored from their library's archived view.${dataPoolArchiveWarning(stoppedScripts, dataPools.length)}`, { title: 'Archive items', confirmLabel: 'Archive' }))) return
     setBulkBusy(true)
     setError('')
     setStatus('')

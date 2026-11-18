@@ -56,6 +56,22 @@ function setControlValue(control: HTMLInputElement | HTMLSelectElement | HTMLTex
 }
 
 describe('ParameterForm', () => {
+  it('names data sources with sourceLabel and shows a field\'s actions beside it', () => {
+    renderForm({
+      parameter: { name: 'p', type: 'list', data_source: 'users' },
+      dataSources: [
+        { name: 'users', type: 'data_pool', strategy: 'sequential', first_row_header: false, pool_name: 'Customers' },
+        { name: 'rows', type: 'csv', strategy: 'sequential', first_row_header: true },
+      ],
+      sourceLabel: source => (source.type === 'data_pool' ? `${source.name} (data pool ${source.pool_name})` : source.name),
+      fieldActions: { data_source: <button type="button">Link a data pool</button> },
+    })
+    const options = Array.from(container.querySelectorAll('option')).map(option => option.textContent)
+    expect(options).toContain('users (data pool Customers)')
+    expect(options).toContain('rows')
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Link a data pool')).toBe(true)
+  })
+
   it('renders exactly the catalog fields for each type', () => {
     for (const typeMeta of FALLBACK_DSL_PARAMETER_CATALOG.types) {
       renderForm({ parameter: { name: 'p', type: typeMeta.type } })

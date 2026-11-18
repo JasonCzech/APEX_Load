@@ -188,19 +188,38 @@ func TestConcurrentLinkingScriptSaveAndDataPoolDeleteCannotLeaveADanglingLink(t 
 		}
 		start := make(chan struct{})
 		var wg sync.WaitGroup
+		var saveErr, deleteErr error
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			<-start
-			_ = first.SaveScript(linkedScript("race-script", "race", poolLink("users", poolID)))
+			saveErr = retryWhileSQLiteBusy(func() error {
+				return first.SaveScript(linkedScript("race-script", "race", poolLink("users", poolID)))
+			})
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			_ = second.DeleteDataPool(poolID)
+			deleteErr = retryWhileSQLiteBusy(func() error { return second.DeleteDataPool(poolID) })
 		}()
 		close(start)
 		wg.Wait()
+		// Exactly one side wins, and the other is refused for the link, not
+		// for a lock or any other reason: otherwise the race proved nothing.
+		switch {
+		case saveErr == nil && deleteErr == nil:
+			t.Fatalf("attempt %d: both the linking save and the delete succeeded", attempt)
+		case saveErr == nil:
+			if !strings.Contains(deleteErr.Error(), "data pool is linked by the script") {
+				t.Fatalf("attempt %d: delete refused for another reason: %v", attempt, deleteErr)
+			}
+		case deleteErr == nil:
+			if !errors.Is(saveErr, ErrScriptDataPoolLink) {
+				t.Fatalf("attempt %d: save refused for another reason: %v", attempt, saveErr)
+			}
+		default:
+			t.Fatalf("attempt %d: both failed: save %v; delete %v", attempt, saveErr, deleteErr)
+		}
 		script, scriptErr := first.GetScript("race-script")
 		pool, _ := first.GetDataPool(poolID)
 		if scriptErr == nil && script != nil && len(script.DataSources) == 1 && script.DataSources[0].PoolID == poolID && pool == nil {
@@ -212,6 +231,18 @@ func TestConcurrentLinkingScriptSaveAndDataPoolDeleteCannotLeaveADanglingLink(t 
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// retryWhileSQLiteBusy repeats a write that two connections' write locks made
+// SQLite refuse, as a client would, so a race ends in the store's own answer.
+func retryWhileSQLiteBusy(write func() error) error {
+	for attempt := 0; ; attempt++ {
+		err := write()
+		if err == nil || attempt >= 200 || !strings.Contains(err.Error(), "SQLITE_BUSY") {
+			return err
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

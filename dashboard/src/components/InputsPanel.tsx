@@ -33,6 +33,7 @@ import {
   type DataTableChoice,
   type ScenarioDataNeed,
 } from './scenarioDataBindingModel'
+import { isLinkedDataset } from './linkedDatasetModel'
 import { useDataPools } from './useDataPools'
 import { useProjectLiveTables } from './useProjectLiveTables'
 import type { ScenarioDataPoolBinding } from '../types/dataPools'
@@ -318,11 +319,20 @@ export default function InputsPanel({
     const groupViews = rawGroups.map(group => {
       const matchingScript = scripts.find(script => script.id === group.script_id)
       const scriptSources = matchingScript?.script?.data_sources || []
+      // The script's datasets that link a data pool, so an override names what it replaces.
+      const scriptLinkSet = new Set<string>([
+        ...scriptSources.filter(source => isLinkedDataset(source)).map(source => normalizeKey(source.name)),
+        ...group.data
+          .filter(need => need.source === 'data_pool' && need.layer === 'script')
+          .map(need => normalizeKey(need.alias)),
+      ])
+      // A link is the script's own dataset too: a binding of its name replaces it.
       const scriptSourceSet = new Set<string>([
         ...scriptSources.map(source => normalizeKey(source.name)),
         ...group.data
           .filter(need => need.source === 'script' || need.replaces_script_source)
           .map(need => normalizeKey(need.alias)),
+        ...scriptLinkSet,
       ])
 
       const needs = applyBindingsToNeeds(
@@ -373,6 +383,8 @@ export default function InputsPanel({
           layerBinding,
           rowIssues,
           mismatches,
+          // The server names the replaced dataset's type; a binding added here has not been checked yet.
+          overridesLink: Boolean(need.replaces_script_source) && (need.replaced_source_type === 'data_pool' || scriptLinkSet.has(aliasKey)),
         }
       })
 
@@ -596,7 +608,7 @@ export default function InputsPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {dataRows.map(({ need, scenarioNeed, layerBinding, rowIssues, mismatches }) => {
+                  {dataRows.map(({ need, scenarioNeed, layerBinding, rowIssues, mismatches, overridesLink }) => {
                     const poolLabel = need.pool_name || (need.pool_id ? dataPools.nameOf(need.pool_id) : '')
                     const hasMessages = rowIssues.length > 0 || mismatches.length > 0
                     const actionLabel = layerBinding
@@ -604,7 +616,8 @@ export default function InputsPanel({
                       : need.source === 'missing' || need.source === 'script'
                         ? 'Bind'
                         : 'Override'
-                    const actionAriaLabel = layerBinding ? `Edit binding ${need.alias}` : `Bind ${need.alias}`
+                    const scriptDataPool = need.source === 'data_pool' && need.layer === 'script'
+                    const actionAriaLabel = layerBinding ? `Edit binding ${need.alias}` : `${actionLabel} ${need.alias}`
                     return (
                       <Fragment key={need.alias}>
                         <tr>
@@ -614,9 +627,11 @@ export default function InputsPanel({
                               {need.replaces_script_source && (
                                 <span
                                   className="inputs-badge"
-                                  title="This binding replaces the script's own data source of the same name."
+                                  title={overridesLink
+                                    ? 'This binding replaces the data pool the script links under this name.'
+                                    : "This binding replaces the script's own data source of the same name."}
                                 >
-                                  Overrides script data
+                                  {overridesLink ? "Overrides the script's data pool" : 'Overrides script data'}
                                 </span>
                               )}
                             </div>
@@ -629,9 +644,10 @@ export default function InputsPanel({
                               {need.source === 'missing' ? (
                                 <span className="inputs-missing">Missing — nothing supplies this alias</span>
                               ) : (
-                                <span>
-                                  {SOURCE_LABELS[need.source]}
+                                <span title={scriptDataPool ? 'The script links this data pool. A binding here replaces it.' : undefined}>
+                                  {scriptDataPool ? 'From the script: data pool' : SOURCE_LABELS[need.source]}
                                   {need.source === 'data_pool' ? ` · ${poolLabel || 'Unavailable data pool'}` : ''}
+                                  {scriptDataPool && <span className="sr-only">. The script links this data pool; a binding here replaces it.</span>}
                                 </span>
                               )}
                               {need.layer && (

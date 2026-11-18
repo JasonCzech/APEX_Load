@@ -1581,6 +1581,10 @@ export interface SaveJMeterImportResponse {
   scripts?: StoredScript[]
   count?: number
   scenario?: StoredScenario
+  /** Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor. */
+  warnings?: string[]
+  /** Positional with scripts: the warnings that name each saved script. */
+  script_warnings?: string[][]
 }
 
 export interface SaveEnterpriseArchiveImportRequest {
@@ -1594,6 +1598,10 @@ export interface SaveEnterpriseArchiveImportRequest {
 export interface SaveEnterpriseArchiveImportResponse {
   scripts: StoredScript[]
   count: number
+  /** Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor. */
+  warnings?: string[]
+  /** Positional with scripts: the warnings that name each saved script. */
+  script_warnings?: string[][]
 }
 
 export interface SavePostmanImportRequest {
@@ -1616,6 +1624,8 @@ export interface SavePostmanImportResponse {
   stored_script?: StoredScript
   replaced?: boolean
   preflight?: ReplayPreflight
+  /** Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor. */
+  warnings?: string[]
 }
 
 export interface OpenAPIImportDiff {
@@ -1652,6 +1662,8 @@ export interface CommitOpenAPIImportResponse {
   dry_run?: boolean
   diff?: OpenAPIImportDiff
   preflight?: ReplayPreflight
+  /** Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor. */
+  warnings?: string[]
 }
 
 export type CommitAsyncAPIImportRequest = CommitOpenAPIImportRequest
@@ -1668,6 +1680,10 @@ export interface CommitAsyncAPIImportBatchRequest {
 export interface CommitAsyncAPIImportBatchResponse {
   scripts: StoredScript[]
   count: number
+  /** Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor. */
+  warnings?: string[]
+  /** Positional with scripts: the warnings that name each saved script. */
+  script_warnings?: string[][]
 }
 
 export interface CommitGenericImportBatchRequest {
@@ -1684,6 +1700,10 @@ export interface CommitGenericImportBatchRequest {
 export interface CommitGenericImportBatchResponse {
   scripts: StoredScript[]
   count: number
+  /** Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor. */
+  warnings?: string[]
+  /** Positional with scripts: the warnings that name each saved script. */
+  script_warnings?: string[][]
 }
 
 export type BrunoCollectionItem = BrunoAPISchemas['BrunoCollectionItem']

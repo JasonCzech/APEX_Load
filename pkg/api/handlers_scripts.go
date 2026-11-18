@@ -446,10 +446,11 @@ func (s *Server) handleExportScript(w http.ResponseWriter, r *http.Request) {
 
 	// Wrap in the standard script envelope. An export is the runnable artifact:
 	// re-importing this file must reproduce a script that executes, so the
-	// executable definition is written verbatim. Only the filename stays a
+	// executable definition is written verbatim, less this controller's
+	// server-owned import retry record. Only the filename stays a
 	// disclosure-safe label.
 	envelope := map[string]any{
-		"script": stored.Script,
+		"script": withoutImportLinkWrite(stored.Script),
 	}
 
 	data, err := json.MarshalIndent(envelope, "", "  ")
@@ -508,10 +509,11 @@ func (s *Server) handleDownloadScript(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A download is an export over HTTP and carries the same contract: the file
-	// must be re-importable and runnable, so it holds the executable definition.
-	// The attachment filename remains a disclosure-safe label.
+	// must be re-importable and runnable, so it holds the executable definition,
+	// less the server-owned import retry record. The attachment filename
+	// remains a disclosure-safe label.
 	envelope := map[string]any{
-		"script": stored.Script,
+		"script": withoutImportLinkWrite(stored.Script),
 	}
 
 	data, err := json.MarshalIndent(envelope, "", "  ")

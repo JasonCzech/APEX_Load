@@ -79,7 +79,7 @@ it('renders a single alias detail card with an optional children slot', async ()
       <div data-testid="native-slot">Native declaration block</div>
     </ScriptDataAliasDetail>,
   ))
-  const region = container.querySelector('section[aria-label="Shared data the script reads"]') as HTMLElement
+  const region = container.querySelector('section[aria-label="Data a scenario supplies"]') as HTMLElement
   expect(region.querySelector('h3')?.textContent).toBe('jobs')
   expect(container.querySelectorAll('.script-data-alias')).toHaveLength(1)
   expect(container.querySelector('[data-testid="native-slot"]')?.textContent).toBe('Native declaration block')
