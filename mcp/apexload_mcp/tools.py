@@ -277,7 +277,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
 
     EndpointTool("data_pool_list", "GET", "/data-pools", f"{READ} List shared data pools.", default_project=True),
     EndpointTool("data_pool_create", "POST", "/data-pools", f"{WRITE} Create a shared data pool.", True, False, True),
-    EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool."),
+    EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool. Pass query.run_columns=true to also get run_columns, what a run reads of its columns: columns (the listed columns, then the other keys of active rows), row_columns (the keys active rows carry, spelled as a script must read them), empty_columns (columns no active row has a value for; a test or replay that reads one is refused), active_rows, scanned_rows, and complete, which is false when the scan stopped at 50,000 stored rows, so a column or value may still be in later rows."),
     EndpointTool("data_pool_update", "PUT", "/data-pools/{id}", f"{WRITE} Update a shared data pool.", True),
     EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool. Refused while a scenario binds it or a script dataset links it (type data_pool).", True, True),
     EndpointTool("data_pool_row_list", "GET", "/data-pools/{id}/rows", f"{READ} List data-pool rows."),
