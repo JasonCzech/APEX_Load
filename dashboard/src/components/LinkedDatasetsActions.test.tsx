@@ -351,13 +351,30 @@ describe('copying a data pool into the script', () => {
     await flush()
     expect(apiMock.getDataPool).toHaveBeenNthCalledWith(1, 'pool-1', { limit: 100, cursor: '' })
     expect(apiMock.getDataPool).toHaveBeenNthCalledWith(2, 'pool-1', { limit: 100, cursor: 'c2' })
-    expect(options.replaceScript).toHaveBeenCalledWith(expect.objectContaining({ data_sources: [{ name: 'users', type: 'csv', strategy: 'random', first_row_header: true, inline_data: 'email\r\na@example.test\r\nb@example.test\r\n' }] }), options.script)
+    expect(options.replaceScript).toHaveBeenCalledWith(expect.objectContaining({ data_sources: [{ name: 'users', type: 'csv', strategy: 'random', first_row_header: true, delimiter: ',', inline_data: 'email\r\na@example.test\r\nb@example.test\r\n' }] }), options.script)
     expect(options.onReplaced).toHaveBeenCalledWith(0, expect.objectContaining({ type: 'csv' }), expect.stringContaining('Copied 2 rows'), false)
 
     apiMock.getDataPool.mockResolvedValueOnce({ data_pool: pool('pool-1', 'Customers'), rows: [{ id: 'big', pool_id: 'pool-1', data: { email: 'x'.repeat(9 * 1024 * 1024) } }], has_more: false })
     await act(async () => { latest!.linking!.onCopyIntoScript!(0) })
     await flush()
     expect(options.onError).toHaveBeenCalledWith(expect.stringContaining('too large to copy into a script'))
+  })
+
+  it('states the comma delimiter, so values that contain tabs keep their columns', async () => {
+    let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
+    function Harness(props: ScriptDataPoolLinkingOptions) {
+      latest = useScriptDataPoolLinking(props)
+      return null
+    }
+    const link = linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['email', 'note'])
+    const options: ScriptDataPoolLinkingOptions = { projectId: 'p1', readOnly: false, script: script({ data_sources: [link] }), replaceScript: vi.fn(), onLinked: vi.fn(), onReplaced: vi.fn(), openDataPool: vi.fn(), onError: vi.fn() }
+    await act(async () => root.render(<Harness {...options} />))
+    confirmMock.mockResolvedValue(true)
+    apiMock.getDataPool.mockResolvedValueOnce({ data_pool: pool('pool-1', 'Customers', { columns: ['email', 'note'] }), rows: [{ id: 'r1', pool_id: 'pool-1', data: { email: 'a\tb', note: 'x\ty\tz' } }], has_more: false })
+    await act(async () => { latest!.linking!.onCopyIntoScript!(0) })
+    await flush()
+    expect(options.onError).not.toHaveBeenCalled()
+    expect(options.replaceScript).toHaveBeenCalledWith(expect.objectContaining({ data_sources: [expect.objectContaining({ type: 'csv', delimiter: ',', first_row_header: true, inline_data: 'email,note\r\na\tb,x\ty\tz\r\n' })] }), options.script)
   })
 
   it('refuses a data pool with no active rows, keeps rows the controller counts as active, and says to try again on drift', async () => {
