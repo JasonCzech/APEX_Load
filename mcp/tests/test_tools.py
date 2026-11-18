@@ -796,3 +796,62 @@ async def test_data_pool_get_describes_and_passes_run_columns():
     result = json.loads(await run_endpoint_tool(tool("data_pool_get"), path_params={"id": "pool-1"}, query={"run_columns": "true"}, client=client))
     assert result["ok"] is True
     assert seen == [("GET", "/api/v1/data-pools/pool-1", "run_columns=true")]
+
+
+@pytest.mark.asyncio
+async def test_data_pool_create_describes_and_passes_a_client_id():
+    description = tool("data_pool_create").description
+    for text in ["payload.id is optional", "UUID", "409", "data_pool_id_exists"]:
+        assert text in description
+    seen: list[tuple[str, str, dict]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(409, json={"error": "a data pool with this id already exists", "code": "data_pool_id_exists"})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    payload = {"id": "5b1d6f20-7c3a-4e8b-9d2f-1a0c9e8d7b6a", "name": "Customers"}
+    result = json.loads(await run_endpoint_tool(tool("data_pool_create"), payload=payload, confirm=True, client=client))
+    assert seen == [("POST", "/api/v1/data-pools", payload)]
+    assert result["ok"] is False
+    assert "data_pool_id_exists" in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_data_pool_delete_describes_and_passes_its_preconditions():
+    description = tool("data_pool_delete").description
+    for text in ["query.if_updated_at", "query.if_rows_revision", "query.if_columns", "data_pool.columns", "as a list or its JSON text", "data_pool_changed", "data_pool_in_use"]:
+        assert text in description
+    seen: list[tuple[str, str, dict]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        return httpx.Response(409, json={"error": "the data pool changed since it was read; read it again", "code": "data_pool_changed"})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    query = {"if_updated_at": "2026-11-17T10:00:00.123456Z", "if_rows_revision": "3", "if_columns": '["email","tier"]'}
+    result = json.loads(await run_endpoint_tool(tool("data_pool_delete"), path_params={"id": "pool-1"}, query=query, confirm=True, reason="retired", client=client))
+    assert seen == [("DELETE", "/api/v1/data-pools/pool-1", query)]
+    assert result["ok"] is False
+    assert "data_pool_changed" in json.dumps(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("columns, sent", [
+    (["email", "tier"], '["email","tier"]'),
+    (("email",), '["email"]'),
+    # An empty list is still a precondition: dropped, the delete would be unconditional.
+    ([], "[]"),
+    ('["email","tier"]', '["email","tier"]'),
+])
+async def test_data_pool_delete_sends_if_columns_as_one_json_array(columns, sent):
+    seen: list[list[tuple[str, str]]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(list(request.url.params.multi_items()))
+        return httpx.Response(200, json={"deleted": "pool-1"})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    result = json.loads(await run_endpoint_tool(tool("data_pool_delete"), path_params={"id": "pool-1"}, query={"if_columns": columns}, confirm=True, reason="retired", client=client))
+    assert result["ok"] is True
+    assert seen == [[("if_columns", sent)]]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -276,10 +277,10 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("project_entitlements_usage", "GET", "/projects/{id}/entitlements/usage", f"{READ} Get a project's entitlement limits + per-bundle consumption."),
 
     EndpointTool("data_pool_list", "GET", "/data-pools", f"{READ} List shared data pools.", default_project=True),
-    EndpointTool("data_pool_create", "POST", "/data-pools", f"{WRITE} Create a shared data pool.", True, False, True),
+    EndpointTool("data_pool_create", "POST", "/data-pools", f"{WRITE} Create a shared data pool. payload.id is optional: a UUID you choose, so a retry after a lost answer can tell whether the first attempt created the data pool. An id already in use, in any project, answers 409 with code data_pool_id_exists and overwrites nothing.", True, False, True),
     EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool. Pass query.run_columns=true to also get run_columns, what a run reads of its columns: columns (the listed columns, then the other keys of active rows), row_columns (the keys active rows carry, spelled as a script must read them), empty_columns (columns no active row has a value for; a test or replay that reads one is refused), active_rows, scanned_rows, and complete, which is false when the scan stopped at 50,000 stored rows, so a column or value may still be in later rows."),
     EndpointTool("data_pool_update", "PUT", "/data-pools/{id}", f"{WRITE} Update a shared data pool.", True),
-    EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool. Refused while a scenario binds it or a script dataset links it (type data_pool).", True, True),
+    EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool. Refused with 409 and code data_pool_in_use while a scenario binds it or a script dataset links it (type data_pool). To delete it only while it is as you read it, pass any of query.if_updated_at (data_pool.updated_at as data_pool_get returned it, RFC 3339), query.if_rows_revision (the revision data_pool_get returned) and query.if_columns (data_pool.columns as data_pool_get returned them, in order, as a list or its JSON text; [] when it lists none; not run_columns): a data pool changed since answers 409 with code data_pool_changed and is kept.", True, True),
     EndpointTool("data_pool_row_list", "GET", "/data-pools/{id}/rows", f"{READ} List data-pool rows."),
     EndpointTool("data_pool_row_create", "POST", "/data-pools/{id}/rows", f"{WRITE} Create a data-pool row.", True),
     EndpointTool("data_pool_row_update", "PUT", "/data-pools/{id}/rows/{row_id}", f"{WRITE} Update a data-pool row.", True),
@@ -560,6 +561,28 @@ VALIDATE_IMPORTERS = {
 }
 
 
+# Query parameters whose value is one JSON document on the wire.
+JSON_QUERY_PARAMETERS = frozenset({"if_columns"})
+
+
+def with_json_query_values(query: JsonMap | None) -> JsonMap | None:
+    """Encode a list given for a JSON-valued query parameter as its JSON text.
+
+    Left as a list it would be sent as one parameter per item, which the
+    controller refuses, and an empty list would not be sent at all: a
+    conditional delete that named only its (empty) columns would then run
+    unconditionally.
+    """
+    if not query:
+        return query
+    encoded = dict(query)
+    for key in JSON_QUERY_PARAMETERS:
+        value = encoded.get(key)
+        if isinstance(value, (list, tuple)):
+            encoded[key] = json.dumps(list(value), separators=(",", ":"))
+    return encoded
+
+
 def with_default_project(client: APEXLoadClient, query: JsonMap | None, enabled: bool) -> JsonMap | None:
     merged = dict(query or {})
     if enabled and client.config.default_project_id and not merged.get("project_id"):
@@ -591,7 +614,7 @@ async def run_endpoint_tool(
     response = await active_client.request(
         spec.method,
         resolved_path,
-        query=with_default_project(active_client, query, spec.default_project),
+        query=with_default_project(active_client, with_json_query_values(query), spec.default_project),
         payload=payload,
         headers={"If-Match": if_match} if if_match is not None else None,
     )

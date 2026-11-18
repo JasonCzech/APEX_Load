@@ -520,6 +520,15 @@ func (o *sqliteStoreOverlay) BulkReplaceDataPoolRowsIfRevision(a0 string, a1 []*
 	return o.base().BulkReplaceDataPoolRowsIfRevision(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) BulkWriteDataPoolRowsIfUnchanged(a0 string, a1 []*storage.SharedDataPoolRow, a2 bool, a3 storage.DataPoolBulkWriteGuard) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		BulkWriteDataPoolRowsIfUnchanged(string, []*storage.SharedDataPoolRow, bool, storage.DataPoolBulkWriteGuard) (bool, error)
+	}); ok {
+		return fake.BulkWriteDataPoolRowsIfUnchanged(a0, a1, a2, a3)
+	}
+	return o.base().BulkWriteDataPoolRowsIfUnchanged(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) BumpArchiveRefreshJob(a0 string) (*storage.ArchiveRefreshJob, error) {
 	if fake, ok := o.fake.(interface {
 		BumpArchiveRefreshJob(string) (*storage.ArchiveRefreshJob, error)
