@@ -1,16 +1,150 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-const ITEM_SELECTOR = 'button, a[href]'
+const ITEM_SELECTOR = 'button, a[href], summary'
 const NEXT_KEYS = new Set(['ArrowDown', 'ArrowRight'])
 const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft'])
+const NARROW_BREAKPOINT_PX = 1100
+const BOTTOM_GAP_PX = 28 // aligns with .main-content bottom padding (28px)
+const MIN_RAIL_HEIGHT_PX = 160
+const DEFAULT_MAX_HEIGHT_PROPERTY = '--section-nav-max-height'
+
+export interface SectionListKeysOptions {
+  /** Custom CSS property set on wide screens to bound rail height to the visible viewport. */
+  maxHeightProperty?: string
+}
+
+function attachSectionNavMaxHeight(el: HTMLElement, cssVarName: string): () => void {
+  const scroller = el.closest<HTMLElement>('.main-content')
+  let rafId: number | null = null
+
+  const updateMaxHeight = () => {
+    if (!el.isConnected) return
+    // Narrow screens collapse section navigation into a horizontal row or compact disclosure drawer.
+    if (window.innerWidth <= NARROW_BREAKPOINT_PX || el.hidden || el.closest('[hidden]')) {
+      el.style.removeProperty(cssVarName)
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    // In headless/JSDOM test environments without layout or when hidden by CSS:
+    if (rect.width === 0 && rect.height === 0 && rect.top === 0) return
+
+    const scrollerRect = scroller ? scroller.getBoundingClientRect() : null
+    const hasScrollerLayout = Boolean(scrollerRect && (scrollerRect.height > 0 || scrollerRect.bottom > 0))
+    const parsedZoom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dashboard-zoom'))
+    const zoomVal = Number.isFinite(parsedZoom) && parsedZoom > 0 ? parsedZoom : 1
+    const containerBottom = hasScrollerLayout ? scrollerRect!.bottom : window.innerHeight
+    const containerTop = hasScrollerLayout ? scrollerRect!.top : 0
+    const effectiveTop = Math.max(rect.top, containerTop)
+    const availableZoomed = Math.floor((containerBottom - effectiveTop) / zoomVal - BOTTOM_GAP_PX)
+    const maxH = Math.max(MIN_RAIL_HEIGHT_PX, availableZoomed)
+    const nextValue = `${maxH}px`
+    if (el.style.getPropertyValue(cssVarName) !== nextValue) {
+      el.style.setProperty(cssVarName, nextValue)
+    }
+  }
+
+  const scheduleUpdate = () => {
+    if (rafId !== null) return
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null
+      updateMaxHeight()
+    })
+  }
+
+  updateMaxHeight()
+  scroller?.addEventListener('scroll', scheduleUpdate, { passive: true })
+  window.addEventListener('resize', scheduleUpdate, { passive: true })
+
+  let ro: ResizeObserver | undefined
+  const observedSiblings = new Set<Element>()
+  const observeScrollerSiblings = () => {
+    if (!ro || !scroller) return
+    const nextSiblings = new Set<Element>()
+    for (const child of Array.from(scroller.children)) {
+      if (child !== el && !child.contains(el)) nextSiblings.add(child)
+    }
+    for (const sibling of observedSiblings) {
+      if (!nextSiblings.has(sibling)) {
+        ro.unobserve(sibling)
+        observedSiblings.delete(sibling)
+      }
+    }
+    for (const sibling of nextSiblings) {
+      if (!observedSiblings.has(sibling)) {
+        ro.observe(sibling)
+        observedSiblings.add(sibling)
+      }
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => scheduleUpdate())
+    if (scroller) ro.observe(scroller)
+    const workspace = el.closest<HTMLElement>('.page, .help-workspace')
+    if (workspace) ro.observe(workspace)
+    observeScrollerSiblings()
+  }
+
+  let elMo: MutationObserver | undefined
+  let scrollerMo: MutationObserver | undefined
+  let rootMo: MutationObserver | undefined
+  if (typeof MutationObserver !== 'undefined') {
+    elMo = new MutationObserver(() => scheduleUpdate())
+    elMo.observe(el, { attributes: true, attributeFilter: ['hidden', 'class'] })
+    if (el.parentElement) elMo.observe(el.parentElement, { attributes: true, attributeFilter: ['hidden', 'class'] })
+    if (scroller) {
+      scrollerMo = new MutationObserver(() => {
+        observeScrollerSiblings()
+        scheduleUpdate()
+      })
+      scrollerMo.observe(scroller, { childList: true })
+    }
+    rootMo = new MutationObserver(() => scheduleUpdate())
+    rootMo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+  }
+
+  return () => {
+    if (rafId !== null) window.cancelAnimationFrame(rafId)
+    scroller?.removeEventListener('scroll', scheduleUpdate)
+    window.removeEventListener('resize', scheduleUpdate)
+    ro?.disconnect()
+    observedSiblings.clear()
+    elMo?.disconnect()
+    scrollerMo?.disconnect()
+    rootMo?.disconnect()
+    el.style.removeProperty(cssVarName)
+  }
+}
+
+function isInsideClosedDetails(item: HTMLElement): boolean {
+  let cursor: HTMLElement | null = item
+  while (cursor) {
+    const closed: HTMLDetailsElement | null = cursor.closest<HTMLDetailsElement>('details:not([open])')
+    if (!closed) return false
+    if (item.closest('summary')?.parentElement !== closed) return true
+    cursor = closed.parentElement
+  }
+  return false
+}
 
 function listItems(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(ITEM_SELECTOR))
-    .filter(item => !(item as HTMLButtonElement).disabled && !item.closest('[hidden]'))
+    .filter(item => !(item as HTMLButtonElement).disabled && !item.closest('[hidden]') && !isInsideClosedDetails(item))
 }
 
-function setRovingStop(items: HTMLElement[], stop: HTMLElement | undefined) {
-  for (const item of items) item.tabIndex = item === stop ? 0 : -1
+function setRovingStop(root: HTMLElement, stop: HTMLElement | undefined) {
+  for (const item of Array.from(root.querySelectorAll<HTMLElement>(ITEM_SELECTOR))) {
+    item.tabIndex = item === stop ? 0 : -1
+  }
+}
+
+function syncRovingStop(root: HTMLElement) {
+  const items = listItems(root)
+  const focused = items.find(item => item === document.activeElement)
+  setRovingStop(root, focused || items.find(item => item.getAttribute('aria-current') === 'page') || items[0])
+}
+
+function handleToggle(this: HTMLElement) {
+  syncRovingStop(this)
 }
 
 function handleKeyDown(this: HTMLElement, event: KeyboardEvent) {
@@ -25,7 +159,7 @@ function handleKeyDown(this: HTMLElement, event: KeyboardEvent) {
   else if (event.key === 'End') next = items[items.length - 1]
   if (!next) return
   event.preventDefault()
-  setRovingStop(items, next)
+  setRovingStop(this, next)
   next.focus()
 }
 
@@ -37,22 +171,29 @@ function handleKeyDown(this: HTMLElement, event: KeyboardEvent) {
  * Returns a ref for the list container; the key listener follows whichever
  * element it is attached to, however late that element mounts.
  */
-export function useSectionListKeys() {
+export function useSectionListKeys(options?: SectionListKeysOptions) {
+  const maxHeightProperty = options?.maxHeightProperty || DEFAULT_MAX_HEIGHT_PROPERTY
   const rootRef = useRef<HTMLElement | null>(null)
+  const cleanupHeightRef = useRef<(() => void) | null>(null)
   const ref = useCallback((element: HTMLElement | null) => {
     rootRef.current?.removeEventListener('keydown', handleKeyDown)
+    rootRef.current?.removeEventListener('toggle', handleToggle, true)
+    cleanupHeightRef.current?.()
+    cleanupHeightRef.current = null
     rootRef.current = element
-    element?.addEventListener('keydown', handleKeyDown)
-  }, [])
+    if (element) {
+      element.addEventListener('keydown', handleKeyDown)
+      element.addEventListener('toggle', handleToggle, true)
+      cleanupHeightRef.current = attachSectionNavMaxHeight(element, maxHeightProperty)
+    }
+  }, [maxHeightProperty])
 
   // Re-applied after every render so entries added by search or permissions
   // join the roving set; the current entry (or the first) keeps the Tab stop.
   useEffect(() => {
     const root = rootRef.current
     if (!root) return
-    const items = listItems(root)
-    const focused = items.find(item => item === document.activeElement)
-    setRovingStop(items, focused || items.find(item => item.getAttribute('aria-current') === 'page') || items[0])
+    syncRovingStop(root)
   })
 
   return ref

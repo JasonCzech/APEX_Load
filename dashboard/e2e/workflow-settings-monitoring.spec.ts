@@ -21,6 +21,7 @@ for (const width of [1024, 1280, 1440]) {
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'OpenSearch', exact: true }).click()
     await expect(page).toHaveURL(/setting=opensearch/)
     await expect(page.getByRole('heading', { name: 'OpenSearch', exact: true })).toBeVisible()
+    if (width <= 1100) await expect(page.locator('#settings-destination-title')).toBeFocused()
     await page.goBack()
     await expect(page.getByRole('heading', { name: 'Grafana', exact: true })).toBeVisible()
     expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('projectId')).toBe(workspace.projectId)
@@ -63,6 +64,36 @@ test('settings destination navigation preserves unsaved edits until explicitly d
   await expect(page.getByRole('heading', { name: 'APEX platform graphs', exact: true })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('textbox', { name: 'Grafana server URL' })).not.toHaveValue('https://draft.example.test')
+
+  // Narrow drawer stays open while dirty-navigation confirmation is active, restores focus on Keep editing, and collapses + focuses title on Discard.
+  await page.setViewportSize({ width: 1024, height: 1000 })
+  await page.goto(`/#/settings?setting=grafana&${scopeQuery(workspace)}`)
+  await page.getByRole('textbox', { name: 'Grafana server URL' }).fill('https://narrow-draft.example.test')
+  await page.getByRole('button', { name: 'Expand Settings navigation' }).click()
+  const nav = page.locator('#settings-task-navigation')
+  await expect(nav).toHaveClass(/is-open/)
+  const platformGraphsBtn = nav.getByRole('button', { name: 'APEX platform graphs', exact: true })
+  await platformGraphsBtn.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(nav).toHaveClass(/is-open/)
+  await page.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(nav).toHaveClass(/is-open/)
+  await expect(platformGraphsBtn).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Grafana server URL' })).toHaveValue('https://narrow-draft.example.test')
+  await platformGraphsBtn.click()
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(nav).not.toHaveClass(/is-open/)
+  await expect(page.locator('#settings-destination-title')).toHaveText('APEX platform graphs')
+  await expect(page.locator('#settings-destination-title')).toBeFocused()
+
+  // Navigating from Settings -> Access via the narrow drawer must not let AppShell <main> overwrite #settings-destination-title focus.
+  await page.getByRole('button', { name: 'Expand Settings navigation' }).click()
+  await expect(nav).toHaveClass(/is-open/)
+  await nav.getByRole('button', { name: /Access & Security/ }).click()
+  await expect(page).toHaveURL(/#\/access/)
+  await expect(page).toHaveURL(/setting=authentication/)
+  await expect(page.locator('#settings-destination-title')).toHaveText('Authentication')
+  await expect(page.locator('#settings-destination-title')).toBeFocused()
 })
 
 test('infrastructure guide, saved commitments and independent cancel work with keyboard navigation', async ({ page }) => {
@@ -94,8 +125,6 @@ test('project catalog edits, cancels and confirms deletion against persisted wor
   const editor = page.getByRole('region', { name: 'Edit selected project' })
   const name = editor.getByRole('textbox', { name: 'Edit project name' })
   const original = await name.inputValue()
-  await editor.getByRole('button', { name: 'Edit', exact: true }).click()
-  await expect(name).toBeFocused()
   await name.fill('Unsaved rename')
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(name).toHaveValue(original)
@@ -146,4 +175,115 @@ test('Settings search reveals and focuses each matching personal control', async
   await page.getByRole('searchbox', { name: 'Find settings' }).fill('theme')
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Personal preferences', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Dashboard Theme', exact: true })).toBeFocused()
+})
+
+test('expanded read-only deployment groups fit cleanly inside the narrow Settings nav drawer', async ({ page }) => {
+  await page.route('**/api/v1/auth/effective-access*', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        authenticated: true,
+        project_id: 'default',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: 'Governance',
+            operations: [
+              { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+              { id: 'manage_system', label: 'Manage system', allowed: false },
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      }),
+    })
+  })
+  await page.setViewportSize({ width: 1024, height: 1000 })
+  await page.goto('/#/settings?setting=platform')
+  const expand = page.getByRole('button', { name: 'Expand Settings navigation' })
+  await expect(expand).toBeVisible()
+  await expand.click()
+  const nav = page.locator('#settings-task-navigation')
+  await expect(nav).toHaveClass(/is-open/)
+  const details = page.locator('details.settings-readonly-groups')
+  await expect(details).toHaveAttribute('open', '')
+  const fitsWithinDrawer = await nav.evaluate(navEl => {
+    const navRect = navEl.getBoundingClientRect()
+    const groups = Array.from(navEl.querySelectorAll<HTMLElement>('details.settings-readonly-groups > div'))
+    if (groups.length < 2) return false
+    return navEl.scrollWidth <= navEl.clientWidth + 1
+      && groups.every(group => group.getBoundingClientRect().right <= navRect.right + 1)
+  })
+  expect(fitsWithinDrawer).toBe(true)
+  const summary = details.locator(':scope > summary')
+  expect(await summary.evaluate(el => getComputedStyle(el).display)).not.toBe('flex')
+  await summary.click()
+  await expect(details).not.toHaveAttribute('open', '')
+  await summary.click()
+  await expect(details).toHaveAttribute('open', '')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('left section-nav siderails extend towards the visible window bottom or fit their contents', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/#/settings?setting=platform')
+
+  const settingsNav = page.locator('#settings-task-navigation')
+  await expect(settingsNav).toBeVisible()
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.y + b.height >= 755 && b.y + b.height <= 785)
+  }).toBe(true)
+  expect(await settingsNav.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+
+  // Shrink viewport height: rail shrinks dynamically to track the new window bottom.
+  await page.setViewportSize({ width: 1280, height: 620 })
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.y + b.height >= 575 && b.y + b.height <= 605)
+  }).toBe(true)
+
+  // Scroll the main pane: rail sticks below the topbar (y ~84px = 20px scroller padding + 64px sticky top) and stays bounded above the bottom edge.
+  const scrolledTop = await page.locator('.main-content').evaluate(el => {
+    el.scrollTop = 200
+    return el.scrollTop
+  })
+  expect(scrolledTop).toBeGreaterThanOrEqual(150)
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.y >= 60 && b.y <= 92 && b.y + b.height >= 575 && b.y + b.height <= 605)
+  }).toBe(true)
+
+  // Filter down to a few matches on a tall window: rail fits its contents instead of stretching.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('searchbox', { name: 'Find settings' }).fill('retention')
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.height > 0 && b.height < 260 && b.y + b.height < 450)
+  }).toBe(true)
+  expect(await settingsNav.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+
+  // Shared assets (5 items) on a tall window: fits its contents tightly.
+  await page.goto('/#/shared-assets')
+  const sharedNav = page.locator('.shared-assets-navigation')
+  await expect(sharedNav).toBeVisible()
+  await expect.poll(async () => {
+    const b = await sharedNav.boundingBox()
+    return Boolean(b && b.height > 0 && b.height < 340 && b.y + b.height < 520)
+  }).toBe(true)
+  expect(await sharedNav.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+
+  // Access on a short window: extends near the bottom edge and scrolls internally.
+  await page.setViewportSize({ width: 1280, height: 480 })
+  await page.goto('/#/access')
+  const accessNav = page.locator('.access-navigation')
+  await expect(accessNav).toBeVisible()
+  await expect.poll(async () => {
+    const b = await accessNav.boundingBox()
+    return Boolean(b && b.y + b.height >= 435 && b.y + b.height <= 465)
+  }).toBe(true)
+  expect(await accessNav.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
 })

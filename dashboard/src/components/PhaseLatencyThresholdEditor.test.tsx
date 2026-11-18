@@ -106,4 +106,48 @@ describe('PhaseLatencyThresholdEditor', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 1"]')!.click())
     expect(onChange).toHaveBeenLastCalledWith([])
   })
+
+  it('calls onRemoveRule and touches duplicate .phase fields on percentile blur or earlier-rule collision', async () => {
+    const onChange = vi.fn()
+    const onRemoveRule = vi.fn()
+    const onTouchFields = vi.fn()
+    const rules: DashboardPhaseLatencyThreshold[] = [
+      { phase: 'connect', percentile: 99, max_ms: 500 },
+      { phase: 'dns', percentile: 99, max_ms: 500 },
+    ]
+    await act(async () => root.render(
+      <PhaseLatencyThresholdEditor
+        rules={rules}
+        onChange={onChange}
+        onRemoveRule={onRemoveRule}
+        onTouchFields={onTouchFields}
+      />,
+    ))
+
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 2"]')!.click())
+    expect(onRemoveRule).toHaveBeenCalledWith(1)
+    expect(onChange).not.toHaveBeenCalled()
+
+    // Non-colliding blur on Rule 1 leaves Rule 2 untouched.
+    const rule1Phase = container.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 1 phase"]')!
+    await act(async () => {
+      rule1Phase.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(onTouchFields).not.toHaveBeenCalled()
+
+    // Synchronous change + blur on Rule 1 to match Rule 2 touches Rule 2's .phase field.
+    await act(async () => {
+      rule1Phase.value = 'dns'
+      rule1Phase.dispatchEvent(new Event('change', { bubbles: true }))
+      rule1Phase.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(onTouchFields).toHaveBeenLastCalledWith('thresholds.phase_latency.1.phase')
+
+    // Blurring Rule 2's Percentile select touches Rule 2's .phase field.
+    const rule2Percentile = container.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 percentile"]')!
+    await act(async () => {
+      rule2Percentile.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(onTouchFields).toHaveBeenLastCalledWith('thresholds.phase_latency.1.phase')
+  })
 })

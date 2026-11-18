@@ -22,7 +22,7 @@ import ClustersCard from './ClustersCard'
 import FleetPoolsCard from './FleetPoolsCard'
 import PoolAllocationCard from './PoolAllocationCard'
 import FleetGeneratorsCard from './FleetGeneratorsCard'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { type DashboardThemePreference } from '../hooks/useDashboardTheme'
 import { useApplicationApi } from '../hooks/api/useApplicationApi'
 import { useRepositoryApi } from '../hooks/api/useRepositoryApi'
@@ -109,6 +109,7 @@ import {
   settingsIssuesBySection,
   settingsIssuesForDestination,
   settingsIssuesForField,
+  shiftIndexedRecordOnRemove,
   splitListDraft,
   TELEMETRY_BUDGET_DEFAULTS,
   updateNotificationWebhookDraft,
@@ -187,6 +188,23 @@ const NOTIFICATION_EVENT_OPTIONS = NOTIFICATION_EVENTS.map((eventType) => ({
 }))
 
 
+const SETTINGS_RAIL_GROUPS = [
+  'Personal',
+  'Workspaces',
+  'Test Capture & Publishing',
+  'Platform',
+  'Alerts & Scheduling',
+  'Infrastructure',
+  'Connections',
+] as const
+
+const DEPLOYMENT_READONLY_RAIL_GROUPS = new Set<string>([
+  'Platform',
+  'Alerts & Scheduling',
+  'Infrastructure',
+  'Connections',
+])
+
 const TELEMETRY_BUDGET_ROWS: Array<{ key: TelemetryBudgetKey; label: string; desc: string }> = [
   { key: 'max_telemetry_sample_age_ms', label: 'Max Telemetry Sample Age (ms)', desc: 'End-to-end live telemetry budget from collection through controller publish. Always enforced; 0 disables this budget.' },
   { key: 'max_telemetry_generator_lag_ms', label: 'Max Generator Lag (ms)', desc: 'Budget for generator-side capture, aggregation, and serialization. Always enforced; 0 disables this budget.' },
@@ -195,7 +213,32 @@ const TELEMETRY_BUDGET_ROWS: Array<{ key: TelemetryBudgetKey; label: string; des
   { key: 'max_telemetry_browser_render_lag_ms', label: 'Max Browser Render Lag (ms)', desc: 'Advisory budget for dashboard client receive-to-render delay. It is captured in each run\'s telemetry budget policy (render samples appear in the run\'s stage distributions) but never affects run health or diagnostics; 0 disables it.' },
 ]
 
+const ALWAYS_VISIBLE_ISSUE_FIELDS = new Set(['capacity_planning.reservations', 'thresholds.phase_latency', 'powerbi.credentials'])
+const isIssueAlwaysVisible = (field?: string) => (
+  Boolean(field && (ALWAYS_VISIBLE_ISSUE_FIELDS.has(field) || /^capacity_planning\.reservations\.\d+\.pool_id$/.test(field)))
+)
+
+function initialTouchedForSettings(settings: DashboardSystemSettings): Record<string, boolean> {
+  return Object.fromEntries(
+    validateSettingsDetailed(settings)
+      .filter(issue => Boolean(issue.field))
+      .map(issue => [issue.field!, true]),
+  )
+}
+
 function settingsDraftFieldValue(settings: DashboardSystemSettings, field: string): string | undefined {
+  if (field === 'general.usage_snapshot_interval_seconds') {
+    return String(settings.general.usage_snapshot_interval_seconds ?? 0)
+  }
+  if (field === 'prometheus.timeout_seconds') {
+    return String(settings.prometheus?.timeout_seconds ?? DEFAULT_SETTINGS.prometheus.timeout_seconds)
+  }
+  if (field === 'opensearch.timeout_seconds') {
+    return String(settings.opensearch?.timeout_seconds ?? DEFAULT_SETTINGS.opensearch?.timeout_seconds ?? 10)
+  }
+  if (field === 'grafana.timeout_seconds') {
+    return String(settings.grafana?.timeout_seconds ?? DEFAULT_SETTINGS.grafana?.timeout_seconds ?? 10)
+  }
   let value: unknown = settings
   for (const segment of field.split('.')) {
     if (Array.isArray(value)) {
@@ -322,7 +365,7 @@ export default function SettingsPage({
   const api = useApi()
   const applicationApi = useApplicationApi()
   const repositoryApi = useRepositoryApi()
-  const { runGuarded } = useNavigationGuardRunner()
+  const { runGuarded, hasDirtyGuard } = useNavigationGuardRunner()
   const {
     applications,
     applicationsLoading,
@@ -444,10 +487,26 @@ export default function SettingsPage({
     destination,
     hasDestinationNavigation,
   ])
+  const [readonlyGroupsOpen, setReadonlyGroupsOpen] = useState(() => destination?.scope === 'deployment')
+  useEffect(() => {
+    setReadonlyGroupsOpen(currentDestination.scope === 'deployment')
+  }, [currentDestination.id, currentDestination.scope])
   const [confirmingResetAll, setConfirmingResetAll] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  useEffect(() => {
+    setMobileNavOpen(false)
+  }, [currentDestination.id])
+  useEffect(() => {
+    if (accessSettings) setMobileNavOpen(false)
+  }, [accessSettings])
+  const fieldIdPrefix = useId()
+  const fieldDomId = (field: string) => `${fieldIdPrefix}-${field.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+  const fieldDescId = (field: string) => `${fieldDomId(field)}-desc`
   // Raw text for capacity number inputs mid-edit: a blank or non-numeric draft
   // must not snap the stored number to 0, it blocks save with a field error.
   const [capacityFieldDrafts, setCapacityFieldDrafts] = useState<Record<string, string>>({})
+  const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
+  const [saveAttempted, setSaveAttempted] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saveRecovery, setSaveRecovery] = useState<'' | 'reload'>('')
   // null = fleet API unavailable (pool validation is skipped).
@@ -483,6 +542,8 @@ export default function SettingsPage({
   const [newApplicationName, setNewApplicationName] = useState('')
   const [newApplicationProjectId, setNewApplicationProjectId] = useState('')
   const [applicationCreateBusy, setApplicationCreateBusy] = useState(false)
+  const [newReleaseName, setNewReleaseName] = useState('')
+  const [releaseCreateBusy, setReleaseCreateBusy] = useState(false)
   const [applicationActionError, setApplicationActionError] = useState('')
   const [applicationCleanupNotice, setApplicationCleanupNotice] = useState('')
   const [applicationReconciliationWarning, setApplicationReconciliationWarning] = useState<{
@@ -533,8 +594,16 @@ export default function SettingsPage({
   const [projectDraftGitHubDefaultBranch, setProjectDraftGitHubDefaultBranch] = useState('')
   const [projectDraftGitHubSyncDirectory, setProjectDraftGitHubSyncDirectory] = useState('')
   const [projectDraftGitHubAutomationIdentity, setProjectDraftGitHubAutomationIdentity] = useState('')
-  const [projectActionError, setProjectActionError] = useState('')
+  const [projectActionErrorState, setProjectActionErrorState] = useState<{ message: string; global: boolean }>({ message: '', global: false })
+  const projectActionError = projectActionErrorState.message
+  const setProjectActionError = useCallback((message: string, global = false) => {
+    setProjectActionErrorState({ message, global: Boolean(message) && global })
+  }, [])
   const [projectActionMessage, setProjectActionMessage] = useState('')
+  const clearProjectActionFeedback = useCallback(() => {
+    setProjectActionError('')
+    setProjectActionMessage('')
+  }, [setProjectActionError])
   const [archiveRetentionPlan, setArchiveRetentionPlan] = useState<ArchiveRetentionPlanResponse | null>(null)
   const [archiveRetentionActionError, setArchiveRetentionActionError] = useState('')
   const [archiveRetentionActionMessage, setArchiveRetentionActionMessage] = useState('')
@@ -545,6 +614,7 @@ export default function SettingsPage({
   const settingsLoadGenerationRef = useRef(0)
   const settingsMutationBusyRef = useRef(false)
   const applicationCreateBusyRef = useRef(false)
+  const releaseCreateBusyRef = useRef(false)
   // True while the application-create project pin was chosen in the select
   // rather than auto-seeded from the workspace: an explicit choice survives
   // clearing the name field, an auto-seed does not.
@@ -642,6 +712,8 @@ export default function SettingsPage({
       setSettings(response)
       setSavedSettings(response)
       setCapacityFieldDrafts({})
+      setTouchedFields(initialTouchedForSettings(response))
+      setSaveAttempted(false)
       setLoadFailed(false)
     } catch (error: unknown) {
       if (generation !== settingsLoadGenerationRef.current) return
@@ -651,6 +723,8 @@ export default function SettingsPage({
       setSettings(DEFAULT_SETTINGS)
       setSavedSettings(DEFAULT_SETTINGS)
       setCapacityFieldDrafts({})
+      setTouchedFields({})
+      setSaveAttempted(false)
       setLoadFailed(true)
     } finally {
       if (generation === settingsLoadGenerationRef.current) setLoading(false)
@@ -669,6 +743,7 @@ export default function SettingsPage({
     const applicationId = activeApplication?.id || ''
     setManagedReleasesApplicationId(applicationId)
     setManagedReleases([])
+    setNewReleaseName('')
     setConfirmDeleteRelease(null)
     setConfirmArchiveRelease(null)
   }, [activeApplication?.id])
@@ -851,11 +926,15 @@ export default function SettingsPage({
     }
   }, [api])
 
-  const validationIssues = useMemo(() => [
-    ...validateSettingsDetailed(settings),
-    ...capacityDraftIssues(capacityFieldDrafts),
-    ...reservationPoolIssues(settings.capacity_planning.reservations, fleetPools),
-  ], [capacityFieldDrafts, fleetPools, settings])
+  const validationIssues = useMemo(() => {
+    const draftIssues = capacityDraftIssues(capacityFieldDrafts)
+    const draftFields = new Set(draftIssues.map(issue => issue.field).filter((field): field is string => Boolean(field)))
+    return [
+      ...validateSettingsDetailed(settings).filter(issue => !issue.field || !draftFields.has(issue.field)),
+      ...draftIssues,
+      ...reservationPoolIssues(settings.capacity_planning.reservations, fleetPools),
+    ]
+  }, [capacityFieldDrafts, fleetPools, settings])
   const validationErrors = useMemo(() => validationIssues.map(issue => issue.message), [validationIssues])
   const issuesBySection = useMemo(() => settingsIssuesBySection(validationIssues), [validationIssues])
   const hasCapacityDraftChanges = useMemo(
@@ -1012,11 +1091,27 @@ export default function SettingsPage({
 
   const canSave = validationErrors.length === 0 && !loading && !loadFailed && !settingsMutationBusy && hasUnsavedChanges && canManageSystem
   const formDisabled = loading || loadFailed || settingsMutationBusy || effectiveAuthAccessLoading || !canManageSystem
-  const fieldAccessibility = (field: string) => {
-    const invalid = settingsIssuesForField(validationIssues, field).length > 0
-    return { 'aria-invalid': invalid || undefined, 'aria-describedby': invalid ? `settings-issue-${field}` : undefined } as const
+  const markFieldsTouched = (...fields: string[]) => {
+    setTouchedFields(prev => {
+      if (fields.every(field => prev[field])) return prev
+      const next = { ...prev }
+      fields.forEach(field => {
+        next[field] = true
+      })
+      return next
+    })
+  }
+  const fieldAccessibility = (field: string, descId?: string, ...companionFields: string[]) => {
+    const showIssues = Boolean(isIssueAlwaysVisible(field) || touchedFields[field] || saveAttempted)
+    const invalid = showIssues && settingsIssuesForField(validationIssues, field).length > 0
+    return {
+      'aria-invalid': invalid ? (true as const) : undefined,
+      'aria-describedby': invalid ? `settings-issue-${field}` : descId,
+      onBlur: () => markFieldsTouched(field, ...companionFields),
+    } as const
   }
   const renderFieldIssues = (field: string) => {
+    if (!isIssueAlwaysVisible(field) && !touchedFields[field] && !saveAttempted) return null
     const issues = settingsIssuesForField(validationIssues, field)
     return issues.length ? <div id={`settings-issue-${field}`} role="alert">{issues.map(message => <p key={message} className="settings-error-inline settings-field-error">{message}</p>)}</div> : null
   }
@@ -1200,6 +1295,7 @@ export default function SettingsPage({
   useEffect(() => {
     if (destination) {
       pendingFocusRedirectRef.current = null
+      if (destination.scope === 'browser') return
       setActiveSection(destination.section)
       if (destination.section === 'general') setActiveGeneralSubsection(destination.subsection as GeneralSettingsSubsectionId || 'platform')
       if (destination.governance) setActiveGovernanceSubsection(destination.governance as GovernanceSettingsSubsectionId)
@@ -1222,9 +1318,26 @@ export default function SettingsPage({
     }
     if (!validTargetSection) {
       if (hasDestinationNavigation && (!destinationId || !settingsDestination(destinationId))) {
-        const canonical = SETTINGS_DESTINATIONS.find(
-          item => settingsOwner(item.id) === 'settings' && item.id === currentDestination.id,
-        ) || SETTINGS_DESTINATIONS[0]
+        if (effectiveAuthAccessLoading) return
+        const hasStoredSection = Boolean(readStoredString('apexload.settings.section'))
+        const roleDefaultId = canManageSystem
+          ? 'platform'
+          : canManageProjects
+            ? 'projects'
+            : canManageDomains
+              ? 'domains'
+              : 'preferences'
+        const roleFallback = settingsDestination(roleDefaultId) || SETTINGS_DESTINATIONS[0]
+        const canKeepCurrent =
+          hasStoredSection
+          && (canManageSystem || currentDestination.scope !== 'deployment')
+          && (canManageSystem || canManageDomains || currentDestination.id !== 'domains')
+          && settingsOwner(currentDestination.id) === 'settings'
+        const canonical = canKeepCurrent
+          ? (SETTINGS_DESTINATIONS.find(
+              item => settingsOwner(item.id) === 'settings' && item.id === currentDestination.id,
+            ) || roleFallback)
+          : roleFallback
         pendingFocusRedirectRef.current = canonical.id
         onDestinationChangeRef.current?.(canonical.id, undefined, { preserveDraft: true, replace: true })
       }
@@ -1263,7 +1376,17 @@ export default function SettingsPage({
     window.setTimeout(() => {
       document.getElementById(`settings-section-${targetSection}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     }, 150)
-  }, [currentDestination.id, destination, destinationId, hasDestinationNavigation])
+  }, [
+    canManageDomains,
+    canManageProjects,
+    canManageSystem,
+    currentDestination.id,
+    currentDestination.scope,
+    destination,
+    destinationId,
+    effectiveAuthAccessLoading,
+    hasDestinationNavigation,
+  ])
 
   useEffect(() => {
     let cancelled = false
@@ -1334,7 +1457,7 @@ export default function SettingsPage({
     if (projectsError) {
       setProjectActionError(projectsError)
     }
-  }, [projectsError])
+  }, [projectsError, setProjectActionError])
 
   useEffect(() => {
     if (domains.length === 0) {
@@ -1361,35 +1484,40 @@ export default function SettingsPage({
     writeStoredJSON('apexload.settings.sectionOrder', sectionOrder)
   }, [sectionOrder])
 
+  const persistNavigationSelection = !accessSettings
+    && !effectiveAuthAccessLoading
+    && !(hasDestinationNavigation && !destination)
+    && currentDestination.scope !== 'browser'
+
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.section', activeSection)
-  }, [accessSettings, activeSection])
+  }, [activeSection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.generalSubsection', activeGeneralSubsection)
-  }, [accessSettings, activeGeneralSubsection])
+  }, [activeGeneralSubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.governanceSubsection', activeGovernanceSubsection)
-  }, [accessSettings, activeGovernanceSubsection])
+  }, [activeGovernanceSubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.capacitySubsection', activeCapacitySubsection)
-  }, [accessSettings, activeCapacitySubsection])
+  }, [activeCapacitySubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.projectSubsection', activeProjectSubsection)
-  }, [accessSettings, activeProjectSubsection])
+  }, [activeProjectSubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.integrationSubsection', activeIntegrationSubsection)
-  }, [accessSettings, activeIntegrationSubsection])
+  }, [activeIntegrationSubsection, persistNavigationSelection])
 
   const updateGeneral = (key: keyof DashboardSystemSettings['general'], value: string) => {
     setSettings((prev) => ({
@@ -1401,6 +1529,18 @@ export default function SettingsPage({
     }))
     setSaveMessage('')
     setRequestError('')
+  }
+
+  const updateGeneralNumeric = (
+    key: 'max_concurrent_tests' | 'metrics_interval_seconds' | 'usage_snapshot_interval_seconds',
+    value: string,
+  ) => {
+    updateCapacityDraftNumber(`general.${key}`, value, parsed => {
+      setSettings((prev) => ({
+        ...prev,
+        general: { ...prev.general, [key]: parsed },
+      }))
+    })
   }
 
   const updateClientApp = (availability: DashboardSystemSettings['client_app']['availability']) => {
@@ -1432,6 +1572,19 @@ export default function SettingsPage({
       ...prev,
       thresholds: { ...prev.thresholds, phase_latency: rules.length ? rules : undefined },
     }))
+    setSaveMessage('')
+    setRequestError('')
+  }
+
+  const removePhaseLatencyRule = (index: number) => {
+    setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'thresholds.phase_latency.', index))
+    setSettings((prev) => {
+      const next = (prev.thresholds.phase_latency ?? []).filter((_, i) => i !== index)
+      return {
+        ...prev,
+        thresholds: { ...prev.thresholds, phase_latency: next.length ? next : undefined },
+      }
+    })
     setSaveMessage('')
     setRequestError('')
   }
@@ -1536,6 +1689,12 @@ export default function SettingsPage({
     setRequestError('')
   }
 
+  const clearCapacityDraftPrefix = (prefix: string) => {
+    setCapacityFieldDrafts(prev => Object.fromEntries(
+      Object.entries(prev).filter(([field]) => !field.startsWith(prefix)),
+    ))
+  }
+
   const addReservation = () => {
     setSettings((prev) => ({
       ...prev,
@@ -1544,8 +1703,6 @@ export default function SettingsPage({
         reservations: [...(prev.capacity_planning.reservations ?? []), { project_id: '', reserved_generators: 1 }],
       },
     }))
-    // Row indexes shift, so per-row draft keys would point at the wrong rows.
-    setCapacityFieldDrafts({})
     setSaveMessage('')
     setRequestError('')
   }
@@ -1576,7 +1733,8 @@ export default function SettingsPage({
         reservations: (prev.capacity_planning.reservations ?? []).filter((_, i) => i !== index),
       },
     }))
-    setCapacityFieldDrafts({})
+    setCapacityFieldDrafts(prev => shiftIndexedRecordOnRemove(prev, 'capacity_planning.reservations.', index))
+    setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'capacity_planning.reservations.', index))
     setSaveMessage('')
     setRequestError('')
   }
@@ -1757,6 +1915,7 @@ export default function SettingsPage({
   }, [api])
 
   const saveSettings = useCallback(async (): Promise<boolean> => {
+    if (validationErrors.length > 0) setSaveAttempted(true)
     if (!canSave || settingsMutationBusyRef.current) return false
     settingsMutationBusyRef.current = true
     setSettingsMutationBusy(true)
@@ -1765,6 +1924,8 @@ export default function SettingsPage({
       setSettings(response)
       setSavedSettings(response)
       setCapacityFieldDrafts({})
+      setTouchedFields({})
+      setSaveAttempted(false)
       setSaveRecovery('')
       await refreshAuthDiagnostics()
       setSaveMessage('Settings saved.')
@@ -1793,7 +1954,7 @@ export default function SettingsPage({
       settingsMutationBusyRef.current = false
       setSettingsMutationBusy(false)
     }
-  }, [api, canSave, refreshAuthDiagnostics, settings])
+  }, [api, canSave, refreshAuthDiagnostics, settings, validationErrors.length])
 
   const resetSettings = useCallback(async () => {
     if (!canManageSystem || settingsMutationBusyRef.current) return
@@ -1807,6 +1968,8 @@ export default function SettingsPage({
       setSettings(response)
       setSavedSettings(response)
       setCapacityFieldDrafts({})
+      setTouchedFields({})
+      setSaveAttempted(false)
       setSaveRecovery('')
       await refreshAuthDiagnostics()
       setSaveMessage('Settings reset to defaults.')
@@ -1831,6 +1994,8 @@ export default function SettingsPage({
     if (settingsMutationBusyRef.current) return
     setSettings(savedSettings)
     setCapacityFieldDrafts({})
+    setTouchedFields(initialTouchedForSettings(savedSettings))
+    setSaveAttempted(false)
     setSaveMessage('')
     setRequestError('')
     setSaveRecovery('')
@@ -1849,7 +2014,7 @@ export default function SettingsPage({
         },
       },
     }))
-    setCapacityFieldDrafts({})
+    clearCapacityDraftPrefix('capacity_planning.generator.')
     setSaveMessage('')
     setRequestError('')
   }
@@ -1878,8 +2043,27 @@ export default function SettingsPage({
       const inventory = await api.getSystemInventory()
       const preset = deriveLiveGeneratorPreset(inventory)
       setSettings(prev => applyLiveGeneratorPresetToSettings(prev, preset))
-      setCapacityFieldDrafts({})
-      setSaveMessage(`Estimated from ${preset.generatorCount} connected load generator pod${preset.generatorCount === 1 ? '' : 's'}: CPU set to ${(preset.cpuCores ?? settings.capacity_planning.generator.cpu_cores).toLocaleString()}, memory set to ${(preset.memoryMB ?? settings.capacity_planning.generator.memory_mb).toLocaleString()} MB, max VUsers set to ${preset.maxVUsers.toLocaleString()}, and configured available generators set to ${preset.configuredAvailableGenerators}. Network remains manual until live pod bandwidth limits are reported.`)
+      const updatedDraftFields = new Set<string>([
+        'capacity_planning.generator.max_vusers',
+        'capacity_planning.availability.configured_available_generators',
+        ...(preset.cpuCores !== undefined ? ['capacity_planning.generator.cpu_cores'] : []),
+        ...(preset.memoryMB !== undefined ? ['capacity_planning.generator.memory_mb'] : []),
+      ])
+      setCapacityFieldDrafts(prev => Object.fromEntries(
+        Object.entries(prev).filter(([field]) => !updatedDraftFields.has(field)),
+      ))
+      const estimatedParts = [
+        preset.cpuCores !== undefined ? `CPU set to ${preset.cpuCores.toLocaleString()}` : null,
+        preset.memoryMB !== undefined ? `memory set to ${preset.memoryMB.toLocaleString()} MB` : null,
+        `max VUsers set to ${preset.maxVUsers.toLocaleString()}`,
+        `and configured available generators set to ${preset.configuredAvailableGenerators}`,
+      ].filter((part): part is string => Boolean(part))
+      const unchangedParts = [
+        preset.cpuCores === undefined ? 'CPU (pods omitted limit)' : null,
+        preset.memoryMB === undefined ? 'memory (pods omitted limit)' : null,
+        'network (manual unless pod bandwidth limits are reported)',
+      ].filter((part): part is string => Boolean(part))
+      setSaveMessage(`Estimated from ${preset.generatorCount} connected load generator pod${preset.generatorCount === 1 ? '' : 's'}: ${estimatedParts.join(', ')}. Unchanged: ${unchangedParts.join(', ')}.`)
       setRequestError('')
     } catch (error: unknown) {
       setRequestError(getErrorMessage(error, 'Unable to estimate generator capacity from live pods'))
@@ -2201,17 +2385,18 @@ export default function SettingsPage({
     setProjectActionMessage('')
   }
 
-	const persistProjectCompliance = async (): Promise<Project | null> => {
-		if (!selectedProject) return null
+	const persistProjectCompliance = async (): Promise<{ project: Project; error?: never } | { project: null; error: string }> => {
+		if (!selectedProject) return { project: null, error: '' }
     if (!canManageProjects) {
-      setProjectActionError('Current session cannot manage this project.')
+      const errorMessage = 'Current session cannot manage this project.'
+      setProjectActionError(errorMessage)
       setProjectActionMessage('')
-			return null
+			return { project: null, error: errorMessage }
     }
     if (projectDraftValidationError) {
       setProjectActionError(projectDraftValidationError)
       setProjectActionMessage('')
-			return null
+			return { project: null, error: projectDraftValidationError }
     }
 
     try {
@@ -2222,11 +2407,12 @@ export default function SettingsPage({
       commitSettingsProject(updated)
       applyProjectSelection(updated)
       setProjectActionMessage(`Saved project governance defaults for ${updated.name}.`)
-			return updated
+			return { project: updated }
     } catch (error: unknown) {
-      setProjectActionError(getErrorMessage(error, 'Unable to save project governance defaults'))
+      const errorMessage = getErrorMessage(error, 'Unable to save project governance defaults')
+      setProjectActionError(errorMessage)
       setProjectActionMessage('')
-			return null
+			return { project: null, error: errorMessage }
     }
   }
 
@@ -2240,8 +2426,56 @@ export default function SettingsPage({
   const saveProjectCompliance = async (): Promise<Project | null> => {
     if (policySavingRef.current) return null
     policySavingRef.current = true; setPolicySaving(true)
-    try { return await persistProjectCompliance() }
+    try { return (await persistProjectCompliance()).project }
     finally { policySavingRef.current = false; setPolicySaving(false) }
+  }
+
+  const runProjectGovernanceSave = async (
+    commitCompliance: boolean,
+    commitQuotas: boolean,
+    surfaceGlobalError: boolean,
+  ): Promise<boolean> => {
+    if (policySavingRef.current) return false
+    policySavingRef.current = true
+    setPolicySaving(true)
+    try {
+      let authoritativeProject: Project | undefined
+      if (commitCompliance) {
+        const result = await persistProjectCompliance()
+        if (!result.project) {
+          if (surfaceGlobalError && activeSection !== 'projects' && result.error) {
+            setProjectActionError(result.error, true)
+          }
+          return false
+        }
+        authoritativeProject = result.project
+      }
+      if (commitQuotas) {
+        const quotaTarget = authoritativeProject || selectedProject
+        const ok = await poolQuotaDraftRef.current?.save(quotaTarget ?? undefined)
+        if (!ok) {
+          setProjectActionMessage('')
+          const message = `Failed to save pool quotas for ${quotaTarget?.name || 'selected project'}.`
+          setProjectActionError(message, surfaceGlobalError && activeSection !== 'projects')
+          return false
+        }
+        setProjectActionError('')
+        setProjectActionMessage(
+          commitCompliance
+            ? `Saved project governance defaults and pool quotas for ${quotaTarget?.name || 'selected project'}.`
+            : `Saved pool quotas for ${quotaTarget?.name || 'selected project'}.`,
+        )
+      }
+      return true
+    } finally {
+      policySavingRef.current = false
+      setPolicySaving(false)
+    }
+  }
+
+  const saveProjectGovernancePanel = async () => {
+    if (!selectedProject) return
+    await runProjectGovernanceSave(projectHasUnsavedChanges, poolQuotaDraftDirty, false)
   }
 
   const discardProjectChanges = () => {
@@ -2257,6 +2491,7 @@ export default function SettingsPage({
   }
 
   const applicationCreateDraftDirty = Boolean(newApplicationName.trim())
+  const releaseCreateDraftDirty = Boolean(activeApplication && newReleaseName.trim())
   const applicationRenameDraftDirty = renamingApplicationId !== null
     && renamingApplicationName !== null
     && renamingApplicationOriginalName !== null
@@ -2270,6 +2505,7 @@ export default function SettingsPage({
     || domainHasUnsavedChanges
     || projectHasUnsavedChanges
     || applicationCreateDraftDirty
+    || releaseCreateDraftDirty
     || applicationRenameDraftDirty
     || releaseRenameDraftDirty
     || projectCreateDraftDirty
@@ -2280,6 +2516,7 @@ export default function SettingsPage({
     && (!domainHasUnsavedChanges || (canManageDomains && !domainDraftValidationError))
     && (!projectHasUnsavedChanges || (canManageProjects && !projectDraftValidationError))
     && (!applicationRenameDraftDirty || Boolean(renamingApplicationName?.trim()))
+    && (!releaseCreateDraftDirty || canManageProjects)
     && (!releaseRenameDraftDirty || Boolean(renamingReleaseName.trim()))
     && (!projectCreateDraftDirty || canManageProjects)
     && (!poolQuotaDraftDirty || canManageProjects)
@@ -2287,16 +2524,13 @@ export default function SettingsPage({
   const saveAllSettingsChanges = async (): Promise<boolean> => {
     if (hasUnsavedChanges && !(await saveSettings())) return false
     if (domainHasUnsavedChanges && !(await saveDomain())) return false
-		let authoritativeProject: Project | undefined
-		if (projectHasUnsavedChanges) {
-			const savedProject = await saveProjectCompliance()
-			if (!savedProject) return false
-			authoritativeProject = savedProject
-		}
-		if (poolQuotaDraftDirty && !(await poolQuotaDraftRef.current?.save(authoritativeProject))) return false
+    if ((projectHasUnsavedChanges || poolQuotaDraftDirty) && !(await runProjectGovernanceSave(projectHasUnsavedChanges, poolQuotaDraftDirty, true))) return false
 		if (featureAccessDirty && !(await featureAccessRef.current?.save())) return false
     if (applicationRenameDraftDirty && !(await confirmRenameApplication())) return false
     if (releaseRenameDraftDirty && !(await confirmRenameRelease())) return false
+    // Creating an application changes the active application scope, so commit
+    // a pending release draft for the current application first.
+    if (releaseCreateDraftDirty && !(await createRelease())) return false
     if (applicationCreateDraftDirty && !(await createApplication())) return false
     // Creating a project changes the global active-project scope, so commit it
     // after drafts bound to the previous project have been saved.
@@ -2310,6 +2544,7 @@ export default function SettingsPage({
     poolQuotaDraftRef.current?.discard()
     featureAccessRef.current?.discard()
     setNewApplicationName('')
+    setNewReleaseName('')
     setNewApplicationProjectId('')
     applicationProjectPinExplicitRef.current = false
     setRenamingApplicationId(null)
@@ -2442,6 +2677,57 @@ export default function SettingsPage({
         scope: 'applications',
       })
     }
+  }
+
+  const createRelease = async (): Promise<boolean> => {
+    if (!activeApplication) return false
+    if (!canManageProjects) {
+      setApplicationActionError('Current session cannot manage releases.')
+      return false
+    }
+    const name = newReleaseName.trim()
+    if (!name) return true
+    if (releaseCreateBusyRef.current) {
+      setApplicationActionError('A release create is already in progress. Wait for it to finish, then try again.')
+      return false
+    }
+    releaseCreateBusyRef.current = true
+    setReleaseCreateBusy(true)
+    const applicationId = activeApplication.id
+    let created: Release
+    try {
+      created = await applicationApi.createRelease(applicationId, { name })
+    } catch (error: unknown) {
+      if (activeApplicationIdRef.current === applicationId) {
+        setApplicationActionError(getErrorMessage(error, 'Unable to create release'))
+      }
+      return false
+    } finally {
+      releaseCreateBusyRef.current = false
+      setReleaseCreateBusy(false)
+    }
+    const releaseApplicationId = created.application_id || applicationId
+    committedManagedReleasesRef.current.set(created.id, created)
+    if (activeApplicationIdRef.current !== releaseApplicationId) return true
+    setManagedReleases(prev => [created, ...prev.filter(release => release.id !== created.id)])
+    setActiveRelease(created)
+    setNewReleaseName('')
+    setApplicationActionError('')
+    try {
+      await reconcileManagedReleaseCatalog(releaseApplicationId, created)
+      if (activeApplicationIdRef.current === releaseApplicationId) {
+        setApplicationReconciliationWarning(null)
+      }
+    } catch {
+      if (activeApplicationIdRef.current === releaseApplicationId) {
+        setApplicationReconciliationWarning({
+          message: `Release "${created.name}" was created, but the release list could not be refreshed. The create succeeded—do not create again. Retry synchronization below.`,
+          scope: 'releases',
+          applicationId: releaseApplicationId,
+        })
+      }
+    }
+    return true
   }
 
   const startRenamingRelease = (release: Release) => {
@@ -2636,6 +2922,7 @@ export default function SettingsPage({
         webhooks: current.notifications.webhooks.filter((_, webhookIndex) => webhookIndex !== index),
       },
     }))
+    setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'notifications.webhooks.', index))
     setSaveMessage('')
     setRequestError('')
   }
@@ -2729,9 +3016,16 @@ export default function SettingsPage({
     if (domainActionError) msgs.domains.errors.push(domainActionError)
     if (applicationActionError) msgs.applications.errors.push(applicationActionError)
     if (projectActionMessage) msgs.projects.notices.push(projectActionMessage)
-    if (projectActionError) msgs.projects.errors.push(projectActionError)
+    if (projectActionErrorState.message) {
+      msgs.projects.errors.push(projectActionErrorState.message)
+      if (projectActionErrorState.global) msgs[activeSection].errors.push(projectActionErrorState.message)
+    }
+    Object.values(msgs).forEach(entry => {
+      entry.notices = Array.from(new Set(entry.notices))
+      entry.errors = Array.from(new Set(entry.errors))
+    })
     return msgs
-  }, [saveMessage, requestError, domainActionMessage, domainActionError, applicationActionError, projectActionMessage, projectActionError, activeSection])
+  }, [saveMessage, requestError, domainActionMessage, domainActionError, applicationActionError, projectActionMessage, projectActionErrorState, activeSection])
 
   // Shown in the top bar; pages start with their cards rather than a heading block.
   const persistenceMode = destinationPersistenceMode(currentDestination.id)
@@ -2740,6 +3034,9 @@ export default function SettingsPage({
   useEffect(() => {
     const target = focusRequest || searchFocusTarget
     if (!target || currentDestination.id !== target.destination) return
+    setMobileNavOpen(false)
+    // Always defer focus to requestAnimationFrame so both drawer collapse layout and
+    // parent AppShell route-focus effects complete before focusing/scrolling the target.
     const frame = requestAnimationFrame(() => {
       const control = document.getElementById(target.control)
       if (control && !control.closest('[hidden]')) {
@@ -2751,14 +3048,38 @@ export default function SettingsPage({
     })
     return () => cancelAnimationFrame(frame)
   }, [currentDestination.id, searchFocusTarget, focusRequest, onFocusHandled])
+  const updatePrometheusTimeout = (value: string) => {
+    updateCapacityDraftNumber('prometheus.timeout_seconds', value, parsed => updatePrometheus({ timeout_seconds: parsed }))
+  }
+
+  const updateOpenSearchTimeout = (value: string) => {
+    updateCapacityDraftNumber('opensearch.timeout_seconds', value, parsed => updateOpenSearch({ timeout_seconds: parsed }))
+  }
+
+  const updateGrafanaTimeout = (value: string) => {
+    updateCapacityDraftNumber('grafana.timeout_seconds', value, parsed => updateGrafana({ timeout_seconds: parsed }))
+  }
+
   const selectDestination = (id: string, options?: { preserveDraft?: boolean }) => {
+    const wasMobileNavOpen = mobileNavOpen
     const control = settingsSearchControl(id, navigationSearch)
-    if (!onDestinationChange) setSearchFocusTarget({ destination: id, control: control || 'settings-destination-title' })
-    if (onDestinationChange) onDestinationChange(id, control, options)
-    else {
+    if (wasMobileNavOpen && id === currentDestination.id && !resourceIdProp && !control) {
+      setMobileNavOpen(false)
+      setSearchFocusTarget({ destination: id, control: 'settings-destination-title' })
+      return
+    }
+    const focusControl = control || (wasMobileNavOpen ? 'settings-destination-title' : undefined)
+    if (onDestinationChange) {
+      // Wait for navigation confirmation when a dirty guard is active so closing the
+      // drawer does not hide the trigger element before UnsavedChangesModal captures focus.
+      if (wasMobileNavOpen && !hasDirtyGuard()) setMobileNavOpen(false)
+      onDestinationChange(id, focusControl, options)
+    } else {
       const item = settingsDestination(id)
       if (!item) return
       runGuarded(() => {
+        setMobileNavOpen(false)
+        setSearchFocusTarget({ destination: id, control: control || 'settings-destination-title' })
         setActiveSection(item.section)
         if (item.section === 'general') setActiveGeneralSubsection(item.subsection as GeneralSettingsSubsectionId || 'platform')
         if (item.governance) setActiveGovernanceSubsection(item.governance as GovernanceSettingsSubsectionId)
@@ -2784,8 +3105,11 @@ export default function SettingsPage({
         ? 'Changes here are managed and saved directly in the panel below.'
         : 'Save pending settings commits pending configuration and policy edits listed below. Panel actions with their own Save or Create controls save independently.'
   const currentDestinationIssues = useMemo(
-    () => validationIssues.filter(issue => destinationForValidationIssue(issue).id === currentDestination.id),
-    [currentDestination.id, validationIssues],
+    () => validationIssues.filter(issue => (
+      destinationForValidationIssue(issue).id === currentDestination.id
+      && (!issue.field || isIssueAlwaysVisible(issue.field) || touchedFields[issue.field] || saveAttempted)
+    )),
+    [currentDestination.id, saveAttempted, touchedFields, validationIssues],
   )
   const otherDestinationIssueGroups = useMemo(() => {
     const grouped = new Map<string, { destinationId: string; title: string; count: number }>()
@@ -2858,31 +3182,95 @@ export default function SettingsPage({
             </p>
           )}
         </div>
-        {!canManageSystem && (
-          <p className="settings-error">Current session can view settings but cannot save global configuration changes.</p>
-        )}
       </div>
 
-      {/* The section list is always shown, like every page's section list; it is not collapsible. */}
+      {/* Narrow viewports collapse Settings sections behind an accessible disclosure toggle. */}
       <div className="settings-tabbed-layout">
-        {accessSettings && <AccessNavigation currentSetting={destinationId} />}
-        <nav ref={settingsNavRef} hidden={accessSettings} id="settings-task-navigation" className="settings-task-navigation is-open" aria-label="Settings sections">
+        {accessSettings && (
+          <AccessNavigation
+            currentSetting={destinationId}
+            canViewPeople={effectiveAuthAccessLoading || canManageSystem || canManageServiceAccounts || capabilityAllowed('manage_users') || capabilityAllowed('manage_user_bindings') || capabilityAllowed('view_user_activity')}
+          />
+        )}
+        <button
+          type="button"
+          hidden={accessSettings}
+          className="btn btn-secondary settings-browse-button"
+          aria-expanded={mobileNavOpen}
+          aria-controls="settings-task-navigation"
+          aria-label={mobileNavOpen ? 'Collapse Settings navigation' : 'Expand Settings navigation'}
+          onClick={() => setMobileNavOpen(open => !open)}
+        >
+          <span>{currentDestination.title}</span>
+          <span aria-hidden="true">{mobileNavOpen ? 'Hide sections' : 'All sections'}</span>
+        </button>
+        <nav ref={settingsNavRef} hidden={accessSettings} id="settings-task-navigation" className={`settings-task-navigation${mobileNavOpen ? ' is-open' : ''}`} aria-label="Settings sections">
           <label className="settings-navigation-search">Find settings<input className="settings-input" type="search" autoComplete="off" value={navigationSearch} onChange={event => setNavigationSearch(event.target.value)} placeholder="Search connections, policies…" /></label>
-          {Array.from(new Set(SETTINGS_DESTINATIONS.map(item => item.group))).map(group => {
-            const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch))
-            return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{settingsOwner(item.id) !== 'settings' && <span className="settings-nav-elsewhere">{settingsOwner(item.id) === 'access' ? 'Opens Access' : 'Opens Shared assets'}</span>}{(() => {
-              const count = settingsIssuesForDestination(validationIssues, item).length
-              return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
-            })()}</button>)}</div> : null
-          })}
-          {navigationSearch && !SETTINGS_DESTINATIONS.some(item => matchesSettingsSearch(item, navigationSearch)) && <p role="status">No settings match.</p>}
-          <button type="button" onClick={() => onNavigate?.('access')}>Manage users & service accounts<span className="settings-nav-elsewhere">Opens Access</span></button>
+          {navigationSearch.trim() ? (
+            <>
+              {Array.from(new Set(SETTINGS_DESTINATIONS.map(item => item.group))).map(group => {
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch))
+                return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{settingsOwner(item.id) !== 'settings' && <span className="settings-nav-elsewhere">{settingsOwner(item.id) === 'access' ? 'Opens Access' : 'Opens Shared assets'}</span>}{(() => {
+                  const count = settingsIssuesForDestination(validationIssues, item).length
+                  return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                })()}</button>)}</div> : null
+              })}
+              {!SETTINGS_DESTINATIONS.some(item => (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch)) && <p role="status">No settings match.</p>}
+            </>
+          ) : (
+            <>
+              {SETTINGS_RAIL_GROUPS.filter(group => effectiveAuthAccessLoading || canManageSystem || !DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings')
+                return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
+                  const count = settingsIssuesForDestination(validationIssues, item).length
+                  return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                })()}</button>)}</div> : null
+              })}
+              {!effectiveAuthAccessLoading && !canManageSystem && (
+                <details
+                  className="settings-readonly-groups"
+                  open={readonlyGroupsOpen}
+                  onToggle={event => setReadonlyGroupsOpen(event.currentTarget.open)}
+                >
+                  <summary>Deployment defaults (view only)</summary>
+                  {SETTINGS_RAIL_GROUPS.filter(group => DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
+                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings')
+                    return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
+                      const count = settingsIssuesForDestination(validationIssues, item).length
+                      return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                    })()}</button>)}</div> : null
+                  })}
+                </details>
+              )}
+              <div className="settings-nav-related">
+                <h3>Related workspaces</h3>
+                <button type="button" onClick={() => selectDestination(canManageSystem ? 'authentication' : 'redaction')}>
+                  Access &amp; Security<span className="settings-nav-elsewhere">Opens Access</span>
+                </button>
+                <button type="button" onClick={() => selectDestination('test-data')}>
+                  Shared assets<span className="settings-nav-elsewhere">Opens Shared assets</span>
+                </button>
+              </div>
+            </>
+          )}
         </nav>
         <div className="settings-main">
           <header className="settings-task-heading"><p>{currentDestination.group}</p><h2 id="settings-destination-title" tabIndex={-1}>{currentDestination.title}</h2><p>Applies to: {destinationScopeLabel}</p><p className="setting-desc">{headingPersistenceHelpText}</p>{hasAnyUnsavedChanges && <p role="status">Pending: {[
         hasUnsavedChanges ? 'deployment configuration' : '',
-        projectHasUnsavedChanges ? `governance for ${selectedProject?.name || 'selected project'}` : '',
+        (projectHasUnsavedChanges || poolQuotaDraftDirty) ? `governance for ${selectedProject?.name || 'selected project'}` : '',
       ].filter(Boolean).join('; ') || 'resource edits — review the editor’s save controls'}</p>}</header>
+          {!effectiveAuthAccessLoading && !canManageSystem && currentDestination.scope === 'deployment' && (
+            <p className="settings-notice" role="status">Read-only view: Current session can view deployment settings but cannot save global configuration changes.</p>
+          )}
+          {accessSettings && !returnTo && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => selectDestination(canManageSystem ? 'platform' : canManageProjects ? 'projects' : canManageDomains ? 'domains' : 'preferences')}
+            >
+              Return to Settings
+            </button>
+          )}
           {hasUnsavedChanges && <section aria-label="Pending deployment edits" className="settings-subsection"><h3>Deployment configuration changes</h3><ul>{[...new Set([...changedSettingsFields(savedSettings, settings), ...Object.keys(capacityFieldDrafts).filter(field => capacityFieldDrafts[field] !== settingsDraftFieldValue(savedSettings, field)).map(field => field.replace(/_/g, ' ').replace(/\./g, ' › '))])].map(field => <li key={field}>{field}</li>)}</ul><button className="btn btn-primary" type="button" disabled={!canSave} onClick={() => void saveSettings()}>Save deployment changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy} onClick={discardChanges}>Cancel deployment changes</button></section>}
           {domainHasUnsavedChanges && <section aria-label="Pending domain edits" className="settings-subsection"><h3>Domain: {selectedDomain?.name}</h3><p>Changed fields: {[domainDraftName.trim() !== selectedDomain?.name && 'name', domainDraftDescription.trim() !== (selectedDomain?.description || '') && 'description'].filter(Boolean).join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageDomains || !!domainDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveDomain()}>Save domain changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardDomainChanges}>Cancel domain changes</button></section>}
           {projectHasUnsavedChanges && <section aria-label="Pending project edits" className="settings-subsection"><h3>Project: {selectedProject?.name}</h3><p>Changed fields: {projectChangedFields.join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageProjects || !!projectDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveProjectCompliance()}>Save project changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardProjectChanges}>Cancel project changes</button></section>}
@@ -2919,7 +3307,7 @@ export default function SettingsPage({
               </button>
             </div>
           )}
-          {validationIssues.length > 0 && (
+          {(currentDestinationIssues.length > 0 || otherDestinationIssueGroups.length > 0) && (
             <div className="settings-errors" role="alert">
               {currentDestinationIssues.map(issue => (
                 <p key={`${issue.field ?? ''}${issue.message}`}>{issue.message}</p>
@@ -2927,7 +3315,22 @@ export default function SettingsPage({
               {otherDestinationIssueGroups.map(group => (
                 <p key={group.destinationId} className="settings-inline-actions settings-errors-elsewhere">
                   {group.count} issue{group.count === 1 ? '' : 's'} in {group.title}
-                  <button className="btn btn-ghost btn-sm" type="button" onClick={() => selectDestination(group.destinationId, { preserveDraft: true })}>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    type="button"
+                    onClick={() => {
+                      const groupFields = validationIssues
+                        .filter(issue => destinationForValidationIssue(issue).id === group.destinationId && issue.field)
+                        .map(issue => issue.field!)
+                      if (groupFields.length > 0) {
+                        setTouchedFields(prev => ({
+                          ...prev,
+                          ...Object.fromEntries(groupFields.map(field => [field, true])),
+                        }))
+                      }
+                      selectDestination(group.destinationId, { preserveDraft: true })
+                    }}
+                  >
                     Review
                   </button>
                 </p>
@@ -2974,10 +3377,10 @@ export default function SettingsPage({
               <div className="settings-group">
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">API Endpoint <span className="settings-restart-badge">Restart required</span></span>
-                <span className="setting-desc">Controller API server address. Changes take effect after restarting the controller.</span>
+                <label className="setting-label" htmlFor={fieldDomId('general.api_endpoint')}>API Endpoint <span className="settings-restart-badge">Restart required</span></label>
+                <span id={fieldDescId('general.api_endpoint')} className="setting-desc">Controller API server address. Changes take effect after restarting the controller.</span>
               </div>
-              <input {...fieldAccessibility('general.api_endpoint')} aria-label="API Endpoint"
+              <input id={fieldDomId('general.api_endpoint')} {...fieldAccessibility('general.api_endpoint', fieldDescId('general.api_endpoint'))} aria-label="API Endpoint"
                 className="settings-input cell-mono"
                 value={settings.general.api_endpoint}
                 onChange={(e) => updateGeneral('api_endpoint', e.target.value)}
@@ -2987,77 +3390,80 @@ export default function SettingsPage({
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Max Concurrent Tests</span>
-                <span className="setting-desc">Maximum tests running simultaneously</span>
+                <label className="setting-label" htmlFor={fieldDomId('general.max_concurrent_tests')}>Max Concurrent Tests</label>
+                <span id={fieldDescId('general.max_concurrent_tests')} className="setting-desc">Maximum tests running simultaneously</span>
               </div>
               <input
+                id={fieldDomId('general.max_concurrent_tests')}
+                {...fieldAccessibility('general.max_concurrent_tests', fieldDescId('general.max_concurrent_tests'))}
                 className="settings-input settings-input-number"
-                type="number"
-                min={1}
-                step={1}
+                inputMode="numeric"
                 aria-label="Max Concurrent Tests"
-                value={settings.general.max_concurrent_tests}
-                onChange={(e) => updateGeneral('max_concurrent_tests', e.target.value)}
+                value={capacityFieldDrafts['general.max_concurrent_tests'] ?? String(settings.general.max_concurrent_tests)}
+                onChange={(e) => updateGeneralNumeric('max_concurrent_tests', e.target.value)}
               />
+              {renderFieldIssues('general.max_concurrent_tests')}
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Metrics Interval (seconds)</span>
-                <span className="setting-desc">How often metrics are broadcast via WebSocket</span>
+                <label className="setting-label" htmlFor={fieldDomId('general.metrics_interval_seconds')}>Metrics Interval (seconds)</label>
+                <span id={fieldDescId('general.metrics_interval_seconds')} className="setting-desc">How often metrics are broadcast via WebSocket</span>
               </div>
               <input
+                id={fieldDomId('general.metrics_interval_seconds')}
+                {...fieldAccessibility('general.metrics_interval_seconds', fieldDescId('general.metrics_interval_seconds'))}
                 className="settings-input settings-input-number"
-                type="number"
-                min={1}
-                step={1}
+                inputMode="numeric"
                 aria-label="Metrics Interval (seconds)"
-                value={settings.general.metrics_interval_seconds}
-                onChange={(e) => updateGeneral('metrics_interval_seconds', e.target.value)}
+                value={capacityFieldDrafts['general.metrics_interval_seconds'] ?? String(settings.general.metrics_interval_seconds)}
+                onChange={(e) => updateGeneralNumeric('metrics_interval_seconds', e.target.value)}
               />
+              {renderFieldIssues('general.metrics_interval_seconds')}
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Usage Snapshot Cadence (seconds)</span>
-                <span className="setting-desc">Optional wall-clock cadence for durable usage accounting snapshots. Use 0 to disable scheduled capture.</span>
+                <label className="setting-label" htmlFor={fieldDomId('general.usage_snapshot_interval_seconds')}>Usage Snapshot Cadence (seconds)</label>
+                <span id={fieldDescId('general.usage_snapshot_interval_seconds')} className="setting-desc">Optional wall-clock cadence for durable usage accounting snapshots. Use 0 to disable scheduled capture.</span>
               </div>
               <input
+                id={fieldDomId('general.usage_snapshot_interval_seconds')}
+                {...fieldAccessibility('general.usage_snapshot_interval_seconds', fieldDescId('general.usage_snapshot_interval_seconds'))}
                 className="settings-input settings-input-number"
-                type="number"
-                min={0}
-                step={60}
+                inputMode="numeric"
                 aria-label="Usage Snapshot Cadence (seconds)"
-                value={settings.general.usage_snapshot_interval_seconds || 0}
-                onChange={(e) => updateGeneral('usage_snapshot_interval_seconds', e.target.value)}
+                value={capacityFieldDrafts['general.usage_snapshot_interval_seconds'] ?? String(settings.general.usage_snapshot_interval_seconds ?? 0)}
+                onChange={(e) => updateGeneralNumeric('usage_snapshot_interval_seconds', e.target.value)}
               />
+              {renderFieldIssues('general.usage_snapshot_interval_seconds')}
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Desktop Client Promotion</span>
-                <span className="setting-desc">Controls whether the hosted browser UI promotes the optional desktop workspace. Authorized API access is still governed by RBAC.</span>
+                <label className="setting-label" htmlFor={fieldDomId('client_app.availability')}>Desktop Client Promotion</label>
+                <span id={fieldDescId('client_app.availability')} className="setting-desc">Controls whether the hosted browser UI promotes the optional desktop workspace. Authorized API access is still governed by RBAC.</span>
               </div>
               <label className="settings-checkbox-label">
-                <input aria-label="Desktop Client Promotion"
+                <input id={fieldDomId('client_app.availability')} aria-describedby={fieldDescId('client_app.availability')} aria-label="Desktop Client Promotion"
                   type="checkbox"
                   checked={settings.client_app.availability === 'enabled'}
                   onChange={event => updateClientApp(event.target.checked ? 'enabled' : 'disabled')}
                   disabled={!canManageSystem}
                 />
-                <span>{settings.client_app.availability === 'enabled' ? 'Enabled' : 'Disabled'}</span>
+                <span>Enabled</span>
               </label>
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Client Software Downloads</span>
-                <span className="setting-desc">Controls whether the dashboard offers the “Download client” menu (Recording Agent and desktop app). When disabled, the menu is hidden and the download endpoints are refused.</span>
+                <label className="setting-label" htmlFor={fieldDomId('client_downloads.enabled')}>Client Software Downloads</label>
+                <span id={fieldDescId('client_downloads.enabled')} className="setting-desc">Controls whether the dashboard offers the “Download client” menu (Recording Agent and desktop app). When disabled, the menu is hidden and the download endpoints are refused.</span>
               </div>
               <label className="settings-checkbox-label">
-                <input aria-label="Client Software Downloads"
+                <input id={fieldDomId('client_downloads.enabled')} aria-describedby={fieldDescId('client_downloads.enabled')} aria-label="Client Software Downloads"
                   type="checkbox"
                   checked={settings.client_downloads.enabled}
                   onChange={event => updateClientDownloads(event.target.checked)}
                   disabled={!canManageSystem}
                 />
-                <span>{settings.client_downloads.enabled ? 'Enabled' : 'Disabled'}</span>
+                <span>Enabled</span>
               </label>
             </div>
               </div>
@@ -3157,10 +3563,10 @@ export default function SettingsPage({
               </div>
               <div className="setting-row">
                 <div className="setting-info">
-                  <span className="setting-label">Access Control Mode <span className="settings-restart-badge">Restart required</span></span>
-                  <span className="setting-desc">Dev Bypass remains the default. Local Test Login enables four database-backed personas and is rejected in production posture. Changes take effect after restarting the controller.</span>
+                  <label className="setting-label" htmlFor={fieldDomId('auth.mode')}>Access Control Mode <span className="settings-restart-badge">Restart required</span></label>
+                  <span id={fieldDescId('auth.mode')} className="setting-desc">Dev Bypass remains the default. Local Test Login enables four database-backed personas and is rejected in production posture. Changes take effect after restarting the controller.</span>
                 </div>
-                <select aria-label="Access Control Mode"
+                <select id={fieldDomId('auth.mode')} aria-describedby={fieldDescId('auth.mode')} aria-label="Access Control Mode"
                   className="settings-input"
                   value={settings.auth.mode}
                   onChange={(e) => updateAuth('mode', e.target.value)}
@@ -3227,10 +3633,10 @@ export default function SettingsPage({
                 <>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Provider Label</span>
-                      <span className="setting-desc">Optional identity provider or gateway name shown in the dashboard sign-in screen.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.trusted_headers.provider_name')}>Provider Label</label>
+                      <span id={fieldDescId('auth.trusted_headers.provider_name')} className="setting-desc">Optional identity provider or gateway name shown in the dashboard sign-in screen.</span>
                     </div>
-                    <input aria-label="Provider Label"
+                    <input id={fieldDomId('auth.trusted_headers.provider_name')} aria-describedby={fieldDescId('auth.trusted_headers.provider_name')} aria-label="Provider Label"
                       className="settings-input"
                       value={settings.auth.provider_name || ''}
                       onChange={(e) => updateAuth('provider_name', e.target.value)}
@@ -3239,10 +3645,12 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Login URL</span>
-                      <span className="setting-desc">Optional upstream sign-in URL or absolute path used by the dashboard access gate.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.login_url')}>Login URL</label>
+                      <span id={fieldDescId('auth.login_url')} className="setting-desc">Optional upstream sign-in URL or absolute path used by the dashboard access gate.</span>
                     </div>
                     <input
+                      id={fieldDomId('auth.login_url')}
+                      aria-describedby={fieldDescId('auth.login_url')}
                       className="settings-input cell-mono"
                       aria-label="Trusted headers login URL"
                       value={settings.auth.login_url || ''}
@@ -3252,10 +3660,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Trusted Proxy CIDRs</span>
-                      <span className="setting-desc">Comma-separated proxy IP addresses or CIDRs allowed to supply identity headers.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.trusted_proxy_cidrs')}>Trusted Proxy CIDRs</label>
+                      <span id={fieldDescId('auth.trusted_proxy_cidrs')} className="setting-desc">Comma-separated proxy IP addresses or CIDRs allowed to supply identity headers.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.trusted_proxy_cidrs')} aria-label="Trusted Proxy CIDRs"
+                    <input id={fieldDomId('auth.trusted_proxy_cidrs')} {...fieldAccessibility('auth.trusted_proxy_cidrs', fieldDescId('auth.trusted_proxy_cidrs'))} aria-label="Trusted Proxy CIDRs"
                       className="settings-input cell-mono"
                       value={(settings.auth.trusted_proxy_cidrs || []).join(', ')}
                       onChange={(e) => updateAuth('trusted_proxy_cidrs', e.target.value.split(',').map(value => value.trim()).filter(Boolean))}
@@ -3265,22 +3673,23 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Trusted Proxy Secret Environment Variable</span>
-                      <span className="setting-desc">Optional environment variable holding the shared secret required from the trusted proxy.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.trusted_proxy_secret_env_var')}>Trusted Proxy Secret Environment Variable</label>
+                      <span id={fieldDescId('auth.trusted_proxy_secret_env_var')} className="setting-desc">Optional environment variable holding the shared secret required from the trusted proxy.</span>
                     </div>
-                    <input aria-label="Trusted Proxy Secret Environment Variable"
+                    <input id={fieldDomId('auth.trusted_proxy_secret_env_var')} aria-describedby={fieldDescId('auth.trusted_proxy_secret_env_var')} aria-label="Trusted Proxy Secret Environment Variable"
                       className="settings-input cell-mono"
                       value={settings.auth.trusted_proxy_secret_env_var || ''}
                       onChange={(e) => updateAuth('trusted_proxy_secret_env_var', e.target.value)}
+                      onBlur={() => markFieldsTouched('auth.trusted_proxy_cidrs')}
                       placeholder="APEXLOAD_TRUSTED_PROXY_SECRET"
                     />
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Logout URL</span>
-                      <span className="setting-desc">Optional upstream sign-out URL or absolute path surfaced for future dashboard navigation.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.trusted_headers.logout_url')}>Logout URL</label>
+                      <span id={fieldDescId('auth.trusted_headers.logout_url')} className="setting-desc">Optional upstream sign-out URL or absolute path surfaced for future dashboard navigation.</span>
                     </div>
-                    <input aria-label="Logout URL"
+                    <input id={fieldDomId('auth.trusted_headers.logout_url')} aria-describedby={fieldDescId('auth.trusted_headers.logout_url')} aria-label="Logout URL"
                       className="settings-input cell-mono"
                       value={settings.auth.logout_url || ''}
                       onChange={(e) => updateAuth('logout_url', e.target.value)}
@@ -3289,10 +3698,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">User Header</span>
-                      <span className="setting-desc">Required identity header. Missing values return 401 before the request reaches protected handlers.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.user_header')}>User Header</label>
+                      <span id={fieldDescId('auth.user_header')} className="setting-desc">Required identity header. Missing values return 401 before the request reaches protected handlers.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.user_header')} aria-label="User Header"
+                    <input id={fieldDomId('auth.user_header')} {...fieldAccessibility('auth.user_header', fieldDescId('auth.user_header'))} aria-label="User Header"
                       className="settings-input cell-mono"
                       value={settings.auth.user_header}
                       onChange={(e) => updateAuth('user_header', e.target.value)}
@@ -3302,10 +3711,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Display name Header</span>
-                      <span className="setting-desc">Optional friendly name forwarded into the request context for future UI and audit use.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.name_header')}>Display name Header</label>
+                      <span id={fieldDescId('auth.name_header')} className="setting-desc">Optional friendly name forwarded into the request context for future UI and audit use.</span>
                     </div>
-                    <input aria-label="Display name Header"
+                    <input id={fieldDomId('auth.name_header')} aria-describedby={fieldDescId('auth.name_header')} aria-label="Display name Header"
                       className="settings-input cell-mono"
                       value={settings.auth.name_header}
                       onChange={(e) => updateAuth('name_header', e.target.value)}
@@ -3314,10 +3723,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Email Header</span>
-                      <span className="setting-desc">Optional email address from the upstream identity provider.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.email_header')}>Email Header</label>
+                      <span id={fieldDescId('auth.email_header')} className="setting-desc">Optional email address from the upstream identity provider.</span>
                     </div>
-                    <input aria-label="Email Header"
+                    <input id={fieldDomId('auth.email_header')} aria-describedby={fieldDescId('auth.email_header')} aria-label="Email Header"
                       className="settings-input cell-mono"
                       value={settings.auth.email_header}
                       onChange={(e) => updateAuth('email_header', e.target.value)}
@@ -3326,10 +3735,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Global Roles Header</span>
-                      <span className="setting-desc">Comma or pipe-delimited roles such as viewer, editor, project_admin, or system_admin.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.roles_header')}>Global Roles Header</label>
+                      <span id={fieldDescId('auth.roles_header')} className="setting-desc">Comma or pipe-delimited roles such as viewer, editor, project_admin, or system_admin.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.roles_header')} aria-label="Global Roles Header"
+                    <input id={fieldDomId('auth.roles_header')} {...fieldAccessibility('auth.roles_header', fieldDescId('auth.roles_header'))} aria-label="Global Roles Header"
                       className="settings-input cell-mono"
                       value={settings.auth.roles_header}
                       onChange={(e) => updateAuth('roles_header', e.target.value)}
@@ -3339,13 +3748,14 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Project Roles Header</span>
-                      <span className="setting-desc">Project-scoped assignments in the form project-id=viewer|editor;other-project=project_admin.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.project_roles_header')}>Project Roles Header</label>
+                      <span id={fieldDescId('auth.project_roles_header')} className="setting-desc">Project-scoped assignments in the form project-id=viewer|editor;other-project=project_admin.</span>
                     </div>
-                    <input aria-label="Project Roles Header"
+                    <input id={fieldDomId('auth.project_roles_header')} aria-describedby={fieldDescId('auth.project_roles_header')} aria-label="Project Roles Header"
                       className="settings-input cell-mono"
                       value={settings.auth.project_roles_header}
                       onChange={(e) => updateAuth('project_roles_header', e.target.value)}
+                      onBlur={() => markFieldsTouched('auth.roles_header')}
                       placeholder="X-APEXLoad-Project-Roles"
                     />
                   </div>
@@ -3499,10 +3909,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Provider Label</span>
-                      <span className="setting-desc">Friendly identity provider name shown in the dashboard sign-in experience.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.oidc.provider_name')}>Provider Label</label>
+                      <span id={fieldDescId('auth.oidc.provider_name')} className="setting-desc">Friendly identity provider name shown in the dashboard sign-in experience.</span>
                     </div>
-                    <input aria-label="Provider Label"
+                    <input id={fieldDomId('auth.oidc.provider_name')} aria-describedby={fieldDescId('auth.oidc.provider_name')} aria-label="Provider Label"
                       className="settings-input"
                       value={settings.auth.provider_name || ''}
                       onChange={(e) => updateAuth('provider_name', e.target.value)}
@@ -3511,10 +3921,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Issuer URL</span>
-                      <span className="setting-desc">Absolute OIDC issuer URL used for discovery and ID-token verification.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.issuer_url')}>Issuer URL</label>
+                      <span id={fieldDescId('auth.issuer_url')} className="setting-desc">Absolute OIDC issuer URL used for discovery and ID-token verification.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.issuer_url')} aria-label="Issuer URL"
+                    <input id={fieldDomId('auth.issuer_url')} {...fieldAccessibility('auth.issuer_url', fieldDescId('auth.issuer_url'))} aria-label="Issuer URL"
                       className="settings-input cell-mono"
                       value={settings.auth.issuer_url || ''}
                       onChange={(e) => updateAuth('issuer_url', e.target.value)}
@@ -3524,10 +3934,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Client ID</span>
-                      <span className="setting-desc">OIDC client/application identifier registered for the dashboard.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.client_id')}>Client ID</label>
+                      <span id={fieldDescId('auth.client_id')} className="setting-desc">OIDC client/application identifier registered for the dashboard.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.client_id')} aria-label="Client ID"
+                    <input id={fieldDomId('auth.client_id')} {...fieldAccessibility('auth.client_id', fieldDescId('auth.client_id'))} aria-label="Client ID"
                       className="settings-input cell-mono"
                       value={settings.auth.client_id || ''}
                       onChange={(e) => updateAuth('client_id', e.target.value)}
@@ -3537,10 +3947,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Client Secret Env Var</span>
-                      <span className="setting-desc">Environment variable name read by the controller at runtime for the OIDC client secret.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.client_secret_env_var')}>Client Secret Env Var</label>
+                      <span id={fieldDescId('auth.client_secret_env_var')} className="setting-desc">Environment variable name read by the controller at runtime for the OIDC client secret.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.client_secret_env_var')} aria-label="Client Secret Env Var"
+                    <input id={fieldDomId('auth.client_secret_env_var')} {...fieldAccessibility('auth.client_secret_env_var', fieldDescId('auth.client_secret_env_var'))} aria-label="Client Secret Env Var"
                       className="settings-input cell-mono"
                       value={settings.auth.client_secret_env_var || ''}
                       onChange={(e) => updateAuth('client_secret_env_var', e.target.value)}
@@ -3550,10 +3960,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Redirect URL</span>
-                      <span className="setting-desc">Absolute callback URL registered with the identity provider and served by the controller.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.redirect_url')}>Redirect URL</label>
+                      <span id={fieldDescId('auth.redirect_url')} className="setting-desc">Absolute callback URL registered with the identity provider and served by the controller.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.redirect_url')} aria-label="Redirect URL"
+                    <input id={fieldDomId('auth.redirect_url')} {...fieldAccessibility('auth.redirect_url', fieldDescId('auth.redirect_url'))} aria-label="Redirect URL"
                       className="settings-input cell-mono"
                       value={settings.auth.redirect_url || ''}
                       onChange={(e) => updateAuth('redirect_url', e.target.value)}
@@ -3563,22 +3973,23 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Scopes</span>
-                      <span className="setting-desc">Comma or space-delimited OIDC scopes requested during sign-in.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.scopes')}>Scopes</label>
+                      <span id={fieldDescId('auth.scopes')} className="setting-desc">Comma or space-delimited OIDC scopes requested during sign-in.</span>
                     </div>
-                    <input aria-label="Scopes"
+                    <input id={fieldDomId('auth.scopes')} {...fieldAccessibility('auth.scopes', fieldDescId('auth.scopes'))} aria-label="Scopes"
                       className="settings-input cell-mono"
                       value={formatAuthScopes(settings.auth.scopes)}
                       onChange={(e) => updateAuth('scopes', parseAuthScopes(e.target.value))}
                       placeholder="openid, profile, email"
                     />
+                    {renderFieldIssues('auth.scopes')}
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Roles Claim</span>
-                      <span className="setting-desc">Token claim used to map global RBAC roles such as viewer, editor, project_admin, or system_admin.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.roles_claim')}>Roles Claim</label>
+                      <span id={fieldDescId('auth.roles_claim')} className="setting-desc">Token claim used to map global RBAC roles such as viewer, editor, project_admin, or system_admin.</span>
                     </div>
-                    <input aria-label="Roles Claim"
+                    <input id={fieldDomId('auth.roles_claim')} aria-describedby={fieldDescId('auth.roles_claim')} aria-label="Roles Claim"
                       className="settings-input cell-mono"
                       value={settings.auth.roles_claim || ''}
                       onChange={(e) => updateAuth('roles_claim', e.target.value)}
@@ -3587,10 +3998,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Project Roles Claim</span>
-                      <span className="setting-desc">Token claim that carries project-scoped role assignments.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.project_roles_claim')}>Project Roles Claim</label>
+                      <span id={fieldDescId('auth.project_roles_claim')} className="setting-desc">Token claim that carries project-scoped role assignments.</span>
                     </div>
-                    <input aria-label="Project Roles Claim"
+                    <input id={fieldDomId('auth.project_roles_claim')} aria-describedby={fieldDescId('auth.project_roles_claim')} aria-label="Project Roles Claim"
                       className="settings-input cell-mono"
                       value={settings.auth.project_roles_claim || ''}
                       onChange={(e) => updateAuth('project_roles_claim', e.target.value)}
@@ -3599,10 +4010,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Session Secret Env Var</span>
-                      <span className="setting-desc">Environment variable name read by the controller to sign the APEX Load auth session cookie.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.session_secret_env_var')}>Session Secret Env Var</label>
+                      <span id={fieldDescId('auth.session_secret_env_var')} className="setting-desc">Environment variable name read by the controller to sign the APEX Load auth session cookie.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.session_secret_env_var')} aria-label="Session Secret Env Var"
+                    <input id={fieldDomId('auth.session_secret_env_var')} {...fieldAccessibility('auth.session_secret_env_var', fieldDescId('auth.session_secret_env_var'))} aria-label="Session Secret Env Var"
                       className="settings-input cell-mono"
                       value={settings.auth.session_secret_env_var || ''}
                       onChange={(e) => updateAuth('session_secret_env_var', e.target.value)}
@@ -3612,10 +4023,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Post-Logout Redirect URL</span>
-                      <span className="setting-desc">Optional absolute URL or absolute path used after APEX Load clears its local OIDC session.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('auth.logout_url')}>Post-Logout Redirect URL</label>
+                      <span id={fieldDescId('auth.logout_url')} className="setting-desc">Optional absolute URL or absolute path used after APEX Load clears its local OIDC session.</span>
                     </div>
-                    <input {...fieldAccessibility('auth.logout_url')} aria-label="Post-Logout Redirect URL"
+                    <input id={fieldDomId('auth.logout_url')} {...fieldAccessibility('auth.logout_url', fieldDescId('auth.logout_url'))} aria-label="Post-Logout Redirect URL"
                       className="settings-input cell-mono"
                       value={settings.auth.logout_url || ''}
                       onChange={(e) => updateAuth('logout_url', e.target.value)}
@@ -3746,10 +4157,10 @@ export default function SettingsPage({
                         </div>
                         <div className="setting-row">
                           <div className="setting-info">
-                            <span className="setting-label">Approval Policy</span>
-                            <span className="setting-desc">Default review policy used by New run schedules before each recurring run materializes.</span>
+                            <label className="setting-label" htmlFor={fieldDomId('schedule_defaults.approval_policy')}>Approval Policy</label>
+                            <span id={fieldDescId('schedule_defaults.approval_policy')} className="setting-desc">Default review policy used by New run schedules before each recurring run materializes.</span>
                           </div>
-                          <select aria-label="Approval Policy"
+                          <select id={fieldDomId('schedule_defaults.approval_policy')} aria-describedby={fieldDescId('schedule_defaults.approval_policy')} aria-label="Approval Policy"
                             className="settings-input"
                             value={settings.schedule_defaults.approval_policy || 'auto'}
                             disabled={formDisabled}
@@ -3765,10 +4176,10 @@ export default function SettingsPage({
                         </div>
                         <div className="setting-row">
                           <div className="setting-info">
-                            <span className="setting-label">Missed Run Policy</span>
-                            <span className="setting-desc">Default reconciliation behavior when the scheduler starts after one or more cron windows were missed.</span>
+                            <label className="setting-label" htmlFor={fieldDomId('schedule_defaults.missed_run_policy')}>Missed Run Policy</label>
+                            <span id={fieldDescId('schedule_defaults.missed_run_policy')} className="setting-desc">Default reconciliation behavior when the scheduler starts after one or more cron windows were missed.</span>
                           </div>
-                          <select aria-label="Missed Run Policy"
+                          <select id={fieldDomId('schedule_defaults.missed_run_policy')} aria-describedby={fieldDescId('schedule_defaults.missed_run_policy')} aria-label="Missed Run Policy"
                             className="settings-input"
                             value={settings.schedule_defaults.missed_run_policy || 'skip'}
                             disabled={formDisabled}
@@ -3782,18 +4193,18 @@ export default function SettingsPage({
                         </div>
                         <div className="setting-row">
                           <div className="setting-info">
-                            <span className="setting-label">Blackout Window</span>
-                            <span className="setting-desc">Optional default daily no-run range. Schedules apply it in their selected timezone.</span>
+                            <span id={fieldDomId('schedule_defaults.blackout_window')} className="setting-label">Blackout Window</span>
+                            <span id={fieldDescId('schedule_defaults.blackout_window')} className="setting-desc">Optional default daily no-run range. Schedules apply it in their selected timezone.</span>
                           </div>
-                          <div className="inline-create-row">
-                            <input aria-label="Blackout Window"
+                          <div className="inline-create-row" role="group" aria-labelledby={fieldDomId('schedule_defaults.blackout_window')}>
+                            <input {...fieldAccessibility('schedule_defaults.blackout', fieldDescId('schedule_defaults.blackout_window'))} aria-label="Blackout window start time"
                               className="settings-input"
                               value={settings.schedule_defaults.blackout_start_time || ''}
                               disabled={formDisabled}
                               onChange={(e) => updateScheduleDefaults('blackout_start_time', e.target.value)}
                               placeholder="00:00"
                             />
-                            <input
+                            <input {...fieldAccessibility('schedule_defaults.blackout', fieldDescId('schedule_defaults.blackout_window'))} aria-label="Blackout window end time"
                               className="settings-input"
                               value={settings.schedule_defaults.blackout_end_time || ''}
                               disabled={formDisabled}
@@ -3801,21 +4212,22 @@ export default function SettingsPage({
                               placeholder="06:00"
                             />
                           </div>
+                          {renderFieldIssues('schedule_defaults.blackout')}
                         </div>
                         <div className="setting-row">
                           <div className="setting-info">
-                            <span className="setting-label">Availability Window</span>
-                            <span className="setting-desc">Optional default weekday allowed-run range. Leave blank to allow all weekdays.</span>
+                            <span id={fieldDomId('schedule_defaults.availability_window')} className="setting-label">Availability Window</span>
+                            <span id={fieldDescId('schedule_defaults.availability_window')} className="setting-desc">Optional default weekday allowed-run range. Leave blank to allow all weekdays.</span>
                           </div>
-                          <div className="inline-create-row">
-                            <input aria-label="Availability Window"
+                          <div className="inline-create-row" role="group" aria-labelledby={fieldDomId('schedule_defaults.availability_window')}>
+                            <input {...fieldAccessibility('schedule_defaults.availability', fieldDescId('schedule_defaults.availability_window'))} aria-label="Availability window start time"
                               className="settings-input"
                               value={settings.schedule_defaults.availability_start_time || ''}
                               disabled={formDisabled}
                               onChange={(e) => updateScheduleDefaults('availability_start_time', e.target.value)}
                               placeholder="09:00"
                             />
-                            <input
+                            <input {...fieldAccessibility('schedule_defaults.availability', fieldDescId('schedule_defaults.availability_window'))} aria-label="Availability window end time"
                               className="settings-input"
                               value={settings.schedule_defaults.availability_end_time || ''}
                               disabled={formDisabled}
@@ -3823,6 +4235,7 @@ export default function SettingsPage({
                               placeholder="17:00"
                             />
                           </div>
+                          {renderFieldIssues('schedule_defaults.availability')}
                         </div>
                       </div>
                     ) : (
@@ -3867,19 +4280,19 @@ export default function SettingsPage({
                       </div>
                       <div className="setting-row">
                         <div className="setting-info">
-                          <span className="setting-label">Allow source secret migration</span>
-                          <span className="setting-desc">
+                          <label className="setting-label" htmlFor={fieldDomId('script_imports.allow_source_secret_migration')}>Allow source secret migration</label>
+                          <span id={fieldDescId('script_imports.allow_source_secret_migration')} className="setting-desc">
                             Default off. Enabling exposes an unchecked import option to administrators only. Imports remain create-only and never overwrite an existing project secret.
                           </span>
                         </div>
                         <label className="settings-checkbox-label">
-                          <input aria-label="Allow source secret migration"
+                          <input id={fieldDomId('script_imports.allow_source_secret_migration')} aria-describedby={fieldDescId('script_imports.allow_source_secret_migration')} aria-label="Allow source secret migration"
                             type="checkbox"
                             checked={settings.script_imports.allow_source_secret_migration}
                             disabled={formDisabled}
                             onChange={event => updateScriptImports({ allow_source_secret_migration: event.target.checked })}
                           />
-                          <span>{settings.script_imports.allow_source_secret_migration ? 'Allowed' : 'Blocked'}</span>
+                          <span>Allowed</span>
                         </label>
                       </div>
                       {!canManageSystem && (
@@ -4060,10 +4473,10 @@ export default function SettingsPage({
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Max Error Rate (%)</span>
-                <span className="setting-desc">Optional: a breach auto-stops the run and raises a live alert plus configured notification webhooks</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.max_error_rate_pct')}>Max Error Rate (%)</label>
+                <span id={fieldDescId('thresholds.max_error_rate_pct')} className="setting-desc">Optional: a breach auto-stops the run and raises a live alert plus configured notification webhooks</span>
               </div>
-              <input {...fieldAccessibility('thresholds.max_error_rate_pct')} aria-label="Max Error Rate (%)"
+              <input id={fieldDomId('thresholds.max_error_rate_pct')} {...fieldAccessibility('thresholds.max_error_rate_pct', fieldDescId('thresholds.max_error_rate_pct'))} aria-label="Max Error Rate (%)"
                 className="settings-input settings-input-number"
                 type="number"
                 min={0}
@@ -4077,10 +4490,10 @@ export default function SettingsPage({
             {renderFieldIssues('thresholds.max_error_rate_pct')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Max Response Time (P99 ms)</span>
-                <span className="setting-desc">Optional: a breach raises a live alert and notification webhooks. Alert-only unless a stop sample count is set below.</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.max_p99_latency_ms')}>Max Response Time (P99 ms)</label>
+                <span id={fieldDescId('thresholds.max_p99_latency_ms')} className="setting-desc">Optional: a breach raises a live alert and notification webhooks. Alert-only unless a stop sample count is set below.</span>
               </div>
-              <input {...fieldAccessibility('thresholds.max_p99_latency_ms')} aria-label="Max Response Time (P99 ms)"
+              <input id={fieldDomId('thresholds.max_p99_latency_ms')} {...fieldAccessibility('thresholds.max_p99_latency_ms', fieldDescId('thresholds.max_p99_latency_ms'), 'thresholds.p99_latency_stop_consecutive_samples')} aria-label="Max Response Time (P99 ms)"
                 className="settings-input settings-input-number"
                 type="number"
                 min={1}
@@ -4093,10 +4506,10 @@ export default function SettingsPage({
             {renderFieldIssues('thresholds.max_p99_latency_ms')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">P99 Stop After Breached Samples</span>
-                <span className="setting-desc">Optional: auto-stop the run after this many consecutive metrics samples above Max Response Time (P99). Samples arrive once per metrics interval on local runs and about once per second on distributed runs. Blank keeps P99 alert-only.</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.p99_latency_stop_consecutive_samples')}>P99 Stop After Breached Samples</label>
+                <span id={fieldDescId('thresholds.p99_latency_stop_consecutive_samples')} className="setting-desc">Optional: auto-stop the run after this many consecutive metrics samples above Max Response Time (P99). Samples arrive once per metrics interval on local runs and about once per second on distributed runs. Blank keeps P99 alert-only.</span>
               </div>
-              <input {...fieldAccessibility('thresholds.p99_latency_stop_consecutive_samples')} aria-label="P99 Stop After Breached Samples"
+              <input id={fieldDomId('thresholds.p99_latency_stop_consecutive_samples')} {...fieldAccessibility('thresholds.p99_latency_stop_consecutive_samples', fieldDescId('thresholds.p99_latency_stop_consecutive_samples'))} aria-label="P99 Stop After Breached Samples"
                 className="settings-input settings-input-number"
                 type="number"
                 min={0}
@@ -4110,15 +4523,17 @@ export default function SettingsPage({
             <PhaseLatencyThresholdEditor
               rules={settings.thresholds.phase_latency}
               onChange={updatePhaseLatencyRules}
+              onRemoveRule={removePhaseLatencyRule}
+              onTouchFields={markFieldsTouched}
               fieldAccessibility={fieldAccessibility}
               renderFieldIssues={renderFieldIssues}
             />
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Max Avg Server Processing (ms)</span>
-                <span className="setting-desc">Optional: a breach raises a live alert for the worst transaction — it does not stop the run</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.max_avg_server_processing_ms')}>Max Avg Server Processing (ms)</label>
+                <span id={fieldDescId('thresholds.max_avg_server_processing_ms')} className="setting-desc">Optional: a breach raises a live alert for the worst transaction — it does not stop the run</span>
               </div>
-              <input {...fieldAccessibility('thresholds.max_avg_server_processing_ms')} aria-label="Max Avg Server Processing (ms)"
+              <input id={fieldDomId('thresholds.max_avg_server_processing_ms')} {...fieldAccessibility('thresholds.max_avg_server_processing_ms', fieldDescId('thresholds.max_avg_server_processing_ms'))} aria-label="Max Avg Server Processing (ms)"
                 className="settings-input settings-input-number"
                 type="number"
                 min={1}
@@ -4131,10 +4546,10 @@ export default function SettingsPage({
             {renderFieldIssues('thresholds.max_avg_server_processing_ms')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Max Avg Transfer Time (ms)</span>
-                <span className="setting-desc">Optional: a breach raises a live alert for the worst transaction — it does not stop the run</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.max_avg_transfer_ms')}>Max Avg Transfer Time (ms)</label>
+                <span id={fieldDescId('thresholds.max_avg_transfer_ms')} className="setting-desc">Optional: a breach raises a live alert for the worst transaction — it does not stop the run</span>
               </div>
-              <input {...fieldAccessibility('thresholds.max_avg_transfer_ms')} aria-label="Max Avg Transfer Time (ms)"
+              <input id={fieldDomId('thresholds.max_avg_transfer_ms')} {...fieldAccessibility('thresholds.max_avg_transfer_ms', fieldDescId('thresholds.max_avg_transfer_ms'))} aria-label="Max Avg Transfer Time (ms)"
                 className="settings-input settings-input-number"
                 type="number"
                 min={1}
@@ -4151,10 +4566,10 @@ export default function SettingsPage({
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Fleet Constrained Free Slots</span>
-                <span className="setting-desc">Optional: warn when a generator has this many or fewer free VUser slots</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.fleet_constrained_available_slots')}>Fleet Constrained Free Slots</label>
+                <span id={fieldDescId('thresholds.fleet_constrained_available_slots')} className="setting-desc">Optional: warn when a generator has this many or fewer free VUser slots</span>
               </div>
-              <input {...fieldAccessibility('thresholds.fleet_constrained_available_slots')} aria-label="Fleet Constrained Free Slots"
+              <input id={fieldDomId('thresholds.fleet_constrained_available_slots')} {...fieldAccessibility('thresholds.fleet_constrained_available_slots', fieldDescId('thresholds.fleet_constrained_available_slots'), 'thresholds.fleet_saturated_available_slots')} aria-label="Fleet Constrained Free Slots"
                 className="settings-input settings-input-number"
                 type="number"
                 min={0}
@@ -4167,10 +4582,10 @@ export default function SettingsPage({
             {renderFieldIssues('thresholds.fleet_constrained_available_slots')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Fleet Saturated Free Slots</span>
-                <span className="setting-desc">Optional: mark danger when a generator has this many or fewer free VUser slots. Must be less than the constrained threshold.</span>
+                <label className="setting-label" htmlFor={fieldDomId('thresholds.fleet_saturated_available_slots')}>Fleet Saturated Free Slots</label>
+                <span id={fieldDescId('thresholds.fleet_saturated_available_slots')} className="setting-desc">Optional: mark danger when a generator has this many or fewer free VUser slots. Must be less than the constrained threshold.</span>
               </div>
-              <input {...fieldAccessibility('thresholds.fleet_saturated_available_slots')} aria-label="Fleet Saturated Free Slots"
+              <input id={fieldDomId('thresholds.fleet_saturated_available_slots')} {...fieldAccessibility('thresholds.fleet_saturated_available_slots', fieldDescId('thresholds.fleet_saturated_available_slots'))} aria-label="Fleet Saturated Free Slots"
                 className="settings-input settings-input-number"
                 type="number"
                 min={0}
@@ -4189,10 +4604,12 @@ export default function SettingsPage({
               <div key={row.key}>
                 <div className="setting-row">
                   <div className="setting-info">
-                    <span className="setting-label">{row.label}</span>
-                    <span className="setting-desc">{row.desc}</span>
+                    <label className="setting-label" htmlFor={fieldDomId(`thresholds.${row.key}`)}>{row.label}</label>
+                    <span id={fieldDescId(`thresholds.${row.key}`)} className="setting-desc">{row.desc}</span>
                   </div>
                   <input
+                    id={fieldDomId(`thresholds.${row.key}`)}
+                    {...fieldAccessibility(`thresholds.${row.key}`, fieldDescId(`thresholds.${row.key}`))}
                     className="settings-input settings-input-number"
                     type="number"
                     min={0}
@@ -4281,10 +4698,10 @@ export default function SettingsPage({
             <fieldset className="settings-fieldset" disabled={formDisabled}>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Availability Source</span>
-                <span className="setting-desc">Choose whether capacity advice should stop at configured inventory or also honor the latest live generator snapshot</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.availability.source')}>Availability Source</label>
+                <span id={fieldDescId('capacity_planning.availability.source')} className="setting-desc">Choose whether capacity advice should stop at configured inventory or also honor the latest live generator snapshot</span>
               </div>
-              <select aria-label="Availability Source"
+              <select id={fieldDomId('capacity_planning.availability.source')} aria-describedby={fieldDescId('capacity_planning.availability.source')} aria-label="Availability Source"
                 className="settings-input"
                 value={settings.capacity_planning.availability.source}
                 onChange={(e) => updateAvailability('source', e.target.value)}
@@ -4295,14 +4712,12 @@ export default function SettingsPage({
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Configured Available Generators</span>
-                <span className="setting-desc">Configured inventory ceiling. When live snapshots are enabled, the effective available count is the lower of this value and the latest runtime snapshot.</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.availability.configured_available_generators')}>Configured Available Generators</label>
+                <span id={fieldDescId('capacity_planning.availability.configured_available_generators')} className="setting-desc">Configured inventory ceiling. When live snapshots are enabled, the effective available count is the lower of this value and the latest runtime snapshot.</span>
               </div>
-              <input {...fieldAccessibility('capacity_planning.availability.configured_available_generators')} aria-label="Configured Available Generators"
+              <input id={fieldDomId('capacity_planning.availability.configured_available_generators')} {...fieldAccessibility('capacity_planning.availability.configured_available_generators', fieldDescId('capacity_planning.availability.configured_available_generators'))} aria-label="Configured Available Generators"
                 className="settings-input settings-input-number"
-                type="number"
-                min={1}
-                step={1}
+                inputMode="numeric"
                 value={capacityFieldDrafts['capacity_planning.availability.configured_available_generators'] ?? String(settings.capacity_planning.availability.configured_available_generators)}
                 onChange={(e) => updateAvailability('configured_available_generators', e.target.value)}
               />
@@ -4340,15 +4755,12 @@ export default function SettingsPage({
             </div>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Headroom (%)</span>
-                <span className="setting-desc">Reserve spare generator capacity when estimating pod requirements. 0 uses full generator capacity.</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.headroom_pct')}>Headroom (%)</label>
+                <span id={fieldDescId('capacity_planning.headroom_pct')} className="setting-desc">Reserve spare generator capacity when estimating pod requirements. 0 uses full generator capacity.</span>
               </div>
-              <input {...fieldAccessibility('capacity_planning.headroom_pct')} aria-label="Headroom (%)"
+              <input id={fieldDomId('capacity_planning.headroom_pct')} {...fieldAccessibility('capacity_planning.headroom_pct', fieldDescId('capacity_planning.headroom_pct'))} aria-label="Headroom (%)"
                 className="settings-input settings-input-number"
-                type="number"
-                min={0}
-                max={99}
-                step={1}
+                inputMode="numeric"
                 value={capacityFieldDrafts['capacity_planning.headroom_pct'] ?? String(settings.capacity_planning.headroom_pct)}
                 onChange={(e) => updateCapacityPlanning('headroom_pct', e.target.value)}
               />
@@ -4360,14 +4772,12 @@ export default function SettingsPage({
             </label>
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Generator CPU (cores)</span>
-                <span className="setting-desc">Baseline CPU available per load generator pod or machine</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.generator.cpu_cores')}>Generator CPU (cores)</label>
+                <span id={fieldDescId('capacity_planning.generator.cpu_cores')} className="setting-desc">Baseline CPU available per load generator pod or machine</span>
               </div>
-              <input {...fieldAccessibility('capacity_planning.generator.cpu_cores')} aria-label="Generator CPU (cores)"
+              <input id={fieldDomId('capacity_planning.generator.cpu_cores')} {...fieldAccessibility('capacity_planning.generator.cpu_cores', fieldDescId('capacity_planning.generator.cpu_cores'))} aria-label="Generator CPU (cores)"
                 className="settings-input settings-input-number"
-                type="number"
-                min={0.1}
-                step={0.1}
+                inputMode="decimal"
                 value={capacityFieldDrafts['capacity_planning.generator.cpu_cores'] ?? String(settings.capacity_planning.generator.cpu_cores)}
                 onChange={(e) => updateGenerator('cpu_cores', e.target.value)}
               />
@@ -4375,14 +4785,12 @@ export default function SettingsPage({
             {renderFieldIssues('capacity_planning.generator.cpu_cores')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Generator Memory (MB)</span>
-                <span className="setting-desc">Baseline memory available per load generator pod or machine</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.generator.memory_mb')}>Generator Memory (MB)</label>
+                <span id={fieldDescId('capacity_planning.generator.memory_mb')} className="setting-desc">Baseline memory available per load generator pod or machine</span>
               </div>
-              <input {...fieldAccessibility('capacity_planning.generator.memory_mb')} aria-label="Generator Memory (MB)"
+              <input id={fieldDomId('capacity_planning.generator.memory_mb')} {...fieldAccessibility('capacity_planning.generator.memory_mb', fieldDescId('capacity_planning.generator.memory_mb'))} aria-label="Generator Memory (MB)"
                 className="settings-input settings-input-number"
-                type="number"
-                min={1}
-                step={256}
+                inputMode="numeric"
                 value={capacityFieldDrafts['capacity_planning.generator.memory_mb'] ?? String(settings.capacity_planning.generator.memory_mb)}
                 onChange={(e) => updateGenerator('memory_mb', e.target.value)}
               />
@@ -4390,14 +4798,12 @@ export default function SettingsPage({
             {renderFieldIssues('capacity_planning.generator.memory_mb')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Generator Network (Mbps)</span>
-                <span className="setting-desc">Estimated network throughput budget per load generator</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.generator.network_mbps')}>Generator Network (Mbps)</label>
+                <span id={fieldDescId('capacity_planning.generator.network_mbps')} className="setting-desc">Estimated network throughput budget per load generator</span>
               </div>
-              <input {...fieldAccessibility('capacity_planning.generator.network_mbps')} aria-label="Generator Network (Mbps)"
+              <input id={fieldDomId('capacity_planning.generator.network_mbps')} {...fieldAccessibility('capacity_planning.generator.network_mbps', fieldDescId('capacity_planning.generator.network_mbps'))} aria-label="Generator Network (Mbps)"
                 className="settings-input settings-input-number"
-                type="number"
-                min={1}
-                step={50}
+                inputMode="numeric"
                 value={capacityFieldDrafts['capacity_planning.generator.network_mbps'] ?? String(settings.capacity_planning.generator.network_mbps)}
                 onChange={(e) => updateGenerator('network_mbps', e.target.value)}
               />
@@ -4405,14 +4811,12 @@ export default function SettingsPage({
             {renderFieldIssues('capacity_planning.generator.network_mbps')}
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Generator Max VUsers</span>
-                <span className="setting-desc">Planning ceiling for VUsers one generator should carry before headroom. Used for sizing and admission math; the hard runtime cap is each generator's own APEXLOAD_GENERATOR_MAX_VUSERS.</span>
+                <label className="setting-label" htmlFor={fieldDomId('capacity_planning.generator.max_vusers')}>Generator Max VUsers</label>
+                <span id={fieldDescId('capacity_planning.generator.max_vusers')} className="setting-desc">Planning ceiling for VUsers one generator should carry before headroom. Used for sizing and admission math; the hard runtime cap is each generator's own APEXLOAD_GENERATOR_MAX_VUSERS.</span>
               </div>
-              <input {...fieldAccessibility('capacity_planning.generator.max_vusers')} aria-label="Generator Max VUsers"
+              <input id={fieldDomId('capacity_planning.generator.max_vusers')} {...fieldAccessibility('capacity_planning.generator.max_vusers', fieldDescId('capacity_planning.generator.max_vusers'))} aria-label="Generator Max VUsers"
                 className="settings-input settings-input-number"
-                type="number"
-                min={1}
-                step={100}
+                inputMode="numeric"
                 value={capacityFieldDrafts['capacity_planning.generator.max_vusers'] ?? String(settings.capacity_planning.generator.max_vusers)}
                 onChange={(e) => updateGenerator('max_vusers', e.target.value)}
               />
@@ -4445,12 +4849,13 @@ export default function SettingsPage({
               {(settings.capacity_planning.reservations ?? []).map((reservation, index) => (
                 <div key={`reservation-${index}`}>
                   <div className="capacity-reservation-row setting-row">
-                    <select className="settings-input" aria-label="Reservation project" value={reservation.project_id} onChange={event => updateReservation(index, { project_id: event.target.value })}>
+                    <select {...fieldAccessibility(`capacity_planning.reservations.${index}.project_id`)} className="settings-input" aria-label="Reservation project" value={reservation.project_id} onChange={event => updateReservation(index, { project_id: event.target.value })}>
                       <option value="">Select project</option>
                       {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
                       {reservation.project_id && !projects.some(project => project.id === reservation.project_id) && <option value={reservation.project_id}>Unavailable project ({reservation.project_id})</option>}
                     </select>
                     <input
+                      {...fieldAccessibility(`capacity_planning.reservations.${index}.reserved_generators`)}
                       className="settings-input"
                       inputMode="numeric"
                       placeholder="Generators"
@@ -4459,6 +4864,7 @@ export default function SettingsPage({
                       onChange={event => updateCapacityDraftNumber(`capacity_planning.reservations.${index}.reserved_generators`, event.target.value, parsed => updateReservation(index, { reserved_generators: parsed }))}
                     />
                     <select
+                      {...fieldAccessibility(`capacity_planning.reservations.${index}.pool_id`)}
                       className="settings-input"
                       aria-label="Reservation pool"
                       value={reservation.pool_id ?? ''}
@@ -4475,6 +4881,7 @@ export default function SettingsPage({
                       )}
                     </select>
                     <input
+                      {...fieldAccessibility(`capacity_planning.reservations.${index}.window`)}
                       className="settings-input"
                       type="datetime-local"
                       aria-label="Reservation start"
@@ -4482,6 +4889,7 @@ export default function SettingsPage({
                       onChange={event => updateReservation(index, { starts_at: fromDatetimeLocal(event.target.value) })}
                     />
                     <input
+                      {...fieldAccessibility(`capacity_planning.reservations.${index}.window`)}
                       className="settings-input"
                       type="datetime-local"
                       aria-label="Reservation end"
@@ -4522,28 +4930,26 @@ export default function SettingsPage({
               </div>
               <div className="setting-row">
                 <div className="setting-info">
-                  <span className="setting-label">Retention Enabled</span>
-                  <span className="setting-desc">When enabled, dry-run and apply operations evaluate archived runs against the saved retention policy.</span>
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.enabled')}>Retention Enabled</label>
+                  <span id={fieldDescId('archive_retention.enabled')} className="setting-desc">When enabled, dry-run and apply operations evaluate archived runs against the saved retention policy.</span>
                 </div>
                 <label className="settings-checkbox-label">
-                  <input aria-label="Retention Enabled"
+                  <input id={fieldDomId('archive_retention.enabled')} aria-describedby={fieldDescId('archive_retention.enabled')} aria-label="Retention Enabled"
                     type="checkbox"
                     checked={settings.archive_retention.enabled}
                     onChange={event => updateArchiveRetention('enabled', event.target.checked)}
                   />
-                  Enabled
+                  <span>Enabled</span>
                 </label>
               </div>
               <div className="setting-row">
                 <div className="setting-info">
-                  <span className="setting-label">Default Retention Days</span>
-                  <span className="setting-desc">Archives older than this policy window become prune candidates unless a scoped policy matches first.</span>
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.default_retention_days')}>Default Retention Days</label>
+                  <span id={fieldDescId('archive_retention.default_retention_days')} className="setting-desc">Archives older than this policy window become prune candidates unless a scoped policy matches first.</span>
                 </div>
-                <input {...fieldAccessibility('archive_retention.default_retention_days')} aria-label="Default Retention Days"
+                <input id={fieldDomId('archive_retention.default_retention_days')} {...fieldAccessibility('archive_retention.default_retention_days', fieldDescId('archive_retention.default_retention_days'))} aria-label="Default Retention Days"
                   className="settings-input settings-input-number"
-                  type="number"
-                  min={1}
-                  step={1}
+                  inputMode="numeric"
                   value={capacityFieldDrafts['archive_retention.default_retention_days'] ?? String(settings.archive_retention.default_retention_days)}
                   onChange={event => updateArchiveRetention('default_retention_days', event.target.value)}
                 />
@@ -4551,14 +4957,12 @@ export default function SettingsPage({
               {renderFieldIssues('archive_retention.default_retention_days')}
               <div className="setting-row">
                 <div className="setting-info">
-                  <span className="setting-label">HAR Retention Days</span>
-                  <span className="setting-desc">Browser HAR artifacts can contain request and response bodies, so they use this shorter retention window.</span>
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.har_retention_days')}>HAR Retention Days</label>
+                  <span id={fieldDescId('archive_retention.har_retention_days')} className="setting-desc">Browser HAR artifacts can contain request and response bodies, so they use this shorter retention window.</span>
                 </div>
-                <input {...fieldAccessibility('archive_retention.har_retention_days')} aria-label="HAR Retention Days"
+                <input id={fieldDomId('archive_retention.har_retention_days')} {...fieldAccessibility('archive_retention.har_retention_days', fieldDescId('archive_retention.har_retention_days'))} aria-label="HAR Retention Days"
                   className="settings-input settings-input-number"
-                  type="number"
-                  min={1}
-                  step={1}
+                  inputMode="numeric"
                   value={capacityFieldDrafts['archive_retention.har_retention_days'] ?? String(settings.archive_retention.har_retention_days ?? 7)}
                   onChange={event => updateArchiveRetention('har_retention_days', event.target.value)}
                 />
@@ -4566,10 +4970,10 @@ export default function SettingsPage({
               {renderFieldIssues('archive_retention.har_retention_days')}
               <div className="setting-row">
                 <div className="setting-info">
-                  <span className="setting-label">HAR Artifact Directory</span>
-                  <span className="setting-desc">Optional runtime directory swept for retained browser HAR artifacts. Leave blank to use the controller default.</span>
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.har_artifact_dir')}>HAR Artifact Directory</label>
+                  <span id={fieldDescId('archive_retention.har_artifact_dir')} className="setting-desc">Optional runtime directory swept for retained browser HAR artifacts. Leave blank to use the controller default.</span>
                 </div>
-                <input aria-label="HAR Artifact Directory"
+                <input id={fieldDomId('archive_retention.har_artifact_dir')} aria-describedby={fieldDescId('archive_retention.har_artifact_dir')} aria-label="HAR Artifact Directory"
                   className="settings-input"
                   type="text"
                   value={settings.archive_retention.har_artifact_dir ?? ''}
@@ -4672,7 +5076,7 @@ export default function SettingsPage({
                         onClick={() => selectDomain(domain)}
                       >
                         <span>{domain.name}</span>
-                        <small>{projectCount} project{projectCount === 1 ? '' : 's'}{activeDomain?.id === domain.id ? ' | Active domain' : ''}</small>
+                        <small>{projectCount} project{projectCount === 1 ? '' : 's'} · {activeDomain?.id === domain.id ? 'Active workspace domain · Edit below' : 'Switch workspace domain'}</small>
                       </button>
                     )
                   })}
@@ -4682,6 +5086,7 @@ export default function SettingsPage({
               )}
               <div className="inline-create-row" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto' }}>
                 <input
+                  aria-label="New domain name"
                   className="settings-input"
                   value={newDomainName}
                   onChange={event => {
@@ -4729,12 +5134,12 @@ export default function SettingsPage({
 
             <div className="setting-row">
               <div className="setting-info">
-                <span className="setting-label">Selected Domain</span>
-                <span className="setting-desc">Rename the selected domain and maintain its administrative description.</span>
+                <label className="setting-label" htmlFor="settings-domain-edit-name">Selected Domain</label>
+                <span id={fieldDescId('domains.selected_name')} className="setting-desc">Rename the selected domain and maintain its administrative description.</span>
               </div>
               {selectedDomain ? (
                 <>
-                  <input id="settings-domain-edit-name" aria-label="Selected Domain"
+                  <input id="settings-domain-edit-name" aria-describedby={fieldDescId('domains.selected_name')} aria-label="Selected Domain"
                     className="settings-input"
                     value={domainDraftName}
                     onChange={event => {
@@ -4761,7 +5166,6 @@ export default function SettingsPage({
                   {domainDraftValidationError && <p className="settings-error-inline">{domainDraftValidationError}</p>}
                   {!canManageDomains && <p className="settings-error-inline">Current session can view domains but cannot change them.</p>}
                   <div className="settings-inline-actions">
-                    <button className="btn btn-secondary" type="button" disabled={!canManageDomains || policySaving} onClick={() => document.getElementById('settings-domain-edit-name')?.focus()}>Edit</button>
                     <button
                       className="btn btn-primary"
                       type="button"
@@ -4956,10 +5360,34 @@ export default function SettingsPage({
               <div className="settings-manager-summary">
                 <div>
                   <span className="setting-label">Releases</span>
-                  <span className="setting-desc">Release families belong to the project and are joined to every application. Create releases from the Release menu in the sidebar workspace picker.</span>
+                  <span className="setting-desc">Release families belong to the project and are joined to every application.</span>
                 </div>
                 <strong>{visibleManagedReleases.length}</strong>
               </div>
+              {activeApplication && (
+                <div className="inline-create-row">
+                  <FormField label="Release name" htmlFor="SettingsPage-newReleaseName"><input
+                    id="SettingsPage-newReleaseName"
+                    aria-label="Release name"
+                    className="settings-input"
+                    value={newReleaseName}
+                    onChange={event => {
+                      setNewReleaseName(event.target.value)
+                      setApplicationActionError('')
+                    }}
+                    placeholder="Create release, e.g. 2026.06"
+                    disabled={!canManageProjects || releaseCreateBusy}
+                  /></FormField>
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => { void createRelease() }}
+                    disabled={!newReleaseName.trim() || !canManageProjects || releaseCreateBusy}
+                  >
+                    Create release
+                  </button>
+                </div>
+              )}
               {visibleManagedReleases.length > 0 ? (
                 <div className="settings-release-list">
                   {visibleManagedReleases.map(release => (
@@ -5063,8 +5491,8 @@ export default function SettingsPage({
                       <span>{project.name}</span>
                       <small>
                         {selectedProject?.id === project.id
-                          ? 'Selected project · Edit below'
-                          : `${project.settings?.redaction_rules?.length || 0} custom rule${project.settings?.redaction_rules?.length === 1 ? '' : 's'}`}
+                          ? 'Active workspace project · Edit below'
+                          : `${project.settings?.redaction_rules?.length || 0} custom rule${project.settings?.redaction_rules?.length === 1 ? '' : 's'} · Switch workspace project`}
                       </small>
                     </button>
                   ))}
@@ -5094,7 +5522,6 @@ export default function SettingsPage({
               <label className="scenario-field"><span>Project name</span><input id="settings-project-edit-name" aria-label="Edit project name" className="settings-input" value={projectDraftName} disabled={!canManageProjects || projectDeleteBusy} onChange={event => { setProjectDraftName(event.target.value); setProjectActionError(''); setProjectActionMessage('') }} /></label>
               {projectDraftValidationError && <p className="settings-error-inline" role="alert">{projectDraftValidationError}</p>}
               <div className="settings-inline-actions">
-                <button className="btn btn-secondary" type="button" disabled={!canManageProjects || projectDeleteBusy} onClick={() => document.getElementById('settings-project-edit-name')?.focus()}>Edit</button>
                 <button className="btn btn-primary" type="button" disabled={!canManageProjects || !projectHasUnsavedChanges || !!projectDraftValidationError || policySaving || projectDeleteBusy} onClick={() => void saveProjectCompliance()}>Save</button>
                 <button className="btn btn-secondary" type="button" disabled={!projectHasUnsavedChanges || policySaving || projectDeleteBusy} onClick={discardProjectChanges}>Cancel</button>
                 <button className="btn btn-danger-outline" type="button" disabled={!canManageProjects || projectDeleteBusy} onClick={() => runGuarded(() => setConfirmDeleteProject(selectedProject))}>Delete</button>
@@ -5113,21 +5540,18 @@ export default function SettingsPage({
                   hidden={activeProjectSubsection !== 'limits'}
                 >
                   <div className="settings-group">
-                <div className="setting-row">
-                  <div className="setting-info">
-                    <span className="setting-label">Selected Project</span>
-                    <span className="setting-desc">Built-in token and PII scrubbing still runs globally. Add regex rules here only for project-specific payload shapes.</span>
+                <div className="settings-manager-summary">
+                  <div>
+                    <span className="setting-label">Active project: {selectedProject.name}</span>
+                    <span className="setting-desc">Project limits and pool quotas below apply to the active workspace project.</span>
                   </div>
-                  <input aria-label="Selected Project" disabled={!canManageProjects}
-                    className="settings-input"
-                    value={projectDraftName}
-                    onChange={event => {
-                      setProjectDraftName(event.target.value)
-                      setProjectActionError('')
-                      setProjectActionMessage('')
-                    }}
-                    placeholder="Project name"
-                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => (onDestinationChange ? selectDestination('projects') : runGuarded(() => setActiveProjectSubsection('catalog'), ['system-settings']))}
+                  >
+                    Rename or switch in Projects
+                  </button>
                 </div>
 
                 <div className="settings-subsection">
@@ -5141,10 +5565,10 @@ export default function SettingsPage({
 
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Project Max Concurrent Tests</span>
-                      <span className="setting-desc">Leave blank or set to 0 for no project-level concurrency cap.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('project.max_concurrent_tests')}>Project Max Concurrent Tests</label>
+                      <span id={fieldDescId('project.max_concurrent_tests')} className="setting-desc">Leave blank or set to 0 for no project-level concurrency cap.</span>
                     </div>
-                    <input aria-label="Project Max Concurrent Tests"
+                    <input id={fieldDomId('project.max_concurrent_tests')} aria-describedby={fieldDescId('project.max_concurrent_tests')} aria-label="Project Max Concurrent Tests"
                       className="settings-input"
                       inputMode="numeric"
                       value={projectDraftMaxConcurrentTests}
@@ -5159,10 +5583,10 @@ export default function SettingsPage({
 
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Project Max VUsers</span>
-                      <span className="setting-desc">Leave blank or set to 0 for no project-level VUser cap.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('project.max_vusers')}>Project Max VUsers</label>
+                      <span id={fieldDescId('project.max_vusers')} className="setting-desc">Leave blank or set to 0 for no project-level VUser cap.</span>
                     </div>
-                    <input aria-label="Project Max VUsers"
+                    <input id={fieldDomId('project.max_vusers')} aria-describedby={fieldDescId('project.max_vusers')} aria-label="Project Max VUsers"
                       className="settings-input"
                       inputMode="numeric"
                       value={projectDraftMaxVUsers}
@@ -5177,10 +5601,10 @@ export default function SettingsPage({
 
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Project Max VUsers Per Test</span>
-                      <span className="setting-desc">Reject any single test requesting more than this many VUsers. Blank or 0 = no per-test cap.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('project.max_vusers_per_test')}>Project Max VUsers Per Test</label>
+                      <span id={fieldDescId('project.max_vusers_per_test')} className="setting-desc">Reject any single test requesting more than this many VUsers. Blank or 0 = no per-test cap.</span>
                     </div>
-                    <input aria-label="Project Max VUsers Per Test"
+                    <input id={fieldDomId('project.max_vusers_per_test')} aria-describedby={fieldDescId('project.max_vusers_per_test')} aria-label="Project Max VUsers Per Test"
                       className="settings-input"
                       inputMode="numeric"
                       value={projectDraftMaxVUsersPerTest}
@@ -5195,10 +5619,10 @@ export default function SettingsPage({
 
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Project Max Test Duration (minutes)</span>
-                      <span className="setting-desc">Reject any single test longer than this many minutes. Blank or 0 = no duration cap.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('project.max_test_duration_minutes')}>Project Max Test Duration (minutes)</label>
+                      <span id={fieldDescId('project.max_test_duration_minutes')} className="setting-desc">Reject any single test longer than this many minutes. Blank or 0 = no duration cap.</span>
                     </div>
-                    <input aria-label="Project Max Test Duration (minutes)"
+                    <input id={fieldDomId('project.max_test_duration_minutes')} aria-describedby={fieldDescId('project.max_test_duration_minutes')} aria-label="Project Max Test Duration (minutes)"
                       className="settings-input"
                       inputMode="numeric"
                       value={projectDraftMaxTestDurationMinutes}
@@ -5219,17 +5643,10 @@ export default function SettingsPage({
                       canManage={canManageProjects}
                       onUpdate={updateProject}
                       onDirtyChange={setPoolQuotaDraftDirty}
+                      onEdit={clearProjectActionFeedback}
                       onUpdated={updated => {
                         commitSettingsProject(updated)
-                      }}
-                    />
-                  )}
-                  {selectedProject && (
-                    <ProjectTelemetryEvidenceCard
-                      project={selectedProject}
-                      canEdit={capabilityAllowed('manage_tests')}
-                      onUpdated={updated => {
-                        commitSettingsProject(updated)
+                        setProjectActionError('')
                       }}
                     />
                   )}
@@ -5494,8 +5911,17 @@ export default function SettingsPage({
                   hidden={activeProjectSubsection !== 'analysis'}
                 >
                   {activeSection === 'projects' && activeProjectSubsection === 'analysis' && (
-                    <ProjectAnalysisSettingsPanel key={selectedProject.id} projectId={selectedProject.id} projectName={selectedProject.name} canEdit={canManageProjects || canManageSystem}
-                      onSaved={analysis => commitSettingsProject({ ...selectedProject, settings: { ...selectedProject.settings, analysis } })} />
+                    <div className="settings-group">
+                      <ProjectAnalysisSettingsPanel key={selectedProject.id} projectId={selectedProject.id} projectName={selectedProject.name} canEdit={canManageProjects || canManageSystem}
+                        onSaved={analysis => commitSettingsProject({ ...selectedProject, settings: { ...selectedProject.settings, analysis } })} />
+                      <ProjectTelemetryEvidenceCard
+                        project={selectedProject}
+                        canEdit={capabilityAllowed('manage_tests')}
+                        onUpdated={updated => {
+                          commitSettingsProject(updated)
+                        }}
+                      />
+                    </div>
                   )}
                 </section>
 
@@ -5519,8 +5945,8 @@ export default function SettingsPage({
                       <button
                         className="btn btn-primary"
                         type="button"
-                        onClick={saveProjectCompliance}
-                        disabled={!projectHasUnsavedChanges || policySaving || Boolean(projectDraftValidationError) || !canManageProjects}
+                        onClick={() => { void saveProjectGovernancePanel() }}
+                        disabled={(!projectHasUnsavedChanges && !(activeProjectSubsection === 'limits' && poolQuotaDraftDirty)) || policySaving || (projectHasUnsavedChanges && Boolean(projectDraftValidationError)) || !canManageProjects}
                       >
                         {currentDestination.id === 'redaction' ? 'Save redaction rules' : 'Save Project Governance'}
                       </button>
@@ -5618,11 +6044,11 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Enable APEX platform graphs</span>
-                      <span className="setting-desc">Shows the Prometheus graph category when the server URL is configured.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('prometheus.enabled')}>Enable APEX platform graphs</label>
+                      <span id={fieldDescId('prometheus.enabled')} className="setting-desc">Shows the Prometheus graph category when the server URL is configured.</span>
                     </div>
                     <label className="settings-checkbox-label">
-                      <input aria-label="Enable APEX platform graphs"
+                      <input id={fieldDomId('prometheus.enabled')} aria-describedby={fieldDescId('prometheus.enabled')} aria-label="Enable APEX platform graphs"
                         type="checkbox"
                         checked={settings.prometheus.enabled}
                         onChange={event => updatePrometheus({ enabled: event.target.checked })}
@@ -5632,10 +6058,10 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Server URL</span>
-                      <span className="setting-desc">Backend-only Prometheus HTTP API base URL.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('prometheus.base_url')}>Server URL</label>
+                      <span id={fieldDescId('prometheus.base_url')} className="setting-desc">Backend-only Prometheus HTTP API base URL.</span>
                     </div>
-                    <input {...fieldAccessibility('prometheus.base_url')} aria-label="Prometheus server URL"
+                    <input id={fieldDomId('prometheus.base_url')} {...fieldAccessibility('prometheus.base_url', fieldDescId('prometheus.base_url'))} aria-label="Prometheus server URL"
                       className="settings-input cell-mono"
                       value={settings.prometheus.base_url}
                       onChange={event => updatePrometheus({ base_url: event.target.value })}
@@ -5645,26 +6071,23 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Timeout (seconds)</span>
-                      <span className="setting-desc">Maximum backend wait for each Prometheus query.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('prometheus.timeout_seconds')}>Timeout (seconds)</label>
+                      <span id={fieldDescId('prometheus.timeout_seconds')} className="setting-desc">Maximum backend wait for each Prometheus query.</span>
                     </div>
-                    <input {...fieldAccessibility('prometheus.timeout_seconds')} aria-label="Prometheus timeout (seconds)"
+                    <input id={fieldDomId('prometheus.timeout_seconds')} {...fieldAccessibility('prometheus.timeout_seconds', fieldDescId('prometheus.timeout_seconds'))} aria-label="Prometheus timeout (seconds)"
                       className="settings-input settings-input-number"
-                      type="number"
-                      min={1}
-                      max={60}
-                      step={1}
-                      value={settings.prometheus.timeout_seconds}
-                      onChange={event => updatePrometheus({ timeout_seconds: Number(event.target.value) })}
+                      inputMode="numeric"
+                      value={capacityFieldDrafts['prometheus.timeout_seconds'] ?? String(settings.prometheus.timeout_seconds)}
+                      onChange={event => updatePrometheusTimeout(event.target.value)}
                     />
                     {renderFieldIssues('prometheus.timeout_seconds')}
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Bearer token environment variable</span>
-                      <span className="setting-desc">Name of the controller environment variable containing the Prometheus bearer token. The token itself is never stored.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('prometheus.bearer_token_env_var')}>Bearer token environment variable</label>
+                      <span id={fieldDescId('prometheus.bearer_token_env_var')} className="setting-desc">Name of the controller environment variable containing the Prometheus bearer token. The token itself is never stored.</span>
                     </div>
-                    <input aria-label="Prometheus bearer token environment variable"
+                    <input id={fieldDomId('prometheus.bearer_token_env_var')} aria-describedby={fieldDescId('prometheus.bearer_token_env_var')} aria-label="Prometheus bearer token environment variable"
                       className="settings-input cell-mono"
                       value={settings.prometheus.bearer_token_env_var || ''}
                       onChange={event => updatePrometheus({ bearer_token_env_var: event.target.value })}
@@ -5673,11 +6096,11 @@ export default function SettingsPage({
                   </div>
                   <div className="setting-row">
                     <div className="setting-info">
-                      <span className="setting-label">Resolve label_values() options</span>
-                      <span className="setting-desc">Opt in to bounded, run-scoped datasource queries that populate variable pick-lists during import.</span>
+                      <label className="setting-label" htmlFor={fieldDomId('prometheus.allow_label_values')}>Resolve label_values() options</label>
+                      <span id={fieldDescId('prometheus.allow_label_values')} className="setting-desc">Opt in to bounded, run-scoped datasource queries that populate variable pick-lists during import.</span>
                     </div>
                     <label className="settings-checkbox-label">
-                      <input aria-label="Resolve label_values() options" type="checkbox" checked={settings.prometheus.allow_label_values} onChange={event => updatePrometheus({ allow_label_values: event.target.checked })} />
+                      <input id={fieldDomId('prometheus.allow_label_values')} aria-describedby={fieldDescId('prometheus.allow_label_values')} aria-label="Resolve label_values() options" type="checkbox" checked={settings.prometheus.allow_label_values} onChange={event => updatePrometheus({ allow_label_values: event.target.checked })} />
                       <span>Allowed</span>
                     </label>
                   </div>
@@ -5691,12 +6114,12 @@ export default function SettingsPage({
                     <div><span className="setting-label">OpenSearch traffic profiles</span><span className="setting-desc">Run guided, bounded date-histogram queries for production workload profiles.</span></div>
                     <strong>{settings.opensearch?.enabled ? 'Enabled' : 'Disabled'}</strong>
                   </div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Enable OpenSearch</span></div><label className="settings-checkbox-label"><input aria-label="Enable OpenSearch" type="checkbox" checked={Boolean(settings.opensearch?.enabled)} onChange={event => updateOpenSearch({ enabled: event.target.checked })} /><span>Enabled</span></label></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">OpenSearch server URL</span><span className="setting-desc">HTTPS is required for authenticated production connections.</span></div><input className="settings-input cell-mono" aria-label="OpenSearch server URL" value={settings.opensearch?.base_url || ''} onChange={event => updateOpenSearch({ base_url: event.target.value })} placeholder="https://opensearch.example.com" /></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Username</span></div><input className="settings-input" aria-label="OpenSearch username" value={settings.opensearch?.username || ''} onChange={event => updateOpenSearch({ username: event.target.value })} /></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Password environment variable</span><span className="setting-desc">Store only the environment-variable name, never the password.</span></div><input className="settings-input cell-mono" aria-label="OpenSearch password environment variable" value={settings.opensearch?.password_env_var || ''} onChange={event => updateOpenSearch({ password_env_var: event.target.value })} placeholder="APEXLOAD_OPENSEARCH_PASSWORD" /></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Bearer token environment variable</span><span className="setting-desc">Mutually exclusive with username/password authentication.</span></div><input className="settings-input cell-mono" aria-label="OpenSearch bearer token environment variable" value={settings.opensearch?.bearer_token_env_var || ''} onChange={event => updateOpenSearch({ bearer_token_env_var: event.target.value })} placeholder="APEXLOAD_OPENSEARCH_TOKEN" /></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">OpenSearch timeout (seconds)</span></div><input className="settings-input settings-input-number" aria-label="OpenSearch timeout seconds" type="number" min={1} max={60} value={settings.opensearch?.timeout_seconds || 10} onChange={event => updateOpenSearch({ timeout_seconds: Number(event.target.value) })} /></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('opensearch.enabled')}>Enable OpenSearch</label></div><label className="settings-checkbox-label"><input id={fieldDomId('opensearch.enabled')} aria-label="Enable OpenSearch" type="checkbox" checked={Boolean(settings.opensearch?.enabled)} onChange={event => updateOpenSearch({ enabled: event.target.checked })} /><span>Enabled</span></label></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('opensearch.base_url')}>OpenSearch server URL</label><span id={fieldDescId('opensearch.base_url')} className="setting-desc">HTTPS is required for authenticated production connections.</span></div><input id={fieldDomId('opensearch.base_url')} aria-describedby={fieldDescId('opensearch.base_url')} className="settings-input cell-mono" aria-label="OpenSearch server URL" value={settings.opensearch?.base_url || ''} onChange={event => updateOpenSearch({ base_url: event.target.value })} placeholder="https://opensearch.example.com" /></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('opensearch.username')}>Username</label></div><input id={fieldDomId('opensearch.username')} className="settings-input" aria-label="OpenSearch username" value={settings.opensearch?.username || ''} onChange={event => updateOpenSearch({ username: event.target.value })} /></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('opensearch.password_env_var')}>Password environment variable</label><span id={fieldDescId('opensearch.password_env_var')} className="setting-desc">Store only the environment-variable name, never the password.</span></div><input id={fieldDomId('opensearch.password_env_var')} aria-describedby={fieldDescId('opensearch.password_env_var')} className="settings-input cell-mono" aria-label="OpenSearch password environment variable" value={settings.opensearch?.password_env_var || ''} onChange={event => updateOpenSearch({ password_env_var: event.target.value })} placeholder="APEXLOAD_OPENSEARCH_PASSWORD" /></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('opensearch.bearer_token_env_var')}>Bearer token environment variable</label><span id={fieldDescId('opensearch.bearer_token_env_var')} className="setting-desc">Mutually exclusive with username/password authentication.</span></div><input id={fieldDomId('opensearch.bearer_token_env_var')} aria-describedby={fieldDescId('opensearch.bearer_token_env_var')} className="settings-input cell-mono" aria-label="OpenSearch bearer token environment variable" value={settings.opensearch?.bearer_token_env_var || ''} onChange={event => updateOpenSearch({ bearer_token_env_var: event.target.value })} placeholder="APEXLOAD_OPENSEARCH_TOKEN" /></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('opensearch.timeout_seconds')}>OpenSearch timeout (seconds)</label></div><input id={fieldDomId('opensearch.timeout_seconds')} {...fieldAccessibility('opensearch.timeout_seconds')} className="settings-input settings-input-number" aria-label="OpenSearch timeout (seconds)" inputMode="numeric" value={capacityFieldDrafts['opensearch.timeout_seconds'] ?? String(settings.opensearch?.timeout_seconds ?? 10)} onChange={event => updateOpenSearchTimeout(event.target.value)} />{renderFieldIssues('opensearch.timeout_seconds')}</div>
 </div></div><ConnectionDiagnostics provider="opensearch" revision={savedSettings.revision} saved={openSearchSaved} />
             </section>
             <section id="settings-integrations-panel-grafana" className="settings-subpanel" role="tabpanel" aria-labelledby="settings-integrations-tab-grafana" hidden={activeIntegrationSubsection !== 'grafana'}><div className="settings-group"><div className="settings-subsection">
@@ -5704,10 +6127,10 @@ export default function SettingsPage({
                     <div><span className="setting-label">Grafana datasource proxy</span><span className="setting-desc">Route imported panels through Grafana using their datasource UIDs.</span></div>
                     <strong>{settings.grafana?.enabled ? 'Enabled' : 'Disabled'}</strong>
                   </div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Enable Grafana proxy</span></div><label className="settings-checkbox-label"><input aria-label="Enable Grafana proxy" type="checkbox" checked={Boolean(settings.grafana?.enabled)} onChange={event => updateGrafana({ enabled: event.target.checked })} /><span>Enabled</span></label></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Grafana server URL</span></div><input {...fieldAccessibility('grafana.base_url')} className="settings-input cell-mono" aria-label="Grafana server URL" value={settings.grafana?.base_url || ''} onChange={event => updateGrafana({ base_url: event.target.value })} placeholder="https://grafana.example.com" />{renderFieldIssues('grafana.base_url')}</div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Service-account token environment variable</span></div><input className="settings-input cell-mono" aria-label="Grafana service-account token environment variable" value={settings.grafana?.service_account_token_env_var || ''} onChange={event => updateGrafana({ service_account_token_env_var: event.target.value })} placeholder="APEXLOAD_GRAFANA_TOKEN" /></div>
-                  <div className="setting-row"><div className="setting-info"><span className="setting-label">Grafana timeout (seconds)</span></div><input {...fieldAccessibility('grafana.timeout_seconds')} className="settings-input settings-input-number" aria-label="Grafana timeout seconds" type="number" min={1} max={60} step={1} value={settings.grafana?.timeout_seconds || 10} onChange={event => updateGrafana({ timeout_seconds: Number(event.target.value) })} />{renderFieldIssues('grafana.timeout_seconds')}</div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('grafana.enabled')}>Enable Grafana proxy</label></div><label className="settings-checkbox-label"><input id={fieldDomId('grafana.enabled')} aria-label="Enable Grafana proxy" type="checkbox" checked={Boolean(settings.grafana?.enabled)} onChange={event => updateGrafana({ enabled: event.target.checked })} /><span>Enabled</span></label></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('grafana.base_url')}>Grafana server URL</label></div><input id={fieldDomId('grafana.base_url')} {...fieldAccessibility('grafana.base_url')} className="settings-input cell-mono" aria-label="Grafana server URL" value={settings.grafana?.base_url || ''} onChange={event => updateGrafana({ base_url: event.target.value })} placeholder="https://grafana.example.com" />{renderFieldIssues('grafana.base_url')}</div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('grafana.service_account_token_env_var')}>Service-account token environment variable</label></div><input id={fieldDomId('grafana.service_account_token_env_var')} className="settings-input cell-mono" aria-label="Grafana service-account token environment variable" value={settings.grafana?.service_account_token_env_var || ''} onChange={event => updateGrafana({ service_account_token_env_var: event.target.value })} onBlur={() => markFieldsTouched('grafana.base_url')} placeholder="APEXLOAD_GRAFANA_TOKEN" /></div>
+                  <div className="setting-row"><div className="setting-info"><label className="setting-label" htmlFor={fieldDomId('grafana.timeout_seconds')}>Grafana timeout (seconds)</label></div><input id={fieldDomId('grafana.timeout_seconds')} {...fieldAccessibility('grafana.timeout_seconds')} className="settings-input settings-input-number" aria-label="Grafana timeout (seconds)" inputMode="numeric" value={capacityFieldDrafts['grafana.timeout_seconds'] ?? String(settings.grafana?.timeout_seconds ?? 10)} onChange={event => updateGrafanaTimeout(event.target.value)} />{renderFieldIssues('grafana.timeout_seconds')}</div>
 </div></div><ConnectionDiagnostics provider="grafana" revision={savedSettings.revision} saved={grafanaSaved} />
             </section>
             <section
@@ -5737,7 +6160,8 @@ export default function SettingsPage({
             >
               <div className="settings-group">
                 <PowerBIIntegrationPanel
-                  fieldIssues={field => settingsIssuesForField(validationIssues, field)}
+                  fieldIssues={field => (ALWAYS_VISIBLE_ISSUE_FIELDS.has(field) || touchedFields[field] || saveAttempted) ? settingsIssuesForField(validationIssues, field) : []}
+                  onFieldBlur={field => markFieldsTouched(field)}
                   value={settings.powerbi || { enabled: false }}
                   onChange={(next) => {
                     setSettings((prev) => ({ ...prev, powerbi: next }))
@@ -5789,80 +6213,100 @@ export default function SettingsPage({
                             placeholder="Perf Alerts"
                           />
                         </label>
-                        <label className="project-redaction-rule-field">
-                          <span>Format</span>
-                          <select
-                            className="settings-select"
-                            value={webhook.format}
-                            onChange={event => updateNotificationWebhook(index, { format: event.target.value as DashboardSystemSettings['notifications']['webhooks'][number]['format'] })}
-                          >
-                            {NOTIFICATION_FORMAT_OPTIONS.map(option => (
-                              <option key={option.value} value={option.value}>{option.label}</option>
-                            ))}
-                          </select>
-                        </label>
+                        <div>
+                          <label className="project-redaction-rule-field">
+                            <span>Format</span>
+                            <select
+                              {...fieldAccessibility(`notifications.webhooks.${index}.format`)}
+                              className="settings-select"
+                              value={webhook.format}
+                              onChange={event => updateNotificationWebhook(index, { format: event.target.value as DashboardSystemSettings['notifications']['webhooks'][number]['format'] })}
+                            >
+                              {NOTIFICATION_FORMAT_OPTIONS.map(option => (
+                                <option key={option.value} value={option.value}>{option.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          {renderFieldIssues(`notifications.webhooks.${index}.format`)}
+                        </div>
                       </div>
 
-                      <label className="project-redaction-rule-field">
-                        <span>Destination URL</span>
-                        <input
-                          className="settings-input"
-                          value={webhook.url}
-                          onChange={event => updateNotificationWebhook(index, { url: event.target.value })}
-                          placeholder={webhook.format === 'dynatrace' ? 'https://{environment}.live.dynatrace.com/api/v2/events/ingest' : webhook.format === 'grafana' ? 'https://grafana.example.com/api/annotations' : 'https://hooks.slack.com/services/...'}
-                        />
-                      </label>
+                      <div>
+                        <label className="project-redaction-rule-field">
+                          <span>Destination URL</span>
+                          <input
+                            {...fieldAccessibility(`notifications.webhooks.${index}.url`)}
+                            className="settings-input"
+                            value={webhook.url}
+                            onChange={event => updateNotificationWebhook(index, { url: event.target.value })}
+                            placeholder={webhook.format === 'dynatrace' ? 'https://{environment}.live.dynatrace.com/api/v2/events/ingest' : webhook.format === 'grafana' ? 'https://grafana.example.com/api/annotations' : 'https://hooks.slack.com/services/...'}
+                          />
+                        </label>
+                        {renderFieldIssues(`notifications.webhooks.${index}.url`)}
+                      </div>
 
                       {webhook.format === 'grafana' && (
-                        <label className="project-redaction-rule-field">
-                          <span>Grafana service account token</span>
-                          <input
-                            className="settings-input"
-                            type="password"
-                            value={webhook.api_token || ''}
-                            onChange={event => updateNotificationWebhook(index, { api_token: event.target.value, has_api_token: webhook.has_api_token })}
-                            placeholder={webhook.has_api_token ? 'Configured; enter a new token to rotate' : 'glsa_...'}
-                          />
-                          <span>{webhook.has_api_token ? 'A token is configured and hidden. Enter a new value only when rotating it.' : 'Token is write-only and will not be shown after saving. Annotations are tagged apexload and run:<id>.'}</span>
-                        </label>
+                        <div>
+                          <label className="project-redaction-rule-field">
+                            <span>Grafana service account token</span>
+                            <input
+                              {...fieldAccessibility(`notifications.webhooks.${index}.api_token`)}
+                              className="settings-input"
+                              type="password"
+                              value={webhook.api_token || ''}
+                              onChange={event => updateNotificationWebhook(index, { api_token: event.target.value, has_api_token: webhook.has_api_token })}
+                              placeholder={webhook.has_api_token ? 'Configured; enter a new token to rotate' : 'glsa_...'}
+                            />
+                            <span>{webhook.has_api_token ? 'A token is configured and hidden. Enter a new value only when rotating it.' : 'Token is write-only and will not be shown after saving. Annotations are tagged apexload and run:<id>.'}</span>
+                          </label>
+                          {renderFieldIssues(`notifications.webhooks.${index}.api_token`)}
+                        </div>
                       )}
 
                       {webhook.format === 'dynatrace' && (
                         <div className="project-redaction-rule-grid">
-                          <label className="project-redaction-rule-field">
-                            <span>Dynatrace API Token</span>
-	                            <input
-	                              className="settings-input"
-	                              type="password"
-	                              value={webhook.api_token || ''}
-	                              onChange={event => updateNotificationWebhook(index, { api_token: event.target.value, has_api_token: webhook.has_api_token })}
-	                              placeholder={webhook.has_api_token ? 'Configured; enter a new token to rotate' : 'dt0c01...'}
-	                            />
-	                            <span>{webhook.has_api_token ? 'A token is configured and hidden. Enter a new value only when rotating it.' : 'Token is write-only and will not be shown after saving.'}</span>
-	                            {webhook.api_token && (
-	                              <button
-	                                className="btn btn-sm btn-ghost"
-	                                type="button"
-	                                onClick={() => updateNotificationWebhook(index, { api_token: '' })}
-	                              >
-	                                Clear Entry
-	                              </button>
-	                            )}
-	                          </label>
-                          <label className="project-redaction-rule-field">
-                            <span>Event Timeout (minutes)</span>
-                            <input
-                              className="settings-input"
-                              type="number"
-                              min="0"
-                              max="360"
-                              value={webhook.timeout_minutes ?? ''}
-                              onChange={event => updateNotificationWebhook(index, {
-                                timeout_minutes: event.target.value.trim() === '' ? undefined : Number(event.target.value),
-                              })}
-                              placeholder="15"
-                            />
-                          </label>
+                          <div>
+                            <label className="project-redaction-rule-field">
+                              <span>Dynatrace API Token</span>
+                              <input
+                                {...fieldAccessibility(`notifications.webhooks.${index}.api_token`)}
+                                className="settings-input"
+                                type="password"
+                                value={webhook.api_token || ''}
+                                onChange={event => updateNotificationWebhook(index, { api_token: event.target.value, has_api_token: webhook.has_api_token })}
+                                placeholder={webhook.has_api_token ? 'Configured; enter a new token to rotate' : 'dt0c01...'}
+                              />
+                              <span>{webhook.has_api_token ? 'A token is configured and hidden. Enter a new value only when rotating it.' : 'Token is write-only and will not be shown after saving.'}</span>
+                              {webhook.api_token && (
+                                <button
+                                  className="btn btn-sm btn-ghost"
+                                  type="button"
+                                  onClick={() => updateNotificationWebhook(index, { api_token: '' })}
+                                >
+                                  Clear Entry
+                                </button>
+                              )}
+                            </label>
+                            {renderFieldIssues(`notifications.webhooks.${index}.api_token`)}
+                          </div>
+                          <div>
+                            <label className="project-redaction-rule-field">
+                              <span>Event Timeout (minutes)</span>
+                              <input
+                                {...fieldAccessibility(`notifications.webhooks.${index}.timeout_minutes`)}
+                                className="settings-input"
+                                type="number"
+                                min="0"
+                                max="360"
+                                value={webhook.timeout_minutes ?? ''}
+                                onChange={event => updateNotificationWebhook(index, {
+                                  timeout_minutes: event.target.value.trim() === '' ? undefined : Number(event.target.value),
+                                })}
+                                placeholder="15"
+                              />
+                            </label>
+                            {renderFieldIssues(`notifications.webhooks.${index}.timeout_minutes`)}
+                          </div>
                           <label className="project-redaction-rule-field project-redaction-rule-field-wide">
                             <span>Entity Selector</span>
                             <input
@@ -5898,16 +6342,16 @@ export default function SettingsPage({
 
                       <div className="setting-row">
                         <div className="setting-info">
-                          <span className="setting-label">Enabled</span>
-                          <span className="setting-desc">Disable the target without removing the stored destination.</span>
+                          <label className="setting-label" htmlFor={fieldDomId(`notifications.webhooks.${index}.enabled`)}>Enabled</label>
+                          <span id={fieldDescId(`notifications.webhooks.${index}.enabled`)} className="setting-desc">Disable the target without removing the stored destination.</span>
                         </div>
                         <label className="settings-toggle">
-                          <input aria-label={`Enable notification route ${index + 1}`}
+                          <input id={fieldDomId(`notifications.webhooks.${index}.enabled`)} aria-describedby={fieldDescId(`notifications.webhooks.${index}.enabled`)} aria-label={`Enable notification route ${index + 1}`}
                             type="checkbox"
                             checked={webhook.enabled}
                             onChange={event => updateNotificationWebhook(index, { enabled: event.target.checked })}
                           />
-                          <span>{webhook.enabled ? 'Enabled' : 'Disabled'}</span>
+                          <span>Enabled</span>
                         </label>
                       </div>
                     </div>

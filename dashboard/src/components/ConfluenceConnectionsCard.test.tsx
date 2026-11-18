@@ -26,6 +26,9 @@ describe('ConfluenceConnectionsCard', () => {
     await act(async () => root.render(<ConfluenceConnectionsCard projectId="p1" canManage />))
     await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent==='Add Confluence connection')!.click())
     expect(container.textContent).toContain('API token project-secret reference')
+    expect(container.querySelector('input[type="password"]')).toBeNull()
+    const tokenRefInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('API token project-secret reference'))?.querySelector('input')
+    expect(tokenRefInput?.type).toBe('text')
     expect(container.textContent).toContain('APEXLOAD_PUBLIC_URL')
     const auto=Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))[1]
     expect(auto.disabled).toBe(true)

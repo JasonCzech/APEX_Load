@@ -16,6 +16,7 @@ interface Props {
   ) => Promise<Project>
   onUpdated?: (project: Project) => void
   onDirtyChange?: (dirty: boolean) => void
+  onEdit?: () => void
 }
 
 export interface ProjectPoolQuotasDraftController {
@@ -53,6 +54,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
   onUpdate,
   onUpdated,
   onDirtyChange,
+  onEdit,
 }, ref) {
   const fleetApi = useFleetApi()
   const projectApi = useProjectApi()
@@ -66,6 +68,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
   const rowsRef = useRef(rows)
   const baselineRowsRef = useRef(baselineRows)
   const baselineProjectIdRef = useRef(project.id)
+  const busyRef = useRef(false)
   rowsRef.current = rows
   baselineRowsRef.current = baselineRows
 
@@ -109,13 +112,26 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
   const addRow = (poolID: string) => {
     if (!poolID || usedPools.has(poolID)) return
     setRows(prev => [...prev, { pool_id: poolID, max_vusers: '', max_concurrent_tests: '' }])
+    setError(null)
     setMessage(null)
+    onEdit?.()
   }
-  const updateRow = (idx: number, patch: Partial<QuotaRow>) =>
+  const updateRow = (idx: number, patch: Partial<QuotaRow>) => {
     setRows(prev => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)))
-  const removeRow = (idx: number) => setRows(prev => prev.filter((_, i) => i !== idx))
+    setError(null)
+    setMessage(null)
+    onEdit?.()
+  }
+  const removeRow = (idx: number) => {
+    setRows(prev => prev.filter((_, i) => i !== idx))
+    setError(null)
+    setMessage(null)
+    onEdit?.()
+  }
 
 	const save = useCallback(async (baseProject?: Project): Promise<boolean> => {
+    if (busyRef.current) return false
+    busyRef.current = true
     setBusy(true)
     setError(null)
     setMessage(null)
@@ -152,6 +168,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
       setError(err instanceof ApiError ? err.message : 'Failed to save pool quotas.')
       return false
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
 	}, [onUpdate, onUpdated, project, projectApi.updateProject, rows])
@@ -162,7 +179,8 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
     setRows(next)
     setError(null)
     setMessage(null)
-  }, [])
+    onEdit?.()
+  }, [onEdit])
 
   useImperativeHandle(ref, () => ({
     isDirty: () => !rowsEqual(rowsRef.current, baselineRowsRef.current),

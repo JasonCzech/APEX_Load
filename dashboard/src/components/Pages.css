@@ -6345,12 +6345,6 @@
   gap: 8px;
 }
 
-.settings-tabbed-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
 .settings-section-toggle {
   width: fit-content;
   max-width: 100%;
@@ -8517,13 +8511,6 @@ col.results-actions-col {
 .settings-danger-zone-copy .setting-desc {
   margin: 0;
 }
-.settings-task-navigation { display: flex; flex-direction: column; gap: 16px; width: 230px; min-width: 0; }
-.settings-task-navigation h3 { font-size: 12px; margin: 0 0 6px; color: var(--text-secondary); }
-.settings-task-navigation button { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: var(--text-primary); padding: 8px 10px; border-radius: 6px; cursor: pointer; }
-.settings-task-navigation button[aria-current='page'] { background: var(--bg-tertiary); box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
-.settings-navigation-search { display: grid; gap: 6px; }
-.settings-navigation-search input { width: 100%; min-width: 0; }
-.settings-tabbed-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; align-items: start; }
 .settings-main { min-width: 0; }
 .settings-task-heading { margin-bottom: 20px; }
 .settings-task-heading p { margin: 6px 0; }
@@ -8532,16 +8519,11 @@ col.results-actions-col {
 .settings-workspace .settings-grid, .settings-workspace .settings-group { display: block; }
 .settings-workspace .setting-row { margin-bottom: 12px; }
 .settings-resource-editor { padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-secondary); }
-@media (max-width: 1100px) { .settings-tabbed-layout { grid-template-columns: minmax(0, 1fr); } .settings-task-navigation { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); } .settings-navigation-search { grid-column: 1 / -1; } }
 
-.settings-browse-button { display: none; }
 .monitor-context-actions { margin-bottom: 16px; flex-wrap: wrap; }
 .monitor-context-actions > span { flex-basis: 100%; color: var(--text-secondary); }
-@media (max-width: 1100px) { .settings-browse-button { display: block; width: 100%; text-align: left; } .settings-task-navigation:not(.is-open) { display: none; } }
 
 .settings-page [hidden] { display: none !important; }
-.settings-task-navigation { position: sticky; top: 100px; max-height: calc(100vh - 125px); overflow-y: auto; padding-right: 6px; }
-@media (max-width: 1100px) { .settings-task-navigation { position: static; max-height: 55vh; } }
 
 .settings-commitments .access-data-table {
   min-width: 680px;

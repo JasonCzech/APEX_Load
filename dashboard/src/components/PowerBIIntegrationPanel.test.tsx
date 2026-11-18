@@ -111,4 +111,26 @@ describe('PowerBIIntegrationPanel', () => {
     expect(mocks.recreatePowerBIDataset).toHaveBeenCalledTimes(1)
     expect(container.textContent).toContain('recreated (schema v1)')
   })
+
+  it('surfaces group credentials issues and reports per-field blur callbacks', async () => {
+    const onFieldBlur = vi.fn()
+    await act(async () => {
+      root.render(
+        <PowerBIIntegrationPanel
+          value={baseSettings}
+          onChange={vi.fn()}
+          fieldIssues={field => field === 'powerbi.credentials' ? ['Power BI publishing requires a tenant ID, client ID, client secret environment variable, and workspace ID.'] : []}
+          onFieldBlur={onFieldBlur}
+        />,
+      )
+    })
+    expect(container.querySelector('#settings-issue-powerbi\\.credentials')?.textContent).toContain('tenant ID')
+
+    const workspaceInput = container.querySelector<HTMLInputElement>('input[aria-label="Power BI workspace ID"]')!
+    await act(async () => {
+      workspaceInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(onFieldBlur).toHaveBeenCalledWith('powerbi.credentials')
+    expect(onFieldBlur).toHaveBeenCalledWith('powerbi.workspace_id')
+  })
 })

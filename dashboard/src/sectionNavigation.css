@@ -11,16 +11,39 @@ body a.btn {
   text-decoration: none;
 }
 
-/* Settings section list: a card with grouped rows. */
+/* Settings layout & section list: a card with grouped rows. */
+body .settings-tabbed-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
 @media (min-width: 1101px) {
   body .settings-tabbed-layout:not(.navigation-collapsed) {
     grid-template-columns: 264px minmax(0, 1fr);
   }
+
+  body .settings-tabbed-layout.navigation-collapsed .settings-task-navigation {
+    display: none;
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation {
+    position: sticky;
+    top: 64px;
+    max-height: var(--section-nav-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+    max-height: var(--section-nav-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
 }
 
 body :is(.settings-task-navigation, .section-nav) {
+  display: flex;
+  flex-direction: column;
   gap: 0;
   width: auto;
+  min-width: 0;
   padding: 0 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -29,6 +52,7 @@ body :is(.settings-task-navigation, .section-nav) {
 }
 
 body .settings-task-navigation .settings-navigation-search {
+  display: grid;
   gap: 8px;
   padding: 16px;
   border-bottom: 1px solid var(--border);
@@ -38,7 +62,36 @@ body .settings-task-navigation .settings-navigation-search {
 }
 
 body .settings-task-navigation .settings-navigation-search input {
+  width: 100%;
+  min-width: 0;
   font-weight: 400;
+}
+
+body .settings-task-navigation .settings-readonly-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+body .settings-task-navigation .settings-readonly-groups[open]::details-content {
+  display: contents;
+}
+
+body .settings-task-navigation .settings-readonly-groups summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style-position: inside;
+  padding: 0 16px;
+  margin-bottom: 4px;
+}
+
+body .settings-task-navigation .settings-nav-related {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
 }
 
 body :is(.settings-task-navigation, .section-nav) > :is(div, nav) {
@@ -111,8 +164,9 @@ body :is(.settings-task-navigation, .section-nav) .settings-nav-elsewhere::after
   content: ' \2192' / '';
 }
 
-/* The show/hide control for the list is a quiet text action. */
+/* On wide screens the navigation column stays open; on <=1100px the drawer button reveals it. */
 body .settings-tabbed-layout .settings-browse-button {
+  display: none;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -169,6 +223,10 @@ body .section-layout {
 body :is(.section-layout, .settings-tabbed-layout) > .section-nav {
   position: sticky;
   top: 64px;
+  max-height: var(--section-nav-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+  max-height: var(--section-nav-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 body .section-layout > .section-layout-main {
@@ -243,8 +301,10 @@ body .help-columns {
 body .help-columns > .help-sidebar {
   position: sticky;
   top: 64px;
-  max-height: var(--help-sidebar-max-height, calc(100vh - 96px));
+  max-height: var(--help-sidebar-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+  max-height: var(--help-sidebar-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 @media (max-width: 1100px) {
@@ -252,10 +312,8 @@ body .help-columns > .help-sidebar {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Narrow screens: the section list becomes one scrolling row above the
-     content (Settings, Access and Help alike), so the content starts near the
-     top instead of below a 340 px list. The current item keeps its indicator. */
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) {
+  /* Narrow screens: Help, Access and Shared assets collapse their side nav to one scrolling row. */
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) {
     position: static;
     display: flex;
     flex-direction: row;
@@ -268,7 +326,7 @@ body .help-columns > .help-sidebar {
     overscroll-behavior-x: contain;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) :is(div, nav, ul, li) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(div, nav, ul, li) {
     display: flex;
     flex: 0 0 auto;
     flex-direction: row;
@@ -278,11 +336,11 @@ body .help-columns > .help-sidebar {
     gap: 0;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) > :is(div, nav) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) > :is(div, nav) {
     padding: 4px 4px 4px 0;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) > :is(div, nav) + :is(div, nav),
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) > :is(div, nav) + :is(div, nav),
   body .section-nav .help-article-group + .help-article-group {
     margin: 0;
     padding-top: 4px;
@@ -290,12 +348,12 @@ body .help-columns > .help-sidebar {
     border-left: 1px solid var(--border-subtle);
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) :is(h2, h3, h4) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(h2, h3, h4) {
     margin: 0 4px 0 12px;
     white-space: nowrap;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) :is(button, a) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(button, a) {
     width: auto;
     min-height: 40px;
     padding: 8px 12px;
@@ -303,26 +361,73 @@ body .help-columns > .help-sidebar {
     box-shadow: inset 0 -3px 0 transparent;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .settings-task-navigation) :is(button, a)[aria-current='page'] {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(button, a)[aria-current='page'] {
     box-shadow: inset 0 -3px 0 var(--brand-highlight, var(--accent));
   }
 
-  /* Outranks the older grid rule for the opened Settings list. */
-  body .settings-tabbed-layout > .settings-task-navigation.is-open {
+  /* Settings navigation collapses behind an accessible disclosure toggle at <= 1100px. */
+  body .settings-tabbed-layout > button.btn.btn-secondary.settings-browse-button:not([hidden]) {
     display: flex;
-  }
-
-  body .settings-tabbed-layout > .settings-task-navigation .settings-navigation-search {
-    flex: 0 0 220px;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 40px;
     padding: 8px 12px;
-    border-bottom: 0;
-    border-right: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-card);
+    box-shadow: none;
+    color: var(--accent-text);
+    text-align: left;
   }
-}
 
-/* Every section list sticks at the same offset, aligned with the content title. */
-body .settings-tabbed-layout > .settings-task-navigation {
-  top: 64px;
+  body .settings-tabbed-layout > button.btn.btn-secondary.settings-browse-button:not([hidden]):hover:not(:disabled) {
+    border-color: var(--accent-hover);
+    background: var(--bg-hover);
+    box-shadow: none;
+    color: var(--accent-hover);
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation:not(.is-open) {
+    display: none;
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation.is-open:not([hidden]) {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    align-items: start;
+    width: 100%;
+    max-height: min(55vh, 380px);
+    max-height: min(55dvh, 380px);
+    padding-bottom: 12px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation.is-open .settings-navigation-search,
+  body .settings-tabbed-layout > .settings-task-navigation.is-open .settings-nav-related {
+    grid-column: 1 / -1;
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation.is-open .settings-readonly-groups {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation.is-open .settings-readonly-groups > summary {
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
+
+  body .settings-tabbed-layout > .settings-task-navigation.is-open > :is(div, nav) + :is(div, nav) {
+    border-top: 0;
+  }
 }
 
 /* Help groups articles inside one nav; separate the groups like other lists. */
