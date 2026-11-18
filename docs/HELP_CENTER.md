@@ -256,7 +256,7 @@ Check Domain, Project, Application and Release in the sidebar. Then check filter
 
 ### Missing secrets or unexpanded templates
 
-Replay one user and inspect the failing action. Check namespace spelling, extractor matches and secret status in the selected project. An imported literal credential and a project secret have different disclosure behavior. Do not add real secrets to help requests or logs. Resolve the binding with an authorized human workflow; see [Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
+Replay one user and inspect the failing action. Check namespace spelling, extractor matches and secret status in the selected project. A blocker that lists `bound value(s) not set: NAME:field` means the secret exists but lacks that bound value (or an application override lacks it); add it with **Edit bound values** in Shared assets → Secrets. An imported literal credential and a project secret have different disclosure behavior. Do not add real secrets to help requests or logs. Resolve the binding with an authorized human workflow; see [Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
 
 ### Recording agent will not pair
 

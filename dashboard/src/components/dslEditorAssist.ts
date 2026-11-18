@@ -636,8 +636,13 @@ function describeBase(namespace: string, rest: string, trimmed: string, model: S
     }
     case 'var':
       return { title: `var.${rest}`, detail: 'Runtime variable — set by an extractor, capture, or session variable during the run.', status: 'info' }
-    case 'secret':
+    case 'secret': {
+      const separator = rest.indexOf(':')
+      if (separator > 0) {
+        return { title: `secret.${rest}`, detail: `Bound value of secret ${rest.slice(0, separator)}. Plain text, shown in run evidence.`, status: 'info' }
+      }
       return { title: `secret.${rest}`, detail: 'Secret reference — resolved from the secret store at run time (value masked).', status: 'info' }
+    }
     case 'env':
       return {
         title: `env.${rest}`,

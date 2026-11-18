@@ -74,7 +74,7 @@ export function ActionBodyWorkspace({ action, index, path, parameters, script, o
     view.focus()
   }
   const extensions = useMemo(() => [apexCodeMirrorTheme, EditorView.contentAttributes.of({ 'aria-label': 'Request body', 'aria-describedby': 'request-body-keyboard-hint' }), EditorView.lineWrapping, ...(syntax === 'json' ? [json()] : syntax === 'xml' ? [xml()] : []), autocompletion({ override: [context => {
-    const match = context.matchBefore(/{{[\w.()]*/)
+    const match = context.matchBefore(/{{[\w.():]*/)
     return match ? { from: match.from + 2, options: completions } : null
   }] })], [completions, syntax])
   const validate = () => {

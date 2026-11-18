@@ -8,6 +8,15 @@ import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGua
 import { type ProjectSecretMetadata, type ProjectSecretUsage } from '../types/secrets'
 import { getErrorMessage } from '../utils/errorUtils'
 import { isValidSecretBindingName } from './secretBindingUtils'
+import SecretBoundValuesEditor from './SecretBoundValuesEditor'
+import {
+  boundValueDrafts,
+  boundValueDraftsIssue,
+  sameBoundValues,
+  secretBoundValueReference,
+  toBoundValues,
+  type BoundValueDraft,
+} from './secretBoundValues'
 import './ProjectSecretsPanel.css'
 import { formatDateTime } from '../utils/dateTime'
 import EmptyState from './ux/EmptyState'
@@ -21,6 +30,28 @@ interface Props {
   canCreate: boolean
   canRotate: boolean
   onCountChange?: (count: number) => void
+}
+
+/** A secret's plain bound values, each with a button that copies its script reference. */
+function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetadata; onCopied: (reference: string) => void }) {
+  if (!secret.bound_values?.length) return null
+  return <ul className="project-secret-bound-values" aria-label={`Bound values of ${secret.name}`}>{secret.bound_values.map(item => {
+    const reference = secretBoundValueReference(secret.name, item.name)
+    return <li key={item.name}>
+      <code>{item.name}: {item.value}</code>
+      <button
+        className="btn btn-ghost btn-sm"
+        type="button"
+        title={`Copy ${reference}`}
+        aria-label={`Copy reference ${reference}`}
+        onClick={() => {
+          void navigator.clipboard?.writeText(reference).then(() => onCopied(reference), () => undefined)
+        }}
+      >
+        Copy reference
+      </button>
+    </li>
+  })}</ul>
 }
 
 type SecretReconciliation = {
@@ -86,11 +117,17 @@ export default function ProjectSecretsPanel({
   const [writable, setWritable] = useState(false)
   const [createSupported, setCreateSupported] = useState(false)
   const [replaceSupported, setReplaceSupported] = useState(false)
+  const [boundValuesSupported, setBoundValuesSupported] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busyName, setBusyName] = useState('')
   const [usageLoadingName, setUsageLoadingName] = useState('')
   const [newName, setNewName] = useState('')
   const [newValue, setNewValue] = useState('')
+  const [newBoundValues, setNewBoundValues] = useState<BoundValueDraft[]>([])
+  const [rotateBoundValues, setRotateBoundValues] = useState<BoundValueDraft[] | null>(null)
+  const [editBoundName, setEditBoundName] = useState('')
+  const [editBoundValues, setEditBoundValues] = useState<BoundValueDraft[]>([])
+  const [editBoundAcknowledged, setEditBoundAcknowledged] = useState(false)
   const [rotateName, setRotateName] = useState('')
   const [rotateValue, setRotateValue] = useState('')
   const [rotationAcknowledged, setRotationAcknowledged] = useState(false)
@@ -157,6 +194,7 @@ export default function ProjectSecretsPanel({
       setWritable(response.capabilities?.writable ?? false)
       setCreateSupported(response.capabilities?.create_supported ?? response.capabilities?.writable ?? false)
       setReplaceSupported(response.capabilities?.replace_supported ?? response.capabilities?.writable ?? false)
+      setBoundValuesSupported(response.capabilities?.bound_values_supported ?? false)
       onCountChange?.(next.length)
       return next
     } catch (err: unknown) {
@@ -180,6 +218,7 @@ export default function ProjectSecretsPanel({
     setWritable(false)
     setCreateSupported(false)
     setReplaceSupported(false)
+    setBoundValuesSupported(false)
     setLoading(true)
     activeMutationRef.current = null
     committedSecretsRef.current.clear()
@@ -187,6 +226,11 @@ export default function ProjectSecretsPanel({
     setUsageLoadingName('')
     setNewName('')
     setNewValue('')
+    setNewBoundValues([])
+    setRotateBoundValues(null)
+    setEditBoundName('')
+    setEditBoundValues([])
+    setEditBoundAcknowledged(false)
     setRotateName('')
     setRotateValue('')
     setRotationAcknowledged(false)
@@ -251,6 +295,8 @@ export default function ProjectSecretsPanel({
     if (secrets.some(secret => secret.name === normalizedNewName && (!applicationId || sourceScopeByName[secret.name] === 'application'))) return 'This secret already exists. Use Rotate to replace its value.'
     return ''
   }, [newName, normalizedNewName, secrets, applicationId, sourceScopeByName])
+  const newBoundValuesIssue = boundValueDraftsIssue(newBoundValues, normalizedNewName)
+  const overridesProjectSecret = Boolean(applicationId && normalizedNewName && sourceScopeByName[normalizedNewName] === 'project')
 
   const reconcileSecretOutcome = async (pending: SecretReconciliation): Promise<boolean> => {
     const refreshed = await load()
@@ -282,6 +328,7 @@ export default function ProjectSecretsPanel({
     if (pending.operation === 'create') {
       setNewName('')
       setNewValue('')
+      setNewBoundValues([])
     } else {
       setRotateName('')
       setRotateValue('')
@@ -291,7 +338,9 @@ export default function ProjectSecretsPanel({
   }
 
   const createSecret = async (): Promise<boolean> => {
-    if (activeMutationRef.current || !normalizedNewName || !newValue || nameError || !canCreate || !writable || !createSupported) return false
+    if (activeMutationRef.current || !normalizedNewName || !newValue || nameError || newBoundValuesIssue || !canCreate || !writable || !createSupported) return false
+    const boundValues = boundValuesSupported ? toBoundValues(newBoundValues) : []
+    const write = { name: normalizedNewName, value: newValue, ...(boundValues.length ? { bound_values: boundValues } : {}) }
     const targetProjectId = scopeId
     const operation = { id: ++mutationSequenceRef.current, projectId: targetProjectId }
     activeMutationRef.current = operation
@@ -301,8 +350,8 @@ export default function ProjectSecretsPanel({
     setLoadError(false)
     try {
       const response = applicationId
-        ? await api.createApplicationSecrets(targetProjectId, [{ name: normalizedNewName, value: newValue }])
-        : await api.createProjectSecrets(targetProjectId, [{ name: normalizedNewName, value: newValue }])
+        ? await api.createApplicationSecrets(targetProjectId, [write])
+        : await api.createProjectSecrets(targetProjectId, [write])
       if (activeProjectIdRef.current !== targetProjectId || activeMutationRef.current !== operation) return false
       const committed = response.secrets || (response.secret ? [response.secret] : [])
       if (committed.length > 0) {
@@ -317,6 +366,7 @@ export default function ProjectSecretsPanel({
       }
       setNewName('')
       setNewValue('')
+      setNewBoundValues([])
       setMessage(`${normalizedNewName} was created. Its value cannot be viewed from the dashboard.`)
       await load()
       return true
@@ -330,6 +380,7 @@ export default function ProjectSecretsPanel({
         setSecrets(current => [...current.filter(secret => secret.name !== committed.name), committed].sort((left, right) => left.name.localeCompare(right.name)))
         setNewName('')
         setNewValue('')
+        setNewBoundValues([])
         setReconciliation(null)
         setError('')
         setMessage(`${normalizedNewName} was created, but the server reported an audit persistence warning. Its metadata is shown; do not retry creation.`)
@@ -353,6 +404,12 @@ export default function ProjectSecretsPanel({
     const secret = secrets.find(candidate => candidate.name === name)
     const usage = usageByName[name]
     if (activeMutationRef.current || !secret?.writable || !rotateValue || !canRotate || !writable || !replaceSupported || ((usage?.consumer_count || 0) > 1 && !rotationAcknowledged)) return false
+    if (rotateBoundValues && boundValueDraftsIssue(rotateBoundValues, name)) return false
+    // Bound values ride along only when they changed; otherwise rotation keeps them.
+    const nextBoundValues = rotateBoundValues ? toBoundValues(rotateBoundValues) : null
+    const boundChange = nextBoundValues && !sameBoundValues(nextBoundValues, secret.bound_values)
+      ? { bound_values: nextBoundValues, expected_bound_values_revision: secret.bound_values_revision || '' }
+      : {}
     const targetProjectId = scopeId
     const operation = { id: ++mutationSequenceRef.current, projectId: targetProjectId }
     activeMutationRef.current = operation
@@ -365,8 +422,9 @@ export default function ProjectSecretsPanel({
         ? await (applicationId ? api.rotateApplicationSecret : api.rotateProjectSecret)(targetProjectId, name, rotateValue, {
             expected_usage_revision: usage.usage_revision,
             acknowledge_shared_usage: usage.consumer_count > 1 ? rotationAcknowledged : undefined,
+            ...boundChange,
           })
-        : await (applicationId ? api.rotateApplicationSecret : api.rotateProjectSecret)(targetProjectId, name, rotateValue)
+        : await (applicationId ? api.rotateApplicationSecret : api.rotateProjectSecret)(targetProjectId, name, rotateValue, boundChange)
       if (activeProjectIdRef.current !== targetProjectId || activeMutationRef.current !== operation) return false
       const committed = response.secret || response.secrets?.find(secret => secret.name === name)
       if (committed) {
@@ -375,6 +433,7 @@ export default function ProjectSecretsPanel({
       }
       setRotateName('')
       setRotateValue('')
+      setRotateBoundValues(null)
       setRotationAcknowledged(false)
       setMessage(`${name} was rotated. Its previous value is no longer available to APEX Load.`)
       await load()
@@ -385,6 +444,8 @@ export default function ProjectSecretsPanel({
       if (!(err instanceof ApiError) || err.status === 408 || err.status >= 500) {
         return await reconcileSecretOutcome({ operation: 'rotate', name, previousUpdatedAt: secret.updated_at, failureMessage })
       }
+      // A stale bound values revision or changed usage: reload, then show why.
+      if (err.status === 409) await load()
       setError(failureMessage)
       return false
     } finally {
@@ -395,22 +456,95 @@ export default function ProjectSecretsPanel({
     }
   }
 
-  const draftDirty = Boolean(newName.trim() || newValue || rotateValue)
+  const startEditBoundValues = (secret: ProjectSecretMetadata) => {
+    if (activeMutationRef.current) return
+    setEditBoundName(secret.name)
+    setEditBoundValues(boundValueDrafts(secret.bound_values))
+    setEditBoundAcknowledged(false)
+    setRotateName('')
+    setRotateValue('')
+    setRotateBoundValues(null)
+  }
+
+  const cancelEditBoundValues = () => {
+    if (activeMutationRef.current) return
+    setEditBoundName('')
+    setEditBoundValues([])
+    setEditBoundAcknowledged(false)
+  }
+
+  const saveBoundValues = async (name: string): Promise<boolean> => {
+    const secret = secrets.find(candidate => candidate.name === name)
+    const usage = usageByName[name]
+    if (activeMutationRef.current || !secret || !canCreate || !boundValuesSupported || boundValueDraftsIssue(editBoundValues, name)
+      || ((usage?.consumer_count || 0) > 1 && !editBoundAcknowledged)) return false
+    const targetProjectId = scopeId
+    const operation = { id: ++mutationSequenceRef.current, projectId: targetProjectId }
+    activeMutationRef.current = operation
+    setBusyName(name)
+    setMessage('')
+    setError('')
+    setLoadError(false)
+    try {
+      const response = await (applicationId ? api.updateApplicationSecretBoundValues : api.updateProjectSecretBoundValues)(targetProjectId, name, {
+        bound_values: toBoundValues(editBoundValues),
+        expected_bound_values_revision: secret.bound_values_revision || '',
+        expected_usage_revision: usage?.usage_revision,
+        acknowledge_shared_usage: (usage?.consumer_count || 0) > 1 ? editBoundAcknowledged : undefined,
+      })
+      if (activeProjectIdRef.current !== targetProjectId || activeMutationRef.current !== operation) return false
+      const committed = response.secret
+      if (committed) {
+        committedSecretsRef.current.set(committed.name, committed)
+        setSecrets(current => current.map(candidate => candidate.name === name ? committed : candidate))
+      }
+      setEditBoundName('')
+      setEditBoundValues([])
+      setEditBoundAcknowledged(false)
+      setMessage(`${name} bound values were saved.`)
+      await load()
+      return true
+    } catch (err: unknown) {
+      if (activeProjectIdRef.current !== targetProjectId || activeMutationRef.current !== operation) return false
+      // A stale revision or changed usage: reload so the next save uses
+      // current state, then show why (a reload clears the error).
+      if (err instanceof ApiError && err.status === 409) await load()
+      if (activeProjectIdRef.current === targetProjectId) setError(getErrorMessage(err, `Unable to save ${name} bound values`))
+      return false
+    } finally {
+      if (activeMutationRef.current === operation) {
+        activeMutationRef.current = null
+        if (activeProjectIdRef.current === targetProjectId) setBusyName('')
+      }
+    }
+  }
+
+  const editedSecret = secrets.find(candidate => candidate.name === editBoundName)
+  const editBoundDirty = Boolean(editBoundName && editedSecret && !sameBoundValues(toBoundValues(editBoundValues), editedSecret.bound_values))
+  const rotatedSecret = secrets.find(candidate => candidate.name === rotateName)
+  const rotateBoundDirty = Boolean(rotateBoundValues && rotatedSecret && !sameBoundValues(toBoundValues(rotateBoundValues), rotatedSecret.bound_values))
+  const draftDirty = Boolean(newName.trim() || newValue || rotateValue || toBoundValues(newBoundValues).length || editBoundDirty || rotateBoundDirty)
   const draftDirtyRef = useRef(draftDirty)
   draftDirtyRef.current = draftDirty
   const saveDraftRef = useRef<() => Promise<boolean>>(async () => false)
   saveDraftRef.current = async () => {
     if ((newName.trim() || newValue) && !(await createSecret())) return false
     if (rotateName && rotateValue && !(await rotateSecret(rotateName))) return false
+    if (editBoundDirty && !(await saveBoundValues(editBoundName))) return false
     return true
   }
   const discardDraftRef = useRef<() => void>(() => undefined)
   discardDraftRef.current = () => {
     setNewName('')
     setNewValue('')
+    setNewBoundValues([])
     setRotateName('')
-      setRotateValue('')
-      setRotationAcknowledged(false)
+    setRotateValue('')
+    setRotateBoundValues(null)
+    setRotationAcknowledged(false)
+    setEditBoundName('')
+    setEditBoundValues([])
+    setEditBoundAcknowledged(false)
     setReconciliation(null)
     setError('')
   }
@@ -491,6 +625,7 @@ export default function ProjectSecretsPanel({
                       : applicationId ? 'No assigned script references' : 'Unused vault entry'}
                   </span>
                   {secret.created_by && <span>Created by {secret.created_by}</span>}
+                  <SecretBoundValueList secret={secret} onCopied={reference => setMessage(`Copied ${reference}.`)} />
                   {(usageByName[secret.name]?.consumers.length || 0) > 0 && (
                     <details>
                       <summary>Consumers</summary>
@@ -521,6 +656,20 @@ export default function ProjectSecretsPanel({
                       autoComplete="new-password"
                       placeholder="Enter replacement value"
                     />
+                    {boundValuesSupported && (
+                      <details
+                        open={rotateBoundValues !== null}
+                        onToggle={event => {
+                          const open = (event.currentTarget as HTMLDetailsElement).open
+                          setRotateBoundValues(open ? (rotateBoundValues ?? boundValueDrafts(secret.bound_values)) : null)
+                        }}
+                      >
+                        <summary>Change bound values too</summary>
+                        {rotateBoundValues && (
+                          <SecretBoundValuesEditor value={rotateBoundValues} onChange={setRotateBoundValues} secretName={secret.name} disabled={Boolean(busyName)} />
+                        )}
+                      </details>
+                    )}
                     {(usageByName[secret.name]?.consumers.length || 0) > 0 && (
                       <div className="project-secret-rotation-consumers">
                         <span>{`Rotating changes the value for ${usageByName[secret.name].consumer_count} consumer${usageByName[secret.name].consumer_count === 1 ? '' : 's'}${usageByName[secret.name].has_more ? `, including` : ''}:`}</span>
@@ -541,7 +690,8 @@ export default function ProjectSecretsPanel({
                       className="btn btn-primary btn-sm"
                       type="button"
                       onClick={() => { void rotateSecret(secret.name) }}
-                      disabled={!secret.writable || !canRotate || !writable || !replaceSupported || !rotateValue || Boolean(busyName) || ((usageByName[secret.name]?.consumer_count || 0) > 1 && !rotationAcknowledged)}
+                      disabled={!secret.writable || !canRotate || !writable || !replaceSupported || !rotateValue || Boolean(busyName) || ((usageByName[secret.name]?.consumer_count || 0) > 1 && !rotationAcknowledged)
+                        || Boolean(rotateBoundValues && boundValueDraftsIssue(rotateBoundValues, secret.name))}
                     >
                       {busyName === secret.name ? 'Rotating…' : 'Rotate'}
                     </button>
@@ -553,9 +703,42 @@ export default function ProjectSecretsPanel({
                         if (activeMutationRef.current) return
                         setRotateName('')
                         setRotateValue('')
+                        setRotateBoundValues(null)
                         setRotationAcknowledged(false)
                       }}
                     >
+                      Cancel
+                    </button>
+                  </div>
+                ) : editBoundName === secret.name ? (
+                  <div className="project-secret-rotate">
+                    <SecretBoundValuesEditor value={editBoundValues} onChange={setEditBoundValues} secretName={secret.name} disabled={Boolean(busyName)} />
+                    {(usageByName[secret.name]?.consumers.length || 0) > 0 && (
+                      <div className="project-secret-rotation-consumers">
+                        <span>{`Changing bound values affects ${usageByName[secret.name].consumer_count} consumer${usageByName[secret.name].consumer_count === 1 ? '' : 's'}${usageByName[secret.name].has_more ? `, including` : ''}:`}</span>
+                        <SecretConsumerList consumers={usageByName[secret.name].consumers} projectId={projectId} />
+                      </div>
+                    )}
+                    {(usageByName[secret.name]?.consumer_count || 0) > 1 && (
+                      <label className="project-secret-shared-rotation-ack">
+                        <input
+                          type="checkbox"
+                          checked={editBoundAcknowledged}
+                          onChange={event => setEditBoundAcknowledged(event.target.checked)}
+                        />
+                        Change for all {usageByName[secret.name].consumer_count} consumers
+                      </label>
+                    )}
+                    <button
+                      className="btn btn-primary btn-sm"
+                      type="button"
+                      onClick={() => { void saveBoundValues(secret.name) }}
+                      disabled={!editBoundDirty || Boolean(busyName) || Boolean(boundValueDraftsIssue(editBoundValues, secret.name))
+                        || ((usageByName[secret.name]?.consumer_count || 0) > 1 && !editBoundAcknowledged)}
+                    >
+                      {busyName === secret.name ? 'Saving…' : 'Save bound values'}
+                    </button>
+                    <button className="btn btn-ghost btn-sm" type="button" disabled={Boolean(busyName)} onClick={cancelEditBoundValues}>
                       Cancel
                     </button>
                   </div>
@@ -563,26 +746,40 @@ export default function ProjectSecretsPanel({
                   <button
                     className="btn btn-secondary btn-sm"
                     type="button"
-                    onClick={() => { setNewName(secret.name); setNewValue('') }}
+                    onClick={() => { setNewName(secret.name); setNewValue(''); setNewBoundValues(boundValueDrafts(secret.bound_values)) }}
                     disabled={!canCreate || !writable || !createSupported || Boolean(busyName)}
                   >
                     Override in application
                   </button>
                 ) : (
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    type="button"
-                    onClick={() => {
-                      if (activeMutationRef.current) return
-                      setRotateName(secret.name)
-                      setRotateValue('')
-                      setRotationAcknowledged(false)
-                    }}
-                    disabled={!secret.writable || !canRotate || !writable || !replaceSupported || Boolean(busyName)}
-                    title={!secret.writable ? 'This secret is managed by a read-only provider and cannot be rotated here.' : undefined}
-                  >
-                    Rotate
-                  </button>
+                  <div className="project-secret-actions">
+                    {boundValuesSupported && canCreate && secret.writable && (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        type="button"
+                        onClick={() => startEditBoundValues(secret)}
+                        disabled={Boolean(busyName)}
+                      >
+                        Edit bound values
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      type="button"
+                      onClick={() => {
+                        if (activeMutationRef.current) return
+                        setEditBoundName('')
+                        setRotateName(secret.name)
+                        setRotateValue('')
+                        setRotateBoundValues(null)
+                        setRotationAcknowledged(false)
+                      }}
+                      disabled={!secret.writable || !canRotate || !writable || !replaceSupported || Boolean(busyName)}
+                      title={!secret.writable ? 'This secret is managed by a read-only provider and cannot be rotated here.' : undefined}
+                    >
+                      Rotate
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -633,11 +830,17 @@ export default function ProjectSecretsPanel({
             className="btn btn-primary"
             type="button"
             onClick={() => { void createSecret() }}
-            disabled={!canCreate || !writable || !createSupported || !normalizedNewName || !newValue || Boolean(nameError) || Boolean(busyName)}
+            disabled={!canCreate || !writable || !createSupported || !normalizedNewName || !newValue || Boolean(nameError) || Boolean(newBoundValuesIssue) || Boolean(busyName)}
           >
             {busyName && busyName === normalizedNewName ? 'Creating…' : 'Create secret'}
           </button>
+          {boundValuesSupported && (
+            <div className="project-secret-create-bound">
+              <SecretBoundValuesEditor value={newBoundValues} onChange={setNewBoundValues} secretName={normalizedNewName} disabled={Boolean(busyName)} />
+            </div>
+          )}
         </div>
+        {overridesProjectSecret && <p className="new-test-inline-note">The application secret replaces the project secret and its bound values.</p>}
         {nameError && <p id={nameErrorId} className="settings-error-inline" role="alert">{nameError}</p>}
         {!canCreate && <p className="new-test-inline-note">Current session can view secret metadata but cannot create values.</p>}
         {canCreate && writable && !createSupported && <p className="new-test-inline-note">The configured provider does not support creating secrets.</p>}

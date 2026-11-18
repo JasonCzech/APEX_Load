@@ -257,3 +257,16 @@ describe('buildReferenceScope for a linked dataset', () => {
     expect(expressions(buildReferenceScope(plain, { phase: 'action', actionIndex: 0 }, { linkedColumns: { customers: { columns: ['other'], poolName: 'Other' } } }), 'data')).toEqual(['data.customers.id'])
   })
 })
+
+describe('secret bound values', () => {
+  it('offers each stored secret and its bound values, and flags a bound value the secret lacks', () => {
+    const subject = script({ actions: [step('A', { headers: { 'X-User': '{{secret.CRM_LOGIN:username}}' } })] })
+    const scope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0 }, {
+      secretCatalog: [{ name: 'CRM_LOGIN', boundValues: [{ name: 'username', value: 'svc_load' }, { name: 'domain', value: 'CORP' }] }],
+    })
+    expect(expressions(scope, 'secrets')).toEqual(['secret.CRM_LOGIN', 'secret.CRM_LOGIN:domain', 'secret.CRM_LOGIN:username'])
+    expect(scope.byExpression.get('secret.CRM_LOGIN:username')?.detail).toBe('Bound value · svc_load')
+    const found = unresolvedReferences('{{secret.CRM_LOGIN:username}} {{secret.crm.login:tenant}} {{secret.OTHER:username}}', scope)
+    expect(found.map(item => item.message)).toEqual(['{{secret.crm.login:tenant}}: secret crm.login has no bound value tenant'])
+  })
+})

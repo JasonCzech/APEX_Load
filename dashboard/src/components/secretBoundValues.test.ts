@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  boundValueDraftsIssue,
+  boundValueNameIssue,
+  newBoundValueDraft,
+  parseSecretReferenceTarget,
+  secretBoundValueReference,
+  toBoundValues,
+} from './secretBoundValues'
+
+describe('secret bound values', () => {
+  it('accepts plain identity names and refuses credential-looking or reserved ones like the controller', () => {
+    for (const name of ['username', 'UserName', 'domain', 'client_id', 'clientId', 'tenant', 'email', 'accountName', 'region']) {
+      expect(boundValueNameIssue(name), name).toBe('')
+    }
+    for (const name of ['password', 'api_key', 'token', 'client_secret', 'session_id', 'dbPassword', 'userpassword', 'adminpwd',
+      'secretkey', 'privkey', 'pin', 'otp', 'bearer', 'jwt', 'accessToken', 'apiKey']) {
+      expect(boundValueNameIssue(name), name).toContain('looks like a credential')
+    }
+    for (const name of ['value', 'Secret', 'name']) expect(boundValueNameIssue(name), name).toContain('reserved')
+    expect(boundValueNameIssue('1st')).toContain('must start with a letter')
+  })
+
+  it('validates a set of rows, ignoring blank rows', () => {
+    const blank = newBoundValueDraft()
+    expect(boundValueDraftsIssue([blank])).toBe('')
+    expect(boundValueDraftsIssue([newBoundValueDraft('username', 'svc'), newBoundValueDraft('USERNAME', 'other')])).toContain('listed more than once')
+    expect(boundValueDraftsIssue([newBoundValueDraft('username', ' svc')])).toContain('whitespace')
+    expect(boundValueDraftsIssue([newBoundValueDraft('username', '')])).toContain('1-1024 bytes')
+    expect(boundValueDraftsIssue([newBoundValueDraft('username', 'svc\nload')])).toContain('control characters')
+    expect(toBoundValues([newBoundValueDraft('UserName', 'svc'), blank, newBoundValueDraft('domain', 'CORP')]))
+      .toEqual([{ name: 'domain', value: 'CORP' }, { name: 'username', value: 'svc' }])
+  })
+
+  it('parses reference targets as the engine does', () => {
+    expect(parseSecretReferenceTarget('CRM_LOGIN')).toEqual({ name: 'CRM_LOGIN' })
+    expect(parseSecretReferenceTarget('crm.login:UserName')).toEqual({ name: 'crm.login', field: 'username' })
+    for (const bad of ['CRM_LOGIN:', ':username', 'CRM_LOGIN:user:name', 'CRM LOGIN']) expect(parseSecretReferenceTarget(bad), bad).toBeNull()
+    expect(secretBoundValueReference('CRM_LOGIN', 'username')).toBe('{{secret.CRM_LOGIN:username}}')
+  })
+})

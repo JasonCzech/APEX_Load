@@ -37,8 +37,8 @@ export interface ProtocolCredentialLeaf {
   capability?: boolean
 }
 
-const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}$/
-const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})\s*\}\}/g
+const EXACT_REFERENCE = /^\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})(?::[A-Za-z][A-Za-z0-9_]{0,31})?\s*\}\}$/
+const ANY_REFERENCE = /\{\{\s*secret\.([A-Za-z0-9_.-]{1,249})(?::[A-Za-z][A-Za-z0-9_]{0,31})?\s*\}\}/g
 const RESERVED_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
 /** sensitiveEnvValue's anchored scheme prefixes (one ASCII space after the scheme) and unanchored connection-string markers. */

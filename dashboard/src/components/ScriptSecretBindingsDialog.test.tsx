@@ -859,4 +859,45 @@ describe('ScriptSecretBindingsDialog', () => {
       expect(valueInput(login).value).toBe('')
     })
   })
+
+  describe('bound values', () => {
+    const boundScript: ScriptDefinition = {
+      ...script,
+      actions: [{ name: 'Login', type: 'request', target: '/login', headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}', 'X-User': '{{secret.LOGIN_TOKEN:username}}' } }],
+    }
+    const loginRow = () => Array.from(document.body.querySelectorAll<HTMLElement>('.script-secret-binding-row'))
+      .find(item => item.querySelector('.script-secret-binding-summary strong')?.textContent === 'LOGIN_TOKEN')!
+
+    it('says which bound values a configured secret is missing', async () => {
+      apiMock.getProjectSecretStatuses.mockImplementation(async (_projectId: string, names: string[]) => ({
+        project_id: 'project-1',
+        capabilities: { provider: 'database', writable: true, create_supported: true, replace_supported: true },
+        secrets: names.map(name => ({ name, configured: true, bound_values: [{ name: 'domain', value: 'CORP' }] })),
+      }))
+      await act(async () => { root.render(<ScriptSecretBindingsDialog scriptId="script-1" script={boundScript} projectId="project-1" scriptName="Checkout Flow" onClose={vi.fn()} onRebound={vi.fn()} />) })
+      await flush()
+      expect(loginRow().textContent).toContain('Missing bound value: username')
+    })
+
+    it('creates a new secret with the bound values the script reads', async () => {
+      await act(async () => { root.render(<ScriptSecretBindingsDialog scriptId="script-1" script={boundScript} projectId="project-1" scriptName="Checkout Flow" onClose={vi.fn()} onRebound={vi.fn()} />) })
+      await flush()
+      const radio = Array.from(loginRow().querySelectorAll<HTMLInputElement>('.script-secret-bind-mode input[type="radio"]'))
+        .find(input => input.nextElementSibling?.textContent === 'Create new secret')!
+      await act(async () => { radio.click() })
+      const control = loginRow().querySelector<HTMLElement>('.script-secret-create-control')!
+      const boundInputs = control.querySelectorAll<HTMLInputElement>('.secret-bound-value-row input')
+      expect(boundInputs[0].value).toBe('username')
+      act(() => setInput(control.querySelector<HTMLInputElement>('input[type="password"]')!, 'token-value'))
+      const createButton = () => Array.from(control.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === 'Create and bind' || item.textContent === 'Create value')!
+      expect(createButton().disabled).toBe(true)
+      act(() => setInput(boundInputs[1], 'svc_load'))
+      await act(async () => { createButton().click() })
+      await flush()
+      expect(apiMock.createProjectSecrets).toHaveBeenCalledWith('project-1', [expect.objectContaining({
+        value: 'token-value',
+        bound_values: [{ name: 'username', value: 'svc_load' }],
+      })])
+    })
+  })
 })

@@ -371,7 +371,7 @@ function leafEntries(path: string, value: unknown, top = true): Array<[string, u
 // ---------------------------------------------------------------------------
 // Value display.
 
-const SECRET_REFERENCE = /^\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})\s*\}\}$/
+const SECRET_REFERENCE = /^\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})(?::[A-Za-z][A-Za-z0-9_]{0,31})?\s*\}\}$/
 /** Controller-owned references the server writes in place of a typed credential (pkg/api runtimeOverrideSecretPrefix). */
 const RUNTIME_SECRET_PREFIX = 'APEX_RUNTIME_OVERRIDE_'
 const CREDENTIAL_LEAF = /(password|passphrase|secret|token|api[_-]?key|authorization|credential|private[_-]?key|cookie)/i

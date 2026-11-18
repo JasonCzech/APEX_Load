@@ -4,6 +4,7 @@
 // engine's template roots (pkg/engine/vuser_resolve.go): var, param, data,
 // env, secret, file, run, fn and fake.
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import type { SecretBoundValue } from '../types/secrets'
 import { dataSourceColumns } from './inlineDataCodec'
 
 type Action = ScriptActionDefinition
@@ -49,6 +50,23 @@ export interface ReferenceScope {
   dataSources: Map<string, string[]>
   /** Row prefixes bound by the for_each loops around the step: prefix -> the looped source and its known columns (empty = unknown). */
   rowPrefixes: Map<string, { source: string; columns: string[] }>
+  /**
+   * The bound value names of each stored secret, by canonical secret name,
+   * when a secret catalog was given; a {{secret.NAME:field}} the secret lacks
+   * is then unresolved.
+   */
+  secretBoundValues?: Map<string, Set<string>>
+}
+
+/** A stored secret the picker can offer, with its plain bound values. */
+export interface SecretCatalogEntry {
+  name: string
+  boundValues?: SecretBoundValue[]
+}
+
+/** A secret name as the controller compares it (upper case, `.`/`-` as `_`). */
+function canonicalSecretName(name: string): string {
+  return name.trim().toUpperCase().replace(/[.-]/g, '_')
 }
 
 const TEMPLATE = /\{\{\s*([^{}]+?)\s*\}\}/g
@@ -295,6 +313,8 @@ export function referenceColumns(source: Partial<ScriptDataSource>, linkedColumn
  */
 export function buildReferenceScope(script: ScriptDefinition, position: StepPosition, options: {
   secretNames?: string[]
+  /** Stored secrets (project and application) with their bound values. */
+  secretCatalog?: SecretCatalogEntry[]
   dataAliases?: Record<string, string[]>
   unboundAliases?: ReadonlySet<string>
   /**
@@ -405,11 +425,20 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
   for (const key of seen.keys()) laterVariables.delete(key)
   for (const key of envKeys(script)) items.push({ group: 'environment', expression: `env.${key}`, detail: 'Set by the run’s environment' })
   items.push({ group: 'environment', expression: 'run.id', detail: 'The run’s ID, set at run time' })
-  const secrets = new Set(options.secretNames || [])
-  for (const placedStep of placed) for (const name of stepSecretNames(placedStep.action)) secrets.add(name)
-  for (const name of [...secrets].sort()) items.push({ group: 'secrets', expression: `secret.${name}`, detail: 'Name only; the value is never shown' })
+  const secrets = new Map<string, string>()
+  const secretDetail = (target: string) => target.includes(':') ? 'Bound value; plain text, shown in run evidence' : 'Name only; the value is never shown'
+  for (const name of options.secretNames || []) secrets.set(name, secretDetail(name))
+  for (const entry of options.secretCatalog || []) {
+    secrets.set(entry.name, secretDetail(entry.name))
+    for (const bound of entry.boundValues || []) secrets.set(`${entry.name}:${bound.name}`, `Bound value · ${bound.value}`)
+  }
+  for (const placedStep of placed) for (const name of stepSecretNames(placedStep.action)) if (!secrets.has(name)) secrets.set(name, secretDetail(name))
+  for (const name of [...secrets.keys()].sort()) items.push({ group: 'secrets', expression: `secret.${name}`, detail: secrets.get(name)! })
+  const secretBoundValues = options.secretCatalog
+    ? new Map(options.secretCatalog.map(entry => [canonicalSecretName(entry.name), new Set((entry.boundValues || []).map(bound => bound.name.toLowerCase()))]))
+    : undefined
   for (const fn of BUILTIN_FUNCTIONS) items.push({ group: 'functions', ...fn })
-  return { items, byExpression: new Map(items.map(item => [item.expression, item])), laterVariables, parameterNames, dataSources, rowPrefixes }
+  return { items, byExpression: new Map(items.map(item => [item.expression, item])), laterVariables, parameterNames, dataSources, rowPrefixes, secretBoundValues }
 }
 
 export interface UnresolvedReference {
@@ -474,6 +503,12 @@ export function unresolvedReferences(text: string, scope: ReferenceScope): Unres
       const [source, ...column] = rest.split('.')
       const columns = scope.dataSources.get(source.trim().toLowerCase())
       if (columns && column.length && columns.length && !columns.includes(column.join('.'))) message = `{{${token.expression}}}: ${source} has no column ${column.join('.')}`
+    } else if (token.root === 'secret' && scope.secretBoundValues && rest.includes(':')) {
+      // A bound value the known secret does not carry; an unknown secret may
+      // come from a provider the catalog does not list, so it is not flagged.
+      const [secretName, field] = rest.split(':')
+      const fields = scope.secretBoundValues.get(canonicalSecretName(secretName))
+      if (fields && !fields.has(field.trim().toLowerCase())) message = `{{${token.expression}}}: secret ${secretName.trim()} has no bound value ${field.trim()}`
     } else if (!['env', 'secret', 'file', 'run', 'fn', 'fake'].includes(token.root)) {
       message = `{{${token.expression}}} does not start with var, param, data, env, secret, file, run, fn or fake`
     }
