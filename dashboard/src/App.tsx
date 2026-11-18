@@ -65,7 +65,7 @@ import type { CommandCenterRouteView } from "./appRouting";
 import { appendBoundedMetricsHistory } from "./appMetricsHistory";
 import { mapExecutionMetricToHistoryPoint } from "./components/testExecutionMetricsModel";
 import AuthGate from "./components/AuthGate";
-import { clearPoolSessionNotes } from "./components/poolSessionOrphans";
+import { clearPoolSessionNotes } from "./components/poolSessionOwner";
 import { useAuthStatus } from "./hooks/useAuthStatus";
 import { ProjectProvider } from "./hooks/ProjectProvider";
 import { useProject } from "./hooks/useProject";

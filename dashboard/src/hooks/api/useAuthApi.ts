@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react'
 
 import { DashboardAuthStatus } from '../../types'
-import { clearPoolSessionNotes } from '../../components/poolSessionOrphans'
+import { clearPoolSessionNotes } from '../../components/poolSessionOwner'
 import { request } from '../apiClient'
 
 type LogoutResponse = {

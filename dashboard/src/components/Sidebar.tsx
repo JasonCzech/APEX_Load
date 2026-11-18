@@ -8,7 +8,7 @@ import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { Application, ApplicationRepository, DashboardAuthStatus, Domain, Project, Release } from '../types'
 import BuildBadge from './BuildBadge'
 import Logo from './Logo'
-import { clearPoolSessionNotes } from './poolSessionOrphans'
+import { clearPoolSessionNotes } from './poolSessionOwner'
 import ProjectModal from './ProjectModal'
 import './Sidebar.css'
 

@@ -23,7 +23,7 @@ import { getDesktopBridge, isDesktopSurface } from "../desktop/desktopBridge";
 import type { DesktopShellEventHandlers } from "../desktop/useDesktopShellEvents";
 import { useAuthApi } from "../hooks/api/useAuthApi";
 import ErrorDiagnostic from "./ErrorDiagnostic";
-import { clearPoolSessionNotes, poolSessionOwnerOf, setPoolSessionOwner } from "./poolSessionOrphans";
+import { clearPoolSessionNotes, poolSessionOwnerOf, setPoolSessionOwner } from "./poolSessionOwner";
 import Logo from "./Logo";
 import "./AuthGate.css";
 

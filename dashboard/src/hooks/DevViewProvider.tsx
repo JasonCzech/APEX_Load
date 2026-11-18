@@ -1,6 +1,6 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { suspendPoolSessionOwner } from '../components/poolSessionOrphans'
+import { suspendPoolSessionOwner } from '../components/poolSessionOwner'
 
 import {
   DEV_VIEW_MODE_CHANGED_EVENT,
