@@ -17,7 +17,6 @@ export const GENERAL_SETTINGS_SUBSECTIONS = [
   { id: 'platform', title: 'Platform' },
   { id: 'usage', title: 'Usage' },
   { id: 'entitlements', title: 'Entitlements' },
-  { id: 'readiness', title: 'Readiness' },
   { id: 'authentication', title: 'Authentication' },
   { id: 'governance', title: 'Governance' },
 ] as const

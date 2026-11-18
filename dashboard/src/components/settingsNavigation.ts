@@ -1,5 +1,12 @@
+import type { SettingsValidationIssue } from './settingsPageModel'
 import { sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
 import type { SettingsSectionId } from './settingsSectionLayout'
+
+function governanceSubsectionForValidationField(field?: string): 'schedule-defaults' | 'script-imports' | undefined {
+  if (field?.startsWith('schedule_defaults.')) return 'schedule-defaults'
+  if (field?.startsWith('script_imports.')) return 'script-imports'
+  return undefined
+}
 
 export interface SettingsDestination {
   id: string
@@ -50,6 +57,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   { id: 'authentication', group: 'Access & Security', title: 'Authentication', section: 'general', subsection: 'authentication', scope: 'deployment' },
   { id: 'features', group: 'Access & Security', title: 'Domain feature policy', section: 'feature-access', scope: 'domain' },
   { id: 'imports', group: 'Access & Security', title: 'Import credential policy', section: 'general', subsection: 'governance', governance: 'script-imports', scope: 'deployment' },
+  { id: 'roles', group: 'Access & Security', title: 'Roles & access matrix', section: 'general', subsection: 'governance', governance: 'service-account-apis', scope: 'deployment' },
   { id: 'redaction', group: 'Access & Security', title: 'Project redaction rules', section: 'projects', subsection: 'redaction', scope: 'project' },
   { id: 'secrets', group: 'Access & Security', title: 'Project secrets', section: 'projects', scope: 'project', sharedAssets: 'secrets' },
   { id: 'audit', group: 'Access & Security', title: 'Governance audit', section: 'general', subsection: 'governance', governance: 'recent-audit-events', scope: 'deployment' },
@@ -136,6 +144,7 @@ const SETTINGS_SEARCH_TERMS: Record<string, string> = {
   thresholds: 'sla p95 p99 response time error rate auto-stop autostop alert threshold',
   notifications: 'webhook slack teams email mail alert notify',
   entitlements: 'license licence edition limits seats',
+  roles: 'rbac permissions matrix effective access service account scopes role reference',
   pools: 'load generator lg vuser capacity scale',
   planning: 'load generator lg vuser capacity sizing',
   generators: 'load generator lg host',
@@ -157,4 +166,73 @@ export function settingsSearchControl(destinationId: string, query: string): str
   if (/\b(rows|table)\b/.test(value)) return 'personal-table-rows'
   if (/\b(motion|accessibility)\b/.test(value)) return 'personal-motion'
   return undefined
+}
+
+const VALIDATION_ISSUE_FIELD_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^schedule_defaults\./, 'scheduling'],
+  [/^script_imports\./, 'imports'],
+  [/^grafana\./, 'grafana'],
+  [/^prometheus\./, 'prometheus'],
+  [/^opensearch\./, 'opensearch'],
+  [/^powerbi\./, 'powerbi'],
+  [/^notifications\./, 'notifications'],
+]
+
+export function destinationForValidationIssue(
+  issue: Pick<SettingsValidationIssue, 'section' | 'subsection' | 'field'>,
+): SettingsDestination {
+  for (const [pattern, destinationId] of VALIDATION_ISSUE_FIELD_MAP) {
+    if (issue.field && pattern.test(issue.field)) {
+      const matched = settingsDestination(destinationId)
+      if (matched) return matched
+    }
+  }
+  const governance = governanceSubsectionForValidationField(issue.field)
+  if (governance) {
+    const matched = SETTINGS_DESTINATIONS.find(
+      item => !item.resource && !item.sharedAssets && item.governance === governance,
+    )
+    if (matched) return matched
+  }
+  const exact = SETTINGS_DESTINATIONS.find(
+    item =>
+      !item.resource
+      && !item.sharedAssets
+      && item.scope !== 'browser'
+      && item.section === issue.section
+      && (!issue.subsection || item.subsection === issue.subsection),
+  )
+  if (exact) return exact
+  return (
+    SETTINGS_DESTINATIONS.find(
+      item => !item.resource && !item.sharedAssets && item.scope !== 'browser' && item.section === issue.section,
+    ) || SETTINGS_DESTINATIONS[0]
+  )
+}
+
+export type DestinationPersistenceMode = 'immediate' | 'panel' | 'readonly' | 'shared-draft'
+
+const IMMEDIATE_DESTINATIONS = new Set(['preferences'])
+const READONLY_DESTINATIONS = new Set(['usage', 'entitlements', 'roles', 'audit'])
+const PANEL_DESTINATIONS = new Set([
+  'cloud',
+  'clusters',
+  'pools',
+  'allocation',
+  'generators',
+  'elk-capture',
+  'dynatrace-capture',
+  'prometheus-capture',
+  'dashboards',
+  'confluence',
+  'federation',
+  'analysis',
+  'analysis-policies',
+])
+
+export function destinationPersistenceMode(id: string): DestinationPersistenceMode {
+  if (IMMEDIATE_DESTINATIONS.has(id)) return 'immediate'
+  if (READONLY_DESTINATIONS.has(id)) return 'readonly'
+  if (PANEL_DESTINATIONS.has(id)) return 'panel'
+  return 'shared-draft'
 }

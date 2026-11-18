@@ -16,7 +16,7 @@ import ConnectionDiagnostics from './ConnectionDiagnostics'
 import RedactionPreview from './RedactionPreview'
 import NotificationDiagnostics from './NotificationDiagnostics'
 import { handleTabKey } from './tabKeyboard'
-import { SETTINGS_DESTINATIONS, destinationTitle, matchesSettingsSearch, settingsSearchControl, settingsDestination, settingsOwner, settingsPageDestination } from './settingsNavigation'
+import { destinationForValidationIssue, destinationPersistenceMode, SETTINGS_DESTINATIONS, destinationTitle, matchesSettingsSearch, settingsSearchControl, settingsDestination, settingsOwner, settingsPageDestination } from './settingsNavigation'
 import ComputeInfrastructureCard from './ComputeInfrastructureCard'
 import ClustersCard from './ClustersCard'
 import FleetPoolsCard from './FleetPoolsCard'
@@ -31,7 +31,7 @@ import { useProject } from '../hooks/useProject'
 import type { DeleteEntityResponse } from '../hooks/api/useProjectApi'
 import type { ProjectMutation } from '../hooks/projectContext'
 import { useApi } from '../hooks/useApi'
-import { Application, ApplicationRepository, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, SystemReadinessResponse, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
+import { Application, ApplicationRepository, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { readStoredString, removeStoredItem, writeStoredJSON } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -81,9 +81,6 @@ import {
   formatGrantSource,
   formatHeaderContractValue,
   formatProjectRoleAssignments,
-  formatReadinessCheckName,
-  formatReadinessDetails,
-  formatReadinessStatus,
   formatRoleScope,
   formatSchedulePolicyLabel,
   formatStatusCounts,
@@ -91,7 +88,6 @@ import {
   normalizeProjectRedactionRules,
   parseAuthScopes,
   parseOptionalNumber,
-  readinessTone,
   sortProjects,
   toDatetimeLocal,
   toDraftRedactionRules,
@@ -265,7 +261,9 @@ function reconcileManagedReleaseSnapshots(
 
 interface SettingsPageProps {
   destinationId?: string
-  onDestinationChange?: (id: string, focusControl?: string) => void
+  resourceId?: string
+  returnTo?: string
+  onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   focusRequest?: { destination: string; control: string } | null
   onFocusHandled?: () => void
   theme: DashboardThemePreference
@@ -290,6 +288,8 @@ type SettingsSubsectionDefinition<SubsectionId extends string> = {
 
 export default function SettingsPage({
   destinationId,
+  resourceId: resourceIdProp,
+  returnTo: returnToProp,
   onDestinationChange,
   focusRequest,
   onFocusHandled,
@@ -305,9 +305,17 @@ export default function SettingsPage({
   onProjectUpdate,
 }: SettingsPageProps) {
   const destination = settingsPageDestination(destinationId)
-  const accessSettings = destination?.group === 'Access & Security'
-  const resourceId = new URLSearchParams(window.location.hash.split('?')[1] || '').get('resourceId') || ''
-  const requestedReturn = new URLSearchParams(window.location.hash.split('?')[1] || '').get('returnTo') || ''
+  const accessSettings = Boolean(destination && settingsOwner(destination.id) === 'access')
+  const hasDestinationNavigation = Boolean(onDestinationChange)
+  const onDestinationChangeRef = useRef(onDestinationChange)
+  onDestinationChangeRef.current = onDestinationChange
+  const pendingFocusRedirectRef = useRef<string | null>(null)
+  const resourceId = hasDestinationNavigation
+    ? (resourceIdProp || '')
+    : (resourceIdProp ?? (new URLSearchParams(window.location.hash.split('?')[1] || '').get('resourceId') || ''))
+  const requestedReturn = hasDestinationNavigation
+    ? (returnToProp || '')
+    : (returnToProp ?? (new URLSearchParams(window.location.hash.split('?')[1] || '').get('returnTo') || ''))
   const returnTo = /^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(requestedReturn) ? requestedReturn : ''
   const [navigationSearch, setNavigationSearch] = useState('')
   const desktopSurface = isDesktopSurface()
@@ -377,11 +385,65 @@ export default function SettingsPage({
   // scope switch would bounce the operator back to the General tab.
   const [storedSection, setActiveSection] = useState<SettingsSectionId>(() => readSettingsSubsectionId('apexload.settings.section', 'general', isSettingsSectionId))
   const activeSection = destination?.section ?? storedSection
-  const [activeGeneralSubsection, setActiveGeneralSubsection] = useState<GeneralSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.generalSubsection'))
-  const [activeGovernanceSubsection, setActiveGovernanceSubsection] = useState<GovernanceSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.governanceSubsection', 'schedule-defaults', isGovernanceSettingsSubsectionId))
-  const [activeCapacitySubsection, setActiveCapacitySubsection] = useState<CapacitySettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.capacitySubsection', 'availability', isCapacitySettingsSubsectionId))
-  const [activeProjectSubsection, setActiveProjectSubsection] = useState<ProjectSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.projectSubsection', 'catalog', isProjectSettingsSubsectionId))
-  const [activeIntegrationSubsection, setActiveIntegrationSubsection] = useState<IntegrationSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.integrationSubsection', 'library', isIntegrationSettingsSubsectionId))
+  const [storedGeneralSubsection, setActiveGeneralSubsection] = useState<GeneralSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.generalSubsection'))
+  const [storedGovernanceSubsection, setActiveGovernanceSubsection] = useState<GovernanceSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.governanceSubsection', 'schedule-defaults', isGovernanceSettingsSubsectionId))
+  const [storedCapacitySubsection, setActiveCapacitySubsection] = useState<CapacitySettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.capacitySubsection', 'availability', isCapacitySettingsSubsectionId))
+  const [storedProjectSubsection, setActiveProjectSubsection] = useState<ProjectSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.projectSubsection', 'catalog', isProjectSettingsSubsectionId))
+  const [storedIntegrationSubsection, setActiveIntegrationSubsection] = useState<IntegrationSettingsSubsectionId>(() => readSettingsSubsectionId('apexload.settings.integrationSubsection', 'library', isIntegrationSettingsSubsectionId))
+  // Derive subsections synchronously when `destination` owns the section so
+  // Render 1 never flash-mounts a stale localStorage subsection (e.g. Usage or
+  // Entitlements) before the route-sync effect runs.
+  const activeGeneralSubsection = (
+    destination?.section === 'general' && destination.subsection
+      ? destination.subsection
+      : storedGeneralSubsection
+  ) as GeneralSettingsSubsectionId
+  const activeGovernanceSubsection = (
+    destination?.governance || storedGovernanceSubsection
+  ) as GovernanceSettingsSubsectionId
+  const activeCapacitySubsection = (
+    destination?.section === 'capacity' && destination.subsection
+      ? destination.subsection
+      : storedCapacitySubsection
+  ) as CapacitySettingsSubsectionId
+  const activeProjectSubsection = (
+    destination?.section === 'projects' && destination.subsection
+      ? destination.subsection
+      : storedProjectSubsection
+  ) as ProjectSettingsSubsectionId
+  const activeIntegrationSubsection = (
+    destination?.section === 'integrations' && destination.subsection
+      ? destination.subsection
+      : storedIntegrationSubsection
+  ) as IntegrationSettingsSubsectionId
+  const currentDestination = useMemo(() => {
+    if (destination) return destination
+    const candidates = hasDestinationNavigation
+      ? SETTINGS_DESTINATIONS.filter(item => settingsOwner(item.id) === 'settings')
+      : SETTINGS_DESTINATIONS
+    return candidates.find(item =>
+      item.section === activeSection
+      && item.scope !== 'browser'
+      && !item.resource
+      && !item.sharedAssets
+      && (!item.subsection || item.subsection === ({
+        general: activeGeneralSubsection,
+        capacity: activeCapacitySubsection,
+        projects: activeProjectSubsection,
+        integrations: activeIntegrationSubsection,
+      } as Record<string, string>)[activeSection])
+      && (!item.governance || item.governance === activeGovernanceSubsection),
+    ) || settingsDestination('platform') || candidates[0] || SETTINGS_DESTINATIONS[0]
+  }, [
+    activeCapacitySubsection,
+    activeGeneralSubsection,
+    activeGovernanceSubsection,
+    activeIntegrationSubsection,
+    activeProjectSubsection,
+    activeSection,
+    destination,
+    hasDestinationNavigation,
+  ])
   const [confirmingResetAll, setConfirmingResetAll] = useState(false)
   // Raw text for capacity number inputs mid-edit: a blank or non-numeric draft
   // must not snap the stored number to 0, it blocks save with a field error.
@@ -480,9 +542,6 @@ export default function SettingsPage({
   const [usageSnapshots, setUsageSnapshots] = useState<UsageAccountingSnapshot[]>([])
   const [usageActionError, setUsageActionError] = useState('')
   const [usageActionMessage, setUsageActionMessage] = useState('')
-  const [systemReadiness, setSystemReadiness] = useState<SystemReadinessResponse | null>(null)
-  const [readinessActionError, setReadinessActionError] = useState('')
-  const [readinessActionMessage, setReadinessActionMessage] = useState('')
   const settingsLoadGenerationRef = useRef(0)
   const settingsMutationBusyRef = useRef(false)
   const applicationCreateBusyRef = useRef(false)
@@ -668,7 +727,9 @@ export default function SettingsPage({
   ])
 
 
+  const shouldLoadAuthPolicy = !hasDestinationNavigation || currentDestination.id === 'roles'
   useEffect(() => {
+    if (!shouldLoadAuthPolicy) return
     let cancelled = false
     // Single fetch for the static RBAC policy (role catalog + access matrix) via /auth/policy.
     const loadAuthPolicy = async () => {
@@ -690,7 +751,7 @@ export default function SettingsPage({
     return () => {
       cancelled = true
     }
-  }, [api])
+  }, [api, shouldLoadAuthPolicy])
 
 
   const fetchAuditBatch = useCallback((offset: number) => api.listAuthAuditEvents({
@@ -726,7 +787,9 @@ export default function SettingsPage({
     }
   }
 
+  const shouldLoadUsage = !hasDestinationNavigation || currentDestination.id === 'usage'
   useEffect(() => {
+    if (!shouldLoadUsage) return
     let cancelled = false
     const loadUsage = async () => {
       try {
@@ -750,28 +813,7 @@ export default function SettingsPage({
     return () => {
       cancelled = true
     }
-  }, [activeProject?.id, api])
-
-  useEffect(() => {
-    let cancelled = false
-    const loadReadiness = async () => {
-      try {
-        const response = await api.getSystemReadiness()
-        if (!cancelled) {
-          setSystemReadiness(response)
-        }
-      } catch {
-        if (!cancelled) {
-          setSystemReadiness(null)
-        }
-      }
-    }
-
-    loadReadiness()
-    return () => {
-      cancelled = true
-    }
-  }, [api])
+  }, [activeProject?.id, api, shouldLoadUsage])
 
   useEffect(() => {
     let cancelled = false
@@ -845,6 +887,31 @@ export default function SettingsPage({
   const canManageServiceAccounts = capabilityAllowed('manage_service_accounts')
   const canViewAudit = capabilityAllowed('view_audit')
 
+  const prometheusSaved = useMemo(
+    () => canManageSystem && JSON.stringify(settings.prometheus) === JSON.stringify(savedSettings.prometheus),
+    [canManageSystem, savedSettings.prometheus, settings.prometheus],
+  )
+  const openSearchSaved = useMemo(
+    () => canManageSystem && JSON.stringify(settings.opensearch) === JSON.stringify(savedSettings.opensearch),
+    [canManageSystem, savedSettings.opensearch, settings.opensearch],
+  )
+  const grafanaSaved = useMemo(
+    () => canManageSystem && JSON.stringify(settings.grafana) === JSON.stringify(savedSettings.grafana),
+    [canManageSystem, savedSettings.grafana, settings.grafana],
+  )
+  const notificationsSaved = useMemo(
+    () => canManageSystem && JSON.stringify(settings.notifications) === JSON.stringify(savedSettings.notifications),
+    [canManageSystem, savedSettings.notifications, settings.notifications],
+  )
+  const retentionDirty = useMemo(
+    () =>
+      JSON.stringify(settings.archive_retention) !== JSON.stringify(savedSettings.archive_retention)
+      || Object.entries(capacityFieldDrafts).some(
+        ([field, value]) => field.startsWith('archive_retention.') && value !== settingsDraftFieldValue(savedSettings, field),
+      ),
+    [capacityFieldDrafts, savedSettings, settings.archive_retention],
+  )
+
   // Global, admin-only resources load only for callers who may read them;
   // a project admin on a policy page otherwise collects a 403 for each.
   useEffect(() => {
@@ -862,8 +929,9 @@ export default function SettingsPage({
     }
   }, [canManageSystem, fleetApi])
 
+  const shouldLoadAuthDiagnostics = canManageSystem && (!hasDestinationNavigation || currentDestination.id === 'authentication')
   useEffect(() => {
-  if (!canManageSystem) return
+  if (!shouldLoadAuthDiagnostics) return
   let cancelled = false
   const loadAuthDiagnostics = async () => {
     try {
@@ -882,10 +950,11 @@ export default function SettingsPage({
   return () => {
     cancelled = true
   }
-  }, [api, canManageSystem])
+  }, [api, shouldLoadAuthDiagnostics])
 
+  const shouldLoadServiceAccounts = canManageServiceAccounts && (!hasDestinationNavigation || currentDestination.id === 'roles')
   useEffect(() => {
-    if (!canManageServiceAccounts) return
+    if (!shouldLoadServiceAccounts) return
     let cancelled = false
     const loadServiceAccounts = async () => {
       try {
@@ -904,11 +973,12 @@ export default function SettingsPage({
     return () => {
       cancelled = true
     }
-  }, [api, canManageServiceAccounts])
+  }, [api, shouldLoadServiceAccounts])
 
+  const shouldLoadAudit = canViewAudit && (!hasDestinationNavigation || currentDestination.id === 'audit')
   // Filters reload the first batch; it supersedes any older-events load in flight.
   useEffect(() => {
-    if (!canViewAudit) return
+    if (!shouldLoadAudit) return
     let cancelled = false
     auditLoadGenerationRef.current += 1
     // An inverted date range is reported beside the fields, not queried.
@@ -938,7 +1008,7 @@ export default function SettingsPage({
     return () => {
       cancelled = true
     }
-  }, [auditDateError, canViewAudit, fetchAuditBatch])
+  }, [auditDateError, fetchAuditBatch, shouldLoadAudit])
 
   const canSave = validationErrors.length === 0 && !loading && !loadFailed && !settingsMutationBusy && hasUnsavedChanges && canManageSystem
   const formDisabled = loading || loadFailed || settingsMutationBusy || effectiveAuthAccessLoading || !canManageSystem
@@ -1068,10 +1138,9 @@ export default function SettingsPage({
     platform: `${settings.general.max_concurrent_tests} tests`,
     usage: usageAccounting ? `${usageAccounting.totals.run_count} runs` : 'No usage yet',
     entitlements: 'Edition & limits',
-    readiness: formatReadinessStatus(systemReadiness?.status),
     authentication: formatAuthMode(settings.auth.mode),
     governance: `${auditEvents.length} audit event${auditEvents.length === 1 ? '' : 's'}`,
-  }), [auditEvents.length, settings.auth.mode, settings.general.max_concurrent_tests, systemReadiness?.status, usageAccounting])
+  }), [auditEvents.length, settings.auth.mode, settings.general.max_concurrent_tests, usageAccounting])
   const governanceSubsectionSummaries = useMemo<Record<GovernanceSettingsSubsectionId, string>>(() => ({
     'schedule-defaults': formatSchedulePolicyLabel(settings.schedule_defaults.approval_policy || 'auto'),
     'script-imports': settings.script_imports.allow_source_secret_migration ? 'Migration enabled' : 'Migration disabled',
@@ -1130,6 +1199,7 @@ export default function SettingsPage({
 
   useEffect(() => {
     if (destination) {
+      pendingFocusRedirectRef.current = null
       setActiveSection(destination.section)
       if (destination.section === 'general') setActiveGeneralSubsection(destination.subsection as GeneralSettingsSubsectionId || 'platform')
       if (destination.governance) setActiveGovernanceSubsection(destination.governance as GovernanceSettingsSubsectionId)
@@ -1138,14 +1208,54 @@ export default function SettingsPage({
       if (destination.section === 'integrations') setActiveIntegrationSubsection(destination.subsection as IntegrationSettingsSubsectionId || 'library')
       return
     }
+    if (pendingFocusRedirectRef.current && hasDestinationNavigation) {
+      return
+    }
     const targetSection = readStoredString('apexload.settings.focusSection') as SettingsSectionId | ''
-    if (!targetSection) return
-    removeStoredItem('apexload.settings.focusSection')
-    if (!SETTINGS_SECTIONS.some(section => section.id === targetSection)) return
-    setActiveSection(targetSection)
-    const targetSubsection = readStoredString('apexload.settings.focusSubsection')
-    if (targetSubsection) {
+    const validTargetSection = Boolean(targetSection && SETTINGS_SECTIONS.some(section => section.id === targetSection))
+    if (targetSection) {
+      removeStoredItem('apexload.settings.focusSection')
+    }
+    const targetSubsection = validTargetSection ? readStoredString('apexload.settings.focusSubsection') : ''
+    if (readStoredString('apexload.settings.focusSubsection')) {
       removeStoredItem('apexload.settings.focusSubsection')
+    }
+    if (!validTargetSection) {
+      if (hasDestinationNavigation && (!destinationId || !settingsDestination(destinationId))) {
+        const canonical = SETTINGS_DESTINATIONS.find(
+          item => settingsOwner(item.id) === 'settings' && item.id === currentDestination.id,
+        ) || SETTINGS_DESTINATIONS[0]
+        pendingFocusRedirectRef.current = canonical.id
+        onDestinationChangeRef.current?.(canonical.id, undefined, { preserveDraft: true, replace: true })
+      }
+      return
+    }
+    if (hasDestinationNavigation) {
+      const defaultSubsection = ({
+        general: 'platform',
+        capacity: 'availability',
+        projects: 'catalog',
+        integrations: 'library',
+      } as Partial<Record<SettingsSectionId, string>>)[targetSection as SettingsSectionId]
+      const resolvedSubsection = targetSubsection || defaultSubsection
+      const targetDest = SETTINGS_DESTINATIONS.find(
+        item =>
+          !item.resource
+          && !item.sharedAssets
+          && item.scope !== 'browser'
+          && item.section === targetSection
+          && (!resolvedSubsection || item.subsection === resolvedSubsection),
+      ) || SETTINGS_DESTINATIONS.find(
+        item => !item.resource && !item.sharedAssets && item.scope !== 'browser' && item.section === targetSection,
+      )
+      if (targetDest) {
+        pendingFocusRedirectRef.current = targetDest.id
+        onDestinationChangeRef.current?.(targetDest.id, undefined, { preserveDraft: true, replace: true })
+        return
+      }
+    }
+    setActiveSection(targetSection as SettingsSectionId)
+    if (targetSubsection) {
       if (targetSection === 'capacity' && isCapacitySettingsSubsectionId(targetSubsection)) {
         setActiveCapacitySubsection(targetSubsection)
       }
@@ -1153,7 +1263,7 @@ export default function SettingsPage({
     window.setTimeout(() => {
       document.getElementById(`settings-section-${targetSection}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     }, 150)
-  }, [destination])
+  }, [currentDestination.id, destination, destinationId, hasDestinationNavigation])
 
   useEffect(() => {
     let cancelled = false
@@ -1252,28 +1362,34 @@ export default function SettingsPage({
   }, [sectionOrder])
 
   useEffect(() => {
+    if (accessSettings) return
     writeStoredJSON('apexload.settings.section', activeSection)
-  }, [activeSection])
+  }, [accessSettings, activeSection])
 
   useEffect(() => {
+    if (accessSettings) return
     writeStoredJSON('apexload.settings.generalSubsection', activeGeneralSubsection)
-  }, [activeGeneralSubsection])
+  }, [accessSettings, activeGeneralSubsection])
 
   useEffect(() => {
+    if (accessSettings) return
     writeStoredJSON('apexload.settings.governanceSubsection', activeGovernanceSubsection)
-  }, [activeGovernanceSubsection])
+  }, [accessSettings, activeGovernanceSubsection])
 
   useEffect(() => {
+    if (accessSettings) return
     writeStoredJSON('apexload.settings.capacitySubsection', activeCapacitySubsection)
-  }, [activeCapacitySubsection])
+  }, [accessSettings, activeCapacitySubsection])
 
   useEffect(() => {
+    if (accessSettings) return
     writeStoredJSON('apexload.settings.projectSubsection', activeProjectSubsection)
-  }, [activeProjectSubsection])
+  }, [accessSettings, activeProjectSubsection])
 
   useEffect(() => {
+    if (accessSettings) return
     writeStoredJSON('apexload.settings.integrationSubsection', activeIntegrationSubsection)
-  }, [activeIntegrationSubsection])
+  }, [accessSettings, activeIntegrationSubsection])
 
   const updateGeneral = (key: keyof DashboardSystemSettings['general'], value: string) => {
     setSettings((prev) => ({
@@ -1590,18 +1706,6 @@ export default function SettingsPage({
     }
   }
 
-  const refreshSystemReadiness = async () => {
-    try {
-      const response = await api.getSystemReadiness()
-      setSystemReadiness(response)
-      setReadinessActionMessage('Production readiness refreshed.')
-      setReadinessActionError('')
-    } catch (error: unknown) {
-      setReadinessActionError(getErrorMessage(error, 'Unable to refresh production readiness'))
-      setReadinessActionMessage('')
-    }
-  }
-
   const updateAuth = (key: keyof DashboardSystemSettings['auth'], value: string | string[]) => {
     setSettings((prev) => ({
       ...prev,
@@ -1674,9 +1778,13 @@ export default function SettingsPage({
       setRequestError(guidance.message)
       setSaveRecovery(guidance.offerReload ? 'reload' : '')
       if (guidance.focusSection) {
-        setActiveSection(guidance.focusSection)
-        if (guidance.focusCapacitySubsection) {
-          setActiveCapacitySubsection(guidance.focusCapacitySubsection)
+        if (onDestinationChangeRef.current && guidance.focusSection === 'capacity' && guidance.focusCapacitySubsection === 'reservations') {
+          onDestinationChangeRef.current('allocations', undefined, { preserveDraft: true })
+        } else {
+          setActiveSection(guidance.focusSection)
+          if (guidance.focusCapacitySubsection) {
+            setActiveCapacitySubsection(guidance.focusCapacitySubsection)
+          }
         }
       }
       setSaveMessage('')
@@ -2587,7 +2695,10 @@ export default function SettingsPage({
           aria-selected={activeSubsection === subsection.id}
           aria-controls={`${idPrefix}-panel-${subsection.id}`}
           className={`settings-subnav-item ${activeSubsection === subsection.id ? 'active' : ''}`}
-          onClick={() => setActiveSubsection(subsection.id)}
+          onClick={() => {
+            if (activeSubsection === subsection.id) return
+            runGuarded(() => setActiveSubsection(subsection.id), ['system-settings'])
+          }}
         >
           <span className="settings-subnav-label">{subsection.title}</span>
           {badges?.[subsection.id] ? (
@@ -2622,8 +2733,8 @@ export default function SettingsPage({
     return msgs
   }, [saveMessage, requestError, domainActionMessage, domainActionError, applicationActionError, projectActionMessage, projectActionError, activeSection])
 
-  const currentDestination = destination || SETTINGS_DESTINATIONS.find(item => item.section === activeSection && !item.resource && !item.sharedAssets && (!item.subsection || item.subsection === ({ general: activeGeneralSubsection, capacity: activeCapacitySubsection, projects: activeProjectSubsection, integrations: activeIntegrationSubsection } as Record<string, string>)[activeSection]) && (!item.governance || item.governance === activeGovernanceSubsection)) || SETTINGS_DESTINATIONS[0]
   // Shown in the top bar; pages start with their cards rather than a heading block.
+  const persistenceMode = destinationPersistenceMode(currentDestination.id)
   const destinationScopeLabel = currentDestination.scope === 'browser' ? 'This browser only' : currentDestination.scope === 'deployment' ? 'Entire deployment' : currentDestination.scope === 'domain' ? `Domain: ${activeDomain?.name || 'Select a domain'}` : `Project: ${(currentDestination.section === 'projects' ? selectedProject?.name : activeProject?.name) || 'Select a project'}`
   const [searchFocusTarget, setSearchFocusTarget] = useState<{ destination: string; control: string } | null>(null)
   useEffect(() => {
@@ -2640,28 +2751,62 @@ export default function SettingsPage({
     })
     return () => cancelAnimationFrame(frame)
   }, [currentDestination.id, searchFocusTarget, focusRequest, onFocusHandled])
-  const selectDestination = (id: string) => {
+  const selectDestination = (id: string, options?: { preserveDraft?: boolean }) => {
     const control = settingsSearchControl(id, navigationSearch)
     if (!onDestinationChange) setSearchFocusTarget({ destination: id, control: control || 'settings-destination-title' })
-    if (onDestinationChange) onDestinationChange(id, control)
+    if (onDestinationChange) onDestinationChange(id, control, options)
     else {
       const item = settingsDestination(id)
       if (!item) return
-      setActiveSection(item.section)
-      if (item.section === 'general') setActiveGeneralSubsection(item.subsection as GeneralSettingsSubsectionId || 'platform')
-      if (item.governance) setActiveGovernanceSubsection(item.governance as GovernanceSettingsSubsectionId)
-      if (item.section === 'capacity') setActiveCapacitySubsection(item.subsection as CapacitySettingsSubsectionId || 'availability')
-      if (item.section === 'projects') setActiveProjectSubsection(item.subsection as ProjectSettingsSubsectionId || 'catalog')
-      if (item.section === 'integrations') setActiveIntegrationSubsection(item.subsection as IntegrationSettingsSubsectionId || 'library')
+      runGuarded(() => {
+        setActiveSection(item.section)
+        if (item.section === 'general') setActiveGeneralSubsection(item.subsection as GeneralSettingsSubsectionId || 'platform')
+        if (item.governance) setActiveGovernanceSubsection(item.governance as GovernanceSettingsSubsectionId)
+        if (item.section === 'capacity') setActiveCapacitySubsection(item.subsection as CapacitySettingsSubsectionId || 'availability')
+        if (item.section === 'projects') setActiveProjectSubsection(item.subsection as ProjectSettingsSubsectionId || 'catalog')
+        if (item.section === 'integrations') setActiveIntegrationSubsection(item.subsection as IntegrationSettingsSubsectionId || 'library')
+      }, ['system-settings'])
     }
   }
   const activeSectionMessages = sectionMessages[activeSection]
+  const topbarSaveStatusText = persistenceMode === 'immediate'
+    ? 'Saves in this browser'
+    : persistenceMode === 'readonly'
+      ? 'Read-only overview'
+      : persistenceMode === 'panel'
+        ? 'Saves in panel'
+        : 'No pending changes'
+  const headingPersistenceHelpText = persistenceMode === 'immediate'
+    ? 'Preferences apply immediately in this browser.'
+    : persistenceMode === 'readonly'
+      ? 'This view summarizes controller telemetry and exports on demand.'
+      : persistenceMode === 'panel'
+        ? 'Changes here are managed and saved directly in the panel below.'
+        : 'Save pending settings commits pending configuration and policy edits listed below. Panel actions with their own Save or Create controls save independently.'
+  const currentDestinationIssues = useMemo(
+    () => validationIssues.filter(issue => destinationForValidationIssue(issue).id === currentDestination.id),
+    [currentDestination.id, validationIssues],
+  )
+  const otherDestinationIssueGroups = useMemo(() => {
+    const grouped = new Map<string, { destinationId: string; title: string; count: number }>()
+    validationIssues.forEach(issue => {
+      const target = destinationForValidationIssue(issue)
+      if (target.id === currentDestination.id) return
+      const existing = grouped.get(target.id)
+      if (existing) {
+        existing.count += 1
+      } else {
+        grouped.set(target.id, { destinationId: target.id, title: target.title, count: 1 })
+      }
+    })
+    return Array.from(grouped.values())
+  }, [currentDestination.id, validationIssues])
   const settingsTopbarContribution = useMemo(() => ({
     id: 'settings-page',
-    title: settingsOwner(currentDestination.id) === 'access' ? 'Access & Security' : 'Settings',
+    title: accessSettings ? 'Access' : 'Settings',
     controls: <>
       <span className="ux-save-status settings-scope-status">Applies to: {destinationScopeLabel}</span>
-      {!hasAnyUnsavedChanges && <span className="ux-save-status" role="status">{currentDestination.id.endsWith('-capture') ? 'Connection forms save independently' : 'No pending changes'}</span>}
+      {!hasAnyUnsavedChanges && <span className="ux-save-status" role="status">{topbarSaveStatusText}</span>}
     </>,
     primaryActions: [
       {
@@ -2691,7 +2836,7 @@ export default function SettingsPage({
       },
     ],
     priority: 20,
-  }), [currentDestination.id, canSaveAllSettingsChanges, destinationScopeLabel, hasAnyUnsavedChanges, settingsMutationBusy, validationErrors.length])
+  }), [accessSettings, canSaveAllSettingsChanges, destinationScopeLabel, hasAnyUnsavedChanges, settingsMutationBusy, topbarSaveStatusText, validationErrors.length])
 
   useTopbarContribution(settingsTopbarContribution)
 
@@ -2734,7 +2879,7 @@ export default function SettingsPage({
           <button type="button" onClick={() => onNavigate?.('access')}>Manage users & service accounts<span className="settings-nav-elsewhere">Opens Access</span></button>
         </nav>
         <div className="settings-main">
-          <header className="settings-task-heading"><p>{currentDestination.group}</p><h2 id="settings-destination-title" tabIndex={-1}>{currentDestination.title}</h2><p>Applies to: {destinationScopeLabel}</p><p className="setting-desc">{currentDestination.scope === 'browser' ? 'Preferences apply immediately in this browser.' : currentDestination.resource ? 'Changes are saved by the resource editor below.' : 'Save pending settings commits pending configuration and policy edits listed below. Resource actions have their own Save controls.'}</p>{hasAnyUnsavedChanges && <p role="status">Pending: {[
+          <header className="settings-task-heading"><p>{currentDestination.group}</p><h2 id="settings-destination-title" tabIndex={-1}>{currentDestination.title}</h2><p>Applies to: {destinationScopeLabel}</p><p className="setting-desc">{headingPersistenceHelpText}</p>{hasAnyUnsavedChanges && <p role="status">Pending: {[
         hasUnsavedChanges ? 'deployment configuration' : '',
         projectHasUnsavedChanges ? `governance for ${selectedProject?.name || 'selected project'}` : '',
       ].filter(Boolean).join('; ') || 'resource edits — review the editor’s save controls'}</p>}</header>
@@ -2776,13 +2921,13 @@ export default function SettingsPage({
           )}
           {validationIssues.length > 0 && (
             <div className="settings-errors" role="alert">
-              {(issuesBySection[activeSection] ?? []).map(issue => (
+              {currentDestinationIssues.map(issue => (
                 <p key={`${issue.field ?? ''}${issue.message}`}>{issue.message}</p>
               ))}
-              {SETTINGS_SECTIONS.filter(section => section.id !== activeSection && (issuesBySection[section.id]?.length ?? 0) > 0).map(section => (
-                <p key={section.id} className="settings-inline-actions settings-errors-elsewhere">
-                  {issuesBySection[section.id]?.length} issue{issuesBySection[section.id]?.length === 1 ? '' : 's'} in {section.title}
-                  <button className="btn btn-ghost btn-sm" type="button" onClick={() => selectDestination(SETTINGS_DESTINATIONS.find(item => item.section === section.id && !item.resource)?.id || 'platform')}>
+              {otherDestinationIssueGroups.map(group => (
+                <p key={group.destinationId} className="settings-inline-actions settings-errors-elsewhere">
+                  {group.count} issue{group.count === 1 ? '' : 's'} in {group.title}
+                  <button className="btn btn-ghost btn-sm" type="button" onClick={() => selectDestination(group.destinationId, { preserveDraft: true })}>
                     Review
                   </button>
                 </p>
@@ -2969,7 +3114,7 @@ export default function SettingsPage({
                 {usageSnapshots.length === 0 && <p className="new-test-inline-note">No usage snapshots captured yet.</p>}
               </div>
             </div>
-            <EntitlementHeadroom />
+            {activeSection === 'general' && activeGeneralSubsection === 'usage' && <EntitlementHeadroom />}
               </div>
             </section>
 
@@ -2988,57 +3133,8 @@ export default function SettingsPage({
                       <span className="setting-desc">Edition, enabled protocol bundles, operational limits, and current consumption.</span>
                     </div>
                   </div>
-                  <EntitlementsPanel />
+                  {activeSection === 'general' && activeGeneralSubsection === 'entitlements' && <EntitlementsPanel />}
                 </div>
-              </div>
-            </section>
-
-            <section
-              id="settings-general-panel-readiness"
-              className="settings-subpanel"
-              role="tabpanel"
-              aria-labelledby="settings-general-tab-readiness"
-              hidden={activeGeneralSubsection !== 'readiness'}
-            >
-              <div className="settings-group">
-            <div className="settings-subsection">
-              <div className="settings-manager-summary">
-                <div>
-                  <span className="setting-label">Production Readiness</span>
-                  <span className="setting-desc">Controller-owned readiness checks for storage, archive writes, generator RPC, telemetry, auth, and scheduler state.</span>
-                </div>
-                <strong>{formatReadinessStatus(systemReadiness?.status)}</strong>
-              </div>
-              <div className="new-test-summary-grid">
-                <div><span>Generated</span><strong>{systemReadiness ? formatDateTime(systemReadiness.generated_at) : '-'}</strong></div>
-                <div><span>Ready</span><strong>{systemReadiness ? systemReadiness.checks.filter(check => check.status === 'ready').length : '-'}</strong></div>
-                <div><span>Degraded</span><strong>{systemReadiness ? systemReadiness.checks.filter(check => check.status === 'degraded').length : '-'}</strong></div>
-                <div><span>Blocked</span><strong>{systemReadiness ? systemReadiness.checks.filter(check => check.status === 'not_ready').length : '-'}</strong></div>
-              </div>
-              <div className="settings-inline-actions">
-                <button className="btn btn-secondary" type="button" onClick={refreshSystemReadiness}>
-                  Refresh Readiness
-                </button>
-              </div>
-              {readinessActionMessage && <p className="settings-notice" role="status" aria-live="polite">{readinessActionMessage}</p>}
-              {readinessActionError && <p className="settings-error-inline" role="alert">{readinessActionError}</p>}
-              <div className="settings-release-list">
-                {(systemReadiness?.checks || []).map(check => {
-                  const details = formatReadinessDetails(check.details)
-                  return (
-                    <div key={check.name} className="settings-release-row">
-                      <div className="settings-release-main">
-                        <span>{formatReadinessCheckName(check.name)}</span>
-                        <small>{check.message}</small>
-                        {details && <small>{details}</small>}
-                      </div>
-                      <span className={`script-health-token ${readinessTone(check.status)}`}>{formatReadinessStatus(check.status)}</span>
-                    </div>
-                  )
-                })}
-                {!systemReadiness && <p className="new-test-inline-note">Production readiness is unavailable.</p>}
-              </div>
-            </div>
               </div>
             </section>
 
@@ -4482,13 +4578,18 @@ export default function SettingsPage({
                 />
               </div>
               <div className="settings-inline-actions">
-                <button className="btn btn-secondary" type="button" onClick={planArchiveRetention} disabled={!canManageSystem}>
+                <button className="btn btn-secondary" type="button" onClick={planArchiveRetention} disabled={!canManageSystem || retentionDirty}>
                   Plan Retention
                 </button>
-                <button className="btn btn-ghost" style={{ color: 'var(--danger-text)' }} type="button" onClick={() => setConfirmApplyRetention(true)} disabled={!canManageSystem || !archiveRetentionPlan?.summary.candidate_count}>
+                <button className="btn btn-ghost" style={{ color: 'var(--danger-text)' }} type="button" onClick={() => setConfirmApplyRetention(true)} disabled={!canManageSystem || retentionDirty || !archiveRetentionPlan?.summary.candidate_count}>
                   Apply Retention
                 </button>
               </div>
+              {retentionDirty && (
+                <p className="setting-desc" role="status">
+                  Save pending archive retention changes before previewing or applying a cleanup plan.
+                </p>
+              )}
               {archiveRetentionActionMessage && <p className="settings-notice" role="status" aria-live="polite">{archiveRetentionActionMessage}</p>}
               {archiveRetentionActionError && <p className="settings-error-inline" role="alert">{archiveRetentionActionError}</p>}
               {archiveRetentionPlan && (
@@ -5392,7 +5493,7 @@ export default function SettingsPage({
                   aria-labelledby="settings-projects-tab-analysis"
                   hidden={activeProjectSubsection !== 'analysis'}
                 >
-                  {activeProjectSubsection === 'analysis' && (
+                  {activeSection === 'projects' && activeProjectSubsection === 'analysis' && (
                     <ProjectAnalysisSettingsPanel key={selectedProject.id} projectId={selectedProject.id} projectName={selectedProject.name} canEdit={canManageProjects || canManageSystem}
                       onSaved={analysis => commitSettingsProject({ ...selectedProject, settings: { ...selectedProject.settings, analysis } })} />
                   )}
@@ -5582,7 +5683,7 @@ export default function SettingsPage({
                   </div>
                 </div>
               </div>
-            <ConnectionDiagnostics provider="prometheus" revision={savedSettings.revision} saved={!hasAnyUnsavedChanges && canManageSystem} />
+            <ConnectionDiagnostics provider="prometheus" revision={savedSettings.revision} saved={prometheusSaved} />
             </section>
 
             <section id="settings-integrations-panel-opensearch" className="settings-subpanel" role="tabpanel" aria-labelledby="settings-integrations-tab-opensearch" hidden={activeIntegrationSubsection !== 'opensearch'}><div className="settings-group"><div className="settings-subsection">
@@ -5596,7 +5697,7 @@ export default function SettingsPage({
                   <div className="setting-row"><div className="setting-info"><span className="setting-label">Password environment variable</span><span className="setting-desc">Store only the environment-variable name, never the password.</span></div><input className="settings-input cell-mono" aria-label="OpenSearch password environment variable" value={settings.opensearch?.password_env_var || ''} onChange={event => updateOpenSearch({ password_env_var: event.target.value })} placeholder="APEXLOAD_OPENSEARCH_PASSWORD" /></div>
                   <div className="setting-row"><div className="setting-info"><span className="setting-label">Bearer token environment variable</span><span className="setting-desc">Mutually exclusive with username/password authentication.</span></div><input className="settings-input cell-mono" aria-label="OpenSearch bearer token environment variable" value={settings.opensearch?.bearer_token_env_var || ''} onChange={event => updateOpenSearch({ bearer_token_env_var: event.target.value })} placeholder="APEXLOAD_OPENSEARCH_TOKEN" /></div>
                   <div className="setting-row"><div className="setting-info"><span className="setting-label">OpenSearch timeout (seconds)</span></div><input className="settings-input settings-input-number" aria-label="OpenSearch timeout seconds" type="number" min={1} max={60} value={settings.opensearch?.timeout_seconds || 10} onChange={event => updateOpenSearch({ timeout_seconds: Number(event.target.value) })} /></div>
-</div></div><ConnectionDiagnostics provider="opensearch" revision={savedSettings.revision} saved={!hasAnyUnsavedChanges && canManageSystem} />
+</div></div><ConnectionDiagnostics provider="opensearch" revision={savedSettings.revision} saved={openSearchSaved} />
             </section>
             <section id="settings-integrations-panel-grafana" className="settings-subpanel" role="tabpanel" aria-labelledby="settings-integrations-tab-grafana" hidden={activeIntegrationSubsection !== 'grafana'}><div className="settings-group"><div className="settings-subsection">
                   <div className="settings-manager-summary">
@@ -5607,7 +5708,7 @@ export default function SettingsPage({
                   <div className="setting-row"><div className="setting-info"><span className="setting-label">Grafana server URL</span></div><input {...fieldAccessibility('grafana.base_url')} className="settings-input cell-mono" aria-label="Grafana server URL" value={settings.grafana?.base_url || ''} onChange={event => updateGrafana({ base_url: event.target.value })} placeholder="https://grafana.example.com" />{renderFieldIssues('grafana.base_url')}</div>
                   <div className="setting-row"><div className="setting-info"><span className="setting-label">Service-account token environment variable</span></div><input className="settings-input cell-mono" aria-label="Grafana service-account token environment variable" value={settings.grafana?.service_account_token_env_var || ''} onChange={event => updateGrafana({ service_account_token_env_var: event.target.value })} placeholder="APEXLOAD_GRAFANA_TOKEN" /></div>
                   <div className="setting-row"><div className="setting-info"><span className="setting-label">Grafana timeout (seconds)</span></div><input {...fieldAccessibility('grafana.timeout_seconds')} className="settings-input settings-input-number" aria-label="Grafana timeout seconds" type="number" min={1} max={60} step={1} value={settings.grafana?.timeout_seconds || 10} onChange={event => updateGrafana({ timeout_seconds: Number(event.target.value) })} />{renderFieldIssues('grafana.timeout_seconds')}</div>
-</div></div><ConnectionDiagnostics provider="grafana" revision={savedSettings.revision} saved={!hasAnyUnsavedChanges && canManageSystem} />
+</div></div><ConnectionDiagnostics provider="grafana" revision={savedSettings.revision} saved={grafanaSaved} />
             </section>
             <section
               id="settings-integrations-panel-dashboards"
@@ -5619,7 +5720,7 @@ export default function SettingsPage({
               <div className="settings-group">
                 <p>Connect a datasource before importing a dashboard.</p><div className="settings-inline-actions"><button type="button" className="btn btn-secondary" onClick={() => selectDestination('grafana')}>Configure Grafana</button><button type="button" className="btn btn-secondary" onClick={() => selectDestination('prometheus')}>Configure Prometheus</button></div>
                 <ImportedDashboardsPanel
-                  resourceId={resourceId}
+                  resourceId={activeSection === 'integrations' && activeIntegrationSubsection === 'dashboards' ? resourceId : undefined}
                   projects={projects}
                   defaultProjectId={selectedProjectId}
                   prometheusConfigured={(settings.grafana?.enabled && Boolean(settings.grafana.base_url.trim()) && Boolean(settings.grafana.service_account_token_env_var.trim())) || (settings.prometheus.enabled && settings.prometheus.base_url.trim() !== '')}
@@ -5774,7 +5875,7 @@ export default function SettingsPage({
                         </div>
                       )}
 
-                      <NotificationDiagnostics format={webhook.format} index={index} revision={savedSettings.revision} saved={!hasAnyUnsavedChanges && webhook.enabled} eventType={webhook.events?.[0]} />
+                      <NotificationDiagnostics format={webhook.format} index={index} revision={savedSettings.revision} saved={notificationsSaved && webhook.enabled} eventType={webhook.events?.[0]} />
                       <div className="project-redaction-rule-field">
                         <label>Event selection<select className="settings-select" value={webhook.events?.length ? 'selected' : 'all'} onChange={event => updateNotificationWebhook(index, { events: event.target.value === 'all' ? [] : ['test_failed'] })}><option value="all">All events</option><option value="selected">Selected events</option></select></label>
                         <p>{webhook.events?.length ? `${webhook.events.length} selected events. Keep at least one event selected, or choose All events.` : 'All current and future event types will be delivered.'}</p>
@@ -5829,11 +5930,17 @@ export default function SettingsPage({
         </div>
           </div>
 
-          <div className="settings-section-footer" hidden={currentDestination.id !== 'platform'}>
+          <section className="settings-section-footer settings-danger-zone" aria-label="Deployment factory reset" hidden={currentDestination.id !== 'platform'}>
+            <div className="settings-danger-zone-copy">
+              <h3>Danger zone · Reset deployment configuration</h3>
+              <p className="setting-desc">
+                Restores all deployment-wide settings to factory defaults across Controller &amp; runtime, Authentication, Import &amp; schedule policies, Alert &amp; stop policies, Capacity &amp; standing allocations, Archive &amp; HAR retention, and Platform integrations. Restart the controller afterwards if endpoint or auth mode values change.
+              </p>
+            </div>
             <button className="btn btn-danger-outline btn-sm" type="button" onClick={() => setConfirmingResetAll(true)} disabled={!canManageSystem || settingsMutationBusy}>
               Reset All Settings to Defaults
             </button>
-          </div>
+          </section>
         </div>
       </div>
 
@@ -5924,7 +6031,16 @@ export default function SettingsPage({
         onCancel={() => setConfirmingResetAll(false)}
         onConfirm={resetSettings}
       >
-        <p>This will reset every system setting to its factory default, including thresholds, capacity planning, notifications, and auth configuration.</p>
+        <p>This immediately overwrites all deployment-wide settings across every subsystem with factory defaults:</p>
+        <ul>
+          <li>Controller &amp; runtime (API endpoint, concurrency, intervals, client promotion &amp; downloads)</li>
+          <li>Authentication &amp; Access Control mode (OIDC, trusted headers, local login)</li>
+          <li>Import credential policy &amp; schedule defaults</li>
+          <li>Alert &amp; stop policies and telemetry latency budgets</li>
+          <li>Capacity source, generator planning profile &amp; standing allocations</li>
+          <li>Archive &amp; HAR retention policies</li>
+          <li>Platform integrations (GitHub, Prometheus, OpenSearch, Grafana, Power BI, Notifications)</li>
+        </ul>
         <p style={{ color: 'var(--danger-text)', fontWeight: 600 }}>This action cannot be undone.</p>
       </SettingsConfirmDialog>
     </div>
