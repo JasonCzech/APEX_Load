@@ -827,7 +827,7 @@ func (s *SQLiteStore) CommitGitHubScriptImport(script *dsl.Script, link *GitHubS
 	if err := validateScriptFolderProjectTx(tx, script.ProjectID, script.FolderID); err != nil {
 		return GitHubScriptImportConflict, err
 	}
-	if err := validateScriptObjectRepositoryProjectsTx(tx, script.ProjectID, script); err != nil {
+	if err := validateScriptSharedAssetReferencesTx(tx, script.ProjectID, script); err != nil {
 		return GitHubScriptImportConflict, err
 	}
 	now, err := preciseDatabaseTime(tx, s.db.dialect)

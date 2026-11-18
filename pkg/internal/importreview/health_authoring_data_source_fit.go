@@ -47,6 +47,15 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 		sources[name] = source
 		shape := ParseDataSourceShape(source)
 		shapes[name] = shape
+		if source.IsDataPoolLink() {
+			// Runs do not read data pool links yet, so every link blocks.
+			items = append(items, DataSourceFitItem{
+				DataSource: name,
+				Status:     "blocked",
+				Summary:    dataPoolLinkFitSummary(source),
+			})
+			continue
+		}
 		if !shape.known {
 			items = append(items, DataSourceFitItem{
 				DataSource: name,
@@ -136,6 +145,18 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 		})
 	}
 	return items
+}
+
+// dataPoolLinkFitSummary describes a linked data pool, whose rows the script
+// does not hold, so neither its row count nor its columns are known here.
+func dataPoolLinkFitSummary(source dsl.DataSource) string {
+	if strings.TrimSpace(source.PoolID) == "" {
+		return "Links a data pool that must be chosen again. Runs cannot read data pool links yet."
+	}
+	if name := strings.TrimSpace(source.PoolName); name != "" {
+		return fmt.Sprintf("Rows come from the data pool %q, which runs cannot read yet.", name)
+	}
+	return "Rows come from a data pool, which runs cannot read yet."
 }
 
 func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {

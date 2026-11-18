@@ -1,8 +1,11 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // These messages are adapter contracts. Keep their existing status, wording
@@ -38,6 +41,12 @@ var (
 func writeImportBatchFailure(w http.ResponseWriter, failure *importBatchFailure, messages importBatchMessages) {
 	status := http.StatusInternalServerError
 	var message string
+	if failure.Err != nil && errors.Is(failure.Err, storage.ErrScriptDataPoolLink) {
+		// A script links a data pool outside the destination project: a client
+		// problem the author fixes by choosing another data pool.
+		writeError(w, http.StatusConflict, dataPoolLinkErrorText(failure.Err))
+		return
+	}
 	switch failure.Stage {
 	case importBatchReadUpdate:
 		message = "failed to read re-import update target: " + failure.Err.Error()

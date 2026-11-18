@@ -55,6 +55,7 @@ func hashLibraryScriptWithProjection(script *dsl.Script, maskSecrets bool) strin
 	copied.FolderID = nil
 	copied.CreatedAt = time.Time{}
 	copied.UpdatedAt = time.Time{}
+	clearLibraryHashDataPoolIDs(copied)
 	// Legacy importer rows gain this server-owned marker when read from durable
 	// storage. Canonicalize the pre-upgrade view by adding the marker to the hash
 	// copy. Do not remove it generally: marker-bearing modern scripts must retain
@@ -85,6 +86,25 @@ func hashLibraryScriptWithProjection(script *dsl.Script, maskSecrets bool) strin
 // libraryScriptHashMatches accepts the current canonical unmasked hash, the
 // legacy maskScriptSecrets hash, and the bounded pre-import-value-policy hash
 // for known legacy importer output.
+// clearLibraryHashDataPoolIDs leaves a link's choice of data pool out of a
+// hash copy: its id, and the name and columns copied from the data pool when
+// the link was saved. All three are local to the project, like the script id:
+// a copy in another project links its own data pool and is still the same
+// script. The dataset name and row strategy stay in the hash.
+func clearLibraryHashDataPoolIDs(copied *dsl.Script) {
+	if !dsl.ScriptHasDataPoolLinks(copied) {
+		return
+	}
+	copied.DataSources = append([]dsl.DataSource(nil), copied.DataSources...)
+	for i := range copied.DataSources {
+		if copied.DataSources[i].IsDataPoolLink() {
+			copied.DataSources[i].PoolID = ""
+			copied.DataSources[i].PoolName = ""
+			copied.DataSources[i].Columns = nil
+		}
+	}
+}
+
 func libraryScriptHashMatches(script *dsl.Script, expected string) bool {
 	expected = strings.TrimSpace(expected)
 	if expected == "" {
@@ -223,6 +243,7 @@ func canonicalLibraryScriptHashCopyWithProjection(script *dsl.Script, maskSecret
 	copied.FolderID = nil
 	copied.CreatedAt = time.Time{}
 	copied.UpdatedAt = time.Time{}
+	clearLibraryHashDataPoolIDs(copied)
 	if copied.Metadata != nil && copied.Metadata.Import != nil &&
 		copied.Metadata.Import.Preserved != nil {
 		delete(copied.Metadata.Import.Preserved, javaVuserApprovalEvidenceKey)

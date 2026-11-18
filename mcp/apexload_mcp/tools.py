@@ -273,7 +273,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("data_pool_create", "POST", "/data-pools", f"{WRITE} Create a shared data pool.", True, False, True),
     EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool."),
     EndpointTool("data_pool_update", "PUT", "/data-pools/{id}", f"{WRITE} Update a shared data pool.", True),
-    EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool.", True, True),
+    EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool. Refused while a scenario binds it or a script dataset links it (type data_pool).", True, True),
     EndpointTool("data_pool_row_list", "GET", "/data-pools/{id}/rows", f"{READ} List data-pool rows."),
     EndpointTool("data_pool_row_create", "POST", "/data-pools/{id}/rows", f"{WRITE} Create a data-pool row.", True),
     EndpointTool("data_pool_row_update", "PUT", "/data-pools/{id}/rows/{row_id}", f"{WRITE} Update a data-pool row.", True),

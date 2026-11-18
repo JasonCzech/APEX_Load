@@ -368,6 +368,14 @@ func (svc *githubSyncService) runImport(ctx context.Context, client *githubClien
 		return
 	}
 	for _, candidate := range candidates {
+		// A link to a data pool outside this project is refused here, before any
+		// file of the directory is committed, rather than by storage mid-batch.
+		if err := validateScriptDataPoolLinks(svc.runner.dataPoolStore, candidate.script); err != nil {
+			job.Errors++
+			summary.addError(githubSyncSummaryItem{Error: err.Error(), Path: candidate.path})
+			refreshSummary()
+			continue
+		}
 		if err := svc.runner.PreflightGitHubScriptImport(candidate.script, candidate.target); err != nil {
 			if errors.Is(err, errScriptConcurrentChange) || storage.IsGitHubScriptSyncBusy(err) {
 				job.Conflicts++

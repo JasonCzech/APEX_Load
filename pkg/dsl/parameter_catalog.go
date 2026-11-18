@@ -86,7 +86,7 @@ var (
 	parameterRandomAlgorithmOptions = []string{"java48"}
 	parameterFormatDialectOptions   = []string{"loadrunner_strftime", "java_simple_date_format"}
 	parameterTimestampFormatOptions = []string{"unix", "unix_ms", "iso8601", "rfc3339", "rfc3339_nano"}
-	dataSourceTypeOptions           = []string{"csv", "dat", "jsonl", "file"}
+	dataSourceTypeOptions           = []string{"csv", "dat", "jsonl", "file", "data_pool"}
 	dataSourceStrategyOptions       = []string{"sequential", "random", "unique", "pop"}
 	dataSourceEncodingOptions       = []string{"text", "base64"}
 
@@ -95,6 +95,9 @@ var (
 	parameterNumericTypes = []string{"random_number", "counter", "current_iteration", "vuser_id"}
 	parameterCounterTypes = []string{"counter", "current_iteration"}
 	dataSourceTabular     = []string{"csv", "dat"}
+	// dataSourceContentTypes hold their own data; a data_pool link holds none.
+	dataSourceContentTypes = []string{"csv", "dat", "jsonl", "file"}
+	dataSourceRowTypes     = []string{"csv", "dat", "jsonl", "data_pool"}
 )
 
 var parameterTypeCatalog = []ParameterTypeMeta{
@@ -158,19 +161,21 @@ var parameterFieldCatalog = []ParameterFieldMeta{
 
 var dataSourceFieldCatalog = []DataSourceFieldMeta{
 	{Name: "name", Label: "Name", Description: "Name that parameters and {{data.<name>.<column>}} references use. Unique, matched without regard to case.", Kind: ParameterFieldKindString, Types: dataSourceTypeOptions, Group: DataSourceGroupIdentity},
-	{Name: "type", Label: "Type", Description: "csv and dat hold delimited rows, jsonl holds one JSON object per line, file is a single asset referenced as {{file.<name>}}.", Kind: ParameterFieldKindEnum, Options: dataSourceTypeOptions, Types: dataSourceTypeOptions, Group: DataSourceGroupIdentity},
-	{Name: "inline_data", Label: "Inline data", Description: "The data itself, stored in the script.", Kind: ParameterFieldKindString, Types: dataSourceTypeOptions, Group: DataSourceGroupContent},
-	{Name: "path", Label: "Path", Description: "File path on the load generator, used when no inline data is stored.", Kind: ParameterFieldKindString, Types: dataSourceTypeOptions, Group: DataSourceGroupContent},
-	{Name: "storage_ref", Label: "Storage reference", Description: "Reference to a governed asset uploaded to the controller.", Kind: ParameterFieldKindString, Types: dataSourceTypeOptions, Group: DataSourceGroupContent},
+	{Name: "type", Label: "Type", Description: "csv and dat hold delimited rows, jsonl holds one JSON object per line, file is a single asset referenced as {{file.<name>}}, and data_pool links a project data pool instead of holding rows.", Kind: ParameterFieldKindEnum, Options: dataSourceTypeOptions, Types: dataSourceTypeOptions, Group: DataSourceGroupIdentity},
+	{Name: "pool_id", Label: "Data pool", Description: "For data_pool: the project data pool this dataset links. Runs cannot read data pool links yet. Blank means the link must be chosen again.", Kind: ParameterFieldKindString, Types: []string{"data_pool"}, Group: DataSourceGroupContent},
+	{Name: "pool_name", Label: "Data pool name", Description: "For data_pool: the data pool's name when the link was last saved. Shown with the link, and kept when the link must be chosen again.", Kind: ParameterFieldKindString, Types: []string{"data_pool"}, Group: DataSourceGroupContent},
+	{Name: "inline_data", Label: "Inline data", Description: "The data itself, stored in the script.", Kind: ParameterFieldKindString, Types: dataSourceContentTypes, Group: DataSourceGroupContent},
+	{Name: "path", Label: "Path", Description: "File path on the load generator, used when no inline data is stored.", Kind: ParameterFieldKindString, Types: dataSourceContentTypes, Group: DataSourceGroupContent},
+	{Name: "storage_ref", Label: "Storage reference", Description: "Reference to a governed asset uploaded to the controller.", Kind: ParameterFieldKindString, Types: dataSourceContentTypes, Group: DataSourceGroupContent},
 	{Name: "encoding", Label: "Encoding", Description: "How the inline data of a file source is stored: text (default) or base64.", Kind: ParameterFieldKindEnum, Options: dataSourceEncodingOptions, Types: []string{"file"}, Group: DataSourceGroupContent},
 	{Name: "file_name", Label: "File name", Description: "Original file name, sent as the upload file name.", Kind: ParameterFieldKindString, Types: []string{"file"}, Group: DataSourceGroupContent},
 	{Name: "content_type", Label: "Content type", Description: "Media type sent with the file.", Kind: ParameterFieldKindString, Types: []string{"file"}, Group: DataSourceGroupContent},
-	{Name: "strategy", Label: "Row strategy", Description: "How {{data.*}} references pick the next row: sequential (default), random, unique or pop. File and list parameters use their own selection instead.", Kind: ParameterFieldKindEnum, Options: dataSourceStrategyOptions, Types: []string{"csv", "dat", "jsonl"}, Group: DataSourceGroupParsing},
+	{Name: "strategy", Label: "Row strategy", Description: "How {{data.*}} references pick the next row: sequential (default), random, unique or pop. File and list parameters use their own selection instead.", Kind: ParameterFieldKindEnum, Options: dataSourceStrategyOptions, Types: dataSourceRowTypes, Group: DataSourceGroupParsing},
 	{Name: "delimiter", Label: "Delimiter", Description: "Column separator: auto, comma, tab, or a single character. Unset detects it from the data.", Kind: ParameterFieldKindString, Types: dataSourceTabular, Group: DataSourceGroupParsing},
 	{Name: "first_row_header", Label: "First row is a header", Description: "The first row holds the column names. When off, the names come from Columns, or are col_1, col_2 and so on.", Kind: ParameterFieldKindBool, Types: dataSourceTabular, Group: DataSourceGroupParsing},
-	{Name: "columns", Label: "Columns", Description: "Column names when the first row is not a header. For jsonl, the columns to expose.", Kind: ParameterFieldKindStringList, Types: []string{"csv", "dat", "jsonl"}, Group: DataSourceGroupParsing},
+	{Name: "columns", Label: "Columns", Description: "Column names when the first row is not a header. For jsonl, the columns to expose. For data_pool, the data pool's columns when the link was last saved.", Kind: ParameterFieldKindStringList, Types: dataSourceRowTypes, Group: DataSourceGroupParsing},
 	{Name: "fields", Label: "Fields", Description: "For jsonl: maps a column name to a JSON path or top-level key.", Kind: ParameterFieldKindStringMap, Types: []string{"jsonl"}, Group: DataSourceGroupParsing},
-	{Name: "staged_asset", Label: "Staged asset", Description: "Internal. Set by the controller when it stages data for distributed generators. Never authored.", Kind: ParameterFieldKindString, Types: dataSourceTypeOptions, Group: DataSourceGroupSourceOwned},
+	{Name: "staged_asset", Label: "Staged asset", Description: "Internal. Set by the controller when it stages data for distributed generators. Never authored.", Kind: ParameterFieldKindString, Types: dataSourceContentTypes, Group: DataSourceGroupSourceOwned},
 }
 
 func cloneParameterFieldMeta(meta ParameterFieldMeta) ParameterFieldMeta {

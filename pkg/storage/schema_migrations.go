@@ -120,6 +120,7 @@ var schemaReleases = []schemaRelease{
 	{Version: 88, Name: "durable-network-phase-interval-summaries", Fingerprint: "23887bb451dc17d7b388ba141e2eb5ffd1f8037c16743041c2614fe9ae02ef20"},
 	{Version: 89, Name: partialRuntimeOverrideRowsPhase, Fingerprint: "58723582eb43bb4f05b8c03b25fd74419219ca3c819637f0d27c0c18b2d927ba"},
 	{Version: 90, Name: "scenario-group-parameter-overrides", Fingerprint: "e31e9be013a6ec0afd683321394fe9fae4c282fd048a0b83ee7d543e685ef396"},
+	{Version: 91, Name: scriptDataPoolLinksPhase, Fingerprint: "456276fe88429449185383e48af1484ea5479b80ef2e33c210851500cc707ead"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets
@@ -130,6 +131,13 @@ var schemaReleases = []schemaRelease{
 // out. docs/ENTERPRISE_PLATFORM_RUNBOOK.md (Rollback expectations) gives the
 // upgrade order this check cannot enforce for replicas already running.
 const partialRuntimeOverrideRowsPhase = "runtime-settings-partial-override-rows"
+
+// scriptDataPoolLinksPhase names the marker release that first lets a script
+// data source link a data pool (type data_pool, pool_id). It changes no table:
+// a controller built before it refuses to start against a database this build
+// has opened, instead of dropping pool_id when it re-marshals a script and
+// deleting a data pool that scripts still link.
+const scriptDataPoolLinksPhase = "script-data-pool-links"
 
 type SchemaMigrationRecord struct {
 	Version     int       `json:"version"`
@@ -211,6 +219,10 @@ func schemaConvergenceFingerprint() string {
 		// plan entry runtime override rows may carry override_fields, which
 		// a pre-release controller would apply as whole-section rows.
 		partialRuntimeOverrideRowsPhase,
+		// Marker only (no DDL): from this release scripts may hold data_pool
+		// links, which a pre-release controller would drop when it rewrites a
+		// script and would not count when deleting a data pool.
+		scriptDataPoolLinksPhase,
 	} {
 		write("phase", phase, "")
 	}

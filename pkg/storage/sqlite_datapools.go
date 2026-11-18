@@ -385,7 +385,8 @@ func (s *SQLiteStore) DeleteDataPool(id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := lockDataPoolParentForMutation(tx, id); err != nil {
+	projectID, err := lockDataPoolParentForMutation(tx, id)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -397,6 +398,15 @@ func (s *SQLiteStore) DeleteDataPool(id string) error {
 	}
 	if bindingCount > 0 {
 		return errors.New("data pool is bound to one or more scenarios")
+	}
+	// The project row lock taken above pairs with script writes, which take it
+	// before checking their links: no script can link this pool after the scan.
+	linkingScripts, linkCount, err := scriptsLinkingDataPoolTx(tx, projectID, id)
+	if err != nil {
+		return err
+	}
+	if linkCount > 0 {
+		return dataPoolLinkedError(linkingScripts, linkCount)
 	}
 	if _, err := tx.Exec(`DELETE FROM shared_data_pool_rows WHERE pool_id = ?`, id); err != nil {
 		return err

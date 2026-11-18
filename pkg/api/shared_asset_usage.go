@@ -17,6 +17,9 @@ type SharedAssetUsageResponse struct {
 	ProjectID string `json:"project_id"`
 	// DataPools lists the scenarios that bind each pool; a bound pool cannot be deleted.
 	DataPools *map[string][]SharedAssetScenarioUse `json:"data_pools,omitempty"`
+	// DataPoolScripts lists the script datasets that link each data pool; a
+	// linked pool cannot be deleted either. Present when data_pools is.
+	DataPoolScripts *map[string][]SharedAssetDataPoolScriptUse `json:"data_pool_scripts,omitempty"`
 	// LiveTables lists the scenarios that bind each project live table.
 	LiveTables *map[string][]SharedAssetScenarioUse `json:"live_tables,omitempty"`
 	// ObjectRepositories lists the scripts whose actions point at each
@@ -43,6 +46,14 @@ type SharedAssetScriptUse struct {
 	Archived bool   `json:"archived,omitempty"`
 }
 
+// SharedAssetDataPoolScriptUse is one script dataset that links a data pool.
+type SharedAssetDataPoolScriptUse struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Dataset  string `json:"dataset"`
+	Archived bool   `json:"archived,omitempty"`
+}
+
 // SharedAssetRulesetUse is a correlation rule set's provenance and reach.
 type SharedAssetRulesetUse struct {
 	LearnedFrom *SharedAssetScriptUse `json:"learned_from,omitempty"`
@@ -54,6 +65,9 @@ type SharedAssetRulesetUse struct {
 type sharedAssetUsageStore interface {
 	ListProjectSharedAssetBindings(projectID string) ([]storage.SharedAssetScenarioBinding, error)
 	ListProjectSharedAssetScripts(projectID string, references bool) ([]storage.SharedAssetScript, error)
+	// ListProjectDataPoolScriptLinks lists the script datasets that link data
+	// pools; required, so a store that cannot list them never reports none.
+	ListProjectDataPoolScriptLinks(projectID string) ([]storage.DataPoolScriptLink, error)
 }
 
 // sharedAssetUsageKinds are the include values, in response order.
@@ -123,6 +137,16 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 		}
 		if kinds["data_pools"] {
 			response.DataPools = &pools
+			linked := map[string][]SharedAssetDataPoolScriptUse{}
+			links, err := store.ListProjectDataPoolScriptLinks(projectID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to list data pool links: "+err.Error())
+				return
+			}
+			for _, link := range links {
+				linked[link.PoolID] = append(linked[link.PoolID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived})
+			}
+			response.DataPoolScripts = &linked
 		}
 		if kinds["live_tables"] {
 			response.LiveTables = &tables
