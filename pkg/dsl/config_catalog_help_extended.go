@@ -991,7 +991,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		WhatItDoes:   "Controls how OAuth client credentials are encoded when posting to `token_url`.",
 		Implications: "Choose `client_secret_post` if your IdP expects form fields instead of HTTP Basic auth.",
 		OptionNotes: map[string]string{
-			"":                   "Uses standard HTTP Basic authentication (`client_secret_basic`).",
+			"":                    "Uses standard HTTP Basic authentication (`client_secret_basic`).",
 			"client_secret_basic": "Sends client_id and client_secret in an HTTP `Authorization: Basic` header.",
 			"client_secret_post":  "Sends client_id and client_secret inside the `application/x-www-form-urlencoded` body.",
 			"kafka_3_3_1_basic":   "Applies legacy Kafka 3.3.1 client-credentials Basic encoding compatibility.",

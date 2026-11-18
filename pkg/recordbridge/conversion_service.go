@@ -832,6 +832,7 @@ func (s *Service) ConvertBrowserRecording(artifact *recbrowser.Session, info *Br
 		MaxThinkTimeMs:      req.MaxThinkTimeMs,
 		StepRange:           recbrowser.StepRange{StartSeq: req.StartSeq, EndSeq: req.EndSeq},
 		SplitAtTransactions: req.SplitAtTransactions,
+		ScrubSensitive:      info != nil && info.ScrubSensitive,
 	})
 	projectID := importreview.NormalizeProjectID(info.ProjectID)
 	for scriptIndex, sc := range result.Scripts {
@@ -920,8 +921,8 @@ func (s *Service) CreateHTTPScriptFromHARAtLevel(artifact *recbrowser.Session, i
 		options.Notes = append(options.Notes, sample.TimedNote(note))
 	}
 	harData := artifact.HAR
-	if (info != nil && info.ScrubSensitive) || (profile != nil && profile.ScrubSensitive) {
-		scrubSensitive := true
+	scrubSensitive := (info != nil && info.ScrubSensitive) || (profile != nil && profile.ScrubSensitive)
+	if scrubSensitive {
 		options.SanitizeSensitive = &scrubSensitive
 		scrubbedHAR, err := scrub.HAR(harData, scrub.Policy{})
 		if err != nil {
@@ -933,7 +934,7 @@ func (s *Service) CreateHTTPScriptFromHARAtLevel(artifact *recbrowser.Session, i
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "", recbrowser.HTTPScriptLevelURL:
 	case recbrowser.HTTPScriptLevelHTML:
-		options.HTMLSteps, levelNotes = recbrowser.HTMLLevelSteps(artifact.Steps, harData)
+		options.HTMLSteps, levelNotes = recbrowser.HTMLLevelStepsWithOptions(artifact.Steps, harData, scrubSensitive)
 	default:
 		return BrowserHTTPScript{}, fmt.Errorf("http_script_level must be url or html")
 	}

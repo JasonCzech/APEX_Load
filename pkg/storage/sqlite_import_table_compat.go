@@ -141,6 +141,10 @@ func (s *SQLiteStore) ensureCompatibleImportPhysicalTableLayout() error {
 		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(73194721018461)`); err != nil {
 			return fmt.Errorf("lock import physical-table compatibility migration: %w", err)
 		}
+	} else {
+		if _, err := tx.Exec(`UPDATE schema_migrations SET version=version WHERE 1=0`); err != nil {
+			return fmt.Errorf("lock import physical-table compatibility migration: %w", err)
+		}
 	}
 
 	legacyFamily, err := inspectImportPhysicalTableFamily(tx, s.db.dialect, true)

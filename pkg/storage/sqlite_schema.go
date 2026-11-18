@@ -3004,6 +3004,14 @@ func (s *SQLiteStore) ensureLegacyApplication() error {
 		return err
 	}
 	defer tx.Rollback()
+	// Reserve SQLite's database writer before reading projects so concurrent
+	// initialization waits on busy_timeout rather than failing a deferred
+	// read-to-write upgrade immediately with SQLITE_BUSY.
+	if tx.dialect == storeDialectSQLite {
+		if _, err := tx.Exec(`UPDATE applications SET updated_at=updated_at WHERE 1=0`); err != nil {
+			return err
+		}
+	}
 
 	now := time.Now()
 	projectRows, err := tx.Query(`SELECT id FROM projects ORDER BY id`)

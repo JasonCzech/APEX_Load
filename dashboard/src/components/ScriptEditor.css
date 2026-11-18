@@ -7824,10 +7824,10 @@ button.debugger-problem-row:hover {
 .debug-watch-panel small { display: block; color: var(--text-secondary); }
 .debug-watch-table-scroll { max-width: 100%; overflow-x: auto; }
 .debug-watch-table-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.debug-watch-panel .debug-watch-table { width: 100%; min-width: 0; table-layout: fixed; }
-.debug-watch-table .debug-watch-column-action { width: 34px; }
-.debug-watch-table .debug-watch-column-name { width: 36%; }
-.debug-watch-table .debug-watch-column-value { width: 32%; }
+.debug-watch-panel .debug-watch-table { width: 100%; min-width: 680px; table-layout: fixed; }
+.debug-watch-table .debug-watch-column-action { width: 80px; }
+.debug-watch-table .debug-watch-column-name { width: 28%; }
+.debug-watch-table .debug-watch-column-value { width: 34%; }
 .debug-watch-panel .debug-watch-table thead th { overflow-wrap: normal; word-break: normal; }
 .debug-watch-pin-btn { min-width: 28px; width: 28px; min-height: 26px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; }
 .debug-watch-param-link { font: inherit; font-weight: 600; text-align: left; }

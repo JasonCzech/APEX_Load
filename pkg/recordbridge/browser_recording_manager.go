@@ -367,14 +367,15 @@ func (m *BrowserRecordingManager) Start(req BrowserRecordingStartRequest) (*Brow
 			IncludeHosts: req.IncludeHosts,
 			ExcludeHosts: req.ExcludeHosts,
 		},
-		WindowX:       req.WindowX,
-		WindowY:       req.WindowY,
-		WindowWidth:   req.WindowWidth,
-		WindowHeight:  req.WindowHeight,
-		DisableQUIC:   strings.TrimSpace(req.QUICMode) == "off",
-		Sidebar:       sidebar,
-		CaptureHovers: req.CaptureHovers,
-		Scrubber:      scrubber,
+		WindowX:        req.WindowX,
+		WindowY:        req.WindowY,
+		WindowWidth:    req.WindowWidth,
+		WindowHeight:   req.WindowHeight,
+		DisableQUIC:    strings.TrimSpace(req.QUICMode) == "off",
+		Sidebar:        sidebar,
+		CaptureHovers:  req.CaptureHovers,
+		ScrubSensitive: req.ScrubSensitive,
+		Scrubber:       scrubber,
 	})
 	session.mu.Lock()
 	session.backend = backend

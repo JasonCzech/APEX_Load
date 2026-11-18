@@ -12,19 +12,19 @@ import (
 )
 
 const (
-	aiAgentStatusReady               = "ready"
-	aiAgentStatusDisabledByPolicy    = "disabled_by_policy"
-	aiAgentStatusDisabledForProject  = "disabled_for_project"
-	aiAgentStatusProviderNotAllowed  = "provider_not_allowed"
-	aiAgentStatusNotConfigured       = "not_configured"
-	aiAgentStatusMissingCredential   = "missing_credential"
-	maxAIAgentChatMessageBytes       = 4000
-	maxAIAgentChatHistoryTurns       = 20
-	maxAIAgentChatHistoryTotalBytes  = 32 * 1024
-	aiAgentMaxConcurrentRequests     = 8
-	aiAgentUserRateLimitCount        = 20
-	aiAgentUserRateLimitWindow       = time.Minute
-	aiAgentWriteDeadlineGrace        = 10 * time.Second
+	aiAgentStatusReady              = "ready"
+	aiAgentStatusDisabledByPolicy   = "disabled_by_policy"
+	aiAgentStatusDisabledForProject = "disabled_for_project"
+	aiAgentStatusProviderNotAllowed = "provider_not_allowed"
+	aiAgentStatusNotConfigured      = "not_configured"
+	aiAgentStatusMissingCredential  = "missing_credential"
+	maxAIAgentChatMessageBytes      = 4000
+	maxAIAgentChatHistoryTurns      = 20
+	maxAIAgentChatHistoryTotalBytes = 32 * 1024
+	aiAgentMaxConcurrentRequests    = 8
+	aiAgentUserRateLimitCount       = 20
+	aiAgentUserRateLimitWindow      = time.Minute
+	aiAgentWriteDeadlineGrace       = 10 * time.Second
 )
 
 // AIAgentStatusResponse is the compact agent availability projection returned

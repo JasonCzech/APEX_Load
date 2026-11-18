@@ -71,12 +71,12 @@ func TestAIAgentSettingsNormalizationValidationAndDeepClone(t *testing.T) {
 	in := SystemSettings{
 		General: defaultSystemSettings(4).General,
 		AIAgent: AIAgentSettings{
-			Enabled:     true,
-			Provider:    " openai-compatible ",
-			BaseURL:     " https://llm.example.test/v1/// ",
-			Model:       " gpt-4o-mini ",
+			Enabled:      true,
+			Provider:     " openai-compatible ",
+			BaseURL:      " https://llm.example.test/v1/// ",
+			Model:        " gpt-4o-mini ",
 			APIKeyEnvVar: "APEXLOAD_AI_KEY",
-			Temperature: &temp,
+			Temperature:  &temp,
 		},
 	}
 	cloned := cloneSystemSettings(in)
@@ -637,7 +637,7 @@ func TestAIAgentContextMinimizationHostMaskingAndByteCap(t *testing.T) {
 			"config": map[string]any{
 				"base_url": "https://secret-shop.internal.corp:8443/api",
 				"http": map[string]any{
-					"tls": map[string]any{"min_version": "1.2"},
+					"tls":        map[string]any{"min_version": "1.2"},
 					"proxy_mode": "custom",
 					"proxy": map[string]any{
 						"url":      "http://proxy-user:proxy-pass@corp-proxy.internal:8080/pac",
@@ -1662,8 +1662,8 @@ func TestAIAgentMultiSurfaceMinimizedContextAndDebugScrubbing(t *testing.T) {
 		}},
 		Actions: []dsl.Action{
 			{
-				Name:    "Branch https://internal-step.corp/secret",
-				Type:    "control_if",
+				Name: "Branch https://internal-step.corp/secret",
+				Type: "control_if",
 				Control: &dsl.ControlFlow{
 					Steps: []dsl.Action{{
 						Name:   "Child Login",
@@ -2223,11 +2223,11 @@ func TestAIAgentMultiSurfaceMinimizedContextAndDebugScrubbing(t *testing.T) {
 				ResponseMapping: map[string]string{"tok": `token=([^;\r\n]+)`},
 			},
 			JavaVuser: dsl.JavaVuserConfig{
-				RunnerCommand:            "/opt/runner/secret-cmd",
-				HarnessJar:               "/opt/runner/secret-harness.jar",
-				Classpath:                []string{"/opt/secret/lib/app.jar"},
-				WorkDir:                  "/var/lib/secret-work",
-				JDKHome:                  "/opt/secret-jdk",
+				RunnerCommand:          "/opt/runner/secret-cmd",
+				HarnessJar:             "/opt/runner/secret-harness.jar",
+				Classpath:              []string{"/opt/secret/lib/app.jar"},
+				WorkDir:                "/var/lib/secret-work",
+				JDKHome:                "/opt/secret-jdk",
 				AdditionalVMParameters: []string{"-Dhttps://vm-prop-secret.internal/v1=val", "-Dhttps://vm-arg-secret.internal/v1"},
 			},
 			Browser: dsl.BrowserConfig{
