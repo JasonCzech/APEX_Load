@@ -29,9 +29,25 @@ it('uses revision-fenced inspections and hides saved secret references while edi
   expect(api.inspectELKConnection).toHaveBeenCalledWith('p', 'elastic', { kind: 'verify', expected_revision: 2 }, expect.anything())
   expect(container.textContent).toContain('ES|QL: supported')
   await click('Edit')
-  expect(container.querySelector<HTMLInputElement>('input[type=password]')?.value).toBe('')
+  expect(container.querySelector('input[type=password]')).toBeNull()
+  const apiKeyRef = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('API key project-secret reference'))?.querySelector('input')
+  expect(apiKeyRef?.type).toBe('text')
+  expect(apiKeyRef?.value).toBe('')
+  expect(container.querySelector('input[type=password]')).toBeNull()
   await input('Name (required)', 'Renamed logs'); await click('Save connection')
   expect(api.updateELKConnection).toHaveBeenCalledWith('p', 'elastic', expect.objectContaining({ revision: 2, api_key_secret_name: undefined, name: 'Renamed logs' }))
+  await click('Add ELK connection')
+  await input('Kibana HTTPS endpoint (optional)', 'https://kibana.example.com')
+  const kibanaAuth = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('kibana authentication'))?.querySelector('select')
+  expect(kibanaAuth).toBeTruthy()
+  if (!kibanaAuth) return
+  await act(async () => {
+    kibanaAuth.value = 'bearer'
+    kibanaAuth.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const kibanaBearerRef = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('kibana bearer token project-secret reference'))?.querySelector('input')
+  expect(kibanaBearerRef?.type).toBe('text')
+  expect(container.querySelector('input[type=password]')).toBeNull()
 })
 it('limits private-network editing to administrators and does not expose endpoints to viewers', async () => {
   api.listELKConnections.mockResolvedValue({ connections: [saved] })

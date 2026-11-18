@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { useId, useRef, type ReactNode } from 'react'
 import type { DashboardPhaseLatencyThreshold, PhaseLatencyPhase } from '../types/settings'
 import { MAX_PHASE_LATENCY_RULES } from './settingsPageModel'
 import './PhaseLatencyThresholdEditor.css'
@@ -12,11 +12,17 @@ const PHASE_OPTIONS: ReadonlyArray<{ value: PhaseLatencyPhase; label: string }> 
 ]
 const PERCENTILE_OPTIONS: ReadonlyArray<DashboardPhaseLatencyThreshold['percentile']> = [50, 90, 95, 99]
 
-type FieldAccessibility = (field: string) => { 'aria-invalid'?: true; 'aria-describedby'?: string }
+type FieldAccessibility = (field: string, descId?: string, ...companionFields: string[]) => {
+  'aria-invalid'?: true
+  'aria-describedby'?: string
+  onBlur?: () => void
+}
 
 interface Props {
   rules: DashboardPhaseLatencyThreshold[] | undefined
   onChange: (rules: DashboardPhaseLatencyThreshold[]) => void
+  onRemoveRule?: (index: number) => void
+  onTouchFields?: (...fields: string[]) => void
   fieldAccessibility?: FieldAccessibility
   renderFieldIssues?: (field: string) => ReactNode
 }
@@ -32,10 +38,29 @@ const optionalNumber = (value: string): number | undefined => {
  * unless a stop sample count is set. Lives in Settings › Thresholds beside
  * the P99 threshold it extends.
  */
-export default function PhaseLatencyThresholdEditor({ rules = [], onChange, fieldAccessibility = () => ({}), renderFieldIssues = () => null }: Props) {
+export default function PhaseLatencyThresholdEditor({ rules = [], onChange, onRemoveRule, onTouchFields, fieldAccessibility = () => ({}), renderFieldIssues = () => null }: Props) {
   const idPrefix = useId()
+  // Hold un-committed rules within a synchronous change -> blur batch before parent re-renders.
+  const pendingRulesRef = useRef<DashboardPhaseLatencyThreshold[] | null>(null)
+  pendingRulesRef.current = null
   const update = (index: number, patch: Partial<DashboardPhaseLatencyThreshold>) => {
-    onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)))
+    const next = rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule))
+    pendingRulesRef.current = next
+    onChange(next)
+  }
+  const touchDuplicatePhaseFields = (editedIndex: number, includeOwnPhase: boolean) => {
+    if (!onTouchFields) return
+    const currentRules = pendingRulesRef.current ?? rules
+    const edited = currentRules[editedIndex]
+    const fields: string[] = includeOwnPhase ? [`thresholds.phase_latency.${editedIndex}.phase`] : []
+    if (edited) {
+      currentRules.forEach((other, otherIndex) => {
+        if (otherIndex > editedIndex && other.phase === edited.phase && other.percentile === edited.percentile) {
+          fields.push(`thresholds.phase_latency.${otherIndex}.phase`)
+        }
+      })
+    }
+    if (fields.length > 0) onTouchFields(...fields)
   }
   const used = new Set(rules.map(rule => `${rule.phase}:${rule.percentile}`))
   const nextRule = (): DashboardPhaseLatencyThreshold => {
@@ -76,17 +101,41 @@ export default function PhaseLatencyThresholdEditor({ rules = [], onChange, fiel
             const percentileId = `${idPrefix}-${index}-percentile`
             const maxMsId = `${idPrefix}-${index}-max-ms`
             const stopSamplesId = `${idPrefix}-${index}-stop-samples`
+            const phaseAccess = fieldAccessibility(`${field}.phase`)
+            const percentileAccess = fieldAccessibility(`${field}.percentile`)
             return (
               <li key={index} className="setting-row phase-latency-rule">
                 <label className="settings-inline-field" htmlFor={phaseId}>
                   <span>Phase</span>
-                  <select id={phaseId} {...fieldAccessibility(`${field}.phase`)} aria-label={`${name} phase`} className="settings-input settings-select" value={rule.phase} onChange={e => update(index, { phase: e.target.value as PhaseLatencyPhase })}>
+                  <select
+                    id={phaseId}
+                    {...phaseAccess}
+                    onBlur={() => {
+                      phaseAccess.onBlur?.()
+                      touchDuplicatePhaseFields(index, false)
+                    }}
+                    aria-label={`${name} phase`}
+                    className="settings-input settings-select"
+                    value={rule.phase}
+                    onChange={e => update(index, { phase: e.target.value as PhaseLatencyPhase })}
+                  >
                     {PHASE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 <label className="settings-inline-field" htmlFor={percentileId}>
                   <span>Percentile</span>
-                  <select id={percentileId} {...fieldAccessibility(`${field}.percentile`)} aria-label={`${name} percentile`} className="settings-input settings-select" value={rule.percentile} onChange={e => update(index, { percentile: Number(e.target.value) as DashboardPhaseLatencyThreshold['percentile'] })}>
+                  <select
+                    id={percentileId}
+                    {...percentileAccess}
+                    onBlur={() => {
+                      percentileAccess.onBlur?.()
+                      touchDuplicatePhaseFields(index, true)
+                    }}
+                    aria-label={`${name} percentile`}
+                    className="settings-input settings-select"
+                    value={rule.percentile}
+                    onChange={e => update(index, { percentile: Number(e.target.value) as DashboardPhaseLatencyThreshold['percentile'] })}
+                  >
                     {PERCENTILE_OPTIONS.map(p => <option key={p} value={p}>P{p}</option>)}
                   </select>
                 </label>
@@ -119,7 +168,15 @@ export default function PhaseLatencyThresholdEditor({ rules = [], onChange, fiel
                     onChange={e => update(index, { stop_consecutive_samples: optionalNumber(e.target.value) })}
                   />
                 </label>
-                <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove ${name.toLowerCase()}`} onClick={() => onChange(rules.filter((_, i) => i !== index))}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label={`Remove ${name.toLowerCase()}`}
+                  onClick={() => {
+                    if (onRemoveRule) onRemoveRule(index)
+                    else onChange(rules.filter((_, i) => i !== index))
+                  }}
+                >
                   Remove
                 </button>
                 {renderFieldIssues(`${field}.phase`)}

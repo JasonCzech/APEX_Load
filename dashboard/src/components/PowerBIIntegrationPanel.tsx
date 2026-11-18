@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 import { useSystemApi } from '../hooks/api/useSystemApi'
 import type { DashboardPowerBISettings, PowerBITestConnectionResponse } from '../types/settings'
@@ -10,23 +10,32 @@ type PowerBIIntegrationPanelProps = {
   canEdit?: boolean
   /** Validation messages for a field key (powerbi.workspace_id …), shown under it. */
   fieldIssues?: (field: string) => string[]
+  onFieldBlur?: (field: string) => void
 }
 
 const DEFAULT_AUTH_BASE_URL = 'https://login.microsoftonline.com'
 const DEFAULT_API_BASE_URL = 'https://api.powerbi.com/v1.0/myorg'
 const DEFAULT_DATASET_NAME = 'APEX Load Performance Runs'
 
-export default function PowerBIIntegrationPanel({ value, onChange, canEdit = true, fieldIssues }: PowerBIIntegrationPanelProps) {
+export default function PowerBIIntegrationPanel({ value, onChange, canEdit = true, fieldIssues, onFieldBlur }: PowerBIIntegrationPanelProps) {
+  const idPrefix = useId()
+  const domId = (name: string) => `${idPrefix}-${name}`
+  const descId = (name: string) => `${domId(name)}-desc`
   // Same field wiring as the rest of Settings: aria-invalid plus a described-by message.
-  const field = (key: string) => {
+  const field = (key: string, defaultDescId?: string) => {
     const messages = fieldIssues?.(key) || []
     return {
-      props: { 'aria-invalid': messages.length > 0 || undefined, 'aria-describedby': messages.length ? `settings-issue-${key}` : undefined } as const,
+      props: {
+        'aria-invalid': messages.length > 0 ? (true as const) : undefined,
+        'aria-describedby': messages.length ? `settings-issue-${key}` : defaultDescId,
+        onBlur: () => onFieldBlur?.(key),
+      } as const,
       issues: messages.length ? <div id={`settings-issue-${key}`} role="alert">{messages.map(message => <p key={message} className="settings-error-inline settings-field-error">{message}</p>)}</div> : null,
     }
   }
-  const workspaceField = field('powerbi.workspace_id')
-  const timeoutField = field('powerbi.timeout_seconds')
+  const credentialsField = field('powerbi.credentials')
+  const workspaceField = field('powerbi.workspace_id', descId('workspace-id'))
+  const timeoutField = field('powerbi.timeout_seconds', descId('timeout'))
   const systemApi = useSystemApi()
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<PowerBITestConnectionResponse | null>(null)
@@ -86,11 +95,13 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Enable Power BI publishing</span>
-          <span className="setting-desc">Shows the Publish to Power BI action on completed runs.</span>
+          <label className="setting-label" htmlFor={domId('enabled')}>Enable Power BI publishing</label>
+          <span id={descId('enabled')} className="setting-desc">Shows the Publish to Power BI action on completed runs.</span>
         </div>
         <label className="settings-checkbox-label">
           <input
+            id={domId('enabled')}
+            aria-describedby={descId('enabled')}
             type="checkbox"
             checked={value.enabled}
             disabled={!canEdit}
@@ -99,63 +110,78 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
           <span>Enabled</span>
         </label>
       </div>
+      {credentialsField.issues}
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Azure AD tenant ID</span>
-          <span className="setting-desc">Directory (tenant) ID of the app registration used as the publishing service principal.</span>
+          <label className="setting-label" htmlFor={domId('tenant-id')}>Azure AD tenant ID</label>
+          <span id={descId('tenant-id')} className="setting-desc">Directory (tenant) ID of the app registration used as the publishing service principal.</span>
         </div>
         <input
+          id={domId('tenant-id')}
+          aria-describedby={descId('tenant-id')}
           className="settings-input cell-mono"
           aria-label="Power BI tenant ID"
           value={value.tenant_id || ''}
           disabled={!canEdit}
           onChange={event => update({ tenant_id: event.target.value })}
+          onBlur={() => onFieldBlur?.('powerbi.credentials')}
           placeholder="00000000-0000-0000-0000-000000000000"
         />
       </div>
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Client ID</span>
-          <span className="setting-desc">Application (client) ID of the service principal. It needs Member access on the target workspace.</span>
+          <label className="setting-label" htmlFor={domId('client-id')}>Client ID</label>
+          <span id={descId('client-id')} className="setting-desc">Application (client) ID of the service principal. It needs Member access on the target workspace.</span>
         </div>
         <input
+          id={domId('client-id')}
+          aria-describedby={descId('client-id')}
           className="settings-input cell-mono"
           aria-label="Power BI client ID"
           value={value.client_id || ''}
           disabled={!canEdit}
           onChange={event => update({ client_id: event.target.value })}
+          onBlur={() => onFieldBlur?.('powerbi.credentials')}
         />
       </div>
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Client secret environment variable</span>
-          <span className="setting-desc">Name of the controller environment variable holding the client secret. The secret itself is never stored.</span>
+          <label className="setting-label" htmlFor={domId('client-secret-env')}>Client secret environment variable</label>
+          <span id={descId('client-secret-env')} className="setting-desc">Name of the controller environment variable holding the client secret. The secret itself is never stored.</span>
         </div>
         <input
+          id={domId('client-secret-env')}
+          aria-describedby={descId('client-secret-env')}
           className="settings-input cell-mono"
           aria-label="Power BI client secret environment variable"
           value={value.client_secret_env_var || ''}
           disabled={!canEdit}
           onChange={event => update({ client_secret_env_var: event.target.value })}
+          onBlur={() => onFieldBlur?.('powerbi.credentials')}
           placeholder="APEXLOAD_POWERBI_CLIENT_SECRET"
         />
       </div>
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Workspace ID</span>
-          <span className="setting-desc">GUID of the Power BI workspace (group) that receives the dataset.</span>
+          <label className="setting-label" htmlFor={domId('workspace-id')}>Workspace ID</label>
+          <span id={descId('workspace-id')} className="setting-desc">GUID of the Power BI workspace (group) that receives the dataset.</span>
         </div>
         <input
+          id={domId('workspace-id')}
           {...workspaceField.props}
           className="settings-input cell-mono"
           aria-label="Power BI workspace ID"
           value={value.workspace_id || ''}
           disabled={!canEdit}
           onChange={event => update({ workspace_id: event.target.value })}
+          onBlur={() => {
+            onFieldBlur?.('powerbi.credentials')
+            onFieldBlur?.('powerbi.workspace_id')
+          }}
           placeholder="00000000-0000-0000-0000-000000000000"
         />
         {workspaceField.issues}
@@ -163,10 +189,12 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Dataset name</span>
-          <span className="setting-desc">Push dataset created on first publish if it does not exist.</span>
+          <label className="setting-label" htmlFor={domId('dataset-name')}>Dataset name</label>
+          <span id={descId('dataset-name')} className="setting-desc">Push dataset created on first publish if it does not exist.</span>
         </div>
         <input
+          id={domId('dataset-name')}
+          aria-describedby={descId('dataset-name')}
           className="settings-input"
           aria-label="Power BI dataset name"
           value={value.dataset_name || ''}
@@ -178,10 +206,12 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Authority URL</span>
-          <span className="setting-desc">Azure AD login endpoint. Change only for sovereign or internal clouds.</span>
+          <label className="setting-label" htmlFor={domId('authority-url')}>Authority URL</label>
+          <span id={descId('authority-url')} className="setting-desc">Azure AD login endpoint. Change only for sovereign or internal clouds.</span>
         </div>
         <input
+          id={domId('authority-url')}
+          aria-describedby={descId('authority-url')}
           className="settings-input cell-mono"
           aria-label="Power BI authority URL"
           value={value.auth_base_url || ''}
@@ -193,10 +223,12 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">API base URL</span>
-          <span className="setting-desc">Power BI REST API base. Change only for sovereign or internal deployments.</span>
+          <label className="setting-label" htmlFor={domId('api-base-url')}>API base URL</label>
+          <span id={descId('api-base-url')} className="setting-desc">Power BI REST API base. Change only for sovereign or internal deployments.</span>
         </div>
         <input
+          id={domId('api-base-url')}
+          aria-describedby={descId('api-base-url')}
           className="settings-input cell-mono"
           aria-label="Power BI API base URL"
           value={value.api_base_url || ''}
@@ -208,10 +240,12 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Dashboard base URL (optional)</span>
-          <span className="setting-desc">Absolute base used for the deep links pushed into the dataset (e.g. https://apexload.example.com). When empty, links are derived from the publish request&apos;s host.</span>
+          <label className="setting-label" htmlFor={domId('dashboard-base-url')}>Dashboard base URL (optional)</label>
+          <span id={descId('dashboard-base-url')} className="setting-desc">Absolute base used for the deep links pushed into the dataset (e.g. https://apexload.example.com). When empty, links are derived from the publish request&apos;s host.</span>
         </div>
         <input
+          id={domId('dashboard-base-url')}
+          aria-describedby={descId('dashboard-base-url')}
           className="settings-input cell-mono"
           aria-label="Power BI dashboard base URL"
           value={value.dashboard_base_url || ''}
@@ -223,10 +257,11 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Timeout (seconds)</span>
-          <span className="setting-desc">Maximum backend wait per Power BI API call.</span>
+          <label className="setting-label" htmlFor={domId('timeout')}>Timeout (seconds)</label>
+          <span id={descId('timeout')} className="setting-desc">Maximum backend wait per Power BI API call.</span>
         </div>
         <input
+          id={domId('timeout')}
           className="settings-input settings-input-number"
           aria-label="Power BI timeout seconds"
           type="number"
