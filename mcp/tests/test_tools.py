@@ -765,6 +765,11 @@ def test_replay_and_debug_tools_describe_linked_data_pool_samples(name):
     assert "data_pool" in description
     assert "bounded sample" in description
     assert "linked-data-pool:<dataset>" in description
+    # The row limit is per data pool; the byte and value budgets are the script's.
+    assert "up to 10,000 rows of each data pool" in description
+    assert "within 8 MiB and 2,000,000 values" in description
+    assert "shared equally among the script's links" in description
+    assert "10,000 rows and 8 MiB" not in description
 
 
 def test_data_pool_link_tools_describe_links():
