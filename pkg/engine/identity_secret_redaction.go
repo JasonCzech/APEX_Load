@@ -47,7 +47,7 @@ func shortIdentityOnlyOverrideSecretValues(script *dsl.Script, resolve func(stri
 	if err != nil || len(required) == 0 {
 		return nil
 	}
-	elsewhere, err := executableSecretNames(script, append(dsl.InactiveProxyCredentialPaths(script), runtimeIdentitySecretPaths...))
+	elsewhere, err := executableSecretNames(script, append(dsl.InactiveProxyCredentialPaths(script), runtimeIdentitySecretPaths...), secretValueKeys)
 	if err != nil {
 		return nil
 	}

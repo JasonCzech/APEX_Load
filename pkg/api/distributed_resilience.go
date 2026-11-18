@@ -1429,7 +1429,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 					// (resolveDistributedSecretBundle). Only required names
 					// make its absence fail closed; the others are checked
 					// against the replacement below.
-					names, inspectErr := engine.RequiredSecretNames(group.script)
+					names, inspectErr := engine.RequiredSecretResolutionKeys(group.script)
 					if inspectErr != nil {
 						return fail(fmt.Errorf("inspect evacuation secrets for group %q", groupName))
 					}

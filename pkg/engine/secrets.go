@@ -713,7 +713,20 @@ func newDefaultSecretResolverForProject(projectID string) SecretResolver {
 	if strings.TrimSpace(projectID) != "" {
 		delegate = projectScopedSecretResolver{projectID: projectID, delegate: delegate}
 	}
-	return newCachingSecretResolver(delegate)
+	return newCachingSecretResolver(withoutBoundValueKeys(delegate))
+}
+
+// withoutBoundValueKeys refuses bound value keys (NAME:field) before they
+// reach a namespace that cannot hold bound values (the environment and the
+// legacy Key Vault allowlist), where a NAME:field lookup would turn into a
+// hashed name that can never be a real binding.
+func withoutBoundValueKeys(delegate SecretResolver) SecretResolver {
+	return ContextSecretResolverFunc(func(ctx context.Context, name string) (string, bool) {
+		if IsSecretBoundValueKey(name) {
+			return "", false
+		}
+		return resolveSecretWithContext(ctx, delegate, name)
+	})
 }
 
 // NewProjectSecretResolver returns the same project-scoped resolver used by

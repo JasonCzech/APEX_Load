@@ -156,6 +156,12 @@ func (m Metadata) BoundValue(name string) (string, bool) {
 	return "", false
 }
 
+// HasBoundValue reports whether the named bound value is set.
+func (m Metadata) HasBoundValue(name string) bool {
+	_, ok := m.BoundValue(name)
+	return ok
+}
+
 // applyStoredBoundValues sets metadata's bound values and revision from their
 // stored form.
 func applyStoredBoundValues(metadata *Metadata, stored string) error {

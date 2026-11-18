@@ -92,7 +92,7 @@ func (tr *TestRunner) savedImportSecretSnapshot(id, projectID string, script *ds
 	}
 	// The preflight also asks whether a secret only an inactive proxy
 	// credential references is bound, to decide its non-blocking note.
-	if referenced, err := engine.ReferencedSecretNames(&scoped); err == nil && resolver != nil {
+	if referenced, err := engine.ReferencedSecretResolutionKeys(&scoped); err == nil && resolver != nil {
 		var optional []string
 		for _, name := range referenced {
 			if _, ok := resolved[name]; !ok && !slices.Contains(missing, name) {

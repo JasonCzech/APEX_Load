@@ -5525,7 +5525,9 @@ func logicalBrunoSecretBindings(bindings map[string]string) map[string]string {
 	logical := make(map[string]string, len(bindings))
 	for key, value := range bindings {
 		value = strings.TrimSpace(value)
-		if match := scriptSecretTemplatePattern.FindStringSubmatch(value); len(match) >= 2 && match[0] == value {
+		// A bound value reference ({{secret.NAME:field}}) is not a binding to
+		// NAME's value: it stays as written and fails name validation.
+		if match := scriptSecretTemplatePattern.FindStringSubmatch(value); len(match) >= 2 && match[0] == value && !strings.Contains(value, credential.BoundValueSeparator) {
 			value = match[1]
 		}
 		logical[key] = value

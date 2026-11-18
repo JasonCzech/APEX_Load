@@ -659,7 +659,7 @@ func ReplaySecretRefs(script *dsl.Script, resolvers ...engine.SecretResolver) ([
 	// Required, not referenced: a proxy credential the runtime never sends
 	// for the current proxy settings is neither required nor missing
 	// (ReplayInactiveProxySecretNotes reports it without blocking).
-	secretNames, err := engine.RequiredSecretNames(script)
+	secretNames, err := engine.RequiredSecretResolutionKeys(script)
 	if err != nil {
 		secretNames = nil
 		for _, action := range ReplayOrderedActions(script) {
@@ -746,7 +746,7 @@ func ReplayInactiveProxySecretNotes(script *dsl.Script, resolvers ...engine.Secr
 	if len(inactive) == 0 {
 		return nil
 	}
-	requiredNames, err := engine.RequiredSecretNames(script)
+	requiredNames, err := engine.RequiredSecretResolutionKeys(script)
 	if err != nil {
 		return nil
 	}

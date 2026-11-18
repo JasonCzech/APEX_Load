@@ -595,15 +595,18 @@ func (s *Server) handleScriptSecretStatus(w http.ResponseWriter, r *http.Request
 			missing = append(missing, status.Name)
 		}
 	}
+	requiredBoundValues := scriptRequiredSecretBoundValues(stored.Script)
 	response := map[string]any{
-		"script_id":    stored.ID,
-		"project_id":   stored.ProjectID,
-		"referenced":   referenced,
-		"required":     required,
-		"configured":   configured,
-		"missing":      missing,
-		"secrets":      statuses,
-		"capabilities": s.projectSecretCapabilities(stored.ProjectID),
+		"script_id":             stored.ID,
+		"project_id":            stored.ProjectID,
+		"referenced":            referenced,
+		"required":              required,
+		"configured":            configured,
+		"missing":               missing,
+		"required_bound_values": requiredBoundValues,
+		"missing_bound_values":  missingSecretBoundValues(requiredBoundValues, statuses),
+		"secrets":               statuses,
+		"capabilities":          s.projectSecretCapabilities(stored.ProjectID),
 	}
 	if applicationID != "" {
 		response["application_id"] = applicationID
@@ -1513,14 +1516,63 @@ func projectSecretInputsHaveBoundValues(inputs []projectSecretInput) bool {
 	return false
 }
 
+// scriptSecretReferences lists the canonical names of the secrets a script
+// references, by value ({{secret.NAME}}) or through one of their bound values
+// ({{secret.NAME:field}}).
 func scriptSecretReferences(script *dsl.Script) []string {
-	return normalizedScriptSecretNames(script, engine.ReferencedSecretNames)
+	return normalizedScriptSecretNames(script, engine.ReferencedSecretResolutionKeys)
 }
 
 // scriptRequiredSecretReferences is scriptSecretReferences restricted to the
-// names a run consumes (engine.RequiredSecretNames).
+// keys a run consumes (engine.RequiredSecretResolutionKeys).
 func scriptRequiredSecretReferences(script *dsl.Script) []string {
-	return normalizedScriptSecretNames(script, engine.RequiredSecretNames)
+	return normalizedScriptSecretNames(script, engine.RequiredSecretResolutionKeys)
+}
+
+// scriptRequiredSecretBoundValues lists the canonical bound value keys
+// (NAME:field) a run of the script reads.
+func scriptRequiredSecretBoundValues(script *dsl.Script) []string {
+	if script == nil {
+		return []string{}
+	}
+	keys, err := engine.RequiredSecretBoundValues(script)
+	if err != nil {
+		return []string{}
+	}
+	found := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		if name, field, bound, err := engine.ParseSecretReferenceKey(key); err == nil && bound {
+			found[engine.SecretBoundValueKey(name, field)] = struct{}{}
+		}
+	}
+	result := make([]string, 0, len(found))
+	for key := range found {
+		result = append(result, key)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// missingSecretBoundValues lists the required bound value keys the answering
+// secret row does not hold (or whose secret is not configured).
+func missingSecretBoundValues(requiredBoundValues []string, statuses []projectSecretStatus) []string {
+	byName := make(map[string]projectSecretStatus, len(statuses))
+	for _, status := range statuses {
+		byName[status.Name] = status
+	}
+	missing := make([]string, 0)
+	for _, key := range requiredBoundValues {
+		name, field, _, err := engine.ParseSecretReferenceKey(key)
+		if err != nil {
+			continue
+		}
+		status, ok := byName[name]
+		if ok && status.Configured && (secretstore.Metadata{BoundValues: status.BoundValues}).HasBoundValue(field) {
+			continue
+		}
+		missing = append(missing, key)
+	}
+	return missing
 }
 
 func normalizedScriptSecretNames(script *dsl.Script, collect func(*dsl.Script) ([]string, error)) []string {
@@ -1532,9 +1584,10 @@ func normalizedScriptSecretNames(script *dsl.Script, collect func(*dsl.Script) (
 		return []string{}
 	}
 	found := make(map[string]struct{})
-	for _, name := range referenced {
-		if normalized, err := normalizeProjectSecretName(name); err == nil {
-			found[normalized] = struct{}{}
+	for _, key := range referenced {
+		// A bound value key (NAME:field) names the secret NAME.
+		if name, _, _, err := engine.ParseSecretReferenceKey(key); err == nil {
+			found[name] = struct{}{}
 		}
 	}
 	result := make([]string, 0, len(found))

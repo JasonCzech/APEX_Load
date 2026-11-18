@@ -39,8 +39,14 @@ func ValidateSecretBundle(bundle map[string]string) error {
 	return nil
 }
 
+// validSecretBundleName accepts a logical secret name or a bound value key
+// (NAME:field). A generator without FeatureSecretBundleBoundValuesV1 rejects
+// a bound value key here, which keeps an older generator failing closed.
 func validSecretBundleName(name string) bool {
-	return engine.ValidLogicalSecretName(name)
+	if engine.ValidLogicalSecretName(name) {
+		return true
+	}
+	return engine.IsSecretBoundValueKey(name)
 }
 
 func cloneSecretBundle(bundle map[string]string) map[string]string {
@@ -60,14 +66,17 @@ func cloneSecretBundle(bundle map[string]string) map[string]string {
 // own matcher leaves it out (engine.WithoutShortIdentityOverrideSecrets): the
 // inbound redaction config is merged back into the engine's platform-managed
 // set, so registering it here would undo that exemption on generators.
+//
+// Bound value keys (NAME:field) are skipped: bound values are plain values,
+// such as a user name, and are never redaction material.
 func secretBundleValues(script *dsl.Script, bundle map[string]string) []string {
 	bundle = engine.WithoutShortIdentityOverrideSecrets(script, bundle)
 	if len(bundle) == 0 {
 		return nil
 	}
 	values := make([]string, 0, len(bundle))
-	for _, value := range bundle {
-		if value != "" {
+	for name, value := range bundle {
+		if value != "" && !engine.IsSecretBoundValueKey(name) {
 			values = append(values, value)
 		}
 	}

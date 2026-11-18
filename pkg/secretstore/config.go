@@ -1,10 +1,6 @@
 package secretstore
 
 import (
-	"context"
-	"errors"
-	"time"
-
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -55,23 +51,8 @@ func EngineResolver(store Store, projectID string) engine.SecretResolver {
 	if store == nil {
 		return fallback
 	}
-	return engine.ContextSecretResolverFunc(func(parent context.Context, name string) (string, bool) {
-		if parent == nil {
-			parent = context.Background()
-		}
-		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-		value, _, err := store.Get(ctx, projectID, name)
-		cancel()
-		if err == nil {
-			return value, true
-		}
-		if errors.Is(err, ErrNotFound) {
-			// Preserve the caller's shared resolution budget across the managed
-			// store and the environment/Key Vault fallback. Calling Resolve here
-			// would replace parent with context.Background and allow every miss to
-			// start a fresh provider timeout after the overall deadline expired.
-			return engine.ResolveSecret(parent, fallback, name)
-		}
-		return "", false
-	})
+	// The environment/Key Vault fallback runs under the caller's shared
+	// resolution budget, and only for secret value keys: bound value keys
+	// (NAME:field) come only from the stored row.
+	return NewScopedResolver([]ResolverLayer{{Store: store, ScopeID: projectID}}, ScopedResolverOptions{Fallback: fallback})
 }

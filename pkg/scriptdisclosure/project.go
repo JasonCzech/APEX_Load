@@ -41,7 +41,7 @@ const (
 )
 
 var portableTemplatePattern = regexp.MustCompile(`\{\{[^{}\r\n]{1,256}\}\}`)
-var portableReferenceExpressionPattern = regexp.MustCompile(`^(?:(?:env|data|var|param|file)\.[A-Za-z0-9_.:/@-]+|secret\.` + engine.LogicalSecretNameInputPattern + `)$`)
+var portableReferenceExpressionPattern = regexp.MustCompile(`^(?:(?:env|data|var|param|file)\.[A-Za-z0-9_.:/@-]+|secret\.` + engine.LogicalSecretNameInputPattern + engine.SecretBoundValueSuffixPattern + `)$`)
 
 type projectionContext struct {
 	transactionParams   bool

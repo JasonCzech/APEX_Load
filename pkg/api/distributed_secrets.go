@@ -105,11 +105,13 @@ func (tr *TestRunner) distributedRunSecretSnapshot(test *ManagedTest, groupName 
 // validateDistributedSecretTarget decides whether the target can run without
 // them.
 func resolveDistributedSecretBundle(script *dsl.Script, resolver engine.SecretResolver) (map[string]string, error) {
-	names, err := engine.ReferencedSecretNames(script)
+	// Bound value keys (NAME:field) ride in the bundle with the secret names;
+	// generators register only the secret values as redaction material.
+	names, err := engine.ReferencedSecretResolutionKeys(script)
 	if err != nil {
 		return nil, fmt.Errorf("inspect secret references")
 	}
-	required, err := engine.RequiredSecretNames(script)
+	required, err := engine.RequiredSecretResolutionKeys(script)
 	if err != nil {
 		return nil, fmt.Errorf("inspect secret references")
 	}
@@ -166,7 +168,7 @@ func resolveDistributedSecretBundle(script *dsl.Script, resolver engine.SecretRe
 // generator must advertise FeatureSecretBundleRequiredOnlyV1 to run without
 // them.
 func distributedUnbundledSecretNames(script *dsl.Script, bundle map[string]string) ([]string, error) {
-	names, err := engine.ReferencedSecretNames(script)
+	names, err := engine.ReferencedSecretResolutionKeys(script)
 	if err != nil {
 		return nil, fmt.Errorf("inspect secret references")
 	}
@@ -228,6 +230,10 @@ func validateDistributedSecretTransport(bundle map[string]string) error {
 // would otherwise reject the assignment late, naming a secret the run does
 // not need.
 func validateDistributedSecretTarget(target string, snapshot generatorLoadSnapshot, bundle map[string]string, unbundled []string) error {
+	if distributedSecretKeysIncludeBoundValues(bundle, unbundled) &&
+		(!snapshot.HeartbeatOK || !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureSecretBundleBoundValuesV1)) {
+		return fmt.Errorf("generator %q cannot run this saved script because it reads bound values of stored secrets; upgrade the generator to advertise %s", target, generatorrpc.FeatureSecretBundleBoundValuesV1)
+	}
 	if len(unbundled) > 0 && (!snapshot.HeartbeatOK || !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureSecretBundleRequiredOnlyV1)) {
 		remedy := "bind them to project secrets"
 		if !generatorrpc.TransportSecurityFromEnv().AllowsSecretDelivery() {
@@ -248,4 +254,21 @@ func validateDistributedSecretTarget(target string, snapshot generatorLoadSnapsh
 		return fmt.Errorf("generator %q cannot receive controller-managed secrets; upgrade the generator to advertise %s before starting this saved script", target, generatorrpc.FeatureSecretBundleV1)
 	}
 	return nil
+}
+
+// distributedSecretKeysIncludeBoundValues reports whether an assignment
+// carries or names a bound value key (NAME:field), which only generators
+// advertising FeatureSecretBundleBoundValuesV1 accept.
+func distributedSecretKeysIncludeBoundValues(bundle map[string]string, unbundled []string) bool {
+	for name := range bundle {
+		if engine.IsSecretBoundValueKey(name) {
+			return true
+		}
+	}
+	for _, name := range unbundled {
+		if engine.IsSecretBoundValueKey(name) {
+			return true
+		}
+	}
+	return false
 }

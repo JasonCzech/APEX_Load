@@ -244,8 +244,11 @@ const maxRuntimeOverridesBytes = 4 << 20
 // runtimeOverridesStdin is where --runtime-overrides-file - reads from.
 var runtimeOverridesStdin io.Reader = os.Stdin
 
-var cliRuntimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}`)
-var cliRuntimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}$`)
+var cliRuntimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)` + engine.SecretBoundValueSuffixPattern + `\s*\}\}`)
+
+// PARITY: pkg/api runtimeOverrideExactSecretPattern (group 2 is the bound
+// value name of a {{secret.NAME:field}} reference).
+var cliRuntimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` + engine.LogicalSecretNameInputPattern + `)(?::(` + credential.BoundValueNameInputPattern + `))?\s*\}\}$`)
 
 // loadRuntimeOverrides reads --runtime-overrides or --runtime-overrides-file
 // (a path of - reads standard input). It returns nil when neither flag was
@@ -1223,7 +1226,7 @@ var cliAnySecretPattern = regexp.MustCompile(`\{\{\s*secret\.`)
 // controller-reserved APEX_RUNTIME_OVERRIDE_* name.
 func cliProjectSecretReference(value string) bool {
 	match := cliRuntimeOverrideExactSecretPattern.FindStringSubmatch(strings.TrimSpace(value))
-	if len(match) != 2 {
+	if len(match) != 3 {
 		return false
 	}
 	name, err := engine.NormalizeLogicalSecretName(match[1])

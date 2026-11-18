@@ -648,7 +648,11 @@ func runtimeSecretNameFieldIssue(path, value string) error {
 		}
 		return fmt.Errorf("runtime override %s must name a secret (NAME or {{secret.NAME}}); enter the credential itself in the Credentials store", path)
 	}
-	if match := runtimeOverrideExactSecretPattern.FindStringSubmatch(trimmed); len(match) == 2 {
+	if match := runtimeOverrideExactSecretPattern.FindStringSubmatch(trimmed); len(match) == 3 {
+		if match[2] != "" {
+			// A bound value is not a secret: a secret-name field takes a name.
+			return notAName()
+		}
 		name = match[1]
 	} else if strings.Contains(trimmed, "{{") || !engine.ValidLogicalSecretName(trimmed) {
 		return notAName()
