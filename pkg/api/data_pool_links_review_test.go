@@ -28,6 +28,8 @@ type countingPoolStore struct {
 	listErr    error
 	// countOverride, when set, is the active-row count reported.
 	countOverride *int
+	// countErr, when set, fails the active-row count.
+	countErr error
 }
 
 func newCountingPoolStore(inner storage.Store) *countingPoolStore {
@@ -55,14 +57,22 @@ func (s *countingPoolStore) ListDataPoolRows(poolID string) ([]*storage.SharedDa
 func (s *countingPoolStore) ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) (storage.ActiveDataPoolRowsPage, error) {
 	s.mu.Lock()
 	s.pages[poolID]++
+	listErr := s.listErr
 	s.mu.Unlock()
+	if listErr != nil {
+		return storage.ActiveDataPoolRowsPage{}, listErr
+	}
 	return s.inner.(activeDataPoolRowPager).ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID, limit)
 }
 
 func (s *countingPoolStore) CountActiveDataPoolRows(poolID string) (int, error) {
 	s.mu.Lock()
 	s.countCalls++
+	countErr := s.countErr
 	s.mu.Unlock()
+	if countErr != nil {
+		return 0, countErr
+	}
 	if s.countOverride != nil {
 		return *s.countOverride, nil
 	}
@@ -553,8 +563,10 @@ func TestEffectiveInputsLinkCodesAndReads(t *testing.T) {
 	if need.Alias != "customers" || need.Source != "data_pool" || need.Layer != "script" || need.PoolID != poolID || need.PoolName != "Customers" {
 		t.Fatalf("need = %#v", need)
 	}
-	if _, lists, _ := counting.counts(poolID); lists != 1 {
-		t.Fatalf("rows read %d times for two groups, want once", lists)
+	// One read of the rows for two groups, by page (the two rows fit one):
+	// the data pool is never listed whole.
+	if _, lists, pages := counting.counts(poolID); lists != 0 || pages != 1 {
+		t.Fatalf("rows read with %d lists and %d pages for two groups, want one page", lists, pages)
 	}
 
 	evaluate := func(store dataPoolPersistence) []string {
@@ -878,8 +890,15 @@ func TestBindingValuesAreJudgedOnTheRowsTheRunReads(t *testing.T) {
 		t.Fatalf("judged on the data pool now, not the snapshot that runs: %v", err)
 	}
 	pools.cache["pool-a"] = materializedDataPool{pool: &storage.SharedDataPool{ID: "pool-a", Name: "Accounts"}, inlineData: "tier\ngold\n", columns: []string{"tier"}}
-	if err := validateBoundDataPoolValues(script, []storage.ScenarioDataPoolBinding{binding}, []dsl.DataSource{blank}, pools); err == nil || !strings.Contains(err.Error(), `no row has a value for "tier" yet`) {
+	// The snapshot is a copy a test already made: the error says so, and
+	// names the remedy that works for it.
+	if err := validateBoundDataPoolValues(script, []storage.ScenarioDataPoolBinding{binding}, []dsl.DataSource{blank}, pools); err == nil || !strings.Contains(err.Error(), `none of the rows this test copied from the data pool "Accounts" has a value for it; fill it in and create the test again`) {
 		t.Fatalf("snapshot with no value: %v", err)
+	}
+	// The rows this build read from the data pool can still be filled in.
+	pools.cache["pool-a"] = materializedDataPool{pool: &storage.SharedDataPool{ID: "pool-a", Name: "Accounts"}, inlineData: blank.InlineData, columns: []string{"tier"}, emptyColumns: []string{"tier"}}
+	if err := validateBoundDataPoolValues(script, []storage.ScenarioDataPoolBinding{binding}, []dsl.DataSource{blank}, pools); err == nil || !strings.Contains(err.Error(), `no row has a value for "tier" yet; fill in its values in Test data`) {
+		t.Fatalf("data pool with no value: %v", err)
 	}
 	// Columns match exactly, as the engine reads them: another spelling is
 	// a column the data pool lacks, which only warns.

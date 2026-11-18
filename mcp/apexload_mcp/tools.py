@@ -38,9 +38,10 @@ SESSION_OVERRIDE_HINT = (
     f"Rules: {RUNTIME_OVERRIDE_REFERENCE}."
 )
 LINKED_DATA_POOL_REPLAY_HINT = (
-    "A dataset of type data_pool reads a bounded sample of its linked data pool: the first active rows, up to 10,000 rows and 8 MiB across the script's links; "
+    "A dataset of type data_pool reads a bounded sample of its linked data pool: the first active rows, up to 10,000 rows of each data pool, "
+    "within 8 MiB and 2,000,000 values (rows x columns, header included, less the values of the script's own inline datasets) shared equally among the script's links; "
     "the preflight's linked-data-pool:<dataset> check and warnings say how many of the data pool's rows were read, and a missing, archived or empty data pool, "
-    "or a column no row has a value for, refuses the start."
+    "a first row with more than 4,096 columns, or a column no row has a value for, refuses the start."
 )
 PLAN_ENTRY_HINT = (
     "Each entries[].runtime_overrides row merges onto the scenario's runtime defaults. " + RUNTIME_ROW_HINT + " "
@@ -276,7 +277,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
 
     EndpointTool("data_pool_list", "GET", "/data-pools", f"{READ} List shared data pools.", default_project=True),
     EndpointTool("data_pool_create", "POST", "/data-pools", f"{WRITE} Create a shared data pool.", True, False, True),
-    EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool."),
+    EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool. Pass query.run_columns=true to also get run_columns, what a run reads of its columns: columns (the listed columns, then the other keys of active rows), row_columns (the keys active rows carry, spelled as a script must read them), empty_columns (columns no active row has a value for; a test or replay that reads one is refused), active_rows, scanned_rows, and complete, which is false when the scan stopped at 50,000 stored rows, so a column or value may still be in later rows."),
     EndpointTool("data_pool_update", "PUT", "/data-pools/{id}", f"{WRITE} Update a shared data pool.", True),
     EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool. Refused while a scenario binds it or a script dataset links it (type data_pool).", True, True),
     EndpointTool("data_pool_row_list", "GET", "/data-pools/{id}/rows", f"{READ} List data-pool rows."),

@@ -765,6 +765,11 @@ def test_replay_and_debug_tools_describe_linked_data_pool_samples(name):
     assert "data_pool" in description
     assert "bounded sample" in description
     assert "linked-data-pool:<dataset>" in description
+    # The row limit is per data pool; the byte and value budgets are the script's.
+    assert "up to 10,000 rows of each data pool" in description
+    assert "within 8 MiB and 2,000,000 values" in description
+    assert "shared equally among the script's links" in description
+    assert "10,000 rows and 8 MiB" not in description
 
 
 def test_data_pool_link_tools_describe_links():
@@ -774,3 +779,20 @@ def test_data_pool_link_tools_describe_links():
     effective = tool("scenario_effective_inputs").description
     for text in ["source data_pool", "layer script", "data_pool_link_empty", "data_pool_link_unreadable", "binding_empty_column"]:
         assert text in effective
+
+
+@pytest.mark.asyncio
+async def test_data_pool_get_describes_and_passes_run_columns():
+    description = tool("data_pool_get").description
+    for text in ["query.run_columns=true", "row_columns", "empty_columns", "scanned_rows", "complete"]:
+        assert text in description
+    seen: list[tuple[str, str, str]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.url.query.decode()))
+        return httpx.Response(200, json={"data_pool": {"id": "pool-1"}, "run_columns": {"columns": ["email"], "complete": True}})
+
+    client = APEXLoadClient(APEXLoadClientConfig(base_url="http://storm.test/api/v1"), transport=httpx.MockTransport(handler))
+    result = json.loads(await run_endpoint_tool(tool("data_pool_get"), path_params={"id": "pool-1"}, query={"run_columns": "true"}, client=client))
+    assert result["ok"] is True
+    assert seen == [("GET", "/api/v1/data-pools/pool-1", "run_columns=true")]
