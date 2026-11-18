@@ -6,6 +6,7 @@ import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
 import { usesTableSteps, type DataAliasUsage } from './scriptDataUsageModel'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { summarizeInlineData } from './scriptEditorUtils'
+import { groupThousands } from '../utils/numberFormat'
 
 export type DataWorkspaceSection = 'parameters' | 'datasets' | 'shared'
 
@@ -75,7 +76,7 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
     return `External ${sourceType.toUpperCase()} file${mappedSuffix}`
   }
   const summary = summarizeInlineData(source)
-  return `${summary.rows} row${summary.rows === 1 ? '' : 's'} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
+  return `${groupThousands(summary.rows)} row${summary.rows === 1 ? '' : 's'} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
 }
 
 export function buildDataWorkspaceNav({

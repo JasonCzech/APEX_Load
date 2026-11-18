@@ -17,6 +17,8 @@ import {
   linkRunReadColumns,
   readColumnStatuses,
   readColumnStatusLabel,
+  linkColumnProblems,
+  linkPickerVerdict,
   refusedReadColumns,
   runColumnFacts,
   type RunColumnFacts,
@@ -134,6 +136,38 @@ describe('linkedDatasetModel', () => {
       'The data pool has no column zip, which this script reads.',
     ])
     expect(refusedReadColumns(statuses, facts({ active_rows: 0 }), ['tier', 'email', 'zip'])).toEqual([])
+  })
+
+  it('names a column a data pool with no active rows does not declare, for the link dialog, and only when the read is certain', () => {
+    // With active rows: what a run refuses.
+    expect(linkColumnProblems(['tier', 'email', 'zip'], facts())).toEqual(refusedReadColumns(readColumnStatuses(['tier', 'email', 'zip'], facts()), facts(), ['tier', 'email', 'zip']))
+    // With none, a run refuses the rows first and judges no column: the columns are the declared ones.
+    const declared = facts({ columns: ['id', 'Email'], row_columns: [], empty_columns: ['id', 'Email'], active_rows: 0, scanned_rows: 12 })
+    expect(linkColumnProblems(['id', 'email', 'zip'], declared)).toEqual([
+      'The script reads email; the data pool spells it Email.',
+      'The data pool has no column zip, which this script reads.',
+    ])
+    expect(linkColumnProblems(['id'], declared)).toEqual([])
+    // Rows past a read that stopped early may be active and carry the column.
+    expect(linkColumnProblems(['id', 'zip'], { ...declared, scanned_rows: 50000, complete: false })).toEqual([])
+  })
+
+  it('judges a data pool in the picker by its declared columns until it is read, then by what a run reads of it', () => {
+    const pool = { columns: ['id', 'Email'] }
+    expect(linkPickerVerdict(['id', 'zip'], pool, null)).toBe('Missing 1 of 2 columns')
+    expect(linkPickerVerdict(['id'], { columns: [] }, null)).toBe('Columns not known yet')
+    expect(linkPickerVerdict([], pool, null)).toBe('')
+    // Its active rows carry a column it does not declare: a run reads it.
+    const carried = facts({ columns: ['id', 'Email', 'zip'], row_columns: ['id', 'Email', 'zip'], empty_columns: [] })
+    expect(linkPickerVerdict(['id', 'zip'], pool, carried)).toBe('Has every column this script reads')
+    expect(linkPickerVerdict(['id', 'email', 'postcode'], pool, carried)).toBe('Missing 2 of 3 columns')
+    // No active row and no such column: missing, as linkColumnProblems says.
+    const none = facts({ columns: ['id', 'Email'], row_columns: [], empty_columns: ['id', 'Email'], active_rows: 0 })
+    expect(linkPickerVerdict(['id', 'zip'], pool, none)).toBe('Missing 1 of 2 columns')
+    expect(linkColumnProblems(['id', 'zip'], none)).toHaveLength(1)
+    // A read that stopped early and did not find it: not known, and nothing is refused.
+    expect(linkPickerVerdict(['id', 'zip'], pool, { ...none, complete: false })).toBe('Columns not known yet')
+    expect(linkPickerVerdict(['id'], pool, { ...none, complete: false })).toBe('Has every column this script reads')
   })
 
   it('reads a preview as run columns when the controller gave none, complete only when it is every row', () => {

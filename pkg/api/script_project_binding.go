@@ -206,13 +206,17 @@ func activeDataPoolsByName(store dataPoolGetter, projectID string) func(name str
 // clearUnresolvedDataPoolLinks clears the pool_id of every link that is not a
 // data pool in the script's project, keeping pool_name. Used where a script
 // arrives from elsewhere (a library import, a GitHub sync), so the link can be
-// chosen again instead of refusing the import. When the arriving script
-// updates prior, a link prior already has for the same dataset in this
-// project is kept: the author chose it here, and the library hash ignores pool
-// ids, so the update is not a local change and must not undo that choice.
-// Otherwise a link whose data pool name matches exactly one active data pool
-// of this project links it. It returns a warning for each link left to be
-// chosen again.
+// chosen again instead of refusing the import. An arriving pool_id that is a
+// data pool of the script's project wins and is kept as it arrives. When it
+// is not (or cannot be checked now), or the link arrives unresolved, and the
+// arriving script updates prior, the link prior has for the same dataset is
+// used instead, unless that data pool is known to be gone from the project:
+// the author chose it here, and the library hash ignores pool ids, so the
+// update is not a local change and must not undo that choice. An id that
+// cannot be checked, with no prior link for the dataset, is kept so the save
+// reports the failure. Otherwise a link whose data pool name matches exactly
+// one active data pool of this project links it. It returns a warning for
+// each link left to be chosen again.
 func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Script) []string {
 	if store == nil || script == nil || !dsl.ScriptHasDataPoolLinks(script) {
 		return nil

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useScriptApi } from '../hooks/api/useScriptApi'
 import { useMaybeApi } from '../hooks/useMaybeApi'
 import type { DataPoolRunColumns, SharedDataPool, SharedDataPoolRow } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
-import type { ScriptDefinition } from '../types/scripts'
-import { linkedReplayPoolIds, type LinkedReplayPool, type LinkedReplayPools } from './linkedDataPoolReplay'
+import type { ReplayPreflight, ScriptDefinition } from '../types/scripts'
+import { linkedReplayPoolIds, linkedReplayReads, withLinkedDataPoolChecks, withoutRereadLinkedDataPoolChecks, type LinkedReplayPool, type LinkedReplayPools } from './linkedDataPoolReplay'
 import { runColumnFacts, type RunColumnFacts } from './linkedDatasetModel'
 
 /** Rows the linked dataset view previews. */
@@ -62,14 +62,27 @@ export function linkedPoolRead(response: PreviewResponse, projectId: string | nu
   return { pool, rowCount, facts: runColumnFacts(pool, rows, rowCount, response.run_columns), preview: rows }
 }
 
+// One sequence orders every read and every request for a fresh one (a refresh
+// key, a reload), whoever asks: a read answers a request only when it started
+// after it, so two sources of refresh can never be mistaken for one another.
 let readSequence = 0
-// Reads in flight, per API client and per read key, so the linked dataset
+
+/**
+ * Asks for linked data pools to be read again (Test data closed, Checks &
+ * readiness opened, a Recheck): the next point in the read sequence, to pass
+ * on as a refresh key. Only a read that started after it answers.
+ */
+export function nextLinkedDataPoolRefresh(): number {
+  return ++readSequence
+}
+
+// The read in flight, per API client and data pool, so the linked dataset
 // view and the editor's reference scope share one request for a data pool.
-const inFlight = new WeakMap<PreviewReader, Map<string, Promise<LinkedDataPoolRead>>>()
-// Finished reads, per API client and read key, so a view that mounts again,
-// the reference scope and the link dialog reuse a scan instead of repeating
-// it. A refresh key or reload changes the key; a failure is never kept; an
-// answer older than this is read again.
+const inFlight = new WeakMap<PreviewReader, Map<string, { seq: number; request: Promise<LinkedDataPoolRead> }>>()
+// The latest finished read, per API client and data pool, so a view that
+// mounts again, the reference scope and the link dialog reuse a scan instead
+// of repeating it. It never answers a refresh or reload requested after it
+// started; a failure is never kept; an answer older than this is read again.
 const COMPLETED_READ_TTL_MS = 30_000
 const completed = new WeakMap<PreviewReader, Map<string, { read: LinkedDataPoolRead; at: number }>>()
 const trackedReaders = new Set<PreviewReader>()
@@ -83,8 +96,8 @@ export function clearLinkedDataPoolReads(): void {
   trackedReaders.clear()
   reloads.clear()
 }
-// Each data pool's reload count, part of the read key the view and the
-// reference scope share, so a Try again in the view is the read both use.
+// Where in the read sequence each data pool was last reloaded, so a Try again
+// in the view is the read the view and the reference scope both use.
 const reloads = new Map<string, number>()
 
 // The seq of each failed read, so a failure never undoes a later success.
@@ -105,7 +118,7 @@ const reloadListeners = new Set<ReloadListener>()
 export function reloadLinkedDataPool(poolId: string): void {
   const id = poolId.trim()
   if (!id) return
-  reloads.set(id, (reloads.get(id) ?? 0) + 1)
+  reloads.set(id, ++readSequence)
   reloadListeners.forEach(listener => listener(id))
 }
 
@@ -128,40 +141,47 @@ export function onLinkedDataPoolRead(listener: ReadListener): () => void {
   return () => { readListeners.delete(listener) }
 }
 
-/** The read key of a data pool for a refresh key: the same in the view and the reference scope. */
-export function linkedReadKey(poolId: string, refreshKey: number): string {
-  return `${refreshKey}.${reloads.get(poolId) ?? 0}`
+/**
+ * The point in the read sequence a read of a data pool must have started
+ * after, for a refresh key (0, or one from nextLinkedDataPoolRefresh): the
+ * later of the refresh and the data pool's last reload. The same in the view
+ * and the reference scope, so they share the read.
+ */
+export function linkedReadAfter(poolId: string, refreshKey: number): number {
+  return Math.max(refreshKey, reloads.get(poolId) ?? 0)
 }
 
 /**
- * Reads a data pool, its first rows and its run columns, sharing a read
- * already in flight for the same data pool and key.
+ * Reads a data pool, its first rows and its run columns. A read of the same
+ * data pool that started after `after` (linkedReadAfter) answers instead of a
+ * new request: one still in flight, or one that finished a moment ago. A read
+ * that started at or before it never does.
  */
-export function readLinkedDataPoolPreview(getDataPool: PreviewReader, poolId: string, key: string): Promise<LinkedDataPoolRead> {
+export function readLinkedDataPoolPreview(getDataPool: PreviewReader, poolId: string, after = 0): Promise<LinkedDataPoolRead> {
   let reads = inFlight.get(getDataPool)
   if (!reads) {
     reads = new Map()
     inFlight.set(getDataPool, reads)
   }
-  const readKey = `${poolId}\n${key}`
-  const existing = reads.get(readKey)
-  if (existing) return existing
+  const pending = reads.get(poolId)
+  if (pending && pending.seq > after) return pending.request
   trackedReaders.add(getDataPool)
   let finished = completed.get(getDataPool)
   if (!finished) {
     finished = new Map()
     completed.set(getDataPool, finished)
   }
-  const done = finished.get(readKey)
-  if (done && Date.now() - done.at < COMPLETED_READ_TTL_MS) return Promise.resolve(done.read)
+  const done = finished.get(poolId)
+  if (done && done.read.seq > after && Date.now() - done.at < COMPLETED_READ_TTL_MS) return Promise.resolve(done.read)
   const store = finished
+  const pendingReads = reads
   const seq = ++readSequence
   const request = getDataPool(poolId, { limit: LINKED_PREVIEW_ROWS, runColumns: true })
     .then(response => {
       const read = { response, seq }
-      // Keep this data pool's latest finished read only.
-      for (const cached of [...store.keys()]) if (cached.startsWith(`${poolId}\n`)) store.delete(cached)
-      store.set(readKey, { read, at: Date.now() })
+      // Keep the read that started last: an older one may finish after it.
+      const kept = store.get(poolId)
+      if (!kept || kept.read.seq < seq) store.set(poolId, { read, at: Date.now() })
       readListeners.forEach(listener => listener(getDataPool, poolId, read))
       return read
     }, (error: unknown) => {
@@ -169,9 +189,9 @@ export function readLinkedDataPoolPreview(getDataPool: PreviewReader, poolId: st
       throw error
     })
     .finally(() => {
-      if (reads.get(readKey) === request) reads.delete(readKey)
+      if (pendingReads.get(poolId)?.request === request) pendingReads.delete(poolId)
     })
-  reads.set(readKey, request)
+  reads.set(poolId, { seq, request })
   return request
 }
 
@@ -191,7 +211,7 @@ export function useLinkedDataPool(projectId: string | undefined, poolId: string 
   const [state, setState] = useState<LookupState>(() => emptyState(id, Boolean(id)))
   const [generation, setGeneration] = useState(0)
   const reload = useCallback(() => {
-    if (id) reloads.set(id, (reloads.get(id) ?? 0) + 1)
+    if (id) reloads.set(id, ++readSequence)
     setGeneration(value => value + 1)
   }, [id])
   // Another view changed this data pool: read it again.
@@ -204,7 +224,7 @@ export function useLinkedDataPool(projectId: string | undefined, poolId: string 
     }
     let cancelled = false
     setState(previous => (previous.poolId === id ? { ...previous, loading: true, error: '' } : emptyState(id, true)))
-    readLinkedDataPoolPreview(getDataPool, id, linkedReadKey(id, refreshKey))
+    readLinkedDataPoolPreview(getDataPool, id, linkedReadAfter(id, refreshKey))
       .then(({ response }) => {
         if (cancelled) return
         const read = linkedPoolRead(response, projectId)
@@ -239,34 +259,33 @@ function replayReadNotVisible(error: unknown): boolean {
 /**
  * The replay's view of a data pool read: its name, whether it is archived and
  * how many rows a run reads. The count comes from the controller's run
- * columns; a scan that stopped early leaves it unknown, except that a scan
- * that found no active row is refused by a replay as well.
+ * columns, and only a scan that read every stored row gives one: the scan
+ * reads rows of every status up to its limit, while a replay skips inactive
+ * rows as it reads, so a partial scan that found no active row may still
+ * leave active rows past it for the replay.
  */
 export function linkedReplayPoolOf(response: PreviewResponse, projectId: string | undefined): LinkedReplayPool | null {
   const read = linkedPoolRead(response, projectId)
   if (!read) return null
   const facts = response.run_columns
   let activeRows: number | null = null
-  if (facts) activeRows = facts.complete || facts.active_rows === 0 ? facts.active_rows : null
+  if (facts?.complete) activeRows = facts.active_rows
   return { name: read.pool.name, archived: Boolean(read.pool.archived_at), activeRows }
 }
 
-/**
- * Reads each data pool the script's links name, for the replay preflight,
- * through the same shared read the linked dataset view and the editor's
- * reference scope use (the data pool, its first rows and its run columns).
- * A data pool that is gone, in another project or not visible reads as null;
- * one whose read failed is left out, so the controller judges it. A new
- * refreshKey reads them again, so a restored or refilled data pool is not
- * refused from an old read; the last reads stay shown until it lands.
- * Undefined until the reads finish.
- */
-export function useLinkedReplayDataPools(projectId: string | undefined, poolIds: readonly string[], refreshKey = 0): LinkedReplayPools | undefined {
+/** The replay reads of some linked data pools, and the refresh key they were read for. */
+interface LinkedReplayPoolReads {
+  pools: LinkedReplayPools | undefined
+  /** The refresh key the reads shown answered; 0 while none is shown. */
+  readFor: number
+}
+
+function useLinkedReplayPoolReads(projectId: string | undefined, poolIds: readonly string[], refreshKey: number): LinkedReplayPoolReads {
   const api = useMaybeApi()
   const { getDataPool: scriptGetDataPool } = useScriptApi()
   const getDataPool = api?.getDataPool ?? scriptGetDataPool
   const idsKey = poolIds.join('\n')
-  const [state, setState] = useState<{ key: string; pools: LinkedReplayPools } | null>(null)
+  const [state, setState] = useState<{ key: string; pools: LinkedReplayPools; readFor: number } | null>(null)
   const scope = `${normalizedProject(projectId)}\n${idsKey}`
 
   useEffect(() => {
@@ -275,7 +294,7 @@ export function useLinkedReplayDataPools(projectId: string | undefined, poolIds:
     let cancelled = false
     void Promise.all(ids.map(async (id): Promise<[string, LinkedReplayPool | null | undefined]> => {
       try {
-        const { response } = await readLinkedDataPoolPreview(getDataPool, id, linkedReadKey(id, refreshKey))
+        const { response } = await readLinkedDataPoolPreview(getDataPool, id, linkedReadAfter(id, refreshKey))
         return [id, linkedReplayPoolOf(response, projectId)]
       } catch (error) {
         return [id, replayReadNotVisible(error) ? null : undefined]
@@ -284,27 +303,78 @@ export function useLinkedReplayDataPools(projectId: string | undefined, poolIds:
       if (cancelled) return
       const pools = new Map<string, LinkedReplayPool | null>()
       for (const [id, pool] of entries) if (pool !== undefined) pools.set(id, pool)
-      setState({ key: scope, pools })
+      setState({ key: scope, pools, readFor: refreshKey })
     })
     return () => {
       cancelled = true
     }
   }, [getDataPool, idsKey, projectId, refreshKey, scope])
 
-  if (!idsKey) return undefined
   // A read for other links or another project is never shown.
-  return state?.key === scope ? state.pools : undefined
+  return idsKey && state?.key === scope ? { pools: state.pools, readFor: state.readFor } : { pools: undefined, readFor: 0 }
 }
 
 /**
- * The script editor's replay reads of its draft's linked data pools: read
- * again when Checks & readiness opens and whenever refresh is called (a
- * Recheck), so the replay preflight never refuses from an old read.
+ * Reads each data pool the script's links name, for the replay preflight,
+ * through the same shared read the linked dataset view and the editor's
+ * reference scope use (the data pool, its first rows and its run columns).
+ * A data pool that is gone, in another project or not visible reads as null;
+ * one whose read failed is left out, so the controller judges it. A new
+ * refreshKey (nextLinkedDataPoolRefresh) reads them again, so a restored or
+ * refilled data pool is not refused from an old read; the last reads stay
+ * shown until it lands. Undefined until the reads finish.
  */
-export function useScriptReplayDataPools(script: Pick<ScriptDefinition, 'data_sources' | 'project_id'>, projectId: string | undefined, readinessOpen: boolean): { pools: LinkedReplayPools | undefined; refresh: () => void } {
-  const [refreshKey, refresh] = useReducer((count: number) => count + 1, 0)
-  useEffect(() => { if (readinessOpen) refresh() }, [readinessOpen])
+export function useLinkedReplayDataPools(projectId: string | undefined, poolIds: readonly string[], refreshKey = 0): LinkedReplayPools | undefined {
+  return useLinkedReplayPoolReads(projectId, poolIds, refreshKey).pools
+}
+
+/** Which stored preflight the editor shows: a validation's (or a start's answer), or the run session's. */
+export type StoredReplayPreflight = 'validation' | 'session'
+
+/**
+ * The script editor's replay reads of its draft's linked data pools: read
+ * again when Checks & readiness opens, whenever refresh is called (a
+ * Recheck), and whenever editorRefresh changes (Test data closed), so the
+ * replay preflight never refuses from an old read.
+ *
+ * withChecks adds the editor's linked data pool checks to the preflight
+ * shown. A stored preflight (the validation's object, or the run session's
+ * id) keeps the controller's verdict on a linked dataset only until the
+ * editor reads the data pools again after it answered: from then on the
+ * editor's newer read of a data pool stands in its place, until the next
+ * Recheck. The controller still decides when a replay starts.
+ */
+export function useScriptReplayDataPools(
+  script: Pick<ScriptDefinition, 'data_sources' | 'project_id'>,
+  projectId: string | undefined,
+  readinessOpen: boolean,
+  editorRefresh = 0,
+  validation: ReplayPreflight | null = null,
+  sessionId = '',
+): { pools: LinkedReplayPools | undefined; refresh: () => void; withChecks: (preflight: ReplayPreflight, stored?: StoredReplayPreflight | null) => ReplayPreflight } {
+  const [ownRefresh, setOwnRefresh] = useState(0)
+  const refresh = useCallback(() => setOwnRefresh(nextLinkedDataPoolRefresh()), [])
+  useEffect(() => { if (readinessOpen) refresh() }, [readinessOpen, refresh])
+  // Both sources of refresh are points in one sequence: the later one is the read wanted.
+  const requested = Math.max(ownRefresh, editorRefresh)
+  // The refresh that had been asked for when each stored preflight answered.
+  const [answered, setAnswered] = useState({ validation, validationAt: requested, sessionId, sessionAt: requested })
+  if (answered.validation !== validation || answered.sessionId !== sessionId) {
+    setAnswered({
+      validation,
+      validationAt: answered.validation === validation ? answered.validationAt : requested,
+      sessionId,
+      sessionAt: answered.sessionId === sessionId ? answered.sessionAt : requested,
+    })
+  }
   const sources = script.data_sources
   const ids = useMemo(() => linkedReplayPoolIds({ data_sources: sources }), [sources])
-  return { pools: useLinkedReplayDataPools(script.project_id || projectId, ids, refreshKey), refresh }
+  const { pools, readFor } = useLinkedReplayPoolReads(script.project_id || projectId, ids, requested)
+  const { validationAt, sessionAt } = answered
+  const withChecks = useCallback((preflight: ReplayPreflight, stored?: StoredReplayPreflight | null) => {
+    const reads = linkedReplayReads({ data_sources: sources }, pools)
+    const answeredAt = stored === 'session' ? sessionAt : stored === 'validation' ? validationAt : null
+    return withLinkedDataPoolChecks(answeredAt !== null && readFor > answeredAt ? withoutRereadLinkedDataPoolChecks(preflight, reads) : preflight, reads)
+  }, [pools, readFor, sessionAt, sources, validationAt])
+  return { pools, refresh, withChecks }
 }

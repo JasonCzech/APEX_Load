@@ -12,6 +12,7 @@ import type { SharedAssetScenarioUse } from '../types/sharedAssets'
 import { decimalInteger, parseTableColumns, projectLiveTableCreateGuardId, projectTableCreateErrors, projectTableLifecycleBlock, randomRequestKey } from './projectLiveTableModel'
 import { dataPoolColumnNames } from './scenarioDataBindingModel'
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { groupThousands } from '../utils/numberFormat'
 import './ProjectLiveTablesPanel.css'
 import './parityPanels.css'
 
@@ -144,7 +145,7 @@ export function ProjectLiveTableCreateForm({ projectId, pools, isNameTaken, seed
       <li>{`${seedPool.name} is copied once. Later edits to it do not reach the table, and scenarios bound to it keep using the data pool.`}</li>
       <li>A seed is limited to 512 KiB, counted with per-row overhead and including rows that runs skip: roughly a few thousand short rows.</li>
       <li>Every column of the data pool comes along, even if fewer are typed, and a data pool with more than 128 columns cannot seed a table. The columns and the table behavior cannot change afterwards.</li>
-      {typeof seedPool.row_count === 'number' && seedPool.row_count > create.limits.max_rows && <li role="alert">{`${seedPool.name} has ${seedPool.row_count.toLocaleString()} rows, more than the table's maximum of ${create.limits.max_rows.toLocaleString()}, so the create will be refused.`}</li>}
+      {typeof seedPool.row_count === 'number' && seedPool.row_count > create.limits.max_rows && <li role="alert">{`${seedPool.name} has ${groupThousands(seedPool.row_count)} rows, more than the table's maximum of ${groupThousands(create.limits.max_rows)}, so the create will be refused.`}</li>}
     </ul> : <p>The columns and the table behavior cannot change after the table is created.</p>}
     {nameTaken && <p role="status">A data pool or live table in this project already has this name. Both would appear in the list under it.</p>}
     {attempted && projectTableCreateErrors(create).map(issue => <p role="alert" key={issue}>{issue}</p>)}
@@ -464,7 +465,7 @@ function SaveTableAsPool({ table, pending, busy, error, saved, onSave, onDiscard
       <label>Data pool name<input value={name} maxLength={256} onChange={event => rename(event.target.value)} /></label>
       {error && <p role="alert">{error}</p>}
       {!error && !busy && pending && <p role="status">{`An earlier save as data pool "${pending.output_pool_name}" has an unknown outcome. Select Save again: the same request never makes a second data pool.`}</p>}
-      {saved && <p role="status">{`${saved.replayed ? 'Already saved' : 'Saved'} ${saved.row_count.toLocaleString()} ${saved.row_count === 1 ? 'row' : 'rows'} as data pool "${saved.data_pool.name}"${saved.revision ? ` (table revision ${saved.revision})` : ''}.${saved.leased_rows ? ` ${saved.leased_rows.toLocaleString()} ${saved.leased_rows === 1 ? 'row was' : 'rows were'} leased by workers and saved as disabled rows; enable them in the data pool once that work is settled.` : saved.replayed ? ' Rows that workers held leased then, if any, were saved as disabled rows.' : ''}`} {onOpenPool && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenPool(saved.data_pool.id)}>{`Open ${saved.data_pool.name}`}</button>}</p>}
+      {saved && <p role="status">{`${saved.replayed ? 'Already saved' : 'Saved'} ${groupThousands(saved.row_count)} ${saved.row_count === 1 ? 'row' : 'rows'} as data pool "${saved.data_pool.name}"${saved.revision ? ` (table revision ${saved.revision})` : ''}.${saved.leased_rows ? ` ${groupThousands(saved.leased_rows)} ${saved.leased_rows === 1 ? 'row was' : 'rows were'} leased by workers and saved as disabled rows; enable them in the data pool once that work is settled.` : saved.replayed ? ' Rows that workers held leased then, if any, were saved as disabled rows.' : ''}`} {onOpenPool && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenPool(saved.data_pool.id)}>{`Open ${saved.data_pool.name}`}</button>}</p>}
       <button type="button" className="btn btn-secondary" disabled={!name.trim() || !table.stats?.revision} onClick={save}>{busy ? 'Saving…' : pending ? 'Save again' : 'Save as data pool'}</button>
     </fieldset>
   </details>

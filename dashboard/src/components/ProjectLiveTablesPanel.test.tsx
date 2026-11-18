@@ -590,8 +590,10 @@ it('keeps a save that is out across a remount of its form, and shows its answer 
   expect(details.open).toBe(true)
   // Still out: no second request can be sent beside it.
   expect(button('Saving…').closest('fieldset')!.disabled).toBe(true)
-  await act(async () => answer({ data_pool: { id: 'p', name: 'Shared work snapshot', created_at: '', updated_at: '' }, row_count: 1, revision: '1', replayed: false }))
-  expect(details.textContent).toContain('Saved 1 row as data pool "Shared work snapshot"')
+  await act(async () => answer({ data_pool: { id: 'p', name: 'Shared work snapshot', created_at: '', updated_at: '' }, row_count: 12000, leased_rows: 1500, revision: '1', replayed: false }))
+  // Row counts are grouped as everywhere data pool rows are counted.
+  expect(details.textContent).toContain('Saved 12,000 rows as data pool "Shared work snapshot"')
+  expect(details.textContent).toContain('1,500 rows were leased by workers')
   expect(button('Save as data pool')).toBeDefined()
   expect(api.saveProjectLiveTableAsPool).toHaveBeenCalledTimes(1)
 })

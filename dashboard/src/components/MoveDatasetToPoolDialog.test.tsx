@@ -152,6 +152,29 @@ describe('MoveDatasetToPoolDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('groups the thousands of the rows it moves and of a partial import', async () => {
+    const created = { id: 'pool-big', name: 'users', project_id: 'p1', columns: ['id'], created_at: 'c3', updated_at: 'c3' }
+    apiMock.createDataPool.mockResolvedValue(created)
+    apiMock.importDataPoolRows.mockResolvedValue({ imported: 1000 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: created, rows: [], total: 1000, revision: '1' })
+    await act(async () => {
+      root.render(
+        <MoveDatasetToPoolDialog
+          source={{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: `id\n${Array.from({ length: 1200 }, (_, row) => row).join('\n')}\n` }}
+          projectId="p1"
+          onMoved={vi.fn()}
+          onCreated={vi.fn(() => true)}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    expect(document.body.textContent).toContain('with these 1,200 rows and 1 columns')
+    const submit = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent === 'Create data pool and link') as HTMLButtonElement
+    await act(async () => { submit.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Only 1,000 of the 1,200 rows were imported (Imported 1,000 of 1,200 rows.).')
+  })
+
   it('keeps and records a partial row import as the move left it, and stays open', async () => {
     const created = { id: 'pool-3', name: 'users', project_id: 'p1', columns: ['id'], created_at: 'c3', updated_at: 'c3' }
     apiMock.createDataPool.mockResolvedValue(created)

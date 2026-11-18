@@ -210,6 +210,17 @@ test('a replay and a debug run read a row of the linked data pool, and an archiv
     await expect(check).toBeVisible()
     await expect(check).toContainText('Customer accounts')
     await expect(check).toContainText('1 row')
+    // Until the controller is asked, the row is the editor's own read.
+    await expect(check).toContainText('first row for a single iteration')
+    await expect(check).not.toContainText('Replay reads the first active rows')
+    // Recheck asks the controller. Its verdict lands in the row, and the
+    // editor's detail (the data pool, its row count, the row a single
+    // iteration takes) stays in front of the controller's note.
+    const validated = page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname.endsWith('/validate'))
+    await readiness.getByRole('button', { name: 'Recheck', exact: true }).click()
+    expect((await validated).ok()).toBe(true)
+    await expect(check).toContainText('Replay reads the first active rows of the data pool "Customer accounts" (up to 10,000) when it starts')
+    await expect(check).toContainText('Data pool Customer accounts, 1 row, first row for a single iteration. Replay reads the first active rows of the data pool "Customer accounts"')
     await readiness.getByRole('button', { name: 'Done', exact: true }).click()
 
     // A debug run of a single iteration reads the same row.
@@ -231,6 +242,13 @@ test('a replay and a debug run read a row of the linked data pool, and an archiv
     expect(refused.ok()).toBe(false)
     expect((await refused.text()).replace(/\\"/g, '"')).toContain('links the data pool "Customer accounts", which is archived')
     expect(paths).toEqual([])
+
+    // The run's own check passed before the data pool was archived. Opening
+    // Checks & readiness again reads the data pool again, and that newer read
+    // stands in place of the older verdict.
+    await page.getByRole('button', { name: 'Checks & readiness', exact: true }).click()
+    await expect(check).toContainText('Data source customers links the data pool Customer accounts, which is archived.')
+    await expect(check).not.toContainText('Replay reads')
   } finally {
     target.closeAllConnections()
     await new Promise<void>((resolve, reject) => target.close(err => err ? reject(err) : resolve()))

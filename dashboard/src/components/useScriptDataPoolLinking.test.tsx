@@ -181,6 +181,24 @@ describe('useScriptDataPoolLinking', () => {
     expect(recordCreatedPool).not.toHaveBeenCalled()
   })
 
+  it('groups the thousands of the rows a move took', async () => {
+    const large: ScriptDefinition = { ...script, data_sources: [{ ...script.data_sources![0], inline_data: `id\n${Array.from({ length: 12000 }, (_, row) => row).join('\n')}\n` }] }
+    const pool = { id: 'pool-big', name: 'rows', project_id: 'p1', columns: ['id'], created_at: '', updated_at: 'u1' }
+    const onReplaced = vi.fn()
+    await render({ script: large, onReplaced, replaceBlocker: () => '' })
+    await act(async () => { latest.startMove(0) })
+    await act(async () => { latest.moveDialog!.onMoved(pool, ['id']) })
+    expect(onReplaced).toHaveBeenCalledWith(0, expect.objectContaining({ pool_id: 'pool-big' }), expect.stringContaining('Moved 12,000 rows to the new data pool rows'), true)
+    // Not linked after all (an edit to apply first): the notice counts the rows the same way.
+    const onError = vi.fn()
+    let blocker = ''
+    await render({ script: large, onError, replaceBlocker: () => '', editBlocker: () => blocker })
+    await act(async () => { latest.startMove(0) })
+    blocker = 'Apply or reset your Source changes first.'
+    await act(async () => { latest.moveDialog!.onMoved(pool, ['id']) })
+    expect(onError).toHaveBeenCalledWith('The data pool rows was created with the 12,000 rows, but rows was not linked to it: Apply or reset your Source changes first.')
+  })
+
   it('lands a copy on the dataset it started from, wherever it is now', async () => {
     confirmMock.mockResolvedValue(true)
     let release: (value: unknown) => void = () => {}

@@ -6,7 +6,7 @@ import type { SharedDataPool } from '../types'
 import type { ScriptDataSource } from '../types/scripts'
 import { isLinkedDataset, linkedSourceColumns, type RunColumnFacts } from './linkedDatasetModel'
 import type { LinkedColumns } from './referenceScopeModel'
-import { linkedPoolRead, linkedReadErrorSeq, linkedReadKey, normalizedProject, onLinkedDataPoolRead, onLinkedDataPoolReload, readLinkedDataPoolPreview, type LinkedDataPoolRead } from './useLinkedDataPool'
+import { linkedPoolRead, linkedReadErrorSeq, linkedReadAfter, normalizedProject, onLinkedDataPoolRead, onLinkedDataPoolReload, readLinkedDataPoolPreview, type LinkedDataPoolRead } from './useLinkedDataPool'
 
 interface PoolRead {
   pool: SharedDataPool
@@ -22,9 +22,10 @@ type Reads = { project: string; byId: Record<string, PoolRead | { failed: true; 
  * by the dataset's lower-cased name: the columns a run reads and the data
  * pool's current name, for autocomplete, checks and pickers. A link whose
  * data pool is still loading, cannot be read, or is not in this project is
- * left out, so its saved column list stands. refreshKey reads every linked
- * data pool again, under the key the linked dataset view uses, so the two
- * share a request; a later read in the view (Try again) updates this too.
+ * left out, so its saved column list stands. refreshKey (a point in the
+ * read sequence, from nextLinkedDataPoolRefresh) reads every linked data
+ * pool again, as it does in the linked dataset view, so the two share a
+ * request; a later read in the view (Try again) updates this too.
  */
 export function useLinkedDataPools(projectId: string | null | undefined, sources: ScriptDataSource[] | undefined, refreshKey = 0): LinkedColumns {
   const api = useMaybeApi()
@@ -60,10 +61,10 @@ export function useLinkedDataPools(projectId: string | null | undefined, sources
     const stop = onLinkedDataPoolRead((reader, id, read) => {
       if (!cancelled && reader === getDataPool && ids.has(id)) settle(id, read.seq, read)
     })
-    // This editor changed a data pool (added a column): read it again under its new key.
+    // This editor changed a data pool (added a column): read it again, after the reload.
     const stopReload = onLinkedDataPoolReload(id => {
       if (cancelled || !ids.has(id)) return
-      readLinkedDataPoolPreview(getDataPool, id, linkedReadKey(id, refreshKey))
+      readLinkedDataPoolPreview(getDataPool, id, linkedReadAfter(id, refreshKey))
         .then(read => { if (!cancelled) settle(id, read.seq, read) })
         .catch(error => { if (!cancelled) settle(id, linkedReadErrorSeq(error) ?? 0, null) })
     })
@@ -72,7 +73,7 @@ export function useLinkedDataPools(projectId: string | null | undefined, sources
     for (const id of ids) {
       if (started.current.ids.has(id)) continue
       started.current.ids.add(id)
-      readLinkedDataPoolPreview(getDataPool, id, linkedReadKey(id, refreshKey))
+      readLinkedDataPoolPreview(getDataPool, id, linkedReadAfter(id, refreshKey))
         // The listener applies a success; this only covers a read that settled before it listened.
         .then(read => { if (!cancelled) settle(id, read.seq, read) })
         // Unreadable now: the saved column list stands again.

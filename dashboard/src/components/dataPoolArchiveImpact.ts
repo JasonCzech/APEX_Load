@@ -1,4 +1,5 @@
 import type { SharedAssetUsage, SharedAssetUsageKind } from '../types/sharedAssets'
+import { groupThousands } from '../utils/numberFormat'
 
 type GetSharedAssetUsage = (projectId: string, include: SharedAssetUsageKind[], options?: { signal?: AbortSignal }) => Promise<SharedAssetUsage>
 
@@ -74,6 +75,6 @@ export function dataPoolArchiveWarning(stoppedScripts: number | null, dataPoolCo
   if (stoppedScripts === null) {
     return ` Scripts that link ${these} stop running until ${dataPoolCount === 1 ? 'it is' : 'they are'} restored or the scripts link another data pool; how many could not be read.`
   }
-  const scripts = `${stoppedScripts.toLocaleString('en-US')} script${stoppedScripts === 1 ? '' : 's'}`
+  const scripts = `${groupThousands(stoppedScripts)} script${stoppedScripts === 1 ? '' : 's'}`
   return ` ${scripts} that ${stoppedScripts === 1 ? 'links' : 'link'} ${these} ${stoppedScripts === 1 ? 'stops' : 'stop'} running until ${dataPoolCount === 1 ? 'it is' : 'they are'} restored or ${stoppedScripts === 1 ? 'it links' : 'they link'} another data pool.`
 }

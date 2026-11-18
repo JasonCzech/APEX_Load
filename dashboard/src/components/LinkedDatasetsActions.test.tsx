@@ -179,14 +179,64 @@ describe('replacing a dataset with a data pool', () => {
       root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'replace', index: 0, expected: script().data_sources![0], name: 'users', rows: 2 }} onLink={onLink} onClose={vi.fn()} />)
     })
     await flush()
+    // Before it is read, the list knows only the declared columns.
+    expect(document.body.textContent).toContain('Missing 1 of 2 columns')
     await act(async () => { (document.querySelector('input[type="radio"]') as HTMLInputElement).click() })
     await flush()
+    // Once chosen and read, its row says what Continue will judge.
+    expect(document.body.textContent).not.toContain('Missing 1 of 2 columns')
+    expect(document.body.textContent).toContain('Has every column this script reads')
     await act(async () => { button('Continue')!.click() })
     await flush()
     await act(async () => { button('Replace rows with the data pool')!.click() })
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(1)
     expect(apiMock.getDataPool).toHaveBeenCalledWith('lagging', { limit: 5, runColumns: true })
     expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ pool_id: 'lagging', columns: ['email', 'tier'] }))
+  })
+
+  it('refuses a data pool with no active rows that lacks a column the script reads, names it, and agrees with its row in the list', async () => {
+    // No active row: what a run reads of its columns is what it declares.
+    const noActiveRows = (columns: string[]) => runColumns(columns, { row_columns: [], empty_columns: columns, active_rows: 0, scanned_rows: 3 })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('used-up', 'Used up', { columns: ['email'] }), pool('declared', 'Declared', { columns: ['email', 'tier'] }), pool('respelled', 'Respelled', { columns: ['email', 'Tier'] })], count: 3 })
+    apiMock.getDataPool.mockImplementation((id: string) => Promise.resolve(id === 'used-up'
+      ? { data_pool: pool('used-up', 'Used up', { columns: ['email'] }), rows: [], total: 3, run_columns: noActiveRows(['email']) }
+      : id === 'respelled'
+        ? { data_pool: pool('respelled', 'Respelled', { columns: ['email', 'Tier'] }), rows: [], total: 3, run_columns: noActiveRows(['email', 'Tier']) }
+        : { data_pool: pool('declared', 'Declared', { columns: ['email', 'tier'] }), rows: [], total: 3, run_columns: noActiveRows(['email', 'tier']) }))
+    const onLink = vi.fn()
+    await act(async () => {
+      root.render(<LinkDataPoolDialog projectId={`p-${project}`} script={script()} mode={{ kind: 'change', index: 0, expected: linkedDatasetFor({ id: 'pool-1', name: 'Customers' }, 'users', ['email', 'tier']), name: 'users', poolId: 'pool-1' }} onLink={onLink} onClose={vi.fn()} />)
+    })
+    await flush()
+    const rowOf = (name: string) => Array.from(document.querySelectorAll('.link-data-pool-option')).find(option => option.textContent?.includes(name))!
+    const choose = async (name: string) => {
+      await act(async () => { (rowOf(name).querySelector('input[type="radio"]') as HTMLInputElement).click() })
+      await flush()
+    }
+    await choose('Used up')
+    // The row and the note say the same, and the change is stopped with the column named.
+    expect(rowOf('Used up').textContent).toContain('Missing 1 of 2 columns')
+    expect(document.querySelector('.new-test-inline-note')?.textContent).toBe('The data pool has no column tier, which this script reads.')
+    await act(async () => { button('Change data pool')!.click() })
+    await flush()
+    expect(onLink).not.toHaveBeenCalled()
+    expect(document.querySelector('p[role="alert"]')?.textContent).toBe('The data pool has no column tier, which this script reads. Choose another data pool, or add the column in Test data.')
+
+    // A column it declares under another spelling is named with that spelling.
+    await choose('Respelled')
+    expect(rowOf('Respelled').textContent).toContain('Missing 1 of 2 columns')
+    await act(async () => { button('Change data pool')!.click() })
+    await flush()
+    expect(onLink).not.toHaveBeenCalled()
+    expect(document.querySelector('p[role="alert"]')?.textContent).toContain('The script reads tier; the data pool spells it Tier.')
+
+    // One that declares every column is linked, rows or not: a run says it needs active rows.
+    await choose('Declared')
+    expect(rowOf('Declared').textContent).toContain('Has every column this script reads')
+    expect(document.querySelector('.new-test-inline-note')).toBeNull()
+    await act(async () => { button('Change data pool')!.click() })
+    await flush()
+    expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ name: 'users', pool_id: 'declared', columns: ['email', 'tier'] }))
   })
 
   it('reads the rows a parameter will pick its column from, counting only active rows', async () => {

@@ -2,6 +2,7 @@ import type { SharedDataPool } from '../types/dataPools'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
 import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
+import { groupThousands } from '../utils/numberFormat'
 
 /** The DSL type of a dataset whose rows come from a project data pool. */
 export const DATA_POOL_LINK_TYPE = 'data_pool'
@@ -234,7 +235,7 @@ export function readColumnStatuses(read: string[], facts: RunColumnFacts): ReadC
   })
 }
 
-const firstRows = (count: number) => `the first ${count.toLocaleString()} row${count === 1 ? '' : 's'}`
+const firstRows = (count: number) => `the first ${groupThousands(count)} row${count === 1 ? '' : 's'}`
 
 /** What the linked dataset view says about a column the script reads. */
 export function readColumnStatusLabel(entry: ReadColumnStatus): string {
@@ -258,21 +259,63 @@ export function unfilledColumnNote(column: string, complete: boolean): string {
     : `None of the rows read so far has a value for ${column}. Runs that read it are blocked if no row has one.`
 }
 
+const noColumnNote = (column: string) => `The data pool has no column ${column}, which this script reads.`
+const spelledNote = (column: string, spelled: string) => `The script reads ${column}; the data pool spells it ${spelled}.`
+
 /**
  * What a run will refuse about the columns the script reads, as the
  * controller would: only certain answers, only for the columns a run checks
  * (runRead, from linkRunReadColumns), and none when the data pool has no
- * active rows (a run refuses that first).
+ * active rows (a run refuses that first; the link dialog still names a
+ * column such a data pool lacks, see linkColumnProblems).
  */
 export function refusedReadColumns(statuses: ReadColumnStatus[], facts: RunColumnFacts, runRead: string[]): string[] {
   if (facts.active_rows === 0) return []
   return statuses.flatMap(entry => {
     if (!runRead.includes(entry.column)) return []
-    if (entry.status === 'missing') return [`The data pool has no column ${entry.column}, which this script reads.`]
-    if (entry.status === 'case') return [`The script reads ${entry.column}; the data pool spells it ${entry.spelled}.`]
+    if (entry.status === 'missing') return [noColumnNote(entry.column)]
+    if (entry.status === 'case') return [spelledNote(entry.column, entry.spelled)]
     if (entry.status === 'empty') return [`No row of the data pool has a value for ${entry.column}, which this script reads.`]
     return []
   })
+}
+
+/**
+ * What the link dialog says about the columns the script reads (runRead)
+ * once it has read the chosen data pool, and what stops a dataset from
+ * keeping its name over it (Replace, Change): what a run refuses and, for a
+ * data pool with no active rows, each column it does not have. A run refuses
+ * such a data pool for its rows before it judges a column, but adding rows
+ * would not supply a column the data pool never declared. Only certain
+ * answers: nothing when the read stopped before the last row.
+ */
+export function linkColumnProblems(runRead: string[], facts: RunColumnFacts): string[] {
+  const statuses = readColumnStatuses(runRead, facts)
+  if (facts.active_rows > 0) return refusedReadColumns(statuses, facts, runRead)
+  // With no active row, the data pool's columns are the ones it declares.
+  return statuses.flatMap(entry => {
+    if (entry.status !== 'missing') return []
+    const spelled = facts.columns.find(candidate => candidate.toLowerCase() === entry.column.toLowerCase())
+    return [spelled ? spelledNote(entry.column, spelled) : noColumnNote(entry.column)]
+  })
+}
+
+/**
+ * The link dialog's verdict for a data pool in its list. Before the data pool
+ * is read, from the columns it declares. Once it is chosen and read, from
+ * what a run reads of it (the columns it declares and the keys its active
+ * rows carry), so the row says "Missing" exactly when linkColumnProblems
+ * names a column it lacks; a read that stopped before the last row and did
+ * not find a column leaves it unknown, as rows past it may carry it.
+ */
+export function linkPickerVerdict(read: string[], pool: Pick<SharedDataPool, 'columns'>, facts: RunColumnFacts | null): string {
+  if (!facts) {
+    const declared = dataPoolColumns(pool)
+    return compatibilityLabel(read, declared.length ? linkCompatibility(read, declared) : null)
+  }
+  const compatibility = linkCompatibility(read, facts.columns)
+  const short = compatibility.missing.length + compatibility.caseOnly.length
+  return compatibilityLabel(read, short > 0 && !facts.complete ? null : compatibility)
 }
 
 // The controller's data reference pattern (pkg/dsl/data_references.go), with

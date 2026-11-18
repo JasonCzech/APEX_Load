@@ -461,12 +461,18 @@ A dataset that holds its own rows offers:
 - **Move rows to a data pool**: creates a project data pool from the rows and links the
   dataset to it in one step; steps and parameters keep reading it by name.
 - **Use a data pool instead**: replaces its rows with an existing data pool. The picker marks
-  each data pool **Has every column this script reads** or names the columns it lacks (a
-  missing column blocks the replace). A separate confirm says the script's own rows are
-  removed (Undo structural edit restores them) and offers **Export rows as** CSV (or the
-  dataset's format) to keep a copy first.
+  each data pool **Has every column this script reads** or `Missing N of M columns`, from the
+  columns it declares; once you choose one, the picker reads it and judges it by what a run
+  reads (its declared columns and the columns its active rows carry), and names each column
+  it lacks. A missing column blocks the replace, whether or not the data pool has active
+  rows, as does one the data pool spells differently; when it has active rows, so does a
+  column none of them has a value for. (Past 50,000 stored rows the picker cannot read every
+  row, so it blocks nothing and the run decides.) A separate confirm says the script's own
+  rows are removed (Undo structural edit restores them) and offers **Export rows as** CSV (or
+  the dataset's format) to keep a copy first.
 
-A linked dataset offers **Open data pool**, **Change data pool**, **Copy into this script**
+A linked dataset offers **Open data pool**, **Change data pool** (which checks the new data
+pool's columns the same way), **Copy into this script**
 (copies the data pool's active rows back into the script and stops following it) and
 **Delete dataset** (the data pool stays). When the data pool has changed since the link was
 saved it says so: **Update columns** saves the columns the data pool now has, and **Use the
@@ -478,10 +484,12 @@ filled in.`, with **Fill in values** to open the data pool.
 Moving rows and adding a column change shared data at once, while the script edit is still
 unsaved. A link that is not saved yet says `This link is not saved yet. Save the script to keep
 it; the data pool stays in Test data either way.`, and leaving the script with unsaved changes
-says which data pools you created stay in Test data. After an undo or a discard, a data pool
-you created in this editor that nothing uses and nobody changed since is offered for
-**Delete data pool** — the next time you open a script in this project, until this page
-reloads. Nothing shared is deleted automatically.
+says which data pools you created stay in Test data. A data pool you created while editing
+that the script no longer links is offered for **Delete data pool** (beside **Keep it**) when
+nothing uses it and nobody changed it since. After an undo, the offer appears at once, in the
+same editor. After a discard (leaving the script without saving), it appears the next time you
+open a script in this project, unless the page was reloaded in between. Nothing shared is
+deleted automatically.
 
 The script then reads the data pool's active rows under its own dataset name and row
 strategy, with no scenario needed. A test copies the rows when it is created (a revised copy,
@@ -489,25 +497,52 @@ including any group it adds, reuses the same rows). Creating a test is refused w
 compiled script, with its datasets and data pool rows, is larger than a load generator
 accepts (`APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES`, 64 MiB when unset). A replay or debug
 session reads up to the first 10,000 active rows of each linked data pool when it starts,
-within 8 MiB shared equally among the links (it looks at no more than the first 50,000
-stored rows, active or not), and warns when it read only part of one: `replay used the first
-N of M rows`, a `for_each` loop over the dataset that runs only N times, and a parameter whose
-`start_row` is past the rows read. A link can name only a data pool of the script's own
-project. Creating a test or starting a replay is refused when the linked data pool must be
+within 8 MiB shared equally among the links, and warns when it read only part of one: `replay
+used the first N of M rows`, a `for_each` loop over the dataset that runs only N times, and a
+parameter whose `start_row` is past the rows read. The replay asks the database for active
+rows only, so rows that runs skip (disabled or consumed ones, for example) count toward no
+limit, however many are stored ahead of the active ones: a data pool whose first 60,000 rows
+are disabled replays from its first active row. Its read stops after 50,000 rows, counting
+only active rows and rows whose status the database cannot judge by itself (a status padded
+with a tab, say); a replay that reaches that limit with no active row found, while active
+rows remain, is refused and says so. The editor's own scan is a different read: to show a
+linked data pool's columns and how many active rows it has, it reads up to the first 50,000
+stored rows, of any status. When the data pool holds more, the editor says only what those
+rows show (`Not found in the first 50,000 rows`, `No value in the first 50,000 rows`), leaves
+the active row count out as unknown, and refuses nothing about the rows or columns from that
+partial scan. A link can name only a data pool of the script's own project. Creating a test or starting a replay is refused when the linked data pool must be
 chosen again, is missing or archived, has no active rows, or lacks a column the script reads;
 a column no row has a value for yet (including one whose cells are all blank) is named as
 such. Saving a script or a scenario is never refused because of a link's data pool.
+
+At run time, a value read from a linked or bound data pool has its leading and trailing white
+space (spaces, tabs and line breaks) trimmed, and a CRLF line break inside a value becomes LF,
+as for every CSV dataset a script holds: the load engine reads a data pool's rows as CSV.
 
 Before a replay or debug session starts, its **Checks & readiness** lists each linked dataset
 with the data pool it reads, how many active rows (the rows a run reads) it has and which row
 a single iteration takes (for example `Data pool Customer accounts, 1,204 rows, first row for
 a single iteration.`); a link whose data pool is missing, archived, has no active rows or must
-be chosen again is listed as a problem and the replay does not start. The data pools are read
-again each time **Checks & readiness** opens and on **Recheck**, so a data pool restored or
-refilled in Test data is not refused from an older read. These rows stay in view rather than
-folding into the passed checks; once the controller has judged a link (on **Recheck**, or when
-the replay starts) its own check replaces the editor's, saying how many rows the replay reads
-and whether it read only the first of them.
+be chosen again is listed as a problem and the replay does not start. The editor reads the
+data pools again each time **Checks & readiness** opens, on **Recheck** and when Test data
+closes. These rows stay in view rather than folding into the passed checks. Once the
+controller has judged a link, its verdict replaces the editor's: on **Recheck** (and whenever
+the script is validated) it checks that the data pool
+is in the project, not archived and has an active row, without reading the rows, and a passing
+check keeps the editor's data pool, row count and first-row or random-row note ahead of the
+controller's note that the replay reads the first active rows (up to 10,000) when it starts.
+When the replay starts, the controller reads the rows; its check then says how many rows the
+replay reads, and warns when it read only the first of them (at most 10,000, fewer when the
+rows are large).
+
+The controller's verdict on a link, from a **Recheck** or from the last run, stands until the
+editor reads the data pools again after it (**Checks & readiness** opens again, or Test data
+closes). From then on the editor's newer read of that data pool is shown in its place, with
+the problem it lists or clears, until the next **Recheck**: a data pool archived, restored,
+emptied or refilled since is neither passed nor refused from the older answer. A link whose
+data pool the editor could not read keeps the controller's verdict. A start the controller
+refused keeps its own account until the next **Recheck** or start. Whatever the editor shows,
+the controller decides when the replay starts.
 
 A scenario that runs the script lists each linked dataset in the **Inputs** of its Data step
 as **From the script: data pool** with the data pool's name. **Override** binds a different
@@ -544,7 +579,8 @@ links it answers `409` with code `data_pool_in_use`.
 When a binding's alias equals a script data source's name (compared case-insensitively),
 the binding replaces that source for the run, linked data pools included. The save or run is refused when the script
 source is a `file` source or when a `file` parameter reads a column the bound table lacks.
-The run's **Inputs** view marks the alias `"replaces the script's data source"`.
+The run's **Inputs** view marks the alias `replaces the script's data pool` when the script
+source it replaces is a linked data pool, and `replaces the script's data source` otherwise.
 Data source names, binding aliases, and parameter `data_source` references are unique and
 matched case-insensitively.
 

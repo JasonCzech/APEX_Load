@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { countLabel, formatFixed, formatPercentValue, formatUpTo } from './numberFormat'
+import { countLabel, formatFixed, formatPercentValue, formatUpTo, groupThousands } from './numberFormat'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -31,4 +31,14 @@ it('pairs a count with the singular or plural noun', () => {
   expect(countLabel(1, 'request')).toBe('1 request')
   expect(countLabel(0, 'request')).toBe('0 requests')
   expect(countLabel(2, 'entry', 'entries')).toBe('2 entries')
+})
+
+it('groups thousands with commas whatever the viewer\'s locale, as the controller does', () => {
+  const toLocaleString = Number.prototype.toLocaleString
+  vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (this: number, locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) {
+    return toLocaleString.call(this, locales ?? 'de-DE', options)
+  })
+  expect(groupThousands(1204)).toBe('1,204')
+  expect(groupThousands(10000)).toBe('10,000')
+  expect(groupThousands(7)).toBe('7')
 })

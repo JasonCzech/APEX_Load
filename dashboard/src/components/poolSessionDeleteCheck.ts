@@ -4,6 +4,7 @@ import type { SharedAssetUsage, SharedAssetUsageKind } from '../types/sharedAsse
 import { getErrorMessage } from '../utils/errorUtils'
 import type { LedgerPool } from './scriptPoolSessionLedger'
 import { confirmAction } from './ux/confirmAction'
+import { groupThousands } from '../utils/numberFormat'
 
 // Loaded only when a data pool an edit created may be deleted again: the one
 // rule every such delete follows (the editor's offers and the Move rows dialog).
@@ -174,7 +175,7 @@ export async function confirmAndDeletePool(
   // Its baseline is known only once it was read back.
   if (entry.unverified) return notDeleted('failed', 'Whether it was created is not checked yet.')
   if (entry.importUnknown !== undefined) return notDeleted('failed', 'Whether its rows were imported is not checked yet.')
-  const rows = entry.rowCount > 0 ? ` and its ${entry.rowCount.toLocaleString()} row${entry.rowCount === 1 ? '' : 's'}` : ''
+  const rows = entry.rowCount > 0 ? ` and its ${groupThousands(entry.rowCount)} row${entry.rowCount === 1 ? '' : 's'}` : ''
   const as = entry.rowCount > 0 ? 'exactly as the move left it' : 'empty, exactly as it was created'
   const accepted = await confirmAction(
     `Delete the data pool ${entry.name}${rows}? ${MADE_BY[maker]}. It is deleted only if nothing uses it and it is still ${as}. This cannot be undone.`,

@@ -78,6 +78,7 @@ import {
 } from './scriptEditorParameterDataModel'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { useEditorDialogRef } from './useEditorDialogRef'
+import { groupThousands } from '../utils/numberFormat'
 import type { CreateParameterRequest, ParameterDetailTab } from './ScriptEditorParameterFeatures'
 
 type ScriptData = ScriptDefinition
@@ -928,7 +929,7 @@ function AddParameterDialog({
                         <strong>{importedFileName || `${importedSource.name}.${importedSource.type}`}</strong>
                         <small>
                           Dataset <span className="cell-mono">{importedSource.name}</span>
-                          {sourceSummary ? ` · ${sourceSummary.rows} row${sourceSummary.rows === 1 ? '' : 's'} · ${sourceSummary.columns} column${sourceSummary.columns === 1 ? '' : 's'}` : ''}
+                          {sourceSummary ? ` · ${groupThousands(sourceSummary.rows)} row${sourceSummary.rows === 1 ? '' : 's'} · ${sourceSummary.columns} column${sourceSummary.columns === 1 ? '' : 's'}` : ''}
                         </small>
                       </div>
                       <div className="add-parameter-import-controls">
@@ -1485,7 +1486,7 @@ function ParameterInfoPanel({
           <h5 className="parameter-info-group-title">Data statistics</h5>
           <table className="parameter-info-table parameter-info-stats-table">
             <tbody>
-              <tr><th scope="row">Record count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.rows ?? 0)}</td></tr>
+              <tr><th scope="row">Record count</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : groupThousands(summary?.rows ?? 0)}</td></tr>
               <tr><th scope="row">Distinct mapped values</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : uniqueCount}</td></tr>
               <tr><th scope="row">Columns</th><td className="cell-mono parameter-info-stat-value">{statsUnavailable ? '—' : (summary?.columns ?? 0)}</td></tr>
               <tr><th scope="row">Mapped column</th><td className="cell-mono">{mappedColumnLabel}</td></tr>

@@ -23,6 +23,7 @@ import { invalidateDataPools } from './useDataPools'
 import { useLinkedDataPools } from './useLinkedDataPools'
 import type { ScriptPoolSessionLedger } from './useScriptPoolSessionLedger'
 import { confirmAction } from './ux/confirmAction'
+import { groupThousands } from '../utils/numberFormat'
 
 
 const CHANGED_MESSAGE = 'The datasets changed while this was running, so nothing was replaced. Try again.'
@@ -365,13 +366,13 @@ export function useScriptDataPoolLinking({
       const { index, source } = moving
       setMoving(null)
       const rows = datasetPoolCSV(source).rows
-      const notLinked = `The data pool ${pool.name} was created with the ${rows} row${rows === 1 ? '' : 's'}, but ${source.name} was not linked to it`
+      const notLinked = `The data pool ${pool.name} was created with the ${groupThousands(rows)} row${rows === 1 ? '' : 's'}, but ${source.name} was not linked to it`
       if (blocked(`${notLinked}: `)) return
       replaceWithLink(
         index,
         source,
         linkedDatasetFor(pool, source.name, columns, source.strategy || 'sequential'),
-        `Moved ${rows} row${rows === 1 ? '' : 's'} to the new data pool ${pool.name} and linked ${source.name} to it. Save the script to keep the link; Undo structural edit restores the script's rows, and the data pool stays.`,
+        `Moved ${groupThousands(rows)} row${rows === 1 ? '' : 's'} to the new data pool ${pool.name} and linked ${source.name} to it. Save the script to keep the link; Undo structural edit restores the script's rows, and the data pool stays.`,
         `${notLinked} because the datasets changed meanwhile. Use "Use a data pool instead" on the dataset to link ${pool.name}.`,
       )
     },

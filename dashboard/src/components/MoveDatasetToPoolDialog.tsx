@@ -11,6 +11,7 @@ import { forgetOrphanedPool, noteOrphanedPool, orphanedMoveMessage, poolSessionG
 import { invalidateDataPools, useDataPools } from './useDataPools'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import DialogLayer from './ux/DialogLayer'
+import { groupThousands } from '../utils/numberFormat'
 
 export interface MoveDatasetToPoolDialogProps {
   source: ScriptDataSource
@@ -259,7 +260,7 @@ export default function MoveDatasetToPoolDialog({
       })
       answered = importResult.imported ?? 0
       if (importResult.imported !== rows) {
-        throw new Error(`Imported ${importResult.imported} of ${rows} rows.`)
+        throw new Error(`Imported ${groupThousands(answered)} of ${groupThousands(rows)} rows.`)
       }
     } catch (cause) {
       await afterFailedFill(pool, label, baseline, Boolean(provenEntry), cause, answered)
@@ -330,7 +331,7 @@ export default function MoveDatasetToPoolDialog({
         return
       }
       if (mountedRef.current) setProven(null)
-      say(`Only ${read.rows} of the ${rows} rows were imported (${message}). The data pool "${label}" stays in Test data with them; it is offered for deletion while it is as the move left it.`)
+      say(`Only ${groupThousands(read.rows)} of the ${groupThousands(rows)} rows were imported (${message}). The data pool "${label}" stays in Test data with them; it is offered for deletion while it is as the move left it.`)
       return
     }
     const asCreated = outcome === 'created'
@@ -399,7 +400,7 @@ export default function MoveDatasetToPoolDialog({
     if (!mountedRef.current) return
     if (outcome === 'landed' && expected !== rows) {
       setProven(null)
-      setError(`Only ${expected} of the ${rows} rows were imported. The data pool "${entry.name}" stays in Test data with them; it is offered for deletion while it is as the move left it.`)
+      setError(`Only ${groupThousands(expected)} of the ${groupThousands(rows)} rows were imported. The data pool "${entry.name}" stays in Test data with them; it is offered for deletion while it is as the move left it.`)
       setBusy(false)
       return
     }
@@ -595,7 +596,7 @@ export default function MoveDatasetToPoolDialog({
             </div>
             <div className="editor-dialog-body">
               <p>
-                Creates a data pool in this project with these {rows} rows and {columns.length} columns, and links{' '}
+                Creates a data pool in this project with these {groupThousands(rows)} rows and {columns.length} columns, and links{' '}
                 <code>{source.name}</code> to it. Steps and parameters keep reading <code>{source.name}</code> as they do
                 now. After this, its rows are edited in Test data, and other scripts and scenarios in the project can use them.
               </p>

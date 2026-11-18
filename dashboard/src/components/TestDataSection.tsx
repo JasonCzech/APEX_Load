@@ -19,6 +19,7 @@ import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import './ProjectLiveTablesPanel.css'
 import './TestDataSection.css'
+import { groupThousands } from '../utils/numberFormat'
 
 type Filter = 'all' | TestDataKind
 
@@ -57,7 +58,7 @@ function usedByText(uses: SharedAssetScenarioUse[] | undefined, scriptUses?: Sha
 }
 
 function rowsText(count: number | null | undefined): string {
-  return typeof count === 'number' ? `${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'}` : ''
+  return typeof count === 'number' ? `${groupThousands(count)} ${count === 1 ? 'row' : 'rows'}` : ''
 }
 
 function stateChip(row: Row): string {
@@ -74,7 +75,7 @@ function stateChip(row: Row): string {
 function promoteBlock(pool: SharedDataPoolListEntry): string | null {
   if (pool.archived_at) return 'Archived: cannot seed a live table'
   if (dataPoolColumnNames(pool).length > MAX_LIVE_TABLE_COLUMNS) return `Over ${MAX_LIVE_TABLE_COLUMNS} columns: too wide for a live table`
-  if ((pool.row_count ?? 0) > MAX_LIVE_TABLE_ROWS) return `Over ${MAX_LIVE_TABLE_ROWS.toLocaleString()} rows: too long for a live table`
+  if ((pool.row_count ?? 0) > MAX_LIVE_TABLE_ROWS) return `Over ${groupThousands(MAX_LIVE_TABLE_ROWS)} rows: too long for a live table`
   return null
 }
 

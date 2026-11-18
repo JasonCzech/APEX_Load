@@ -5,6 +5,7 @@ import type { DataPoolsController } from './useDataPoolsController'
 import DataRowGrid from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { groupThousands } from '../utils/numberFormat'
 import './parityPanels.css'
 
 // The engine's per-data-source column cap, which the server enforces too.
@@ -82,8 +83,8 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
         </div>
         <strong>
           {dataPoolRowsTotal > dataPoolRows.length
-            ? `Showing ${dataPoolRows.length} of ${dataPoolRowsTotal} rows`
-            : `${dataPoolRowsTotal} ${dataPoolRowsTotal === 1 ? 'row' : 'rows'}`}
+            ? `Showing ${groupThousands(dataPoolRows.length)} of ${groupThousands(dataPoolRowsTotal)} rows`
+            : `${groupThousands(dataPoolRowsTotal)} ${dataPoolRowsTotal === 1 ? 'row' : 'rows'}`}
         </strong>
       </div>
       <div className="settings-inline-actions">
@@ -113,7 +114,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             <div>
               <span className="setting-label">Import preview</span>
               <span className="setting-desc" role="status">
-                {dataPoolImportDraft.file.name} — {dataPoolImportDraft.preview.row_count ?? 0} row(s), columns: {(dataPoolImportDraft.preview.columns || []).join(', ') || 'none'}
+                {dataPoolImportDraft.file.name} — {groupThousands(dataPoolImportDraft.preview.row_count ?? 0)} row(s), columns: {(dataPoolImportDraft.preview.columns || []).join(', ') || 'none'}
               </span>
             </div>
             <strong>Dry run</strong>
@@ -123,7 +124,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
           ))}
           {dataPoolImportMode === 'replace' && dataPoolRowsTotal > 0 && (
             <p className="new-test-inline-note" role="alert">
-              Replace will first delete the {dataPoolRowsTotal} existing row(s) in this data pool.
+              Replace will first delete the {groupThousands(dataPoolRowsTotal)} existing row(s) in this data pool.
             </p>
           )}
           {dataPoolImportDraft.preview.append_warning && (
@@ -164,8 +165,8 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
               {dataPoolImportBusy
                 ? 'Importing…'
                 : dataPoolImportMode === 'replace'
-                  ? `Replace with ${dataPoolImportDraft.preview.row_count ?? 0} row(s)`
-                  : `Append ${dataPoolImportDraft.preview.row_count ?? 0} row(s)`}
+                  ? `Replace with ${groupThousands(dataPoolImportDraft.preview.row_count ?? 0)} row(s)`
+                  : `Append ${groupThousands(dataPoolImportDraft.preview.row_count ?? 0)} row(s)`}
             </button>
             <button className="btn btn-secondary" type="button" disabled={dataPoolImportBusy} onClick={c.cancelImport}>
               Cancel
@@ -213,7 +214,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             >
               {dataPoolRowsLoadBusy
                 ? 'Loading rows…'
-                : `Load more rows (${Math.max(dataPoolRowsTotal - dataPoolRows.length, 0)} remaining)`}
+                : `Load more rows (${groupThousands(Math.max(dataPoolRowsTotal - dataPoolRows.length, 0))} remaining)`}
             </button>
           </div>
         )}

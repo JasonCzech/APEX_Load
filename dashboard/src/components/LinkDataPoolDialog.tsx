@@ -7,28 +7,27 @@ import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import {
-  compatibilityLabel,
   dataPoolColumns,
   datasetNameForPool,
   datasetReadColumns,
-  linkCompatibility,
+  linkColumnProblems,
   linkedDatasetFor,
   linkNameProblem,
+  linkPickerVerdict,
   linkRunReadColumns,
-  readColumnStatuses,
-  refusedReadColumns,
   runColumnFacts,
   type RunColumnFacts,
 } from './linkedDatasetModel'
 import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { DATA_POOL_ACCESS_REASON } from './useCanManageDataPools'
 import { useDataPools } from './useDataPools'
-import { linkedReadKey, readLinkedDataPoolPreview } from './useLinkedDataPool'
+import { linkedReadAfter, readLinkedDataPoolPreview } from './useLinkedDataPool'
 import { useEditorDialogRef } from './useEditorDialogRef'
 import DialogLayer from './ux/DialogLayer'
 import './LinkDataPoolDialog.css'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { groupThousands } from '../utils/numberFormat'
 
 /**
  * What the link is for: a new dataset (for a parameter, which then reads it);
@@ -118,21 +117,27 @@ export default function LinkDataPoolDialog({
   const safeClose = () => { if (!busy) onClose() }
   const dialogRef = useEditorDialogRef(safeClose)
 
-  const read = useMemo(() => (fixedName(mode) ? datasetReadColumns(script, fixedName(mode)) : []), [mode, script])
+  // A replaced or moved dataset keeps its name, so every step and parameter
+  // that reads it reads the data pool; a column it lacks would break them.
+  const keepsName = mode.kind === 'replace' || mode.kind === 'change'
+  // The columns a run checks for the dataset name, by the controller's rule.
+  const runRead = useMemo(() => (fixedName(mode) ? linkRunReadColumns(script, fixedName(mode)) : []), [mode, script])
+  // The columns each data pool's verdict counts: for a kept name the ones
+  // Continue judges, so the list and the button agree; else every column the
+  // editor sees the script read.
+  const read = useMemo(() => (keepsName ? runRead : fixedName(mode) ? datasetReadColumns(script, fixedName(mode)) : []), [keepsName, mode, runRead, script])
   const currentPoolId = mode.kind === 'change' ? mode.poolId : ''
   const shown = useMemo(() => {
     const query = search.trim().toLowerCase()
     return pools.activePools.filter(pool => pool.id !== currentPoolId && (!query || pool.name.toLowerCase().includes(query)))
   }, [currentPoolId, pools.activePools, search])
   const selected = pools.activePools.find(pool => pool.id === selectedId && pool.id !== currentPoolId) || null
-  // The columns a run checks for the dataset name, by the controller's rule.
-  const runRead = useMemo(() => (fixedName(mode) ? linkRunReadColumns(script, fixedName(mode)) : []), [mode, script])
   const selectedFacts = chosen && chosen.poolId === selectedId ? chosen.facts : null
 
   // The chosen data pool's columns as a run reads them, through the reader the
   // linked dataset views share: the read is reused once the link is made.
   const readRunColumns = async (poolId: string): Promise<RunColumnFacts> => {
-    const { response } = await readLinkedDataPoolPreview(getDataPool, poolId, linkedReadKey(poolId, refreshKey))
+    const { response } = await readLinkedDataPoolPreview(getDataPool, poolId, linkedReadAfter(poolId, refreshKey))
     const rows = response.rows || []
     return runColumnFacts(response.data_pool, rows, response.total ?? response.count ?? rows.length, response.run_columns)
   }
@@ -147,9 +152,6 @@ export default function LinkDataPoolDialog({
   }, [selectedId, retry]) // eslint-disable-line react-hooks/exhaustive-deps
   const selectedError = chosenError && chosenError.poolId === selectedId ? chosenError.message : ''
   const nameProblem = mode.kind === 'add' ? linkNameProblem(script, name) : ''
-  // A replaced or moved dataset keeps its name, so every step and parameter
-  // that reads it reads the data pool; a column it lacks would break them.
-  const keepsName = mode.kind === 'replace' || mode.kind === 'change'
 
   const choose = (pool: SharedDataPool) => {
     setSelectedId(pool.id)
@@ -178,8 +180,10 @@ export default function LinkDataPoolDialog({
     if (!mountedRef.current) return
     setBusy(false)
     if (keepsName && runRead.length > 0) {
-      // A kept name: every step and parameter that reads it reads the data pool, judged as a run judges it.
-      const refusals = refusedReadColumns(readColumnStatuses(runRead, facts), facts, runRead)
+      // A kept name: every step and parameter that reads it reads the data
+      // pool, judged as a run judges it; a column the data pool does not
+      // have stops it whether or not the data pool has active rows.
+      const refusals = linkColumnProblems(runRead, facts)
       if (refusals.length > 0) {
         setError(`${refusals.join(' ')} Choose another data pool, or add the column in Test data.`)
         return
@@ -216,7 +220,7 @@ export default function LinkDataPoolDialog({
   const createHint = createDataPoolBlocker && createDataPoolBlocker === DATA_POOL_ACCESS_REASON.denied ? 'Ask a project editor to create one in Test data.' : undefined
   const rowsLabel = (pool: SharedDataPool) => {
     const count = (pool as SharedDataPoolListEntry).row_count
-    return typeof count === 'number' ? `${count.toLocaleString()} stored row${count === 1 ? '' : 's'}` : ''
+    return typeof count === 'number' ? `${groupThousands(count)} stored row${count === 1 ? '' : 's'}` : ''
   }
 
   return (
@@ -235,7 +239,7 @@ export default function LinkDataPoolDialog({
                   {(mode.expected.encoding || '').trim()
                     ? 'The rows stored in this script (encoded) are removed from it; Undo structural edit restores them.'
                     : mode.rows > 0
-                      ? `The ${mode.rows.toLocaleString()} row${mode.rows === 1 ? '' : 's'} stored in this script are removed from it; Undo structural edit restores them.`
+                      ? `The ${groupThousands(mode.rows)} row${mode.rows === 1 ? '' : 's'} stored in this script are removed from it; Undo structural edit restores them.`
                       : 'It holds no rows in this script; where it reads its rows from now is removed, and Undo structural edit restores that.'}
                 </p>
                 {onExportRows && (
@@ -287,7 +291,8 @@ export default function LinkDataPoolDialog({
                     {shown.length === 0 && <p role="status">No data pool matches.</p>}
                     {shown.map(pool => {
                       const columns = dataPoolColumns(pool)
-                      const verdict = compatibilityLabel(read, columns.length ? linkCompatibility(read, columns) : null)
+                      // The chosen data pool is judged by its read, as Continue judges it.
+                      const verdict = linkPickerVerdict(read, pool, pool.id === selectedId ? selectedFacts : null)
                       const facts = [rowsLabel(pool), columns.length ? `${columns.length} column${columns.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')
                       return (
                         <label key={pool.id} className={`link-data-pool-option${pool.id === selectedId ? ' is-selected' : ''}`}>
@@ -310,8 +315,8 @@ export default function LinkDataPoolDialog({
                 </p>
               )}
               {selected && read.length > 0 && selectedFacts && (() => {
-                // What a run would refuse, by the controller's rules over every row.
-                const notes = refusedReadColumns(readColumnStatuses(runRead, selectedFacts), selectedFacts, runRead)
+                // What a run would refuse, by the controller's rules over every row, and a column the data pool lacks.
+                const notes = linkColumnProblems(runRead, selectedFacts)
                 return notes.length > 0
                   ? <ul className="new-test-inline-note" role="status">{notes.map(note => <li key={note}>{note}</li>)}</ul>
                   : null

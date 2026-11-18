@@ -3,6 +3,7 @@ import type { ScriptDataSource } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
 import { dataPoolColumns, isActiveDataPoolRow, sameDataset } from './linkedDatasetModel'
 import { rowsToCSV } from './ux/dataRowGridModel'
+import { groupThousands } from '../utils/numberFormat'
 
 /** The most a dataset copied into a script may hold, as the editor's own file import allows. */
 export const COPY_INTO_SCRIPT_MAX_BYTES = 8 * 1024 * 1024
@@ -105,7 +106,7 @@ export async function copyLinkedRowsIntoScript(ctx: {
     // rowsToCSV writes commas; state it so the server never guesses tab from
     // values that contain tabs.
     const copy: ScriptDataSource = { name: source.name, type: 'csv', strategy: now?.strategy || source.strategy || 'sequential', first_row_header: true, delimiter: ',', inline_data: read.text }
-    ctx.replaceWithLink(at >= 0 ? at : ctx.index, source, copy, `Copied ${read.rows.toLocaleString()} row${read.rows === 1 ? '' : 's'} of ${namedPool(source)} into ${source.name}. Undo structural edit links it again.`, undefined, false)
+    ctx.replaceWithLink(at >= 0 ? at : ctx.index, source, copy, `Copied ${groupThousands(read.rows)} row${read.rows === 1 ? '' : 's'} of ${namedPool(source)} into ${source.name}. Undo structural edit links it again.`, undefined, false)
   } catch (error) {
     // A copy from a script the editor no longer shows reports only that it stopped.
     if (!ctx.mounted() || movedOn()) return

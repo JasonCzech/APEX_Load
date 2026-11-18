@@ -14,6 +14,7 @@ import { formatDateTime } from './settingsPageFormatters'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
 import { type DataGridRow } from './ux/DataRowGrid'
 import { orderedGridColumns, rowsToCSV } from './ux/dataRowGridModel'
+import { groupThousands } from '../utils/numberFormat'
 
 const DATA_POOL_ROW_PAGE_SIZE = 100
 const DATA_POOL_NOTICE_BREADCRUMB = 'apexload.settings.dataPoolNotice'
@@ -453,7 +454,7 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
       return false
     }
     // The rows are saved. A failed reload must not invite adding them again.
-    const outcome = single ? 'Row added' : `${added.length} rows added`
+    const outcome = single ? 'Row added' : `${groupThousands(added.length)} rows added`
     try {
       const refreshed = await refreshDataPoolRows(poolId)
       if (!refreshed) return true
@@ -615,7 +616,7 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
       } catch {
         if (selectedDataPoolIdRef.current === draft.poolId) {
           setDataPoolActionError('')
-          setDataPoolActionNotice(`Imported ${result.imported ?? 0} row(s) in ${mode} mode, but the row list could not be reloaded. The import succeeded—do not import the file again. Refresh the list to verify it.`)
+          setDataPoolActionNotice(`Imported ${groupThousands(result.imported ?? 0)} row(s) in ${mode} mode, but the row list could not be reloaded. The import succeeded—do not import the file again. Refresh the list to verify it.`)
         }
         return
       }
@@ -623,7 +624,7 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
       // itself is done either way.
       if (selectedDataPoolIdRef.current === draft.poolId) {
         setDataPoolActionError('')
-        setDataPoolActionNotice(`Imported ${result.imported ?? 0} row(s) in ${mode} mode; the data pool now holds ${result.total ?? 0} row(s).`)
+        setDataPoolActionNotice(`Imported ${groupThousands(result.imported ?? 0)} row(s) in ${mode} mode; the data pool now holds ${groupThousands(result.total ?? 0)} row(s).`)
       }
     } finally {
       setDataPoolImportBusy(false)

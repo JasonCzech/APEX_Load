@@ -23,6 +23,7 @@ import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { LINKED_PREVIEW_ROWS, useLinkedDataPool } from './useLinkedDataPool'
 import DataRowGrid from './ux/DataRowGrid'
 import './LinkDataPoolDialog.css'
+import { groupThousands } from '../utils/numberFormat'
 
 const STRATEGIES = ['sequential', 'random', 'unique', 'pop']
 const LOAD_FAILED = 'Could not load the data pool.'
@@ -134,7 +135,8 @@ export default function LinkedDatasetWorkspace({
   const copyingThis = Boolean(linking?.copyingSource && sameDataset(linking.copyingSource, source))
   // A column no active row fills is filled in in Test data.
   // Columns a run checks that no row fills (or none read so far): said as beside a parameter, with Fill in values.
-  // Not beside an archived data pool or one with no active rows: those are refused first, and say so.
+  // Not beside an archived data pool or one with no active row read: an archived one, or one with
+  // none at all, is refused first and says so; past a partial scan nothing is known of its columns.
   const unfilledNotes = state.kind === 'archived' || !facts || facts.active_rows === 0 ? [] : statuses
     .filter(entry => (entry.status === 'empty' || entry.status === 'unfilled') && runRead.includes(entry.column))
     .map(entry => unfilledColumnNote(entry.column, entry.status === 'empty'))
@@ -202,7 +204,7 @@ export default function LinkedDatasetWorkspace({
       {state.kind === 'ready' && (
         <p>
           Rows come from the project data pool <strong>{poolName}</strong>
-          {lookup.rowCount !== null && ` · ${lookup.rowCount.toLocaleString()} stored row${lookup.rowCount === 1 ? '' : 's'}`}. A test
+          {lookup.rowCount !== null && ` · ${groupThousands(lookup.rowCount)} stored row${lookup.rowCount === 1 ? '' : 's'}`}. A test
           copies its active rows when it is created, and a replay reads up to its first 10,000 active rows. A scenario can supply
           different data under the name <code>{source.name}</code>.
           {parameters.length > 0 && <> {parameters.length} parameter{parameters.length === 1 ? ' reads' : 's read'} it.</>}
@@ -262,12 +264,12 @@ export default function LinkedDatasetWorkspace({
           <DataRowGrid
             label={`First rows of the data pool ${poolName}`}
             columns={previewColumns}
-            rows={lookup.preview.map(row => ({ id: row.id, values: row.data || {}, status: isActiveDataPoolRowStatus(row.status) ? undefined : `${(row.status || '').trim()}: runs skip it` }))}
+            rows={lookup.preview.map(row => ({ id: row.id, values: row.data || {}, status: isActiveDataPoolRowStatus(row.status) ? undefined : `${(row.status || '').trim()}, skipped by runs` }))}
             disabled
           />
           <p className="linked-dataset-caption">
             {lookup.rowCount !== null && lookup.rowCount > lookup.preview.length
-              ? `Showing the first ${Math.min(LINKED_PREVIEW_ROWS, lookup.preview.length)} of ${lookup.rowCount.toLocaleString()} stored rows.`
+              ? `Showing the first ${Math.min(LINKED_PREVIEW_ROWS, lookup.preview.length)} of ${groupThousands(lookup.rowCount)} stored rows.`
               : 'Showing every stored row.'}{' '}
             Preview values may contain sensitive test data. Edit rows in Test data.
           </p>

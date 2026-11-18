@@ -8,7 +8,7 @@ import LinkDataPoolDialog from './LinkDataPoolDialog'
 import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
 import { formatDateTime } from '../utils/dateTime'
 import { linkedDatasetFor } from './linkedDatasetModel'
-import { clearLinkedDataPoolReads } from './useLinkedDataPool'
+import { clearLinkedDataPoolReads, nextLinkedDataPoolRefresh } from './useLinkedDataPool'
 
 const apiMock = vi.hoisted(() => ({
   listDataPools: vi.fn(),
@@ -256,7 +256,7 @@ describe('Linked data pool reads', () => {
     root = createRoot(container)
     await show(0)
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(1)
-    await show(1)
+    await show(nextLinkedDataPoolRefresh())
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(2)
   })
 
@@ -338,7 +338,7 @@ describe('LinkedDatasetWorkspace switching links', () => {
       root.render(<LinkedDatasetWorkspace script={script()} index={2} source={linkedDatasetFor({ id: 'pool-1', name: 'Customer accounts' }, 'users', ['email'])} linking={linking} onShowParameter={vi.fn()} />)
     })
     await flush()
-    expect(document.body.textContent).toContain('disabled: runs skip it')
+    expect(document.body.textContent).toContain('disabled, skipped by runs')
     // Its only stored row is skipped, so a test or replay would be refused.
     expect(document.body.textContent).toContain('The data pool Customer accounts has no active rows.')
     const select = Array.from(document.querySelectorAll('label')).find(label => label.textContent?.startsWith('Row strategy'))!.querySelector('select') as HTMLSelectElement

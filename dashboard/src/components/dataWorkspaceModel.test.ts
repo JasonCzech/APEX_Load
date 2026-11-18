@@ -81,6 +81,16 @@ describe('dataWorkspaceModel', () => {
     expect(nav.shared.find(item => item.alias === 'work')?.subtitle).toBe('Live table · pop')
   })
 
+  it('groups the thousands of a dataset\'s row count', () => {
+    const script: ScriptDefinition = {
+      ...baseScript,
+      parameters: [],
+      data_sources: [{ name: 'big', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: `id\n${Array.from({ length: 1204 }, (_, row) => row).join('\n')}\n` }],
+    }
+    const nav = buildDataWorkspaceNav({ script, sharedUsage: [], unreviewedRawDatasets: new Set(), unboundAliases: new Set() })
+    expect(nav.datasets[0].subtitle).toBe('1,204 rows · 1 col')
+  })
+
   it('includes reference count on parameters and binding mismatch + also-a-dataset badges case-insensitively', () => {
     const withRefs: ScriptDefinition = {
       ...baseScript,

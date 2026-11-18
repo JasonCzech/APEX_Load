@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDataSource } from '../types/scripts'
 import { linkedDatasetFor } from './linkedDatasetModel'
-import { clearLinkedDataPoolReads, useLinkedDataPool } from './useLinkedDataPool'
+import { clearLinkedDataPoolReads, nextLinkedDataPoolRefresh, useLinkedDataPool } from './useLinkedDataPool'
 import type { LinkedColumns } from './referenceScopeModel'
 import { useLinkedDataPools } from './useLinkedDataPools'
 
@@ -73,7 +73,7 @@ describe('useLinkedDataPools', () => {
     expect(seen).toEqual({ users: expect.objectContaining({ columns: ['id'], poolName: 'Customers' }) })
 
     apiMock.getDataPool.mockResolvedValueOnce({ data_pool: pool('pool-1', 'Customers', { columns: ['id', 'tier'] }), rows: [], total: 0 })
-    await act(async () => { root.render(<Probe sources={sources} refreshKey={1} withView />) })
+    await act(async () => { root.render(<Probe sources={sources} refreshKey={nextLinkedDataPoolRefresh()} withView />) })
     await flush()
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(2)
     expect(seen).toEqual({ users: expect.objectContaining({ columns: ['id', 'tier'], poolName: 'Customers' }) })
@@ -110,7 +110,7 @@ describe('useLinkedDataPools', () => {
       return null
     }
     await act(async () => { root.render(<Counted refreshKey={0} />) })
-    await act(async () => { root.render(<Counted refreshKey={1} />) })
+    await act(async () => { root.render(<Counted refreshKey={nextLinkedDataPoolRefresh()} />) })
     await flush()
     expect(seen).toEqual({ users: expect.objectContaining({ columns: ['id', 'new'], poolName: 'Customers' }) })
     const settled = renders
@@ -139,7 +139,7 @@ describe('useLinkedDataPools', () => {
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(2)
     expect(seen).toEqual({ users: expect.objectContaining({ columns: ['id'], poolName: 'Customers' }) })
     // A later refresh: one request for both.
-    await act(async () => { root.render(<Both refreshKey={1} />) })
+    await act(async () => { root.render(<Both refreshKey={nextLinkedDataPoolRefresh()} />) })
     await flush()
     expect(apiMock.getDataPool).toHaveBeenCalledTimes(3)
   })
