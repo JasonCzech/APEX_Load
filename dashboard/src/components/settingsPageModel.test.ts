@@ -11,6 +11,7 @@ import {
   settingsIssuesBySection,
   settingsIssuesForDestination,
   settingsIssuesForField,
+  shiftIndexedRecordOnRemove,
   splitListDraft,
   updateNotificationWebhookDraft,
   usesDefaultGeneratorCapacity,
@@ -254,14 +255,20 @@ describe('settingsPageModel', () => {
       'capacity_planning.availability.configured_available_generators': 'abc',
       'capacity_planning.reservations.1.reserved_generators': '',
       'capacity_planning.headroom_pct': '15',
+      'general.max_concurrent_tests': '',
+      'grafana.timeout_seconds': 'abc',
     })
     expect(issues.map(issue => issue.message)).toEqual(
       expect.arrayContaining([
         'Generator memory (MB) is required.',
         'Configured available generators must be a number.',
         'Reservation 2 reserved generators is required.',
+        'Max concurrent tests is required.',
+        'Grafana timeout (seconds) must be a number.',
       ]),
     )
+    expect(issues.find(issue => issue.field === 'general.max_concurrent_tests')).toMatchObject({ section: 'general', subsection: 'platform' })
+    expect(issues.find(issue => issue.field === 'grafana.timeout_seconds')).toMatchObject({ section: 'integrations', subsection: 'grafana' })
     expect(issues.some(issue => issue.field === 'capacity_planning.headroom_pct')).toBe(false)
   })
 
@@ -445,5 +452,32 @@ describe('settingsPageModel', () => {
     expect(edited.api_token).toBe('dt0c01.secret')
     const cleared = updateNotificationWebhookDraft(edited, { api_token: '' })
     expect(cleared).toEqual(saved)
+  })
+
+  it('shiftIndexedRecordOnRemove drops the removed row and shifts higher indices down by one', () => {
+    const initial = {
+      'general.max_concurrent_tests': '10',
+      'capacity_planning.reservations': 'overbooked',
+      'capacity_planning.reservations.bad.field': 'keep',
+      'capacity_planning.reservations.0.reserved_generators': '',
+      'capacity_planning.reservations.1.reserved_generators': 'abc',
+      'capacity_planning.reservations.2.reserved_generators': '7',
+    }
+    expect(shiftIndexedRecordOnRemove(initial, 'capacity_planning.reservations.', 1)).toEqual({
+      'general.max_concurrent_tests': '10',
+      'capacity_planning.reservations': 'overbooked',
+      'capacity_planning.reservations.bad.field': 'keep',
+      'capacity_planning.reservations.0.reserved_generators': '',
+      'capacity_planning.reservations.1.reserved_generators': '7',
+    })
+
+    expect(shiftIndexedRecordOnRemove(
+      { 'notifications.webhooks.0.url': true, 'notifications.webhooks.1.api_token': true },
+      'notifications.webhooks.',
+      0,
+    )).toEqual({ 'notifications.webhooks.0.api_token': true })
+
+    const untouched = { 'general.max_concurrent_tests': true }
+    expect(shiftIndexedRecordOnRemove(untouched, 'thresholds.phase_latency.', 0)).toBe(untouched)
   })
 })

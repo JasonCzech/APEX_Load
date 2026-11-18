@@ -1821,6 +1821,82 @@ describe('SettingsPage', () => {
     expect(apiMock.getSystemInventory).toHaveBeenCalledTimes(1)
   })
 
+  it('preserves manual generator network_mbps and omitted pod-limit drafts across Live Pod Capacity', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    await selectTopLevelSettingsTab('Capacity planning')
+    const capacitySection = container.querySelector('#settings-section-capacity')!
+    await selectSettingsSubnav(capacitySection, 'Generator profile')
+
+    const networkInput = findSettingInput(capacitySection, 'Generator Network (Mbps)')!
+    await setFieldValue(networkInput, '')
+    expect(networkInput.getAttribute('aria-invalid')).toBe('true')
+
+    const livePresetButton = () => Array.from(capacitySection.querySelectorAll('button')).find(button => button.textContent?.includes('Live Pod Capacity'))!
+    await act(async () => {
+      livePresetButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    // Pods report CPU/memory limits, so those update while manual network_mbps stays untouched.
+    expect(findSettingInput(capacitySection, 'Generator CPU (cores)')!.value).toBe('2')
+    expect(findSettingInput(capacitySection, 'Generator Memory (MB)')!.value).toBe('4096')
+    expect(findSettingInput(capacitySection, 'Generator Max VUsers')!.value).toBe('8000')
+    expect(findSettingInput(capacitySection, 'Generator Network (Mbps)')!.value).toBe('')
+    expect(findSettingInput(capacitySection, 'Generator Network (Mbps)')!.getAttribute('aria-invalid')).toBe('true')
+
+    // Pods omitting CPU/memory limits must not wipe pending CPU/memory drafts.
+    apiMock.getSystemInventory.mockResolvedValueOnce({
+      execution_mode: 'distributed',
+      controller: {
+        id: 'controller-1',
+        status: 'healthy',
+        address: ':8080',
+        version: '0.1.0',
+        execution_mode: 'distributed',
+      },
+      generators: [
+        {
+          target: 'apexload-generator-0.apexload-generator:9090',
+          generator_id: 'apexload-generator-0',
+          status: 'connected',
+          available_capacity: 6000,
+          active_vusers: 0,
+          cpu_percent: 5,
+          memory_bytes: 64 * 1024 * 1024,
+          goroutine_count: 80,
+          max_vusers: 6000,
+        },
+      ],
+    })
+    const cpuInput = findSettingInput(capacitySection, 'Generator CPU (cores)')!
+    const memInput = findSettingInput(capacitySection, 'Generator Memory (MB)')!
+    const vusersInput = findSettingInput(capacitySection, 'Generator Max VUsers')!
+    await setFieldValue(cpuInput, '')
+    await setFieldValue(memInput, '')
+    await setFieldValue(vusersInput, '')
+
+    await act(async () => {
+      livePresetButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(findSettingInput(capacitySection, 'Generator CPU (cores)')!.value).toBe('')
+    expect(findSettingInput(capacitySection, 'Generator CPU (cores)')!.getAttribute('aria-invalid')).toBe('true')
+    expect(findSettingInput(capacitySection, 'Generator Memory (MB)')!.value).toBe('')
+    expect(findSettingInput(capacitySection, 'Generator Memory (MB)')!.getAttribute('aria-invalid')).toBe('true')
+    expect(findSettingInput(capacitySection, 'Generator Network (Mbps)')!.value).toBe('')
+    expect(findSettingInput(capacitySection, 'Generator Max VUsers')!.value).toBe('6000')
+    expect(container.textContent).not.toContain('CPU set to')
+    expect(container.textContent).not.toContain('memory set to')
+    expect(container.textContent).toContain('Unchanged: CPU (pods omitted limit), memory (pods omitted limit)')
+    await selectSettingsSubnav(capacitySection, 'Availability')
+    expect(findSettingInput(capacitySection, 'Configured Available Generators')!.value).toBe('1')
+  })
+
   it('loads project compliance defaults and saves edited redaction rules and quotas', async () => {
     projectApiMock.updateProject.mockImplementation(async (id: string, data: { name: string; settings?: { redaction_rules?: Array<{ name?: string; pattern: string; replacement?: string }>; max_concurrent_tests?: number; max_vusers?: number } }) => ({
       id,
@@ -2552,13 +2628,15 @@ describe('SettingsPage', () => {
     await setFieldValue(authModeSelect, 'trusted_headers')
 
     // Trusted headers without a proxy gate is refused before save, mirroring the
-    // controller's production boot check.
+    // controller's production boot check. Post-blur validation reveals the inline
+    // field error once Trusted Proxy CIDRs leaves focus.
     expect(findButton('Save pending settings')?.hasAttribute('disabled')).toBe(true)
-    expect(generalSection.textContent).toContain('requires a trusted proxy CIDR allowlist')
 
     const trustedProxyCIDRs = findSettingInput(generalSection, 'Trusted Proxy CIDRs')
     expect(trustedProxyCIDRs).toBeTruthy()
     if (!trustedProxyCIDRs) return
+    await setFieldValue(trustedProxyCIDRs, '')
+    expect(generalSection.textContent).toContain('requires a trusted proxy CIDR allowlist')
     await setFieldValue(trustedProxyCIDRs, '10.0.0.0/8')
 
     const saveButton = findButton('Save pending settings')
@@ -3662,8 +3740,8 @@ describe('SettingsPage', () => {
     const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
     expect(dialog).toBeTruthy()
     expect(dialog?.getAttribute('aria-labelledby')).toBeTruthy()
-    expect(document.activeElement?.textContent).toBe('Close')
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close dialog')
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    expect(dialog?.querySelector('button[aria-label="Close dialog"]')).toBeTruthy()
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -5426,6 +5504,42 @@ describe('SettingsPage', () => {
     expect(summary?.textContent).toContain('0 of 1 generator reserved')
   })
 
+  it('surfaces unknown fleet pool reservation errors immediately when async fleet pools load', async () => {
+    const baseSettings = await apiMock.getSystemSettings()
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...baseSettings,
+      capacity_planning: {
+        ...baseSettings.capacity_planning,
+        reservations: [{ project_id: 'project-1', reserved_generators: 1, pool_id: 'deleted-pool' }],
+      },
+    })
+    const poolResolvers: Array<(value: { fleet_pools: Array<{ id: string; name: string; status: string }>; count: number }) => void> = []
+    fleetApiMock.listFleetPools.mockImplementation(() => new Promise(resolve => { poolResolvers.push(resolve) }))
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    await selectTopLevelSettingsTab('Capacity planning')
+    const capacitySection = container.querySelector('#settings-section-capacity')!
+    await selectSettingsSubnav(capacitySection, 'Standing allocations')
+    const poolSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Reservation pool"]')!
+    expect(poolResolvers.length).toBeGreaterThan(0)
+    expect(poolSelect.value).toBe('deleted-pool')
+    expect(poolSelect.getAttribute('aria-invalid')).toBeNull()
+    expect(container.querySelector('.settings-errors')).toBeNull()
+
+    await act(async () => {
+      poolResolvers.forEach(resolve => resolve({ fleet_pools: [{ id: 'pool-1', name: 'US East', status: 'active' }], count: 1 }))
+    })
+    await flushPromises()
+
+    expect(poolSelect.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(poolSelect.getAttribute('aria-describedby') || '')?.textContent).toBe('Reservation 1 references an unknown fleet pool.')
+    expect(container.querySelector('.settings-errors')?.textContent).toContain('Reservation 1 references an unknown fleet pool.')
+  })
+
   it('shows the overbooking validation error before save', async () => {
     await act(async () => {
       renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
@@ -6611,6 +6725,607 @@ describe('SettingsPage', () => {
     expect(container.querySelector<HTMLInputElement>('#settings-section-applications input[aria-label="Release name"]')?.value).toBe('2026.07')
   })
 
+  it('defers inline field errors until blur, resets touched state on discard, and reveals destination issues on Review', async () => {
+    const onDestinationChange = vi.fn()
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="prometheus" onDestinationChange={onDestinationChange} />)
+    })
+    await flushPromises()
+
+    const promPanel = container.querySelector('#settings-integrations-panel-prometheus')!
+    const urlInput = promPanel.querySelector<HTMLInputElement>('input[aria-label="Prometheus server URL"]')!
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      descriptor?.set?.call(urlInput, 'ftp://bad.example.test')
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }))
+      urlInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+    expect(promPanel.querySelectorAll('.settings-field-error')).toHaveLength(0)
+    expect(container.querySelector('.settings-errors')).toBeNull()
+
+    await act(async () => {
+      urlInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(urlInput.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(urlInput.getAttribute('aria-describedby') || '')?.textContent).toMatch(/Prometheus server URL/i)
+    expect(promPanel.querySelectorAll('.settings-field-error').length).toBeGreaterThan(0)
+    expect(container.querySelector('.settings-errors')?.textContent).toMatch(/Prometheus server URL/i)
+
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+    expect(promPanel.querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+    // Re-entering invalid input without blur remains suppressed until blur (discard cleared touchedFields).
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      descriptor?.set?.call(urlInput, 'ftp://still-untouched.example.test')
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }))
+      urlInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // Enabling Grafana proxy with empty URL leaves grafana.base_url invalid; clicking Review from another section marks it touched.
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="grafana" onDestinationChange={onDestinationChange} />)
+    })
+    await flushPromises()
+    const grafanaPanel = container.querySelector('#settings-integrations-panel-grafana')!
+    const toggle = findSettingInput(grafanaPanel, 'Enable Grafana proxy') as HTMLInputElement
+    await act(async () => { toggle.click() })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={onDestinationChange} />)
+    })
+    await flushPromises()
+    const reviewBtn = Array.from(container.querySelectorAll('.settings-errors button')).find(b => b.textContent === 'Review') as HTMLButtonElement | undefined
+    expect(reviewBtn).toBeTruthy()
+    await act(async () => { reviewBtn?.click() })
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="grafana" onDestinationChange={onDestinationChange} />)
+    })
+    await flushPromises()
+    const grafanaAfterReview = container.querySelector('#settings-integrations-panel-grafana input[aria-label="Grafana server URL"]')!
+    expect(grafanaAfterReview.getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('retains blank string numeric drafts in General and Integrations across unrelated capacity preset or reservation actions', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    const generalSection = container.querySelector('#settings-section-general')!
+    const maxConcurrent = findSettingInput(generalSection, 'Max Concurrent Tests')!
+    await setFieldValue(maxConcurrent, '')
+    expect(maxConcurrent.value).toBe('')
+    expect(document.getElementById(maxConcurrent.getAttribute('aria-describedby') || '')?.textContent).toMatch(/Max concurrent tests/i)
+
+    const clickNavDestination = async (title: string) => {
+      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
+        item => item.firstChild?.textContent === title,
+      )!
+      expect(btn).toBeTruthy()
+      await act(async () => btn.click())
+    }
+
+    await clickNavDestination('OpenSearch')
+    const integrationsSection = container.querySelector('#settings-section-integrations')!
+    const osTimeout = findSettingInput(integrationsSection, 'OpenSearch timeout (seconds)')!
+    await setFieldValue(osTimeout, '')
+    expect(osTimeout.value).toBe('')
+    expect(document.getElementById(osTimeout.getAttribute('aria-describedby') || '')?.textContent).toMatch(/OpenSearch timeout/i)
+
+    await clickNavDestination('Grafana')
+    const grafanaTimeout = findSettingInput(integrationsSection, 'Grafana timeout (seconds)')!
+    await setFieldValue(grafanaTimeout, '')
+    expect(grafanaTimeout.value).toBe('')
+    expect(document.getElementById(grafanaTimeout.getAttribute('aria-describedby') || '')?.textContent).toMatch(/Grafana timeout/i)
+
+    // Scoped reservation add must not discard untouched drafts in other sections.
+    await clickNavDestination('Standing allocations')
+    await act(async () => findButton('Add standing allocation')?.click())
+
+    await clickNavDestination('Controller & runtime')
+    expect(findSettingInput(generalSection, 'Max Concurrent Tests')?.value).toBe('')
+    await clickNavDestination('OpenSearch')
+    expect(findSettingInput(integrationsSection, 'OpenSearch timeout (seconds)')?.value).toBe('')
+    await clickNavDestination('Grafana')
+    expect(findSettingInput(integrationsSection, 'Grafana timeout (seconds)')?.value).toBe('')
+  })
+
+  it('toggles mobile Settings navigation disclosure button and collapses on selection while hiding on Access routes', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    const browseButton = container.querySelector<HTMLButtonElement>('.settings-browse-button')!
+    const nav = container.querySelector<HTMLElement>('#settings-task-navigation')!
+    expect(browseButton).toBeTruthy()
+    expect(browseButton.hidden).toBe(false)
+    expect(browseButton.getAttribute('aria-expanded')).toBe('false')
+    expect(browseButton.getAttribute('aria-controls')).toBe('settings-task-navigation')
+    expect(browseButton.getAttribute('aria-label')).toBe('Expand Settings navigation')
+    expect(nav.classList.contains('is-open')).toBe(false)
+
+    await act(async () => browseButton.click())
+    expect(browseButton.getAttribute('aria-expanded')).toBe('true')
+    expect(browseButton.getAttribute('aria-label')).toBe('Collapse Settings navigation')
+    expect(nav.classList.contains('is-open')).toBe(true)
+
+    const grafanaNavBtn = Array.from(nav.querySelectorAll('button')).find(btn => btn.textContent?.includes('Grafana'))!
+    await act(async () => grafanaNavBtn.click())
+    expect(browseButton.getAttribute('aria-expanded')).toBe('false')
+    expect(nav.classList.contains('is-open')).toBe(false)
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(container.querySelector<HTMLButtonElement>('.settings-browse-button')?.hidden).toBe(true)
+    expect(container.querySelector<HTMLElement>('#settings-task-navigation')?.hidden).toBe(true)
+  })
+
+  it('focuses destination title on clean mobile drawer selection and preserves open drawer across dirty Keep editing', async () => {
+    function MobileDrawerHarness() {
+      const [dest, setDest] = useState('platform')
+      const [focusRequest, setFocusRequest] = useState<{ destination: string; control: string } | null>(null)
+      const clearFocusRequest = () => setFocusRequest(null)
+      const { runGuarded } = useNavigationGuardRunner()
+      useEffect(() => {
+        if (dest === 'authentication') {
+          document.getElementById('mobile-drawer-harness-main')?.focus({ preventScroll: true })
+        }
+      }, [dest])
+      return (
+        <main id="mobile-drawer-harness-main" tabIndex={-1}>
+          <SettingsPage
+            theme="dark"
+            onThemeChange={vi.fn()}
+            destinationId={dest}
+            focusRequest={focusRequest}
+            onFocusHandled={clearFocusRequest}
+            onDestinationChange={(next, control, options) => {
+              commitGuardedNavigation(
+                runGuarded,
+                () => setDest(next),
+                () => setFocusRequest(control ? { destination: next, control } : null),
+                options?.preserveDraft ? ['system-settings'] : undefined,
+              )
+            }}
+          />
+        </main>
+      )
+    }
+    const flushAnimationFrame = async () => {
+      await act(async () => {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      })
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <TopbarContributionProvider>
+            <SettingsTopbarHarness />
+            <MobileDrawerHarness />
+          </TopbarContributionProvider>
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const browseButton = () => container.querySelector<HTMLButtonElement>('.settings-browse-button')!
+    const nav = () => container.querySelector<HTMLElement>('#settings-task-navigation')!
+    const navButton = (title: string) => Array.from(nav().querySelectorAll('button')).find(btn => btn.textContent?.includes(title))!
+
+    // Clean drawer navigation collapses the drawer and lands focus on #settings-destination-title.
+    await act(async () => browseButton().click())
+    expect(nav().classList.contains('is-open')).toBe(true)
+    await act(async () => {
+      navButton('Grafana').focus()
+      navButton('Grafana').click()
+    })
+    await flushAnimationFrame()
+    expect(nav().classList.contains('is-open')).toBe(false)
+    expect(document.activeElement?.id).toBe('settings-destination-title')
+    expect(document.activeElement?.textContent).toBe('Grafana')
+
+    // Dirty Grafana URL, then re-select active Grafana destination: closes drawer & focuses heading without prompt.
+    const urlInput = container.querySelector<HTMLInputElement>('#settings-integrations-panel-grafana input[aria-label="Grafana server URL"]')!
+    await setFieldValue(urlInput, 'https://draft-grafana.example.test')
+    await act(async () => browseButton().click())
+    expect(nav().classList.contains('is-open')).toBe(true)
+    await act(async () => {
+      navButton('Grafana').focus()
+      navButton('Grafana').click()
+    })
+    await flushAnimationFrame()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(nav().classList.contains('is-open')).toBe(false)
+    expect(document.activeElement?.id).toBe('settings-destination-title')
+
+    // Selecting a different destination while dirty keeps the drawer open behind UnsavedChangesModal.
+    await act(async () => browseButton().click())
+    expect(nav().classList.contains('is-open')).toBe(true)
+    const opensearchBtn = navButton('OpenSearch')
+    await act(async () => {
+      opensearchBtn.focus()
+      opensearchBtn.click()
+    })
+    await flushPromises()
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+    expect(nav().classList.contains('is-open')).toBe(true)
+
+    // Choosing "Keep editing" preserves the open drawer and restores focus to the trigger button.
+    await act(async () => findButton('Keep editing')?.click())
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(nav().classList.contains('is-open')).toBe(true)
+    expect(document.activeElement).toBe(navButton('OpenSearch'))
+
+    // Choosing "Discard changes" closes the drawer and focuses the newly committed destination title.
+    await act(async () => navButton('OpenSearch').click())
+    await flushPromises()
+    await act(async () => findButton('Discard changes')?.click())
+    await flushAnimationFrame()
+    expect(nav().classList.contains('is-open')).toBe(false)
+    expect(document.activeElement?.id).toBe('settings-destination-title')
+    expect(document.activeElement?.textContent).toBe('OpenSearch')
+
+    // Transitioning from Settings -> Access overrides parent <main> synchronous route-focus on rAF.
+    await act(async () => browseButton().click())
+    expect(nav().classList.contains('is-open')).toBe(true)
+    await act(async () => {
+      navButton('Access & Security').focus()
+      navButton('Access & Security').click()
+    })
+    await flushAnimationFrame()
+    expect(document.activeElement?.id).toBe('settings-destination-title')
+    expect(document.activeElement?.textContent).toBe('Authentication')
+  })
+
+  it('provides semantic htmlFor/describedby associations, explicit window and domain labels, and static checkbox captions', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    const generalSection = container.querySelector('#settings-section-general')!
+    expect(Array.from(generalSection.querySelectorAll('#settings-general-panel-platform .settings-checkbox-label span')).map(el => el.textContent)).toEqual(['Enabled', 'Enabled'])
+
+    await selectSettingsSubnav(generalSection, 'Governance')
+    await selectSettingsSubnav(generalSection, 'Schedule defaults')
+    for (const label of ['Blackout window start time', 'Blackout window end time', 'Availability window start time', 'Availability window end time']) {
+      const input = generalSection.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
+      expect(input).toBeTruthy()
+      const descId = input?.getAttribute('aria-describedby') || ''
+      expect(descId).not.toBe('')
+      expect(document.getElementById(descId)?.textContent?.trim()).not.toBe('')
+    }
+
+    await selectSettingsSubnav(generalSection, 'Script imports')
+    expect(generalSection.querySelector('#settings-governance-panel-script-imports .settings-checkbox-label span')?.textContent).toBe('Allowed')
+
+    await selectTopLevelSettingsTab('Performance thresholds')
+    const thresholdsSection = container.querySelector('#settings-section-thresholds')!
+    const sampleAgeLabel = Array.from(thresholdsSection.querySelectorAll<HTMLLabelElement>('label.setting-label'))
+      .find(label => label.textContent === 'Max Telemetry Sample Age (ms)')
+    expect(sampleAgeLabel).toBeTruthy()
+    const sampleAgeInput = document.getElementById(sampleAgeLabel!.htmlFor) as HTMLInputElement | null
+    expect(sampleAgeInput?.tagName).toBe('INPUT')
+    const sampleAgeDesc = document.getElementById(sampleAgeInput?.getAttribute('aria-describedby') || '')
+    expect(sampleAgeDesc?.textContent).toContain('End-to-end live telemetry budget')
+
+    await selectTopLevelSettingsTab('Domains')
+    const domainsSection = container.querySelector('#settings-section-domains')!
+    expect(domainsSection.querySelector('input[aria-label="New domain name"]')).toBeTruthy()
+    expect(domainsSection.querySelector('label[for="settings-domain-edit-name"]')?.textContent).toBe('Selected Domain')
+  })
+
+  it('deduplicates cleared invalid numeric drafts and tracks metrics interval, usage cadence, and Prometheus timeout defaults', async () => {
+    const clickNavDestination = async (title: string) => {
+      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
+        item => item.firstChild?.textContent === title,
+      )!
+      expect(btn).toBeTruthy()
+      await act(async () => {
+        btn.click()
+      })
+      await flushPromises()
+    }
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    const generalSection = container.querySelector('#settings-section-general')!
+    const maxConcurrent = findSettingInput(generalSection, 'Max Concurrent Tests')!
+    const maxConcurrentRow = maxConcurrent.closest('.setting-row')!
+    await setFieldValue(maxConcurrent, '0')
+    expect(maxConcurrentRow.querySelectorAll('.settings-field-error')).toHaveLength(1)
+    expect(maxConcurrentRow.querySelector('.settings-field-error')?.textContent).toMatch(/integer >= 1/i)
+
+    await setFieldValue(maxConcurrent, '')
+    expect(maxConcurrentRow.querySelectorAll('.settings-field-error')).toHaveLength(1)
+    expect(maxConcurrentRow.querySelector('.settings-field-error')?.textContent).toBe('Max concurrent tests is required.')
+    expect(container.querySelector('.settings-errors')?.textContent).toContain('Max concurrent tests is required.')
+    expect(container.querySelector('.settings-errors')?.textContent).not.toMatch(/integer >= 1/i)
+
+    await setFieldValue(maxConcurrent, '5')
+    expect(maxConcurrentRow.querySelectorAll('.settings-field-error')).toHaveLength(0)
+    expect(container.querySelector('.settings-errors')).toBeNull()
+
+    const metricsInterval = findSettingInput(generalSection, 'Metrics Interval (seconds)')!
+    const metricsIntervalRow = metricsInterval.closest('.setting-row')!
+    await setFieldValue(metricsInterval, '')
+    expect(metricsIntervalRow.querySelector('.settings-field-error')?.textContent).toBe('Metrics Interval (seconds) is required.')
+    await setFieldValue(metricsInterval, '2')
+    expect(metricsIntervalRow.querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+    const usageCadence = findSettingInput(generalSection, 'Usage Snapshot Cadence (seconds)')!
+    const usageCadenceRow = usageCadence.closest('.setting-row')!
+    await setFieldValue(usageCadence, '0')
+    expect(usageCadenceRow.querySelectorAll('.settings-field-error')).toHaveLength(0)
+    await setFieldValue(usageCadence, '')
+    expect(usageCadenceRow.querySelector('.settings-field-error')?.textContent).toBe('Usage Snapshot Cadence (seconds) is required.')
+    await setFieldValue(usageCadence, '0')
+    expect(usageCadenceRow.querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+    await clickNavDestination('APEX platform graphs')
+    const promPanel = container.querySelector('#settings-integrations-panel-prometheus')!
+    const promTimeout = findSettingInput(promPanel, 'Timeout (seconds)')!
+    await setFieldValue(promTimeout, '')
+    expect(promPanel.querySelector('.settings-field-error')?.textContent).toBe('Prometheus timeout (seconds) is required.')
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+    expect(findSettingInput(container.querySelector('#settings-integrations-panel-prometheus')!, 'Timeout (seconds)')!.value).toBe('5')
+  })
+
+  it('reveals post-blur errors on webhooks, schedule windows, OIDC scopes, Grafana token, Power BI, and cleans up shifted row state', async () => {
+    const clickNavDestination = async (title: string) => {
+      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
+        item => item.firstChild?.textContent === title,
+      )!
+      expect(btn).toBeTruthy()
+      await act(async () => {
+        btn.click()
+      })
+      await flushPromises()
+    }
+    const changeWithoutBlur = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+      await act(async () => {
+        const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(element, value)
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+        element.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    const blurField = async (element: HTMLElement) => {
+      await act(async () => {
+        element.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      })
+    }
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+
+    // 1. Webhooks post-blur errors + removeNotificationWebhook clears notifications.webhooks.* touched state
+    await clickNavDestination('Notification routes')
+    await act(async () => findButton('Add Webhook')?.click())
+    await flushPromises()
+    let webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+    expect(webhookCards).toHaveLength(1)
+    await setFieldValue(webhookCards[0].querySelector('select') as HTMLSelectElement, 'dynatrace')
+    await flushPromises()
+
+    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+    const urlInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="https://{environment}.live.dynatrace.com/api/v2/events/ingest"]')!
+    const tokenInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="dt0c01..."]')!
+    const timeoutInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="15"]')!
+    await changeWithoutBlur(urlInput, '')
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+    expect(webhookCards[0].querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+    await blurField(urlInput)
+    expect(urlInput.getAttribute('aria-invalid')).toBe('true')
+    await blurField(tokenInput)
+    expect(tokenInput.getAttribute('aria-invalid')).toBe('true')
+    await changeWithoutBlur(timeoutInput, '500')
+    expect(timeoutInput.getAttribute('aria-invalid')).toBeNull()
+    await blurField(timeoutInput)
+    expect(timeoutInput.getAttribute('aria-invalid')).toBe('true')
+    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
+
+    await act(async () => findButton('Add Webhook')?.click())
+    await flushPromises()
+    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+    expect(webhookCards).toHaveLength(2)
+    // Removing row 1 preserves row 0's touched errors.
+    const removeSecondWebhook = Array.from(webhookCards[1].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove')!
+    await act(async () => removeSecondWebhook.click())
+    await flushPromises()
+    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+    expect(webhookCards).toHaveLength(1)
+    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
+
+    // Add row 1 with a touched URL error and remove row 0 -> surviving row 0 retains row 1's touched URL error.
+    await act(async () => findButton('Add Webhook')?.click())
+    await flushPromises()
+    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+    const secondUrlInput = webhookCards[1].querySelector<HTMLInputElement>('input[placeholder^="https://"]')!
+    await blurField(secondUrlInput)
+    expect(secondUrlInput.getAttribute('aria-invalid')).toBe('true')
+    const removeFirstWebhook = Array.from(webhookCards[0].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove')!
+    await act(async () => removeFirstWebhook.click())
+    await flushPromises()
+    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+    expect(webhookCards).toHaveLength(1)
+    expect(webhookCards[0].querySelector<HTMLInputElement>('input[placeholder^="https://"]')?.getAttribute('aria-invalid')).toBe('true')
+    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(1)
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 2. Schedule defaults blackout window post-blur error
+    await clickNavDestination('Schedule defaults')
+    const blackoutStart = container.querySelector<HTMLInputElement>('#settings-section-general input[aria-label="Blackout window start time"]')!
+    await changeWithoutBlur(blackoutStart, '25:00')
+    expect(blackoutStart.getAttribute('aria-invalid')).toBeNull()
+    await blurField(blackoutStart)
+    expect(blackoutStart.getAttribute('aria-invalid')).toBe('true')
+    expect(container.querySelector('#settings-section-general .settings-field-error')?.textContent).toBeTruthy()
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 3. OIDC scopes post-blur error
+    await selectGeneralSubnav(container.querySelector('#settings-section-general')!, 'Authentication')
+    const authSection = container.querySelector('#settings-section-general')!
+    await setFieldValue(findSettingSelect(authSection, 'Access Control Mode')!, 'oidc')
+    const scopesInput = findSettingInput(authSection, 'Scopes')!
+    await changeWithoutBlur(scopesInput, '')
+    expect(scopesInput.getAttribute('aria-invalid')).toBeNull()
+    await blurField(scopesInput)
+    expect(scopesInput.getAttribute('aria-invalid')).toBe('true')
+    expect(scopesInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 4. Grafana service-account token blur triggers cross-field grafana.base_url error
+    await clickNavDestination('Grafana')
+    const grafanaPanel = container.querySelector('#settings-integrations-panel-grafana')!
+    const grafanaToggle = findSettingInput(grafanaPanel, 'Enable Grafana proxy') as HTMLInputElement
+    await act(async () => { grafanaToggle.click() })
+    const grafanaUrl = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana server URL"]')!
+    const grafanaTokenEnv = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana service-account token environment variable"]')!
+    await changeWithoutBlur(grafanaUrl, 'https://grafana.example.com')
+    await changeWithoutBlur(grafanaTokenEnv, '')
+    expect(grafanaUrl.getAttribute('aria-invalid')).toBeNull()
+    await blurField(grafanaTokenEnv)
+    expect(grafanaUrl.getAttribute('aria-invalid')).toBe('true')
+    expect(grafanaUrl.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 5. Power BI credentials immediate subsection error + workspace ID post-blur error
+    await clickNavDestination('Power BI')
+    const powerbiPanel = container.querySelector('#settings-integrations-panel-powerbi')!
+    const powerbiToggle = powerbiPanel.querySelector<HTMLInputElement>('.settings-checkbox-label input[type="checkbox"]')!
+    await act(async () => { powerbiToggle.click() })
+    expect(powerbiPanel.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    const workspaceInput = powerbiPanel.querySelector<HTMLInputElement>('input[aria-label="Power BI workspace ID"]')!
+    await changeWithoutBlur(workspaceInput, 'bad-guid')
+    expect(workspaceInput.getAttribute('aria-invalid')).toBeNull()
+    await blurField(workspaceInput)
+    expect(workspaceInput.getAttribute('aria-invalid')).toBe('true')
+    expect(workspaceInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 6. Standing allocations preserve drafts on addReservation and clean up shifted row state on removeReservation
+    await clickNavDestination('Standing allocations')
+    await act(async () => findButton('Add standing allocation')?.click())
+    await flushPromises()
+    let reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+    expect(reservedInputs).toHaveLength(1)
+    await setFieldValue(reservedInputs[0], '')
+    expect(reservedInputs[0].value).toBe('')
+    await act(async () => findButton('Add standing allocation')?.click())
+    await flushPromises()
+    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+    expect(reservedInputs).toHaveLength(2)
+    expect(reservedInputs[0].value).toBe('')
+    // Removing row 1 preserves row 0's blank draft and touched error.
+    const secondReservationRemove = Array.from(reservedInputs[1].closest('div')?.parentElement?.querySelectorAll('button') ?? [])
+      .find(btn => btn.textContent?.trim() === 'Remove')!
+    await act(async () => secondReservationRemove.click())
+    await flushPromises()
+    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+    expect(reservedInputs).toHaveLength(1)
+    expect(reservedInputs[0].value).toBe('')
+    expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+
+    // Removing valid row 0 shifts row 1's blank draft + touched state down to row 0.
+    await act(async () => findButton('Add standing allocation')?.click())
+    await flushPromises()
+    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+    await setFieldValue(reservedInputs[0], '2')
+    await setFieldValue(reservedInputs[1], '')
+    const firstReservationRemove = Array.from(reservedInputs[0].closest('div')?.parentElement?.querySelectorAll('button') ?? [])
+      .find(btn => btn.textContent?.trim() === 'Remove')!
+    await act(async () => firstReservationRemove.click())
+    await flushPromises()
+    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+    expect(reservedInputs).toHaveLength(1)
+    expect(reservedInputs[0].value).toBe('')
+    expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+
+    // 7. Phase latency removes shift/preserve rule state and duplicate rules reveal on Percentile or Rule 1 blur
+    await clickNavDestination('Alert & stop policies')
+    await act(async () => findButton('Add phase rule')?.click())
+    await act(async () => findButton('Add phase rule')?.click())
+    await flushPromises()
+    const thresholdsSection = container.querySelector('#settings-section-thresholds')!
+    const phaseMaxInputs = () => Array.from(thresholdsSection.querySelectorAll<HTMLInputElement>('input[aria-label$=" max (ms)"]'))
+    expect(phaseMaxInputs()).toHaveLength(2)
+    await setFieldValue(phaseMaxInputs()[0], '-5')
+    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
+    // Removing row 1 preserves row 0's touched max_ms error.
+    await act(async () => thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 2"]')?.click())
+    await flushPromises()
+    expect(phaseMaxInputs()).toHaveLength(1)
+    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
+    // Removing invalid row 0 clears index 0 touched state so surviving valid row 1 -> row 0 starts clean.
+    await act(async () => findButton('Add phase rule')?.click())
+    await flushPromises()
+    await act(async () => thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 1"]')?.click())
+    await flushPromises()
+    expect(phaseMaxInputs()).toHaveLength(1)
+    await changeWithoutBlur(phaseMaxInputs()[0], '-2')
+    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBeNull()
+
+    // Duplicate collision revealed when blurring Rule 2's Percentile select
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+    await act(async () => findButton('Add phase rule')?.click())
+    await act(async () => findButton('Add phase rule')?.click())
+    await flushPromises()
+    const rule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
+    const rule2Percentile = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 percentile"]')!
+    await changeWithoutBlur(rule2Percentile, '99')
+    await changeWithoutBlur(rule2Phase, 'dns')
+    expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
+    await changeWithoutBlur(rule2Percentile, '95')
+    expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
+    await blurField(rule2Percentile)
+    expect(rule2Phase.getAttribute('aria-invalid')).toBe('true')
+    expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+
+    // Duplicate collision revealed when editing Rule 1's Phase select to match Rule 2
+    await act(async () => findButton('Discard Changes')?.click())
+    await flushPromises()
+    await act(async () => findButton('Add phase rule')?.click())
+    await act(async () => findButton('Add phase rule')?.click())
+    await flushPromises()
+    const rule1Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 1 phase"]')!
+    const nextRule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
+    await changeWithoutBlur(rule1Phase, 'connect')
+    expect(nextRule2Phase.getAttribute('aria-invalid')).toBeNull()
+    await blurField(rule1Phase)
+    expect(nextRule2Phase.getAttribute('aria-invalid')).toBe('true')
+    expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+  })
+
   it('preserves stored navigation section across Personal preferences and redirects Project Admins off stored domains', async () => {
     window.localStorage.setItem('apexload.settings.section', JSON.stringify('capacity'))
     window.localStorage.setItem('apexload.settings.generalSubsection', JSON.stringify('usage'))
@@ -6715,6 +7430,7 @@ async function setFieldValue(element: HTMLInputElement | HTMLTextAreaElement | H
     descriptor?.set?.call(element, value)
     element.dispatchEvent(new Event('input', { bubbles: true }))
     element.dispatchEvent(new Event('change', { bubbles: true }))
+    element.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
   })
 }
 

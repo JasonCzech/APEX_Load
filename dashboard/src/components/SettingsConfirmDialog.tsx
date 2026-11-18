@@ -26,9 +26,10 @@ export default function SettingsConfirmDialog({
   onConfirm,
 }: SettingsConfirmDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null)
   const titleId = useId()
   const descriptionId = useId()
-  useModalDialog({ dialogRef, enabled: open, onClose: onCancel })
+  useModalDialog({ dialogRef, enabled: open, initialFocusRef: cancelButtonRef, onClose: onCancel })
 
   if (!open) return null
 
@@ -55,7 +56,7 @@ export default function SettingsConfirmDialog({
         <div className="monitor-body" id={descriptionId}>
           {children}
           <div className="settings-inline-actions">
-            <button className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button>
+            <button ref={cancelButtonRef} className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button>
             <button className={confirmClassName} type="button" disabled={confirmDisabled} onClick={onConfirm}>{confirmLabel}</button>
           </div>
         </div>

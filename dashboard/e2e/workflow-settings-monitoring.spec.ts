@@ -21,6 +21,7 @@ for (const width of [1024, 1280, 1440]) {
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'OpenSearch', exact: true }).click()
     await expect(page).toHaveURL(/setting=opensearch/)
     await expect(page.getByRole('heading', { name: 'OpenSearch', exact: true })).toBeVisible()
+    if (width <= 1100) await expect(page.locator('#settings-destination-title')).toBeFocused()
     await page.goBack()
     await expect(page.getByRole('heading', { name: 'Grafana', exact: true })).toBeVisible()
     expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('projectId')).toBe(workspace.projectId)
@@ -63,6 +64,36 @@ test('settings destination navigation preserves unsaved edits until explicitly d
   await expect(page.getByRole('heading', { name: 'APEX platform graphs', exact: true })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('textbox', { name: 'Grafana server URL' })).not.toHaveValue('https://draft.example.test')
+
+  // Narrow drawer stays open while dirty-navigation confirmation is active, restores focus on Keep editing, and collapses + focuses title on Discard.
+  await page.setViewportSize({ width: 1024, height: 1000 })
+  await page.goto(`/#/settings?setting=grafana&${scopeQuery(workspace)}`)
+  await page.getByRole('textbox', { name: 'Grafana server URL' }).fill('https://narrow-draft.example.test')
+  await page.getByRole('button', { name: 'Expand Settings navigation' }).click()
+  const nav = page.locator('#settings-task-navigation')
+  await expect(nav).toHaveClass(/is-open/)
+  const platformGraphsBtn = nav.getByRole('button', { name: 'APEX platform graphs', exact: true })
+  await platformGraphsBtn.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(nav).toHaveClass(/is-open/)
+  await page.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(nav).toHaveClass(/is-open/)
+  await expect(platformGraphsBtn).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Grafana server URL' })).toHaveValue('https://narrow-draft.example.test')
+  await platformGraphsBtn.click()
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(nav).not.toHaveClass(/is-open/)
+  await expect(page.locator('#settings-destination-title')).toHaveText('APEX platform graphs')
+  await expect(page.locator('#settings-destination-title')).toBeFocused()
+
+  // Navigating from Settings -> Access via the narrow drawer must not let AppShell <main> overwrite #settings-destination-title focus.
+  await page.getByRole('button', { name: 'Expand Settings navigation' }).click()
+  await expect(nav).toHaveClass(/is-open/)
+  await nav.getByRole('button', { name: /Access & Security/ }).click()
+  await expect(page).toHaveURL(/#\/access/)
+  await expect(page).toHaveURL(/setting=authentication/)
+  await expect(page.locator('#settings-destination-title')).toHaveText('Authentication')
+  await expect(page.locator('#settings-destination-title')).toBeFocused()
 })
 
 test('infrastructure guide, saved commitments and independent cancel work with keyboard navigation', async ({ page }) => {
@@ -146,7 +177,7 @@ test('Settings search reveals and focuses each matching personal control', async
   await expect(page.getByRole('combobox', { name: 'Dashboard Theme', exact: true })).toBeFocused()
 })
 
-test('expanded read-only deployment groups align horizontally inside the narrow Settings nav', async ({ page }) => {
+test('expanded read-only deployment groups fit cleanly inside the narrow Settings nav drawer', async ({ page }) => {
   await page.route('**/api/v1/auth/effective-access*', async route => {
     await route.fulfill({
       status: 200,
@@ -173,16 +204,20 @@ test('expanded read-only deployment groups align horizontally inside the narrow 
   await page.setViewportSize({ width: 1024, height: 1000 })
   await page.goto('/#/settings?setting=platform')
   const expand = page.getByRole('button', { name: 'Expand Settings navigation' })
-  if (await expand.isVisible()) await expand.click()
+  await expect(expand).toBeVisible()
+  await expand.click()
+  const nav = page.locator('#settings-task-navigation')
+  await expect(nav).toHaveClass(/is-open/)
   const details = page.locator('details.settings-readonly-groups')
   await expect(details).toHaveAttribute('open', '')
-  const alignedInSingleRow = await details.evaluate(element => {
-    const groups = Array.from(element.querySelectorAll<HTMLElement>(':scope > div'))
+  const fitsWithinDrawer = await nav.evaluate(navEl => {
+    const navRect = navEl.getBoundingClientRect()
+    const groups = Array.from(navEl.querySelectorAll<HTMLElement>('details.settings-readonly-groups > div'))
     if (groups.length < 2) return false
-    const firstTop = groups[0].getBoundingClientRect().top
-    return groups.every(group => Math.abs(group.getBoundingClientRect().top - firstTop) < 8)
+    return navEl.scrollWidth <= navEl.clientWidth + 1
+      && groups.every(group => group.getBoundingClientRect().right <= navRect.right + 1)
   })
-  expect(alignedInSingleRow).toBe(true)
+  expect(fitsWithinDrawer).toBe(true)
   const summary = details.locator(':scope > summary')
   expect(await summary.evaluate(el => getComputedStyle(el).display)).not.toBe('flex')
   await summary.click()

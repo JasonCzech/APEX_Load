@@ -13,7 +13,11 @@ describe('UserSettingsPage', () => {
   it('falls back to appearance for administrative destinations and exposes only personal navigation', () => {
     const change = vi.fn()
     act(() => root.render(<UserSettingsPage theme="dark" onThemeChange={change} destinationId="authentication" onDestinationChange={vi.fn()} />))
-    expect([...host.querySelectorAll('nav button')].map(button => button.textContent)).toEqual(['Appearance', 'Tables & editor', 'Notifications', 'Account'])
+    const nav = host.querySelector('nav#personal-settings-navigation')!
+    expect(nav.classList.contains('section-nav')).toBe(true)
+    expect(nav.classList.contains('settings-task-navigation')).toBe(false)
+    expect(nav.querySelector(':scope > div > h3')?.textContent).toBe('Personal')
+    expect([...host.querySelectorAll('nav > div button')].map(button => button.textContent)).toEqual(['Appearance', 'Tables & editor', 'Notifications', 'Account'])
     const select = host.querySelector<HTMLSelectElement>('#personal-theme')!
     expect(select.labels?.[0]?.textContent).toBe('Dashboard Theme')
     act(() => { select.value = 'solarized-dark'; select.dispatchEvent(new Event('change', { bubbles: true })) })

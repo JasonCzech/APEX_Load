@@ -33,21 +33,23 @@ export default function UserSettingsPage({ destinationId, onDestinationChange, .
 
   return <div className="page settings-page personal-settings-page">
     {administrativeDestination && <section className="settings-subsection" role="note"><h2>Administrator settings</h2><p>Your account can manage personal preferences here. The requested setting requires administrator access.</p>{returnTo && <a className="btn btn-secondary" href={returnTo}>Return to previous page</a>}</section>}
-    {/* The same always-visible section list as administrator Settings. */}
+    {/* Personal sections share the responsive .section-nav rail layout used across Access and Shared assets. */}
     <div className="settings-tabbed-layout">
-      <nav ref={navRef} id="personal-settings-navigation" className="settings-task-navigation is-open" aria-label="Personal settings sections">
-        <h3>Personal</h3>
-        {PERSONAL_SECTIONS.map(item => <button
-          key={item.id}
-          type="button"
-          className={destination.id === item.id ? 'active' : ''}
-          aria-current={destination.id === item.id ? 'page' : undefined}
-          onClick={() => {
-            onDestinationChange('personal-' + item.id)
-            // Stacked layouts put the section below the list; move focus to it.
-            if (window.innerWidth <= 1100) headingRef.current?.focus()
-          }}
-        >{item.title}</button>)}
+      <nav ref={navRef} id="personal-settings-navigation" className="section-nav personal-settings-navigation" aria-label="Personal settings sections">
+        <div>
+          <h3>Personal</h3>
+          {PERSONAL_SECTIONS.map(item => <button
+            key={item.id}
+            type="button"
+            className={destination.id === item.id ? 'active' : ''}
+            aria-current={destination.id === item.id ? 'page' : undefined}
+            onClick={() => {
+              onDestinationChange('personal-' + item.id)
+              // Stacked layouts put the section below the list; move focus to it.
+              if (window.innerWidth <= 1100) headingRef.current?.focus()
+            }}
+          >{item.title}</button>)}
+        </div>
       </nav>
       <div className="settings-main">
         <header className="settings-task-heading">
