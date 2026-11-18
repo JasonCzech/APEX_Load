@@ -22,3 +22,12 @@ export function formatPercentValue(value: number, digits = 2): string {
 export function countLabel(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`
 }
+
+/**
+ * A count with comma thousands separators ("1,204"), whatever the viewer's
+ * locale: the controller groups the counts in its messages the same way, so
+ * the editor's words and the controller's agree.
+ */
+export function groupThousands(count: number): string {
+  return count.toLocaleString('en-US')
+}

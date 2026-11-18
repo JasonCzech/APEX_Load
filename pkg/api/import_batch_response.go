@@ -95,9 +95,59 @@ func completeImportBatchDraftClaims(s *Server, importKind string, claims []*impo
 	}
 }
 
-func writeImportBatchCommitResponse(w http.ResponseWriter, stored []*StoredScript) {
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"scripts": maskStoredScripts(stored),
-		"count":   len(stored),
+// ImportBatchCommitResponse is a committed import batch.
+type ImportBatchCommitResponse struct {
+	Scripts []*StoredScript `json:"scripts"`
+	Count   int             `json:"count"`
+	// Warnings name, per script, each dataset whose data pool link did not
+	// resolve in this project and must be chosen again in the script editor.
+	// Always present; empty when there are none.
+	Warnings []string `json:"warnings"`
+	// ScriptWarnings is positional with Scripts: the warnings that name each
+	// script, so a client can tell same-named scripts apart.
+	ScriptWarnings [][]string `json:"script_warnings"`
+}
+
+// writeImportBatchCommitResponse answers a committed batch. perScript holds
+// this attempt's relink warnings, positional with stored; nil, for a replayed
+// or recovered batch, names the links the stored scripts still have to choose.
+func writeImportBatchCommitResponse(w http.ResponseWriter, stored []*StoredScript, perScript [][]string) {
+	scriptWarnings := importBatchScriptWarnings(stored, perScript)
+	writeJSON(w, http.StatusCreated, ImportBatchCommitResponse{
+		Scripts:        maskStoredScripts(stored),
+		Count:          len(stored),
+		Warnings:       flattenImportWarnings(scriptWarnings),
+		ScriptWarnings: scriptWarnings,
 	})
+}
+
+// importBatchScriptWarnings is, for each stored script, its relink warnings
+// prefixed with its stored name. perScript nil reads them off the stored
+// scripts' links still to choose.
+func importBatchScriptWarnings(stored []*StoredScript, perScript [][]string) [][]string {
+	out := make([][]string, len(stored))
+	for index, script := range stored {
+		var raw []string
+		switch {
+		case perScript == nil:
+			raw = unresolvedDataPoolLinkWarnings(script)
+		case index < len(perScript):
+			raw = perScript[index]
+		}
+		name := ""
+		if script != nil {
+			name = script.Name
+		}
+		out[index] = nonNilStrings(scriptLinkWarnings(name, raw))
+	}
+	return out
+}
+
+// flattenImportWarnings lists every script's warnings in order.
+func flattenImportWarnings(perScript [][]string) []string {
+	warnings := []string{}
+	for _, scriptWarnings := range perScript {
+		warnings = append(warnings, scriptWarnings...)
+	}
+	return warnings
 }

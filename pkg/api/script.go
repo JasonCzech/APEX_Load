@@ -322,9 +322,15 @@ func (tr *TestRunner) PreflightGitHubScriptImport(script *dsl.Script, target sto
 // StoreGitHubScriptImportDurable commits the projected script, GitHub link, and
 // target ownership through the store's single atomic boundary, then hydrates
 // the runner cache from the committed canonical script.
+//
+// observed is the stored script the import read (nil: none existed) when it
+// relinked the file's data pool links against it. The write is fenced on that
+// version, so a link chosen in the editor since then is never overwritten: a
+// script that changed, appeared, or went away answers a concurrent change.
 func (tr *TestRunner) StoreGitHubScriptImportDurable(
 	script *dsl.Script,
 	link *storage.GitHubScriptLink,
+	observed *dsl.Script,
 ) (*StoredScript, storage.GitHubScriptImportOutcome, error) {
 	if script == nil {
 		return nil, storage.GitHubScriptImportConflict, fmt.Errorf("script is required")
@@ -347,6 +353,10 @@ func (tr *TestRunner) StoreGitHubScriptImportDurable(
 	projected, current, err := tr.prepareGitHubScriptImportLocked(script)
 	if err != nil {
 		return nil, storage.GitHubScriptImportConflict, err
+	}
+	if (current == nil) != (observed == nil) ||
+		(current != nil && !current.UpdatedAt.Equal(observed.UpdatedAt)) {
+		return nil, storage.GitHubScriptImportConflict, fmt.Errorf("%w: the script changed after the import read its data pool links; run the sync again", errScriptConcurrentChange)
 	}
 	// Script versions are stored at microseconds, so a newer version must be
 	// at least a microsecond later.

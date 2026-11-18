@@ -100,7 +100,7 @@ test('the script editor opens the pool a scenario binds in Shared assets and sta
   const { workspace, script, pool } = await boundPoolWorkspace(page)
   await page.goto(`/#/scripts?mode=edit&scriptId=${script}&${scopeQuery(workspace)}`)
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
-  const data = page.getByRole('region', { name: 'Shared data the script reads' })
+  const data = page.getByRole('region', { name: 'Data a scenario supplies' })
   await expect(data).toContainText('Round trip journey: read-only snapshot')
   await data.getByRole('button', { name: 'Open the data pool Round trip journey binds as customers', exact: true }).click()
 

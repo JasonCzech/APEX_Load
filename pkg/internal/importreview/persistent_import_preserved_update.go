@@ -36,6 +36,7 @@ func RestoreServerOwnedImportSecurityMetadata(candidate, prior *dsl.Script) erro
 		dsl.ImportPreservedEnterpriseJavaVMSourceKey,
 		dsl.ImportPreservedEnterpriseJavaJDBCSourceKey,
 		contentcontract.ImportSourceCommitFenceMetadataKey,
+		contentcontract.ImportDataPoolLinkWriteMetadataKey,
 		"recorded_input_secret_columns",
 		"effective_settings",
 	} {

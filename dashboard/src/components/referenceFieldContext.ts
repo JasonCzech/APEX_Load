@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-import type { ReferenceScope } from './referenceScopeModel'
+import type { LinkedColumns, ReferenceScope } from './referenceScopeModel'
 
 /** A field's place in the selected step, as JSON path segments under the step ("target", ["headers", "Authorization"]). */
 export type FieldPath = Array<string | number>
@@ -11,6 +11,8 @@ export type FieldPath = Array<string | number>
  */
 export interface ReferenceFieldContextValue {
   scope: ReferenceScope | null
+  /** A linked dataset's data pool columns as they are now, for suggestions made without a scope. */
+  linkedColumns?: LinkedColumns
   /** Turns the field's value (or the selected part) into a parameter, reviewing other places with the same text. */
   onMakeParameter?: (request: { field: FieldPath; value: string; from: number; to: number }) => void
   /** Adds an extractor with this name to the nearest earlier step that has a response. */

@@ -137,14 +137,16 @@ type brunoCLICommitResponse struct {
 		ID               string `json:"id"`
 		ParentRevisionID string `json:"parent_revision_id"`
 	} `json:"revision"`
-	ChangeSummary map[string]any            `json:"change_summary"`
-	Inspected     []brunoCLINativeCandidate `json:"-"`
-	RawResponse   json.RawMessage           `json:"-"`
-	HTTPStatus    int                       `json:"-"`
-	CreatedSet    bool                      `json:"-"`
-	ReplaySet     bool                      `json:"-"`
-	CreatedValid  bool                      `json:"-"`
-	ReplayValid   bool                      `json:"-"`
+	ChangeSummary map[string]any `json:"change_summary"`
+	// Warnings name each dataset whose data pool link must be chosen again.
+	Warnings     []string                  `json:"warnings,omitempty"`
+	Inspected    []brunoCLINativeCandidate `json:"-"`
+	RawResponse  json.RawMessage           `json:"-"`
+	HTTPStatus   int                       `json:"-"`
+	CreatedSet   bool                      `json:"-"`
+	ReplaySet    bool                      `json:"-"`
+	CreatedValid bool                      `json:"-"`
+	ReplayValid  bool                      `json:"-"`
 }
 
 // brunoCLICommitAmbiguousError marks failures where the controller may have
@@ -363,7 +365,20 @@ func importCmd() {
 			}
 			fmt.Printf(" · %s\n", status)
 		}
+		writeImportWarningsText(os.Stdout, result.Warnings)
 		return
+	}
+}
+
+// writeImportWarningsText prints an import's warnings (a dataset whose data
+// pool must be chosen again, say), or nothing when there are none.
+func writeImportWarningsText(w io.Writer, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "%d warning(s):\n", len(warnings))
+	for _, warning := range warnings {
+		fmt.Fprintf(w, "  - %s\n", warning)
 	}
 }
 

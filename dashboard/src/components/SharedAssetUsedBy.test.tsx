@@ -30,6 +30,14 @@ describe('SharedAssetUsedBy', () => {
     expect(container.querySelector('li')?.textContent).toContain('as customers, buyers')
   })
 
+  it('lists each script that links a data pool once, naming its datasets', async () => {
+    await act(async () => root.render(<SharedAssetUsedBy kind="script" label="Linked by" projectId="p1" none="Unlinked" uses={[{ id: 'sc1', name: 'Checkout', dataset: 'users' }, { id: 'sc1', name: 'Checkout', dataset: 'buyers' }, { id: 'sc2', name: 'Login', dataset: 'users', archived: true }]} />))
+    expect(container.querySelector('ul')?.getAttribute('aria-label')).toBe('Linked by 2 scripts')
+    expect(container.textContent).toContain('Checkout(as users, buyers)')
+    expect(container.textContent).toContain('Login(as users, archived)')
+    expect(links()).toEqual([['Checkout', scriptEditorHref('sc1', 'p1')], ['Login', scriptEditorHref('sc2', 'p1')]])
+  })
+
   it('links each scenario to its Data step and names the alias it binds', async () => {
     await act(async () => root.render(<SharedAssetUsedBy kind="scenario" projectId="p1" none="Unused" uses={[{ id: 's1', name: 'Checkout run', alias: 'customers' }, { id: 's2', name: 'Old run', alias: 'users', archived: true }]} />))
     expect(container.querySelector('ul')?.getAttribute('aria-label')).toBe('Used by 2 scenarios')

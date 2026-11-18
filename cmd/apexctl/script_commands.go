@@ -356,8 +356,8 @@ func validateScriptFile(path string) scriptValidationResult {
 	}
 }
 
-// scriptDataPoolNote names the datasets that link data pools, which runs
-// refuse: they cannot read data pool links yet.
+// scriptDataPoolNote names the datasets that link data pools. A local run
+// refuses them; the controller copies their rows into a test or replay.
 func scriptDataPoolNote(script *dsl.Script, rc *engine.RedactionConfig) string {
 	links := dsl.ScriptDataPoolLinks(script)
 	if len(links) == 0 {
@@ -368,9 +368,9 @@ func scriptDataPoolNote(script *dsl.Script, rc *engine.RedactionConfig) string {
 		names[i] = scrubCLIText(link.Name, rc)
 	}
 	if len(names) == 1 {
-		return fmt.Sprintf("%s links a data pool; runs cannot read data pool links yet", names[0])
+		return fmt.Sprintf("%s links a data pool, whose rows only a controller can read; run the script as a test or replay there", names[0])
 	}
-	return fmt.Sprintf("%s link data pools; runs cannot read data pool links yet", strings.Join(names, ", "))
+	return fmt.Sprintf("%s link data pools, whose rows only a controller can read; run the script as a test or replay there", strings.Join(names, ", "))
 }
 
 func scrubCLIURLOrText(raw string, rc *engine.RedactionConfig) string {

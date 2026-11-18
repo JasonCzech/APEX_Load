@@ -818,7 +818,9 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
 
   const handleSave = async (destination: ImportSaveDestination = 'stay') => {
     if (savedResult) return
-    const publish = (result: ImportedSaveResult) => publishSaved(result, destination)
+    // Each dataset whose data pool link must be chosen again, as the save answered.
+    let saveWarnings: string[] = []
+    const publish = (result: ImportedSaveResult) => publishSaved(saveWarnings.length > 0 ? { ...result, warnings: saveWarnings } : result, destination)
     const sourceGeneration = reviewGenerationRef.current
     const sourceProjectId = reviewProjectIdRef.current
     const sourceResult = latestResultRef.current
@@ -861,6 +863,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
           source_profile: 'sample',
           ...(updateTargets ? { update_targets: updateTargets } : {}),
         })
+        saveWarnings = response.warnings || []
         if (response.count !== 1 || response.scripts.length !== 1) {
           throw new Error('The atomic sample import save did not return the stored script. Retry the same save to reconcile its result.')
         }

@@ -93,6 +93,9 @@ func prepareAuthoringSessionDraftWithImportTrust(
 	trustedImport bool,
 	options importreview.PreservedImportEditOptions,
 ) (*dsl.Script, bool) {
+	// An authoring draft is client content: it never carries an import's
+	// record of the links it wrote, which is server-owned.
+	stripImportLinkWrite(draft)
 	if err := validateJavaVMParameterSafety(draft); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, false
@@ -312,6 +315,7 @@ func (s *Server) replayCredentialPreservingAuthoringSessionCreate(
 	if req.Draft.Metadata != nil && req.Draft.Metadata.Import != nil {
 		sourceProfile = req.Draft.Metadata.Import.Source
 	}
+	stripImportLinkWrite(&req.Draft)
 	safeDraft, err := preparePersistentImportedLibraryScript(
 		&req.Draft,
 		nil,
@@ -874,6 +878,7 @@ func prepareAuthoringSessionForPersistence(session *storage.AuthoringSession) er
 	if session == nil {
 		return nil
 	}
+	stripImportLinkWrite(session.Draft)
 	session.ReviewState = preserveAuthoringSessionCreateIdempotency(
 		session.ReviewState,
 		projectAuthoringReviewState(session.ReviewState),

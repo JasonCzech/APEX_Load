@@ -107,6 +107,7 @@ func (s *Server) handleAttestBridgedBrowserRecordingImport(w http.ResponseWriter
 
 	scripts := make([]*dsl.Script, len(req.Scripts))
 	scriptValues := make([]any, len(req.Scripts))
+	var linkWarnings []string
 	for index := range req.Scripts {
 		script := &req.Scripts[index]
 		if strings.TrimSpace(script.ProjectID) != "" &&
@@ -132,6 +133,9 @@ func (s *Server) handleAttestBridgedBrowserRecordingImport(w http.ResponseWriter
 		// A token issued by the local agent has no authority on this server and
 		// must not consume capacity or accidentally collide with a remote token.
 		stripImportDraftAttestation(script)
+		// Nor does an import's record of the links it wrote: it is this
+		// server's own retry state, never a client's.
+		stripImportLinkWrite(script)
 		if script.Metadata == nil {
 			script.Metadata = &dsl.ScriptMetadata{}
 		}
@@ -161,10 +165,14 @@ func (s *Server) handleAttestBridgedBrowserRecordingImport(w http.ResponseWriter
 			writeError(w, http.StatusBadRequest, "browser recording review metadata is invalid")
 			return
 		}
-		if err := validateScriptPlacement(s.store, script); err != nil {
+		if err := validateScriptFolderProject(s.store, script); err != nil {
 			writeScriptPlacementError(w, err)
 			return
 		}
+		// A recording handed over from another controller may link that
+		// controller's data pools: relink it here, as every import is, rather
+		// than refusing it.
+		linkWarnings = append(linkWarnings, scriptLinkWarnings(script.Name, clearUnresolvedDataPoolLinks(s.store, script, nil))...)
 		if err := validateJavaVMParameterSafety(script); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -178,8 +186,9 @@ func (s *Server) handleAttestBridgedBrowserRecordingImport(w http.ResponseWriter
 	}
 
 	response := s.newScriptImportResponseWithSourceSecrets(r, scriptImportResponseOptions{
-		Script:  scripts[0],
-		Scripts: scriptValues,
+		Script:   scripts[0],
+		Scripts:  scriptValues,
+		Warnings: linkWarnings,
 	})
 	writeScriptImportResponse(w, http.StatusOK, response)
 }

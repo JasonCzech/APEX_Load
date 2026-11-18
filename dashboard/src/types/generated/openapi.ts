@@ -217,10 +217,12 @@ export interface components {
       "count": number;
       "created": boolean;
       "idempotent_replay": boolean;
+      "script_warnings"?: Array<Array<string>>;
       "scripts": Array<components["schemas"]["APEXScript"]>;
       "secret_migrations"?: Array<Record<string, unknown>>;
       "unconfigured_secret_names"?: Array<string>;
       "updated_script_ids"?: Array<string>;
+      "warnings"?: Array<string>;
     };
     "BrunoNativeCandidateExecutionPreflight": {
       "blockers"?: Array<string>;
@@ -35559,7 +35561,154 @@ export interface operations {
     responses: {
       "201": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "count": number;
+            "script_warnings": Array<Array<string>>;
+            "scripts": Array<({
+              "activity"?: ({
+                "creator"?: (Record<string, unknown>) | null;
+                "last_archive"?: (Record<string, unknown>) | null;
+                "last_modifier"?: (Record<string, unknown>) | null;
+              }) | null;
+              "archived_at"?: (string) | null;
+              "associated_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "associated_scenarios"?: Array<{
+                "id": string;
+                "name": string;
+              }>;
+              "authoring_health"?: ({
+                "inputs": Array<Record<string, unknown>>;
+                "score": number;
+                "status": string;
+              }) | null;
+              "authoring_projection"?: ({
+                "content_revision": string;
+                "folder_id": (string) | null;
+                "id": string;
+                "library_placement": {
+                  "application_id": (string) | null;
+                  "release_ids": Array<string>;
+                };
+                "project_id": string;
+                "projection_version": string;
+                "script": {
+                  "actions": Array<Record<string, unknown>>;
+                  "config": Record<string, unknown>;
+                  "data_sources"?: Array<Record<string, unknown>>;
+                  "folder_id"?: (string) | null;
+                  "generated_by"?: string;
+                  "generated_from"?: string;
+                  "goal_config"?: (Record<string, unknown>) | null;
+                  "id": string;
+                  "init"?: Array<Record<string, unknown>>;
+                  "metadata"?: (Record<string, unknown>) | null;
+                  "name": string;
+                  "parameters"?: Array<Record<string, unknown>>;
+                  "project_id"?: string;
+                  "protocol": string;
+                  "ref_key"?: string;
+                  "teardown"?: Array<Record<string, unknown>>;
+                  "version": string;
+                };
+              }) | null;
+              "content_revision"?: string;
+              "created_at": string;
+              "folder_id"?: (string) | null;
+              "id": string;
+              "last_run_at"?: (string) | null;
+              "library_assignment"?: ({
+                "application": ({
+                  "id": string;
+                  "name": string;
+                }) | null;
+                "releases": Array<Record<string, unknown>>;
+                "revision": number;
+              }) | null;
+              "name": string;
+              "project_id"?: string;
+              "protocol": string;
+              "ref_key"?: string;
+              "scenario_count"?: number;
+              "scenario_run_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "script": ({
+                "actions": Array<Record<string, unknown>>;
+                "archived_at"?: (string) | null;
+                "config": {
+                  "appium"?: Record<string, unknown>;
+                  "base_url": string;
+                  "browser"?: Record<string, unknown>;
+                  "browser_emulation"?: (Record<string, unknown>) | null;
+                  "bruno"?: Record<string, unknown>;
+                  "database"?: Record<string, unknown>;
+                  "error_handling"?: Record<string, unknown>;
+                  "eventhubs"?: Record<string, unknown>;
+                  "grpc"?: Record<string, unknown>;
+                  "http"?: Record<string, unknown>;
+                  "java_http"?: Record<string, unknown>;
+                  "java_vuser"?: Record<string, unknown>;
+                  "jmeter"?: (Record<string, unknown>) | null;
+                  "jms"?: Record<string, unknown>;
+                  "kafka"?: Record<string, unknown>;
+                  "log"?: Record<string, unknown>;
+                  "native_services"?: (Record<string, unknown>) | null;
+                  "network"?: Record<string, unknown>;
+                  "observability"?: Record<string, unknown>;
+                  "pacing"?: Record<string, unknown>;
+                  "results"?: Record<string, unknown>;
+                  "run_logic"?: Record<string, unknown>;
+                  "sampler_schedules"?: Array<Record<string, unknown>>;
+                  "sapgui"?: Record<string, unknown>;
+                  "soap"?: Record<string, unknown>;
+                  "think_time"?: Record<string, unknown>;
+                  "web_runtime"?: Record<string, unknown>;
+                  "websocket"?: Record<string, unknown>;
+                };
+                "created_at"?: string;
+                "data_sources"?: Array<Record<string, unknown>>;
+                "folder_id"?: (string) | null;
+                "generated_by"?: string;
+                "generated_from"?: string;
+                "goal_config"?: ({
+                  "max_avg_server_processing_ms"?: (number) | null;
+                  "max_avg_transfer_ms"?: (number) | null;
+                  "max_error_count"?: (number) | null;
+                  "max_error_pct"?: (number) | null;
+                  "max_vusers"?: (number) | null;
+                  "min_vusers"?: (number) | null;
+                  "p95_latency_ms"?: (number) | null;
+                  "sla_breach_window"?: string;
+                  "stop_on_max_errors"?: boolean;
+                  "stop_on_sla_breach"?: boolean;
+                  "target_average_tps"?: (number) | null;
+                  "transaction_rules"?: Array<Record<string, unknown>>;
+                }) | null;
+                "id": string;
+                "init"?: Array<Record<string, unknown>>;
+                "metadata"?: ({
+                  "import"?: (Record<string, unknown>) | null;
+                  "runtime_policy"?: (Record<string, unknown>) | null;
+                }) | null;
+                "name": string;
+                "parameters"?: Array<Record<string, unknown>>;
+                "project_id"?: string;
+                "protocol": string;
+                "ref_key"?: string;
+                "teardown"?: Array<Record<string, unknown>>;
+                "updated_at"?: string;
+                "version": string;
+              }) | null;
+              "version": string;
+            }) | null>;
+            "warnings": Array<string>;
+          };
         };
       };
       "400": {
@@ -36237,7 +36386,154 @@ export interface operations {
     responses: {
       "201": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "count": number;
+            "script_warnings": Array<Array<string>>;
+            "scripts": Array<({
+              "activity"?: ({
+                "creator"?: (Record<string, unknown>) | null;
+                "last_archive"?: (Record<string, unknown>) | null;
+                "last_modifier"?: (Record<string, unknown>) | null;
+              }) | null;
+              "archived_at"?: (string) | null;
+              "associated_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "associated_scenarios"?: Array<{
+                "id": string;
+                "name": string;
+              }>;
+              "authoring_health"?: ({
+                "inputs": Array<Record<string, unknown>>;
+                "score": number;
+                "status": string;
+              }) | null;
+              "authoring_projection"?: ({
+                "content_revision": string;
+                "folder_id": (string) | null;
+                "id": string;
+                "library_placement": {
+                  "application_id": (string) | null;
+                  "release_ids": Array<string>;
+                };
+                "project_id": string;
+                "projection_version": string;
+                "script": {
+                  "actions": Array<Record<string, unknown>>;
+                  "config": Record<string, unknown>;
+                  "data_sources"?: Array<Record<string, unknown>>;
+                  "folder_id"?: (string) | null;
+                  "generated_by"?: string;
+                  "generated_from"?: string;
+                  "goal_config"?: (Record<string, unknown>) | null;
+                  "id": string;
+                  "init"?: Array<Record<string, unknown>>;
+                  "metadata"?: (Record<string, unknown>) | null;
+                  "name": string;
+                  "parameters"?: Array<Record<string, unknown>>;
+                  "project_id"?: string;
+                  "protocol": string;
+                  "ref_key"?: string;
+                  "teardown"?: Array<Record<string, unknown>>;
+                  "version": string;
+                };
+              }) | null;
+              "content_revision"?: string;
+              "created_at": string;
+              "folder_id"?: (string) | null;
+              "id": string;
+              "last_run_at"?: (string) | null;
+              "library_assignment"?: ({
+                "application": ({
+                  "id": string;
+                  "name": string;
+                }) | null;
+                "releases": Array<Record<string, unknown>>;
+                "revision": number;
+              }) | null;
+              "name": string;
+              "project_id"?: string;
+              "protocol": string;
+              "ref_key"?: string;
+              "scenario_count"?: number;
+              "scenario_run_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "script": ({
+                "actions": Array<Record<string, unknown>>;
+                "archived_at"?: (string) | null;
+                "config": {
+                  "appium"?: Record<string, unknown>;
+                  "base_url": string;
+                  "browser"?: Record<string, unknown>;
+                  "browser_emulation"?: (Record<string, unknown>) | null;
+                  "bruno"?: Record<string, unknown>;
+                  "database"?: Record<string, unknown>;
+                  "error_handling"?: Record<string, unknown>;
+                  "eventhubs"?: Record<string, unknown>;
+                  "grpc"?: Record<string, unknown>;
+                  "http"?: Record<string, unknown>;
+                  "java_http"?: Record<string, unknown>;
+                  "java_vuser"?: Record<string, unknown>;
+                  "jmeter"?: (Record<string, unknown>) | null;
+                  "jms"?: Record<string, unknown>;
+                  "kafka"?: Record<string, unknown>;
+                  "log"?: Record<string, unknown>;
+                  "native_services"?: (Record<string, unknown>) | null;
+                  "network"?: Record<string, unknown>;
+                  "observability"?: Record<string, unknown>;
+                  "pacing"?: Record<string, unknown>;
+                  "results"?: Record<string, unknown>;
+                  "run_logic"?: Record<string, unknown>;
+                  "sampler_schedules"?: Array<Record<string, unknown>>;
+                  "sapgui"?: Record<string, unknown>;
+                  "soap"?: Record<string, unknown>;
+                  "think_time"?: Record<string, unknown>;
+                  "web_runtime"?: Record<string, unknown>;
+                  "websocket"?: Record<string, unknown>;
+                };
+                "created_at"?: string;
+                "data_sources"?: Array<Record<string, unknown>>;
+                "folder_id"?: (string) | null;
+                "generated_by"?: string;
+                "generated_from"?: string;
+                "goal_config"?: ({
+                  "max_avg_server_processing_ms"?: (number) | null;
+                  "max_avg_transfer_ms"?: (number) | null;
+                  "max_error_count"?: (number) | null;
+                  "max_error_pct"?: (number) | null;
+                  "max_vusers"?: (number) | null;
+                  "min_vusers"?: (number) | null;
+                  "p95_latency_ms"?: (number) | null;
+                  "sla_breach_window"?: string;
+                  "stop_on_max_errors"?: boolean;
+                  "stop_on_sla_breach"?: boolean;
+                  "target_average_tps"?: (number) | null;
+                  "transaction_rules"?: Array<Record<string, unknown>>;
+                }) | null;
+                "id": string;
+                "init"?: Array<Record<string, unknown>>;
+                "metadata"?: ({
+                  "import"?: (Record<string, unknown>) | null;
+                  "runtime_policy"?: (Record<string, unknown>) | null;
+                }) | null;
+                "name": string;
+                "parameters"?: Array<Record<string, unknown>>;
+                "project_id"?: string;
+                "protocol": string;
+                "ref_key"?: string;
+                "teardown"?: Array<Record<string, unknown>>;
+                "updated_at"?: string;
+                "version": string;
+              }) | null;
+              "version": string;
+            }) | null>;
+            "warnings": Array<string>;
+          };
         };
       };
       "400": {
@@ -41902,7 +42198,17 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -46518,11 +46824,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -56985,11 +57293,21 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+                "rows_revision"?: string;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -63642,6 +63960,11 @@ export interface operations {
       "path": {
         "id": string;
       };
+      "query"?: {
+        "if_columns"?: string;
+        "if_rows_revision"?: string;
+        "if_updated_at"?: string;
+      };
     };
     requestBody?: never;
     responses: {
@@ -63661,6 +63984,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -71872,11 +72200,21 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+                "rows_revision"?: string;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -72764,6 +73102,7 @@ export interface operations {
                 "pool_name"?: string;
                 "project_table_id"?: string;
                 "reads_each_iteration"?: boolean;
+                "replaced_source_type"?: string;
                 "replaces_script_source"?: boolean;
                 "source": string;
                 "strategy"?: string;
@@ -81323,6 +81662,7 @@ export interface operations {
         "cursor"?: string;
         "limit"?: number;
         "offset"?: number;
+        "run_columns"?: string;
       };
     };
     requestBody?: never;
@@ -81356,6 +81696,14 @@ export interface operations {
               "updated_at": string;
               "version": number;
             }) | null>;
+            "run_columns"?: ({
+              "active_rows": number;
+              "columns": Array<string>;
+              "complete": boolean;
+              "empty_columns": Array<string>;
+              "row_columns": Array<string>;
+              "scanned_rows": number;
+            }) | null;
             "total": number;
           };
         };
@@ -90981,11 +91329,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -95279,11 +95629,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -96499,11 +96851,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -103328,11 +103682,13 @@ export interface operations {
                   "iteration_override"?: (number) | null;
                   "iteration_override_known"?: boolean;
                   "iterations"?: (number) | null;
+                  "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
+                  "replaced_script_source_types"?: Record<string, string>;
                   "replaced_script_sources"?: Array<string>;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
@@ -103881,11 +104237,13 @@ export interface operations {
                   "iteration_override"?: (number) | null;
                   "iteration_override_known"?: boolean;
                   "iterations"?: (number) | null;
+                  "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
                   "ramp_up"?: string;
+                  "replaced_script_source_types"?: Record<string, string>;
                   "replaced_script_sources"?: Array<string>;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
@@ -114078,11 +114436,21 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+                "rows_revision"?: string;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -122226,6 +122594,7 @@ export interface operations {
                 "pool_name"?: string;
                 "project_table_id"?: string;
                 "reads_each_iteration"?: boolean;
+                "replaced_source_type"?: string;
                 "replaces_script_source"?: boolean;
                 "source": string;
                 "strategy"?: string;
@@ -122518,11 +122887,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -123232,11 +123603,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -125838,6 +126211,9 @@ export interface operations {
           "dry_run"?: string;
           "file": string;
           "header"?: string;
+          "if_columns"?: string;
+          "if_rows_revision"?: string;
+          "if_updated_at"?: string;
           "mode"?: string;
           [key: string]: unknown;
         };
@@ -143006,11 +143382,21 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+                "rows_revision"?: string;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -164943,11 +165329,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -167840,11 +168228,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -170737,11 +171127,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -173634,11 +174026,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -176531,11 +176925,13 @@ export interface operations {
                 "iteration_override"?: (number) | null;
                 "iteration_override_known"?: boolean;
                 "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
                 "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -183054,11 +183450,21 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+                "rows_revision"?: string;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -194453,7 +194859,154 @@ export interface operations {
     responses: {
       "201": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "count": number;
+            "script_warnings": Array<Array<string>>;
+            "scripts": Array<({
+              "activity"?: ({
+                "creator"?: (Record<string, unknown>) | null;
+                "last_archive"?: (Record<string, unknown>) | null;
+                "last_modifier"?: (Record<string, unknown>) | null;
+              }) | null;
+              "archived_at"?: (string) | null;
+              "associated_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "associated_scenarios"?: Array<{
+                "id": string;
+                "name": string;
+              }>;
+              "authoring_health"?: ({
+                "inputs": Array<Record<string, unknown>>;
+                "score": number;
+                "status": string;
+              }) | null;
+              "authoring_projection"?: ({
+                "content_revision": string;
+                "folder_id": (string) | null;
+                "id": string;
+                "library_placement": {
+                  "application_id": (string) | null;
+                  "release_ids": Array<string>;
+                };
+                "project_id": string;
+                "projection_version": string;
+                "script": {
+                  "actions": Array<Record<string, unknown>>;
+                  "config": Record<string, unknown>;
+                  "data_sources"?: Array<Record<string, unknown>>;
+                  "folder_id"?: (string) | null;
+                  "generated_by"?: string;
+                  "generated_from"?: string;
+                  "goal_config"?: (Record<string, unknown>) | null;
+                  "id": string;
+                  "init"?: Array<Record<string, unknown>>;
+                  "metadata"?: (Record<string, unknown>) | null;
+                  "name": string;
+                  "parameters"?: Array<Record<string, unknown>>;
+                  "project_id"?: string;
+                  "protocol": string;
+                  "ref_key"?: string;
+                  "teardown"?: Array<Record<string, unknown>>;
+                  "version": string;
+                };
+              }) | null;
+              "content_revision"?: string;
+              "created_at": string;
+              "folder_id"?: (string) | null;
+              "id": string;
+              "last_run_at"?: (string) | null;
+              "library_assignment"?: ({
+                "application": ({
+                  "id": string;
+                  "name": string;
+                }) | null;
+                "releases": Array<Record<string, unknown>>;
+                "revision": number;
+              }) | null;
+              "name": string;
+              "project_id"?: string;
+              "protocol": string;
+              "ref_key"?: string;
+              "scenario_count"?: number;
+              "scenario_run_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "script": ({
+                "actions": Array<Record<string, unknown>>;
+                "archived_at"?: (string) | null;
+                "config": {
+                  "appium"?: Record<string, unknown>;
+                  "base_url": string;
+                  "browser"?: Record<string, unknown>;
+                  "browser_emulation"?: (Record<string, unknown>) | null;
+                  "bruno"?: Record<string, unknown>;
+                  "database"?: Record<string, unknown>;
+                  "error_handling"?: Record<string, unknown>;
+                  "eventhubs"?: Record<string, unknown>;
+                  "grpc"?: Record<string, unknown>;
+                  "http"?: Record<string, unknown>;
+                  "java_http"?: Record<string, unknown>;
+                  "java_vuser"?: Record<string, unknown>;
+                  "jmeter"?: (Record<string, unknown>) | null;
+                  "jms"?: Record<string, unknown>;
+                  "kafka"?: Record<string, unknown>;
+                  "log"?: Record<string, unknown>;
+                  "native_services"?: (Record<string, unknown>) | null;
+                  "network"?: Record<string, unknown>;
+                  "observability"?: Record<string, unknown>;
+                  "pacing"?: Record<string, unknown>;
+                  "results"?: Record<string, unknown>;
+                  "run_logic"?: Record<string, unknown>;
+                  "sampler_schedules"?: Array<Record<string, unknown>>;
+                  "sapgui"?: Record<string, unknown>;
+                  "soap"?: Record<string, unknown>;
+                  "think_time"?: Record<string, unknown>;
+                  "web_runtime"?: Record<string, unknown>;
+                  "websocket"?: Record<string, unknown>;
+                };
+                "created_at"?: string;
+                "data_sources"?: Array<Record<string, unknown>>;
+                "folder_id"?: (string) | null;
+                "generated_by"?: string;
+                "generated_from"?: string;
+                "goal_config"?: ({
+                  "max_avg_server_processing_ms"?: (number) | null;
+                  "max_avg_transfer_ms"?: (number) | null;
+                  "max_error_count"?: (number) | null;
+                  "max_error_pct"?: (number) | null;
+                  "max_vusers"?: (number) | null;
+                  "min_vusers"?: (number) | null;
+                  "p95_latency_ms"?: (number) | null;
+                  "sla_breach_window"?: string;
+                  "stop_on_max_errors"?: boolean;
+                  "stop_on_sla_breach"?: boolean;
+                  "target_average_tps"?: (number) | null;
+                  "transaction_rules"?: Array<Record<string, unknown>>;
+                }) | null;
+                "id": string;
+                "init"?: Array<Record<string, unknown>>;
+                "metadata"?: ({
+                  "import"?: (Record<string, unknown>) | null;
+                  "runtime_policy"?: (Record<string, unknown>) | null;
+                }) | null;
+                "name": string;
+                "parameters"?: Array<Record<string, unknown>>;
+                "project_id"?: string;
+                "protocol": string;
+                "ref_key"?: string;
+                "teardown"?: Array<Record<string, unknown>>;
+                "updated_at"?: string;
+                "version": string;
+              }) | null;
+              "version": string;
+            }) | null>;
+            "warnings": Array<string>;
+          };
         };
       };
       "400": {
@@ -195252,7 +195805,938 @@ export interface operations {
     responses: {
       "201": {
         content: {
-          "application/json": Record<string, unknown>;
+          "application/json": {
+            "count": number;
+            "scenario": ({
+              "activity"?: ({
+                "creator"?: ({
+                  "action": string;
+                  "actor_display_name"?: string;
+                  "actor_subject": string;
+                  "actor_type": string;
+                  "changed_fields"?: Array<string>;
+                  "created_at": string;
+                  "deleted"?: boolean;
+                  "id": string;
+                  "initiated_by"?: string;
+                  "project_id": string;
+                  "resource_id": string;
+                  "resource_name": string;
+                  "resource_type": string;
+                  "status": string;
+                }) | null;
+                "last_archive"?: ({
+                  "action": string;
+                  "actor_display_name"?: string;
+                  "actor_subject": string;
+                  "actor_type": string;
+                  "changed_fields"?: Array<string>;
+                  "created_at": string;
+                  "deleted"?: boolean;
+                  "id": string;
+                  "initiated_by"?: string;
+                  "project_id": string;
+                  "resource_id": string;
+                  "resource_name": string;
+                  "resource_type": string;
+                  "status": string;
+                }) | null;
+                "last_modifier"?: ({
+                  "action": string;
+                  "actor_display_name"?: string;
+                  "actor_subject": string;
+                  "actor_type": string;
+                  "changed_fields"?: Array<string>;
+                  "created_at": string;
+                  "deleted"?: boolean;
+                  "id": string;
+                  "initiated_by"?: string;
+                  "project_id": string;
+                  "resource_id": string;
+                  "resource_name": string;
+                  "resource_type": string;
+                  "status": string;
+                }) | null;
+              }) | null;
+              "archived_at"?: (string) | null;
+              "assignment"?: ({
+                "failover_policy"?: string;
+                "java_host"?: ({
+                  "preparation_ms": number;
+                  "profile_id": string;
+                  "run_lifetime_ms": number;
+                }) | null;
+                "load_zone_weights"?: Record<string, number>;
+                "mode"?: string;
+                "pool_id"?: string;
+                "recovery_spare_vusers"?: number;
+                "region_weights"?: Record<string, number>;
+                "required_labels"?: Record<string, string>;
+                "selected_targets"?: Array<string>;
+                "shard_strategy"?: string;
+                "sharing_mode"?: string;
+                "source_affinity"?: string;
+                "tolerate_generator_loss"?: boolean;
+              }) | null;
+              "associated_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "authoring_projection"?: ({
+                "content_revision": string;
+                "id": string;
+                "library_placement": {
+                  "application_id": (string) | null;
+                  "release_ids": Array<string>;
+                };
+                "monitor_selection": {
+                  "sources": Array<Record<string, unknown>>;
+                };
+                "project_id": string;
+                "projection_version": string;
+                "scenario": {
+                  "assignment"?: (Record<string, unknown>) | null;
+                  "data_pools": Array<Record<string, unknown>>;
+                  "duration": string;
+                  "goal_config"?: (Record<string, unknown>) | null;
+                  "groups": Array<Record<string, unknown>>;
+                  "id": string;
+                  "joint_evidence"?: (Record<string, unknown>) | null;
+                  "name": string;
+                  "project_id": string;
+                  "ref_key"?: string;
+                  "resource_baseline"?: boolean;
+                  "runtime_settings"?: (Record<string, unknown>) | null;
+                  "runtime_settings_issues"?: Array<string>;
+                  "scenario_mode"?: string;
+                  "script_shakeout"?: boolean;
+                  "start_delay"?: string;
+                  "telemetry_acceptance_policy_id"?: string;
+                  "telemetry_budget_policy_id"?: string;
+                  "termination_mode"?: string;
+                  "traffic_profile"?: (Record<string, unknown>) | null;
+                  "workload_shape_id"?: string;
+                };
+              }) | null;
+              "content_revision"?: string;
+              "created_at": string;
+              "data_pools"?: Array<{
+                "access_mode": string;
+                "alias": string;
+                "created_at"?: string;
+                "id": string;
+                "live_options"?: ({
+                  "columns"?: Array<string>;
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "retry_window_ms"?: number;
+                  "seed_policy"?: string;
+                  "seed_run_id"?: string;
+                  "wait_ms"?: number;
+                }) | null;
+                "pool_id": string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "scenario_id"?: string;
+                "scope"?: string;
+                "selection_strategy": string;
+                "updated_at"?: string;
+              }>;
+              "duration": string;
+              "goal_config"?: ({
+                "early_stop"?: ({
+                  "breach_window": string;
+                  "enabled": boolean;
+                  "error_rate_pct": number;
+                }) | null;
+                "llm_slo_e2e_ms"?: (number) | null;
+                "llm_slo_tpot_ms"?: (number) | null;
+                "llm_slo_ttft_ms"?: (number) | null;
+                "max_avg_server_processing_ms"?: (number) | null;
+                "max_avg_transfer_ms"?: (number) | null;
+                "max_cls"?: (number) | null;
+                "max_dead_letter_rate_pct"?: (number) | null;
+                "max_end_to_end_latency_ms"?: (number) | null;
+                "max_error_count"?: (number) | null;
+                "max_error_pct"?: (number) | null;
+                "max_inp_ms"?: (number) | null;
+                "max_lcp_ms"?: (number) | null;
+                "max_llm_p95_tpot_ms"?: (number) | null;
+                "max_llm_p95_ttft_ms"?: (number) | null;
+                "max_llm_throttle_rate_pct"?: (number) | null;
+                "max_partition_skew_pct"?: (number) | null;
+                "max_redelivery_rate_pct"?: (number) | null;
+                "max_throttled_requests"?: (number) | null;
+                "max_vusers"?: (number) | null;
+                "min_llm_goodput_pct"?: (number) | null;
+                "min_llm_output_tokens_per_sec"?: (number) | null;
+                "min_vusers"?: (number) | null;
+                "monitor_rules"?: Array<{
+                  "backend"?: string;
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "end_offset_seconds"?: (number) | null;
+                  "entity_ids"?: Record<string, string>;
+                  "evaluation_mode"?: string;
+                  "evaluation_operation"?: string;
+                  "metric": string;
+                  "metric_id"?: string;
+                  "min_coverage_pct"?: number;
+                  "provider"?: string;
+                  "query_id"?: string;
+                  "require_freshness"?: boolean;
+                  "resolution_seconds"?: number;
+                  "severity"?: string;
+                  "source_id": string;
+                  "source_statistic"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "p95_latency_ms"?: (number) | null;
+                "sla_breach_window"?: string;
+                "stop_on_max_errors"?: boolean;
+                "stop_on_sla_breach"?: boolean;
+                "target_average_tps"?: (number) | null;
+                "transaction_response_time_sla_ms"?: (number) | null;
+                "transaction_rules"?: Array<{
+                  "comparator": string;
+                  "group"?: string;
+                  "iterations"?: string;
+                  "metric": string;
+                  "phase"?: string;
+                  "population"?: string;
+                  "protocol"?: string;
+                  "severity"?: string;
+                  "slo_e2e_ms"?: (number) | null;
+                  "slo_tpot_ms"?: (number) | null;
+                  "slo_ttft_ms"?: (number) | null;
+                  "threshold": number;
+                  "transaction": string;
+                }>;
+                "workload_shape_config"?: ({
+                  "capacity_sweep"?: (Record<string, unknown>) | null;
+                  "closed_vuser"?: (Record<string, unknown>) | null;
+                  "goal_driven"?: (Record<string, unknown>) | null;
+                  "stepped_ramp"?: (Record<string, unknown>) | null;
+                }) | null;
+              }) | null;
+              "id": string;
+              "ignored_runtime_fields"?: Array<string>;
+              "input_warnings"?: Array<{
+                "alias"?: string;
+                "code": string;
+                "field"?: string;
+                "group"?: string;
+                "layer"?: string;
+                "message": string;
+                "parameter"?: string;
+                "severity": string;
+              }>;
+              "joint_evidence"?: ({
+                "dimensions": Array<string>;
+                "population": string;
+              }) | null;
+              "last_run_at"?: (string) | null;
+              "last_run_ended_at"?: (string) | null;
+              "last_run_test_id"?: string;
+              "library_assignment"?: ({
+                "application": ({
+                  "id": string;
+                  "name": string;
+                }) | null;
+                "releases": Array<{
+                  "application_id": string;
+                  "archived_at"?: (string) | null;
+                  "id": string;
+                  "name": string;
+                }>;
+                "revision": number;
+              }) | null;
+              "name": string;
+              "project_id"?: string;
+              "ref_key"?: string;
+              "resource_baseline"?: boolean;
+              "result_count"?: number;
+              "runtime_settings"?: ({
+                "appium"?: ({
+                  "capabilities"?: Record<string, unknown>;
+                  "element_timeout_ms"?: number;
+                  "server_url"?: string;
+                  "session_timeout_ms"?: number;
+                }) | null;
+                "auto_transactions"?: string;
+                "base_url"?: string;
+                "browser"?: ({
+                  "device_profile"?: string;
+                  "headless"?: (boolean) | null;
+                  "orientation"?: string;
+                  "touch_mode"?: (boolean) | null;
+                }) | null;
+                "browser_config"?: ({
+                  "available_screen_height"?: number;
+                  "available_screen_width"?: number;
+                  "cache_content_urls"?: (boolean) | null;
+                  "cache_enabled"?: (boolean) | null;
+                  "capture_document_metrics"?: (boolean) | null;
+                  "capture_interactions"?: (boolean) | null;
+                  "capture_screenshots"?: string;
+                  "check_newer_versions"?: (boolean) | null;
+                  "client_certificates"?: Array<Record<string, unknown>>;
+                  "client_metrics"?: (boolean) | null;
+                  "device_profile"?: string;
+                  "download_resources"?: string;
+                  "engine"?: string;
+                  "ept_calibration"?: (boolean) | null;
+                  "experience_canary"?: boolean;
+                  "geolocation"?: Record<string, unknown>;
+                  "har_artifact_dir"?: string;
+                  "har_capture"?: string;
+                  "har_capture_policy"?: string;
+                  "har_sla_threshold_ms"?: number;
+                  "headless"?: (boolean) | null;
+                  "http_credentials"?: Record<string, unknown>;
+                  "locale"?: string;
+                  "new_user_per_iteration"?: (boolean) | null;
+                  "orientation"?: string;
+                  "proxy"?: Record<string, unknown>;
+                  "quic"?: string;
+                  "review_policy"?: Record<string, unknown>;
+                  "session"?: (Record<string, unknown>) | null;
+                  "slow_mo_ms"?: number;
+                  "storage_state"?: string;
+                  "system_language"?: string;
+                  "timezone"?: string;
+                  "touch_mode"?: (boolean) | null;
+                  "traceparent"?: (boolean) | null;
+                  "user_agent"?: string;
+                  "viewport"?: Record<string, unknown>;
+                }) | null;
+                "browser_emulation"?: ({
+                  "browser_type"?: string;
+                  "browser_version"?: string;
+                  "cache"?: (Record<string, unknown>) | null;
+                  "custom_user_agent"?: string;
+                  "language"?: string;
+                  "mode"?: string;
+                  "platform"?: string;
+                }) | null;
+                "database"?: ({
+                  "conn_max_lifetime_ms"?: number;
+                  "driver"?: string;
+                  "dsn"?: string;
+                  "dsn_secret"?: string;
+                  "max_idle_conns"?: number;
+                  "max_open_conns"?: number;
+                  "max_rows"?: number;
+                  "query_timeout_ms"?: number;
+                  "read_only"?: boolean;
+                  "rollback_on_teardown"?: boolean;
+                }) | null;
+                "env"?: Record<string, string>;
+                "error_handling"?: ({
+                  "continue_on_error"?: (boolean) | null;
+                  "fail_transaction_on_error_message"?: (boolean) | null;
+                  "honor_retry_after"?: boolean;
+                  "max_retries"?: number;
+                  "retry_after_max_ms"?: number;
+                  "retry_backoff"?: string;
+                  "retry_delay_ms"?: number;
+                  "retry_on"?: Array<string>;
+                  "snapshot_on_error"?: boolean;
+                }) | null;
+                "eventhubs"?: ({
+                  "auth_type"?: string;
+                  "checkpoint_container_url"?: string;
+                  "connection_string"?: string;
+                  "connection_string_secret"?: string;
+                  "consumer_group"?: string;
+                  "consumer_mode"?: string;
+                  "event_hub"?: string;
+                  "mock"?: boolean;
+                  "namespace"?: string;
+                  "observe_partition_tail"?: boolean;
+                  "owner_level"?: (number) | null;
+                  "partition_id"?: string;
+                  "partition_key"?: string;
+                  "processor_max_partitions"?: number;
+                  "start_position"?: string;
+                  "tail_poll_interval_ms"?: number;
+                  "timeout_ms"?: number;
+                }) | null;
+                "grpc"?: ({
+                  "authority"?: string;
+                  "max_recv_msg_size"?: number;
+                  "metadata"?: Record<string, string>;
+                  "plain_text"?: boolean;
+                  "proto_files"?: Array<string>;
+                  "timeout_ms"?: number;
+                  "use_reflection"?: boolean;
+                }) | null;
+                "http"?: ({
+                  "accept_encoding"?: string;
+                  "accept_language"?: string;
+                  "aura_recorded_failures"?: string;
+                  "auth"?: Record<string, unknown>;
+                  "cache_enabled"?: (boolean) | null;
+                  "cache_excluded_mime_types"?: Array<string>;
+                  "cache_max_unused_iterations"?: number;
+                  "challenge_delay_ms"?: number;
+                  "clear_cookies_per_iteration"?: (boolean) | null;
+                  "connect_timeout_ms"?: number;
+                  "content_check_error_limit"?: number;
+                  "cookies_enabled"?: (boolean) | null;
+                  "default_header_list"?: Array<Record<string, unknown>>;
+                  "default_headers"?: Record<string, string>;
+                  "dns_cache"?: (boolean) | null;
+                  "fail_noncritical_resources"?: (boolean) | null;
+                  "html_excluded_mime_types"?: Array<string>;
+                  "html_parse_mode"?: string;
+                  "http_errors_as_warnings"?: (boolean) | null;
+                  "idle_timeout_ms"?: number;
+                  "ip_version"?: string;
+                  "keep_alive"?: (boolean) | null;
+                  "legacy_html_checks"?: (boolean) | null;
+                  "max_conns_per_host"?: number;
+                  "max_idle_conns"?: number;
+                  "max_meta_refresh"?: number;
+                  "max_redirects"?: (number) | null;
+                  "page_timeout_ms"?: number;
+                  "proxy"?: Record<string, unknown>;
+                  "proxy_mode"?: string;
+                  "quic"?: (Record<string, unknown>) | null;
+                  "receive_buffer_bytes"?: number;
+                  "request_timeout_ms"?: number;
+                  "resource_timeout_as_warning"?: (boolean) | null;
+                  "tls"?: Record<string, unknown>;
+                  "tls_timeout_ms"?: number;
+                  "traceparent"?: (boolean) | null;
+                  "traceparent_sampled"?: (boolean) | null;
+                  "user_agent"?: string;
+                  "version"?: string;
+                }) | null;
+                "iterations"?: (number) | null;
+                "java_http"?: ({
+                  "accept"?: string;
+                  "body_encoding"?: string;
+                  "codec"?: string;
+                  "content_type"?: string;
+                  "extractor_type"?: string;
+                  "helper_mode"?: string;
+                  "object_schema"?: string;
+                  "preserve_binary_result"?: boolean;
+                  "request_mapping"?: Record<string, string>;
+                  "response_mapping"?: Record<string, string>;
+                }) | null;
+                "java_vuser"?: ({
+                  "action_timeout_ms"?: number;
+                  "additional_vm_parameters"?: Array<string>;
+                  "classpath"?: Array<string>;
+                  "dedicated_class_loader"?: (boolean) | null;
+                  "jdk_home"?: string;
+                  "jdk_selection"?: string;
+                  "jvm_sharing"?: string;
+                  "param_left_brace"?: string;
+                  "param_right_brace"?: string;
+                  "skip_parameter_evaluation"?: (boolean) | null;
+                  "startup_timeout_ms"?: number;
+                  "use_xbootclasspath"?: (boolean) | null;
+                  "vusers_per_jvm"?: number;
+                }) | null;
+                "jms"?: ({
+                  "acknowledgement"?: string;
+                  "broker_url"?: string;
+                  "client_id"?: string;
+                  "delivery_mode"?: string;
+                  "destination"?: string;
+                  "destination_type"?: string;
+                  "message_vpn"?: string;
+                  "mock"?: boolean;
+                  "password"?: string;
+                  "properties"?: Record<string, string>;
+                  "provider"?: string;
+                  "reply_to"?: string;
+                  "subscription"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "username"?: string;
+                }) | null;
+                "kafka"?: ({
+                  "acks"?: string;
+                  "auto_offset_reset"?: string;
+                  "brokers"?: Array<string>;
+                  "client_id"?: string;
+                  "compression"?: string;
+                  "consumer_group"?: string;
+                  "consumer_transactions"?: boolean;
+                  "idempotence"?: string;
+                  "isolation_level"?: string;
+                  "max_message_bytes"?: number;
+                  "mock"?: boolean;
+                  "oauth"?: (Record<string, unknown>) | null;
+                  "oauth_scope"?: string;
+                  "partition_strategy"?: string;
+                  "partitions"?: number;
+                  "producer"?: (Record<string, unknown>) | null;
+                  "profile"?: string;
+                  "properties"?: Record<string, string>;
+                  "sasl_mechanism"?: string;
+                  "sasl_password"?: string;
+                  "sasl_password_secret"?: string;
+                  "sasl_username"?: string;
+                  "schema"?: string;
+                  "schema_id"?: number;
+                  "schema_registry_url"?: string;
+                  "security_protocol"?: string;
+                  "serialization"?: string;
+                  "subject"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "topic"?: string;
+                  "transactional_id"?: string;
+                }) | null;
+                "log"?: ({
+                  "error_buffer_bytes"?: number;
+                  "extended_options"?: Array<string>;
+                  "level"?: string;
+                  "max_response_bytes"?: number;
+                  "on_error_only"?: boolean;
+                  "redact_run_evidence"?: (boolean) | null;
+                }) | null;
+                "log_level"?: string;
+                "network"?: ({
+                  "address"?: string;
+                  "base_dn"?: string;
+                  "from"?: string;
+                  "host"?: string;
+                  "password"?: string;
+                  "port"?: number;
+                  "subprotocol"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: boolean;
+                  "to"?: Array<string>;
+                  "username"?: string;
+                }) | null;
+                "override_fields"?: Array<string>;
+                "pacing"?: ({
+                  "arrival_process"?: string;
+                  "burstiness"?: number;
+                  "delay_ms"?: number;
+                  "interval_ms"?: number;
+                  "max_delay_ms"?: number;
+                  "max_interval_ms"?: number;
+                  "min_delay_ms"?: number;
+                  "min_interval_ms"?: number;
+                  "quota"?: (Record<string, unknown>) | null;
+                  "rate_stages"?: Array<Record<string, unknown>>;
+                  "seed"?: (number) | null;
+                  "tps"?: number;
+                  "type": string;
+                }) | null;
+                "redaction_rules"?: Array<{
+                  "name"?: string;
+                  "pattern": string;
+                  "replacement"?: string;
+                }>;
+                "results"?: ({
+                  "csv_exports"?: Array<Record<string, unknown>>;
+                  "message_detail"?: (Record<string, unknown>) | null;
+                  "property_analytics"?: Array<Record<string, unknown>>;
+                  "protocol_mix"?: (Record<string, unknown>) | null;
+                }) | null;
+                "run_logic"?: ({
+                  "action_sequence"?: Array<string>;
+                  "auto_transactions"?: string;
+                  "block_scheduling"?: string;
+                  "blocks"?: Array<Record<string, unknown>>;
+                  "global_iterations"?: number;
+                  "iterations"?: number;
+                  "max_in_flight"?: number;
+                  "max_transactions"?: number;
+                  "termination_mode"?: string;
+                  "workload_model"?: string;
+                }) | null;
+                "soap"?: ({
+                  "fault_handling"?: Record<string, unknown>;
+                  "namespaces"?: Record<string, string>;
+                  "version"?: string;
+                  "ws_security"?: (Record<string, unknown>) | null;
+                }) | null;
+                "think_time"?: ({
+                  "distribution"?: string;
+                  "force"?: boolean;
+                  "ignore"?: boolean;
+                  "limit_ms"?: number;
+                  "max_ms"?: number;
+                  "max_percent"?: number;
+                  "mean_ms": number;
+                  "min_ms"?: number;
+                  "min_percent"?: number;
+                  "multiplier"?: number;
+                  "std_ms"?: number;
+                  "type": string;
+                }) | null;
+                "web_runtime"?: ({
+                  "additional_attributes"?: Record<string, string>;
+                  "content_checks"?: Array<Record<string, unknown>>;
+                  "data_formatting"?: Record<string, unknown>;
+                  "download_filters"?: Record<string, unknown>;
+                  "network_profiles"?: Array<Record<string, unknown>>;
+                  "network_simulation"?: Record<string, unknown>;
+                  "source_ips"?: Array<string>;
+                  "streaming"?: Record<string, unknown>;
+                }) | null;
+                "websocket"?: ({
+                  "callback_interval_ms"?: number;
+                  "compression"?: boolean;
+                  "max_message_size"?: number;
+                  "origin"?: string;
+                  "read_timeout_ms"?: number;
+                  "reconnect"?: (boolean) | null;
+                  "subprotocol"?: string;
+                  "write_timeout_ms"?: number;
+                }) | null;
+              }) | null;
+              "runtime_settings_issues"?: Array<string>;
+              "scenario_mode"?: string;
+              "schedules"?: Array<({
+                "analysis_policy_selections"?: unknown;
+                "approval_policy"?: string;
+                "availability_windows"?: Array<Record<string, unknown>>;
+                "blackout_windows"?: Array<Record<string, unknown>>;
+                "conflict_summary"?: string;
+                "created_at": string;
+                "cron_expr": string;
+                "disabled_from"?: (string) | null;
+                "disabled_until"?: (string) | null;
+                "enabled": boolean;
+                "governance"?: ({
+                  "policy_version"?: string;
+                  "quota_review": Record<string, unknown>;
+                  "rbac_review": Record<string, unknown>;
+                }) | null;
+                "id": string;
+                "last_error"?: string;
+                "last_occurrence"?: ({
+                  "approval_id"?: string;
+                  "conflict_summary"?: string;
+                  "created_at": string;
+                  "id": string;
+                  "materialized_at"?: (string) | null;
+                  "planned_at": string;
+                  "project_id"?: string;
+                  "reason_code"?: string;
+                  "revision"?: number;
+                  "scenario_id": string;
+                  "schedule_id": string;
+                  "schedule_revision"?: number;
+                  "status": string;
+                  "test_id"?: string;
+                  "updated_at": string;
+                }) | null;
+                "last_run_at"?: (string) | null;
+                "last_run_test_id"?: string;
+                "maintenance_windows"?: Array<Record<string, unknown>>;
+                "missed_run_policy"?: string;
+                "name": string;
+                "next_required_action"?: string;
+                "next_run_at"?: (string) | null;
+                "owner_display_name"?: string;
+                "owner_subject"?: string;
+                "pending_approval_id"?: string;
+                "project_id"?: string;
+                "release_id"?: string;
+                "revision"?: number;
+                "run_name_template"?: string;
+                "scenario_id": string;
+                "timeslot_id"?: string;
+                "timezone"?: string;
+                "updated_at": string;
+              }) | null>;
+              "script_count": number;
+              "script_shakeout"?: boolean;
+              "scripts": Array<{
+                "assignment"?: ({
+                  "failover_policy"?: string;
+                  "java_host"?: (Record<string, unknown>) | null;
+                  "load_zone_weights"?: Record<string, number>;
+                  "mode"?: string;
+                  "pool_id"?: string;
+                  "recovery_spare_vusers"?: number;
+                  "region_weights"?: Record<string, number>;
+                  "required_labels"?: Record<string, string>;
+                  "selected_targets"?: Array<string>;
+                  "shard_strategy"?: string;
+                  "sharing_mode"?: string;
+                  "source_affinity"?: string;
+                  "tolerate_generator_loss"?: boolean;
+                }) | null;
+                "initialization"?: string;
+                "iterations"?: (number) | null;
+                "name"?: string;
+                "order": number;
+                "parameter_overrides"?: Record<string, Record<string, unknown>>;
+                "protocol"?: string;
+                "ramp_down"?: string;
+                "ramp_up"?: string;
+                "role"?: string;
+                "runtime_settings"?: ({
+                  "appium"?: (Record<string, unknown>) | null;
+                  "auto_transactions"?: string;
+                  "base_url"?: string;
+                  "browser"?: (Record<string, unknown>) | null;
+                  "browser_config"?: (Record<string, unknown>) | null;
+                  "browser_emulation"?: (Record<string, unknown>) | null;
+                  "database"?: (Record<string, unknown>) | null;
+                  "env"?: Record<string, string>;
+                  "error_handling"?: (Record<string, unknown>) | null;
+                  "eventhubs"?: (Record<string, unknown>) | null;
+                  "grpc"?: (Record<string, unknown>) | null;
+                  "http"?: (Record<string, unknown>) | null;
+                  "iterations"?: (number) | null;
+                  "java_http"?: (Record<string, unknown>) | null;
+                  "java_vuser"?: (Record<string, unknown>) | null;
+                  "jms"?: (Record<string, unknown>) | null;
+                  "kafka"?: (Record<string, unknown>) | null;
+                  "log"?: (Record<string, unknown>) | null;
+                  "log_level"?: string;
+                  "network"?: (Record<string, unknown>) | null;
+                  "override_fields"?: Array<string>;
+                  "pacing"?: (Record<string, unknown>) | null;
+                  "redaction_rules"?: Array<Record<string, unknown>>;
+                  "results"?: (Record<string, unknown>) | null;
+                  "run_logic"?: (Record<string, unknown>) | null;
+                  "soap"?: (Record<string, unknown>) | null;
+                  "think_time"?: (Record<string, unknown>) | null;
+                  "web_runtime"?: (Record<string, unknown>) | null;
+                  "websocket"?: (Record<string, unknown>) | null;
+                }) | null;
+                "script_id": string;
+                "script_name"?: string;
+                "stages"?: Array<Record<string, unknown>>;
+                "start_offset"?: string;
+                "transaction_response_time_sla_ms"?: (number) | null;
+                "vusers": number;
+              }>;
+              "start_delay"?: string;
+              "telemetry_acceptance_policy_id"?: string;
+              "telemetry_budget_policy_id"?: string;
+              "termination_mode"?: string;
+              "traffic_profile"?: ({
+                "amplitude"?: {
+                  "mode"?: string;
+                  "value"?: number;
+                };
+                "gap_policy"?: string;
+                "interpolation": string;
+                "mappings": Array<{
+                  "art"?: (Record<string, unknown>) | null;
+                  "group_name": string;
+                  "peak_target": number;
+                  "points": Array<Record<string, unknown>>;
+                  "series_key": string;
+                  "series_name": string;
+                  "source"?: (Record<string, unknown>) | null;
+                  "source_duration"?: string;
+                  "source_end"?: string;
+                  "source_start"?: string;
+                }>;
+                "refreshed_at": string;
+                "runtime_target": string;
+                "sizing"?: ({
+                  "complete": boolean;
+                  "estimated_peak_vusers": number;
+                  "profile_peak_vusers": number;
+                  "recommended_generators"?: number;
+                  "static_peak_vusers": number;
+                  "suggested_max_vusers": number;
+                  "suggested_min_vusers": number;
+                }) | null;
+                "source": {
+                  "file"?: (Record<string, unknown>) | null;
+                  "kind": string;
+                  "name"?: string;
+                  "opensearch"?: (Record<string, unknown>) | null;
+                  "prometheus"?: (Record<string, unknown>) | null;
+                  "sources"?: Array<Record<string, unknown>>;
+                };
+                "source_duration": string;
+                "target_duration": string;
+                "value_semantics": string;
+                "version": number;
+                "warnings"?: Array<string>;
+                "window"?: {
+                  "duration"?: string;
+                  "end"?: string;
+                  "end_offset"?: string;
+                  "mode"?: string;
+                  "peak_scope"?: string;
+                  "start"?: string;
+                  "start_offset"?: string;
+                };
+              }) | null;
+              "updated_at": string;
+              "workload_shape_id"?: string;
+            }) | null;
+            "script_warnings": Array<Array<string>>;
+            "scripts": Array<({
+              "activity"?: ({
+                "creator"?: (Record<string, unknown>) | null;
+                "last_archive"?: (Record<string, unknown>) | null;
+                "last_modifier"?: (Record<string, unknown>) | null;
+              }) | null;
+              "archived_at"?: (string) | null;
+              "associated_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "associated_scenarios"?: Array<{
+                "id": string;
+                "name": string;
+              }>;
+              "authoring_health"?: ({
+                "inputs": Array<Record<string, unknown>>;
+                "score": number;
+                "status": string;
+              }) | null;
+              "authoring_projection"?: ({
+                "content_revision": string;
+                "folder_id": (string) | null;
+                "id": string;
+                "library_placement": {
+                  "application_id": (string) | null;
+                  "release_ids": Array<string>;
+                };
+                "project_id": string;
+                "projection_version": string;
+                "script": {
+                  "actions": Array<Record<string, unknown>>;
+                  "config": Record<string, unknown>;
+                  "data_sources"?: Array<Record<string, unknown>>;
+                  "folder_id"?: (string) | null;
+                  "generated_by"?: string;
+                  "generated_from"?: string;
+                  "goal_config"?: (Record<string, unknown>) | null;
+                  "id": string;
+                  "init"?: Array<Record<string, unknown>>;
+                  "metadata"?: (Record<string, unknown>) | null;
+                  "name": string;
+                  "parameters"?: Array<Record<string, unknown>>;
+                  "project_id"?: string;
+                  "protocol": string;
+                  "ref_key"?: string;
+                  "teardown"?: Array<Record<string, unknown>>;
+                  "version": string;
+                };
+              }) | null;
+              "content_revision"?: string;
+              "created_at": string;
+              "folder_id"?: (string) | null;
+              "id": string;
+              "last_run_at"?: (string) | null;
+              "library_assignment"?: ({
+                "application": ({
+                  "id": string;
+                  "name": string;
+                }) | null;
+                "releases": Array<Record<string, unknown>>;
+                "revision": number;
+              }) | null;
+              "name": string;
+              "project_id"?: string;
+              "protocol": string;
+              "ref_key"?: string;
+              "scenario_count"?: number;
+              "scenario_run_releases"?: Array<{
+                "application_id": string;
+                "id": string;
+                "name": string;
+              }>;
+              "script": ({
+                "actions": Array<Record<string, unknown>>;
+                "archived_at"?: (string) | null;
+                "config": {
+                  "appium"?: Record<string, unknown>;
+                  "base_url": string;
+                  "browser"?: Record<string, unknown>;
+                  "browser_emulation"?: (Record<string, unknown>) | null;
+                  "bruno"?: Record<string, unknown>;
+                  "database"?: Record<string, unknown>;
+                  "error_handling"?: Record<string, unknown>;
+                  "eventhubs"?: Record<string, unknown>;
+                  "grpc"?: Record<string, unknown>;
+                  "http"?: Record<string, unknown>;
+                  "java_http"?: Record<string, unknown>;
+                  "java_vuser"?: Record<string, unknown>;
+                  "jmeter"?: (Record<string, unknown>) | null;
+                  "jms"?: Record<string, unknown>;
+                  "kafka"?: Record<string, unknown>;
+                  "log"?: Record<string, unknown>;
+                  "native_services"?: (Record<string, unknown>) | null;
+                  "network"?: Record<string, unknown>;
+                  "observability"?: Record<string, unknown>;
+                  "pacing"?: Record<string, unknown>;
+                  "results"?: Record<string, unknown>;
+                  "run_logic"?: Record<string, unknown>;
+                  "sampler_schedules"?: Array<Record<string, unknown>>;
+                  "sapgui"?: Record<string, unknown>;
+                  "soap"?: Record<string, unknown>;
+                  "think_time"?: Record<string, unknown>;
+                  "web_runtime"?: Record<string, unknown>;
+                  "websocket"?: Record<string, unknown>;
+                };
+                "created_at"?: string;
+                "data_sources"?: Array<Record<string, unknown>>;
+                "folder_id"?: (string) | null;
+                "generated_by"?: string;
+                "generated_from"?: string;
+                "goal_config"?: ({
+                  "max_avg_server_processing_ms"?: (number) | null;
+                  "max_avg_transfer_ms"?: (number) | null;
+                  "max_error_count"?: (number) | null;
+                  "max_error_pct"?: (number) | null;
+                  "max_vusers"?: (number) | null;
+                  "min_vusers"?: (number) | null;
+                  "p95_latency_ms"?: (number) | null;
+                  "sla_breach_window"?: string;
+                  "stop_on_max_errors"?: boolean;
+                  "stop_on_sla_breach"?: boolean;
+                  "target_average_tps"?: (number) | null;
+                  "transaction_rules"?: Array<Record<string, unknown>>;
+                }) | null;
+                "id": string;
+                "init"?: Array<Record<string, unknown>>;
+                "metadata"?: ({
+                  "import"?: (Record<string, unknown>) | null;
+                  "runtime_policy"?: (Record<string, unknown>) | null;
+                }) | null;
+                "name": string;
+                "parameters"?: Array<Record<string, unknown>>;
+                "project_id"?: string;
+                "protocol": string;
+                "ref_key"?: string;
+                "teardown"?: Array<Record<string, unknown>>;
+                "updated_at"?: string;
+                "version": string;
+              }) | null;
+              "version": string;
+            }) | null>;
+            "warnings": Array<string>;
+          };
         };
       };
       "400": {
@@ -217264,11 +218748,21 @@ export interface operations {
               "iteration_override"?: (number) | null;
               "iteration_override_known"?: boolean;
               "iterations"?: (number) | null;
+              "linked_data_pools"?: Array<{
+                "columns": Array<string>;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "pool_id": string;
+                "pool_name": string;
+                "row_count": number;
+                "rows_revision"?: string;
+              }>;
               "name": string;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
               "ramp_up"?: string;
+              "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
               "role"?: string;
               "run_logic_goals"?: ({

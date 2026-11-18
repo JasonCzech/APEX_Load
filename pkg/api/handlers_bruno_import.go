@@ -1525,6 +1525,8 @@ func (s *Server) handleCommitBrunoNativeImport(
 			"created":            false,
 			"idempotent_replay":  true,
 			"updated_script_ids": brunoNativeReceiptUpdatedScriptIDs(receipt, replayRequest),
+			"warnings":           nonNilStrings(brunoNativeScriptsLinkWarnings(receipt.Scripts)),
+			"script_warnings":    brunoNativeScriptWarnings(receipt.Scripts, nil),
 		}
 		s.attachBrunoNativeUnconfiguredSecretNames(r, request.ProjectID, receipt.Scripts, response)
 		writeJSON(w, http.StatusOK, response)
@@ -1659,6 +1661,9 @@ func (s *Server) handleCommitBrunoNativeImport(
 	expectedUpdatedAt := make([]*time.Time, 0, len(selected))
 	updatedScriptIDs := make([]string, 0, len(request.UpdateTargets))
 	plannedIDs := make(map[string]struct{}, len(selected))
+	linkWarnings := []string{}
+	// The relink warnings of each script, by its id, for script_warnings.
+	linkWarningsByID := map[string][]string{}
 	for _, candidate := range selected {
 		script := cloneScriptDefinition(candidate.Script)
 		if script == nil || strings.TrimSpace(candidate.PlannedScriptID) == "" {
@@ -1670,6 +1675,7 @@ func (s *Server) handleCommitBrunoNativeImport(
 			return
 		}
 		var expected *time.Time
+		var linkPrior *dsl.Script
 		if target, updating := request.UpdateTargets[candidate.CandidateID]; updating {
 			existing, targetErr := s.brunoNativeUpdateTargetScript(request.ProjectID, candidate.CandidateID, target)
 			if targetErr != nil {
@@ -1691,6 +1697,7 @@ func (s *Server) handleCommitBrunoNativeImport(
 				return
 			}
 			script.ID = existing.ID
+			linkPrior = existing
 			script.FolderID = cloneStringPtr(existing.FolderID)
 			script.Name = existing.Name
 			script.Version = existing.Version
@@ -1722,6 +1729,14 @@ func (s *Server) handleCommitBrunoNativeImport(
 		if override, exists := request.NameOverrides[candidate.CandidateID]; exists {
 			script.Name = strings.TrimSpace(override)
 		}
+		// An imported link to another project's data pool is relinked, as
+		// every import is, rather than refused; an update keeps the choices of
+		// the script it updates.
+		// An import's record of the links it wrote is server-owned state.
+		stripImportLinkWrite(script)
+		scriptWarnings := nonNilStrings(scriptLinkWarnings(script.Name, clearUnresolvedDataPoolLinks(s.store, script, linkPrior)))
+		linkWarningsByID[script.ID] = scriptWarnings
+		linkWarnings = append(linkWarnings, scriptWarnings...)
 		if script.Metadata == nil {
 			script.Metadata = &dsl.ScriptMetadata{}
 		}
@@ -2267,12 +2282,7 @@ func (s *Server) handleCommitBrunoNativeImport(
 			commitResult = reconciled
 		case errors.Is(reconcileErr, sql.ErrNoRows):
 			status := brunoCommitErrorStatus(err)
-			code := "bruno_native_commit_failed"
-			message := "Native Bruno batch commit failed"
-			if len(migrations) > 0 {
-				code = "bruno_native_commit_failed_after_secret_migration"
-				message = "Native Bruno batch commit failed after source credentials were migrated"
-			}
+			code, message := brunoCommitFailureText(err, len(migrations) > 0)
 			failAfterSecretMigration(status, code, message, err, brunoCommitErrorReason(err))
 			return
 		default:
@@ -2338,6 +2348,13 @@ func (s *Server) handleCommitBrunoNativeImport(
 		"idempotent_replay":  !commitResult.Created,
 		"secret_migrations":  migrations,
 		"updated_script_ids": updatedScriptIDs,
+		"warnings":           linkWarnings,
+		"script_warnings":    brunoNativeScriptWarnings(commitResult.Scripts, linkWarningsByID),
+	}
+	if !commitResult.Created {
+		// A reconciled earlier commit stored what its own relink chose.
+		response["warnings"] = nonNilStrings(brunoNativeScriptsLinkWarnings(commitResult.Scripts))
+		response["script_warnings"] = brunoNativeScriptWarnings(commitResult.Scripts, nil)
 	}
 	s.attachBrunoNativeUnconfiguredSecretNames(r, request.ProjectID, commitResult.Scripts, response)
 	writeJSON(w, status, response)
@@ -2538,6 +2555,37 @@ func selectedBrunoNativeHeaderRepairs(
 		})
 	}
 	return planned, nil
+}
+
+// brunoNativeScriptWarnings is, positional with scripts, each script's
+// warnings: this commit's relink warnings by script id, or, with none (a
+// replay), the links the stored script still has to choose.
+func brunoNativeScriptWarnings(scripts []*dsl.Script, byID map[string][]string) [][]string {
+	out := make([][]string, len(scripts))
+	for index, script := range scripts {
+		if script == nil {
+			out[index] = []string{}
+			continue
+		}
+		if byID != nil {
+			out[index] = nonNilStrings(byID[script.ID])
+			continue
+		}
+		out[index] = nonNilStrings(scriptLinkWarnings(script.Name, unresolvedDataPoolLinkWarnings(&StoredScript{Name: script.Name, Script: script})))
+	}
+	return out
+}
+
+// brunoNativeScriptsLinkWarnings names the links committed Bruno scripts
+// still have to choose.
+func brunoNativeScriptsLinkWarnings(scripts []*dsl.Script) []string {
+	stored := make([]*StoredScript, 0, len(scripts))
+	for _, script := range scripts {
+		if script != nil {
+			stored = append(stored, &StoredScript{Name: script.Name, Script: script})
+		}
+	}
+	return storedScriptsDataPoolLinkWarnings(stored)
 }
 
 func cloneBrunoNativeCommitScripts(scripts []*dsl.Script) []*dsl.Script {
@@ -3641,8 +3689,23 @@ func brunoSecretMigrationFailureStatus(err error) int {
 	return http.StatusServiceUnavailable
 }
 
+// brunoCommitFailureText is the code and message a failed native commit
+// answers with: a link to a data pool outside the project names the dataset,
+// without the storage sentinel's prefix.
+func brunoCommitFailureText(err error, secretsMigrated bool) (string, string) {
+	if errors.Is(err, storage.ErrScriptDataPoolLink) {
+		return "bruno_native_data_pool_link", dataPoolLinkErrorText(err)
+	}
+	if secretsMigrated {
+		return "bruno_native_commit_failed_after_secret_migration", "Native Bruno batch commit failed after source credentials were migrated"
+	}
+	return "bruno_native_commit_failed", "Native Bruno batch commit failed"
+}
+
 func brunoCommitErrorStatus(err error) int {
 	switch {
+	case errors.Is(err, storage.ErrScriptDataPoolLink):
+		return http.StatusConflict
 	case errors.Is(err, storage.ErrBrunoImportConcurrentChange), errors.Is(err, storage.ErrBrunoNativeBatchConflict):
 		return http.StatusConflict
 	case errors.Is(err, storage.ErrObjectArchived):
@@ -3656,6 +3719,8 @@ func brunoCommitErrorStatus(err error) int {
 
 func brunoCommitErrorReason(err error) string {
 	switch {
+	case errors.Is(err, storage.ErrScriptDataPoolLink):
+		return "data_pool_link"
 	case errors.Is(err, storage.ErrBrunoImportConcurrentChange), errors.Is(err, storage.ErrBrunoNativeBatchConflict):
 		return "concurrent_change"
 	case errors.Is(err, storage.ErrObjectArchived):

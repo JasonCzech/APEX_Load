@@ -337,6 +337,9 @@ export default function GitHubSyncModal({ mode, config, script, projectId, onClo
     // destination library.
     onImported?.({
       scripts: [saved],
+      // A link the destination project cannot resolve waits to be chosen
+      // again: the page that hears of the import says which.
+      ...(response.warnings?.length ? { warnings: response.warnings } : {}),
       ...(!requestIsCurrent() ? { stayInImportReview: true } : {}),
     })
     if (!requestIsCurrent()) return

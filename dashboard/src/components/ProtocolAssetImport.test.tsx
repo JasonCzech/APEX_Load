@@ -3305,6 +3305,43 @@ describe('ProtocolAssetImport', () => {
     expect(onImported.mock.calls[1][0].stayInImportReview).toBe(true)
   })
 
+  it('lists the warnings of every saved AsyncAPI lane, one at a time and in Save remaining', async () => {
+    const onImported = vi.fn()
+    const kafkaWarning = 'script "Orders Kafka": dataset "users" links the data pool "Accounts", which this project does not have'
+    const jmsWarning = 'script "Orders JMS": dataset "orders" links the data pool "Orders", which this project does not have'
+    apiMock.commitAsyncAPIImport.mockImplementation(async ({ script }: { script: { name: string; protocol: string; version: string } }) => ({
+      stored_script: { id: 'saved-kafka-lane', name: script.name, protocol: script.protocol, version: script.version, project_id: 'project-1', created_at: '2026-01-01T00:00:00Z', script },
+      warnings: [kafkaWarning],
+    }))
+    apiMock.commitAsyncAPIImportBatch.mockImplementation(async ({ scripts }: { scripts: Array<{ name: string; protocol: string; version: string }> }) => ({
+      scripts: scripts.map(script => ({ id: 'saved-jms-lane', name: script.name, protocol: script.protocol, version: script.version, project_id: 'project-1', created_at: '2026-01-01T00:00:00Z', script })),
+      count: scripts.length,
+      warnings: [jmsWarning],
+      script_warnings: [[jmsWarning]],
+    }))
+
+    await act(async () => root.render(<ProtocolAssetImport kind="asyncapi" projectId="project-1" onImported={onImported} />))
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['asyncapi: 3.0.0'], 'orders.asyncapi.yaml')] })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+    })
+    await flushPromises()
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Save Selected Script'))?.click())
+    await flushPromises()
+    const listed = () => Array.from(container.querySelectorAll('.import-save-warnings li')).map(item => item.textContent)
+    expect(listed()).toEqual([kafkaWarning])
+
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Save remaining 1 script'))?.click())
+    await flushPromises()
+    expect(listed()).toEqual([kafkaWarning, jmsWarning])
+    expect(onImported.mock.calls[1][0].warnings).toEqual([kafkaWarning, jmsWarning])
+    expect(onImported.mock.calls[1][0].scriptWarnings).toEqual([[kafkaWarning], [jmsWarning]])
+  })
+
   it('blocks every AsyncAPI draft mutation and save after the credential-preserving draft expires', async () => {
     const first = {
       name: 'Expired Kafka',

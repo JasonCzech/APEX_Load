@@ -409,7 +409,9 @@ func (s *Server) libraryScriptBundleItem(id string) (LibraryBundleItem, error) {
 	// verbatim. Unversioned items are legacy exports whose hash covered the
 	// maskScriptSecrets projection; libraryScriptHashMatches still accepts that
 	// hash and the importer reconciles such payloads against the local prior.
-	script := stored.Script
+	// The bundle leaves without this controller's import retry record (the
+	// hash leaves it out as well).
+	script := withoutImportLinkWrite(stored.Script)
 	return LibraryBundleItem{
 		Kind:               "script",
 		SourceInstanceID:   s.controllerID,
@@ -611,9 +613,12 @@ func (s *Server) importLibraryBundleWithArchive(req LibraryImportRequest, remote
 		if err := claims.prepare(item, plannedLocalID, linkBefore, scriptBefore, nil, nil, false, false, ""); err != nil {
 			return abort(LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: plannedLocalID, Reason: "persist script import intent: " + err.Error()})
 		}
-		localID, action, conflict := s.importLibraryScript(item, projectID, remoteID)
+		localID, action, scriptWarnings, conflict := s.importLibraryScript(item, projectID, remoteID)
 		if conflict != nil {
 			return abort(*conflict)
+		}
+		for _, warning := range scriptWarnings {
+			response.Warnings = append(response.Warnings, fmt.Sprintf("script %q: %s", strings.TrimSpace(item.Script.Name), warning))
 		}
 		scriptAfter, ok := s.runner.GetScript(localID)
 		if !ok || scriptAfter == nil {
@@ -1025,12 +1030,12 @@ func preflightLibraryResultArchive(result *LibraryResultPayload, archiveImport *
 	return verifyImportedLibraryArchive(result, dir)
 }
 
-func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, remoteID string) (string, string, *LibraryConflict) {
+func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, remoteID string) (string, string, []string, *LibraryConflict) {
 	if item.Script == nil || (strings.TrimSpace(item.ProjectID) != "" && normalizeProjectID(item.Script.ProjectID) != normalizeProjectID(item.ProjectID)) {
-		return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: "script payload has inconsistent source project ownership"}
+		return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: "script payload has inconsistent source project ownership"}
 	}
 	if reason := libraryScriptBundleItemHashConflict(item); reason != "" {
-		return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: reason}
+		return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: reason}
 	}
 	link := s.libraryLink(remoteID, projectID, item.Kind, item.SourceInstanceID, item.SourceItemID)
 	localID := ""
@@ -1040,14 +1045,14 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 		localID = link.LocalItemID
 		if local, ok := s.runner.GetScript(localID); ok && local != nil {
 			if normalizeProjectID(local.ProjectID) != projectID {
-				return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "existing sync link belongs to a different destination project"}
+				return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "existing sync link belongs to a different destination project"}
 			}
 			localChanged := !libraryScriptHashMatches(local.Script, link.LocalContentHash)
 			remoteChanged := !libraryScriptHashMatches(item.Script, link.RemoteContentHash)
 			converged := libraryScriptHashesEquivalent(local.Script, item.Script) ||
 				libraryScriptHashMatches(local.Script, item.ContentHash)
 			if localChanged && remoteChanged && !converged {
-				return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "local and remote script changed since last sync"}
+				return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: "local and remote script changed since last sync"}
 			}
 			prior = local
 		}
@@ -1060,13 +1065,16 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 	}
 	if shouldReconcileLegacyMaskedLibraryBundleItem(item) {
 		if err := reconcileMaskedScriptSecrets(script, priorScript); err != nil {
-			return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: err.Error()}
+			return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: err.Error()}
 		}
 	}
 	script.ProjectID = projectID
 	// A data pool id names a pool of the source project. A link this project
-	// cannot resolve is kept by name, waiting to be chosen again.
-	clearUnresolvedDataPoolLinks(s.store, script, priorScript)
+	// cannot resolve takes the one data pool here with its name, or is kept by
+	// name, waiting to be chosen again.
+	// A bundle never carries an import's record of the links it wrote.
+	stripImportLinkWrite(script)
+	linkWarnings := clearUnresolvedDataPoolLinks(s.store, script, priorScript)
 	// These fields identify the destination workspace, not portable content.
 	// Updates restore them from the conditionally-observed local row below;
 	// creates allocate fresh local metadata.
@@ -1078,7 +1086,7 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 		var err error
 		script.ID, err = deterministicLibraryImportID(remoteID, projectID, item)
 		if err != nil {
-			return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: err.Error()}
+			return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, Reason: err.Error()}
 		}
 	} else {
 		script.ID = localID
@@ -1099,13 +1107,13 @@ func (s *Server) importLibraryScript(item LibraryBundleItem, projectID string, r
 		if errors.Is(err, storage.ErrScriptDataPoolLink) {
 			reason = dataPoolLinkErrorText(err)
 		}
-		return "", "", &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: reason}
+		return "", "", nil, &LibraryConflict{Kind: "script", SourceInstanceID: item.SourceInstanceID, SourceItemID: item.SourceItemID, LocalItemID: localID, Reason: reason}
 	}
 	if err := s.rememberLibraryLinkWithMutation(remoteID, projectID, item.Kind, item.SourceInstanceID, item.SourceItemID, stored.ID, item.SourceItemID, hashLibraryScript(stored.Script), item.ContentHash, item.importMutationID); err != nil {
 		slog.Warn("imported script but failed to persist library link", "script_id", stored.ID, "error", err)
 		action += "_link_pending"
 	}
-	return stored.ID, action, nil
+	return stored.ID, action, linkWarnings, nil
 }
 
 func (s *Server) importLibraryScenario(item LibraryBundleItem, projectID string, remoteID string, idMap map[string]string) (string, string, *LibraryConflict) {
@@ -1789,6 +1797,8 @@ func cloneScriptForLibrary(script *dsl.Script) *dsl.Script {
 	payload, _ := json.Marshal(script)
 	var cloned dsl.Script
 	_ = json.Unmarshal(payload, &cloned)
+	// A bundle copy never carries an import's record of the links it wrote.
+	stripImportLinkWrite(&cloned)
 	return &cloned
 }
 

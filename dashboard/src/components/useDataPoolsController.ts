@@ -5,18 +5,21 @@ import { type DataPoolImportResult } from '../hooks/api/useScriptApi'
 import { useApi } from '../hooks/useApi'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { Project, SharedDataPool, SharedDataPoolListEntry, SharedDataPoolRow } from '../types'
-import type { SharedAssetScenarioUse } from '../types/sharedAssets'
+import type { SharedAssetDataPoolScriptUse, SharedAssetScenarioUse } from '../types/sharedAssets'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
+import { confirmAction } from './ux/confirmAction'
 import { clearSettingsBreadcrumb, readSettingsBreadcrumb, writeSettingsBreadcrumb } from './settingsBreadcrumbs'
 import { formatDateTime } from './settingsPageFormatters'
+import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
 import { type DataGridRow } from './ux/DataRowGrid'
 import { orderedGridColumns, rowsToCSV } from './ux/dataRowGridModel'
+import { groupThousands } from '../utils/numberFormat'
 
 const DATA_POOL_ROW_PAGE_SIZE = 100
-// Row statuses that runs skip (isActiveDataPoolRowStatus on the server).
-const INACTIVE_DATA_POOL_ROW_STATUSES = new Set(['consumed', 'used', 'disabled', 'inactive', 'exhausted'])
 const DATA_POOL_NOTICE_BREADCRUMB = 'apexload.settings.dataPoolNotice'
+
+const noScriptUses = (): SharedAssetDataPoolScriptUse[] | undefined => []
 
 /** The navigation guard id of a project's "New data pool" draft. */
 export function dataPoolDraftGuardId(projectId: string | undefined): string {
@@ -27,6 +30,8 @@ export interface DataPoolsControllerOptions {
   activeProject: Project | null | undefined
   /** The scenarios that bind a pool; undefined until known. */
   poolUses: (poolId: string) => SharedAssetScenarioUse[] | undefined
+  /** The script datasets that link a pool; undefined until known. A linked pool cannot be deleted. */
+  poolScriptUses?: (poolId: string) => SharedAssetDataPoolScriptUse[] | undefined
   /** Reads again what binds the pools, after a change that can alter it. */
   refreshUsage: () => void
 }
@@ -42,7 +47,7 @@ export type DataPoolListStatus = 'loading' | 'ready' | 'failed'
  * Archived pools are listed too. The page hides them until its Show archived
  * toggle is on, and a link can name one.
  */
-export function useDataPoolsController({ activeProject, poolUses, refreshUsage }: DataPoolsControllerOptions) {
+export function useDataPoolsController({ activeProject, poolUses, poolScriptUses = noScriptUses, refreshUsage }: DataPoolsControllerOptions) {
   const api = useApi()
   const [confirmDeletePool, setConfirmDeletePool] = useState<SharedDataPool | null>(null)
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<SharedDataPoolRow | null>(null)
@@ -328,7 +333,7 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
     return {
       id: row.id,
       values: row.data || {},
-      status: INACTIVE_DATA_POOL_ROW_STATUSES.has(status.toLowerCase()) ? `${status}, skipped by runs` : undefined,
+      status: isActiveDataPoolRowStatus(status) ? undefined : `${status}, skipped by runs`,
       details: `${status || 'active'} · version ${row.version} · updated ${formatDateTime(row.updated_at)}`,
     }
   })
@@ -449,7 +454,7 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
       return false
     }
     // The rows are saved. A failed reload must not invite adding them again.
-    const outcome = single ? 'Row added' : `${added.length} rows added`
+    const outcome = single ? 'Row added' : `${groupThousands(added.length)} rows added`
     try {
       const refreshed = await refreshDataPoolRows(poolId)
       if (!refreshed) return true
@@ -494,7 +499,24 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
   }
 
   const addDataPoolColumn = (name: string) => saveDataPoolColumns([...dataPoolGridColumns, name], `Column ${name} added. Rows leave it unset until you fill it in.`, 'Unable to add the column')
-  const removeDataPoolColumn = (name: string) => saveDataPoolColumns(dataPoolGridColumns.filter(column => column !== name), `Column ${name} removed.`, 'Unable to remove the column')
+  const removeDataPoolColumn = async (name: string) => {
+    // Only a column no row fills can be removed, so a script reading it is refused already;
+    // removing it means the script must stop reading it, not just fill it in.
+    const linked = selectedDataPool ? poolScriptUses(selectedDataPool.id) : []
+    const consequence = `A script that reads ${name} is refused now, because no row has a value for it. Once the column is removed, filling in values no longer fixes that: the script must stop reading ${name}, or the column must be added again.`
+    if (linked === undefined) {
+      const accepted = await confirmAction(`It is not known yet which scripts link this data pool. ${consequence}`, { title: `Remove the column ${name}?`, confirmLabel: 'Remove column', destructive: true })
+      if (!accepted) return false
+    } else if (linked.length > 0) {
+      const names = [...new Set(linked.map(use => use.name))]
+      const accepted = await confirmAction(
+        `${names.length === 1 ? 'The script' : `${names.length} scripts`} ${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''} ${names.length === 1 ? 'links' : 'link'} this data pool. ${consequence}`,
+        { title: `Remove the column ${name}?`, confirmLabel: 'Remove column', destructive: true },
+      )
+      if (!accepted) return false
+    }
+    return saveDataPoolColumns(dataPoolGridColumns.filter(column => column !== name), `Column ${name} removed.`, 'Unable to remove the column')
+  }
 
   const loadMoreDataPoolRows = async () => {
     const poolId = selectedDataPoolId
@@ -594,7 +616,7 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
       } catch {
         if (selectedDataPoolIdRef.current === draft.poolId) {
           setDataPoolActionError('')
-          setDataPoolActionNotice(`Imported ${result.imported ?? 0} row(s) in ${mode} mode, but the row list could not be reloaded. The import succeeded—do not import the file again. Refresh the list to verify it.`)
+          setDataPoolActionNotice(`Imported ${groupThousands(result.imported ?? 0)} row(s) in ${mode} mode, but the row list could not be reloaded. The import succeeded—do not import the file again. Refresh the list to verify it.`)
         }
         return
       }
@@ -602,7 +624,7 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
       // itself is done either way.
       if (selectedDataPoolIdRef.current === draft.poolId) {
         setDataPoolActionError('')
-        setDataPoolActionNotice(`Imported ${result.imported ?? 0} row(s) in ${mode} mode; the data pool now holds ${result.total ?? 0} row(s).`)
+        setDataPoolActionNotice(`Imported ${groupThousands(result.imported ?? 0)} row(s) in ${mode} mode; the data pool now holds ${groupThousands(result.total ?? 0)} row(s).`)
       }
     } finally {
       setDataPoolImportBusy(false)
@@ -703,6 +725,7 @@ export function useDataPoolsController({ activeProject, poolUses, refreshUsage }
   return {
     activeProject,
     poolUses,
+    poolScriptUses,
     pools: dataPools,
     listStatus,
     listError,

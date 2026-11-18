@@ -663,3 +663,72 @@ test('reapply preserves own JSON header keys and explicit deletions across a rea
   await expect(workbench.getByRole('textbox', { name: 'Base URL' })).toHaveValue('http://127.0.0.1:2')
   await expect(page.getByRole('button', { name: 'Save script', exact: true })).toBeDisabled()
 })
+
+async function promoteUsers(page: import('@playwright/test').Page, poolName: string) {
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: { project_id: workspace.projectId, script: {
+    name: 'Promoted users', version: '1.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+    actions: [{ name: 'Sign in', type: 'request', method: 'GET', target: '/users/{{data.users.email}}' }],
+    data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\nb@example.test\n' }],
+  } } })))
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Dataset selection' }).getByRole('button', { name: /^users/ }).click()
+  await page.getByRole('button', { name: 'Move rows to a data pool', exact: true }).click()
+  const move = page.getByRole('dialog', { name: 'Move the rows of users to a data pool' })
+  await move.getByLabel('Data pool name').fill(poolName)
+  await move.getByRole('button', { name: 'Create data pool and link', exact: true }).click()
+  await expect(move).toBeHidden()
+  await expect(page.getByRole('region', { name: 'Dataset users' })).toContainText('This link is not saved yet.')
+  const pools = async () => ((await json(await request.get(`/api/v1/data-pools?project_id=${workspace.projectId}`))) as { data_pools: Array<{ id: string; name: string }> }).data_pools
+  const created = (await pools()).find(pool => pool.name === poolName)
+  expect(created).toBeTruthy()
+  return { request, workspace, scriptId, pools, created: created! }
+}
+
+test('leave prompt after an unsaved promote names the data pool, and an undo offers to delete it', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const { pools, created } = await promoteUsers(page, 'Promoted users')
+
+  // Leaving asks first, and says the data pool stays either way.
+  await page.locator('nav.sidebar-nav').getByRole('button', { name: 'Scripts', exact: true }).click()
+  const leave = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(leave).toContainText('The data pool Promoted users you created stays in Test data either way.')
+  await leave.getByRole('button', { name: 'Keep editing', exact: true }).click()
+
+  // Undo the move: the script is back to what is saved, yet leaving still asks, because the data pool is left over.
+  await page.getByRole('button', { name: 'Undo structural edit', exact: true }).click()
+  const offer = page.getByRole('region', { name: 'Data pools created while editing' })
+  await expect(offer).toContainText('You created the data pool Promoted users while editing this script, and the script no longer links it.')
+  await page.locator('nav.sidebar-nav').getByRole('button', { name: 'Scripts', exact: true }).click()
+  const clean = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(clean).toContainText('has no unsaved changes, but this edit left shared data behind.')
+  await expect(clean).toContainText('The data pool Promoted users you created stays in Test data either way.')
+  await expect(clean).toContainText('If you leave, you are offered to delete what nothing uses the next time you open a script in this project, until this page reloads.')
+  // Nothing to save: only stay or leave.
+  await expect(clean.getByRole('button', { name: 'Save changes', exact: true })).toHaveCount(0)
+  await clean.getByRole('button', { name: 'Keep editing', exact: true }).click()
+
+  // Nothing uses it and it is unchanged, so deleting it is offered: from any tab.
+  await page.getByRole('tab', { name: 'Runtime settings', exact: true }).click()
+  await offer.getByRole('button', { name: 'Delete data pool', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Delete data pool?' }).getByRole('button', { name: 'Delete data pool', exact: true }).click()
+  await expect(offer).toBeHidden()
+  await expect.poll(async () => (await pools()).some(pool => pool.id === created.id)).toBe(false)
+})
+
+test('a promoted data pool that a scenario binds is not offered for deletion after an undo', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const { request, workspace, scriptId, created } = await promoteUsers(page, 'Bound users')
+  // Someone binds the new data pool in a scenario before the undo.
+  await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Uses bound users', duration: '1m', groups: [{ name: 'Load', script_id: scriptId, vusers: 1 }], data_pools: [{ pool_id: created.id, alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' }] } }))
+  await page.getByRole('button', { name: 'Undo structural edit', exact: true }).click()
+  const offer = page.getByRole('region', { name: 'Data pools created while editing' })
+  await expect(offer).toContainText('It is not offered for deletion. Something uses it now: a scenario binds it, or a script links it.')
+  await expect(offer.getByRole('button', { name: 'Delete data pool', exact: true })).toHaveCount(0)
+  await offer.getByRole('button', { name: 'Keep it', exact: true }).click()
+  await expect(offer).toBeHidden()
+})

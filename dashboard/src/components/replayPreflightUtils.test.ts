@@ -9,6 +9,7 @@ import {
   replayReviewGateIssues,
   withRefusedReviewGates,
 } from './replayPreflightUtils'
+import { linkedReplayReads, withLinkedDataPoolChecks, withoutRereadLinkedDataPoolChecks } from './linkedDataPoolReplay'
 
 interface ReadinessParityCase {
   name: string
@@ -40,6 +41,212 @@ const baseScript: ScriptDefinition = {
 }
 
 describe('buildLocalReplayPreflight', () => {
+  it('does not ask a linked data pool for rows, but names a link to choose again', () => {
+    const linked = (poolId: string): ScriptDefinition => ({
+      ...baseScript,
+      data_sources: [{ name: 'customers', type: 'data_pool', pool_id: poolId, pool_name: 'Customers', strategy: 'sequential', first_row_header: false }],
+    })
+    const ready = buildLocalReplayPreflight(linked('pool-1'))
+    expect(ready.data_source_issues || []).toEqual([])
+    expect((ready.warnings || []).join(' ')).not.toContain('needs a file path or inline data')
+    const unresolved = buildLocalReplayPreflight(linked(''))
+    expect(unresolved.data_source_issues).toContain('Data source customers links a data pool that must be chosen again.')
+  })
+
+  it('says before a replay which data pool rows each link reads, and refuses a missing, archived or empty one once', () => {
+    const linked = (poolId: string, strategy = 'sequential'): ScriptDefinition => ({
+      ...baseScript,
+      data_sources: [{ name: 'Customers ', type: 'data_pool', pool_id: poolId, pool_name: 'Customers', strategy, first_row_header: false }],
+    })
+    const pools = new Map([
+      ['pool-ready', { name: 'Customer accounts', archived: false, activeRows: 1204 }],
+      ['pool-archived', { name: 'Customer accounts', archived: true, activeRows: 1204 }],
+      // Every row consumed: the stored count does not matter, the active one does.
+      ['pool-empty', { name: 'Customer accounts', archived: false, activeRows: 0 }],
+      ['pool-gone', null],
+    ])
+    const ready = buildLocalReplayPreflight(linked('pool-ready'), undefined, pools)
+    expect(ready.valid).toBe(true)
+    expect(ready.checks?.find(check => check.id === 'linked-data-pool:Customers ')).toEqual({
+      id: 'linked-data-pool:Customers ', label: 'Data pool for "Customers "', status: 'pass',
+      detail: 'Data pool Customer accounts, 1,204 rows, first row for a single iteration.',
+    })
+    expect(buildLocalReplayPreflight(linked('pool-ready', 'random'), undefined, pools).checks?.find(check => check.id === 'linked-data-pool:Customers ')?.detail)
+      .toBe('Data pool Customer accounts, 1,204 rows, a random row for a single iteration.')
+    for (const [poolId, problem] of [
+      ['pool-archived', 'Data source Customers links the data pool Customer accounts, which is archived.'],
+      ['pool-empty', 'Data source Customers links the data pool Customer accounts, which has no active rows.'],
+      ['pool-gone', 'Data source Customers links a data pool that is not in this project; choose another data pool.'],
+      ['', 'Data source Customers links a data pool that must be chosen again.'],
+    ] as const) {
+      const refused = buildLocalReplayPreflight(linked(poolId), undefined, pools)
+      expect(refused.valid).toBe(false)
+      expect(refused.data_source_issues).toEqual([problem])
+      expect(refused.checks?.find(check => check.id === 'linked-data-pool:Customers ')).toMatchObject({ status: 'fail', detail: problem })
+      // Said once: not again in the data sources check or the warnings.
+      expect(refused.checks?.find(check => check.id === 'data_sources')?.detail).not.toContain(problem)
+      expect(refused.warnings || []).not.toContain(problem)
+    }
+    // A data pool whose read failed (no entry) is left to the controller.
+    expect(buildLocalReplayPreflight(linked('pool-unread'), undefined, pools).valid).toBe(true)
+    // Before the reads land, only a link to choose again is known.
+    expect(buildLocalReplayPreflight(linked('pool-gone')).valid).toBe(true)
+  })
+
+  it('adds the linked checks to a controller preflight, which wins for a dataset it judges', () => {
+    const script: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        { name: 'users', type: 'data_pool', pool_id: 'pool-archived', pool_name: 'Users', strategy: 'sequential', first_row_header: false },
+        { name: 'orders', type: 'data_pool', pool_id: 'pool-orders', pool_name: 'Orders', strategy: 'sequential', first_row_header: false },
+      ],
+    }
+    const reads = linkedReplayReads(script, new Map([
+      ['pool-archived', { name: 'Users', archived: true, activeRows: 3 }],
+      ['pool-orders', { name: 'Orders', archived: false, activeRows: 2 }],
+    ]))
+    const server: ReplayPreflight = { valid: true, action_count: 1, expected_action_count: 1, data_source_count: 2, parameter_count: 0, browser_required: false, checks: [{ id: 'validation', label: 'Script validation', status: 'pass', detail: 'Ready' }] }
+    // A Recheck answer that does not judge links still shows them and refuses the archived one.
+    const merged = withLinkedDataPoolChecks(server, reads)
+    expect(merged.valid).toBe(false)
+    expect(merged.checks?.map(check => check.id)).toEqual(['validation', 'linked-data-pool:users', 'linked-data-pool:orders'])
+    expect(merged.data_source_issues).toEqual(['Data source users links the data pool Users, which is archived.'])
+    // The controller's own check for a dataset wins.
+    const judged = withLinkedDataPoolChecks({ ...server, checks: [...server.checks!, { id: 'linked-data-pool:users', label: 'Data pool for "users"', status: 'pass', detail: 'Replay reads all 3 rows of the data pool "Users".' }] }, reads)
+    expect(judged.valid).toBe(true)
+    expect(judged.checks?.filter(check => check.id === 'linked-data-pool:users')).toHaveLength(1)
+    expect(judged.checks?.find(check => check.id === 'linked-data-pool:users')?.detail).toBe('Replay reads all 3 rows of the data pool "Users".')
+
+  })
+
+  it('keeps the controller\'s verdict on a dataset and leads a passing check with the editor\'s row detail', () => {
+    const script: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        { name: 'customers', type: 'data_pool', pool_id: 'pool-c', pool_name: 'Customer accounts', strategy: 'sequential', first_row_header: false },
+        { name: 'orders', type: 'data_pool', pool_id: 'pool-o', pool_name: 'Orders', strategy: 'random', first_row_header: false },
+        { name: 'users', type: 'data_pool', pool_id: 'pool-u', pool_name: 'Users', strategy: 'sequential', first_row_header: false },
+      ],
+    }
+    const reads = linkedReplayReads(script, new Map([
+      ['pool-c', { name: 'Customer accounts', archived: false, activeRows: 1204 }],
+      ['pool-o', { name: 'Orders', archived: false, activeRows: 20000 }],
+      ['pool-u', { name: 'Users', archived: false, activeRows: 0 }],
+    ]))
+    const generic = 'Replay reads the first active rows of the data pool "Customer accounts" (up to 10,000) when it starts, and checks the columns the script reads then.'
+    const sampled = 'data source "orders": replay used the first 10,000 of 20,000 rows of the data pool "Orders"'
+    const validated: ReplayPreflight = {
+      valid: true, action_count: 1, expected_action_count: 1, data_source_count: 3, parameter_count: 0, browser_required: false,
+      checks: [
+        { id: 'linked-data-pool:customers', label: 'Data pool for "customers"', status: 'pass', detail: generic },
+        { id: 'linked-data-pool:orders', label: 'Data pool for "orders"', status: 'warn', detail: sampled },
+        // The editor read this one as empty; the controller's pass stands as written.
+        { id: 'linked-data-pool:users', label: 'Data pool for "users"', status: 'pass', detail: 'Replay reads all 3 rows of the data pool "Users".' },
+      ],
+    }
+    const shown = withLinkedDataPoolChecks(validated, reads)
+    expect(shown.valid).toBe(true)
+    expect(shown.data_source_issues).toBeUndefined()
+    expect(shown.checks).toEqual([
+      { id: 'linked-data-pool:customers', label: 'Data pool for "customers"', status: 'pass', detail: `Data pool Customer accounts, 1,204 rows, first row for a single iteration. ${generic}` },
+      { id: 'linked-data-pool:orders', label: 'Data pool for "orders"', status: 'warn', detail: sampled },
+      { id: 'linked-data-pool:users', label: 'Data pool for "users"', status: 'pass', detail: 'Replay reads all 3 rows of the data pool "Users".' },
+    ])
+    // Running it through again changes nothing.
+    expect(withLinkedDataPoolChecks(shown, reads)).toBe(shown)
+    // A controller fail keeps its verdict and words.
+    const refused = withLinkedDataPoolChecks({ ...validated, valid: false, checks: [{ id: 'linked-data-pool:customers', label: 'Data pool for "customers"', status: 'fail', detail: 'data source "customers" links the data pool "Customer accounts", which has no active rows' }] }, reads.slice(0, 1))
+    expect(refused.valid).toBe(false)
+    expect(refused.checks).toEqual([{ id: 'linked-data-pool:customers', label: 'Data pool for "customers"', status: 'fail', detail: 'data source "customers" links the data pool "Customer accounts", which has no active rows' }])
+  })
+
+  it('leaves a dataset the controller judged, refused or not, to its own check', () => {
+    const named = (name: string): ScriptDefinition => ({
+      ...baseScript,
+      data_sources: [{ name, type: 'data_pool', pool_id: 'pool-archived', pool_name: 'Users', strategy: 'sequential', first_row_header: false }],
+    })
+    const pools = new Map([['pool-archived', { name: 'Users', archived: true, activeRows: 3 }]])
+    const base: ReplayPreflight = { valid: false, action_count: 1, expected_action_count: 1, data_source_count: 1, parameter_count: 0, browser_required: false, checks: [] }
+    // The controller's check id is the dataset's name as stored, spaces included.
+    const refusal = 'data source "Customers " links the data pool "Users", which is archived'
+    const judged = withLinkedDataPoolChecks({ ...base, issues: [refusal], checks: [{ id: 'linked-data-pool:Customers ', label: 'Data pool for "Customers "', status: 'fail', detail: refusal }] }, linkedReplayReads(named('Customers '), pools))
+    expect(judged.checks?.map(check => check.detail)).toEqual([refusal])
+    expect(judged.data_source_issues).toBeUndefined()
+    // An older controller that names no check: the editor's own check and blocker stand.
+    const older = withLinkedDataPoolChecks({ ...base, issues: [refusal] }, linkedReplayReads(named('Customers '), pools))
+    expect(older.checks?.map(check => check.id)).toEqual(['linked-data-pool:Customers '])
+    expect(older.data_source_issues).toEqual(['Data source Customers links the data pool Users, which is archived.'])
+  })
+
+  it('drops a stored preflight\'s verdicts on the linked datasets the editor read again, with what they added, and keeps the rest', () => {
+    const script: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        { name: 'customers', type: 'data_pool', pool_id: 'pool-c', pool_name: 'Customer accounts', strategy: 'sequential', first_row_header: false },
+        { name: 'orders', type: 'data_pool', pool_id: 'pool-o', pool_name: 'Orders', strategy: 'sequential', first_row_header: false },
+        { name: 'users', type: 'data_pool', pool_id: 'pool-u', pool_name: 'Users', strategy: 'sequential', first_row_header: false },
+      ],
+    }
+    const archived = 'data source "customers" links the data pool "Customer accounts", which is archived'
+    const unread = 'data source "users": its data pool could not be read; try again'
+    const check = (name: string, status: string, detail: string) => ({ id: `linked-data-pool:${name}`, label: `Data pool for "${name}"`, status, detail })
+    // As a validation answers: each refused link is an issue, a data source issue, and its check's detail.
+    const stored: ReplayPreflight = {
+      valid: false, action_count: 1, expected_action_count: 1, data_source_count: 3, parameter_count: 0, browser_required: false,
+      issues: [archived, unread], data_source_issues: [archived, unread], warnings: ['a warning'],
+      checks: [
+        { id: 'validation', label: 'Script validation', status: 'pass', detail: 'Ready' },
+        { id: 'data_sources', label: 'Data source readiness', status: 'fail', detail: `${archived}; ${unread}` },
+        check('customers', 'fail', archived),
+        check('orders', 'pass', 'Replay reads the first active rows of the data pool "Orders".'),
+        check('users', 'fail', unread),
+      ],
+    }
+    // The editor read two of the three again: restored, and emptied. The third it could not read.
+    const reads = linkedReplayReads(script, new Map([
+      ['pool-c', { name: 'Customer accounts', archived: false, activeRows: 1204 }],
+      ['pool-o', { name: 'Orders', archived: false, activeRows: 0 }],
+    ]))
+    const dropped = withoutRereadLinkedDataPoolChecks(stored, reads)
+    expect(dropped.checks).toEqual([
+      { id: 'validation', label: 'Script validation', status: 'pass', detail: 'Ready' },
+      { id: 'data_sources', label: 'Data source readiness', status: 'fail', detail: unread },
+      check('users', 'fail', unread),
+    ])
+    // The dataset the editor could not read keeps the controller's refusal, which still refuses the start.
+    expect(dropped).toMatchObject({ valid: false, issues: [unread], data_source_issues: [unread], warnings: ['a warning'] })
+    // The editor's newer reads then stand: the restored data pool passes, the emptied one is refused.
+    const shown = withLinkedDataPoolChecks(dropped, reads)
+    expect(shown.checks?.slice(3)).toEqual([
+      check('customers', 'pass', 'Data pool Customer accounts, 1,204 rows, first row for a single iteration.'),
+      check('orders', 'fail', 'Data source orders links the data pool Orders, which has no active rows.'),
+    ])
+    expect(shown.data_source_issues).toEqual([unread, 'Data source orders links the data pool Orders, which has no active rows.'])
+    expect(shown.valid).toBe(false)
+
+    // Every refusal read again and cleared: the preflight is valid again, and the data source check says so.
+    const all = linkedReplayReads(script, new Map([
+      ['pool-c', { name: 'Customer accounts', archived: false, activeRows: 1204 }],
+      ['pool-o', { name: 'Orders', archived: false, activeRows: 5 }],
+      ['pool-u', { name: 'Users', archived: false, activeRows: 2 }],
+    ]))
+    const cleared = withoutRereadLinkedDataPoolChecks(stored, all)
+    expect(cleared).toMatchObject({ valid: true, issues: [], data_source_issues: [] })
+    expect(cleared.checks).toEqual([
+      { id: 'validation', label: 'Script validation', status: 'pass', detail: 'Ready' },
+      { id: 'data_sources', label: 'Data source readiness', status: 'warn', detail: '3 data sources ready' },
+    ])
+    expect(withLinkedDataPoolChecks(cleared, all).valid).toBe(true)
+    // Anything else that refuses the start still does: a blocking variable, another failing check, another issue.
+    expect(withoutRereadLinkedDataPoolChecks({ ...stored, blocking_variables: ['token'] }, all).valid).toBe(false)
+    expect(withoutRereadLinkedDataPoolChecks({ ...stored, checks: [...stored.checks!, { id: 'secrets', label: 'Secret bindings', status: 'fail', detail: 'Missing: API_KEY' }] }, all).valid).toBe(false)
+    expect(withoutRereadLinkedDataPoolChecks({ ...stored, issues: [archived, unread, 'config.kafka.brokers is required when mock mode is disabled'] }, all)).toMatchObject({ valid: false, issues: ['config.kafka.brokers is required when mock mode is disabled'] })
+    // Only passes dropped: nothing else changes. No linked check for a dataset read again: the same object.
+    const passing: ReplayPreflight = { ...stored, valid: true, issues: [], data_source_issues: [], checks: [stored.checks![0], check('orders', 'pass', 'Replay reads all 3 rows of the data pool "Orders".')] }
+    expect(withoutRereadLinkedDataPoolChecks(passing, all)).toEqual({ ...passing, checks: [stored.checks![0]] })
+    expect(withoutRereadLinkedDataPoolChecks(stored, [])).toBe(stored)
+  })
+
   it('refuses a database driver this build does not link, as the server preflight does', () => {
     const database = (driver: string): ScriptDefinition => ({
       name: 'orders', version: '1.0', protocol: 'database',

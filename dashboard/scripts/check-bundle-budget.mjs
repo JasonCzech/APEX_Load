@@ -299,11 +299,21 @@ const mib = (value) => value * 1024 * 1024
 // raw / 3.12 MiB gzip and the aggregate CSS gzip total to 212 KiB (~2%
 // headroom); per-asset, CSS raw and every route and startup guard stay
 // unchanged.
+//
+// 2026-11-17 Linked datasets (PRs 1-5 combined: link resolution and replay,
+// the Author page column facts, move/replace with the session ledger, and
+// import relinking with replay provenance). Each PR fit alone; combined, the
+// deferred ScriptEditor chunk measures 901.58 KiB raw / 260.06 KiB gzip,
+// 0.06 KiB over its gzip ceiling, after the replay provenance reads and their
+// editor wiring moved into the shared useLinkedDataPool chunk and the replay
+// model into the shared preflight chunk. Move the per-asset gzip ceiling to
+// 261 KiB (~0.4% headroom); raw per-asset, aggregate, CSS and every route and
+// startup guard stay unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
-    maxAssetGzipBytes: kib(260),
+    maxAssetGzipBytes: kib(261),
     maxTotalBytes: mib(10.75),
     maxTotalGzipBytes: mib(3.12),
   }),

@@ -625,7 +625,7 @@ export const FALLBACK_DSL_PARAMETER_CATALOG: DslParameterCatalog = {
     {
       "name": "pool_id",
       "label": "Data pool",
-      "description": "For data_pool: the project data pool this dataset links. Runs cannot read data pool links yet. Blank means the link must be chosen again.",
+      "description": "For data_pool: the project data pool whose rows this dataset reads. The controller copies the rows when a test is created or a replay starts. Blank means the link must be chosen again.",
       "kind": "string",
       "types": [
         "data_pool"

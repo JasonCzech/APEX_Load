@@ -5,7 +5,7 @@ import { useApi } from '../hooks/useApi'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { Project, SharedDataPoolListEntry } from '../types'
 import type { ProjectLiveTableView } from '../types/projectLiveTables'
-import type { SharedAssetScenarioUse } from '../types/sharedAssets'
+import type { SharedAssetScenarioUse, SharedAssetScriptUse } from '../types/sharedAssets'
 import { getErrorMessage } from '../utils/errorUtils'
 import { DataPoolCreateForm, DataPoolDeleteDialog, DataPoolDetail } from './DataPoolsManager'
 import { ProjectLiveTableCreateForm, ProjectTableDetail, type LiveTableSeedRequest } from './ProjectLiveTablesPanel'
@@ -19,6 +19,7 @@ import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import './ProjectLiveTablesPanel.css'
 import './TestDataSection.css'
+import { groupThousands } from '../utils/numberFormat'
 
 type Filter = 'all' | TestDataKind
 
@@ -43,15 +44,21 @@ type LiveList =
 const rowKey = (kind: TestDataKind, id: string) => `${kind}:${id}`
 const profileLabel = (profile: string) => profile === 'native_queue' ? 'Work queue' : 'Shared columns'
 
-/** "Used by N scenarios": distinct scenarios, as one scenario can bind a pool under several aliases. */
-function usedByText(uses: SharedAssetScenarioUse[] | undefined): string {
+/** "Used by N scenarios, M scripts": distinct scenarios and scripts, as one can use a pool under several names. */
+function usedByText(uses: SharedAssetScenarioUse[] | undefined, scriptUses?: SharedAssetScriptUse[]): string {
   if (!uses) return ''
-  const count = new Set(uses.map(use => use.id)).size
-  return count === 0 ? 'Not bound by a scenario' : `Used by ${count} ${count === 1 ? 'scenario' : 'scenarios'}`
+  const scenarios = new Set(uses.map(use => use.id)).size
+  const scripts = new Set((scriptUses || []).map(use => use.id)).size
+  if (scenarios === 0 && scripts === 0) return 'Not bound by a scenario'
+  const parts = [
+    scenarios ? `${scenarios} ${scenarios === 1 ? 'scenario' : 'scenarios'}` : '',
+    scripts ? `${scripts} ${scripts === 1 ? 'script' : 'scripts'}` : '',
+  ].filter(Boolean)
+  return `Used by ${parts.join(', ')}`
 }
 
 function rowsText(count: number | null | undefined): string {
-  return typeof count === 'number' ? `${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'}` : ''
+  return typeof count === 'number' ? `${groupThousands(count)} ${count === 1 ? 'row' : 'rows'}` : ''
 }
 
 function stateChip(row: Row): string {
@@ -68,7 +75,7 @@ function stateChip(row: Row): string {
 function promoteBlock(pool: SharedDataPoolListEntry): string | null {
   if (pool.archived_at) return 'Archived: cannot seed a live table'
   if (dataPoolColumnNames(pool).length > MAX_LIVE_TABLE_COLUMNS) return `Over ${MAX_LIVE_TABLE_COLUMNS} columns: too wide for a live table`
-  if ((pool.row_count ?? 0) > MAX_LIVE_TABLE_ROWS) return `Over ${MAX_LIVE_TABLE_ROWS.toLocaleString()} rows: too long for a live table`
+  if ((pool.row_count ?? 0) > MAX_LIVE_TABLE_ROWS) return `Over ${groupThousands(MAX_LIVE_TABLE_ROWS)} rows: too long for a live table`
   return null
 }
 
@@ -143,8 +150,9 @@ export default function TestDataSection({ project, canManage, resourceId, initia
   const runner = useNavigationGuardRunner()
   const { usage, error: usageError, refresh: refreshUsage } = useSharedAssetUsage(project.id, USAGE_KINDS)
   const poolUses = useCallback((id: string) => usage ? usage.data_pools?.[id] || [] : undefined, [usage])
+  const poolScriptUses = useCallback((id: string) => usage ? usage.data_pool_scripts?.[id] || [] : undefined, [usage])
   const tableUses = useCallback((id: string) => usage ? usage.live_tables?.[id] || [] : undefined, [usage])
-  const c = useDataPoolsController({ activeProject: project, poolUses, refreshUsage })
+  const c = useDataPoolsController({ activeProject: project, poolUses, poolScriptUses, refreshUsage })
   const live = useLiveTableList(project.id)
   const [liveSelected, setLiveSelected] = useState('')
   const [filter, setFilter] = useState<Filter>(initialKind ?? 'all')
@@ -180,6 +188,8 @@ export default function TestDataSection({ project, canManage, resourceId, initia
   const visibleRows = rows.filter(row => inFilter(row) && (showArchived || !row.archived))
   const hiddenArchived = showArchived ? [] : rows.filter(row => inFilter(row) && row.archived)
   const boundHiddenArchived = hiddenArchived.filter(row => (row.kind === 'snapshot' ? poolUses(row.id) : tableUses(row.id))?.length)
+  // A script that links an archived data pool cannot create a test or replay.
+  const linkedHiddenArchived = hiddenArchived.filter(row => row.kind === 'snapshot' && poolScriptUses(row.id)?.length)
   const selectedRow = selected ? rows.find(row => row.kind === selected.kind && row.id === selected.id) : undefined
   const selectedOutOfView = Boolean(selectedRow && !visibleRows.includes(selectedRow))
 
@@ -305,7 +315,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
     const isSelected = Boolean(selected && selected.kind === row.kind && selected.id === row.id)
     const chip = stateChip(row)
     const second = row.kind === 'snapshot'
-      ? [row.pool.description || `Updated ${new Date(row.pool.updated_at).toLocaleDateString()}`, rowsText(row.pool.row_count), usedByText(poolUses(row.id))]
+      ? [row.pool.description || `Updated ${new Date(row.pool.updated_at).toLocaleDateString()}`, rowsText(row.pool.row_count), usedByText(poolUses(row.id), poolScriptUses(row.id))]
       : [profileLabel(row.table.profile), usedByText(tableUses(row.id))]
     const block = row.kind === 'snapshot' ? promoteBlock(row.pool) : null
     return <li key={key} className={`settings-release-row test-data-row ${isSelected ? 'active' : ''}`}>
@@ -422,6 +432,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
         {`${hiddenArchived.length} archived hidden · `}
         <button type="button" className="link-button" onClick={() => setShowArchived(true)}>Show archived</button>
         {boundHiddenArchived.length > 0 && <span>{` Still bound by scenarios, so their launches will fail: ${boundHiddenArchived.map(row => row.name).join(', ')}.`}</span>}
+        {linkedHiddenArchived.length > 0 && <span>{` Still linked by scripts, which cannot create a test or start a replay while these are archived: ${linkedHiddenArchived.map(row => row.name).join(', ')}.`}</span>}
       </p>}
     </div>
 

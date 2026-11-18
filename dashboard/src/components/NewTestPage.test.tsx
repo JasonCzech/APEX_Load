@@ -5790,7 +5790,7 @@ describe('NewTestPage', () => {
     await flushPromises()
 
     await act(async () => {
-      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Bind users"]')?.click()
+      inputsSection.querySelector<HTMLButtonElement>('button[aria-label="Override users"]')?.click()
     })
     await flushPromises()
     const poolSelect = Array.from(inputsSection.querySelectorAll('label'))

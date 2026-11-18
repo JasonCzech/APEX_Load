@@ -118,3 +118,28 @@ func TestLibraryClientExportAndConflictImport(t *testing.T) {
 		t.Fatalf("import = %#v, conflicted=%v, err=%v", result, conflicted, err)
 	}
 }
+
+func TestWriteLibraryImportTextPrintsWarnings(t *testing.T) {
+	var out bytes.Buffer
+	writeLibraryImportText(&out, &librarycontract.LibraryImportResponse{
+		Items:     []librarycontract.LibraryImportResultItem{{}},
+		Conflicts: []librarycontract.LibraryConflict{{Kind: "script", SourceItemID: "s-2", Reason: "changed on both sides"}},
+		Warnings:  []string{`script "Checkout": dataset "users" links the data pool "Accounts", which this project does not have; choose its data pool again in the script editor`},
+	})
+	text := out.String()
+	for _, want := range []string{
+		"Imported 1 item(s); 1 conflict(s)",
+		"  - script s-2: changed on both sides",
+		"1 warning(s):",
+		`  - script "Checkout": dataset "users" links the data pool "Accounts"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text output %q is missing %q", text, want)
+		}
+	}
+	out.Reset()
+	writeLibraryImportText(&out, &librarycontract.LibraryImportResponse{})
+	if strings.Contains(out.String(), "warning") {
+		t.Fatalf("no warnings must print no warning section: %q", out.String())
+	}
+}

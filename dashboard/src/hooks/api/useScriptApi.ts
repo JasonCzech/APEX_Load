@@ -13,6 +13,7 @@ import type { LibraryAssignment, ScenarioAuthoringBaseline, ScriptAuthoringBasel
 import type { ScenarioGroupPayload, ScenarioUpsertPayload } from '../../components/scenarioPayloadUtils'
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type {
+  DataPoolRunColumns,
   ScenarioDataPoolBinding,
   SharedDataPool,
   SharedDataPoolListEntry,
@@ -157,6 +158,8 @@ type DataPoolListResponse = {
 type DataPoolDetailsResponse = {
   data_pool: SharedDataPool
   rows: SharedDataPoolRow[]
+  /** With runColumns: what a run reads of the data pool's columns. */
+  run_columns?: DataPoolRunColumns
   count?: number
   total?: number
   limit?: number
@@ -172,6 +175,26 @@ export type DataPoolImportOptions = {
   header?: boolean
   columns?: string[]
   dryRun?: boolean
+  /** Imports only while the data pool is as read: its updated_at, rows revision and columns (409 otherwise). */
+  ifUpdatedAt?: string
+  ifRowsRevision?: string
+  ifColumns?: string[]
+}
+
+/** What a conditional delete expects of a data pool: it is deleted only while each given one matches (409 otherwise). */
+export type DataPoolExpectation = {
+  ifUpdatedAt?: string
+  ifRowsRevision?: string
+  ifColumns?: string[]
+}
+
+function dataPoolExpectationQuery(expect?: DataPoolExpectation): string {
+  const query = new URLSearchParams()
+  if (expect?.ifUpdatedAt) query.set('if_updated_at', expect.ifUpdatedAt)
+  if (expect?.ifRowsRevision) query.set('if_rows_revision', expect.ifRowsRevision)
+  if (expect?.ifColumns) query.set('if_columns', JSON.stringify(expect.ifColumns))
+  const text = query.toString()
+  return text ? `?${text}` : ''
 }
 
 export type DataPoolImportResult = {
@@ -193,7 +216,7 @@ type DataPoolDeleteResponse = {
   deleted: string
 }
 
-type DataPoolUpsertRequest = Pick<SharedDataPool, 'name'> & Partial<Pick<SharedDataPool, 'description' | 'schema' | 'columns' | 'project_id'>>
+type DataPoolUpsertRequest = Pick<SharedDataPool, 'name'> & Partial<Pick<SharedDataPool, 'id' | 'description' | 'schema' | 'columns' | 'project_id'>>
 type DataPoolUpdateRequest =
   Pick<SharedDataPool, 'name' | 'updated_at'>
   & Partial<Pick<SharedDataPool, 'description' | 'schema' | 'columns' | 'archived_at'>>
@@ -1780,35 +1803,37 @@ export function useScriptApi() {
     [],
   )
 
-  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string }) => {
+  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string; runColumns?: boolean }) => {
     const query = new URLSearchParams()
     if (page?.limit !== undefined) query.set('limit', String(page.limit))
     if (page?.offset !== undefined) query.set('offset', String(page.offset))
     // An explicitly empty cursor selects the first keyset page. Omitting the
     // field preserves the legacy bounded details request for other consumers.
     if (page?.cursor !== undefined) query.set('cursor', page.cursor)
+    // Opt-in: the columns a run reads, from a bounded scan of every row.
+    if (page?.runColumns) query.set('run_columns', 'true')
     const suffix = query.toString()
-    return request<DataPoolDetailsResponse>(`/data-pools/${id}${suffix ? `?${suffix}` : ''}`)
+    return request<DataPoolDetailsResponse>(`/data-pools/${encodeURIComponent(id)}${suffix ? `?${suffix}` : ''}`)
   }, [])
 
   const updateDataPool = useCallback(
-    (id: string, data: DataPoolUpdateRequest) => request<SharedDataPool>(`/data-pools/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    (id: string, data: DataPoolUpdateRequest) => request<SharedDataPool>(`/data-pools/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
     [],
   )
 
-  const deleteDataPool = useCallback((id: string) => request<DataPoolDeleteResponse>(`/data-pools/${id}`, { method: 'DELETE' }), [])
+  const deleteDataPool = useCallback((id: string, expect?: DataPoolExpectation) => request<DataPoolDeleteResponse>(`/data-pools/${encodeURIComponent(id)}${dataPoolExpectationQuery(expect)}`, { method: 'DELETE' }), [])
 
   const createDataPoolRow = useCallback(
-    (poolId: string, data: DataPoolRowUpsertRequest) => request<SharedDataPoolRow>(`/data-pools/${poolId}/rows`, { method: 'POST', body: JSON.stringify(data) }),
+    (poolId: string, data: DataPoolRowUpsertRequest) => request<SharedDataPoolRow>(`/data-pools/${encodeURIComponent(poolId)}/rows`, { method: 'POST', body: JSON.stringify(data) }),
     [],
   )
 
   const updateDataPoolRow = useCallback(
-    (poolId: string, rowId: string, data: DataPoolRowUpdateRequest) => request<SharedDataPoolRow>(`/data-pools/${poolId}/rows/${rowId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    (poolId: string, rowId: string, data: DataPoolRowUpdateRequest) => request<SharedDataPoolRow>(`/data-pools/${encodeURIComponent(poolId)}/rows/${encodeURIComponent(rowId)}`, { method: 'PUT', body: JSON.stringify(data) }),
     [],
   )
 
-  const deleteDataPoolRow = useCallback((poolId: string, rowId: string) => request<DataPoolDeleteResponse>(`/data-pools/${poolId}/rows/${rowId}`, { method: 'DELETE' }), [])
+  const deleteDataPoolRow = useCallback((poolId: string, rowId: string) => request<DataPoolDeleteResponse>(`/data-pools/${encodeURIComponent(poolId)}/rows/${encodeURIComponent(rowId)}`, { method: 'DELETE' }), [])
 
   const importDataPoolRows = useCallback(
     async (poolId: string, file: File, options?: DataPoolImportOptions): Promise<DataPoolImportResult> => {
@@ -1819,9 +1844,13 @@ export function useScriptApi() {
       if (options?.header === false) formData.append('header', 'false')
       if (options?.columns?.length) formData.append('columns', options.columns.join(','))
       if (options?.dryRun) formData.append('dry_run', 'true')
-      const res = await apiFetch(`/data-pools/${poolId}/rows/import`, { method: 'POST', body: formData })
+      if (options?.ifUpdatedAt) formData.append('if_updated_at', options.ifUpdatedAt)
+      if (options?.ifRowsRevision) formData.append('if_rows_revision', options.ifRowsRevision)
+      if (options?.ifColumns) formData.append('if_columns', JSON.stringify(options.ifColumns))
+      const res = await apiFetch(`/data-pools/${encodeURIComponent(poolId)}/rows/import`, { method: 'POST', body: formData })
       if (!res.ok) {
-        throw new Error(await errorMessageFromResponse(res))
+        // With its status: a 409 says the data pool changed meanwhile.
+        throw new ApiError(await errorMessageFromResponse(res), res.status)
       }
       return res.json() as Promise<DataPoolImportResult>
     },
@@ -1831,7 +1860,7 @@ export function useScriptApi() {
   const exportDataPoolRows = useCallback(
     async (poolId: string, status?: 'active' | 'all'): Promise<{ blob: Blob; filename: string | null }> => {
       const query = status && status !== 'all' ? `?status=${status}` : ''
-      const res = await apiFetch(`/data-pools/${poolId}/rows/export${query}`)
+      const res = await apiFetch(`/data-pools/${encodeURIComponent(poolId)}/rows/export${query}`)
       if (!res.ok) {
         throw new Error(await errorMessageFromResponse(res))
       }

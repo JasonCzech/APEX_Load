@@ -45,7 +45,7 @@ func TestBuildSharedDataSourcesFiltersInactiveRows(t *testing.T) {
 	runner.dataPoolStore = store
 	sources, err := runner.buildSharedDataSourcesLocked([]storage.ScenarioDataPoolBinding{{
 		PoolID: "pool-status", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential",
-	}})
+	}}, newDataPoolLinkResolver(runner.dataPoolStore, storage.DefaultProjectID))
 	if err != nil {
 		t.Fatalf("buildSharedDataSourcesLocked: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestBuildSharedDataSourcesErrorsWhenAllRowsInactive(t *testing.T) {
 	runner.dataPoolStore = store
 	_, err := runner.buildSharedDataSourcesLocked([]storage.ScenarioDataPoolBinding{{
 		PoolID: "pool-consumed", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential",
-	}})
+	}}, newDataPoolLinkResolver(runner.dataPoolStore, storage.DefaultProjectID))
 	if err == nil || !strings.Contains(err.Error(), "has no active rows") {
 		t.Fatalf("buildSharedDataSourcesLocked error = %v, want no-active-rows error", err)
 	}
@@ -92,7 +92,7 @@ func TestBuildSharedDataSourcesRejectsArchivedPoolBeforeReadingRows(t *testing.T
 	runner.dataPoolStore = store
 	_, err := runner.buildSharedDataSourcesLocked([]storage.ScenarioDataPoolBinding{{
 		PoolID: "pool-archived", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential",
-	}})
+	}}, newDataPoolLinkResolver(runner.dataPoolStore, storage.DefaultProjectID))
 	if err == nil || !strings.Contains(err.Error(), "archived") {
 		t.Fatalf("buildSharedDataSourcesLocked error = %v, want archived-pool error", err)
 	}

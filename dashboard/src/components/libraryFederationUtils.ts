@@ -65,5 +65,12 @@ export function libraryTransferSummary(action: 'pull' | 'push', response: Librar
     return `${action === 'pull' ? 'Pull' : 'Push'} found ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}: ${conflicts.map(conflict => conflict.reason).join('; ')}`
   }
   const count = imported?.items?.length || 0
-  return `${action === 'pull' ? 'Pulled' : 'Pushed'} ${count} item${count === 1 ? '' : 's'}.`
+  const done = `${action === 'pull' ? 'Pulled' : 'Pushed'} ${count} item${count === 1 ? '' : 's'}.`
+  const warnings = imported?.warnings || []
+  if (warnings.length === 0) return done
+  // Each warning has clauses of its own, so they are set apart more plainly.
+  const shown = warnings.slice(0, 3).join(' · ')
+  // A push imports into the remote instance: its warnings are about that instance's project.
+  const where = action === 'push' ? 'On the remote instance, needs attention' : 'Needs attention'
+  return `${done} ${where}: ${shown}${warnings.length > 3 ? ` · and ${warnings.length - 3} more` : ''}`
 }

@@ -43,11 +43,14 @@ func TestScriptDataReferencesFindsTemplatesParametersAndTableSteps(t *testing.T)
 			Alias:            "accounts",
 			Columns:          []string{"iban"},
 			ParameterColumns: []string{"iban"},
+			ColumnSpellings:  []string{"iban"},
 		},
 		{
 			Alias:              "users",
 			Columns:            []string{"id", "email", "role"},
 			ReadsEachIteration: true,
+			// Columns keeps the first spelling; every spelling read is kept here.
+			ColumnSpellings: []string{"id", "email", "Email", "role"},
 		},
 		{
 			Alias:          "work",

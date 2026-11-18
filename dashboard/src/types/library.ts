@@ -116,6 +116,8 @@ export type LibraryImportResponse = {
   imported_at?: string
   items?: LibraryImportResultItem[]
   conflicts?: LibraryConflict[]
+  /** Imported items that need attention, such as a dataset whose data pool must be chosen again. */
+  warnings?: string[]
 }
 
 export type LibraryTransferResponse = {

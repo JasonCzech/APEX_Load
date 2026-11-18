@@ -18,6 +18,7 @@ import RecordingMarkerControls from './RecordingMarkerControls'
 import { RECORDING_REVIEW_STEP_LIMIT, recordedScriptSteps } from './recordingReviewModel'
 import { createReplaySessionId } from './scriptEditorUtils'
 import { requirementsPreserveDestinationValues } from './secretBindingUtils'
+import { importWarningsText } from './importSaveWarnings'
 
 // How often a running capture's counts refresh.
 export const DEVICE_CAPTURE_POLL_MS = 2000
@@ -27,7 +28,7 @@ interface DeviceCapturePanelProps {
   projectId?: string
   folderId?: string | null
   commitGenericImportBatch: (payload: CommitGenericImportBatchRequest) => Promise<CommitGenericImportBatchResponse>
-  onImported?: (result: { scripts: StoredScript[] }) => void
+  onImported?: (result: { scripts: StoredScript[]; warnings?: string[] }) => void
   // The recording profile selected in Recording Studio: the agent has no
   // project store, so the capture takes it along.
   recordingProfile?: RecordingProfile
@@ -265,15 +266,15 @@ export default function DeviceCapturePanel({
     if (saveScopeRef.current !== operation.scope) {
       setPreview(null)
       setSaved(null)
-      setMessage({ text: `The pending capture was saved in project ${operation.projectId || 'default'}.`, tone: 'success' })
+      setMessage({ text: `The pending capture was saved in project ${operation.projectId || 'default'}.${importWarningsText(response.warnings)}`, tone: 'success' })
       return
     }
     setSaved(response.scripts)
-    onImported?.({ scripts: response.scripts })
+    onImported?.({ scripts: response.scripts, ...(response.warnings?.length ? { warnings: response.warnings } : {}) })
     setMessage({
-      text: response.scripts.length === 1
+      text: (response.scripts.length === 1
         ? `Script "${response.scripts[0].name}" saved to the script library`
-        : `Saved ${response.scripts.length} scripts to the script library`,
+        : `Saved ${response.scripts.length} scripts to the script library`) + importWarningsText(response.warnings),
       tone: 'success',
     })
   }, 'The script was not saved')

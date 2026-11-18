@@ -1,4 +1,6 @@
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
+import { isLinkedDataset } from './linkedDatasetModel'
+import { type LinkedReplayPools, linkedReplayReads, withLinkedDataPoolChecks } from './linkedDataPoolReplay'
 import type { ProjectSecretStatus } from '../types/secrets'
 import {
   actionExecutionBlockerDetails,
@@ -410,11 +412,14 @@ function collectReadinessSecretRefs(actions: ScriptActionDefinition[], secrets: 
 
 function buildDataWarnings(script: ScriptDefinition): string[] {
   const sourceNames = new Set<string>()
+  // A link holds no rows: replay reads the data pool's when it starts. Its own
+  // check (withLinkedDataPoolChecks) says what it reads or why it cannot.
   const warnings: string[] = []
 
   ;(script.data_sources || []).forEach(source => {
     const name = source.name?.trim()
     if (name) sourceNames.add(name)
+    if (isLinkedDataset(source)) return
     const hasInlineData = Boolean(source.inline_data?.trim())
     const hasPath = Boolean(source.path?.trim())
     const hasStorageRef = Boolean(source.storage_ref?.trim())
@@ -505,7 +510,13 @@ export function replayBlockingKinds(
   return { param: new Set(readiness.paramBlocking), config: new Set(readiness.configBlocking) }
 }
 
-export function buildLocalReplayPreflight(script: ScriptDefinition, variables?: Record<string, string>): ReplayPreflight {
+/**
+ * The replay preflight the editor can tell before asking the controller.
+ * linkedDataPools are the editor's reads of the linked data pools, when
+ * loaded: each linked dataset is then checked and says which data pool and
+ * rows it reads. Without them, only a link to choose again is judged.
+ */
+export function buildLocalReplayPreflight(script: ScriptDefinition, variables?: Record<string, string>, linkedDataPools?: LinkedReplayPools): ReplayPreflight {
   const phaseActions = phaseReplayActions(script)
   const definitionCount = actionDefinitionCount(phaseActions, 0)
   const expectedCount = expectedReplayActionCount(phaseActions, 0)
@@ -581,7 +592,7 @@ export function buildLocalReplayPreflight(script: ScriptDefinition, variables?: 
     })
   }
 
-  return {
+  return withLinkedDataPoolChecks({
     valid: hasRequiredFields && gateIssues.length === 0 && blockingVariableList.length === 0 && dataWarnings.length === 0 && !driverIssue,
     action_count: definitionCount,
     expected_action_count: expectedCount,
@@ -603,5 +614,5 @@ export function buildLocalReplayPreflight(script: ScriptDefinition, variables?: 
       ? [...dataWarnings, `variable(s) with no seed or preceding extractor are sent as placeholder text: ${placeholderVariableList.join(', ')}`]
       : dataWarnings,
     checks,
-  }
+  }, linkedReplayReads(script, linkedDataPools))
 }
