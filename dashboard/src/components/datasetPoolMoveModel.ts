@@ -1,10 +1,13 @@
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { isDelimitedDataSource, parseInlineData } from './inlineDataCodec'
+import { tableStepNameProblem } from './linkedDatasetModel'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { isReferenceableColumnName, rowsToCSV } from './ux/dataRowGridModel'
 
 export interface DatasetPoolMoveBlockerOptions {
   hasUnreviewedRawChanges?: boolean
+  /** Whether the viewer may create data pools; 'unknown' while the check runs, 'failed' when it could not run. */
+  manageAccess?: 'unknown' | 'allowed' | 'denied' | 'failed'
 }
 
 function collectForEachSourceUsage(steps: ScriptActionDefinition[] | undefined, targetKey: string): boolean {
@@ -46,6 +49,11 @@ export function datasetHasForEachConsumer(script: ScriptDefinition, sourceName: 
   )
 }
 
+/** The blocker while the permission check runs. */
+export const DATASET_POOL_MOVE_CHECKING = 'Checking permission…'
+/** The blocker when the permission check failed: the author can check again. */
+export const DATASET_POOL_MOVE_ACCESS_FAILED = 'Could not check whether you can create data pools.'
+
 /** Why this dataset cannot be moved to a shared data pool, or '' when it can. */
 export function datasetPoolMoveBlocker(
   script: ScriptDefinition,
@@ -57,20 +65,23 @@ export function datasetPoolMoveBlocker(
   if (!isDelimitedDataSource(source)) {
     return 'Only CSV and DAT datasets can become a data pool.'
   }
+  if (options?.manageAccess === 'unknown') return DATASET_POOL_MOVE_CHECKING
+  if (options?.manageAccess === 'failed') return DATASET_POOL_MOVE_ACCESS_FAILED
+  if (options?.manageAccess === 'denied') {
+    return 'Creating a data pool needs the manage data pools permission. You can still use an existing data pool instead.'
+  }
+  const tableProblem = tableStepNameProblem(script, source.name)
+  if (tableProblem) return tableProblem
   if (options?.hasUnreviewedRawChanges) {
-    return 'Apply or discard raw data edits before moving this dataset to a data pool.'
+    return 'Apply or discard the data edits not applied yet before moving this dataset to a data pool.'
+  }
+  if ((source.encoding || '').trim()) {
+    return `This dataset's rows are stored encoded (${source.encoding!.trim()}), so they cannot be moved here. Use an existing data pool instead.`
   }
   if (!(source.inline_data || '').trim()) {
     return "This dataset's rows are not stored in the script, so there is nothing to move."
   }
-  const sourceKey = normalizeParameterDataLookup(source.name)
-  const readingParameters = (script.parameters || []).filter(
-    parameter => normalizeParameterDataLookup(parameter.data_source) === sourceKey,
-  )
-  if (readingParameters.length > 0) {
-    const count = readingParameters.length
-    return `${count} parameter${count === 1 ? ' reads' : 's'} this dataset, and a script cannot reference a dataset it does not hold. Keep the dataset and bind the alias ${source.name} in a scenario instead; the binding replaces it for that run.`
-  }
+  // Parameters and steps keep reading the dataset: it becomes a link to the new data pool.
   const { columns, rows } = parseInlineData(source)
   if (
     columns.length === 0 ||

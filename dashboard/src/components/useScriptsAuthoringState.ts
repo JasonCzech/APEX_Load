@@ -69,6 +69,10 @@ export interface ImportedSaveResult {
   returnTarget?: AuthoringReturnTarget | null
   /** Opens the first saved script in Debug, ready to debug one iteration. */
   editorWorkspace?: 'debug'
+  /** What the save needs the operator to finish: each dataset whose data pool must be chosen again. */
+  warnings?: string[]
+  /** Positional with scripts, when the save said: the warnings that name each script. */
+  scriptWarnings?: string[][]
 }
 
 interface UseScriptsAuthoringStateOptions {

@@ -1131,7 +1131,7 @@ export function ScriptContextualHelpPanel({
               <HelpKvRow label="Columns" value={selectedDataSource.columns?.length ?? 0} />
             </dl>
             <p className="runtime-help-copy">
-              Links a project data pool without storing inline rows. Runs cannot read links yet; keep a pool in this project selected.
+              Links a project data pool without storing inline rows. Test creation snapshots active rows and replay reads initial active rows; missing, archived, empty, or unbound links block runs unless overridden by a scenario binding.
             </p>
           </HelpCard>
         )

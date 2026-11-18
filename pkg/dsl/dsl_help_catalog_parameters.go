@@ -331,7 +331,7 @@ var parameterDSLKeywordHelp = []DSLKeywordHelp{
 		Type:         "string",
 		Summary:      "Project data pool ID referenced when `type` is `data_pool`.",
 		WhatItDoes:   "Associates this script dataset with a project-scoped data pool without embedding rows in script JSON.",
-		Implications: "Blank `pool_id` indicates an unbound link that must be reselected; execution support for reading data pool links during runs is pending.",
+		Implications: "Blank `pool_id` or a missing/archived data pool blocks runs until relinked; a scenario data pool binding with the same dataset name overrides the script link.",
 	},
 	{
 		Scope:        "data_source",

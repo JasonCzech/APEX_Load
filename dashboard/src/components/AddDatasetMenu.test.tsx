@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+import { act, useRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useModalDialog } from '../hooks/useModalDialog'
+import AddDatasetMenu from './AddDatasetMenu'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  container.remove()
+})
+const button = (label: string) => Array.from(document.querySelectorAll('button')).find(candidate => candidate.textContent?.trim() === label) as HTMLButtonElement | undefined
+
+describe('AddDatasetMenu', () => {
+  it('offers a new dataset in the script or a link to a data pool', async () => {
+    const onNew = vi.fn()
+    const onLink = vi.fn()
+    await act(async () => root.render(<AddDatasetMenu onNew={onNew} onLink={onLink} />))
+    const trigger = button('Add dataset')!
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+    await act(async () => trigger.click())
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map(item => item.textContent)
+    expect(items).toEqual(['New dataset in this script', 'Link a data pool…'])
+    await act(async () => { (document.querySelectorAll('[role="menuitem"]')[1] as HTMLElement).click() })
+    expect(onLink).toHaveBeenCalled()
+    expect(onNew).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+  })
+
+  it('is a plain button when only one way is offered', async () => {
+    const onNew = vi.fn()
+    await act(async () => root.render(<AddDatasetMenu onNew={onNew} />))
+    await act(async () => button('Add dataset')!.click())
+    expect(onNew).toHaveBeenCalled()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+  })
+
+  it('closes from its own trigger, returns focus there when the action opens nothing, and works in a modal', async () => {
+    const onLink = vi.fn()
+    // Inside a modal dialog: the menu opens in place, so the dialog's focus trap keeps it.
+    await act(async () => root.render(<div role="dialog" aria-modal="true"><AddDatasetMenu onNew={vi.fn()} onLink={onLink} /></div>))
+    const trigger = button('Add dataset')!
+    await act(async () => trigger.click())
+    const menu = document.querySelector('[role="menu"]')!
+    expect(container.contains(menu)).toBe(true)
+    expect(document.activeElement?.textContent).toBe('New dataset in this script')
+    await act(async () => trigger.click())
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    await act(async () => trigger.click())
+    await act(async () => { (document.querySelectorAll('[role="menuitem"]')[1] as HTMLElement).click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(onLink).toHaveBeenCalled()
+    expect(document.activeElement).toBe(trigger)
+    // Escape closes only the menu, and gives focus back to its trigger.
+    await act(async () => trigger.click())
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('lets Escape close only the menu inside a modal dialog that closes on Escape', async () => {
+    const onClose = vi.fn()
+    function Modal() {
+      const dialogRef = useRef<HTMLDivElement | null>(null)
+      useModalDialog({ dialogRef, onClose })
+      return <div ref={dialogRef} role="dialog" aria-modal="true"><AddDatasetMenu onNew={vi.fn()} onLink={vi.fn()} /></div>
+    }
+    await act(async () => root.render(<Modal />))
+    // The dialog takes focus when it opens.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => button('Add dataset')!.click())
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(onClose).toHaveBeenCalled()
+  })
+})

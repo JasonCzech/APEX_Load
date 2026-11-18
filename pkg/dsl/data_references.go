@@ -16,6 +16,10 @@ type DataAliasReference struct {
 	ReadsEachIteration bool     `json:"reads_each_iteration,omitempty"`
 	UsesTableSteps     bool     `json:"uses_table_steps,omitempty"`
 	ParameterColumns   []string `json:"parameter_columns,omitempty"`
+	// ColumnSpellings lists every distinct exact spelling of the columns
+	// read, where Columns keeps only the first spelling of each. The engine
+	// looks columns up exactly, so a check that must match it uses these.
+	ColumnSpellings []string `json:"-"`
 }
 
 // ScriptDataReferences lists every alias the script references, sorted by
@@ -29,6 +33,7 @@ func ScriptDataReferences(script *Script) []DataAliasReference {
 	byLower := make(map[string]*DataAliasReference)
 	seenCols := make(map[string]map[string]bool)
 	seenParamCols := make(map[string]map[string]bool)
+	seenExact := make(map[string]map[string]bool)
 
 	ensureEntry := func(rawAlias string) (*DataAliasReference, string) {
 		alias := strings.TrimSpace(rawAlias)
@@ -43,6 +48,7 @@ func ScriptDataReferences(script *Script) []DataAliasReference {
 		byLower[lower] = ref
 		seenCols[lower] = make(map[string]bool)
 		seenParamCols[lower] = make(map[string]bool)
+		seenExact[lower] = make(map[string]bool)
 		return ref, lower
 	}
 
@@ -53,6 +59,10 @@ func ScriptDataReferences(script *Script) []DataAliasReference {
 		}
 		lowerCol := strings.ToLower(col)
 		ref := byLower[lower]
+		if !seenExact[lower][col] {
+			seenExact[lower][col] = true
+			ref.ColumnSpellings = append(ref.ColumnSpellings, col)
+		}
 		if !seenCols[lower][lowerCol] {
 			seenCols[lower][lowerCol] = true
 			ref.Columns = append(ref.Columns, col)

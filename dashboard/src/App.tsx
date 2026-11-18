@@ -65,6 +65,7 @@ import type { CommandCenterRouteView } from "./appRouting";
 import { appendBoundedMetricsHistory } from "./appMetricsHistory";
 import { mapExecutionMetricToHistoryPoint } from "./components/testExecutionMetricsModel";
 import AuthGate from "./components/AuthGate";
+import { clearPoolSessionNotes } from "./components/poolSessionOwner";
 import { useAuthStatus } from "./hooks/useAuthStatus";
 import { ProjectProvider } from "./hooks/ProjectProvider";
 import { useProject } from "./hooks/useProject";
@@ -334,6 +335,7 @@ function AppShell({
   );
   const popstateHashToIgnore = useRef<string | null>(null);
   const replaceRouteOnNextViewSync = useRef(false);
+  const replaceRouteTargetHash = useRef<string | null>(null);
   // The Script builder entry each builder step was pushed from, by history
   // index, so closing the step goes back to that entry instead of adding one.
   const scriptsBuilderParents = useRef(new Map<number, string>());
@@ -1978,9 +1980,9 @@ function AppShell({
     (
       next: AppView | ((current: AppView) => AppView),
       afterCommit?: () => void,
-      options?: { preserveUnscopedWorkspace?: boolean },
+      options?: { preserveUnscopedWorkspace?: boolean; retainedGuardIds?: readonly string[]; replace?: boolean },
     ) => {
-      commitGuardedNavigation(runGuarded, () => {
+      const commitNavigation = () => {
         const prepareView = (candidate: AppView) =>
           options?.preserveUnscopedWorkspace
             ? candidate
@@ -1989,12 +1991,20 @@ function AppShell({
           const nextProjectID = projectIdForAppView(prepareView(next));
           if (nextProjectID) selectProjectScopeForRoute(nextProjectID);
         }
+        if (!options?.replace) {
+          replaceRouteTargetHash.current = null;
+        }
         setView((current) => {
           const candidate = typeof next === "function" ? next(current) : next;
           const resolved = prepareView(candidate);
-          return normalizeReportViewForFeatureFlag(resolved, runReportEnabled);
+          const normalized = normalizeReportViewForFeatureFlag(resolved, runReportEnabled);
+          if (options?.replace) {
+            replaceRouteTargetHash.current = viewToLocationHash(normalized);
+          }
+          return normalized;
         });
-      }, afterCommit);
+      };
+      commitGuardedNavigation(runGuarded, commitNavigation, afterCommit, options?.retainedGuardIds);
     },
     [currentWorkspaceScope, runGuarded, runReportEnabled, selectProjectScopeForRoute],
   );
@@ -2021,6 +2031,7 @@ function AppShell({
         // of the active project for one commit, which blocks the route scope
         // and unmounts the current page mid-switch.
         if (targetProject) setOuterActiveProject(targetProject);
+        replaceRouteTargetHash.current = null;
         setView((current) =>
           scopeAppViewToWorkspace(
             resetProjectScopedAssetView(current, targetProject?.id),
@@ -2035,6 +2046,7 @@ function AppShell({
     (project: import("./types").Project) => {
       runGuarded(() => {
         setActiveProject(project);
+        replaceRouteTargetHash.current = null;
         setView((current) =>
           scopeAppViewToWorkspace(
             resetProjectScopedAssetView(current, project.id),
@@ -2049,6 +2061,7 @@ function AppShell({
     (application: import("./types").Application) => {
       runGuarded(() => {
         setActiveApplication(application);
+        replaceRouteTargetHash.current = null;
         setView((current) =>
           scopeAppViewToWorkspace(
             resetProjectScopedAssetView(current, activeProject?.id),
@@ -2066,6 +2079,7 @@ function AppShell({
     (release: import("./types").Release) => {
       runGuarded(() => {
         setActiveRelease(release);
+        replaceRouteTargetHash.current = null;
         setView((current) =>
           scopeAppViewToWorkspace(
             resetProjectScopedAssetView(current, activeProject?.id),
@@ -2251,6 +2265,7 @@ function AppShell({
       setScriptsNavigationVersion((version) => version + 1);
       setScriptsTopbarState(null);
     }
+    replaceRouteTargetHash.current = null;
     setView(mergeAppViewWithWorkspace({ page }, currentWorkspaceScope));
   }, [currentWorkspaceScope]);
 
@@ -2698,6 +2713,7 @@ function AppShell({
             normalizedHash,
           );
         }
+        replaceRouteTargetHash.current = null;
         setView((current) =>
           viewToLocationHash(current) === normalizedHash
             ? current
@@ -2761,6 +2777,7 @@ function AppShell({
               nextHash,
             );
           }
+          replaceRouteTargetHash.current = null;
           setView((current) =>
             viewToLocationHash(current) === nextHash ? current : normalizedView,
           );
@@ -2783,6 +2800,9 @@ function AppShell({
     const nextHash = viewToLocationHash(view);
     if (!routeSyncInitialized.current) {
       routeSyncInitialized.current = true;
+      if (replaceRouteTargetHash.current === nextHash) {
+        replaceRouteTargetHash.current = null;
+      }
       appHistoryIndex.current =
         readAppHistoryIndex(window.history.state) ?? appHistoryIndex.current;
       const indexedState = withAppHistoryIndex(
@@ -2803,7 +2823,14 @@ function AppShell({
       return;
     }
 
-    const replaceCurrentRoute = replaceRouteOnNextViewSync.current;
+    const matchedTargetReplace =
+      replaceRouteTargetHash.current !== null &&
+      replaceRouteTargetHash.current === nextHash;
+    if (matchedTargetReplace) {
+      replaceRouteTargetHash.current = null;
+    }
+    const replaceCurrentRoute =
+      replaceRouteOnNextViewSync.current || matchedTargetReplace;
     replaceRouteOnNextViewSync.current = false;
     const scriptsBuilderParent = pendingScriptsBuilderParent.current;
     pendingScriptsBuilderParent.current = null;
@@ -3213,30 +3240,41 @@ function AppShell({
   // wipe state the operator is already typing into, so the boundary identity
   // excludes them: page changes, project switches, and asset navigation still
   // remount; child-scope appends do not.
+  const routeBoundaryView: AppView =
+    view.page === "settings" || ((view.page === "access" || view.page === "repository") && view.setting)
+      ? {
+          // Settings destinations and Access/Repository policy subviews render one
+          // SettingsPage instance; keep it mounted across in-page and cross-section
+          // Review jumps while still remounting between AccessPage and SettingsPage.
+          page: "settings",
+          ...(view.setting?.startsWith("personal-") ? { setting: "personal" } : {}),
+          ...(view.projectId ? { projectId: view.projectId } : {}),
+        }
+      : {
+          ...view,
+          // Scenario subviews share one editor instance. Re-keying on its own view
+          // toggle loses the selected saved scenario and the save confirmation; a
+          // link's scenario, once opened, leaves the address without re-keying it.
+          ...(view.page === "tests" ? { scenarioView: undefined, scenarioId: undefined, scenarioStep: undefined, scenarioDraftId: undefined } : {}),
+          // Access subtabs share directory selections, filters, drafts, and issued keys.
+          ...(view.page === "access" ? { accessView: undefined } : {}),
+          // Report sections/lenses belong to the same run. Keep focus and population
+          // selection while their controlled route props update inside that page.
+          ...(view.page === "report" ? { section: undefined, lens: undefined, compare: undefined } : {}),
+          // Workspace tabs of a run switch in place; re-keying remounted the run page
+          // behind a loading fallback and moved keyboard focus off the tab list.
+          ...(view.page === "test" ? { tab: undefined } : {}),
+          ...(view.page === "activity" ? { activityQuery: undefined } : {}),
+          // Command Center analysis views switch in place.
+          ...(view.page === "command-center" ? { ccView: undefined } : {}),
+          // The Scripts page's steps and tabs move one mounted page.
+          ...(view.page === "scripts" && scriptsPageStep(view) ? { mode: "create" as const, workflow: undefined, category: undefined, method: undefined, importLauncher: undefined, importMode: undefined } : {}),
+          applicationId: undefined,
+          releaseId: undefined,
+        };
   const routeBoundaryKey = (retainedCommandCenter || returningCommandCenter) && detailsOrigin
     ? detailsOrigin.routeKey
-    : viewToLocationHash({
-    ...view,
-    // Scenario subviews share one editor instance. Re-keying on its own view
-    // toggle loses the selected saved scenario and the save confirmation; a
-    // link's scenario, once opened, leaves the address without re-keying it.
-    ...(view.page === "tests" ? { scenarioView: undefined, scenarioId: undefined, scenarioStep: undefined, scenarioDraftId: undefined } : {}),
-    // Access subtabs share directory selections, filters, drafts, and issued keys.
-    ...(view.page === "access" ? { accessView: undefined } : {}),
-    // Report sections/lenses belong to the same run. Keep focus and population
-    // selection while their controlled route props update inside that page.
-    ...(view.page === "report" ? { section: undefined, lens: undefined, compare: undefined } : {}),
-    // Workspace tabs of a run switch in place; re-keying remounted the run page
-    // behind a loading fallback and moved keyboard focus off the tab list.
-    ...(view.page === "test" ? { tab: undefined } : {}),
-    ...(view.page === "activity" ? { activityQuery: undefined } : {}),
-    // Command Center analysis views switch in place.
-    ...(view.page === "command-center" ? { ccView: undefined } : {}),
-    // The Scripts page's steps and tabs move one mounted page.
-    ...(view.page === "scripts" && scriptsPageStep(view) ? { mode: "create" as const, workflow: undefined, category: undefined, method: undefined, importLauncher: undefined, importMode: undefined } : {}),
-    applicationId: undefined,
-    releaseId: undefined,
-  });
+    : viewToLocationHash(routeBoundaryView);
   // A crashed page no longer heals on application/release switches (they do
   // not re-key the boundary), so its Retry must be able to rebuild the
   // subtree itself instead of falling back to a full page reload.
@@ -3895,13 +3933,27 @@ function AppShell({
                 (!isDevUserPreview && effectiveAccessLoaded && !effectiveAccessError &&
                   (["manage_system", "manage_domains", "manage_projects"] as const).some(operation => isEffectiveOperationAllowed(effectiveAccessResources, operation, false)) && !view.setting?.startsWith("personal-")) ? <SettingsPage
                   destinationId={view.setting}
+                  resourceId={"resourceId" in view ? view.resourceId : undefined}
+                  returnTo={"returnTo" in view ? view.returnTo : undefined}
                   focusRequest={settingsFocusRequest}
                   onFocusHandled={clearSettingsFocusRequest}
-                  onDestinationChange={(setting, control) => {
+                  onDestinationChange={(setting, control, options) => {
                     const section = sharedAssetsSectionForSetting(setting);
                     const kind = sharedAssetsKindForSetting(setting);
                     if (section) setGuardedView({ page: "shared-assets", section, ...(kind ? { kind } : {}) });
-                    else setGuardedView({ page: settingsOwner(setting) as "settings" | "access", setting, returnTo: "returnTo" in view ? view.returnTo : undefined }, () => setSettingsFocusRequest(control ? { destination: setting, control } : null));
+                    else {
+                      const keepsSettingsMounted =
+                        view.page === "settings" || ((view.page === "access" || view.page === "repository") && Boolean(view.setting));
+                      setGuardedView(
+                        { page: settingsOwner(setting) as "settings" | "access", setting, returnTo: "returnTo" in view ? view.returnTo : undefined },
+                        () => setSettingsFocusRequest(control ? { destination: setting, control } : null),
+                        options?.preserveDraft && keepsSettingsMounted
+                          ? { retainedGuardIds: ["system-settings"], replace: options.replace }
+                          : options?.replace
+                            ? { replace: true }
+                            : undefined,
+                      );
+                    }
                   }}
                   theme={theme}
                   onThemeChange={setTheme}
@@ -3996,6 +4048,8 @@ function AppContent() {
                     }
                     desktopHandlerCoordinator={desktopHandlerCoordinator}
                     onDevPreviewLogout={() => {
+                      // Signed out: notes about data pools a script editor left behind are forgotten.
+                      clearPoolSessionNotes();
                       writeStoredString("apexload.devPersonaSignedOut", "true");
                       setDevPersonaSignedOut(true);
                     }}

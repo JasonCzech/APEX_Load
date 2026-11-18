@@ -6,16 +6,15 @@ package api
 // derivation, and the project-ID/runtime-settings/redaction resolvers.
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -1651,10 +1650,17 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}
 	}
 	revisionDataPoolsChanged := revisionSource != nil && !sameRevisionDataPoolBindings(req.DataPools, revisionSource.DataPools)
+	// One reader of data pools for the whole test: each data pool, bound or
+	// linked, is read once, so every group and binding that names it runs the
+	// same rows.
+	linkResolver := newDataPoolLinkResolver(tr.dataPoolStore, projectID)
 	var sharedDataSources []dsl.DataSource
 	if revisionSource != nil && !revisionDataPoolsChanged {
 		var snapshotAvailable bool
 		sharedDataSources, snapshotAvailable = revisionSharedDataSourceSnapshot(revisionSource)
+		// The bound rows are the source's copy: a binding is judged on them,
+		// and told so, even when a link reads the same data pool now.
+		linkResolver.bindingsFrozen = true
 		if hasSnapshotDataPools(req.DataPools) && !snapshotAvailable && !allRevisionGroupsHaveRuntimeSnapshots(revisionSource, groups) {
 			return nil, fmt.Errorf("revision source test lacks an immutable shared data snapshot for newly added groups")
 		}
@@ -1663,14 +1669,24 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if err := tr.validateDataPoolProjectsLocked(projectID, req.DataPools); err != nil {
 			return nil, err
 		}
-		sharedDataSources, err = tr.buildSharedDataSourcesLocked(req.DataPools)
+		sharedDataSources, err = tr.buildSharedDataSourcesLocked(req.DataPools, linkResolver)
 		if err != nil {
 			return nil, err
 		}
 		tr.hydrateDataPoolBindingNamesLocked(req.DataPools)
 	}
 
+	// A revision's links read the rows its source copied, in new groups too.
+	linkResolver.seedFromRevisionSource(revisionSource)
+	for index := range groups {
+		if !groups[index].deferDataPoolLinks {
+			groups[index].dataPoolLinks = linkResolver
+		}
+	}
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
+	if err == nil {
+		err = tr.checkGeneratorScriptTotalLocked(groups, testGroups, req.Assignment)
+	}
 	if err == nil && len(req.planEntryParameterOverrides) > 0 {
 		err = unmatchedPlanEntryParameterOverrideError(req.planEntryParameterOverrides, testGroups)
 	}
@@ -2601,7 +2617,11 @@ func revisionSharedDataSourceSnapshot(test *ManagedTest) ([]dsl.DataSource, bool
 	}
 	for index := range test.Groups {
 		if len(test.Groups[index].sharedDataSources) > 0 {
-			return cloneDataSources(test.Groups[index].sharedDataSources), true
+			snapshot := cloneDataSources(test.Groups[index].sharedDataSources)
+			for i := range snapshot {
+				snapshot[i] = withCommaDelimiter(snapshot[i])
+			}
+			return snapshot, true
 		}
 	}
 	return nil, false
@@ -3374,11 +3394,37 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			if err != nil {
 				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 			}
+			testGroup.ReplacedScriptSourceTypes = replacedDataSourceTypes(scriptCopy.DataSources, replaced)
 			scriptCopy.DataSources = append(kept, sharedDataSources...)
 			testGroup.ReplacedScriptSources = replaced
 		}
+		// Links a binding did not replace take their data pool's rows. This
+		// runs after the replacement, so an overriding binding wins. A
+		// revision, and a restart that rebuilds a stored group, reuse the rows
+		// that group copied.
+		frozenLinkSource := revisionGroup
+		if frozenLinkSource == nil {
+			frozenLinkSource = group.linkedRowsSource
+		}
+		resolved, linked, err := resolveDataPoolLinks(scriptCopy.DataSources, group.dataPoolLinks, frozenLinkSource)
+		if err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+		scriptCopy.DataSources = resolved
+		testGroup.LinkedDataPools = linked
+		// Every group a test build compiles, and any that copied rows: the
+		// engine's aggregate limits count every dataset, not only those copied
+		// from data pools. A structural compile (scenario save) gains no new
+		// failure.
+		if group.dataPoolLinks != nil || len(linked) > 0 {
+			if err := checkDataSourceBudget(scriptCopy.DataSources, linked); err != nil {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+			}
+		}
 	} else if revisionGroup != nil {
 		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
+		testGroup.ReplacedScriptSourceTypes = maps.Clone(revisionGroup.ReplacedScriptSourceTypes)
+		testGroup.LinkedDataPools = cloneLinkedDataPoolUses(revisionGroup.LinkedDataPools)
 	}
 	overridesApplied := false
 	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
@@ -3403,6 +3449,15 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		testGroup.ParameterOverrideSources = mergeInheritedParameterOverrideSources(revisionGroup.ParameterOverrideSources, testGroup.ParameterOverrideSources)
 	}
 	if !runtimeAlreadyApplied && (len(group.dataBindings) > 0 || len(sharedDataSources) > 0) {
+		// A test build (which reads data pools) refuses a bound column no
+		// row has a value for, as it does for a link. First, so a column the
+		// data pool lists but no row carries gets that message rather than
+		// the missing-column one below.
+		if group.dataPoolLinks != nil {
+			if err := validateBoundDataPoolValues(&scriptCopy, group.dataBindings, sharedDataSources, group.dataPoolLinks); err != nil {
+				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+			}
+		}
 		if err := validateBoundParameterColumns(scriptCopy.Parameters, group.dataBindings, sharedDataSources); err != nil {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 		}
@@ -3410,7 +3465,13 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
 		}
 	}
-	mergedByInputs := !runtimeAlreadyApplied && (overridesApplied || len(testGroup.ReplacedScriptSources) > 0 || len(sharedDataSources) > 0)
+	if !runtimeAlreadyApplied && len(testGroup.LinkedDataPools) > 0 {
+		// After parameter overrides, which may change the columns read.
+		if err := validateLinkedDataPoolColumns(&scriptCopy, testGroup.LinkedDataPools); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+	}
+	mergedByInputs := !runtimeAlreadyApplied && (overridesApplied || len(testGroup.ReplacedScriptSources) > 0 || len(sharedDataSources) > 0 || len(testGroup.LinkedDataPools) > 0)
 	runtimeScope := strings.TrimSpace(group.runtimeSecretScope)
 	if runtimeScope == "" {
 		runtimeScope = "ephemeral:" + strings.TrimSpace(group.ScriptID)
@@ -3619,6 +3680,18 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			}
 		}
 	}
+	// A test build checks what a load generator will be sent when data pool
+	// rows (linked or bound) were copied into the script: the size this
+	// feature adds. A script without them is dispatched as before.
+	carriesDataPoolRows := len(testGroup.LinkedDataPools) > 0 || len(sharedDataSources) > 0
+	if !runtimeAlreadyApplied && group.dataPoolLinks != nil && carriesDataPoolRows && tr.dispatchesToGeneratorsLocked() {
+		size, err := measureGeneratorScriptBudget(&scriptCopy)
+		if err != nil {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+		}
+		// Kept for the test's total, which adds this script up with the others.
+		group.dataPoolLinks.scriptBytes[index] = size
+	}
 	testGroup.browserAuthoredDefinition = authoredDefinition
 	testGroup.script = &scriptCopy
 	// Shard validation and the archive report read the goals the group will
@@ -3647,6 +3720,52 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 
 	return testGroup, engineGroup, nil
+}
+
+// checkGeneratorScriptTotalLocked is checkGeneratorScriptTotalBudget for a
+// test build: the compiled scripts of all its groups, on a controller that
+// dispatches to load generators. A build that leaves links unresolved
+// (load-model validation, which reports the total itself) is not checked, and
+// nothing is measured unless some group carries data pool rows.
+func (tr *TestRunner) checkGeneratorScriptTotalLocked(entries []CreateGroupEntry, groups []TestGroup, assignment *GeneratorAssignmentSettings) error {
+	if len(groups) < 2 || len(entries) != len(groups) || !tr.dispatchesToGeneratorsLocked() {
+		return nil
+	}
+	carried := false
+	for index := range groups {
+		if entries[index].dataPoolLinks == nil || groups[index].script == nil {
+			return nil
+		}
+		carried = carried || len(groups[index].LinkedDataPools) > 0 || len(groups[index].sharedDataSources) > 0
+	}
+	if !carried {
+		return nil
+	}
+	loads := make([]generatorScriptLoad, 0, len(groups))
+	for index := range groups {
+		group := groups[index]
+		// The size the per-group check measured, when it measured this one.
+		measured := int64(-1)
+		if size, known := entries[index].dataPoolLinks.scriptBytes[index]; known {
+			measured = size
+		}
+		load, err := newGeneratorScriptLoad(group, group.script, measured, assignment, len(group.LinkedDataPools) > 0 || len(group.sharedDataSources) > 0)
+		if err != nil {
+			return err
+		}
+		loads = append(loads, load)
+	}
+	return checkGeneratorScriptTotalBudget(loads)
+}
+
+// dispatchesToGeneratorsLocked reports whether this controller sends tests to
+// load generators, which refuse a script over their size limit.
+func (tr *TestRunner) dispatchesToGeneratorsLocked() bool {
+	if tr == nil {
+		return false
+	}
+	_, distributed := tr.execution.(*distributedExecutionBackend)
+	return distributed
 }
 
 func validateSuccessfulMessageDetailFeature(script *dsl.Script, projectQuotas []projectQuotaSnapshot) error {
@@ -3760,7 +3879,10 @@ func (tr *TestRunner) hydrateDataPoolBindingNamesLocked(bindings []storage.Scena
 	}
 }
 
-func (tr *TestRunner) buildSharedDataSourcesLocked(bindings []storage.ScenarioDataPoolBinding) ([]dsl.DataSource, error) {
+// buildSharedDataSourcesLocked turns a test's read-only data pool bindings
+// into the datasets a run reads. pools is the build's data pool reader, which
+// its links share, so a data pool both bound and linked is read once.
+func (tr *TestRunner) buildSharedDataSourcesLocked(bindings []storage.ScenarioDataPoolBinding, pools *dataPoolLinkResolver) ([]dsl.DataSource, error) {
 	if len(bindings) == 0 {
 		return nil, nil
 	}
@@ -3773,7 +3895,7 @@ func (tr *TestRunner) buildSharedDataSourcesLocked(bindings []storage.ScenarioDa
 		return nil, fmt.Errorf("invalid executable data pool bindings: %w", err)
 	}
 	bindings = normalized
-	if tr.dataPoolStore == nil {
+	if tr.dataPoolStore == nil || pools == nil || pools.store == nil {
 		return nil, fmt.Errorf("data pool storage is not configured")
 	}
 	sources := make([]dsl.DataSource, 0, len(bindings))
@@ -3785,40 +3907,15 @@ func (tr *TestRunner) buildSharedDataSourcesLocked(bindings []storage.ScenarioDa
 		if alias == "" {
 			return nil, fmt.Errorf("data pool binding alias is required")
 		}
-		pool, err := tr.dataPoolStore.GetDataPool(binding.PoolID)
+		pool, err := pools.load(strings.TrimSpace(binding.PoolID))
 		if err != nil {
-			return nil, fmt.Errorf("load data pool %q: %w", alias, err)
-		}
-		if err := errDataPoolArchived(pool); err != nil {
-			return nil, err
-		}
-		rows, err := tr.dataPoolStore.ListDataPoolRows(binding.PoolID)
-		if err != nil {
-			return nil, fmt.Errorf("load data pool %q: %w", alias, err)
-		}
-		if len(rows) == 0 {
-			return nil, fmt.Errorf("data pool %q has no rows", alias)
-		}
-		rows = activeDataPoolRows(rows)
-		if len(rows) == 0 {
-			return nil, fmt.Errorf("data pool %q has no active rows", alias)
-		}
-		inlineData, columns, err := inlineCSVFromDataPoolRows(rows)
-		if err != nil {
-			return nil, fmt.Errorf("prepare data pool %q: %w", alias, err)
+			return nil, dataPoolBindingError(binding, pool.pool, err)
 		}
 		strategy := binding.SelectionStrategy
 		if strategy == "" {
 			strategy = "sequential"
 		}
-		sources = append(sources, dsl.DataSource{
-			Name:           alias,
-			Type:           "csv",
-			InlineData:     inlineData,
-			Strategy:       strategy,
-			FirstRowHeader: true,
-			Columns:        columns,
-		})
+		sources = append(sources, dataPoolCSVSource(alias, strategy, pool.inlineData, pool.columns))
 	}
 	return sources, nil
 }
@@ -3917,33 +4014,6 @@ func dataPoolRowColumns(rows []*storage.SharedDataPoolRow) ([]string, error) {
 	}
 	sort.Strings(columns)
 	return columns, nil
-}
-
-func inlineCSVFromDataPoolRows(rows []*storage.SharedDataPoolRow) (string, []string, error) {
-	columns, err := dataPoolRowColumns(rows)
-	if err != nil {
-		return "", nil, err
-	}
-
-	var buf bytes.Buffer
-	writer := csv.NewWriter(&buf)
-	if err := writer.Write(columns); err != nil {
-		return "", nil, err
-	}
-	for _, row := range rows {
-		values := make([]string, len(columns))
-		for i, column := range columns {
-			values[i] = canonicalDataPoolRowValue(row.Data, column)
-		}
-		if err := writer.Write(values); err != nil {
-			return "", nil, err
-		}
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return "", nil, err
-	}
-	return buf.String(), columns, nil
 }
 
 func cloneDataSources(sources []dsl.DataSource) []dsl.DataSource {

@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 import { request } from '../apiClient'
 import type { DashboardAuthEffectiveAccess } from '../../types/auth'
 import type { ScriptDefinition } from '../../types/scripts'
+import type { AIAgentCredentialsResponse, AIAgentTestConnectionResponse } from '../../types/settings'
 
 export type AIAgentStatusReason =
   | 'ready'
@@ -113,9 +114,30 @@ export function useAIAgentApi() {
     })
   ), [])
 
+  const testAIAgentConnection = useCallback(
+    () => request<AIAgentTestConnectionResponse>('/integrations/ai-agent/test-connection', { method: 'POST' }),
+    [],
+  )
+
+  const putAIAgentCredentials = useCallback(
+    (apiKey: string) => request<AIAgentCredentialsResponse>('/integrations/ai-agent/credentials', {
+      method: 'PUT',
+      body: JSON.stringify({ api_key: apiKey }),
+    }),
+    [],
+  )
+
+  const deleteAIAgentCredentials = useCallback(
+    () => request<AIAgentCredentialsResponse>('/integrations/ai-agent/credentials', { method: 'DELETE' }),
+    [],
+  )
+
   return useMemo(() => ({
     getAIAgentStatus,
     getEffectiveAccess,
     sendAIAgentChat,
-  }), [getAIAgentStatus, getEffectiveAccess, sendAIAgentChat])
+    testAIAgentConnection,
+    putAIAgentCredentials,
+    deleteAIAgentCredentials,
+  }), [getAIAgentStatus, getEffectiveAccess, sendAIAgentChat, testAIAgentConnection, putAIAgentCredentials, deleteAIAgentCredentials])
 }

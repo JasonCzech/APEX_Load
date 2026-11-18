@@ -174,7 +174,7 @@ func TestLiveTableEnvelopeRejectsPurposeRevisionAndTableSubstitution(t *testing.
 func TestLiveTableRuntimeRowsStayOutOfSummaryAndSnapshotPath(t *testing.T) {
 	runner, _, test := newLiveRuntimeFixture(t, "memory", "discard")
 	runner.mu.Lock()
-	sources, err := runner.buildSharedDataSourcesLocked(test.DataPools)
+	sources, err := runner.buildSharedDataSourcesLocked(test.DataPools, newDataPoolLinkResolver(runner.dataPoolStore, storage.DefaultProjectID))
 	runner.mu.Unlock()
 	if err != nil || len(sources) != 0 {
 		t.Fatalf("live binding injected snapshot: %+v %v", sources, err)

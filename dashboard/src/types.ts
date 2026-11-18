@@ -303,6 +303,7 @@ export type {
 } from './types/correlationRulesets'
 export type { ActiveLoadLevel, ClientMetrics } from './types/metrics'
 export type {
+  DataPoolRunColumns,
   ScenarioDataPoolBinding,
   SharedDataPool,
   SharedDataPoolListEntry,

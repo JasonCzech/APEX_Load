@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { request } from '../hooks/apiClient'
+import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { ProjectAnalysisGates, ProjectAnalysisSettingsResponse } from '../types/rca'
 import { formatDateTime } from '../utils/dateTime'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -68,7 +69,7 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
     return () => controller.abort()
   }, [projectId, reloadKey])
 
-  const changed = Boolean(current && draft && ROWS.some(row => read(draft, row.flag) !== read(current.settings, row.flag)))
+  const changed = Boolean(canEdit && current && draft && ROWS.some(row => read(draft, row.flag) !== read(current.settings, row.flag)))
 
   const toggle = (flag: Flag, value: boolean) => {
     setStatus('')
@@ -79,8 +80,18 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
     })
   }
 
-  const save = async () => {
-    if (!current || !draft) return
+  const discard = useCallback(() => {
+    if (!current) return
+    setError('')
+    setStatus('')
+    setDraft({
+      root_cause: { ...current.settings.root_cause },
+      business_keys: { ...current.settings.business_keys },
+    })
+  }, [current])
+
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!current || !draft || !canEdit) return false
     setSaving(true)
     setError('')
     setStatus('')
@@ -93,13 +104,30 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
       setDraft({ root_cause: { ...saved.settings.root_cause }, business_keys: { ...saved.settings.business_keys } })
       setStatus(`Saved as revision ${saved.settings.revision}.`)
       onSaved?.(saved.settings)
+      return true
     } catch (err) {
       const conflict = (err as { status?: number })?.status === 409
       setError(conflict ? 'These settings changed since you opened them. Reload to see the newest revision, then make your change again.' : getErrorMessage(err, 'Unable to save the project’s analysis settings'))
+      return false
     } finally {
       setSaving(false)
     }
-  }
+  }, [canEdit, current, draft, onSaved, projectId])
+
+  const dirtyRef = useRef(changed)
+  dirtyRef.current = changed
+  const saveRef = useRef(save)
+  saveRef.current = save
+  const discardRef = useRef(discard)
+  discardRef.current = discard
+  const analysisGuard = useMemo<NavigationGuard>(() => ({
+    id: `project-analysis-settings:${projectId}`,
+    label: `Project analysis settings${projectName ? ` (${projectName})` : ''}`,
+    isDirty: () => dirtyRef.current,
+    save: () => saveRef.current(),
+    discard: () => discardRef.current(),
+  }), [projectId, projectName])
+  useNavigationGuard(analysisGuard, changed)
 
   if (loading && !current) return <p role="status">Loading analysis settings…</p>
   if (!current || !draft) return <p className="settings-error-inline" role="alert">{error || 'Analysis settings are unavailable.'}</p>
@@ -141,6 +169,7 @@ export default function ProjectAnalysisSettingsPanel({ projectId, projectName, c
       {status && <p className="setting-desc" role="status">{status}</p>}
       <div className="settings-inline-actions">
         {canEdit && <button className="btn btn-primary" type="button" disabled={!changed || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save analysis settings'}</button>}
+        {canEdit && changed && <button className="btn btn-secondary" type="button" disabled={saving} onClick={discard}>Discard</button>}
         <button className="btn btn-ghost" type="button" disabled={saving} onClick={() => setReloadKey(key => key + 1)}>Reload</button>
       </div>
     </div>

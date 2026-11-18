@@ -740,6 +740,8 @@ describe('DataPoolsManager', () => {
 
 
   it('adds a column to the pool\'s stored order with its edit token', async () => {
+    // Usage known, no script links the data pool: removing a column asks nothing.
+    sharedAssetUsage.value = { project_id: 'project-1', data_pools: {}, live_tables: {}, object_repositories: {}, correlation_rulesets: {} }
     const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '2026-05-18T12:00:00Z' }
     apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
     apiMock.getDataPool.mockReset().mockResolvedValue({ data_pool: pool, rows: [], total: 0, has_more: false, next_cursor: '' })

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,6 +81,68 @@ func (s *SQLiteStore) SaveDataPool(pool *SharedDataPool) error {
 	}
 	if affected != 1 {
 		return fmt.Errorf("data pool %q belongs to another project", pool.ID)
+	}
+	return tx.Commit()
+}
+
+// ErrDataPoolIDExists reports that InsertDataPool found its id taken, in any
+// project: the caller answers with that alone, never naming the owner.
+var ErrDataPoolIDExists = errors.New("a data pool with this id already exists")
+
+// InsertDataPool creates a data pool and never touches an existing one: when
+// its id is taken (by an earlier attempt of the same client, or anyone), it
+// returns ErrDataPoolIDExists and changes nothing. Two concurrent creates of
+// one id therefore create it once.
+func (s *SQLiteStore) InsertDataPool(pool *SharedDataPool) error {
+	if pool == nil {
+		return errors.New("data pool is required")
+	}
+	pool.ID = strings.TrimSpace(pool.ID)
+	if pool.ID == "" {
+		return errors.New("data pool id is required")
+	}
+	pool.Name = strings.TrimSpace(pool.Name)
+	if pool.Name == "" {
+		return errors.New("data pool name is required")
+	}
+	if pool.CreatedAt.IsZero() {
+		pool.CreatedAt = time.Now()
+	}
+	pool.CreatedAt = pool.CreatedAt.Truncate(time.Microsecond)
+	pool.ProjectID = normalizeProjectID(pool.ProjectID)
+	// updated_at starts equal to created_at, exactly: a client that lost the
+	// answer can then tell a data pool nobody edited since it was created.
+	pool.UpdatedAt = pool.CreatedAt
+	pool.ArchivedAt = nil
+	schemaJSON, err := json.Marshal(pool.Schema)
+	if err != nil {
+		return fmt.Errorf("marshal data pool schema: %w", err)
+	}
+	columnsJSON, err := encodeDataPoolColumns(pool)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := lockProjectForOwnedMutation(tx, pool.ProjectID); err != nil {
+		return err
+	}
+	result, err := tx.Exec(`INSERT INTO shared_data_pools (id, name, description, schema_json, columns_json, project_id, created_at, updated_at, archived_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		ON CONFLICT(id) DO NOTHING`,
+		pool.ID, pool.Name, pool.Description, string(schemaJSON), columnsJSON, pool.ProjectID, pool.CreatedAt, pool.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return ErrDataPoolIDExists
 	}
 	return tx.Commit()
 }
@@ -376,6 +439,59 @@ func decodeDataPoolColumns(pool *SharedDataPool, columnsJSON string) error {
 }
 
 func (s *SQLiteStore) DeleteDataPool(id string) error {
+	return s.deleteDataPool(id, nil)
+}
+
+// ErrDataPoolChanged reports that a conditional write found the data pool
+// other than the caller expected.
+var ErrDataPoolChanged = errors.New("the data pool changed since it was read")
+
+// DataPoolExpectation is what a conditional write expects of a data pool:
+// each set field must match, or the write changes nothing.
+type DataPoolExpectation struct {
+	// UpdatedAt is its edit token (updated_at), when set.
+	UpdatedAt *time.Time
+	// RowsRevision is its rows revision (as the row pages report it), when set.
+	RowsRevision string
+	// Columns is its column list, in order, when HasColumns.
+	Columns    []string
+	HasColumns bool
+}
+
+// DeleteDataPoolIfUnchanged deletes a data pool only while it is exactly as
+// expected, checked under the same pool and project lock the delete takes:
+// otherwise it returns ErrDataPoolChanged and deletes nothing.
+func (s *SQLiteStore) DeleteDataPoolIfUnchanged(id string, expect DataPoolExpectation) error {
+	return s.deleteDataPool(id, &expect)
+}
+
+// dataPoolMatchesTx reports whether the locked data pool is as expected.
+func dataPoolMatchesTx(tx *storeTx, id string, expect DataPoolExpectation) (bool, error) {
+	var updatedAt time.Time
+	var revision int64
+	var columnsJSON sql.NullString
+	if err := tx.QueryRow(`SELECT updated_at, rows_revision, columns_json FROM shared_data_pools WHERE id = ?`, id).Scan(&updatedAt, &revision, &columnsJSON); err != nil {
+		return false, err
+	}
+	if expect.UpdatedAt != nil && !updatedAt.Equal(*expect.UpdatedAt) {
+		return false, nil
+	}
+	if expect.RowsRevision != "" && strconv.FormatInt(revision, 10) != expect.RowsRevision {
+		return false, nil
+	}
+	if expect.HasColumns {
+		current := &SharedDataPool{ID: id}
+		if err := decodeDataPoolColumns(current, columnsJSON.String); err != nil {
+			return false, err
+		}
+		if !slices.Equal(current.Columns, expect.Columns) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s *SQLiteStore) deleteDataPool(id string, expect *DataPoolExpectation) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return errors.New("data pool id is required")
@@ -392,12 +508,21 @@ func (s *SQLiteStore) DeleteDataPool(id string) error {
 		}
 		return err
 	}
+	if expect != nil {
+		matches, err := dataPoolMatchesTx(tx, id, *expect)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return ErrDataPoolChanged
+		}
+	}
 	var bindingCount int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM scenario_data_pool_bindings WHERE pool_id = ?`, id).Scan(&bindingCount); err != nil {
 		return err
 	}
 	if bindingCount > 0 {
-		return errors.New("data pool is bound to one or more scenarios")
+		return &DataPoolInUseError{message: "data pool is bound to one or more scenarios"}
 	}
 	// The project row lock taken above pairs with script writes, which take it
 	// before checking their links: no script can link this pool after the scan.
@@ -653,6 +778,118 @@ func (s *SQLiteStore) listDataPoolRows(poolID string, limit, offset int) ([]*Sha
 // order. Postgres stores real microsecond timestamps, so the cursor round-trips
 // through RFC3339Nano and compares natively.
 func (s *SQLiteStore) ListDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) ([]*SharedDataPoolRow, string, error) {
+	return s.listDataPoolRowsPageAfter(poolID, afterKey, afterID, limit, false)
+}
+
+// inactiveDataPoolRowStatuses are the row statuses a run does not read.
+// Matching trims spaces and ignores letter case.
+var inactiveDataPoolRowStatuses = []string{"consumed", "used", "disabled", "inactive", "exhausted"}
+
+// IsActiveDataPoolRowStatus reports whether a row with this status is one a
+// run reads.
+func IsActiveDataPoolRowStatus(status string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(status))
+	for _, inactive := range inactiveDataPoolRowStatuses {
+		if normalized == inactive {
+			return false
+		}
+	}
+	return true
+}
+
+// certainlyInactiveDataPoolRowSQL is true for a row whose status is one of
+// inactiveDataPoolRowStatuses with only spaces around it and only ASCII
+// letter case changed. Every such row is inactive by IsActiveDataPoolRowStatus
+// too, so the database may skip it unread. The SQL is deliberately narrower
+// than the Go rule, which also trims tabs, newlines and other Unicode spaces:
+// TRIM removes only spaces, and LOWER is ASCII-only in SQLite and
+// locale-dependent in Postgres, so neither is used to decide. Each letter is
+// matched by an explicit [xX] class instead, which GLOB (SQLite) and SIMILAR
+// TO (Postgres) read the same way. Callers apply the Go rule to what the
+// database returns, so the two always agree.
+func (s *SQLiteStore) certainlyInactiveDataPoolRowSQL() string {
+	operator := "GLOB"
+	if s.db.dialect == storeDialectPostgres {
+		operator = "SIMILAR TO"
+	}
+	parts := make([]string, len(inactiveDataPoolRowStatuses))
+	for i, status := range inactiveDataPoolRowStatuses {
+		var pattern strings.Builder
+		for _, letter := range status {
+			pattern.WriteString("[" + string(letter) + strings.ToUpper(string(letter)) + "]")
+		}
+		parts[i] = "TRIM(COALESCE(status, '')) " + operator + " '" + pattern.String() + "'"
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+// ActiveDataPoolRowsPage is one page of ListActiveDataPoolRowsPageAfter.
+type ActiveDataPoolRowsPage struct {
+	// Rows are the page's active rows, by IsActiveDataPoolRowStatus.
+	Rows []*SharedDataPoolRow
+	// Scanned is how many rows the database returned for the page, active
+	// or not (at most the limit); fewer than the limit means the end.
+	Scanned int
+	// NextKey and NextID continue after the last row scanned.
+	NextKey string
+	NextID  string
+}
+
+// ListActiveDataPoolRowsPageAfter pages a data pool's active rows in stored
+// order, with the cursor ListDataPoolRowsPageAfter uses. The database skips
+// rows whose status is plainly inactive, so a data pool whose first rows are
+// all disabled is not read row by row to reach its active ones; a status the
+// database cannot judge (one padded with tabs, say) is read and judged here.
+func (s *SQLiteStore) ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) (ActiveDataPoolRowsPage, error) {
+	rows, nextKey, err := s.listDataPoolRowsPageAfter(poolID, afterKey, afterID, limit, true)
+	if err != nil {
+		return ActiveDataPoolRowsPage{}, err
+	}
+	page := ActiveDataPoolRowsPage{Scanned: len(rows), NextKey: nextKey, NextID: afterID}
+	if len(rows) > 0 {
+		page.NextID = rows[len(rows)-1].ID
+	}
+	for _, row := range rows {
+		if IsActiveDataPoolRowStatus(row.Status) {
+			page.Rows = append(page.Rows, row)
+		}
+	}
+	return page, nil
+}
+
+// CountActiveDataPoolRows counts a data pool's active rows, by
+// IsActiveDataPoolRowStatus, without reading them: the database counts by
+// status and the few distinct statuses are judged here.
+func (s *SQLiteStore) CountActiveDataPoolRows(poolID string) (int, error) {
+	rows, err := s.db.Query(`SELECT COALESCE(status, ''), COUNT(*) FROM shared_data_pool_rows
+		WHERE pool_id = ? AND NOT `+s.certainlyInactiveDataPoolRowSQL()+`
+		GROUP BY COALESCE(status, '')`, poolID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return 0, err
+		}
+		if IsActiveDataPoolRowStatus(status) {
+			total += count
+		}
+	}
+	return total, rows.Err()
+}
+
+// DataPoolRowsRevisionOf is DataPoolRowsRevision computed over rows already
+// read with ListDataPoolRows (every status), so a caller can record the
+// revision of exactly the rows it read without reading them twice.
+func DataPoolRowsRevisionOf(rows []*SharedDataPoolRow) (string, error) {
+	return dataPoolRowsRevision(rows)
+}
+
+func (s *SQLiteStore) listDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int, activeOnly bool) ([]*SharedDataPoolRow, string, error) {
 	if limit <= 0 {
 		return []*SharedDataPoolRow{}, afterKey, nil
 	}
@@ -668,10 +905,16 @@ func (s *SQLiteStore) ListDataPoolRowsPageAfter(poolID, afterKey, afterID string
 		}
 		cursor = parsed
 	}
+	// The ORDER BY names the table: Postgres names the CAST output column
+	// created_at too, which makes a bare created_at ambiguous there.
+	statusFilter := ""
+	if activeOnly {
+		statusFilter = " AND NOT " + s.certainlyInactiveDataPoolRowSQL()
+	}
 	rows, err := s.db.Query(`SELECT id, pool_id, data_json, COALESCE(status, ''), COALESCE(version, 1), created_at, updated_at, CAST(created_at AS TEXT)
 		FROM shared_data_pool_rows
-		WHERE pool_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
-		ORDER BY created_at ASC, id ASC LIMIT ?`, poolID, cursor, cursor, afterID, limit)
+		WHERE pool_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))`+statusFilter+`
+		ORDER BY shared_data_pool_rows.created_at ASC, shared_data_pool_rows.id ASC LIMIT ?`, poolID, cursor, cursor, afterID, limit)
 	if err != nil {
 		return nil, "", err
 	}
@@ -800,7 +1043,7 @@ func advanceDataPoolRowsPageState(tx *storeTx, poolID string, countDelta int) er
 // row. File order is preserved by staggering created_at, which the row listing
 // orders on.
 func (s *SQLiteStore) BulkReplaceDataPoolRows(poolID string, rows []*SharedDataPoolRow, replace bool) error {
-	_, err := s.bulkReplaceDataPoolRows(poolID, rows, replace, -1, "")
+	_, err := s.bulkReplaceDataPoolRows(poolID, rows, replace, -1, "", nil)
 	return err
 }
 
@@ -811,7 +1054,7 @@ func (s *SQLiteStore) BulkReplaceDataPoolRowsIfCount(poolID string, rows []*Shar
 	if expectedExistingRows < 0 {
 		return false, errors.New("expected existing data pool row count must be non-negative")
 	}
-	return s.bulkReplaceDataPoolRows(poolID, rows, replace, expectedExistingRows, "")
+	return s.bulkReplaceDataPoolRows(poolID, rows, replace, expectedExistingRows, "", nil)
 }
 
 // BulkReplaceDataPoolRowsIfRevision applies a full replacement only when the
@@ -821,7 +1064,7 @@ func (s *SQLiteStore) BulkReplaceDataPoolRowsIfRevision(poolID string, rows []*S
 	if strings.TrimSpace(expectedRevision) == "" {
 		return false, errors.New("expected data pool row revision is required")
 	}
-	return s.bulkReplaceDataPoolRows(poolID, rows, true, -1, expectedRevision)
+	return s.bulkReplaceDataPoolRows(poolID, rows, true, -1, expectedRevision, nil)
 }
 
 // BulkAppendDataPoolRowsIfUnchanged protects the whole-pool shape check done by
@@ -833,10 +1076,45 @@ func (s *SQLiteStore) BulkAppendDataPoolRowsIfUnchanged(poolID string, rows, exp
 	if err != nil {
 		return false, err
 	}
-	return s.bulkReplaceDataPoolRows(poolID, rows, false, -1, expectedRevision)
+	return s.bulkReplaceDataPoolRows(poolID, rows, false, -1, expectedRevision, nil)
 }
 
-func (s *SQLiteStore) bulkReplaceDataPoolRows(poolID string, rows []*SharedDataPoolRow, replace bool, expectedExistingRows int, expectedRevision string) (bool, error) {
+// DataPoolBulkWriteGuard is what a guarded bulk row write requires of a data
+// pool and its rows. All of it is checked under the lock the write takes, so
+// nothing can change between the check and the write.
+type DataPoolBulkWriteGuard struct {
+	// Expect is the data pool as the caller's client read it: its edit
+	// token, rows revision and columns, each when set. A data pool that is
+	// otherwise, or gone, is ErrDataPoolChanged.
+	Expect DataPoolExpectation
+	// ExistingRowCount, when HasExistingRowCount, is the number of rows the
+	// caller prepared the write against.
+	ExistingRowCount    int
+	HasExistingRowCount bool
+	// ExistingRowsFingerprint, when set, fingerprints the rows the caller
+	// prepared the write against, as DataPoolRowsRevision and
+	// DataPoolRowsRevisionOf do.
+	ExistingRowsFingerprint string
+}
+
+// BulkWriteDataPoolRowsIfUnchanged is the bulk row write of an import whose
+// client named the data pool as it read it. Under the same pool and project
+// lock the write takes, it checks guard.Expect (ErrDataPoolChanged when the
+// data pool is otherwise, and nothing is written), then the rows the caller
+// prepared against (false, with nothing written, when they changed), and
+// only then appends the rows or, with replace, replaces the existing ones.
+func (s *SQLiteStore) BulkWriteDataPoolRowsIfUnchanged(poolID string, rows []*SharedDataPoolRow, replace bool, guard DataPoolBulkWriteGuard) (bool, error) {
+	expectedExistingRows := -1
+	if guard.HasExistingRowCount {
+		if guard.ExistingRowCount < 0 {
+			return false, errors.New("expected existing data pool row count must be non-negative")
+		}
+		expectedExistingRows = guard.ExistingRowCount
+	}
+	return s.bulkReplaceDataPoolRows(poolID, rows, replace, expectedExistingRows, strings.TrimSpace(guard.ExistingRowsFingerprint), &guard.Expect)
+}
+
+func (s *SQLiteStore) bulkReplaceDataPoolRows(poolID string, rows []*SharedDataPoolRow, replace bool, expectedExistingRows int, expectedRevision string, expect *DataPoolExpectation) (bool, error) {
 	poolID = strings.TrimSpace(poolID)
 	if poolID == "" {
 		return false, errors.New("data pool id is required")
@@ -847,10 +1125,37 @@ func (s *SQLiteStore) bulkReplaceDataPoolRows(poolID string, rows []*SharedDataP
 	}
 	defer tx.Rollback()
 	if _, err := lockDataPoolParentForMutation(tx, poolID); err != nil {
+		if expect != nil && errors.Is(err, sql.ErrNoRows) {
+			// Deleted since the caller read it.
+			return false, ErrDataPoolChanged
+		}
+		if expect != nil && errors.Is(err, ErrOwnedProjectNotFound) {
+			// Its project went between the lookup and the lock. The project's
+			// delete takes its data pools with it, so the data pool is gone
+			// too: read again to tell that from a data pool whose project row
+			// is simply missing (which the schema's foreign key rules out, and
+			// which would not be a change the caller could read).
+			var remaining int
+			if scanErr := tx.QueryRow(`SELECT COUNT(*) FROM shared_data_pools WHERE id = ?`, poolID).Scan(&remaining); scanErr == nil && remaining == 0 {
+				return false, ErrDataPoolChanged
+			}
+			return false, err
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, fmt.Errorf("data pool not found: %s", poolID)
 		}
 		return false, err
+	}
+	if expect != nil {
+		// Under the lock just taken: no edit of the data pool or its rows can
+		// land between this check and the write below.
+		matches, err := dataPoolMatchesTx(tx, poolID, *expect)
+		if err != nil {
+			return false, err
+		}
+		if !matches {
+			return false, ErrDataPoolChanged
+		}
 	}
 	var activePool int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM shared_data_pools WHERE id = ? AND archived_at IS NULL`, poolID).Scan(&activePool); err != nil {

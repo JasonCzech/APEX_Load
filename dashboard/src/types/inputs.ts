@@ -3,6 +3,9 @@ import type { ScriptParameterDefinition } from './scripts'
 
 export type InputLayer = 'scenario' | 'plan_entry' | 'run'
 
+/** The layer that supplies a data need or raises an issue; 'script' is a data pool the script itself links. */
+export type InputSourceLayer = InputLayer | 'script'
+
 export type DataSourceKind = 'script' | 'data_pool' | 'live_table' | 'project_table' | 'missing'
 
 /** The fields of one parameter a layer sets. name, type, scope, scope_id and random_algorithm are never overridable. */
@@ -21,7 +24,9 @@ export interface EffectiveDataNeed {
   source: DataSourceKind
   strategy?: string
   replaces_script_source?: boolean
-  layer?: InputLayer
+  /** The DSL type of the script dataset a binding replaces ("data_pool" for a link). */
+  replaced_source_type?: string
+  layer?: InputSourceLayer
   pool_id?: string
   pool_name?: string
   project_table_id?: string
@@ -54,7 +59,7 @@ export interface EffectiveInputsIssue {
   parameter?: string
   field?: string
   alias?: string
-  layer?: InputLayer
+  layer?: InputSourceLayer
   message: string
 }
 

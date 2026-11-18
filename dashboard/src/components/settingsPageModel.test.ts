@@ -9,6 +9,7 @@ import {
   reservationPoolIssues,
   reservationUsageSummary,
   settingsIssuesBySection,
+  settingsIssuesForDestination,
   settingsIssuesForField,
   splitListDraft,
   updateNotificationWebhookDraft,
@@ -422,6 +423,28 @@ describe('settingsPageModel', () => {
 
     const passthrough = describeSettingsSaveError(400, 'general.api_endpoint is required')
     expect(passthrough).toEqual({ message: 'general.api_endpoint is required' })
+  })
+
+  it('excludes resource and shared-assets destinations from validation issue badges', () => {
+    const issues = [{ section: 'capacity' as const, subsection: 'retention', field: 'archive_retention.default_retention_days', message: 'Invalid days' }]
+    expect(settingsIssuesForDestination(issues, { section: 'capacity', subsection: 'retention' })).toHaveLength(1)
+    expect(settingsIssuesForDestination(issues, { section: 'capacity', resource: 'pools' })).toEqual([])
+    expect(settingsIssuesForDestination(issues, { section: 'capacity', sharedAssets: 'secrets' })).toEqual([])
+  })
+
+  it('normalizes empty write-only api_token drafts so Clear Entry returns to saved webhook equality', () => {
+    const normalized = normalizeDashboardSystemSettings({
+      ...DEFAULT_SETTINGS,
+      notifications: {
+        webhooks: [{ name: 'Dynatrace', format: 'dynatrace' as const, url: 'https://dt.example/events', enabled: true, has_api_token: true, events: [] }],
+      },
+    })
+    const saved = normalized.notifications.webhooks[0]
+    expect(saved.api_token).toBe('')
+    const edited = updateNotificationWebhookDraft(saved, { api_token: 'dt0c01.secret', has_api_token: true })
+    expect(edited.api_token).toBe('dt0c01.secret')
+    const cleared = updateNotificationWebhookDraft(edited, { api_token: '' })
+    expect(cleared).toEqual(saved)
   })
 
   it('normalizes and validates ai_agent settings', () => {

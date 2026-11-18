@@ -19,4 +19,12 @@ describe('commitGuardedNavigation', () => {
     expect(afterCommit).toHaveBeenCalledTimes(1)
     expect(commit.mock.invocationCallOrder[0]).toBeLessThan(afterCommit.mock.invocationCallOrder[0])
   })
+
+  it('forwards retainedGuardIds so shared Settings drafts stay preserved while child guards run', () => {
+    const runGuarded = vi.fn((proceed: () => void) => proceed())
+    const commit = vi.fn()
+    commitGuardedNavigation(runGuarded, commit, undefined, ['system-settings'])
+    expect(runGuarded).toHaveBeenCalledWith(expect.any(Function), ['system-settings'])
+    expect(commit).toHaveBeenCalledTimes(1)
+  })
 })

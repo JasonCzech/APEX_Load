@@ -74,7 +74,6 @@ describe('settingsSectionLayout', () => {
       'platform',
       'usage',
       'entitlements',
-      'readiness',
       'authentication',
       'governance',
     ])

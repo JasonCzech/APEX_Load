@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/internal/contentcontract"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -79,6 +80,9 @@ func hashLibraryScriptWithProjection(script *dsl.Script, maskSecrets bool) strin
 	}
 	if copied.Metadata != nil && copied.Metadata.Import != nil && copied.Metadata.Import.Preserved != nil {
 		delete(copied.Metadata.Import.Preserved, javaVuserApprovalEvidenceKey)
+		// An import's record of the links it wrote is local retry state, as
+		// the link's data pool choice is.
+		delete(copied.Metadata.Import.Preserved, contentcontract.ImportDataPoolLinkWriteMetadataKey)
 	}
 	return hashCanonical(copied)
 }

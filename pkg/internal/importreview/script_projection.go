@@ -119,6 +119,8 @@ func ProjectScriptDisclosureCopy(payload []byte, memo *ImportProjectionTextMemo)
 	// They contain no source values, but exposing them would let clients infer
 	// pending publication state and would invite accidental round-trip edits.
 	StripProtectedImportSourceCommitFence(&working)
+	// So is an import's record of the data pool links it wrote.
+	StripImportDataPoolLinkWrite(&working)
 	MaskRawBrunoRuntimeArtifactReference(&working)
 	MaskJavaVuserVMParameterValues(&working)
 	MaskScriptDataSourceCredentials(&working)

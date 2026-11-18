@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { useSystemApi } from '../hooks/api/useSystemApi'
+import { useAIAgentApi } from '../hooks/api/useAIAgentApi'
 import type { AIAgentTestConnectionResponse, DashboardAIAgentSettings } from '../types/settings'
 import { getErrorMessage } from '../utils/errorUtils'
 import {
@@ -56,7 +56,7 @@ export default function AIAgentIntegrationPanel({
   const temperatureField = field('ai_agent.temperature')
   const systemPromptField = field('ai_agent.system_prompt')
 
-  const systemApi = useSystemApi()
+  const aiAgentApi = useAIAgentApi()
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingKey, setSavingKey] = useState(false)
   const [deletingKey, setDeletingKey] = useState(false)
@@ -91,7 +91,7 @@ export default function AIAgentIntegrationPanel({
     setTestResult(null)
     setTestError('')
     try {
-      const response = await systemApi.putAIAgentCredentials(trimmed)
+      const response = await aiAgentApi.putAIAgentCredentials(trimmed)
       setApiKeyInput('')
       notifyCredentialsChanged(response.has_stored_api_key)
       setCredMessage('Stored API key saved.')
@@ -109,7 +109,7 @@ export default function AIAgentIntegrationPanel({
     setTestResult(null)
     setTestError('')
     try {
-      const response = await systemApi.deleteAIAgentCredentials()
+      const response = await aiAgentApi.deleteAIAgentCredentials()
       notifyCredentialsChanged(response.has_stored_api_key)
       setCredMessage('Stored API key removed.')
     } catch (error) {
@@ -124,7 +124,7 @@ export default function AIAgentIntegrationPanel({
     setTestError('')
     setTestResult(null)
     try {
-      setTestResult(await systemApi.testAIAgentConnection())
+      setTestResult(await aiAgentApi.testAIAgentConnection())
     } catch (error) {
       setTestError(getErrorMessage(error, 'Connection test failed'))
     } finally {
@@ -158,7 +158,7 @@ export default function AIAgentIntegrationPanel({
         <div>
           <span className="setting-label">AI agent</span>
           <span className="setting-desc">
-            Connect an OpenAI-compatible, Anthropic, or Google Gemini endpoint for advisory Runtime settings explanations and opt-in setting proposals inside Script editor.
+            Connect an OpenAI-compatible, Anthropic, or Google Gemini endpoint for advisory Script editor Author and Debug guidance and opt-in setting proposals.
           </span>
         </div>
         <strong>{value.enabled ? 'Enabled' : 'Disabled'}</strong>
@@ -167,7 +167,7 @@ export default function AIAgentIntegrationPanel({
       <div className="setting-row">
         <div className="setting-info">
           <span className="setting-label">Enable AI agent</span>
-          <span className="setting-desc">Makes the Agent tab interactive in Runtime settings for authorized project editors.</span>
+          <span className="setting-desc">Makes the Agent companion tab interactive across Script editor Author and Debug surfaces for authorized project editors.</span>
         </div>
         <label className="settings-checkbox-label">
           <input
@@ -411,7 +411,7 @@ export default function AIAgentIntegrationPanel({
         <div>
           <span className="setting-label">Outbound data sent to the model</span>
           <span className="setting-desc">
-            Included: selected field help from the catalog, active protocol and group, host-masked script config structure (&lt;host&gt; with schemes/ports preserved and header values marked [present]), and config validation warnings. Never sent: action paths/bodies, headers, parameters, CSV datasets, credentials, or environment variable values.
+            Included: active workspace/tab, focused catalog and DSL keyword/template help, host-masked script config (&lt;host&gt; with schemes/ports preserved and header values marked [present]), selected step structure (type, name, method, masked target, extractor metadata, assertion counts), parameter and dataset schema names (without row or literal values), scrubbed debug step outcome/diagnosis metadata, and scrubbed validation warnings. Never sent: literal URLs or paths, request/response bodies, headers, cookies, dataset rows, parameter values, credentials, or environment variable values.
           </span>
         </div>
       </div>

@@ -4,6 +4,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import ComputeInfrastructureCard from './ComputeInfrastructureCard'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -69,5 +71,40 @@ describe('ComputeInfrastructureCard', () => {
     expect(container.textContent).toContain('Public IP assignment')
     const publicIP = Array.from(container.querySelectorAll<HTMLSelectElement>('select')).find(select => select.parentElement?.textContent?.includes('Public IP assignment'))
     expect(publicIP?.value).toBe('disabled')
+  })
+
+  it('guards unsaved cloud connection drafts on navigation', async () => {
+    const proceed = vi.fn()
+    function Harness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      return (
+        <>
+          <button type="button" onClick={() => runGuarded(proceed)}>Leave</button>
+          <ComputeInfrastructureCard canManage />
+        </>
+      )
+    }
+    await act(async () => root.render(<NavigationGuardProvider><Harness /></NavigationGuardProvider>))
+    await flush()
+
+    const leaveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Leave')!
+    const openConn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cloud Connection')!
+    await act(async () => openConn.click())
+    const nameInput = container.querySelector('[aria-label="Cloud connection editor"] input') as HTMLInputElement
+    await act(async () => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      proto?.set?.call(nameInput, 'Prod Azure')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      nameInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => leaveBtn.click())
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Unsaved cloud connection, execution target, or manifest changes')
+    await act(async () => {
+      const discardBtn = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === 'Discard changes') as HTMLButtonElement | undefined
+      discardBtn?.click()
+    })
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[aria-label="Cloud connection editor"]')).toBeNull()
   })
 })

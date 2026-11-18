@@ -1968,4 +1968,75 @@ describe('ScriptContextualHelpPanel', () => {
     const currentOpt = container.querySelector('[data-testid="contextual-help-options"] [data-current="true"]')?.textContent ?? ''
     expect(currentOpt).toContain('counter')
   })
+
+  it('describes live data_pool dataset execution behavior accurately for bound and unbound links', () => {
+    act(() => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="parameter-data"
+          script={sampleScript}
+          dataWorkspaceSection="datasets"
+          selectedDataSource={{
+            name: 'customers',
+            type: 'data_pool',
+            pool_id: 'pool-1',
+            pool_name: 'Customer Accounts',
+            columns: ['email', 'tier'],
+            strategy: 'unique',
+            first_row_header: false,
+          }}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    const boundText = container.textContent ?? ''
+    expect(boundText).toContain('Data pool link')
+    expect(boundText).toContain('Customer Accounts')
+    expect(boundText).toContain('Test creation snapshots active rows and replay reads initial active rows')
+    expect(boundText).not.toContain('Runs cannot read links yet')
+
+    act(() => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="parameter-data"
+          script={sampleScript}
+          dataWorkspaceSection="datasets"
+          selectedDataSource={{
+            name: 'customers',
+            type: 'data_pool',
+            pool_id: '',
+            strategy: 'sequential',
+            first_row_header: false,
+          }}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent ?? '').toContain('Unbound (select a data pool)')
+
+    act(() => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="parameter-data"
+          script={sampleScript}
+          dataWorkspaceSection="datasets"
+          selectedDataSource={{
+            name: 'customers',
+            type: 'data_pool',
+            pool_id: 'pool-1',
+            pool_name: 'Customer Accounts',
+            columns: ['email', 'tier'],
+            strategy: 'unique',
+            first_row_header: false,
+          }}
+          focusedDataField={{ kind: 'data_source', name: 'strategy' }}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    const strategyCard = container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent ?? ''
+    expect(strategyCard).toContain('data_source.strategy')
+    const activeChoice = container.querySelector('[data-testid="contextual-help-options"] [data-current="true"]')?.textContent ?? ''
+    expect(activeChoice).toContain('unique')
+  })
 })

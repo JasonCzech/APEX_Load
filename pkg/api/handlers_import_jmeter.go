@@ -987,7 +987,7 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "completed JMeter import receipt is inconsistent: "+loadErr.Error())
 			return
 		}
-		writeJSON(w, http.StatusCreated, savedJMeterImportResponse(storedScripts, storedScenario))
+		writeJSON(w, http.StatusCreated, savedJMeterImportResponse(storedScripts, storedScenario, nil))
 		return
 	}
 	batch := newImportBatchCommit(s, attempt, updateTargets)
@@ -1058,6 +1058,12 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 		}
 		storedScripts, storedScenario, loadErr := batch.loadRecovery(projectID, plannedScriptIDs, plannedScenarioID, nil, nil)
 		if loadErr == nil {
+			// The first attempt stored the drafts with their data pool links
+			// relinked; once its adoption is fenced, each takes the links its
+			// stored script holds.
+			for index := range recoveryScripts {
+				s.relinkImportDraft(recoveryScripts[index], nil, importLinkOperationFor(attempt, plannedScriptIDs[index]))
+			}
 			// Existing assets must remain receipt-bound on any verification error;
 			// rolling them back here would destroy a previously committed import.
 			if !recoveredJMeterImportIdentityMatches(
@@ -1077,7 +1083,7 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 			writeJSON(
 				w,
 				http.StatusCreated,
-				savedJMeterImportResponse(storedScripts, storedScenario),
+				savedJMeterImportResponse(storedScripts, storedScenario, nil),
 			)
 			return
 		}
@@ -1157,8 +1163,13 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 	// script require needless re-entry. Ordinary reads and this response are still
 	// disclosure-safe projections.
 	preparedScripts := make([]*dsl.Script, 0, len(req.Scripts))
+	linkWarnings := make([][]string, len(req.Scripts))
 	for i := range req.Scripts {
 		script := req.Scripts[i]
+		// An imported plan's link to another project's data pool is relinked
+		// here, as every import is, rather than refused. A retry restores the
+		// links its earlier attempt provably wrote (relinkImportDraft).
+		linkWarnings[i] = s.relinkImportDraft(&script, updateTargets[i], importLinkOperationFor(attempt, plannedScriptIDs[i]))
 		priorForPreflight := cloneScriptDefinition(&script)
 		if err := requestimport.ClearResolvedFileBindingGates(&script); err != nil {
 			writeError(w, http.StatusBadRequest, "failed to prepare imported script: "+err.Error())
@@ -1271,7 +1282,7 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 			writeJSON(
 				w,
 				http.StatusCreated,
-				savedJMeterImportResponse(storedScripts, storedScenario),
+				savedJMeterImportResponse(storedScripts, storedScenario, linkWarnings),
 			)
 			return
 		}
@@ -1299,18 +1310,40 @@ func (s *Server) handleSaveJMeterImport(w http.ResponseWriter, r *http.Request) 
 	writeJSON(
 		w,
 		http.StatusCreated,
-		savedJMeterImportResponse(storedScripts, storedScenario),
+		savedJMeterImportResponse(storedScripts, storedScenario, linkWarnings),
 	)
 }
 
+// JMeterImportSaveResponse is a saved JMeter plan: its scripts and the
+// scenario draft saved with them.
+type JMeterImportSaveResponse struct {
+	Scripts  []*StoredScript `json:"scripts"`
+	Scenario *StoredScenario `json:"scenario"`
+	Count    int             `json:"count"`
+	// Warnings name, per script, each dataset whose data pool link did not
+	// resolve in this project and must be chosen again in the script editor.
+	// Always present; empty when there are none.
+	Warnings []string `json:"warnings"`
+	// ScriptWarnings is positional with Scripts: the warnings that name each
+	// script.
+	ScriptWarnings [][]string `json:"script_warnings"`
+}
+
+// savedJMeterImportResponse answers a saved plan. perScript holds this
+// attempt's relink warnings, positional with the scripts; nil, for a replayed
+// or recovered save, names the links the stored scripts still have to choose.
 func savedJMeterImportResponse(
 	storedScripts []*StoredScript,
 	storedScenario *StoredScenario,
-) map[string]any {
-	return map[string]any{
-		"scripts":  maskStoredScripts(storedScripts),
-		"scenario": storedScenario,
-		"count":    len(storedScripts),
+	perScript [][]string,
+) JMeterImportSaveResponse {
+	scriptWarnings := importBatchScriptWarnings(storedScripts, perScript)
+	return JMeterImportSaveResponse{
+		Scripts:        maskStoredScripts(storedScripts),
+		Scenario:       storedScenario,
+		Count:          len(storedScripts),
+		Warnings:       flattenImportWarnings(scriptWarnings),
+		ScriptWarnings: scriptWarnings,
 	}
 }
 

@@ -29,8 +29,8 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   expect(stored.script.actions[2]).toMatchObject({ control: { condition: { left: '{{var.leased.status}}', op: 'eq', right: 'ok' }, steps: [{ params: { operation: 'ack', lease_ref: 'leased' } }] } })
 
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Shared data selection' }).getByRole('button').first().click()
-  const data = page.getByRole('region', { name: 'Shared data the script reads' })
+  await page.getByRole('navigation', { name: 'Scenario data selection' }).getByRole('button').first().click()
+  const data = page.getByRole('region', { name: 'Data a scenario supplies' })
   await expect(data).toContainText('Bind in a scenario before running')
 
   // Debug against sandbox rows made from the script, with no JSON.

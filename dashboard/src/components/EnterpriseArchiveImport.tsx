@@ -62,6 +62,7 @@ import { credentialPreservingImportDraftRequiresSave, earliestImportDraftExpiry,
 import { importJunkReason } from '../utils/importJunkFiles'
 import './EnterpriseArchiveImport.css'
 import { useSuggestImportFolderName } from './importDestinationContext'
+import { importWarningsText } from './importSaveWarnings'
 
 interface ImportMetadata {
   source?: string
@@ -2173,7 +2174,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     completedNotice: string,
     requestIsCurrent: () => boolean,
     destination: ImportSaveDestination = 'stay',
+    warnings: string[] = [],
   ) => {
+    const linkWarnings = warnings.length > 0 ? { warnings } : {}
     // Keep the ref in lockstep with the committed snapshot because the caller
     // may immediately choose the next pending generated lane before React
     // renders this state update.
@@ -2187,6 +2190,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       if (newlySavedScripts.length > 0) {
         onImported?.({
           scripts: newlySavedScripts,
+          ...linkWarnings,
           stayInImportReview: true,
         })
       }
@@ -2200,6 +2204,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       // cleanup endpoint cannot hide a confirmed save from the library.
       onImported({
         scripts: allSavedScripts,
+        ...linkWarnings,
         ...(destination === 'stay' || allSavedScripts.length > 1 || !requestIsCurrent() ? { stayInImportReview: true } : {}),
       })
       if (requestIsCurrent()) setNotice(completedNotice)
@@ -3685,7 +3690,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           if (retainedAtomicSaveRef.current?.operationId === operationID) {
             retainAtomicSave(null)
           }
-          onImported?.({ scripts: response.scripts, stayInImportReview: true })
+          onImported?.({ scripts: response.scripts, ...(response.warnings?.length ? { warnings: response.warnings } : {}), stayInImportReview: true })
           currentReadySaves.forEach(entry => {
             if (sourceProjectId && entry.result.source_secret_session_id) {
               void discardSourceSecretSession(sourceProjectId, entry.result.source_secret_session_id)
@@ -3704,6 +3709,8 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           const entryUpdates = (atomicUpdateTargets ?? [])
             .slice(savedOffset, savedOffset + entry.scripts.length)
             .filter(Boolean).length
+          // The warnings for this archive's scripts, by their positions in the batch.
+          const entryWarnings = (response.script_warnings || []).slice(savedOffset, savedOffset + entry.scripts.length).flat()
           savedOffset += entry.scripts.length
           savedScripts.push(...entryScripts)
           successCount += 1
@@ -3716,9 +3723,10 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             savedResultScripts: Object.fromEntries(entryScripts.map((script, index) => [index, script])),
             sourceSecretProjectId: sourceProjectId || '',
             error: '',
-            notice: entryUpdates > 0
+            notice: (entryUpdates > 0
               ? `${savedVerb} ${entryScripts.length} script${entryScripts.length === 1 ? '' : 's'} as part of one atomic batch; ${entryUpdates === entryScripts.length ? (entryUpdates === 1 ? 'it updated the script imported before as a new version' : 'they updated the scripts imported before as new versions') : `${entryUpdates} updated scripts imported before as new versions`}.`
-              : `${savedVerb} ${entryScripts.length} script${entryScripts.length === 1 ? '' : 's'} as part of one atomic batch.`,
+              : `${savedVerb} ${entryScripts.length} script${entryScripts.length === 1 ? '' : 's'} as part of one atomic batch.`)
+              + importWarningsText(entryWarnings),
           }
           conversionItemPatches.set(entry.item.id, patch)
           updateImportItem(entry.item.id, patch)
@@ -4170,9 +4178,10 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         throw new Error('Atomic save did not return the generated script.')
       }
       const persistedScript = withFallbackPersistedScript(savedScript, scriptToSave)
+      const laneWarnings = response.warnings || []
       if (!requestIsCurrent()) {
-        onImported?.({ scripts: [persistedScript], stayInImportReview: true })
-        setNotice(`Saved ${persistedScript.name} before the import review changed. Refresh the script library before retrying this lane.`)
+        onImported?.({ scripts: [persistedScript], ...(laneWarnings.length ? { warnings: laneWarnings } : {}), stayInImportReview: true })
+        setNotice(`Saved ${persistedScript.name} before the import review changed. Refresh the script library before retrying this lane.${importWarningsText(laneWarnings)}`)
         return
       }
       saveOperationIDsRef.current.delete(operationKey)
@@ -4184,15 +4193,16 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               ...item.savedResultScripts,
               [sourceScriptIndex]: persistedScript,
             },
-            notice: `Saved ${persistedScript.name} to the script library.`,
+            notice: `Saved ${persistedScript.name} to the script library.${importWarningsText(laneWarnings)}`,
           })
       await publishSavedEnterpriseArchiveScripts(
         nextItems,
         [persistedScript],
-        `Saved ${persistedScript.name} to the script library. Continue reviewing the remaining generated scripts before leaving this import.`,
-        `Saved ${persistedScript.name} to the script library.`,
+        `Saved ${persistedScript.name} to the script library. Continue reviewing the remaining generated scripts before leaving this import.${importWarningsText(laneWarnings)}`,
+        `Saved ${persistedScript.name} to the script library.${importWarningsText(laneWarnings)}`,
         requestIsCurrent,
         destination,
+        laneWarnings,
       )
       const updatedSourceItem = nextItems.find(item => item.id === sourceItemId)
       const sourceScriptCount = getEnterpriseArchiveResultScripts(updatedSourceItem?.result || null).length
@@ -4338,8 +4348,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       const persistedScripts = response.scripts.map((script, index) => (
         withFallbackPersistedScript(script, scriptsToSave[index])
       ))
+      const archiveWarnings = response.warnings || []
       if (!requestOwnsSourceItem()) {
-        onImported?.({ scripts: persistedScripts, stayInImportReview: true })
+        onImported?.({ scripts: persistedScripts, ...(archiveWarnings.length ? { warnings: archiveWarnings } : {}), stayInImportReview: true })
         return
       }
       saveOperationIDsRef.current.delete(operationKey)
@@ -4352,15 +4363,17 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             ...item,
             result: sourceResult,
             savedResultScripts,
-            notice: `Saved ${persistedScripts.length} generated scripts as one atomic batch.`,
+            notice: `Saved ${persistedScripts.length} generated scripts as one atomic batch.${importWarningsText(archiveWarnings)}`,
           }
         : item)
       await publishSavedEnterpriseArchiveScripts(
         nextItems,
         persistedScripts,
-        `Saved ${persistedScripts.length} generated scripts atomically. Continue with the remaining archives.`,
-        `Saved ${persistedScripts.length} generated scripts atomically.`,
+        `Saved ${persistedScripts.length} generated scripts atomically. Continue with the remaining archives.${importWarningsText(archiveWarnings)}`,
+        `Saved ${persistedScripts.length} generated scripts atomically.${importWarningsText(archiveWarnings)}`,
         requestOwnsSourceItem,
+        'stay',
+        archiveWarnings,
       )
       if (sourceProjectId && sourceResult.source_secret_session_id) {
         void discardSourceSecretSession(sourceProjectId, sourceResult.source_secret_session_id)

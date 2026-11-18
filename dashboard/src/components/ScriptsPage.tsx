@@ -22,6 +22,7 @@ import { useLibraryFederation } from './useLibraryFederation'
 import { type NavPage } from './Sidebar'
 import { type ScriptSecretStatus } from '../types/secrets'
 import { useScriptsLibraryModel } from './useScriptsLibraryModel'
+import { githubImportNotices, importWarningsText } from './importSaveWarnings'
 import { type ImportedSaveResult, type ScriptsAuthoringEntryView, type ScriptsAuthoringSubView, useScriptsAuthoringState } from './useScriptsAuthoringState'
 import type { ScriptsBuilderCategory, ScriptsBuilderWorkflow, ScriptsPageStep, ScriptsRecordMethod } from '../appRouting'
 import type { ScriptImportLauncherDescriptor } from '../scriptImportLaunchers'
@@ -157,13 +158,14 @@ function buildImportedSaveNotice(result: ImportedSaveResult): string | null {
   if (savedCount === 0) return null
 
   const scenarioName = result.scenario?.name?.trim()
-  if (savedCount === 1 && !scenarioName) return null
+  const warnings = importWarningsText(result.warnings)
+  if (savedCount === 1 && !scenarioName) return warnings ? `Saved ${result.scripts[0].name}.${warnings}` : null
 
   const scriptText = `${savedCount} script${savedCount === 1 ? '' : 's'}`
   if (scenarioName) {
-    return `Saved ${scriptText} and scenario draft "${scenarioName}". Reviewing the first saved script.`
+    return `Saved ${scriptText} and scenario draft "${scenarioName}". Reviewing the first saved script.${warnings}`
   }
-  return `Saved ${scriptText}. Reviewing the first saved script.`
+  return `Saved ${scriptText}. Reviewing the first saved script.${warnings}`
 }
 
 function scriptHasHealthText(script: StoredScript, pattern: RegExp) {
@@ -209,6 +211,20 @@ const healthFilterKeys = healthFilters.map(filter => filter.key)
 
 // The HAR importer's primary and comparison captures.
 const MAX_HAR_IMPORT_FILES = 2
+
+/** What a GitHub sync job imported that needs attention (a dataset whose data pool must be chosen again). */
+function githubSyncWarnings(job: { summary_json?: string }): string[] {
+  if (!job.summary_json) return []
+  try {
+    const summary = JSON.parse(job.summary_json) as { warnings?: Array<{ error?: string; path?: string }>; warnings_truncated?: number }
+    const warnings = (summary.warnings || []).map(item => [item.path, item.error].filter(Boolean).join(': ')).filter(Boolean)
+    // A short notice: the first three, and how many more.
+    const more = (summary.warnings_truncated || 0) + Math.max(0, warnings.length - 3)
+    return more > 0 ? [...warnings.slice(0, 3), `and ${more} more`] : warnings
+  } catch {
+    return []
+  }
+}
 
 export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
@@ -819,11 +835,15 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
 
   const handleGithubImported = useCallback((result: ImportedSaveResult) => {
     const saved = result.scripts[0]
-    if (saved) setGithubNotice(`Imported "${saved.name}" from GitHub.`)
     void refresh()
     void refreshAuthoringSessions()
-    if (result.stayInImportReview || !saved) return
-    handleSavedScript(saved)
+    if (!saved) return
+    // What the import needs is said where the user lands: the library, or the
+    // editor the saved script opens in.
+    const notices = githubImportNotices(saved.name, result.warnings, !result.stayInImportReview)
+    setGithubNotice(notices.library)
+    if (result.stayInImportReview) return
+    handleSavedScript(saved, notices.editor)
   }, [handleSavedScript, refresh, refreshAuthoringSessions])
 
   const handleGithubBulkImport = useCallback(async () => {
@@ -836,7 +856,8 @@ export default function ScriptsPage({ onScriptSaved, initialCreateWorkflow, appl
     try {
       const job = await githubApi.createSyncJob({ project_id: activeProjectId, kind: 'import' })
       if (!isProjectScopeCurrent(scope)) return
-      setGithubNotice(`GitHub bulk import ${job.status || 'queued'}: ${job.processed || 0}/${job.total || 0} processed, ${job.created || 0} imported.`)
+      const warnings = githubSyncWarnings(job)
+      setGithubNotice(`GitHub bulk import ${job.status || 'queued'}: ${job.processed || 0}/${job.total || 0} processed, ${job.created || 0} imported.${warnings.length ? ` Needs attention: ${warnings.join(' · ')}` : ''}`)
       void refresh()
     } catch (error) {
       if (!isProjectScopeCurrent(scope)) return

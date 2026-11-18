@@ -307,6 +307,14 @@ func (s *Server) githubScriptLinkStore() (storage.GitHubScriptLinkStore, bool) {
 // remote copy, so masking here also made every credential-bearing script report
 // permanent drift.
 func githubScriptEnvelope(script *dsl.Script) ([]byte, string, error) {
+	// A repository file never carries an import's record of the links it
+	// wrote: that is this controller's retry state.
+	if script != nil && script.Metadata != nil && script.Metadata.Import != nil {
+		if _, recorded := script.Metadata.Import.Preserved[importLinkWriteMetadataKey]; recorded {
+			script = cloneScriptDefinition(script)
+			stripImportLinkWrite(script)
+		}
+	}
 	data, err := json.MarshalIndent(map[string]any{"script": script}, "", "  ")
 	if err != nil {
 		return nil, "", err

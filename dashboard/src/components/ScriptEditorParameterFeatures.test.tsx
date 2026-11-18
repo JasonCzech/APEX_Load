@@ -157,7 +157,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
 
     expect(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).toHaveLength(1)
     expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
-    expect(container.querySelectorAll('nav[aria-label="Shared data selection"] button')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Scenario data selection"] button')).toHaveLength(1)
     expect(Array.from(container.querySelectorAll('.data-workspace-count')).map(el => el.textContent)).toEqual(['1', '2', '1'])
     expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent?.trim() === 'Datasets')).toBe(false)
   })
@@ -230,7 +230,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
     expect(container.textContent).toContain('detail jobs')
   })
 
-  it('offers Move to a data pool only when allowed and explains a blocker', () => {
+  it('offers Move rows to a data pool only when allowed and explains a blocker', () => {
     const script: ScriptDefinition = {
       name: 'pool-move-btn',
       version: '1',
@@ -250,7 +250,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
         })}
       />,
     ))
-    expect(Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool')).toBeUndefined()
+    expect(Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move rows to a data pool')).toBeUndefined()
 
     act(() => root.render(
       <ParameterDataDialog
@@ -262,11 +262,11 @@ describe('ParameterDataDialog non-delimited sources', () => {
         })}
       />,
     ))
-    const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move to a data pool') as HTMLButtonElement
+    const moveButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Move rows to a data pool') as HTMLButtonElement
     expect(moveButton.disabled).toBe(true)
     expect(moveButton.getAttribute('title')).toBe('because')
-    expect(container.querySelector('.new-test-inline-note')).toBeNull()
-    expect(container.textContent).not.toContain('because')
+    expect(moveButton.getAttribute('aria-describedby')).toBeTruthy()
+    expect(container.textContent).toContain('because')
   })
 
   it('preserves name-keyed raw drafts across dataset switches and removes/shifts, while pruning deleted datasets', () => {
@@ -396,7 +396,8 @@ describe('ParameterDataDialog readOnly', () => {
     expect(btn('Delete parameter')).toBeUndefined()
     expect(btn('Add dataset')).toBeUndefined()
     expect(btn('Undo structural edit')).toBeUndefined()
-    expect(btn('Move to a data pool')).toBeUndefined()
+    expect(btn('Move rows to a data pool')).toBeUndefined()
+    expect(btn('Use a data pool instead')).toBeUndefined()
     expect(container.querySelector('.parameter-detail-info')?.hasAttribute('hidden')).toBe(true)
     expect(container.querySelector('.parameter-debug-policy-strip')).not.toBeNull()
 

@@ -15,8 +15,8 @@ const mocks = vi.hoisted(() => ({
   deleteAIAgentCredentials: vi.fn(),
 }))
 
-vi.mock('../hooks/api/useSystemApi', () => ({
-  useSystemApi: () => mocks,
+vi.mock('../hooks/api/useAIAgentApi', () => ({
+  useAIAgentApi: () => mocks,
 }))
 
 const baseSettings: DashboardAIAgentSettings = {
@@ -203,6 +203,9 @@ describe('AIAgentIntegrationPanel', () => {
     const providerSelect = container.querySelector('select[aria-label="AI agent provider"]') as HTMLSelectElement
     const options = Array.from(providerSelect.options).map(o => o.value)
     expect(options).toEqual(['openai_compatible', 'anthropic', 'gemini'])
+    expect(container.textContent).toContain('Author and Debug surfaces')
+    expect(container.textContent).toContain('parameter and dataset schema names')
+    expect(container.textContent).toContain('Never sent: literal URLs or paths, request/response bodies, headers, cookies, dataset rows, parameter values')
 
     const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
     await act(async () => {

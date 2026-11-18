@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DomainDeploymentTargetCard from './DomainDeploymentTargetCard'
 import { conflictingPoolsFromError } from './deploymentTargetModel'
 import { ApiError } from '../hooks/apiClient'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import type { ClusterConnection } from '../types/cluster'
 import type { ExecutionTarget } from '../types/compute'
 import type { DomainDeploymentTarget } from '../types/deploymentTarget'
@@ -302,6 +304,40 @@ describe('DomainDeploymentTargetCard', () => {
 
     const [, payload] = deploymentTargetsApiMock.updateDeploymentTarget.mock.calls[0]
     expect(payload.updated_at).toBe('2026-08-06T02:00:00Z')
+  })
+
+  it('guards unsaved deployment target changes and supports Discard', async () => {
+    await render()
+    const proceed = vi.fn()
+    function Harness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      return (
+        <>
+          <button type="button" onClick={() => runGuarded(proceed)}>Leave</button>
+          <DomainDeploymentTargetCard domainId="domain-1" domainName="Payments" canManage />
+        </>
+      )
+    }
+    await act(async () => root.render(<NavigationGuardProvider><Harness /></NavigationGuardProvider>))
+    await flush()
+
+    expect(buttonByText('Save deployment target')?.disabled).toBe(true)
+    const providerSelect = container.querySelectorAll('select')[0] as HTMLSelectElement
+    await act(async () => {
+      providerSelect.value = 'aws_eks'
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    expect(buttonByText('Discard')).toBeTruthy()
+    await act(async () => buttonByText('Leave')?.click())
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Deployment target')
+    await act(async () => {
+      const discardBtn = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === 'Discard changes') as HTMLButtonElement | undefined
+      discardBtn?.click()
+    })
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect((container.querySelectorAll('select')[0] as HTMLSelectElement).value).toBe('')
   })
 })
 

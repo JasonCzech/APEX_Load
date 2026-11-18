@@ -158,6 +158,9 @@ describe('appRouting', () => {
     expect(parseAppViewFromHash('#/scripts?mode=assets&projectId=p1')).toEqual({ page: 'shared-assets', section: 'object-repositories', projectId: 'p1' })
     // Other settings stay where they are.
     expect(parseAppViewFromHash('#/access?setting=redaction')).toEqual({ page: 'access', setting: 'redaction' })
+    // Owner-mismatched URLs canonicalize to the destination owner so Topbar titles and nav agree.
+    expect(parseAppViewFromHash('#/settings?setting=authentication')).toEqual({ page: 'access', setting: 'authentication' })
+    expect(parseAppViewFromHash('#/access?setting=grafana')).toEqual({ page: 'settings', setting: 'grafana' })
   })
 
   it('writes a scripts route every authoring state reopens at', () => {

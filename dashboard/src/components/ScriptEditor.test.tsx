@@ -112,6 +112,7 @@ const apiMock = {
   deleteAuthoringComponent: vi.fn(),
   getAuthEffectiveAccess: vi.fn(),
   listDataPools: vi.fn(),
+  getDataPool: vi.fn(),
   createDataPool: vi.fn(),
   createDataPoolRow: vi.fn(),
   previewParameterAllocation: vi.fn(),
@@ -717,6 +718,7 @@ describe('ScriptEditor', () => {
       resources: [{ id: 'authoring', operations: [{ id: 'manage_data_pools', allowed: true }] }],
     })
     apiMock.listDataPools.mockResolvedValue({ data_pools: [], count: 0 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: { id: 'pool-1', name: 'Customer Accounts', project_id: 'project-1', columns: ['email'], created_at: '', updated_at: '2026-11-01T00:00:00Z' }, rows: [], total: 0 })
     apiMock.previewParameterAllocation.mockResolvedValue({ block_size: 1, blocks: [] })
     apiMock.getScriptAuthoring.mockImplementation(async (id: string, projectId?: string) => authoringFixture((await apiMock.getScript(id)).script, id, projectId))
     apiMock.getScriptSecretStatus.mockResolvedValue({
@@ -20395,5 +20397,438 @@ describe('ScriptEditor', () => {
     } finally {
       setCachedDslActionCatalog(null)
     }
+  })
+
+  it('clears focused local dataset field help and agent field path when a dataset is replaced in place with a data pool link', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./LinkDataPoolDialog'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const pool = {
+      id: 'pool-1',
+      name: 'Customer Accounts',
+      project_id: 'project-1',
+      columns: ['email'],
+      row_count: 2,
+      created_at: '',
+      updated_at: '2026-11-01T00:00:00Z',
+    }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool,
+      rows: [{ id: 'r1', pool_id: 'pool-1', data: { email: 'a@example.test' } }],
+      total: 2,
+      run_columns: { columns: ['email'], row_columns: ['email'], empty_columns: [], active_rows: 2, scanned_rows: 2, complete: true },
+    })
+
+    const initialScript: ScriptDefinition = {
+      name: 'Dataset Replace Help Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/{{data.users.email}}' }],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\n' }],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-replace-ds" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(b => b.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const delimiterSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Delimiter for users"]')!
+    expect(delimiterSelect).toBeTruthy()
+    await act(async () => {
+      delimiterSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      delimiterSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('data_source.delimiter')
+
+    const replaceBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.trim() === 'Use a data pool instead')!
+    expect(replaceBtn).toBeTruthy()
+    await act(async () => { replaceBtn.click() })
+    await flushReact()
+    await flushReact()
+
+    const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    const radio = dialog.querySelector<HTMLInputElement>('input[type="radio"]')!
+    expect(radio).toBeTruthy()
+    await act(async () => { radio.click() })
+    await flushReact()
+    await flushReact()
+
+    const continueBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.trim() === 'Continue')!
+    await act(async () => { continueBtn.click() })
+    await flushReact()
+
+    const confirmReplaceBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+      .find(b => b.textContent?.trim() === 'Replace rows with the data pool')!
+    expect(confirmReplaceBtn).toBeTruthy()
+    await act(async () => { confirmReplaceBtn.click() })
+    await flushReact()
+
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Data pool link')
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Customer Accounts')
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Linked pool ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+  })
+
+  it('retains data_source.columns focus when first_row_header is omitted and clears it when header mode is enabled', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./DatasetSettings'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const omittedHeaderSource = JSON.parse(
+      '{"name":"users","type":"csv","strategy":"sequential","columns":["email"],"inline_data":"email\\na@example.test\\n"}',
+    ) as NonNullable<ScriptDefinition['data_sources']>[number]
+    expect('first_row_header' in omittedHeaderSource).toBe(false)
+
+    const initialScript: ScriptDefinition = {
+      name: 'Omitted Header Columns Help',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/{{data.users.email}}' }],
+      data_sources: [omittedHeaderSource],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-omitted-header" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(b => b.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const columnsInput = container.querySelector<HTMLInputElement>('input[aria-label="Column names for users"]')!
+    expect(columnsInput).toBeTruthy()
+    await act(async () => {
+      columnsInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnsInput.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('data_source.columns')
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Columns ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBe('data_source.columns')
+
+    // Propose enabling header row, re-focus Column names while review modal is open, then apply the dataset change.
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+    const headerCheckbox = container.querySelector<HTMLInputElement>('input[aria-label="First row is a header for users"]')!
+    await act(async () => { headerCheckbox.click() })
+    await flushReact()
+
+    await act(async () => {
+      columnsInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnsInput.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('data_source.columns')
+
+    const applyDatasetChangeBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[aria-label="Review dataset change"] button'))
+      .find(b => b.textContent?.trim() === 'Apply dataset change')!
+    expect(applyDatasetChangeBtn).toBeTruthy()
+    await act(async () => { applyDatasetChangeBtn.click() })
+    await flushReact()
+    expect(container.querySelector('input[aria-label="Column names for users"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Dataset')
+  })
+
+  it('clears focused parameter field help and agent field path when switching parameter detail sub-tabs to Data or Usage', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./ParameterForm'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const initialScript: ScriptDefinition = {
+      name: 'Parameter Detail Sub-Tab Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/{{param.user_email}}' }],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\n' }],
+      parameters: [{ name: 'user_email', type: 'file', data_source: 'users', column: 'email', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' }],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-param-subtab" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const columnSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Column for user_email"]')!
+    expect(columnSelect).toBeTruthy()
+    await act(async () => {
+      columnSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.column')
+
+    const dataSubTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Data')!
+    expect(dataSubTab).toBeTruthy()
+    await act(async () => { dataSubTab.click() })
+    await flushReact()
+
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('user_email')
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Param overview ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+
+    // Return to Settings + Help, focus Column again, then switch to Usage.
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]'))
+        .find(tab => tab.textContent?.trim() === 'Settings')?.click()
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    await act(async () => {
+      columnSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      columnSelect.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.column')
+
+    const usageSubTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Usage')!
+    expect(usageSubTab).toBeTruthy()
+    await act(async () => { usageSubTab.click() })
+    await flushReact()
+
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('user_email')
+  })
+
+  it('clears source_owned parameter field help and agent field path when deleting or redoing across duplicate-named parameters', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./ParameterForm'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const initialScript: ScriptDefinition = {
+      name: 'Duplicate Parameter Source-Owned Help Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/' }],
+      parameters: [
+        { name: 'dup', type: 'counter', scope: 'vuser', start: 10 },
+        { name: 'dup', type: 'counter', start: 1 },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-dup-source-owned" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const scopeRow = container.querySelector<HTMLElement>('[data-parameter-field="scope"]')!
+    expect(scopeRow).toBeTruthy()
+    await act(async () => {
+      scopeRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.scope')
+
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+    expect(container.querySelector('[data-parameter-field="scope"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('dup')
+
+    // Undo restores parameters[0] with scope='vuser'; re-focus scope, then Redo document change to exercise the conditional source_owned effect directly.
+    await act(async () => {
+      findButtonByText(container, 'Undo structural edit')?.click()
+    })
+    await flushReact()
+    const restoredScopeRow = container.querySelector<HTMLElement>('[data-parameter-field="scope"]')!
+    expect(restoredScopeRow).toBeTruthy()
+    await act(async () => {
+      restoredScopeRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.scope')
+
+    const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo document change"]')!
+    expect(redoBtn).toBeTruthy()
+    await act(async () => { redoBtn.click() })
+    await flushReact()
+    expect(container.querySelector('[data-parameter-field="scope"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Dup parameter ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
+  })
+
+  it('clears focused parameter.values help and agent field path when parameter.type transitions to omitted via redo', async () => {
+    await Promise.all([
+      import('./ScriptContextualHelpPanel'),
+      import('./ScriptEditorParameterDataDialog'),
+      import('./ParameterForm'),
+      import('./RuntimeSettingsAgentPanel'),
+    ])
+    const omittedTypeParam = JSON.parse('{"name":"dup","values":["a"]}') as NonNullable<ScriptDefinition['parameters']>[number]
+    expect('type' in omittedTypeParam).toBe(false)
+
+    const initialScript: ScriptDefinition = {
+      name: 'Omitted Parameter Type Help Reset',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.internal' },
+      actions: [{ name: 'Home', type: 'http_request', method: 'GET', target: 'https://shop.internal/' }],
+      parameters: [
+        { name: 'dup', type: 'list', values: ['a'] },
+        omittedTypeParam,
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-omitted-param-type" projectId="project-1" initialScript={initialScript} />)
+    })
+    await flushReact()
+
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    await act(async () => {
+      container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
+        .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
+    })
+    await flushReact()
+
+    const valuesTextarea = container.querySelector<HTMLTextAreaElement>('[data-parameter-field="values"] textarea')!
+    expect(valuesTextarea).toBeTruthy()
+    await act(async () => {
+      valuesTextarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      valuesTextarea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.values')
+
+    // Delete parameters[0], Undo to restore it, re-focus values, then Redo so parameters[0] transitions from type='list' to omitted type without calling removeParameter.
+    await act(async () => {
+      findButtonByText(container, 'Delete parameter')?.click()
+    })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container, 'Undo structural edit')?.click()
+    })
+    await flushReact()
+
+    const restoredValuesTextarea = container.querySelector<HTMLTextAreaElement>('[data-parameter-field="values"] textarea')!
+    expect(restoredValuesTextarea).toBeTruthy()
+    await act(async () => {
+      restoredValuesTextarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      restoredValuesTextarea.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('parameter.values')
+
+    const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo document change"]')!
+    await act(async () => { redoBtn.click() })
+    await flushReact()
+    expect(container.querySelector('[data-parameter-field="values"]')).toBeNull()
+    expect(container.querySelector('[data-testid="contextual-help-focused-item"]')).toBeNull()
+
+    aiAgentApiMock.sendAIAgentChat.mockResolvedValueOnce({ reply: 'Omitted type ok', provider: 'openai_compatible', model: 'gpt-4o-mini' })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="contextual-help-ask-agent"]')?.click() })
+    await flushReact()
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('#script-details-panel form.runtime-agent-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(aiAgentApiMock.sendAIAgentChat.mock.calls[aiAgentApiMock.sendAIAgentChat.mock.calls.length - 1]?.[0]?.page_context?.selected_field_path).toBeUndefined()
   })
 })

@@ -457,6 +457,27 @@ describe('describeTemplateReference', () => {
     expect(describeTemplateReference('data.USERS.missing', casedModel).status).toBe('unknown')
   })
 
+  it('checks a linked dataset\'s columns against its data pool as it is now, else its saved list', () => {
+    const linkedDoc = `{
+      "name": "demo",
+      "protocol": "http",
+      "data_sources": [
+        { "name": "Customers", "type": "data_pool", "pool_id": "pool-1", "pool_name": "Customer accounts", "columns": ["id", "removed"] }
+      ],
+      "actions": []
+    }`
+    const linkedModel = readScriptReferenceModel(stateFor(linkedDoc))
+    // Saved list while the data pool is loading or unreadable.
+    expect(describeTemplateReference('data.customers.removed', linkedModel).status).toBe('known')
+    expect(describeTemplateReference('data.customers.newcol', linkedModel).status).toBe('unknown')
+    // The data pool's columns now: an added column resolves, a removed one is flagged.
+    const now = { customers: { columns: ['id', 'newcol'], poolName: 'Customer accounts' } }
+    expect(describeTemplateReference('data.customers.newcol', linkedModel, null, undefined, now).status).toBe('known')
+    const removed = describeTemplateReference('data.customers.removed', linkedModel, null, undefined, now)
+    expect(removed.status).toBe('unknown')
+    expect(removed.detail).toContain('(id, newcol)')
+  })
+
   it('treats runtime/env/secret/fn references as informational, not errors', () => {
     expect(describeTemplateReference('var.csrf', model).status).toBe('info')
     expect(describeTemplateReference('secret.token', model).status).toBe('info')

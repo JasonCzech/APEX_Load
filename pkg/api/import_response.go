@@ -193,6 +193,12 @@ func sanitizeImportCorrelationFields(value any, _ bool) any {
 // session. Migration descriptors remain value-free even though imported
 // scripts and source-review material retain their authored values.
 func (s *Server) newScriptImportResponseWithSourceSecrets(r *http.Request, opts scriptImportResponseOptions) map[string]any {
+	// An import draft never carries an import's record of the links it wrote:
+	// a draft's attestation would otherwise carry a client's record into a
+	// trusted save.
+	for _, draft := range importDraftScriptPointers(opts.Script, opts.Scripts) {
+		stripImportLinkWrite(draft)
+	}
 	opts.CanonicalResponse = r != nil && r.URL.Query().Get("response_format") == "canonical-v1"
 	if opts.TextMemo == nil {
 		opts.TextMemo = &importProjectionTextMemo{}

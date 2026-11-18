@@ -5,6 +5,7 @@ import type { DataPoolsController } from './useDataPoolsController'
 import DataRowGrid from './ux/DataRowGrid'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { groupThousands } from '../utils/numberFormat'
 import './parityPanels.css'
 
 // The engine's per-data-source column cap, which the server enforces too.
@@ -57,13 +58,14 @@ export function DataPoolCreateForm({ c, onCreated }: { c: DataPoolsController; o
  */
 export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canManage: boolean }) {
   const {
-    activeProject, selectedId: selectedDataPoolId, selectedPool: selectedDataPool, poolUses,
+    activeProject, selectedId: selectedDataPoolId, selectedPool: selectedDataPool, poolUses, poolScriptUses,
     rows: dataPoolRows, rowsTotal: dataPoolRowsTotal, rowsHasMore: dataPoolRowsHasMore, rowsNextCursor: dataPoolRowsNextCursor,
     rowsLoadBusy: dataPoolRowsLoadBusy, importDraft: dataPoolImportDraft, importMode: dataPoolImportMode, importBusy: dataPoolImportBusy,
     exportBusy: dataPoolExportBusy, rowDeleteBusy: dataPoolRowDeleteBusy, error: dataPoolActionError,
   } = c
   if (!selectedDataPoolId) return null
   const uses = poolUses(selectedDataPoolId)
+  const scriptUses = poolScriptUses(selectedDataPoolId)
   const archived = Boolean(selectedDataPool?.archived_at)
   return <>
     <div className="settings-subsection test-data-detail" aria-label="Data pool details">
@@ -77,11 +79,12 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             : 'Runs copy these rows when they start. A scenario can also bind this data pool as a live table for one run and write that run\'s rows back.'}</p>
           <span className="setting-desc">{canManage ? 'Each column is a parameter that scripts read by name. Edit a cell and press Enter, or move to another cell, to save it.' : 'Each column is a parameter that scripts read by name.'}</span>
           {activeProject && uses && <SharedAssetUsedBy kind="scenario" projectId={activeProject.id} uses={uses} none="No scenario binds this data pool yet." />}
+          {activeProject && scriptUses && scriptUses.length > 0 && <SharedAssetUsedBy kind="script" label="Linked by" projectId={activeProject.id} uses={scriptUses} none="" />}
         </div>
         <strong>
           {dataPoolRowsTotal > dataPoolRows.length
-            ? `Showing ${dataPoolRows.length} of ${dataPoolRowsTotal} rows`
-            : `${dataPoolRowsTotal} ${dataPoolRowsTotal === 1 ? 'row' : 'rows'}`}
+            ? `Showing ${groupThousands(dataPoolRows.length)} of ${groupThousands(dataPoolRowsTotal)} rows`
+            : `${groupThousands(dataPoolRowsTotal)} ${dataPoolRowsTotal === 1 ? 'row' : 'rows'}`}
         </strong>
       </div>
       <div className="settings-inline-actions">
@@ -111,7 +114,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             <div>
               <span className="setting-label">Import preview</span>
               <span className="setting-desc" role="status">
-                {dataPoolImportDraft.file.name} — {dataPoolImportDraft.preview.row_count ?? 0} row(s), columns: {(dataPoolImportDraft.preview.columns || []).join(', ') || 'none'}
+                {dataPoolImportDraft.file.name} — {groupThousands(dataPoolImportDraft.preview.row_count ?? 0)} row(s), columns: {(dataPoolImportDraft.preview.columns || []).join(', ') || 'none'}
               </span>
             </div>
             <strong>Dry run</strong>
@@ -121,7 +124,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
           ))}
           {dataPoolImportMode === 'replace' && dataPoolRowsTotal > 0 && (
             <p className="new-test-inline-note" role="alert">
-              Replace will first delete the {dataPoolRowsTotal} existing row(s) in this data pool.
+              Replace will first delete the {groupThousands(dataPoolRowsTotal)} existing row(s) in this data pool.
             </p>
           )}
           {dataPoolImportDraft.preview.append_warning && (
@@ -162,8 +165,8 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
               {dataPoolImportBusy
                 ? 'Importing…'
                 : dataPoolImportMode === 'replace'
-                  ? `Replace with ${dataPoolImportDraft.preview.row_count ?? 0} row(s)`
-                  : `Append ${dataPoolImportDraft.preview.row_count ?? 0} row(s)`}
+                  ? `Replace with ${groupThousands(dataPoolImportDraft.preview.row_count ?? 0)} row(s)`
+                  : `Append ${groupThousands(dataPoolImportDraft.preview.row_count ?? 0)} row(s)`}
             </button>
             <button className="btn btn-secondary" type="button" disabled={dataPoolImportBusy} onClick={c.cancelImport}>
               Cancel
@@ -211,7 +214,7 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             >
               {dataPoolRowsLoadBusy
                 ? 'Loading rows…'
-                : `Load more rows (${Math.max(dataPoolRowsTotal - dataPoolRows.length, 0)} remaining)`}
+                : `Load more rows (${groupThousands(Math.max(dataPoolRowsTotal - dataPoolRows.length, 0))} remaining)`}
             </button>
           </div>
         )}
@@ -232,26 +235,33 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
   </>
 }
 
-/** Asks before a pool is deleted, and refuses while scenarios bind it. */
+/** Asks before a pool is deleted, and refuses while scenarios bind it or scripts link it. */
 export function DataPoolDeleteDialog({ c, onDeleted }: { c: DataPoolsController; onDeleted?: (pool: SharedDataPool) => void }) {
   const pool = c.confirmDeletePool
   const uses = pool ? c.poolUses(pool.id) : undefined
+  const scriptUses = pool ? c.poolScriptUses(pool.id) : undefined
   const projectId = c.activeProject?.id
   return <SettingsConfirmDialog
     open={Boolean(pool)}
     title="Delete data pool"
     confirmLabel="Delete data pool"
-    confirmDisabled={c.catalogBusy || Boolean(uses?.length)}
+    confirmDisabled={c.catalogBusy || Boolean(uses?.length) || Boolean(scriptUses?.length)}
     onCancel={c.cancelDeletePool}
     onConfirm={() => {
       if (!pool) return
       void c.deletePool(pool).then(deleted => { if (deleted) onDeleted?.(pool) })
     }}
   >
-    {pool && projectId && uses?.length
+    {pool && projectId && (uses?.length || scriptUses?.length)
       ? <>
-        <p><strong>{pool.name}</strong> cannot be deleted while scenarios bind it. Open each scenario's Data step and remove the binding first.</p>
-        <SharedAssetUsedBy kind="scenario" label="Bound by" projectId={projectId} uses={uses} none="" />
+        {Boolean(uses?.length) && <>
+          <p><strong>{pool.name}</strong> cannot be deleted while scenarios bind it. Open each scenario's Data step and remove the binding first.</p>
+          <SharedAssetUsedBy kind="scenario" label="Bound by" projectId={projectId} uses={uses!} none="" />
+        </>}
+        {Boolean(scriptUses?.length) && <>
+          <p><strong>{pool.name}</strong> cannot be deleted while scripts link it. Open each script and delete the dataset that links it first.</p>
+          <SharedAssetUsedBy kind="script" label="Linked by" projectId={projectId} uses={scriptUses!} none="" />
+        </>}
       </>
       : <>
         <p>Delete data pool <strong>{pool?.name}</strong>? {uses ? 'No scenario binds it.' : 'Data pools bound to scenarios must be unbound first.'}</p>

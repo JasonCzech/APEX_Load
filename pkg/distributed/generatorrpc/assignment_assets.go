@@ -52,8 +52,9 @@ func PrepareDistributedScript(script *dsl.Script) ([]byte, string, []DataFile, e
 			return nil, "", nil, fmt.Errorf("data source %q contains an internal staged_asset reference", source.Name)
 		}
 		if source.IsDataPoolLink() {
-			// Generators cannot read data pools, so a link never reaches one.
-			return nil, "", nil, fmt.Errorf("data source %q links a data pool; runs cannot read data pool links yet", source.Name)
+			// Generators cannot read data pools; the controller replaces links
+			// with their rows before dispatch.
+			return nil, "", nil, fmt.Errorf("data source %q links a data pool whose rows the controller did not supply", source.Name)
 		}
 		// Inline content is already self-contained and has the same precedence in
 		// the local engine. Strip any dormant local reference before transport.
@@ -193,7 +194,7 @@ func assignmentDataFiles(assignment *pb.WorkAssignment, script *dsl.Script, aggr
 	referenced := make(map[string]struct{}, len(assets))
 	for index, source := range script.DataSources {
 		if source.IsDataPoolLink() {
-			return nil, fmt.Errorf("data source %q links a data pool; runs cannot read data pool links yet", source.Name)
+			return nil, fmt.Errorf("data source %q links a data pool whose rows the controller did not supply", source.Name)
 		}
 		stagedName := strings.TrimSpace(source.StagedAsset)
 		if stagedName != "" {

@@ -119,6 +119,9 @@ func preparePersistentLibraryScript(
 	}
 
 	StripProtectedImportSourceCommitFence(script)
+	// An edit never supplies an import's record of the links it wrote; the
+	// stored script's record, if any, is kept below.
+	StripImportDataPoolLinkWrite(script)
 	if prior != nil && prior.Metadata != nil && prior.Metadata.Import != nil {
 		if strings.TrimSpace(prior.Metadata.Import.Source) != "" {
 			if script.Metadata == nil {
@@ -132,6 +135,7 @@ func preparePersistentLibraryScript(
 		if prior.Metadata.Import.Preserved != nil {
 			for _, serverKey := range []string{
 				contentcontract.ImportSourceCommitFenceMetadataKey,
+				contentcontract.ImportDataPoolLinkWriteMetadataKey,
 				"effective_settings",
 			} {
 				if script.Metadata != nil && script.Metadata.Import != nil && script.Metadata.Import.Preserved != nil && serverKey == "effective_settings" {

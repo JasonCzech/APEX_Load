@@ -153,10 +153,23 @@ func dataPoolLinkedError(names []string, count int) error {
 		list = fmt.Sprintf("%s and %d more", list, more)
 	}
 	if count == 1 {
-		return fmt.Errorf("data pool is linked by the script %s; change or remove the link first", list)
+		return &DataPoolInUseError{message: fmt.Sprintf("data pool is linked by the script %s; change or remove the link first", list)}
 	}
-	return fmt.Errorf("data pool is linked by the scripts %s; change or remove the links first", list)
+	return &DataPoolInUseError{message: fmt.Sprintf("data pool is linked by the scripts %s; change or remove the links first", list)}
 }
+
+// ErrDataPoolInUse marks a delete refused because a scenario binds the data
+// pool or a script links it: errors.Is(err, ErrDataPoolInUse).
+var ErrDataPoolInUse = errors.New("data pool is in use")
+
+// DataPoolInUseError is a delete refused because something uses the data
+// pool; its message says what.
+type DataPoolInUseError struct{ message string }
+
+func (e *DataPoolInUseError) Error() string { return e.message }
+
+// Is reports the refusal as ErrDataPoolInUse.
+func (e *DataPoolInUseError) Is(target error) bool { return target == ErrDataPoolInUse }
 
 // ListProjectDataPoolScriptLinks lists every script dataset in the project
 // that links a data pool, archived scripts included: the links that keep a

@@ -48,10 +48,16 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 		shape := ParseDataSourceShape(source)
 		shapes[name] = shape
 		if source.IsDataPoolLink() {
-			// Runs do not read data pool links yet, so every link blocks.
+			// The script does not hold the rows, so their fit is checked where
+			// they are read: at test creation and when a replay starts. Only a
+			// link with no data pool chosen is known to block here.
+			status := "ready"
+			if strings.TrimSpace(source.PoolID) == "" {
+				status = "blocked"
+			}
 			items = append(items, DataSourceFitItem{
 				DataSource: name,
-				Status:     "blocked",
+				Status:     status,
 				Summary:    dataPoolLinkFitSummary(source),
 			})
 			continue
@@ -135,28 +141,45 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 			Summary:       summary,
 		})
 	} else {
+		summary := "Data source row count is unknown; verify enough rows exist for the load model."
+		if source.IsDataPoolLink() {
+			summary = dataPoolLinkParameterFitSummary(source)
+		}
 		items = append(items, DataSourceFitItem{
 			DataSource:   sourceName,
 			Parameter:    strings.TrimSpace(param.Name),
 			Column:       column,
 			Status:       "needs_review",
 			RequiredRows: requiredRows,
-			Summary:      "Data source row count is unknown; verify enough rows exist for the load model.",
+			Summary:      summary,
 		})
 	}
 	return items
+}
+
+// dataPoolLinkParameterFitSummary says where a parameter's rows come from
+// when its dataset links a data pool: the script does not hold them, so they
+// are counted against the load model when a test copies them.
+func dataPoolLinkParameterFitSummary(source dsl.DataSource) string {
+	if strings.TrimSpace(source.PoolID) == "" {
+		return "Reads a dataset that links a data pool that must be chosen again before the script can run."
+	}
+	if name := strings.TrimSpace(source.PoolName); name != "" {
+		return fmt.Sprintf("Rows come from the data pool %q when a test is created; whether there are enough for the load model is checked then.", name)
+	}
+	return "Rows come from a data pool when a test is created; whether there are enough for the load model is checked then."
 }
 
 // dataPoolLinkFitSummary describes a linked data pool, whose rows the script
 // does not hold, so neither its row count nor its columns are known here.
 func dataPoolLinkFitSummary(source dsl.DataSource) string {
 	if strings.TrimSpace(source.PoolID) == "" {
-		return "Links a data pool that must be chosen again. Runs cannot read data pool links yet."
+		return "Links a data pool that must be chosen again before the script can run."
 	}
 	if name := strings.TrimSpace(source.PoolName); name != "" {
-		return fmt.Sprintf("Rows come from the data pool %q, which runs cannot read yet.", name)
+		return fmt.Sprintf("Rows come from the data pool %q; their rows and columns are checked when a test is created or a replay starts.", name)
 	}
-	return "Rows come from a data pool, which runs cannot read yet."
+	return "Rows come from a data pool; their rows and columns are checked when a test is created or a replay starts."
 }
 
 func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {

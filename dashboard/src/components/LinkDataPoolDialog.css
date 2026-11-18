@@ -1,0 +1,93 @@
+.link-data-pool-dialog .editor-dialog-body {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.link-data-pool-list {
+  display: grid;
+  gap: 0.25rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.3));
+  border-radius: 6px;
+  padding: 0.25rem;
+}
+
+.link-data-pool-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.link-data-pool-option.is-selected {
+  background: var(--surface-selected, rgba(0, 120, 212, 0.12));
+}
+
+.link-data-pool-option small {
+  color: var(--text-secondary, inherit);
+}
+
+.linked-dataset-workspace {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.linked-dataset-strategy {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 28rem;
+}
+
+.linked-dataset-columns {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.linked-dataset-columns dd {
+  margin: 0;
+}
+
+.linked-dataset-caption {
+  color: var(--text-secondary, inherit);
+  font-size: 0.875em;
+}
+
+.linked-dataset-read-columns {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.linked-dataset-read-column span {
+  color: var(--text-secondary, inherit);
+}
+
+.linked-dataset-read-column.is-missing span,
+.linked-dataset-read-column.is-case span,
+.linked-dataset-read-column.is-empty span {
+  color: var(--warning-text, inherit);
+  font-weight: 600;
+}
+
+.linked-dataset-refusals {
+  padding: 6px 10px;
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--warning-text, inherit);
+}
+
+.linked-dataset-refusals p,
+.linked-dataset-refusals ul {
+  margin: 0;
+}
+
+.linked-dataset-refusals ul {
+  padding-left: 1.25rem;
+}

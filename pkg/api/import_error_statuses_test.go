@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -150,5 +151,40 @@ func TestRequireImportProjectRefusesAProjectTheStoreDoesNotReturn(t *testing.T) 
 	response := httptest.NewRecorder()
 	if server.requireImportProject(response, "missing") || response.Code != http.StatusNotFound {
 		t.Fatalf("missing project = %d %s, want 404", response.Code, response.Body.String())
+	}
+}
+
+// A committed import that links another project's data pool is not refused:
+// the link takes the one data pool of this project with its name, and one
+// with no such data pool here arrives to be chosen again in the editor.
+func TestImportCommitRelinksADataPoolByName(t *testing.T) {
+	server := newReimportTestServer(t)
+	if err := server.store.SaveDataPool(&storage.SharedDataPool{ID: "pool-here", ProjectID: storage.DefaultProjectID, Name: "Accounts"}); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(name, poolName string) dsl.DataSource {
+		t.Helper()
+		response := postImportJSON(t, server, "/api/v1/scripts/import/openapi/commit?project_id="+storage.DefaultProjectID, map[string]any{"script": map[string]any{
+			"name": name, "version": "1.0.0", "protocol": "http", "project_id": storage.DefaultProjectID,
+			"config":       map[string]any{"base_url": "https://example.test"},
+			"actions":      []map[string]any{{"name": "Home", "type": "request", "method": "GET", "target": "/{{data.users.email}}"}},
+			"data_sources": []map[string]any{{"name": "users", "type": "data_pool", "pool_id": "pool-elsewhere", "pool_name": poolName, "strategy": "sequential"}},
+		}})
+		if response.Code != http.StatusCreated && response.Code != http.StatusOK {
+			t.Fatalf("commit %s = %d %.400s", name, response.Code, response.Body.String())
+		}
+		for _, stored := range server.runner.ListScriptsFiltered(storage.DefaultProjectID, nil) {
+			if stored.Script.Name == name {
+				return stored.Script.DataSources[0]
+			}
+		}
+		t.Fatalf("script %s was not stored", name)
+		return dsl.DataSource{}
+	}
+	if got := commit("Relinked", "accounts"); got.PoolID != "pool-here" || !got.IsDataPoolLink() {
+		t.Fatalf("relinked = %#v", got)
+	}
+	if got := commit("Unresolved", "Orders"); got.PoolID != "" || got.PoolName != "Orders" || !got.IsDataPoolLink() {
+		t.Fatalf("unresolved = %#v", got)
 	}
 }

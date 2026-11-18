@@ -1390,6 +1390,16 @@ func brunoOpenAPIComponentSchemas() map[string]oasSchema {
 					Description: "Project secrets the saved scripts reference that have no value yet. Configure them before a run. Omitted on an idempotent replay.",
 					Items:       &oasSchema{Type: "string"},
 				},
+				"warnings": {
+					Type:        "array",
+					Description: "Per script, each dataset whose data pool link did not resolve in this project and must be chosen again in the script editor.",
+					Items:       &oasSchema{Type: "string"},
+				},
+				"script_warnings": {
+					Type:        "array",
+					Description: "Positional with scripts: the warnings that name each script.",
+					Items:       &oasSchema{Type: "array", Items: &oasSchema{Type: "string"}},
+				},
 			},
 			Required: []string{"batch_id", "scripts", "count", "created", "idempotent_replay"},
 		},

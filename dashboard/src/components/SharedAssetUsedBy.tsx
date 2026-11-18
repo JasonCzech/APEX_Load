@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { SharedAssetScenarioUse, SharedAssetScriptUse } from '../types/sharedAssets'
+import type { SharedAssetDataPoolScriptUse, SharedAssetScenarioUse, SharedAssetScriptUse } from '../types/sharedAssets'
 import { scenarioDataStepHref, scenarioLibraryHref, scriptEditorHref } from './assetLinks'
 import './SharedAssetUsedBy.css'
 
@@ -15,7 +15,7 @@ type Props = {
   none: string
 } & (
   | { kind: 'scenario'; uses: SharedAssetScenarioUse[] }
-  | { kind: 'script'; uses: SharedAssetScriptUse[] }
+  | { kind: 'script'; uses: Array<SharedAssetScriptUse | SharedAssetDataPoolScriptUse> }
 )
 
 /**
@@ -31,7 +31,7 @@ export default function SharedAssetUsedBy(props: Props) {
   // aliases, and it still counts once, with all its aliases.
   const items = props.kind === 'scenario'
     ? scenarioEntries(props.uses).map(use => ({ key: use.id, href: use.archived ? '' : scenarioDataStepHref(use.id, projectId), name: use.name, detail: [`as ${use.aliases.join(', ')}`, use.archived ? 'archived' : ''] }))
-    : props.uses.map(use => ({ key: use.id, href: scriptEditorHref(use.id, projectId), name: use.name, detail: [use.archived ? 'archived' : ''] }))
+    : scriptEntries(props.uses).map(use => ({ key: use.id, href: scriptEditorHref(use.id, projectId), name: use.name, detail: [use.datasets.length ? `as ${use.datasets.join(', ')}` : '', use.archived ? 'archived' : ''] }))
   const total = items.length
   const noun = props.kind === 'scenario' ? (total === 1 ? 'scenario' : 'scenarios') : (total === 1 ? 'script' : 'scripts')
   const archivedScenario = props.kind === 'scenario' && props.uses.some(use => use.archived)
@@ -62,3 +62,16 @@ function scenarioEntries(uses: SharedAssetScenarioUse[]): { id: string; name: st
   return [...byId.values()]
 }
 
+
+/** The scripts in uses, in first-seen order, each with every dataset that links the asset. */
+function scriptEntries(uses: Array<SharedAssetScriptUse | SharedAssetDataPoolScriptUse>): { id: string; name: string; archived?: boolean; datasets: string[] }[] {
+  const byId = new Map<string, { id: string; name: string; archived?: boolean; datasets: string[] }>()
+  for (const use of uses) {
+    const dataset = 'dataset' in use ? use.dataset : ''
+    const entry = byId.get(use.id)
+    if (entry) {
+      if (dataset && !entry.datasets.includes(dataset)) entry.datasets.push(dataset)
+    } else byId.set(use.id, { id: use.id, name: use.name, archived: use.archived, datasets: dataset ? [dataset] : [] })
+  }
+  return [...byId.values()]
+}

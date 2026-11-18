@@ -29,12 +29,27 @@ const (
 	envGeneratorArchiveMinFree  = "APEXLOAD_GENERATOR_ARCHIVE_MIN_FREE_BYTES"
 
 	defaultGeneratorScriptCacheMax  = 1024
-	defaultGeneratorScriptMaxBytes  = 64 << 20
+	defaultGeneratorScriptMaxBytes  = DefaultGeneratorScriptMaxBytes
 	defaultGeneratorArchiveMax      = 256
 	defaultGeneratorArchiveTTL      = 24 * time.Hour
 	defaultGeneratorArchiveMaxBytes = int64(256 << 30)
 	defaultGeneratorArchiveMinFree  = int64(1 << 30)
 )
+
+// DefaultGeneratorScriptMaxBytes is the largest script, as dispatched (its
+// JSON encoding), a load generator accepts unless
+// APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES sets another limit.
+const DefaultGeneratorScriptMaxBytes = 64 << 20
+
+// GeneratorScriptMaxBytes is the largest script a load generator accepts, as
+// this process reads APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES (the default
+// when unset or invalid). A controller reads the same variable to check the
+// scripts that data pool rows enlarge when it creates a test, so a deployment
+// that raises or lowers the generators' limit sets the variable on the
+// controller to the same value.
+func GeneratorScriptMaxBytes() int64 {
+	return configuredGeneratorScriptCacheMaxBytes()
+}
 
 // WithGeneratorStateLimits overrides generator-local cache retention. It is
 // useful for small deployments and deterministic lifecycle tests; production
