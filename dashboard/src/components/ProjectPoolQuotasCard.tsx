@@ -66,6 +66,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
   const rowsRef = useRef(rows)
   const baselineRowsRef = useRef(baselineRows)
   const baselineProjectIdRef = useRef(project.id)
+  const busyRef = useRef(false)
   rowsRef.current = rows
   baselineRowsRef.current = baselineRows
 
@@ -116,6 +117,8 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
   const removeRow = (idx: number) => setRows(prev => prev.filter((_, i) => i !== idx))
 
 	const save = useCallback(async (baseProject?: Project): Promise<boolean> => {
+    if (busyRef.current) return false
+    busyRef.current = true
     setBusy(true)
     setError(null)
     setMessage(null)
@@ -152,6 +155,7 @@ const ProjectPoolQuotasCard = forwardRef<ProjectPoolQuotasDraftController, Props
       setError(err instanceof ApiError ? err.message : 'Failed to save pool quotas.')
       return false
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
 	}, [onUpdate, onUpdated, project, projectApi.updateProject, rows])

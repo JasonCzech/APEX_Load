@@ -48,4 +48,40 @@ describe('useSectionListKeys', () => {
     press('ArrowDown')
     expect(document.activeElement).toBe(input)
   })
+
+  it('skips buttons inside closed details disclosures and includes them once expanded', () => {
+    function CollapsibleList() {
+      const ref = useSectionListKeys()
+      return <nav ref={ref} aria-label="Sections">
+        <button type="button" aria-current="page">Projects</button>
+        <details>
+          <summary>Deployment defaults</summary>
+          <button type="button">Platform</button>
+        </details>
+        <button type="button">Access &amp; Security</button>
+      </nav>
+    }
+    act(() => root.render(<CollapsibleList />))
+    const summary = host.querySelector('summary')!
+    expect(summary.tabIndex).toBe(-1)
+    expect(button('Platform').tabIndex).toBe(-1)
+    act(() => button('Projects').focus())
+    press('ArrowDown')
+    expect(document.activeElement).toBe(summary)
+    press('ArrowDown')
+    expect(document.activeElement).toBe(button('Access & Security'))
+
+    const details = host.querySelector('details')!
+    act(() => {
+      details.open = true
+      details.dispatchEvent(new Event('toggle'))
+    })
+    act(() => button('Projects').focus())
+    press('ArrowDown')
+    expect(document.activeElement).toBe(summary)
+    press('ArrowDown')
+    expect(document.activeElement).toBe(button('Platform'))
+    press('ArrowDown')
+    expect(document.activeElement).toBe(button('Access & Security'))
+  })
 })

@@ -187,6 +187,23 @@ const NOTIFICATION_EVENT_OPTIONS = NOTIFICATION_EVENTS.map((eventType) => ({
 }))
 
 
+const SETTINGS_RAIL_GROUPS = [
+  'Personal',
+  'Workspaces',
+  'Test Capture & Publishing',
+  'Platform',
+  'Alerts & Scheduling',
+  'Infrastructure',
+  'Connections',
+] as const
+
+const DEPLOYMENT_READONLY_RAIL_GROUPS = new Set<string>([
+  'Platform',
+  'Alerts & Scheduling',
+  'Infrastructure',
+  'Connections',
+])
+
 const TELEMETRY_BUDGET_ROWS: Array<{ key: TelemetryBudgetKey; label: string; desc: string }> = [
   { key: 'max_telemetry_sample_age_ms', label: 'Max Telemetry Sample Age (ms)', desc: 'End-to-end live telemetry budget from collection through controller publish. Always enforced; 0 disables this budget.' },
   { key: 'max_telemetry_generator_lag_ms', label: 'Max Generator Lag (ms)', desc: 'Budget for generator-side capture, aggregation, and serialization. Always enforced; 0 disables this budget.' },
@@ -444,6 +461,10 @@ export default function SettingsPage({
     destination,
     hasDestinationNavigation,
   ])
+  const [readonlyGroupsOpen, setReadonlyGroupsOpen] = useState(() => destination?.scope === 'deployment')
+  useEffect(() => {
+    setReadonlyGroupsOpen(currentDestination.scope === 'deployment')
+  }, [currentDestination.id, currentDestination.scope])
   const [confirmingResetAll, setConfirmingResetAll] = useState(false)
   // Raw text for capacity number inputs mid-edit: a blank or non-numeric draft
   // must not snap the stored number to 0, it blocks save with a field error.
@@ -483,6 +504,8 @@ export default function SettingsPage({
   const [newApplicationName, setNewApplicationName] = useState('')
   const [newApplicationProjectId, setNewApplicationProjectId] = useState('')
   const [applicationCreateBusy, setApplicationCreateBusy] = useState(false)
+  const [newReleaseName, setNewReleaseName] = useState('')
+  const [releaseCreateBusy, setReleaseCreateBusy] = useState(false)
   const [applicationActionError, setApplicationActionError] = useState('')
   const [applicationCleanupNotice, setApplicationCleanupNotice] = useState('')
   const [applicationReconciliationWarning, setApplicationReconciliationWarning] = useState<{
@@ -533,7 +556,11 @@ export default function SettingsPage({
   const [projectDraftGitHubDefaultBranch, setProjectDraftGitHubDefaultBranch] = useState('')
   const [projectDraftGitHubSyncDirectory, setProjectDraftGitHubSyncDirectory] = useState('')
   const [projectDraftGitHubAutomationIdentity, setProjectDraftGitHubAutomationIdentity] = useState('')
-  const [projectActionError, setProjectActionError] = useState('')
+  const [projectActionErrorState, setProjectActionErrorState] = useState<{ message: string; global: boolean }>({ message: '', global: false })
+  const projectActionError = projectActionErrorState.message
+  const setProjectActionError = useCallback((message: string, global = false) => {
+    setProjectActionErrorState({ message, global: Boolean(message) && global })
+  }, [])
   const [projectActionMessage, setProjectActionMessage] = useState('')
   const [archiveRetentionPlan, setArchiveRetentionPlan] = useState<ArchiveRetentionPlanResponse | null>(null)
   const [archiveRetentionActionError, setArchiveRetentionActionError] = useState('')
@@ -545,6 +572,7 @@ export default function SettingsPage({
   const settingsLoadGenerationRef = useRef(0)
   const settingsMutationBusyRef = useRef(false)
   const applicationCreateBusyRef = useRef(false)
+  const releaseCreateBusyRef = useRef(false)
   // True while the application-create project pin was chosen in the select
   // rather than auto-seeded from the workspace: an explicit choice survives
   // clearing the name field, an auto-seed does not.
@@ -669,6 +697,7 @@ export default function SettingsPage({
     const applicationId = activeApplication?.id || ''
     setManagedReleasesApplicationId(applicationId)
     setManagedReleases([])
+    setNewReleaseName('')
     setConfirmDeleteRelease(null)
     setConfirmArchiveRelease(null)
   }, [activeApplication?.id])
@@ -1200,6 +1229,7 @@ export default function SettingsPage({
   useEffect(() => {
     if (destination) {
       pendingFocusRedirectRef.current = null
+      if (destination.scope === 'browser') return
       setActiveSection(destination.section)
       if (destination.section === 'general') setActiveGeneralSubsection(destination.subsection as GeneralSettingsSubsectionId || 'platform')
       if (destination.governance) setActiveGovernanceSubsection(destination.governance as GovernanceSettingsSubsectionId)
@@ -1222,9 +1252,26 @@ export default function SettingsPage({
     }
     if (!validTargetSection) {
       if (hasDestinationNavigation && (!destinationId || !settingsDestination(destinationId))) {
-        const canonical = SETTINGS_DESTINATIONS.find(
-          item => settingsOwner(item.id) === 'settings' && item.id === currentDestination.id,
-        ) || SETTINGS_DESTINATIONS[0]
+        if (effectiveAuthAccessLoading) return
+        const hasStoredSection = Boolean(readStoredString('apexload.settings.section'))
+        const roleDefaultId = canManageSystem
+          ? 'platform'
+          : canManageProjects
+            ? 'projects'
+            : canManageDomains
+              ? 'domains'
+              : 'preferences'
+        const roleFallback = settingsDestination(roleDefaultId) || SETTINGS_DESTINATIONS[0]
+        const canKeepCurrent =
+          hasStoredSection
+          && (canManageSystem || currentDestination.scope !== 'deployment')
+          && (canManageSystem || canManageDomains || currentDestination.id !== 'domains')
+          && settingsOwner(currentDestination.id) === 'settings'
+        const canonical = canKeepCurrent
+          ? (SETTINGS_DESTINATIONS.find(
+              item => settingsOwner(item.id) === 'settings' && item.id === currentDestination.id,
+            ) || roleFallback)
+          : roleFallback
         pendingFocusRedirectRef.current = canonical.id
         onDestinationChangeRef.current?.(canonical.id, undefined, { preserveDraft: true, replace: true })
       }
@@ -1263,7 +1310,17 @@ export default function SettingsPage({
     window.setTimeout(() => {
       document.getElementById(`settings-section-${targetSection}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     }, 150)
-  }, [currentDestination.id, destination, destinationId, hasDestinationNavigation])
+  }, [
+    canManageDomains,
+    canManageProjects,
+    canManageSystem,
+    currentDestination.id,
+    currentDestination.scope,
+    destination,
+    destinationId,
+    effectiveAuthAccessLoading,
+    hasDestinationNavigation,
+  ])
 
   useEffect(() => {
     let cancelled = false
@@ -1334,7 +1391,7 @@ export default function SettingsPage({
     if (projectsError) {
       setProjectActionError(projectsError)
     }
-  }, [projectsError])
+  }, [projectsError, setProjectActionError])
 
   useEffect(() => {
     if (domains.length === 0) {
@@ -1361,35 +1418,40 @@ export default function SettingsPage({
     writeStoredJSON('apexload.settings.sectionOrder', sectionOrder)
   }, [sectionOrder])
 
+  const persistNavigationSelection = !accessSettings
+    && !effectiveAuthAccessLoading
+    && !(hasDestinationNavigation && !destination)
+    && currentDestination.scope !== 'browser'
+
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.section', activeSection)
-  }, [accessSettings, activeSection])
+  }, [activeSection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.generalSubsection', activeGeneralSubsection)
-  }, [accessSettings, activeGeneralSubsection])
+  }, [activeGeneralSubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.governanceSubsection', activeGovernanceSubsection)
-  }, [accessSettings, activeGovernanceSubsection])
+  }, [activeGovernanceSubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.capacitySubsection', activeCapacitySubsection)
-  }, [accessSettings, activeCapacitySubsection])
+  }, [activeCapacitySubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.projectSubsection', activeProjectSubsection)
-  }, [accessSettings, activeProjectSubsection])
+  }, [activeProjectSubsection, persistNavigationSelection])
 
   useEffect(() => {
-    if (accessSettings) return
+    if (!persistNavigationSelection) return
     writeStoredJSON('apexload.settings.integrationSubsection', activeIntegrationSubsection)
-  }, [accessSettings, activeIntegrationSubsection])
+  }, [activeIntegrationSubsection, persistNavigationSelection])
 
   const updateGeneral = (key: keyof DashboardSystemSettings['general'], value: string) => {
     setSettings((prev) => ({
@@ -2201,17 +2263,18 @@ export default function SettingsPage({
     setProjectActionMessage('')
   }
 
-	const persistProjectCompliance = async (): Promise<Project | null> => {
-		if (!selectedProject) return null
+	const persistProjectCompliance = async (): Promise<{ project: Project; error?: never } | { project: null; error: string }> => {
+		if (!selectedProject) return { project: null, error: '' }
     if (!canManageProjects) {
-      setProjectActionError('Current session cannot manage this project.')
+      const errorMessage = 'Current session cannot manage this project.'
+      setProjectActionError(errorMessage)
       setProjectActionMessage('')
-			return null
+			return { project: null, error: errorMessage }
     }
     if (projectDraftValidationError) {
       setProjectActionError(projectDraftValidationError)
       setProjectActionMessage('')
-			return null
+			return { project: null, error: projectDraftValidationError }
     }
 
     try {
@@ -2222,11 +2285,12 @@ export default function SettingsPage({
       commitSettingsProject(updated)
       applyProjectSelection(updated)
       setProjectActionMessage(`Saved project governance defaults for ${updated.name}.`)
-			return updated
+			return { project: updated }
     } catch (error: unknown) {
-      setProjectActionError(getErrorMessage(error, 'Unable to save project governance defaults'))
+      const errorMessage = getErrorMessage(error, 'Unable to save project governance defaults')
+      setProjectActionError(errorMessage)
       setProjectActionMessage('')
-			return null
+			return { project: null, error: errorMessage }
     }
   }
 
@@ -2240,8 +2304,56 @@ export default function SettingsPage({
   const saveProjectCompliance = async (): Promise<Project | null> => {
     if (policySavingRef.current) return null
     policySavingRef.current = true; setPolicySaving(true)
-    try { return await persistProjectCompliance() }
+    try { return (await persistProjectCompliance()).project }
     finally { policySavingRef.current = false; setPolicySaving(false) }
+  }
+
+  const runProjectGovernanceSave = async (
+    commitCompliance: boolean,
+    commitQuotas: boolean,
+    surfaceGlobalError: boolean,
+  ): Promise<boolean> => {
+    if (policySavingRef.current) return false
+    policySavingRef.current = true
+    setPolicySaving(true)
+    try {
+      let authoritativeProject: Project | undefined
+      if (commitCompliance) {
+        const result = await persistProjectCompliance()
+        if (!result.project) {
+          if (surfaceGlobalError && activeSection !== 'projects' && result.error) {
+            setProjectActionError(result.error, true)
+          }
+          return false
+        }
+        authoritativeProject = result.project
+      }
+      if (commitQuotas) {
+        const quotaTarget = authoritativeProject || selectedProject
+        const ok = await poolQuotaDraftRef.current?.save(quotaTarget ?? undefined)
+        if (!ok) {
+          setProjectActionMessage('')
+          const message = `Failed to save pool quotas for ${quotaTarget?.name || 'selected project'}.`
+          setProjectActionError(message, surfaceGlobalError && activeSection !== 'projects')
+          return false
+        }
+        setProjectActionError('')
+        setProjectActionMessage(
+          commitCompliance
+            ? `Saved project governance defaults and pool quotas for ${quotaTarget?.name || 'selected project'}.`
+            : `Saved pool quotas for ${quotaTarget?.name || 'selected project'}.`,
+        )
+      }
+      return true
+    } finally {
+      policySavingRef.current = false
+      setPolicySaving(false)
+    }
+  }
+
+  const saveProjectGovernancePanel = async () => {
+    if (!selectedProject) return
+    await runProjectGovernanceSave(projectHasUnsavedChanges, poolQuotaDraftDirty, false)
   }
 
   const discardProjectChanges = () => {
@@ -2257,6 +2369,7 @@ export default function SettingsPage({
   }
 
   const applicationCreateDraftDirty = Boolean(newApplicationName.trim())
+  const releaseCreateDraftDirty = Boolean(activeApplication && newReleaseName.trim())
   const applicationRenameDraftDirty = renamingApplicationId !== null
     && renamingApplicationName !== null
     && renamingApplicationOriginalName !== null
@@ -2270,6 +2383,7 @@ export default function SettingsPage({
     || domainHasUnsavedChanges
     || projectHasUnsavedChanges
     || applicationCreateDraftDirty
+    || releaseCreateDraftDirty
     || applicationRenameDraftDirty
     || releaseRenameDraftDirty
     || projectCreateDraftDirty
@@ -2280,6 +2394,7 @@ export default function SettingsPage({
     && (!domainHasUnsavedChanges || (canManageDomains && !domainDraftValidationError))
     && (!projectHasUnsavedChanges || (canManageProjects && !projectDraftValidationError))
     && (!applicationRenameDraftDirty || Boolean(renamingApplicationName?.trim()))
+    && (!releaseCreateDraftDirty || canManageProjects)
     && (!releaseRenameDraftDirty || Boolean(renamingReleaseName.trim()))
     && (!projectCreateDraftDirty || canManageProjects)
     && (!poolQuotaDraftDirty || canManageProjects)
@@ -2287,16 +2402,13 @@ export default function SettingsPage({
   const saveAllSettingsChanges = async (): Promise<boolean> => {
     if (hasUnsavedChanges && !(await saveSettings())) return false
     if (domainHasUnsavedChanges && !(await saveDomain())) return false
-		let authoritativeProject: Project | undefined
-		if (projectHasUnsavedChanges) {
-			const savedProject = await saveProjectCompliance()
-			if (!savedProject) return false
-			authoritativeProject = savedProject
-		}
-		if (poolQuotaDraftDirty && !(await poolQuotaDraftRef.current?.save(authoritativeProject))) return false
+    if ((projectHasUnsavedChanges || poolQuotaDraftDirty) && !(await runProjectGovernanceSave(projectHasUnsavedChanges, poolQuotaDraftDirty, true))) return false
 		if (featureAccessDirty && !(await featureAccessRef.current?.save())) return false
     if (applicationRenameDraftDirty && !(await confirmRenameApplication())) return false
     if (releaseRenameDraftDirty && !(await confirmRenameRelease())) return false
+    // Creating an application changes the active application scope, so commit
+    // a pending release draft for the current application first.
+    if (releaseCreateDraftDirty && !(await createRelease())) return false
     if (applicationCreateDraftDirty && !(await createApplication())) return false
     // Creating a project changes the global active-project scope, so commit it
     // after drafts bound to the previous project have been saved.
@@ -2310,6 +2422,7 @@ export default function SettingsPage({
     poolQuotaDraftRef.current?.discard()
     featureAccessRef.current?.discard()
     setNewApplicationName('')
+    setNewReleaseName('')
     setNewApplicationProjectId('')
     applicationProjectPinExplicitRef.current = false
     setRenamingApplicationId(null)
@@ -2442,6 +2555,52 @@ export default function SettingsPage({
         scope: 'applications',
       })
     }
+  }
+
+  const createRelease = async (): Promise<boolean> => {
+    if (!activeApplication) return false
+    if (!canManageProjects) {
+      setApplicationActionError('Current session cannot manage releases.')
+      return false
+    }
+    const name = newReleaseName.trim()
+    if (!name) return true
+    if (releaseCreateBusyRef.current) {
+      setApplicationActionError('A release create is already in progress. Wait for it to finish, then try again.')
+      return false
+    }
+    releaseCreateBusyRef.current = true
+    setReleaseCreateBusy(true)
+    const applicationId = activeApplication.id
+    let created: Release
+    try {
+      created = await applicationApi.createRelease(applicationId, { name })
+    } catch (error: unknown) {
+      setApplicationActionError(getErrorMessage(error, 'Unable to create release'))
+      return false
+    } finally {
+      releaseCreateBusyRef.current = false
+      setReleaseCreateBusy(false)
+    }
+    const releaseApplicationId = created.application_id || applicationId
+    committedManagedReleasesRef.current.set(created.id, created)
+    if (activeApplicationIdRef.current === releaseApplicationId) {
+      setManagedReleases(prev => [created, ...prev.filter(release => release.id !== created.id)])
+    }
+    setActiveRelease(created)
+    setNewReleaseName('')
+    setApplicationActionError('')
+    try {
+      await reconcileManagedReleaseCatalog(releaseApplicationId, created)
+      setApplicationReconciliationWarning(null)
+    } catch {
+      setApplicationReconciliationWarning({
+        message: `Release "${created.name}" was created, but the release list could not be refreshed. The create succeeded—do not create again. Retry synchronization below.`,
+        scope: 'releases',
+        applicationId: releaseApplicationId,
+      })
+    }
+    return true
   }
 
   const startRenamingRelease = (release: Release) => {
@@ -2729,9 +2888,16 @@ export default function SettingsPage({
     if (domainActionError) msgs.domains.errors.push(domainActionError)
     if (applicationActionError) msgs.applications.errors.push(applicationActionError)
     if (projectActionMessage) msgs.projects.notices.push(projectActionMessage)
-    if (projectActionError) msgs.projects.errors.push(projectActionError)
+    if (projectActionErrorState.message) {
+      msgs.projects.errors.push(projectActionErrorState.message)
+      if (projectActionErrorState.global) msgs[activeSection].errors.push(projectActionErrorState.message)
+    }
+    Object.values(msgs).forEach(entry => {
+      entry.notices = Array.from(new Set(entry.notices))
+      entry.errors = Array.from(new Set(entry.errors))
+    })
     return msgs
-  }, [saveMessage, requestError, domainActionMessage, domainActionError, applicationActionError, projectActionMessage, projectActionError, activeSection])
+  }, [saveMessage, requestError, domainActionMessage, domainActionError, applicationActionError, projectActionMessage, projectActionErrorState, activeSection])
 
   // Shown in the top bar; pages start with their cards rather than a heading block.
   const persistenceMode = destinationPersistenceMode(currentDestination.id)
@@ -2858,31 +3024,83 @@ export default function SettingsPage({
             </p>
           )}
         </div>
-        {!canManageSystem && (
-          <p className="settings-error">Current session can view settings but cannot save global configuration changes.</p>
-        )}
       </div>
 
       {/* The section list is always shown, like every page's section list; it is not collapsible. */}
       <div className="settings-tabbed-layout">
-        {accessSettings && <AccessNavigation currentSetting={destinationId} />}
+        {accessSettings && (
+          <AccessNavigation
+            currentSetting={destinationId}
+            canViewPeople={effectiveAuthAccessLoading || canManageSystem || canManageServiceAccounts || capabilityAllowed('manage_users') || capabilityAllowed('manage_user_bindings') || capabilityAllowed('view_user_activity')}
+          />
+        )}
         <nav ref={settingsNavRef} hidden={accessSettings} id="settings-task-navigation" className="settings-task-navigation is-open" aria-label="Settings sections">
           <label className="settings-navigation-search">Find settings<input className="settings-input" type="search" autoComplete="off" value={navigationSearch} onChange={event => setNavigationSearch(event.target.value)} placeholder="Search connections, policies…" /></label>
-          {Array.from(new Set(SETTINGS_DESTINATIONS.map(item => item.group))).map(group => {
-            const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch))
-            return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{settingsOwner(item.id) !== 'settings' && <span className="settings-nav-elsewhere">{settingsOwner(item.id) === 'access' ? 'Opens Access' : 'Opens Shared assets'}</span>}{(() => {
-              const count = settingsIssuesForDestination(validationIssues, item).length
-              return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
-            })()}</button>)}</div> : null
-          })}
-          {navigationSearch && !SETTINGS_DESTINATIONS.some(item => matchesSettingsSearch(item, navigationSearch)) && <p role="status">No settings match.</p>}
-          <button type="button" onClick={() => onNavigate?.('access')}>Manage users & service accounts<span className="settings-nav-elsewhere">Opens Access</span></button>
+          {navigationSearch.trim() ? (
+            <>
+              {Array.from(new Set(SETTINGS_DESTINATIONS.map(item => item.group))).map(group => {
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch))
+                return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{settingsOwner(item.id) !== 'settings' && <span className="settings-nav-elsewhere">{settingsOwner(item.id) === 'access' ? 'Opens Access' : 'Opens Shared assets'}</span>}{(() => {
+                  const count = settingsIssuesForDestination(validationIssues, item).length
+                  return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                })()}</button>)}</div> : null
+              })}
+              {!SETTINGS_DESTINATIONS.some(item => (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch)) && <p role="status">No settings match.</p>}
+            </>
+          ) : (
+            <>
+              {SETTINGS_RAIL_GROUPS.filter(group => effectiveAuthAccessLoading || canManageSystem || !DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings')
+                return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
+                  const count = settingsIssuesForDestination(validationIssues, item).length
+                  return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                })()}</button>)}</div> : null
+              })}
+              {!effectiveAuthAccessLoading && !canManageSystem && (
+                <details
+                  className="settings-readonly-groups"
+                  open={readonlyGroupsOpen}
+                  onToggle={event => setReadonlyGroupsOpen(event.currentTarget.open)}
+                >
+                  <summary>Deployment defaults (view only)</summary>
+                  {SETTINGS_RAIL_GROUPS.filter(group => DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
+                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings')
+                    return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
+                      const count = settingsIssuesForDestination(validationIssues, item).length
+                      return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                    })()}</button>)}</div> : null
+                  })}
+                </details>
+              )}
+              <div className="settings-nav-related">
+                <h3>Related workspaces</h3>
+                <button type="button" onClick={() => selectDestination(canManageSystem ? 'authentication' : 'redaction')}>
+                  Access &amp; Security<span className="settings-nav-elsewhere">Opens Access</span>
+                </button>
+                <button type="button" onClick={() => selectDestination('test-data')}>
+                  Shared assets<span className="settings-nav-elsewhere">Opens Shared assets</span>
+                </button>
+              </div>
+            </>
+          )}
         </nav>
         <div className="settings-main">
           <header className="settings-task-heading"><p>{currentDestination.group}</p><h2 id="settings-destination-title" tabIndex={-1}>{currentDestination.title}</h2><p>Applies to: {destinationScopeLabel}</p><p className="setting-desc">{headingPersistenceHelpText}</p>{hasAnyUnsavedChanges && <p role="status">Pending: {[
         hasUnsavedChanges ? 'deployment configuration' : '',
-        projectHasUnsavedChanges ? `governance for ${selectedProject?.name || 'selected project'}` : '',
+        (projectHasUnsavedChanges || poolQuotaDraftDirty) ? `governance for ${selectedProject?.name || 'selected project'}` : '',
       ].filter(Boolean).join('; ') || 'resource edits — review the editor’s save controls'}</p>}</header>
+          {!effectiveAuthAccessLoading && !canManageSystem && currentDestination.scope === 'deployment' && (
+            <p className="settings-notice" role="status">Read-only view: Current session can view deployment settings but cannot save global configuration changes.</p>
+          )}
+          {accessSettings && !returnTo && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => selectDestination(canManageSystem ? 'platform' : canManageProjects ? 'projects' : canManageDomains ? 'domains' : 'preferences')}
+            >
+              Return to Settings
+            </button>
+          )}
           {hasUnsavedChanges && <section aria-label="Pending deployment edits" className="settings-subsection"><h3>Deployment configuration changes</h3><ul>{[...new Set([...changedSettingsFields(savedSettings, settings), ...Object.keys(capacityFieldDrafts).filter(field => capacityFieldDrafts[field] !== settingsDraftFieldValue(savedSettings, field)).map(field => field.replace(/_/g, ' ').replace(/\./g, ' › '))])].map(field => <li key={field}>{field}</li>)}</ul><button className="btn btn-primary" type="button" disabled={!canSave} onClick={() => void saveSettings()}>Save deployment changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy} onClick={discardChanges}>Cancel deployment changes</button></section>}
           {domainHasUnsavedChanges && <section aria-label="Pending domain edits" className="settings-subsection"><h3>Domain: {selectedDomain?.name}</h3><p>Changed fields: {[domainDraftName.trim() !== selectedDomain?.name && 'name', domainDraftDescription.trim() !== (selectedDomain?.description || '') && 'description'].filter(Boolean).join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageDomains || !!domainDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveDomain()}>Save domain changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardDomainChanges}>Cancel domain changes</button></section>}
           {projectHasUnsavedChanges && <section aria-label="Pending project edits" className="settings-subsection"><h3>Project: {selectedProject?.name}</h3><p>Changed fields: {projectChangedFields.join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageProjects || !!projectDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveProjectCompliance()}>Save project changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardProjectChanges}>Cancel project changes</button></section>}
@@ -4672,7 +4890,7 @@ export default function SettingsPage({
                         onClick={() => selectDomain(domain)}
                       >
                         <span>{domain.name}</span>
-                        <small>{projectCount} project{projectCount === 1 ? '' : 's'}{activeDomain?.id === domain.id ? ' | Active domain' : ''}</small>
+                        <small>{projectCount} project{projectCount === 1 ? '' : 's'} · {activeDomain?.id === domain.id ? 'Active workspace domain · Edit below' : 'Switch workspace domain'}</small>
                       </button>
                     )
                   })}
@@ -4761,7 +4979,6 @@ export default function SettingsPage({
                   {domainDraftValidationError && <p className="settings-error-inline">{domainDraftValidationError}</p>}
                   {!canManageDomains && <p className="settings-error-inline">Current session can view domains but cannot change them.</p>}
                   <div className="settings-inline-actions">
-                    <button className="btn btn-secondary" type="button" disabled={!canManageDomains || policySaving} onClick={() => document.getElementById('settings-domain-edit-name')?.focus()}>Edit</button>
                     <button
                       className="btn btn-primary"
                       type="button"
@@ -4956,10 +5173,34 @@ export default function SettingsPage({
               <div className="settings-manager-summary">
                 <div>
                   <span className="setting-label">Releases</span>
-                  <span className="setting-desc">Release families belong to the project and are joined to every application. Create releases from the Release menu in the sidebar workspace picker.</span>
+                  <span className="setting-desc">Release families belong to the project and are joined to every application.</span>
                 </div>
                 <strong>{visibleManagedReleases.length}</strong>
               </div>
+              {activeApplication && (
+                <div className="inline-create-row">
+                  <FormField label="Release name" htmlFor="SettingsPage-newReleaseName"><input
+                    id="SettingsPage-newReleaseName"
+                    aria-label="Release name"
+                    className="settings-input"
+                    value={newReleaseName}
+                    onChange={event => {
+                      setNewReleaseName(event.target.value)
+                      setApplicationActionError('')
+                    }}
+                    placeholder="Create release, e.g. 2026.06"
+                    disabled={!canManageProjects || releaseCreateBusy}
+                  /></FormField>
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => { void createRelease() }}
+                    disabled={!newReleaseName.trim() || !canManageProjects || releaseCreateBusy}
+                  >
+                    Create release
+                  </button>
+                </div>
+              )}
               {visibleManagedReleases.length > 0 ? (
                 <div className="settings-release-list">
                   {visibleManagedReleases.map(release => (
@@ -5063,8 +5304,8 @@ export default function SettingsPage({
                       <span>{project.name}</span>
                       <small>
                         {selectedProject?.id === project.id
-                          ? 'Selected project · Edit below'
-                          : `${project.settings?.redaction_rules?.length || 0} custom rule${project.settings?.redaction_rules?.length === 1 ? '' : 's'}`}
+                          ? 'Active workspace project · Edit below'
+                          : `${project.settings?.redaction_rules?.length || 0} custom rule${project.settings?.redaction_rules?.length === 1 ? '' : 's'} · Switch workspace project`}
                       </small>
                     </button>
                   ))}
@@ -5094,7 +5335,6 @@ export default function SettingsPage({
               <label className="scenario-field"><span>Project name</span><input id="settings-project-edit-name" aria-label="Edit project name" className="settings-input" value={projectDraftName} disabled={!canManageProjects || projectDeleteBusy} onChange={event => { setProjectDraftName(event.target.value); setProjectActionError(''); setProjectActionMessage('') }} /></label>
               {projectDraftValidationError && <p className="settings-error-inline" role="alert">{projectDraftValidationError}</p>}
               <div className="settings-inline-actions">
-                <button className="btn btn-secondary" type="button" disabled={!canManageProjects || projectDeleteBusy} onClick={() => document.getElementById('settings-project-edit-name')?.focus()}>Edit</button>
                 <button className="btn btn-primary" type="button" disabled={!canManageProjects || !projectHasUnsavedChanges || !!projectDraftValidationError || policySaving || projectDeleteBusy} onClick={() => void saveProjectCompliance()}>Save</button>
                 <button className="btn btn-secondary" type="button" disabled={!projectHasUnsavedChanges || policySaving || projectDeleteBusy} onClick={discardProjectChanges}>Cancel</button>
                 <button className="btn btn-danger-outline" type="button" disabled={!canManageProjects || projectDeleteBusy} onClick={() => runGuarded(() => setConfirmDeleteProject(selectedProject))}>Delete</button>
@@ -5113,21 +5353,18 @@ export default function SettingsPage({
                   hidden={activeProjectSubsection !== 'limits'}
                 >
                   <div className="settings-group">
-                <div className="setting-row">
-                  <div className="setting-info">
-                    <span className="setting-label">Selected Project</span>
-                    <span className="setting-desc">Built-in token and PII scrubbing still runs globally. Add regex rules here only for project-specific payload shapes.</span>
+                <div className="settings-manager-summary">
+                  <div>
+                    <span className="setting-label">Active project: {selectedProject.name}</span>
+                    <span className="setting-desc">Project limits and pool quotas below apply to the active workspace project.</span>
                   </div>
-                  <input aria-label="Selected Project" disabled={!canManageProjects}
-                    className="settings-input"
-                    value={projectDraftName}
-                    onChange={event => {
-                      setProjectDraftName(event.target.value)
-                      setProjectActionError('')
-                      setProjectActionMessage('')
-                    }}
-                    placeholder="Project name"
-                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => (onDestinationChange ? selectDestination('projects') : runGuarded(() => setActiveProjectSubsection('catalog'), ['system-settings']))}
+                  >
+                    Rename or switch in Projects
+                  </button>
                 </div>
 
                 <div className="settings-subsection">
@@ -5219,15 +5456,6 @@ export default function SettingsPage({
                       canManage={canManageProjects}
                       onUpdate={updateProject}
                       onDirtyChange={setPoolQuotaDraftDirty}
-                      onUpdated={updated => {
-                        commitSettingsProject(updated)
-                      }}
-                    />
-                  )}
-                  {selectedProject && (
-                    <ProjectTelemetryEvidenceCard
-                      project={selectedProject}
-                      canEdit={capabilityAllowed('manage_tests')}
                       onUpdated={updated => {
                         commitSettingsProject(updated)
                       }}
@@ -5494,8 +5722,17 @@ export default function SettingsPage({
                   hidden={activeProjectSubsection !== 'analysis'}
                 >
                   {activeSection === 'projects' && activeProjectSubsection === 'analysis' && (
-                    <ProjectAnalysisSettingsPanel key={selectedProject.id} projectId={selectedProject.id} projectName={selectedProject.name} canEdit={canManageProjects || canManageSystem}
-                      onSaved={analysis => commitSettingsProject({ ...selectedProject, settings: { ...selectedProject.settings, analysis } })} />
+                    <div className="settings-group">
+                      <ProjectAnalysisSettingsPanel key={selectedProject.id} projectId={selectedProject.id} projectName={selectedProject.name} canEdit={canManageProjects || canManageSystem}
+                        onSaved={analysis => commitSettingsProject({ ...selectedProject, settings: { ...selectedProject.settings, analysis } })} />
+                      <ProjectTelemetryEvidenceCard
+                        project={selectedProject}
+                        canEdit={capabilityAllowed('manage_tests')}
+                        onUpdated={updated => {
+                          commitSettingsProject(updated)
+                        }}
+                      />
+                    </div>
                   )}
                 </section>
 
@@ -5519,8 +5756,8 @@ export default function SettingsPage({
                       <button
                         className="btn btn-primary"
                         type="button"
-                        onClick={saveProjectCompliance}
-                        disabled={!projectHasUnsavedChanges || policySaving || Boolean(projectDraftValidationError) || !canManageProjects}
+                        onClick={() => { void saveProjectGovernancePanel() }}
+                        disabled={(!projectHasUnsavedChanges && !(activeProjectSubsection === 'limits' && poolQuotaDraftDirty)) || policySaving || (projectHasUnsavedChanges && Boolean(projectDraftValidationError)) || !canManageProjects}
                       >
                         {currentDestination.id === 'redaction' ? 'Save redaction rules' : 'Save Project Governance'}
                       </button>

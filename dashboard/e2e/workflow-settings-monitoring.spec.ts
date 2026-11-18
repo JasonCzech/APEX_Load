@@ -94,8 +94,6 @@ test('project catalog edits, cancels and confirms deletion against persisted wor
   const editor = page.getByRole('region', { name: 'Edit selected project' })
   const name = editor.getByRole('textbox', { name: 'Edit project name' })
   const original = await name.inputValue()
-  await editor.getByRole('button', { name: 'Edit', exact: true }).click()
-  await expect(name).toBeFocused()
   await name.fill('Unsaved rename')
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(name).toHaveValue(original)
@@ -146,4 +144,50 @@ test('Settings search reveals and focuses each matching personal control', async
   await page.getByRole('searchbox', { name: 'Find settings' }).fill('theme')
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Personal preferences', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Dashboard Theme', exact: true })).toBeFocused()
+})
+
+test('expanded read-only deployment groups align horizontally inside the narrow Settings nav', async ({ page }) => {
+  await page.route('**/api/v1/auth/effective-access*', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        authenticated: true,
+        project_id: 'default',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: 'Governance',
+            operations: [
+              { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+              { id: 'manage_system', label: 'Manage system', allowed: false },
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      }),
+    })
+  })
+  await page.setViewportSize({ width: 1024, height: 1000 })
+  await page.goto('/#/settings?setting=platform')
+  const expand = page.getByRole('button', { name: 'Expand Settings navigation' })
+  if (await expand.isVisible()) await expand.click()
+  const details = page.locator('details.settings-readonly-groups')
+  await expect(details).toHaveAttribute('open', '')
+  const alignedInSingleRow = await details.evaluate(element => {
+    const groups = Array.from(element.querySelectorAll<HTMLElement>(':scope > div'))
+    if (groups.length < 2) return false
+    const firstTop = groups[0].getBoundingClientRect().top
+    return groups.every(group => Math.abs(group.getBoundingClientRect().top - firstTop) < 8)
+  })
+  expect(alignedInSingleRow).toBe(true)
+  const summary = details.locator(':scope > summary')
+  expect(await summary.evaluate(el => getComputedStyle(el).display)).not.toBe('flex')
+  await summary.click()
+  await expect(details).not.toHaveAttribute('open', '')
+  await summary.click()
+  await expect(details).toHaveAttribute('open', '')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

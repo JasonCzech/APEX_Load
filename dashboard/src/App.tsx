@@ -3246,7 +3246,6 @@ function AppShell({
           // SettingsPage instance; keep it mounted across in-page and cross-section
           // Review jumps while still remounting between AccessPage and SettingsPage.
           page: "settings",
-          ...(view.setting?.startsWith("personal-") ? { setting: "personal" } : {}),
           ...(view.projectId ? { projectId: view.projectId } : {}),
         }
       : {
@@ -3930,7 +3929,7 @@ function AppShell({
               )}
               {(view.page === "settings" || ((view.page === "access" || view.page === "repository") && view.setting)) && !routeAssetScopeBlocked && (
                 (!isDevUserPreview && effectiveAccessLoaded && !effectiveAccessError &&
-                  (["manage_system", "manage_domains", "manage_projects"] as const).some(operation => isEffectiveOperationAllowed(effectiveAccessResources, operation, false)) && !view.setting?.startsWith("personal-")) ? <SettingsPage
+                  (["manage_system", "manage_domains", "manage_projects"] as const).some(operation => isEffectiveOperationAllowed(effectiveAccessResources, operation, false))) ? <SettingsPage
                   destinationId={view.setting}
                   resourceId={"resourceId" in view ? view.resourceId : undefined}
                   returnTo={"returnTo" in view ? view.returnTo : undefined}
