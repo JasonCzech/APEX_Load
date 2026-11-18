@@ -102,7 +102,9 @@ export async function copyLinkedRowsIntoScript(ctx: {
     const sources = ctx.sources()
     const at = sources.findIndex(existing => sameDataset(existing, source))
     const now = at >= 0 ? sources[at] : undefined
-    const copy: ScriptDataSource = { name: source.name, type: 'csv', strategy: now?.strategy || source.strategy || 'sequential', first_row_header: true, inline_data: read.text }
+    // rowsToCSV writes commas; state it so the server never guesses tab from
+    // values that contain tabs.
+    const copy: ScriptDataSource = { name: source.name, type: 'csv', strategy: now?.strategy || source.strategy || 'sequential', first_row_header: true, delimiter: ',', inline_data: read.text }
     ctx.replaceWithLink(at >= 0 ? at : ctx.index, source, copy, `Copied ${read.rows.toLocaleString()} row${read.rows === 1 ? '' : 's'} of ${namedPool(source)} into ${source.name}. Undo structural edit links it again.`, undefined, false)
   } catch (error) {
     // A copy from a script the editor no longer shows reports only that it stopped.
