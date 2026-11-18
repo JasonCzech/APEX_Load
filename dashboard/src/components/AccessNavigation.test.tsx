@@ -74,4 +74,12 @@ describe('AccessNavigation', () => {
     expect(secrets?.querySelector('.settings-nav-elsewhere')?.textContent).toBe('Opens Shared assets')
     expect(entries().filter(entry => entry.querySelector('.settings-nav-elsewhere')).map(entry => entry.querySelector('span')?.textContent)).toEqual(['Project secrets'])
   })
+
+  it('hides the People group when canViewPeople is false while keeping Security policy', async () => {
+    await act(async () => root.render(<AccessNavigation currentSetting="redaction" canViewPeople={false} />))
+    expect(labels()).toEqual(['Authentication', 'Domain feature policy', 'Import credential policy', 'Roles & access matrix', 'Project redaction rules', 'Project secrets', 'Governance audit'])
+    expect(labels()).not.toContain('Users')
+    expect(labels()).not.toContain('Service accounts')
+    expect(labels()).not.toContain('Activity')
+  })
 })

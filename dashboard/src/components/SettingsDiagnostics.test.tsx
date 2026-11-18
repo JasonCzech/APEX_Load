@@ -34,6 +34,12 @@ describe('settings diagnostics', () => {
     await act(async () => root.render(<ConnectionDiagnostics provider="grafana" saved revision="r2" />))
     expect(host.textContent).not.toContain('Connected')
   })
+  it('hides Import or view dashboards for opensearch while keeping it for grafana', async () => {
+    await act(async () => root.render(<ConnectionDiagnostics provider="opensearch" saved revision="r1" />))
+    expect(host.textContent).not.toContain('Import or view dashboards')
+    await act(async () => root.render(<ConnectionDiagnostics provider="grafana" saved revision="r1" />))
+    expect(host.textContent).toContain('Import or view dashboards')
+  })
   it('validates draft redaction through the backend and invalidates stale previews', async () => {
     request.mockResolvedValue({ preview: 'CUSTOMER' })
     await act(async () => root.render(<RedactionPreview rules={[{ pattern: 'customer-[0-9]+' }]} />))

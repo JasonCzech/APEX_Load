@@ -1,16 +1,39 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-const ITEM_SELECTOR = 'button, a[href]'
+const ITEM_SELECTOR = 'button, a[href], summary'
 const NEXT_KEYS = new Set(['ArrowDown', 'ArrowRight'])
 const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft'])
 
-function listItems(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(ITEM_SELECTOR))
-    .filter(item => !(item as HTMLButtonElement).disabled && !item.closest('[hidden]'))
+function isInsideClosedDetails(item: HTMLElement): boolean {
+  let cursor: HTMLElement | null = item
+  while (cursor) {
+    const closed: HTMLDetailsElement | null = cursor.closest<HTMLDetailsElement>('details:not([open])')
+    if (!closed) return false
+    if (item.closest('summary')?.parentElement !== closed) return true
+    cursor = closed.parentElement
+  }
+  return false
 }
 
-function setRovingStop(items: HTMLElement[], stop: HTMLElement | undefined) {
-  for (const item of items) item.tabIndex = item === stop ? 0 : -1
+function listItems(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(ITEM_SELECTOR))
+    .filter(item => !(item as HTMLButtonElement).disabled && !item.closest('[hidden]') && !isInsideClosedDetails(item))
+}
+
+function setRovingStop(root: HTMLElement, stop: HTMLElement | undefined) {
+  for (const item of Array.from(root.querySelectorAll<HTMLElement>(ITEM_SELECTOR))) {
+    item.tabIndex = item === stop ? 0 : -1
+  }
+}
+
+function syncRovingStop(root: HTMLElement) {
+  const items = listItems(root)
+  const focused = items.find(item => item === document.activeElement)
+  setRovingStop(root, focused || items.find(item => item.getAttribute('aria-current') === 'page') || items[0])
+}
+
+function handleToggle(this: HTMLElement) {
+  syncRovingStop(this)
 }
 
 function handleKeyDown(this: HTMLElement, event: KeyboardEvent) {
@@ -25,7 +48,7 @@ function handleKeyDown(this: HTMLElement, event: KeyboardEvent) {
   else if (event.key === 'End') next = items[items.length - 1]
   if (!next) return
   event.preventDefault()
-  setRovingStop(items, next)
+  setRovingStop(this, next)
   next.focus()
 }
 
@@ -41,8 +64,10 @@ export function useSectionListKeys() {
   const rootRef = useRef<HTMLElement | null>(null)
   const ref = useCallback((element: HTMLElement | null) => {
     rootRef.current?.removeEventListener('keydown', handleKeyDown)
+    rootRef.current?.removeEventListener('toggle', handleToggle, true)
     rootRef.current = element
     element?.addEventListener('keydown', handleKeyDown)
+    element?.addEventListener('toggle', handleToggle, true)
   }, [])
 
   // Re-applied after every render so entries added by search or permissions
@@ -50,9 +75,7 @@ export function useSectionListKeys() {
   useEffect(() => {
     const root = rootRef.current
     if (!root) return
-    const items = listItems(root)
-    const focused = items.find(item => item === document.activeElement)
-    setRovingStop(items, focused || items.find(item => item.getAttribute('aria-current') === 'page') || items[0])
+    syncRovingStop(root)
   })
 
   return ref

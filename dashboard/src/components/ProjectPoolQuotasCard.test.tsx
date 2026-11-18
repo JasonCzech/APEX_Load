@@ -161,4 +161,25 @@ describe('ProjectPoolQuotasCard', () => {
     expect(controller.current?.isDirty()).toBe(false)
     expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('100')
   })
+
+  it('ignores concurrent save calls while a save request is already in flight', async () => {
+    let resolveSave: ((value: Project) => void) | undefined
+    projectApiMock.updateProject.mockImplementation(() => new Promise<Project>(resolve => { resolveSave = resolve }))
+    const controller = createRef<ProjectPoolQuotasDraftController>()
+    const initial = project({ settings: { pool_quotas: { 'pool-east': { max_vusers: 100 } } } } as Partial<Project>)
+    await act(async () => {
+      root.render(<ProjectPoolQuotasCard ref={controller} project={initial} canManage />)
+    })
+    await flush()
+
+    let secondResult: boolean | undefined
+    await act(async () => {
+      const first = controller.current?.save()
+      secondResult = await controller.current?.save()
+      resolveSave?.(initial)
+      await first
+    })
+    expect(secondResult).toBe(false)
+    expect(projectApiMock.updateProject).toHaveBeenCalledTimes(1)
+  })
 })

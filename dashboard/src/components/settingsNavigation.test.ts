@@ -77,6 +77,7 @@ describe('operational workspace handoffs', () => {
      expect(destinationForValidationIssue({ section: 'general', subsection: 'governance', field: 'schedule_defaults.blackout' }).id).toBe('scheduling')
      expect(destinationForValidationIssue({ section: 'general', subsection: 'governance', field: 'script_imports.allow_source_secret_migration' }).id).toBe('imports')
      expect(destinationForValidationIssue({ section: 'general', subsection: 'platform', field: 'general.usage_snapshot_interval_seconds' }).id).toBe('platform')
+     expect(destinationForValidationIssue({ section: 'capacity', subsection: 'generator', field: 'capacity_planning.headroom_pct' }).id).toBe('planning')
      expect(destinationForValidationIssue({ section: 'thresholds', field: 'thresholds.max_p99_latency_ms' }).id).toBe('thresholds')
    })
 
@@ -89,5 +90,21 @@ describe('operational workspace handoffs', () => {
      expect(destinationPersistenceMode('roles')).toBe('readonly')
      expect(destinationPersistenceMode('platform')).toBe('shared-draft')
      expect(destinationPersistenceMode('grafana')).toBe('shared-draft')
+   })
+
+   it('organizes Settings-owned destinations into the seven task groups', () => {
+     const groups = Array.from(new Set(
+       SETTINGS_DESTINATIONS.filter(item => settingsOwner(item.id) === 'settings').map(item => item.group),
+     ))
+     expect(groups).toEqual([
+       'Personal',
+       'Workspaces',
+       'Test Capture & Publishing',
+       'Platform',
+       'Alerts & Scheduling',
+       'Infrastructure',
+       'Connections',
+     ])
+     expect(destinationForValidationIssue({ section: 'general' }).id).toBe('platform')
    })
  })
