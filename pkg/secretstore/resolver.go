@@ -148,8 +148,10 @@ func (r *scopedResolver) row(parent context.Context, name, spelled string) (scop
 		case err == nil, errors.Is(err, ErrNotFound):
 			continue
 		default:
+			// Neither the name nor the error is logged: both can carry
+			// protected provider detail (see the monitoring disclosure tests).
 			slog.Warn("secret provider read failed; the reference stays unresolved",
-				"secret", name, "provider", layer.Store.Provider())
+				"provider", layer.Store.Provider())
 			return scopedRow{}, false, true
 		}
 	}
