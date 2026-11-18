@@ -133,6 +133,12 @@ test('[U03] viewer personal settings persist without exposing administrative set
   await expect(page.getByLabel('Dashboard Theme', { exact: true })).toBeVisible()
   const personalNav = page.getByRole('navigation', { name: 'Personal settings sections' })
   await expect(personalNav).toBeVisible()
+  // On wide viewports, the 4-item personal rail fits its contents instead of stretching to the bottom.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect.poll(async () => {
+    const b = await personalNav.boundingBox()
+    return Boolean(b && b.height > 0 && b.height < 300 && b.y + b.height < 480)
+  }).toBe(true)
   await page.setViewportSize({ width: 768, height: 900 })
   await expect(personalNav).toHaveClass(/section-nav/)
   const rowBoxes = await personalNav.locator('button').evaluateAll(buttons => buttons.map(button => {

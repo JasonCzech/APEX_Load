@@ -226,3 +226,64 @@ test('expanded read-only deployment groups fit cleanly inside the narrow Setting
   await expect(details).toHaveAttribute('open', '')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('left section-nav siderails extend towards the visible window bottom or fit their contents', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/#/settings?setting=platform')
+
+  const settingsNav = page.locator('#settings-task-navigation')
+  await expect(settingsNav).toBeVisible()
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.y + b.height >= 755 && b.y + b.height <= 785)
+  }).toBe(true)
+  expect(await settingsNav.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+
+  // Shrink viewport height: rail shrinks dynamically to track the new window bottom.
+  await page.setViewportSize({ width: 1280, height: 620 })
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.y + b.height >= 575 && b.y + b.height <= 605)
+  }).toBe(true)
+
+  // Scroll the main pane: rail sticks below the topbar (y ~84px = 20px scroller padding + 64px sticky top) and stays bounded above the bottom edge.
+  const scrolledTop = await page.locator('.main-content').evaluate(el => {
+    el.scrollTop = 200
+    return el.scrollTop
+  })
+  expect(scrolledTop).toBeGreaterThanOrEqual(150)
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.y >= 60 && b.y <= 92 && b.y + b.height >= 575 && b.y + b.height <= 605)
+  }).toBe(true)
+
+  // Filter down to a few matches on a tall window: rail fits its contents instead of stretching.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('searchbox', { name: 'Find settings' }).fill('retention')
+  await expect.poll(async () => {
+    const b = await settingsNav.boundingBox()
+    return Boolean(b && b.height > 0 && b.height < 260 && b.y + b.height < 450)
+  }).toBe(true)
+  expect(await settingsNav.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+
+  // Shared assets (5 items) on a tall window: fits its contents tightly.
+  await page.goto('/#/shared-assets')
+  const sharedNav = page.locator('.shared-assets-navigation')
+  await expect(sharedNav).toBeVisible()
+  await expect.poll(async () => {
+    const b = await sharedNav.boundingBox()
+    return Boolean(b && b.height > 0 && b.height < 340 && b.y + b.height < 520)
+  }).toBe(true)
+  expect(await sharedNav.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+
+  // Access on a short window: extends near the bottom edge and scrolls internally.
+  await page.setViewportSize({ width: 1280, height: 480 })
+  await page.goto('/#/access')
+  const accessNav = page.locator('.access-navigation')
+  await expect(accessNav).toBeVisible()
+  await expect.poll(async () => {
+    const b = await accessNav.boundingBox()
+    return Boolean(b && b.y + b.height >= 435 && b.y + b.height <= 465)
+  }).toBe(true)
+  expect(await accessNav.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+})

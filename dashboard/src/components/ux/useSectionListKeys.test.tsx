@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useSectionListKeys } from './useSectionListKeys'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-function SectionList({ current }: { current: string }) {
-  const ref = useSectionListKeys()
-  return <nav ref={ref} aria-label="Sections">
+function SectionList({ current, hidden = false, maxHeightProperty }: { current: string; hidden?: boolean; maxHeightProperty?: string }) {
+  const ref = useSectionListKeys(maxHeightProperty ? { maxHeightProperty } : undefined)
+  return <nav ref={ref} hidden={hidden} aria-label="Sections">
     <input aria-label="Find" />
     {['General', 'Pools', 'Clusters'].map(name => <button key={name} type="button" aria-current={current === name ? 'page' : undefined}>{name}</button>)}
     <button type="button" disabled>Unavailable</button>
@@ -19,8 +19,17 @@ function SectionList({ current }: { current: string }) {
 describe('useSectionListKeys', () => {
   let host: HTMLDivElement
   let root: Root
+  const defaultInnerWidth = window.innerWidth
+  const defaultInnerHeight = window.innerHeight
   beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
-  afterEach(() => { act(() => root.unmount()); host.remove() })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.restoreAllMocks()
+    document.documentElement.style.removeProperty('--dashboard-zoom')
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: defaultInnerWidth })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: defaultInnerHeight })
+  })
   const button = (name: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent === name)!
   const press = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
 
@@ -83,5 +92,236 @@ describe('useSectionListKeys', () => {
     expect(document.activeElement).toBe(button('Platform'))
     press('ArrowDown')
     expect(document.activeElement).toBe(button('Access & Security'))
+  })
+
+  it('tracks visible viewport bottom, scroll, zoom, hidden toggles, narrow collapse, and cleanup', async () => {
+    const main = document.createElement('div')
+    main.className = 'main-content'
+    const page = document.createElement('div')
+    page.className = 'page'
+    main.append(page)
+    host.append(main)
+    const innerRoot = createRoot(page)
+    let unmounted = false
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+      let rectTop = 120
+      const mockRect = (el: HTMLElement, rect: Partial<DOMRect>) => vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => ({
+        top: rect.top ?? 0,
+        bottom: rect.bottom ?? 0,
+        left: rect.left ?? 0,
+        right: rect.right ?? 0,
+        width: rect.width ?? 0,
+        height: rect.height ?? 0,
+        x: rect.x ?? 0,
+        y: rect.y ?? 0,
+        toJSON: () => {},
+      }))
+
+    await act(async () => {
+      innerRoot.render(<SectionList current="General" />)
+    })
+    const nav = page.querySelector('nav')!
+    vi.spyOn(nav, 'getBoundingClientRect').mockImplementation(() => ({
+      top: rectTop,
+      bottom: rectTop + 400,
+      left: 80,
+      right: 344,
+      width: 264,
+      height: 400,
+      x: 80,
+      y: rectTop,
+      toJSON: () => {},
+    }))
+    // With zero-layout .main-content in JSDOM, falls back to window.innerHeight.
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('652px')
+
+    // Non-zero .main-content bounds take precedence over window.innerHeight.
+    mockRect(main, { top: 0, bottom: 720, height: 720, width: 1000 })
+    await act(async () => {
+      rectTop = 64
+      main.dispatchEvent(new Event('scroll'))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('628px')
+
+    // --dashboard-zoom changes via documentElement style MutationObserver recompute immediately.
+    await act(async () => {
+      document.documentElement.style.setProperty('--dashboard-zoom', '1.25')
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    // Math.floor((720 - 64) / 1.25 - 28) = Math.floor(524.8 - 28) = 496px
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('496px')
+    document.documentElement.style.removeProperty('--dashboard-zoom')
+
+    // Ultra-short containers clamp at 160px.
+    mockRect(main, { top: 0, bottom: 200, height: 200, width: 1000 })
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('160px')
+
+    // Hiding removes custom property; showing restores it.
+    mockRect(main, { top: 0, bottom: 800, height: 800, width: 1000 })
+    rectTop = 120
+    await act(async () => {
+      nav.hidden = true
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('')
+
+    await act(async () => {
+      nav.hidden = false
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('652px')
+
+    // Exact 1100 vs 1101 breakpoint boundary: <= 1100 removes custom property, >= 1101 keeps it.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1100 })
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('')
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1101 })
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('652px')
+
+    // effectiveTop clamps to scrollerRect.top when rect.top is above the scrollport top.
+    mockRect(main, { top: 20, bottom: 720, height: 700, width: 1000 })
+    rectTop = -10
+    await act(async () => {
+      main.dispatchEvent(new Event('scroll'))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('672px')
+
+    // Mounting a direct-child banner into .main-content triggers scrollerMo and recomputes height.
+    mockRect(main, { top: 0, bottom: 800, height: 800, width: 1000 })
+    rectTop = 170
+    const banner = document.createElement('div')
+    banner.className = 'main-topbar-feedback'
+    await act(async () => {
+      main.prepend(banner)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('602px')
+    rectTop = 120
+    await act(async () => {
+      banner.remove()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('652px')
+
+    // Custom property option swaps properties and clears the previous property from the element.
+    await act(async () => {
+      innerRoot.render(<SectionList current="General" maxHeightProperty="--help-sidebar-max-height" />)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    const updatedNav = page.querySelector('nav')!
+    expect(updatedNav.style.getPropertyValue('--section-nav-max-height')).toBe('')
+    expect(updatedNav.style.getPropertyValue('--help-sidebar-max-height')).toBe('652px')
+
+      const removeWindowSpy = vi.spyOn(window, 'removeEventListener')
+      const removeScrollerSpy = vi.spyOn(main, 'removeEventListener')
+      const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame')
+      // Queue a pending rAF before unmount so cancelAnimationFrame is exercised.
+      main.dispatchEvent(new Event('scroll'))
+      await act(async () => innerRoot.unmount())
+      unmounted = true
+      expect(removeWindowSpy).toHaveBeenCalledWith('resize', expect.any(Function))
+      expect(removeScrollerSpy).toHaveBeenCalledWith('scroll', expect.any(Function))
+      expect(cancelRafSpy).toHaveBeenCalled()
+    } finally {
+      if (!unmounted) await act(async () => innerRoot.unmount())
+    }
+  })
+
+  it('observes dynamic scrollport siblings once, unobserves removed ones, and disconnects on unmount', async () => {
+    const observeCalls: Element[] = []
+    const unobserveCalls: Element[] = []
+    let disconnected = 0
+    let roCallback: ResizeObserverCallback | null = null
+    class StubResizeObserver {
+      constructor(cb: ResizeObserverCallback) { roCallback = cb }
+      observe(target: Element) { observeCalls.push(target) }
+      unobserve(target: Element) { unobserveCalls.push(target) }
+      disconnect() { disconnected += 1 }
+    }
+    vi.stubGlobal('ResizeObserver', StubResizeObserver)
+
+    let innerRoot: Root | null = null
+    let unmounted = false
+    try {
+      const main = document.createElement('div')
+      main.className = 'main-content'
+      const topbar = document.createElement('div')
+      topbar.className = 'main-topbar'
+      const page = document.createElement('div')
+      page.className = 'page'
+      main.append(topbar, page)
+      host.append(main)
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+      innerRoot = createRoot(page)
+      await act(async () => { innerRoot!.render(<SectionList current="General" />) })
+      const nav = page.querySelector('nav')!
+      let rectTop = 100
+      vi.spyOn(nav, 'getBoundingClientRect').mockImplementation(() => ({
+        top: rectTop, bottom: rectTop + 300, left: 80, right: 344, width: 264, height: 300, x: 80, y: rectTop, toJSON: () => {},
+      }))
+      vi.spyOn(main, 'getBoundingClientRect').mockImplementation(() => ({
+        top: 0, bottom: 800, left: 64, right: 1280, width: 1216, height: 800, x: 64, y: 0, toJSON: () => {},
+      }))
+
+      expect(observeCalls.filter(el => el === main)).toHaveLength(1)
+      expect(observeCalls.filter(el => el === page)).toHaveLength(1)
+      expect(observeCalls.filter(el => el === topbar)).toHaveLength(1)
+      expect(observeCalls).not.toContain(nav)
+
+      // Mount a sibling banner: observed once, without re-observing topbar.
+      const banner = document.createElement('div')
+      banner.className = 'main-topbar-feedback'
+      await act(async () => {
+        main.insertBefore(banner, page)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(observeCalls.filter(el => el === banner)).toHaveLength(1)
+      expect(observeCalls.filter(el => el === topbar)).toHaveLength(1)
+
+      await act(async () => {
+        rectTop = 140
+        roCallback?.([], {} as ResizeObserver)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(nav.style.getPropertyValue('--section-nav-max-height')).toBe('632px')
+
+      // Removing the sibling banner unobserves it instead of retaining a detached node.
+      await act(async () => {
+        banner.remove()
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(unobserveCalls.filter(el => el === banner)).toHaveLength(1)
+      expect(observeCalls.filter(el => el === topbar)).toHaveLength(1)
+
+      await act(async () => innerRoot!.unmount())
+      unmounted = true
+      expect(disconnected).toBeGreaterThanOrEqual(1)
+    } finally {
+      if (innerRoot && !unmounted) await act(async () => innerRoot!.unmount())
+      vi.unstubAllGlobals()
+    }
   })
 })

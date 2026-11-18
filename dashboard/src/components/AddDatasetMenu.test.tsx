@@ -53,6 +53,7 @@ describe('AddDatasetMenu', () => {
     const trigger = button('Add dataset')!
     await act(async () => trigger.click())
     const menu = document.querySelector('[role="menu"]')!
+    expect(menu.getAttribute('tabindex')).toBe('-1')
     expect(container.contains(menu)).toBe(true)
     expect(document.activeElement?.textContent).toBe('New dataset in this script')
     await act(async () => trigger.click())
@@ -83,6 +84,15 @@ describe('AddDatasetMenu', () => {
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
+    // Focusing the [role="menu"] container itself (enabled by tabIndex={-1}) still catches Escape without closing the modal.
+    await act(async () => button('Add dataset')!.click())
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    await act(async () => menu.focus())
+    expect(document.activeElement).toBe(menu)
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(button('Add dataset'))
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(onClose).toHaveBeenCalled()
   })
