@@ -884,12 +884,39 @@ func evaluateBindingDataNeeds(
 		m.known = known
 		return m
 	}
+	// readColumnsOf lists the columns the script reads through an alias, in
+	// its templates and its parameters: the ones an exact read of the bound
+	// data pool's rows must answer for, so it need not read every row.
+	readColumnsOf := func(lower string) []string {
+		var columns []string
+		if ref, reads := refByLower[lower]; reads {
+			columns = append(columns, ref.Columns...)
+			columns = append(columns, ref.ColumnSpellings...)
+			columns = append(columns, ref.ParameterColumns...)
+		}
+		for _, param := range parameters {
+			if strings.ToLower(strings.TrimSpace(param.DataSource)) != lower {
+				continue
+			}
+			if column := strings.TrimSpace(param.Column); column != "" {
+				columns = append(columns, column)
+			}
+		}
+		return columns
+	}
 	confirmExactForReadOnly := func(lower string, m *resolvedBindingMeta) {
 		if m == nil || m.projectInvalid || m.checkedExact || m.lb.binding.Scope == "project" || m.lb.binding.AccessMode == "live" {
 			return
 		}
 		m.checkedExact = true
-		if exactCols, exactKnown := shapes.exactColumns(m.lb.binding.PoolID); exactKnown {
+		if exactCols, exactKnown, complete := shapes.exactColumns(m.lb.binding.PoolID, readColumnsOf(lower), m.cols); exactKnown {
+			if !complete {
+				// The read stopped once it had answered for every column the
+				// script reads here, so a column only later rows carry is
+				// not in it: the columns already known stay on offer.
+				seen := map[string]bool{}
+				exactCols = appendUniqueColumns(appendUniqueColumns(nil, seen, exactCols...), seen, m.cols...)
+			}
 			m.cols = exactCols
 			m.known = true
 		} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
@@ -954,7 +981,7 @@ func evaluateBindingDataNeeds(
 						// active rows, or one it cannot read. Only a draft is
 						// judged on the data pool now: a created test runs the
 						// rows it copied.
-						if _, shapeErr := shapes.shape(strings.TrimSpace(lb.binding.PoolID), pool.ProjectID); errors.Is(shapeErr, errDataPoolRowsEmpty) || errors.Is(shapeErr, errDataPoolRowsNoColumns) || errors.Is(shapeErr, errDataPoolRowsUnreadable) {
+						if _, shapeErr := shapes.shape(strings.TrimSpace(lb.binding.PoolID), pool.ProjectID, nil); errors.Is(shapeErr, errDataPoolRowsEmpty) || errors.Is(shapeErr, errDataPoolRowsNoColumns) || errors.Is(shapeErr, errDataPoolRowsUnreadable) {
 							issues = append(issues, EffectiveInputsIssue{
 								Severity: effectiveInputsSeverityError,
 								Code:     effectiveInputsIssueInvalid,
@@ -1155,7 +1182,7 @@ func evaluateBindingDataNeeds(
 			if !reads || len(ref.ColumnSpellings) == 0 {
 				continue
 			}
-			pool, err := shapes.shape(strings.TrimSpace(m.lb.binding.PoolID), projectID)
+			pool, err := shapes.shape(strings.TrimSpace(m.lb.binding.PoolID), projectID, ref.ColumnSpellings)
 			if err != nil {
 				// A missing, archived, empty or unreadable data pool is
 				// reported above when the caller asks for those checks.

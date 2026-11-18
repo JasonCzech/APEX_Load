@@ -1060,6 +1060,22 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 	if err := validateLinkedDataPoolColumns(newScript, markFrozen(group.LinkedDataPools)); err != nil {
 		return nil, fmt.Errorf("parameters are invalid: %w", err)
 	}
+	// So are the rows the test copied for its data bindings, judged as test
+	// creation judges a binding, on those rows: a column none of them has a
+	// value for is refused, and so is a file or list parameter that reads a
+	// column the binding lacks or a live table. A {{data.<alias>.<column>}}
+	// read of a column the copied rows do not carry stays a warning, as at
+	// creation (which also knows the columns the data pool lists but no row
+	// carries; the copy does not). Only the bound datasets the edited script
+	// reads are looked at, under the runner lock this holds.
+	if len(test.DataPools) > 0 || len(group.sharedDataSources) > 0 {
+		if err := validateBoundDataPoolValues(newScript, test.DataPools, group.sharedDataSources, nil); err != nil {
+			return nil, fmt.Errorf("parameters are invalid: %w", err)
+		}
+		if err := validateBoundParameterColumns(newScript.Parameters, test.DataPools, group.sharedDataSources); err != nil {
+			return nil, fmt.Errorf("parameters are invalid: %w", err)
+		}
+	}
 	var newBase *dsl.Script
 	if group.baseScript != nil {
 		newBase = cloneScriptForStoredGroup(group.baseScript)

@@ -38,9 +38,10 @@ SESSION_OVERRIDE_HINT = (
     f"Rules: {RUNTIME_OVERRIDE_REFERENCE}."
 )
 LINKED_DATA_POOL_REPLAY_HINT = (
-    "A dataset of type data_pool reads a bounded sample of its linked data pool: the first active rows, up to 10,000 rows and 8 MiB across the script's links; "
+    "A dataset of type data_pool reads a bounded sample of its linked data pool: the first active rows, up to 10,000 rows of each data pool, "
+    "within 8 MiB and 2,000,000 values (rows x columns, header included, less the values of the script's own inline datasets) shared equally among the script's links; "
     "the preflight's linked-data-pool:<dataset> check and warnings say how many of the data pool's rows were read, and a missing, archived or empty data pool, "
-    "or a column no row has a value for, refuses the start."
+    "a first row with more than 4,096 columns, or a column no row has a value for, refuses the start."
 )
 PLAN_ENTRY_HINT = (
     "Each entries[].runtime_overrides row merges onto the scenario's runtime defaults. " + RUNTIME_ROW_HINT + " "
