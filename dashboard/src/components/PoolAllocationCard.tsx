@@ -49,6 +49,9 @@ export default function PoolAllocationCard({ canManage = false, resourceId = '' 
   const [pools, setPools] = useState<FleetPool[]>([])
   const [clusters, setClusters] = useState<ClusterConnection[]>([])
   const [selectedPoolId, setSelectedPoolId] = useState(resourceId)
+  useEffect(() => {
+    setSelectedPoolId(resourceId)
+  }, [resourceId])
   const [capacity, setCapacity] = useState<ClusterCapacityResponse | null>(null)
   const [draft, setDraft] = useState<AllocationDraft | null>(null)
   const [baseline, setBaseline] = useState('')

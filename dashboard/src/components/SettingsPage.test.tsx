@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, useState, type ReactElement } from 'react'
+import { StrictMode, act, useContext, useEffect, useState, type ReactElement } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsPage from './SettingsPage'
+import { commitGuardedNavigation } from '../guardedNavigation'
 import { reconcileSettingsProjectSnapshots } from './settingsProjectCatalog'
 import type { WailsDesktopBridge } from '../desktop/desktopBridge'
 import type { Application, DashboardAuthEffectiveAccessResource, Domain, GitHubActionsPolicy, GitHubProjectPolicy, Project, ProjectSettings } from '../types'
@@ -36,7 +37,6 @@ const apiMock = {
   getSystemSettings: vi.fn(),
   getHealth: vi.fn(),
   getSystemInventory: vi.fn(),
-  getSystemReadiness: vi.fn(),
   getUsageAccounting: vi.fn(),
   listUsageAccountingSnapshots: vi.fn(),
   captureUsageAccountingSnapshot: vi.fn(),
@@ -131,6 +131,14 @@ function seedProjectCatalog(projects: Project[]) {
 
 const fleetApiMock = {
   listFleetPools: vi.fn(),
+  listGeneratorMetadata: vi.fn(async () => ({ generators: [], count: 0 })),
+  getProvisioner: vi.fn(async () => ({ name: 'none', can_provision: false, description: 'Provisioning disabled' })),
+  listProvisionRequests: vi.fn(async () => ({ provisioning_requests: [], count: 0 })),
+}
+
+const clustersApiMock = {
+  listClusters: vi.fn(async () => ({ clusters: [], count: 0 })),
+  getClusterCapacity: vi.fn(),
 }
 
 vi.mock('../hooks/useApi', () => ({
@@ -139,6 +147,10 @@ vi.mock('../hooks/useApi', () => ({
 
 vi.mock('../hooks/api/useFleetApi', () => ({
   useFleetApi: () => fleetApiMock,
+}))
+
+vi.mock('../hooks/api/useClustersApi', () => ({
+  useClustersApi: () => clustersApiMock,
 }))
 
 vi.mock('../hooks/api/useApplicationApi', () => ({
@@ -291,7 +303,16 @@ describe('SettingsPage', () => {
     })
     apiProviderState.current = apiMock
     fleetApiMock.listFleetPools.mockReset()
-    fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [] })
+    fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [], count: 0 })
+    fleetApiMock.listGeneratorMetadata.mockReset()
+    fleetApiMock.listGeneratorMetadata.mockResolvedValue({ generators: [], count: 0 })
+    fleetApiMock.getProvisioner.mockReset()
+    fleetApiMock.getProvisioner.mockResolvedValue({ name: 'none', can_provision: false, description: 'Provisioning disabled' })
+    fleetApiMock.listProvisionRequests.mockReset()
+    fleetApiMock.listProvisionRequests.mockResolvedValue({ provisioning_requests: [], count: 0 })
+    clustersApiMock.listClusters.mockReset()
+    clustersApiMock.listClusters.mockResolvedValue({ clusters: [], count: 0 })
+    clustersApiMock.getClusterCapacity.mockReset()
 
     apiMock.getSystemSettings.mockResolvedValue({
       revision: `ss-${'a'.repeat(64)}`,
@@ -574,46 +595,6 @@ describe('SettingsPage', () => {
 	          cpu_limit_cores: 2,
 	          memory_limit_bytes: 4 * 1024 * 1024 * 1024,
 	          max_vusers: 8000,
-        },
-      ],
-    })
-    apiMock.getSystemReadiness.mockResolvedValue({
-      status: 'degraded',
-      generated_at: '2026-05-18T12:05:00Z',
-      checks: [
-        {
-          name: 'metadata_store',
-          status: 'ready',
-          message: 'metadata store is reachable',
-        },
-        {
-          name: 'archive_writer',
-          status: 'ready',
-          message: 'archive root is writable',
-          details: { archive_root: '/tmp/apexload-archives' },
-        },
-        {
-          name: 'generator_rpc',
-          status: 'degraded',
-          message: 'some generator RPC targets are not reachable',
-          details: { generators: 2, available: 1, unreachable: 1 },
-        },
-        {
-          name: 'telemetry_fanout',
-          status: 'ready',
-          message: 'telemetry fan-out is initialized',
-          details: { ws_clients: 1, metrics_interval_seconds: 1 },
-        },
-        {
-          name: 'auth_mode',
-          status: 'degraded',
-          message: 'development auth bypass is enabled',
-        },
-        {
-          name: 'scheduler_state',
-          status: 'ready',
-          message: 'scheduler state is initialized',
-          details: { schedules_enabled: 1, schedules_due: 0 },
         },
       ],
     })
@@ -1644,54 +1625,6 @@ describe('SettingsPage', () => {
 
     expect(apiMock.captureUsageAccountingSnapshot).toHaveBeenCalledTimes(1)
     expect(apiMock.listUsageAccountingSnapshots).toHaveBeenCalledTimes(3)
-  })
-
-  it('surfaces production readiness checks and refreshes the backend payload', async () => {
-    await act(async () => {
-      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
-    })
-
-    await flushPromises()
-
-    const generalSection = container.querySelector('#settings-section-general')
-    expect(generalSection).toBeTruthy()
-    if (!generalSection) return
-
-    await selectGeneralSubnav(generalSection, 'Readiness')
-
-    expect(generalSection.textContent).toContain('Production Readiness')
-    expect(generalSection.textContent).toContain('Degraded')
-    expect(generalSection.textContent).toContain('Metadata Store')
-    expect(generalSection.textContent).toContain('metadata store is reachable')
-    expect(generalSection.textContent).toContain('Generator RPC')
-    expect(generalSection.textContent).toContain('some generator RPC targets are not reachable')
-    expect(generalSection.textContent).toContain('available: 1')
-    expect(generalSection.textContent).toContain('Blocked')
-    expect(apiMock.getSystemReadiness).toHaveBeenCalledTimes(1)
-
-    apiMock.getSystemReadiness.mockResolvedValueOnce({
-      status: 'ready',
-      generated_at: '2026-05-18T12:10:00Z',
-      checks: [
-        {
-          name: 'metadata_store',
-          status: 'ready',
-          message: 'metadata store is reachable',
-        },
-      ],
-    })
-
-    const refreshButton = Array.from(generalSection.querySelectorAll('button')).find(button => button.textContent?.includes('Refresh Readiness'))
-    expect(refreshButton).toBeTruthy()
-    if (!refreshButton) return
-
-    await act(async () => {
-      refreshButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-
-    expect(apiMock.getSystemReadiness).toHaveBeenCalledTimes(2)
-    expect(generalSection.textContent).toContain('Production readiness refreshed.')
   })
 
   it('edits telemetry SLA budgets in performance thresholds', async () => {
@@ -3780,7 +3713,7 @@ describe('SettingsPage', () => {
 
     await selectTopLevelSettingsTab('General')
     const errorsBlock = container.querySelector('.settings-errors')
-    expect(errorsBlock?.textContent).toContain('1 issue in Performance thresholds')
+    expect(errorsBlock?.textContent).toContain('1 issue in Alert & stop policies')
 
     const reviewButton = Array.from(errorsBlock?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Review')
     expect(reviewButton).toBeTruthy()
@@ -5445,6 +5378,7 @@ describe('SettingsPage', () => {
   it('offers fleet pools for reservation scoping and excludes pool-scoped rows from the usage summary', async () => {
     fleetApiMock.listFleetPools.mockResolvedValue({
       fleet_pools: [{ id: 'pool-1', name: 'US East', cloud_provider: 'aws', status: 'active' }],
+      count: 1,
     })
 
     await act(async () => {
@@ -5732,6 +5666,460 @@ describe('SettingsPage', () => {
     const text = breadcrumb?.textContent || ''
     expect(text).toContain(defaultDomain.name)
     expect(text).toContain('Checkout')
+  })
+
+  it('routes Grafana validation issues and Review links directly to the Grafana destination', async () => {
+    const onDestinationChange = vi.fn()
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="grafana" onDestinationChange={onDestinationChange} />)
+    })
+    await flushPromises()
+
+    const grafanaPanel = container.querySelector('#settings-integrations-panel-grafana')
+    expect(grafanaPanel).toBeTruthy()
+    const toggle = findSettingInput(grafanaPanel!, 'Enable Grafana proxy') as HTMLInputElement
+    await act(async () => { toggle.click() })
+
+    const marked = Array.from(container.querySelectorAll('nav[aria-label="Settings sections"] .settings-nav-issue-count'))
+    expect(marked.map(badge => badge.parentElement?.textContent?.replace(badge.textContent || '', ''))).toEqual(['Grafana'])
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={onDestinationChange} />)
+    })
+    await flushPromises()
+
+    const errorsBlock = container.querySelector('.settings-errors')
+    expect(errorsBlock?.textContent).toContain('1 issue in Grafana')
+    const reviewButton = Array.from(errorsBlock?.querySelectorAll('button') || []).find(button => button.textContent === 'Review') as HTMLButtonElement | undefined
+    expect(reviewButton).toBeTruthy()
+    await act(async () => { reviewButton?.click() })
+    expect(onDestinationChange).toHaveBeenCalledWith('grafana', undefined, { preserveDraft: true })
+  })
+
+  it('blocks Plan Retention and Apply Retention while archive retention has unsaved edits', async () => {
+    apiMock.updateSystemSettings.mockImplementation(async (next) => next)
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)
+    })
+    await flushPromises()
+
+    const retentionPanel = container.querySelector('#settings-capacity-panel-retention')!
+    const planButton = () => findButton('Plan Retention')!
+    const applyButton = () => findButton('Apply Retention')!
+
+    await act(async () => { planButton().click() })
+    await flushPromises()
+    expect(applyButton().disabled).toBe(false)
+
+    const daysInput = findSettingInput(retentionPanel, 'Default Retention Days')!
+    await setFieldValue(daysInput, '90')
+    expect(planButton().disabled).toBe(true)
+    expect(applyButton().disabled).toBe(true)
+    expect(retentionPanel.textContent).toContain('Save pending archive retention changes before previewing or applying a cleanup plan.')
+
+    await act(async () => { findButton('Save pending settings')?.click() })
+    await flushPromises()
+    expect(planButton().disabled).toBe(false)
+  })
+
+  it('reports accurate topbar save status and isolates Reset All Settings in a danger zone', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="preferences" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(document.querySelector('[data-testid="settings-topbar"]')?.textContent).toContain('Saves in this browser')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="elk-capture" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(document.querySelector('[data-testid="settings-topbar"]')?.textContent).toContain('Saves in panel')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="roles" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const topbarText = document.querySelector('[data-testid="settings-topbar"]')?.textContent || ''
+    expect(topbarText).toContain('Access')
+    expect(topbarText).toContain('Read-only overview')
+    expect(apiMock.getAuthPolicy).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const dangerZone = container.querySelector('section[aria-label="Deployment factory reset"]') as HTMLElement | null
+    expect(dangerZone).toBeTruthy()
+    expect(dangerZone?.hidden).toBe(false)
+    await act(async () => { findButton('Reset All Settings to Defaults')?.click() })
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('Controller & runtime')
+    expect(dialog?.textContent).toContain('Alert & stop policies')
+    expect(dialog?.textContent).toContain('Platform integrations')
+  })
+
+  it('resolves requestSettingsFocus integrations default to federation when router navigation is active (including StrictMode)', async () => {
+    window.localStorage.setItem('apexload.settings.focusSection', 'integrations')
+    function StrictHarness() {
+      const [dest, setDest] = useState<string | undefined>(undefined)
+      return (
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId={dest}
+          onDestinationChange={(next) => setDest(next)}
+        />
+      )
+    }
+    await act(async () => {
+      renderWithSettingsTopbar(root, <StrictMode><StrictHarness /></StrictMode>)
+    })
+    await flushPromises()
+    expect(container.querySelector('#settings-destination-title')?.textContent).toBe('Library federation')
+    expect(window.localStorage.getItem('apexload.settings.focusSection')).toBeNull()
+  })
+
+  it('badges only the owning capacity/retention destination and not Infrastructure resource links', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const daysInput = findSettingInput(container.querySelector('#settings-capacity-panel-retention')!, 'Default Retention Days')!
+    await setFieldValue(daysInput, '')
+    const marked = Array.from(container.querySelectorAll('nav[aria-label="Settings sections"] .settings-nav-issue-count'))
+    expect(marked.map(badge => badge.parentElement?.textContent?.replace(badge.textContent || '', ''))).toEqual(['Archive & HAR retention'])
+  })
+
+  it('retains system-settings across Review while still enforcing dirty conditional child guards', async () => {
+    apiMock.getSystemSettings.mockResolvedValue({
+      revision: `ss-${'b'.repeat(64)}`,
+      general: { api_endpoint: '127.0.0.1:8080', max_concurrent_tests: 10, metrics_interval_seconds: 2 },
+      thresholds: { max_error_rate_pct: 5, max_p99_latency_ms: -5 },
+      capacity_planning: { headroom_pct: 10, generator: { cpu_cores: 4, memory_mb: 8192, network_mbps: 1000, max_vusers: 2500 }, availability: { source: 'configured', configured_available_generators: 2 }, reservations: [] },
+      archive_retention: { enabled: false, default_retention_days: 30, har_retention_days: 7 },
+      schedule_defaults: { timezone: 'UTC', approval_policy: 'auto', missed_run_policy: 'skip' },
+      auth: { mode: 'dev', allow_bearer_tokens: false, user_header: 'X-Auth-Request-User', name_header: 'X-Auth-Request-Name', email_header: 'X-Auth-Request-Email', roles_header: 'X-APEXLoad-Roles', project_roles_header: 'X-APEXLoad-Project-Roles' },
+      github: { enabled: false, default_branch: 'main', default_sync_directory: 'scripts', path_template: '', allowed_repos: [] },
+      prometheus: { enabled: false, base_url: '', timeout_seconds: 10, bearer_token_env_var: '', allow_label_values: false },
+      opensearch: { enabled: false, base_url: '', timeout_seconds: 10 },
+      grafana: { enabled: false, base_url: '', service_account_token_env_var: '', timeout_seconds: 10 },
+      powerbi: { enabled: false, timeout_seconds: 30 },
+      notifications: { webhooks: [] },
+      client_app: { availability: 'disabled' },
+      client_downloads: { enabled: true },
+      script_imports: { allow_source_secret_migration: false, allow_retained_credential_transport_edits: false },
+    })
+    function ChildGuardDriver({ dirty }: { dirty: boolean }) {
+      const register = useContext(NavigationGuardRegisterContext)
+      useEffect(() => register({
+        id: 'analysis-panel-guard',
+        label: 'Project analysis settings',
+        isDirty: () => dirty,
+        save: () => false,
+        discard: () => undefined,
+      }, dirty), [dirty, register])
+      return null
+    }
+    function ReviewHarness() {
+      const [dest, setDest] = useState('platform')
+      const [childDirty, setChildDirty] = useState(true)
+      const { runGuarded } = useNavigationGuardRunner()
+      return (
+        <>
+          <button type="button" onClick={() => setChildDirty(false)}>Clear child</button>
+          <ChildGuardDriver dirty={childDirty} />
+          <SettingsPage
+            theme="dark"
+            onThemeChange={vi.fn()}
+            destinationId={dest}
+            onDestinationChange={(next, _ctrl, options) => {
+              commitGuardedNavigation(
+                runGuarded,
+                () => setDest(next),
+                undefined,
+                options?.preserveDraft ? ['system-settings'] : undefined,
+              )
+            }}
+          />
+        </>
+      )
+    }
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <TopbarContributionProvider>
+            <SettingsTopbarHarness />
+            <ReviewHarness />
+          </TopbarContributionProvider>
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+    const maxInput = findSettingInput(container.querySelector('#settings-section-general')!, 'Max Concurrent Tests')!
+    await setFieldValue(maxInput, '15')
+    const reviewBtn = Array.from(container.querySelectorAll('.settings-errors button')).find(b => b.textContent === 'Review') as HTMLButtonElement | undefined
+    expect(reviewBtn).toBeTruthy()
+    await act(async () => { reviewBtn?.click() })
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeTruthy()
+    expect(container.querySelector('#settings-section-thresholds')?.hasAttribute('hidden')).toBe(true)
+    await act(async () => {
+      const keepBtn = Array.from(document.body.querySelectorAll('.unsaved-changes-modal button')).find(b => b.textContent === 'Keep editing') as HTMLButtonElement | undefined
+      keepBtn?.click()
+    })
+    await act(async () => { findButton('Clear child')?.click() })
+    await act(async () => { reviewBtn?.click() })
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('#settings-section-thresholds')?.hasAttribute('hidden')).toBe(false)
+    expect(findSettingInput(container.querySelector('#settings-section-general')!, 'Max Concurrent Tests')?.value).toBe('15')
+  })
+
+  it('uses controlled resourceId prop over stale window.location.hash during destination switches', async () => {
+    fleetApiMock.listFleetPools.mockResolvedValue({
+      fleet_pools: [
+        {
+          id: 'pool-1',
+          name: 'US East Pool',
+          cloud_provider: 'aws',
+          status: 'active',
+          created_at: '2026-05-18T12:00:00Z',
+          updated_at: '2026-05-18T12:00:00Z',
+        },
+        {
+          id: 'pool-9',
+          name: 'Cloud Burst Pool',
+          cloud_provider: 'aks',
+          status: 'active',
+          created_at: '2026-05-18T12:00:00Z',
+          updated_at: '2026-05-18T12:00:00Z',
+        },
+      ],
+      count: 2,
+    })
+    window.location.hash = '#/settings?setting=clusters&resourceId=cluster-1'
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="dashboards" resourceId="dash-1" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(container.querySelector('#settings-integrations-panel-dashboards')?.textContent).toContain('Selected dashboard: dash-1')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="grafana" resourceId="dash-1" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(container.querySelector('#settings-integrations-panel-dashboards')?.textContent).not.toContain('Selected dashboard:')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="pools" resourceId="pool-9" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const editor = container.querySelector('.settings-resource-editor')
+    const dashboardsPanel = container.querySelector('#settings-integrations-panel-dashboards')
+    expect(editor?.textContent).toContain('Selected resource: pool-9')
+    expect(editor?.textContent).toContain('Cloud Burst Pool')
+    expect(editor?.textContent).not.toContain('cluster-1')
+    expect(dashboardsPanel?.textContent).not.toContain('Selected dashboard:')
+    expect(dashboardsPanel?.textContent).not.toContain('pool-9')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="allocation" resourceId="pool-1" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect((container.querySelector('.settings-resource-editor select') as HTMLSelectElement).value).toBe('pool-1')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="allocation" resourceId="pool-9" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect((container.querySelector('.settings-resource-editor select') as HTMLSelectElement).value).toBe('pool-9')
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="allocation" resourceId={undefined} onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect((container.querySelector('.settings-resource-editor select') as HTMLSelectElement).value).toBe('')
+    window.location.hash = ''
+  })
+
+  it('does not flash-mount stale localStorage subsection panels on Render 1 in routed mode', async () => {
+    const requestedUrls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string })?.url ?? input)
+      requestedUrls.push(url)
+      const body = url.includes('/system/entitlements/usage')
+        ? { concurrent_tests: { used: 0, limit: 10 }, protocol_bundles: [], service_accounts: 0, projects: 0, limits: [] }
+        : url.includes('/system/entitlements')
+          ? { edition: 'enterprise', limits: { max_concurrent_tests: 10 }, protocol_bundles: { count: 0, bundles: [] } }
+          : url.includes('/analysis-settings')
+            ? {
+                project_id: 'project-1',
+                settings: {
+                  revision: 'r1',
+                  root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
+                  business_keys: { enabled: false },
+                },
+                forced_by_env: {
+                  root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
+                  business_keys: { enabled: false },
+                },
+              }
+            : {}
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      } as unknown as Response
+    }))
+    try {
+      window.localStorage.setItem('apexload.settings.generalSubsection', JSON.stringify('usage'))
+      window.localStorage.setItem('apexload.settings.integrationSubsection', JSON.stringify('elk-capture'))
+      window.localStorage.setItem('apexload.settings.projectSubsection', JSON.stringify('analysis'))
+
+      await act(async () => {
+        renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+      })
+      await flushPromises()
+      expect(container.querySelector('[data-testid="entitlement-headroom"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Elastic test capture settings"]')).toBeNull()
+      expect(container.querySelector('#settings-projects-panel-analysis')?.childElementCount).toBe(0)
+      expect(requestedUrls.filter(url => url.includes('/system/entitlements') || url.includes('/analysis-settings') || url.includes('/elk-connections'))).toEqual([])
+
+      requestedUrls.length = 0
+      await act(async () => {
+        root.unmount()
+      })
+      root = createRoot(container)
+      window.localStorage.setItem('apexload.settings.generalSubsection', JSON.stringify('entitlements'))
+      await act(async () => {
+        renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="platform" onDestinationChange={vi.fn()} />)
+      })
+      await flushPromises()
+      expect(container.querySelector('#settings-general-panel-entitlements .pp-panel')).toBeNull()
+      expect(requestedUrls.filter(url => url.includes('/system/entitlements'))).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('scopes NotificationDiagnostics saved state to notifications independently of unrelated drafts and Clear Entry resets token state', async () => {
+    const baseSettings = await apiMock.getSystemSettings()
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...baseSettings,
+      notifications: {
+        webhooks: [
+          {
+            name: 'Ops Dynatrace',
+            url: 'https://dt.example.com/api/v2/events/ingest',
+            format: 'dynatrace',
+            enabled: true,
+            events: ['test_failed'],
+          },
+        ],
+      },
+    })
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="thresholds" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    expect(container.querySelector('[data-testid="entitlement-headroom"]')).toBeNull()
+    expect(container.querySelector('#settings-general-panel-entitlements .pp-panel')).toBeNull()
+
+    const p99 = findSettingInput(container.querySelector('#settings-section-thresholds')!, 'Max Response Time (P99 ms)')!
+    await setFieldValue(p99, '500')
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="notifications" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const notificationsPanel = container.querySelector('#settings-integrations-panel-notifications')!
+    const sendTestBtn = () => Array.from(notificationsPanel.querySelectorAll('button')).find(b => b.textContent === 'Send test to saved destination') as HTMLButtonElement
+    expect(sendTestBtn().disabled).toBe(false)
+
+    const tokenInput = notificationsPanel.querySelector('input[type="password"]') as HTMLInputElement
+    await setFieldValue(tokenInput, 'dt0c01.temp')
+    expect(sendTestBtn().disabled).toBe(true)
+
+    const clearBtn = Array.from(notificationsPanel.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Clear Entry') as HTMLButtonElement
+    expect(clearBtn).toBeTruthy()
+    await act(async () => { clearBtn.click() })
+    expect(sendTestBtn().disabled).toBe(false)
+
+    const webhookName = notificationsPanel.querySelector('input[value="Ops Dynatrace"]') as HTMLInputElement
+    await setFieldValue(webhookName, 'Ops Dynatrace Edited')
+    expect(sendTestBtn().disabled).toBe(true)
+  })
+
+  it('guards legacy subtab switches against dirty ProjectAnalysisSettingsPanel drafts', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: string })?.url ?? input)
+      const body = url.includes('/analysis-settings')
+        ? {
+            project_id: 'project-1',
+            settings: {
+              revision: 'r1',
+              root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
+              business_keys: { enabled: false },
+            },
+            forced_by_env: {
+              root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
+              business_keys: { enabled: false },
+            },
+          }
+        : {}
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      } as unknown as Response
+    }))
+    try {
+      await act(async () => {
+        renderWithSettingsTopbar(
+          root,
+          <NavigationGuardProvider>
+            <SettingsPage theme="dark" onThemeChange={vi.fn()} />
+          </NavigationGuardProvider>,
+        )
+      })
+      await flushPromises()
+
+      await selectTopLevelSettingsTab('Projects & compliance')
+      const projectsSection = container.querySelector('#settings-section-projects')!
+      await selectSettingsSubnav(projectsSection, 'Analysis')
+      await flushPromises()
+
+      const analysisCheckbox = container.querySelector('#settings-projects-panel-analysis input[type="checkbox"]') as HTMLInputElement | null
+      expect(analysisCheckbox).toBeTruthy()
+      await act(async () => { analysisCheckbox!.click() })
+      const limitsTab = findSettingsSubnavButton(projectsSection, 'Limits')!
+      await act(async () => { limitsTab.click() })
+      expect(document.body.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('scopes ConnectionDiagnostics saved state to each provider independently', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="thresholds" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const p99 = findSettingInput(container.querySelector('#settings-section-thresholds')!, 'Max Response Time (P99 ms)')!
+    await setFieldValue(p99, '500')
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="grafana" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const grafanaPanel = container.querySelector('#settings-integrations-panel-grafana')!
+    const testBtn = () => Array.from(grafanaPanel.querySelectorAll('button')).find(b => b.textContent === 'Test saved connection') as HTMLButtonElement
+    expect(testBtn().disabled).toBe(false)
+    const grafanaUrl = findSettingInput(grafanaPanel, 'Grafana server URL')!
+    await setFieldValue(grafanaUrl, 'https://changed.example.test')
+    expect(testBtn().disabled).toBe(true)
   })
 })
 

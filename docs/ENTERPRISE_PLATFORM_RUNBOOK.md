@@ -281,7 +281,7 @@ instead of erasing its journal or inventing another acknowledgement.
 
 `GET /api/v1/system/readiness` returns a machine-readable readiness response (see [Readiness Gate](#readiness-gate) for the expected production check states). Overall status is `ready`, `degraded`, or `not_ready`; `not_ready` returns HTTP 503 so Kubernetes readiness probes can hold traffic away from an unsafe controller.
 
-The dashboard renders this payload in **Settings → Controller & runtime** (`#/settings?setting=platform`) and as a compact Monitoring card, including the aggregate state, per-check state, messages, and detail fields. Use these surfaces before release windows or controller maintenance to confirm the backend readiness probe matches what platform users will see.
+The dashboard renders this payload in **Monitoring** (`#/monitoring?category=overview`), including the aggregate state, per-check state, messages, and detail fields. Use this surface before release windows or controller maintenance to confirm the backend readiness probe matches what platform users will see.
 
 ### Upgrade And Migration Policy
 

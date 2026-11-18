@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SETTINGS_DESTINATIONS, settingsDestination, settingsHref, settingsOwner, settingsPageDestination, workspaceHref } from './settingsNavigation'
+import { destinationForValidationIssue, destinationPersistenceMode, SETTINGS_DESTINATIONS, settingsDestination, settingsHref, settingsOwner, settingsPageDestination, workspaceHref } from './settingsNavigation'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 
 describe('settings task navigation', () => {
@@ -58,4 +58,36 @@ describe('operational workspace handoffs', () => {
  it('distinguishes project target-system connections from platform graph configuration', () => {
    expect(settingsDestination('prometheus-capture')).toMatchObject({ scope: 'project', title: 'Prometheus test monitoring' })
    expect(settingsDestination('prometheus')).toMatchObject({ scope: 'deployment', title: 'APEX platform graphs' })
+ })
+
+ describe('validation destination resolution and persistence modes', () => {
+   it('exposes roles & access matrix under Access & Security governance', () => {
+     expect(settingsDestination('roles')).toMatchObject({
+       group: 'Access & Security',
+       title: 'Roles & access matrix',
+       section: 'general',
+       subsection: 'governance',
+       governance: 'service-account-apis',
+     })
+     expect(settingsOwner('roles')).toBe('access')
+   })
+
+   it('maps validation issues to their exact sub-destination', () => {
+     expect(destinationForValidationIssue({ section: 'integrations', subsection: 'grafana', field: 'grafana.base_url' }).id).toBe('grafana')
+     expect(destinationForValidationIssue({ section: 'general', subsection: 'governance', field: 'schedule_defaults.blackout' }).id).toBe('scheduling')
+     expect(destinationForValidationIssue({ section: 'general', subsection: 'governance', field: 'script_imports.allow_source_secret_migration' }).id).toBe('imports')
+     expect(destinationForValidationIssue({ section: 'general', subsection: 'platform', field: 'general.usage_snapshot_interval_seconds' }).id).toBe('platform')
+     expect(destinationForValidationIssue({ section: 'thresholds', field: 'thresholds.max_p99_latency_ms' }).id).toBe('thresholds')
+   })
+
+   it('classifies destination persistence accurately', () => {
+     expect(destinationPersistenceMode('preferences')).toBe('immediate')
+     expect(destinationPersistenceMode('elk-capture')).toBe('panel')
+     expect(destinationPersistenceMode('analysis')).toBe('panel')
+     expect(destinationPersistenceMode('pools')).toBe('panel')
+     expect(destinationPersistenceMode('audit')).toBe('readonly')
+     expect(destinationPersistenceMode('roles')).toBe('readonly')
+     expect(destinationPersistenceMode('platform')).toBe('shared-draft')
+     expect(destinationPersistenceMode('grafana')).toBe('shared-draft')
+   })
  })

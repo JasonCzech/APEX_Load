@@ -137,61 +137,6 @@ export function formatStatusCounts(counts?: Record<string, number>): string {
   return entries.length ? entries.map(([status, count]) => `${status}=${count}`).join(', ') : 'none'
 }
 
-export function formatReadinessStatus(status?: string): string {
-  switch (status) {
-    case 'ready':
-      return 'Ready'
-    case 'degraded':
-      return 'Degraded'
-    case 'not_ready':
-      return 'Not ready'
-    default:
-      return status || 'Unknown'
-  }
-}
-
-export function readinessTone(status?: string): string {
-  switch (status) {
-    case 'ready':
-      return 'healthy'
-    case 'degraded':
-      return 'warning'
-    case 'not_ready':
-      return 'danger'
-    default:
-      return ''
-  }
-}
-
-export function formatReadinessCheckName(name: string): string {
-  const labels: Record<string, string> = {
-    metadata_store: 'Metadata Store',
-    archive_writer: 'Archive Writer',
-    generator_rpc: 'Generator RPC',
-    telemetry_fanout: 'Telemetry Fan-out',
-    auth_mode: 'Auth Mode',
-    scheduler_state: 'Scheduler State',
-  }
-  if (labels[name]) return labels[name]
-  return name
-    .split('_')
-    .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
-
-export function formatReadinessDetails(details?: Record<string, unknown>): string {
-  const entries = Object.entries(details || {})
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .sort(([left], [right]) => left.localeCompare(right))
-
-  if (entries.length === 0) return ''
-  return entries.map(([key, value]) => {
-    const formattedValue = Array.isArray(value) ? value.map(item => typeof item === 'object' && item !== null ? formatReadinessDetails(item as Record<string, unknown>) : String(item)).join(', ') : typeof value === 'object' ? formatReadinessDetails(value as Record<string, unknown>) : String(value)
-    return `${key}: ${formattedValue}`
-  }).join(' | ')
-}
-
 export function formatAuthStatusSummary(authStatus?: DashboardAuthStatus): string {
   if (!authStatus || !authStatus.enabled) {
     if (authStatus?.mode === 'dev') {

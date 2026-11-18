@@ -198,6 +198,7 @@ export function updateNotificationWebhookDraft(
     || ('format' in updates && updates.format !== webhook.format)
   )
   const next = { ...webhook, ...updates }
+  next.api_token = next.api_token || ''
   if (endpointChanged && webhook.has_api_token && !next.api_token?.trim()) {
     // A write-only token is scoped to the destination it was saved with. Once
     // that destination changes, retaining the opaque marker would falsely tell
@@ -456,16 +457,21 @@ export function settingsIssuesBySection(issues: SettingsValidationIssue[]): Part
   return bySection
 }
 
-/**
- * The issues that belong to one Settings destination: same section and, when
- * both say, the same subsection. Several destinations share a section, so
- * section alone would mark every one of them for a single bad field.
- * Browser-only destinations never hold deployment settings.
- */
-export function settingsIssuesForDestination(issues: SettingsValidationIssue[], destination: { section: string; subsection?: string; scope?: string }): SettingsValidationIssue[] {
-  if (destination.scope === 'browser') return []
-  return issues.filter(issue => issue.section === destination.section
-    && (!issue.subsection || !destination.subsection || issue.subsection === destination.subsection))
+export function settingsIssuesForDestination(issues: SettingsValidationIssue[], destination: { section: string; subsection?: string; governance?: string; scope?: string; resource?: string; sharedAssets?: string }): SettingsValidationIssue[] {
+  if (destination.scope === 'browser' || destination.resource || destination.sharedAssets) return []
+  return issues.filter(issue => {
+    if (issue.section !== destination.section) return false
+    if (issue.subsection && destination.subsection && issue.subsection !== destination.subsection) return false
+    if (destination.governance) {
+      const governance = issue.field?.startsWith('schedule_defaults.')
+        ? 'schedule-defaults'
+        : issue.field?.startsWith('script_imports.')
+          ? 'script-imports'
+          : undefined
+      if (governance !== destination.governance) return false
+    }
+    return true
+  })
 }
 
 export function settingsIssuesForField(issues: SettingsValidationIssue[], field: string): string[] {
@@ -600,7 +606,7 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     push('general', 'platform', 'general.metrics_interval_seconds', 'Metrics interval must be an integer >= 1 second.')
   }
   if (settings.general.usage_snapshot_interval_seconds !== undefined && (!Number.isInteger(settings.general.usage_snapshot_interval_seconds) || settings.general.usage_snapshot_interval_seconds < 0)) {
-    push('general', 'usage', 'general.usage_snapshot_interval_seconds', 'Usage snapshot interval must be an integer >= 0 seconds.')
+    push('general', 'platform', 'general.usage_snapshot_interval_seconds', 'Usage snapshot interval must be an integer >= 0 seconds.')
   }
   if (settings.thresholds.max_error_rate_pct !== undefined) {
     if (settings.thresholds.max_error_rate_pct < 0 || settings.thresholds.max_error_rate_pct > 100) {
@@ -778,10 +784,10 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     push('integrations', 'prometheus', 'prometheus.timeout_seconds', 'Prometheus timeout must be an integer between 1 and 60 seconds.')
   }
   if (settings.grafana?.enabled && (!settings.grafana.base_url.trim() || !settings.grafana.service_account_token_env_var.trim())) {
-    push('integrations', 'dashboards', 'grafana.base_url', 'Grafana proxy requires a server URL and service-account token environment variable.')
+    push('integrations', 'grafana', 'grafana.base_url', 'Grafana proxy requires a server URL and service-account token environment variable.')
   }
   if (settings.grafana && (!Number.isInteger(settings.grafana.timeout_seconds) || settings.grafana.timeout_seconds < 1 || settings.grafana.timeout_seconds > 60)) {
-    push('integrations', 'dashboards', 'grafana.timeout_seconds', 'Grafana timeout must be an integer between 1 and 60 seconds.')
+    push('integrations', 'grafana', 'grafana.timeout_seconds', 'Grafana timeout must be an integer between 1 and 60 seconds.')
   }
   if (settings.powerbi?.enabled) {
     if (!settings.powerbi.tenant_id?.trim() || !settings.powerbi.client_id?.trim() || !settings.powerbi.client_secret_env_var?.trim() || !settings.powerbi.workspace_id?.trim()) {
@@ -871,12 +877,13 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.schedule_defaults,
     },
     notifications: {
-	      webhooks: (settings.notifications?.webhooks || []).map(webhook => ({
-	        ...webhook,
-	        events: webhook.events ? [...webhook.events] : [],
-	        has_api_token: Boolean(webhook.has_api_token),
-	      })),
-	    },
+      webhooks: (settings.notifications?.webhooks || []).map(webhook => ({
+        ...webhook,
+        api_token: webhook.api_token || '',
+        events: webhook.events ? [...webhook.events] : [],
+        has_api_token: Boolean(webhook.has_api_token),
+      })),
+    },
     auth: {
       ...DEFAULT_SETTINGS.auth,
       ...settings.auth,

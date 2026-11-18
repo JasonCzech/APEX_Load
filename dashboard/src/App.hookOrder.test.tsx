@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
 import { readAppHistoryIndex, withAppHistoryIndex } from './appRouting'
+import { DEFAULT_SETTINGS } from './components/settingsPageModel'
 import type { WailsDesktopBridge } from './desktop/desktopBridge'
 import { ApiProvider } from './hooks/ApiProvider'
 
@@ -183,6 +184,7 @@ let legacyFixturesEnabled = false
 const projectLegacyApplicationID = 'legacy-0123456789ab'
 const projectLegacyReleaseID = 'legacy-imported-0123456789ab'
 let domainCatalogFails = false
+let adminSettingsAccessEnabled = false
 
 const scopeDomains = [
   { id: 'domain-a', name: 'Domain A', created_at: '', updated_at: '' },
@@ -286,8 +288,24 @@ function payloadForUrl(url: string): unknown {
     }
   }
   if (url.includes('/system/services')) return { services: [] }
+  if (adminSettingsAccessEnabled && url.includes('/system/settings')) return DEFAULT_SETTINGS
   if (url.includes('/desktop/status')) return { desktop_mode: false }
-  if (url.includes('/auth/effective-access')) return { resources: [] }
+  if (url.includes('/auth/effective-access')) {
+    return adminSettingsAccessEnabled
+      ? {
+          resources: [
+            {
+              resource: 'system',
+              operations: [
+                { id: 'manage_system', allowed: true },
+                { id: 'manage_domains', allowed: true },
+                { id: 'manage_projects', allowed: true },
+              ],
+            },
+          ],
+        }
+      : { resources: [] }
+  }
   if (url.includes('/domains')) return { domains: [], count: 0 }
   if (url.includes('/projects') && url.includes('/releases')) return { releases: [], count: 0 }
   if (url.includes('/projects')) return { projects: [], count: 0 }
@@ -348,6 +366,7 @@ describe('AppShell hook-order stability across navigation', () => {
     scopeFixturesEnabled = false
     legacyFixturesEnabled = false
     domainCatalogFails = false
+    adminSettingsAccessEnabled = false
     window.localStorage.clear()
     delete (window as DesktopWindow).go
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
@@ -411,6 +430,7 @@ describe('AppShell hook-order stability across navigation', () => {
     scopeFixturesEnabled = false
     legacyFixturesEnabled = false
     domainCatalogFails = false
+    adminSettingsAccessEnabled = false
   })
 
   it('does not change hook order navigating between top-level pages via the left nav', async () => {
@@ -1006,5 +1026,56 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(window.location.hash).toBe('#/dashboard')
     expect(readAppHistoryIndex(window.history.state)).toBe(0)
     expect(window.history.length).toBe(historyLength)
+  })
+
+  it('replaces Settings bare-route canonicalization on top of the new entry after mount without overwriting the prior page', async () => {
+    adminSettingsAccessEnabled = true
+    const waitForCondition = async (predicate: () => boolean) => {
+      await act(async () => {
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          if (predicate()) return
+          await new Promise(resolve => setTimeout(resolve, 20))
+          for (let j = 0; j < 4; j += 1) {
+            await Promise.resolve()
+          }
+        }
+      })
+    }
+
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+    expect(readAppHistoryIndex(window.history.state)).toBe(0)
+
+    // Preload the lazy SettingsPage chunk so the second navigation mounts synchronously.
+    await clickNav('Settings')
+    await waitForCondition(() => Boolean(container.querySelector('#settings-task-navigation')) && window.location.hash === '#/settings?setting=platform')
+    expect(currentPage()).toBe('page-settings')
+    expect(window.location.hash).toBe('#/settings?setting=platform')
+    expect(readAppHistoryIndex(window.history.state)).toBe(1)
+
+    await clickNav('Dashboard')
+    expect(currentPage()).toBe('page-dashboard')
+    expect(window.location.hash).toBe('#/dashboard')
+    expect(readAppHistoryIndex(window.history.state)).toBe(2)
+
+    window.localStorage.setItem('apexload.settings.focusSection', 'capacity')
+    await clickNav('Settings')
+    await waitForCondition(() => window.location.hash === '#/settings?setting=capacity')
+
+    expect(currentPage()).toBe('page-settings')
+    expect(window.location.hash).toBe('#/settings?setting=capacity')
+    expect(readAppHistoryIndex(window.history.state)).toBe(3)
+
+    await act(async () => {
+      window.history.back()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await flush()
+
+    expect(currentPage()).toBe('page-dashboard')
+    expect(window.location.hash).toBe('#/dashboard')
+    expect(readAppHistoryIndex(window.history.state)).toBe(2)
   })
 })

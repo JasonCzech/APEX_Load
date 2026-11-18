@@ -4,7 +4,7 @@ import type { NavPage } from './components/Sidebar'
 import { isScriptImportLauncher, isScriptImportMode, LEGACY_IMPORT_ROUTE_LAUNCHER } from './scriptImportLaunchers'
 import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
 import type { ScenarioWizardStep } from './components/scenarioWizardUtils'
-import { sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
+import { settingsDestination, settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
 
 export type AppWorkspaceScope = {
   projectId?: string
@@ -374,7 +374,9 @@ export function parseAppViewFromHash(hash: string): AppView {
     const sharedAssetSection = sharedAssetsSectionForSetting(setting)
     const sharedAssetKind = sharedAssetsKindForSetting(setting)
     if (sharedAssetSection) return { page: 'shared-assets', section: sharedAssetSection, ...(sharedAssetKind ? { kind: sharedAssetKind } : {}), ...(resourceId ? { resourceId } : {}), ...workspaceScope }
-    return { page, ...(page === 'access' && isAccessView(params.get('accessView')) ? { accessView: params.get('accessView') as AccessView } : {}), ...(resourceId ? { resourceId } : {}), ...(setting ? { setting } : {}), ...(/^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(returnTo) ? { returnTo } : {}), ...workspaceScope }
+    const knownSetting = setting ? settingsDestination(setting) : undefined
+    const resolvedPage = knownSetting ? (settingsOwner(knownSetting.id) as 'settings' | 'access') : page
+    return { page: resolvedPage, ...(resolvedPage === 'access' && !knownSetting && isAccessView(params.get('accessView')) ? { accessView: params.get('accessView') as AccessView } : {}), ...(resourceId ? { resourceId } : {}), ...(setting ? { setting } : {}), ...(/^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(returnTo) ? { returnTo } : {}), ...workspaceScope }
   }
 
   if (page === 'monitoring') {
