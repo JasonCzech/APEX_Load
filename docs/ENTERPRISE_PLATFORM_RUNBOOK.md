@@ -421,6 +421,7 @@ Rollback expectations:
 - Older binaries may ignore newer optional archive fields. Retained replay reports are the exception: an older binary refuses one a newer build wrote (see "Retained replay reports" above) until the controller is rolled forward.
 - Destructive migrations require an explicit backup and release note.
 - A database this release has opened (schema version 89 or later) refuses a pre-89 controller, because it may hold partial runtime override rows; roll back by restoring the pre-upgrade backup.
+- Schema version 92 adds the nullable `bound_values_json` column to the four project and application secret tables (secret bound values). A pre-92 controller refuses a database a 92+ controller has opened; roll back by restoring the pre-upgrade backup.
 
 ### Failure Modes And Recovery
 

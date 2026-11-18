@@ -18,6 +18,16 @@ type ProjectSecretCipher struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	CreatedBy      string
+	// BoundValuesJSON is the canonical JSON array of the secret's plain bound
+	// values (see secretstore.BoundValue); empty means none. It is not secret
+	// material and is not part of the ciphertext's authenticated data.
+	BoundValuesJSON string
+	// ReplaceBoundValues makes ReplaceProjectSecretCipher also set
+	// BoundValuesJSON, and only when the stored bound values still equal
+	// ExpectedBoundValuesJSON. Without it a replace keeps the stored bound
+	// values.
+	ReplaceBoundValues      bool
+	ExpectedBoundValuesJSON string
 }
 
 type ProjectSecretMetadata struct {
@@ -27,6 +37,12 @@ type ProjectSecretMetadata struct {
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	CreatedBy  string    `json:"created_by,omitempty"`
+	// BoundValuesJSON, ReplaceBoundValues and ExpectedBoundValuesJSON mirror
+	// ProjectSecretCipher. They are kept out of JSON: this struct is
+	// serialized for cleanup previews.
+	BoundValuesJSON         string `json:"-"`
+	ReplaceBoundValues      bool   `json:"-"`
+	ExpectedBoundValuesJSON string `json:"-"`
 }
 
 // ProjectSecretCipherStore is optional so existing Store test doubles do not
@@ -41,6 +57,22 @@ type ProjectSecretCipherStore interface {
 	DeleteProjectSecretCipherIfCreatedBy(projectID, secretName, createdBy string) (bool, error)
 	GetProjectSecretCipher(projectID, secretName string) (*ProjectSecretCipher, error)
 	ListProjectSecretMetadata(projectID string) ([]ProjectSecretMetadata, error)
+}
+
+// ProjectSecretCipherBoundValuesStore updates only the plain bound values of
+// an encrypted secret row. The update is a compare-and-set: it changes the row
+// only while its stored bound values equal expectedBoundValuesJSON, and then
+// also records updatedAt. It never changes created_by, the row's owner for
+// create rollback and runtime-credential retirement. It returns false,
+// changing nothing, when the row is missing or the comparison fails.
+type ProjectSecretCipherBoundValuesStore interface {
+	UpdateProjectSecretCipherBoundValues(projectID, secretName, boundValuesJSON, expectedBoundValuesJSON string, updatedAt time.Time) (bool, error)
+}
+
+// ProjectSecretMetadataBoundValuesStore is the same compare-and-set for the
+// value-free metadata row of an external-provider secret.
+type ProjectSecretMetadataBoundValuesStore interface {
+	UpdateProjectSecretMetadataBoundValues(projectID, secretName, boundValuesJSON, expectedBoundValuesJSON string, updatedAt time.Time) (bool, error)
 }
 
 // ProjectSecretMetadataStore is the durable, value-free index for managed

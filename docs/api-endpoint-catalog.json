@@ -683,6 +683,16 @@
       "access": "Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write"
     },
     {
+      "method": "PUT",
+      "path": "/api/v1/applications/{id}/secrets/{name}/bound-values",
+      "operationId": "handleUpdateApplicationSecretBoundValues",
+      "summary": "Update Application Secret Bound Values",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/applications/{id}/secrets/{name}/usage",
       "operationId": "handleApplicationSecretUsage",
@@ -4094,6 +4104,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/{id}/secrets/{name}/bound-values",
+      "operationId": "handleUpdateProjectSecretBoundValues",
+      "summary": "Update Project Secret Bound Values",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
     },
     {
       "method": "GET",

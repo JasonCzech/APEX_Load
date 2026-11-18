@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/internal/aurapayload"
 )
@@ -64,6 +65,31 @@ func NormalizeLogicalSecretName(raw string) (string, error) {
 func ValidLogicalSecretName(raw string) bool {
 	_, err := NormalizeLogicalSecretName(raw)
 	return err == nil
+}
+
+// ParseSecretReferenceKey classifies a resolution key: the trimmed text after
+// "secret." in a template reference. A plain key (NAME) returns the canonical
+// secret name with bound false. A bound key (NAME:field) returns the canonical
+// secret name, the lower-case bound value name and bound true. Anything else is
+// an error.
+func ParseSecretReferenceKey(key string) (name, field string, bound bool, err error) {
+	name, field, err = credential.ParseSecretReferenceTarget(key)
+	if err != nil {
+		return "", "", false, err
+	}
+	return name, field, field != "", nil
+}
+
+// IsSecretBoundValueKey reports whether key is a valid bound value key
+// (NAME:field).
+func IsSecretBoundValueKey(key string) bool {
+	_, _, bound, err := ParseSecretReferenceKey(key)
+	return err == nil && bound
+}
+
+// SecretBoundValueKey returns the resolution key for one bound value.
+func SecretBoundValueKey(name, field string) string {
+	return credential.BoundValueKey(name, field)
 }
 
 type runSecretSnapshot struct {

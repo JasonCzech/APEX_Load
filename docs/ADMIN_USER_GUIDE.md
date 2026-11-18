@@ -353,6 +353,14 @@ runs retain their pinned values. Secret values are
 managed separately and are never returned by the Secrets APIs, written
 into script JSON, archives, logs, fingerprints, or distributed script caches.
 
+A secret can also carry **bound values**: named, non-secret values such as the
+user name that belongs to a password. They are stored next to the secret (on the
+encrypted record, or on the managed metadata row for Azure Key Vault and AWS
+Secrets Manager) but are not encrypted, are listed in clear, and are not masked
+in run evidence. Credential-looking names are refused. Editors can set and change
+bound values; rotating the value stays with project administrators. Secrets that
+only exist in the read-only environment provider cannot carry bound values.
+
 ### Storage providers
 
 The controller supports an encrypted database for new values and two external

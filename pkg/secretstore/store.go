@@ -36,6 +36,11 @@ type Metadata struct {
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 	CreatedBy string    `json:"created_by,omitempty"`
+	// BoundValues are the secret's plain bound values, sorted by name.
+	BoundValues []BoundValue `json:"bound_values,omitempty"`
+	// BoundValuesRevision is the compare token for BoundValues
+	// (BoundValuesRevision); a store that keeps bound values always sets it.
+	BoundValuesRevision string `json:"bound_values_revision,omitempty"`
 }
 
 type Store interface {

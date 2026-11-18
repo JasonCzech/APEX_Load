@@ -121,6 +121,7 @@ var schemaReleases = []schemaRelease{
 	{Version: 89, Name: partialRuntimeOverrideRowsPhase, Fingerprint: "58723582eb43bb4f05b8c03b25fd74419219ca3c819637f0d27c0c18b2d927ba"},
 	{Version: 90, Name: "scenario-group-parameter-overrides", Fingerprint: "e31e9be013a6ec0afd683321394fe9fae4c282fd048a0b83ee7d543e685ef396"},
 	{Version: 91, Name: scriptDataPoolLinksPhase, Fingerprint: "456276fe88429449185383e48af1484ea5479b80ef2e33c210851500cc707ead"},
+	{Version: 92, Name: "secret-bound-values", Fingerprint: "a3e6301749ef224d92a97033a3a96f7b00bf6506b052d07b6fef4bf99239820a"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets

@@ -8133,6 +8133,24 @@ func (o *sqliteStoreOverlay) UpdateProjectIfUnchanged(a0 *storage.Project, a1 ti
 	return o.base().UpdateProjectIfUnchanged(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) UpdateProjectSecretCipherBoundValues(a0 string, a1 string, a2 string, a3 string, a4 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateProjectSecretCipherBoundValues(string, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateProjectSecretCipherBoundValues(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateProjectSecretCipherBoundValues(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpdateProjectSecretMetadataBoundValues(a0 string, a1 string, a2 string, a3 string, a4 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateProjectSecretMetadataBoundValues(string, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateProjectSecretMetadataBoundValues(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateProjectSecretMetadataBoundValues(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) UpdatePrometheusConnectionHealth(a0 string, a1 string, a2 int64, a3 string, a4 string, a5 prometheus.Capabilities, a6 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdatePrometheusConnectionHealth(string, string, int64, string, string, prometheus.Capabilities, time.Time) (bool, error)

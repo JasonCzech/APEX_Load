@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 799,
+    "routes": 801,
     "public": 31,
-    "protected": 768,
-    "rbac": 763,
+    "protected": 770,
+    "rbac": 765,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 799,
+    "green": 801,
     "partial": 0,
     "missing": 0
   },
@@ -1760,6 +1760,31 @@
           "system_admin"
         ],
         "project": [
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/applications/{id}/secrets/{name}/bound-values",
+      "operation_id": "handleUpdateApplicationSecretBoundValues",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
           "project_admin"
         ]
       },
@@ -9380,6 +9405,31 @@
           "system_admin"
         ],
         "project": [
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/{id}/secrets/{name}/bound-values",
+      "operation_id": "handleUpdateProjectSecretBoundValues",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
           "project_admin"
         ]
       },

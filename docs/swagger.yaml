@@ -41742,6 +41742,12 @@ paths:
                   items:
                     type: object
                     properties:
+                      bound_values:
+                        type: array
+                        items:
+                          type: object
+                          description: 'Go type: secretstore.BoundValue'
+                          additionalProperties: true
                       expected_usage:
                         type: object
                         properties:
@@ -41784,6 +41790,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -41822,6 +41834,15 @@ paths:
               properties:
                 acknowledge_shared_usage:
                   type: boolean
+                bound_values:
+                  type: array
+                  items:
+                    type: object
+                    description: 'Go type: secretstore.BoundValue'
+                    additionalProperties: true
+                  nullable: true
+                expected_bound_values_revision:
+                  type: string
                 expected_usage_revision:
                   type: string
                 value:
@@ -41891,6 +41912,90 @@ paths:
       tags:
         - Applications
       x-handler: handleRotateApplicationSecret
+  /api/v1/applications/{id}/secrets/{name}/bound-values:
+    put:
+      summary: Update Application Secret Bound Values
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleUpdateApplicationSecretBoundValues
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acknowledge_shared_usage:
+                  type: boolean
+                bound_values:
+                  type: array
+                  items:
+                    type: object
+                    description: 'Go type: secretstore.BoundValue'
+                    additionalProperties: true
+                  nullable: true
+                expected_bound_values_revision:
+                  type: string
+                expected_usage_revision:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Applications
+      x-handler: handleUpdateApplicationSecretBoundValues
   /api/v1/applications/{id}/secrets/{name}/usage:
     get:
       summary: Application Secret Usage
@@ -100523,6 +100628,12 @@ paths:
                   items:
                     type: object
                     properties:
+                      bound_values:
+                        type: array
+                        items:
+                          type: object
+                          description: 'Go type: secretstore.BoundValue'
+                          additionalProperties: true
                       expected_usage:
                         type: object
                         properties:
@@ -100609,6 +100720,15 @@ paths:
               properties:
                 acknowledge_shared_usage:
                   type: boolean
+                bound_values:
+                  type: array
+                  items:
+                    type: object
+                    description: 'Go type: secretstore.BoundValue'
+                    additionalProperties: true
+                  nullable: true
+                expected_bound_values_revision:
+                  type: string
                 expected_usage_revision:
                   type: string
                 value:
@@ -100678,6 +100798,90 @@ paths:
       tags:
         - Projects
       x-handler: handleRotateProjectSecret
+  /api/v1/projects/{id}/secrets/{name}/bound-values:
+    put:
+      summary: Update Project Secret Bound Values
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleUpdateProjectSecretBoundValues
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acknowledge_shared_usage:
+                  type: boolean
+                bound_values:
+                  type: array
+                  items:
+                    type: object
+                    description: 'Go type: secretstore.BoundValue'
+                    additionalProperties: true
+                  nullable: true
+                expected_bound_values_revision:
+                  type: string
+                expected_usage_revision:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleUpdateProjectSecretBoundValues
   /api/v1/projects/{id}/secrets/{name}/usage:
     get:
       summary: Project Secret Usage

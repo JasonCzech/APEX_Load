@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -37,6 +36,9 @@ type projectSecretInput struct {
 	Name          string                      `json:"name"`
 	Value         string                      `json:"value"`
 	ExpectedUsage *projectSecretExpectedUsage `json:"expected_usage,omitempty"`
+	// BoundValues are optional plain values stored with the secret, such as
+	// its user name; scripts read one as {{secret.NAME:field}}.
+	BoundValues []secretstore.BoundValue `json:"bound_values,omitempty"`
 }
 
 type projectSecretBatchRequest struct {
@@ -53,12 +55,41 @@ type projectSecretStatus struct {
 	Provider    string `json:"provider,omitempty"`
 	Writable    bool   `json:"writable,omitempty"`
 	SourceScope string `json:"source_scope,omitempty"`
+	// BoundValues come from the row that answered (SourceScope).
+	BoundValues []secretstore.BoundValue `json:"bound_values,omitempty"`
 }
 
 type rotateProjectSecretRequest struct {
 	Value                  string `json:"value"`
 	ExpectedUsageRevision  string `json:"expected_usage_revision"`
 	AcknowledgeSharedUsage bool   `json:"acknowledge_shared_usage,omitempty"`
+	// BoundValues, when present, replace the secret's bound values in the
+	// same write as the value ([] clears them); absent keeps them.
+	// ExpectedBoundValuesRevision is then required.
+	BoundValues                 *[]secretstore.BoundValue `json:"bound_values,omitempty"`
+	ExpectedBoundValuesRevision string                    `json:"expected_bound_values_revision,omitempty"`
+}
+
+// validateRotationBoundValues validates optional rotation bound values for
+// the canonical secret name.
+func validateRotationBoundValues(name string, req rotateProjectSecretRequest) (*[]secretstore.BoundValue, error) {
+	if req.BoundValues == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(req.ExpectedBoundValuesRevision) == "" {
+		return nil, errBoundValuesRevisionRequired
+	}
+	if strings.HasPrefix(name, runtimeOverrideSecretPrefix) {
+		return nil, errReservedSecretBoundValues
+	}
+	bound, err := canonicalSecretBoundValues(name, *req.BoundValues)
+	if err != nil {
+		return nil, err
+	}
+	if bound == nil {
+		bound = []secretstore.BoundValue{}
+	}
+	return &bound, nil
 }
 
 type cloneScriptDraftRequest struct {
@@ -102,6 +133,7 @@ func (s *Server) projectSecretCapabilities(_ string) map[string]any {
 		writable = s.projectSecretStore.Writable()
 		createSupported = secretstore.SupportsCreate(s.projectSecretStore)
 	}
+	boundValuesSupported := s != nil && supportsSecretBoundValues(s.projectSecretStore)
 	allowMigration := false
 	if s != nil && s.runner != nil {
 		allowMigration = s.runner.GetSystemSettings().ScriptImports.AllowSourceSecretMigration
@@ -111,6 +143,7 @@ func (s *Server) projectSecretCapabilities(_ string) map[string]any {
 		"writable":                               writable,
 		"create_supported":                       createSupported,
 		"replace_supported":                      writable,
+		"bound_values_supported":                 boundValuesSupported,
 		"source_secret_migration_policy_enabled": allowMigration,
 	}
 }
@@ -321,6 +354,10 @@ func (s *Server) handleCreateProjectSecrets(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusServiceUnavailable, "no atomic create-only project secret provider is configured")
 		return
 	}
+	if projectSecretInputsHaveBoundValues(inputs) && !supportsSecretBoundValues(s.projectSecretStore) {
+		writeError(w, http.StatusConflict, secretstore.ErrBoundValuesUnsupported.Error())
+		return
+	}
 	releaseReferenceMutation, fenceErr := s.acquireSecretReferenceMutation(projectID)
 	if fenceErr != nil {
 		writeError(w, http.StatusServiceUnavailable, "project secret usage fence is unavailable")
@@ -374,11 +411,13 @@ func (s *Server) handleCreateProjectSecrets(w http.ResponseWriter, r *http.Reque
 			writeProjectSecretPartialFailure(w, http.StatusServiceUnavailable, projectID, "project secret creation audit is unavailable", "created", created, input.Name, "audit_persistence_unavailable", projectSecretInputNames(inputs[index:]), false)
 			return
 		}
-		metadata, outcome, err := createProjectSecretWithReconciliation(mutationCtx, s.projectSecretStore, projectID, input.Name, input.Value, actor)
+		metadata, outcome, err := createProjectSecretWithBoundValuesReconciliation(mutationCtx, s.projectSecretStore, projectID, input.Name, input.Value, input.BoundValues, actor)
 		if err != nil {
 			status := http.StatusServiceUnavailable
 			message := "project secret could not be created"
-			if errors.Is(err, secretstore.ErrAlreadyExists) || errors.Is(err, secretstore.ErrReservedBinding) {
+			if boundStatus, boundMessage, ok := boundValuesWriteStatus(err); ok {
+				status, message = boundStatus, boundMessage
+			} else if errors.Is(err, secretstore.ErrAlreadyExists) || errors.Is(err, secretstore.ErrReservedBinding) {
 				status = http.StatusConflict
 				message = fmt.Sprintf("project secret %q already exists or is reserved by the read-only Key Vault allowlist", input.Name)
 			}
@@ -432,6 +471,11 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	bound, err := validateRotationBoundValues(name, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	releaseReferenceMutation, fenceErr := s.acquireSecretReferenceMutation(projectID)
 	if fenceErr != nil {
 		writeError(w, http.StatusServiceUnavailable, "project secret usage fence is unavailable")
@@ -472,11 +516,14 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeProjectSecretAuditUnavailable(w)
 		return
 	}
-	metadata, outcome, err := replaceProjectSecretWithReconciliation(mutationCtx, s.projectSecretStore, projectID, name, req.Value, secretActorSubject(s, r))
+	before := boundValuesBeforeRotation(mutationCtx, s.projectSecretStore, projectID, name, bound)
+	metadata, outcome, err := replaceProjectSecretWithBoundValuesReconciliation(mutationCtx, s.projectSecretStore, projectID, name, req.Value, bound, req.ExpectedBoundValuesRevision, secretActorSubject(s, r))
 	if err != nil {
 		status := http.StatusServiceUnavailable
 		message := "project secret could not be rotated"
-		if errors.Is(err, secretstore.ErrNotFound) {
+		if boundStatus, boundMessage, ok := boundValuesWriteStatus(err); ok {
+			status, message = boundStatus, boundMessage
+		} else if errors.Is(err, secretstore.ErrNotFound) {
 			status = http.StatusNotFound
 			message = "project secret not found"
 		} else if errors.Is(err, secretstore.ErrReadOnly) {
@@ -486,6 +533,15 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		details := map[string]any{}
 		if outcome == "provider_error_commit_ambiguous" {
 			details["commit_state"] = "ambiguous"
+		}
+		if errors.Is(err, secretstore.ErrBoundValuesConflictAfterRotation) {
+			// The value itself was rotated; only the bound values were not
+			// saved. Monitoring authorizations prepared with the old value
+			// must still be invalidated.
+			details["commit_state"] = "value_committed"
+			if invalidateErr := s.invalidateRetainedMonitorSecretPreparations(mutationCtx, projectID, name); invalidateErr != nil {
+				details["monitor_invalidation"] = "failed"
+			}
 		}
 		if auditErr := s.completeProjectSecretOperation(r, operationID, "project_secret.rotate", "failed", outcome, name, projectID, secretStoreProvider(s.projectSecretStore), projectSecretErrorReason(err), details); auditErr != nil {
 			writeProjectSecretAuditUnavailable(w)
@@ -498,7 +554,7 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeError(w, 503, "credential rotated; monitoring authorization invalidation must be retried")
 		return
 	}
-	if auditErr := s.completeProjectSecretOperation(r, operationID, "project_secret.rotate", "success", outcome, name, projectID, firstNonEmpty(strings.TrimSpace(metadata.Provider), secretStoreProvider(s.projectSecretStore)), "", nil); auditErr != nil {
+	if auditErr := s.completeProjectSecretOperation(r, operationID, "project_secret.rotate", "success", outcome, name, projectID, firstNonEmpty(strings.TrimSpace(metadata.Provider), secretStoreProvider(s.projectSecretStore)), "", rotationBoundValueChanges(before, bound, metadata)); auditErr != nil {
 		writeError(w, http.StatusServiceUnavailable, "project secret was rotated but its audit outcome could not be persisted; refresh secret status before retrying")
 		return
 	}
@@ -1067,43 +1123,11 @@ func projectSecretAuditDetails(provider, reason string, extra map[string]any) ma
 }
 
 func createProjectSecretWithReconciliation(ctx context.Context, store secretstore.Store, projectID, name, value, actor string) (secretstore.Metadata, string, error) {
-	mutationCtx, cancel := engine.WithSecretResolutionBudget(ctx)
-	defer cancel()
-	metadata, err := store.Create(mutationCtx, projectID, name, value, actor)
-	if err == nil {
-		return metadata, "created", nil
-	}
-	if projectSecretErrorReason(err) != "provider_error" {
-		return secretstore.Metadata{}, projectSecretErrorReason(err), err
-	}
-	observedValue, observedMetadata, probeErr := store.Get(mutationCtx, projectID, name)
-	if probeErr == nil && strings.TrimSpace(observedMetadata.CreatedBy) == strings.TrimSpace(actor) &&
-		subtle.ConstantTimeCompare([]byte(observedValue), []byte(value)) == 1 {
-		return observedMetadata, "created_reconciled", nil
-	}
-	if probeErr != nil && !errors.Is(probeErr, secretstore.ErrNotFound) {
-		return secretstore.Metadata{}, "provider_error_commit_ambiguous", err
-	}
-	return secretstore.Metadata{}, "provider_error", err
+	return createProjectSecretWithBoundValuesReconciliation(ctx, store, projectID, name, value, nil, actor)
 }
 
 func replaceProjectSecretWithReconciliation(ctx context.Context, store secretstore.Store, projectID, name, value, actor string) (secretstore.Metadata, string, error) {
-	mutationCtx, cancel := engine.WithSecretResolutionBudget(ctx)
-	defer cancel()
-	attemptStarted := time.Now().UTC().Truncate(time.Microsecond)
-	metadata, err := store.Replace(mutationCtx, projectID, name, value, actor)
-	if err == nil {
-		return metadata, "rotated", nil
-	}
-	if projectSecretErrorReason(err) != "provider_error" {
-		return secretstore.Metadata{}, projectSecretErrorReason(err), err
-	}
-	observedValue, observedMetadata, probeErr := store.Get(mutationCtx, projectID, name)
-	if probeErr == nil && projectSecretRotationMetadataCommitted(observedMetadata, projectID, name, actor, attemptStarted) &&
-		subtle.ConstantTimeCompare([]byte(observedValue), []byte(value)) == 1 {
-		return observedMetadata, "rotated_reconciled", nil
-	}
-	return secretstore.Metadata{}, "provider_error_commit_ambiguous", err
+	return replaceProjectSecretWithBoundValuesReconciliation(ctx, store, projectID, name, value, nil, "", actor)
 }
 
 func projectSecretRotationMetadataCommitted(metadata secretstore.Metadata, projectID, name, actor string, attemptStarted time.Time) bool {
@@ -1369,6 +1393,7 @@ func (s *Server) projectSecretStatuses(r *http.Request, projectID string, names 
 				status.Provider = metadata.Provider
 				status.Writable = metadata.Writable
 				status.SourceScope = "project"
+				status.BoundValues = metadata.BoundValues
 			} else if !errors.Is(err, secretstore.ErrNotFound) {
 				if err != nil {
 					return nil, err
@@ -1455,21 +1480,37 @@ func validateProjectSecretInputs(raw []projectSecretInput) ([]projectSecretInput
 		if err := validateProjectSecretValue(input.Value); err != nil {
 			return nil, err
 		}
+		bound, err := canonicalSecretBoundValues(name, input.BoundValues)
+		if err != nil {
+			return nil, err
+		}
 		if total > projectSecretMaxBatchBytes-len(input.Value) {
 			return nil, fmt.Errorf("secret values exceed %d-byte batch limit", projectSecretMaxBatchBytes)
 		}
 		total += len(input.Value)
+		// A repeated name is the same secret only when its value and its bound
+		// values both match.
+		identity := input.Value + "\x00" + secretstore.EncodeBoundValues(bound)
 		if previous, exists := seen[name]; exists {
-			if previous != input.Value {
+			if previous != identity {
 				return nil, fmt.Errorf("secret %q has conflicting values in the same request", name)
 			}
 			continue
 		}
-		seen[name] = input.Value
-		result = append(result, projectSecretInput{Name: name, Value: input.Value, ExpectedUsage: input.ExpectedUsage})
+		seen[name] = identity
+		result = append(result, projectSecretInput{Name: name, Value: input.Value, ExpectedUsage: input.ExpectedUsage, BoundValues: bound})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
+}
+
+func projectSecretInputsHaveBoundValues(inputs []projectSecretInput) bool {
+	for _, input := range inputs {
+		if len(input.BoundValues) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func scriptSecretReferences(script *dsl.Script) []string {
@@ -1655,6 +1696,12 @@ func projectSecretErrorReason(err error) string {
 		return "read_only"
 	case errors.Is(err, secretstore.ErrCreateUnsupported):
 		return "create_unsupported"
+	case errors.Is(err, secretstore.ErrBoundValuesConflictAfterRotation):
+		return "bound_values_conflict_after_rotation"
+	case errors.Is(err, secretstore.ErrBoundValuesConflict):
+		return "bound_values_conflict"
+	case errors.Is(err, secretstore.ErrBoundValuesUnsupported):
+		return "bound_values_unsupported"
 	default:
 		return "provider_error"
 	}

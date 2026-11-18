@@ -129,6 +129,9 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 		ProjectLookup: resolveProjectIDFromPath,
 		MaxBodyBytes:  131072,
 	}),
+	// Editors may change a secret's plain bound values; rotating the value
+	// itself stays admin-only (above).
+	routeAuth(http.MethodPut, "/api/v1/projects/{id}/secrets/{name}/bound-values", editorImportAccess(resolveProjectIDFromPath, 65536)),
 	routeAuth(http.MethodGet, "/api/v1/applications/{id}/secrets", viewerProjectAccess(resolveApplicationProjectID)),
 	routeAuth(http.MethodGet, "/api/v1/applications/{id}/secrets/{name}/usage", viewerProjectAccess(resolveApplicationProjectID)),
 	routeAuth(http.MethodPost, "/api/v1/applications/{id}/secrets/status", accessRequirement{
@@ -144,6 +147,9 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 		ProjectLookup: resolveApplicationProjectID,
 		MaxBodyBytes:  131072,
 	}),
+	// Editors may change a secret's plain bound values; rotating the value
+	// itself stays admin-only (above).
+	routeAuth(http.MethodPut, "/api/v1/applications/{id}/secrets/{name}/bound-values", editorImportAccess(resolveApplicationProjectID, 65536)),
 	routeAuth(http.MethodPost, "/api/v1/scripts/validate", accessRequirement{GlobalRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveScriptCreateProjectID}),
 	routeAuth(http.MethodPost, "/api/v1/scripts/validation-context", accessRequirement{GlobalRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleViewer, RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveScriptCreateProjectID}),
 	routeAuth(http.MethodPost, "/api/v1/scripts/secret-bindings/apply", editorProjectAccess(resolveScriptCreateProjectID)),
