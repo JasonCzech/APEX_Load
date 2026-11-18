@@ -28,7 +28,7 @@ export interface ProxyCredentialSecretRef {
   path: string
 }
 
-const SECRET_TEMPLATE = /\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})\s*\}\}/g
+const SECRET_TEMPLATE = /\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})(?::[A-Za-z][A-Za-z0-9_]{0,31})?\s*\}\}/g
 const FIELDS: readonly ProxyCredentialField[] = ['username', 'password']
 
 /** A project secret name as the controller compares it (upper case, `.`/`-` as `_`). */

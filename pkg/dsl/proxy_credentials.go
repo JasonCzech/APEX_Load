@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/credential"
 )
 
 // Proxy credential fields, spelled as the slash paths the engine's executable
@@ -197,6 +199,11 @@ type ProxyCredentialSecretReference struct {
 	Active bool
 	// ModeLabel is the HTTP proxy mode label; empty for a browser reference.
 	ModeLabel string
+	// BoundValue is the bound value name for a {{secret.NAME:field}}
+	// reference (Name is then "NAME:field"); empty for a secret value.
+	BoundValue string
+	// SecretName is the secret part of Name as written.
+	SecretName string
 }
 
 var proxySecretTemplatePattern = regexp.MustCompile(`\{\{([^{}\r\n]+)\}\}`)
@@ -241,11 +248,15 @@ func ProxyCredentialSecretReferences(script *Script) []ProxyCredentialSecretRefe
 			}
 			seen[name] = struct{}{}
 			ref := ProxyCredentialSecretReference{
-				Name:    name,
-				Path:    field.path,
-				Browser: field.browser,
-				Field:   field.field,
-				Active:  field.active,
+				Name:       name,
+				Path:       field.path,
+				Browser:    field.browser,
+				Field:      field.field,
+				Active:     field.active,
+				SecretName: name,
+			}
+			if secretName, boundValue, bound := strings.Cut(name, credential.BoundValueSeparator); bound {
+				ref.SecretName, ref.BoundValue = secretName, strings.ToLower(boundValue)
 			}
 			if !field.browser {
 				ref.ModeLabel = modeLabel
@@ -268,6 +279,12 @@ func (r ProxyCredentialSecretReference) BlockerTitle() string {
 // BlockerDetail is the body of the blocker shown when this active proxy
 // credential's secret is not bound.
 func (r ProxyCredentialSecretReference) BlockerDetail() string {
+	if r.BoundValue != "" {
+		if r.Browser {
+			return fmt.Sprintf("The browser proxy %s uses the bound value %s of the secret %s, which is not set. Add it to the secret, or clear the browser proxy server.", r.Field, r.BoundValue, r.SecretName)
+		}
+		return fmt.Sprintf("The proxy %s uses the bound value %s of the secret %s, which is not set. Add it to the secret, or change Proxy mode to No proxy, System or PAC.", r.Field, r.BoundValue, r.SecretName)
+	}
 	if r.Browser {
 		return fmt.Sprintf("The browser proxy %s uses the secret %s, which is not bound to a project secret. Bind a project secret to it, or clear the browser proxy server.", r.Field, r.Name)
 	}

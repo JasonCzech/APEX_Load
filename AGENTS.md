@@ -172,7 +172,7 @@ protocol and cannot be executed.
 
 ## Script DSL
 JSON-based. Template namespaces: `{{run.id}}` (managed test ID), `{{env.KEY}}`, `{{data.source.col}}`, `{{var.name}}`,
-`{{param.name}}`, `{{secret.name}}`, `{{file.name}}`, plus built-in functions under `{{fn.*}}`/`{{fake.*}}`
+`{{param.name}}`, `{{secret.name}}` (and a secret's plain bound value, `{{secret.name:field}}`), `{{file.name}}`, plus built-in functions under `{{fn.*}}`/`{{fake.*}}`
 (e.g. `fn.uuid()`, `fn.timestamp.unix()`, `fn.timestamp.iso8601()`, `fn.random(min,max)`, `fn.random_string(n)`, `fake.email()`).
 Sections: config, data_sources, init, actions, teardown.
 The per-action-type contract is declared in the action catalog (`pkg/dsl/catalog*.go`), which drives

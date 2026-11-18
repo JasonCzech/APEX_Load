@@ -27,6 +27,7 @@ import TransactionNameDialog from './TransactionNameDialog'
 import { defaultTransactionName, groupSpan, nestedNameConflict, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransaction, resolveWrapTarget, scriptTransactionNames, wrapInTransaction, type LocationRemap, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
 import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormContext } from './catalogActionFormModel'
 import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
+import { useSecretCatalog } from './useSecretCatalog'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import { AuthorInsertDialog, type InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
@@ -8366,12 +8367,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const inspectorLiveTableContext = useMemo(() => activeInspectorScope?.action.type === 'live_table'
     ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } }, scenarioBindings.byAlias)
     : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioBindings.byAlias, script])
+  // Stored secrets and their bound values, so the picker offers {{secret.NAME:field}}.
+  const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope))
   // What the selected step can reference (slice: references you pick, not type).
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
     const dataAliases = Object.fromEntries(scenarioDataUsage.map(usage => [usage.alias, usage.columns]))
-    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases, linkedColumns: linkedDataPoolColumns })
-  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, linkedDataPoolColumns, scenarioDataUsage, script, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
+    return buildReferenceScope(script, { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined }, { dataAliases, unboundAliases, linkedColumns: linkedDataPoolColumns, secretCatalog })
+  }, [activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, linkedDataPoolColumns, scenarioDataUsage, script, secretCatalog, unboundAliases]) // eslint-disable-line react-hooks/exhaustive-deps
   // The selected step's last replay: each check's and saved value's result, re-checked as they are edited.
   const currentLayoutKey = useMemo(() => replayLayoutKey === null ? null : stepLayoutKey(script), [replayLayoutKey, script])
   // The replay's steps are where they were and the structured script is the one being edited.

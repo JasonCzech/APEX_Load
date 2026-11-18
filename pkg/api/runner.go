@@ -2152,52 +2152,48 @@ func withSecretReferenceMutationCoordinator(coordinator *projectMutationCoordina
 }
 
 func (tr *TestRunner) secretResolverForProject(projectID string) engine.SecretResolver {
+	return tr.secretResolverForLayers(projectID, "")
+}
+
+// secretResolverForLayers resolves a script's secret keys against the
+// application's secrets (when applicationID is set) ahead of the project's,
+// then the read-only environment/Key Vault namespace for secret values.
+// Bound value keys (NAME:field) come only from the row that answers NAME, so
+// an application override without the field never reads the project's.
+func (tr *TestRunner) secretResolverForLayers(projectID, applicationID string) engine.SecretResolver {
+	var projectStore, applicationStore secretstore.Store
+	if tr != nil {
+		projectStore, applicationStore = tr.projectSecretStore, tr.applicationSecretStore
+	}
+	layers := make([]secretstore.ResolverLayer, 0, 2)
+	if applicationID != "" && applicationStore != nil {
+		layers = append(layers, secretstore.ResolverLayer{Store: applicationStore, ScopeID: storage.ApplicationSecretScopeID(applicationID)})
+	}
+	if projectStore != nil {
+		layers = append(layers, secretstore.ResolverLayer{Store: projectStore, ScopeID: projectID})
+	}
+	options := secretstore.ScopedResolverOptions{Fallback: engine.NewProjectSecretResolver(projectID)}
 	if secretBindingEnforcementDisabled() {
 		// Explicitly opted-in development mode keeps secret placeholders runnable
 		// without governed project secret setup. A configured secret always wins,
-		// and ONLY a genuine miss falls back to the placeholder: the store is
-		// probed directly rather than through EngineResolver, because that helper
-		// collapses provider errors (timeout, 5xx, throttling) into the same
-		// ("", false) it returns for a miss. Substituting a fake credential on a
-		// transient failure would be cached for the whole run and silently mask a
-		// real configured secret, so provider errors fail closed instead.
-		var store secretstore.Store
-		if tr != nil {
-			store = tr.projectSecretStore
-		}
-		envFallback := engine.NewProjectSecretResolver(projectID)
-		return engine.CacheSecretResolverForRun(engine.ContextSecretResolverFunc(func(parent context.Context, name string) (string, bool) {
-			if strings.TrimSpace(name) == "" {
-				return "", false
-			}
-			if parent == nil {
-				parent = context.Background()
-			}
-			if store != nil {
-				ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-				value, _, err := store.Get(ctx, projectID, name)
-				cancel()
-				switch {
-				case err == nil:
-					return value, true
-				case !errors.Is(err, secretstore.ErrNotFound):
-					slog.Error("project secret store failed; refusing to substitute a development placeholder",
-						"secret", name, "project_id", projectID, "err", err)
-					return "", false
-				}
-			}
-			if value, ok := engine.ResolveSecret(parent, envFallback, name); ok {
-				return value, true
+		// and ONLY a genuine miss falls back to the placeholder: the scoped
+		// resolver reports a provider error (timeout, 5xx, throttling) as a
+		// failed read, never as a miss, so a fake credential is never cached
+		// over a real configured secret during a transient failure.
+		options.OnMiss = func(key string) (string, bool) {
+			placeholder := "apexload-dev-secret"
+			if _, field, bound, err := engine.ParseSecretReferenceKey(key); err == nil && bound {
+				placeholder = "apexload-dev-" + field
 			}
 			slog.Warn("substituting placeholder for unconfigured project secret",
-				"secret", name, "project_id", projectID, "env", devFakeSecretsEnv)
-			return "apexload-dev-secret", true
-		}))
+				"secret", key, "project_id", projectID, "env", devFakeSecretsEnv)
+			return placeholder, true
+		}
 	}
-	if tr == nil {
-		return engine.CacheSecretResolverForRun(engine.NewProjectSecretResolver(projectID))
+	if len(layers) == 0 && options.OnMiss == nil {
+		return engine.CacheSecretResolverForRun(options.Fallback)
 	}
-	return engine.CacheSecretResolverForRun(secretstore.EngineResolver(tr.projectSecretStore, projectID))
+	return engine.CacheSecretResolverForRun(secretstore.NewScopedResolver(layers, options))
 }
 
 // scriptSecretBinding is where a script's secret references resolve: its
@@ -2264,30 +2260,7 @@ func (tr *TestRunner) secretResolverForBinding(binding scriptSecretBinding) engi
 	if binding.Refused {
 		return engine.SecretResolverFunc(func(string) (string, bool) { return "", false })
 	}
-	project := tr.secretResolverForProject(binding.ProjectID)
-	if binding.ApplicationID == "" {
-		return project
-	}
-	scopeID := storage.ApplicationSecretScopeID(binding.ApplicationID)
-	return engine.CacheSecretResolverForRun(engine.ContextSecretResolverFunc(func(parent context.Context, name string) (string, bool) {
-		if parent == nil {
-			parent = context.Background()
-		}
-		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-		value, _, err := tr.applicationSecretStore.Get(ctx, scopeID, name)
-		cancel()
-		switch {
-		case err == nil:
-			if engine.IsUsableResolvedSecretValue(value) {
-				return value, true
-			}
-			return engine.ResolveSecret(parent, project, name)
-		case errors.Is(err, secretstore.ErrNotFound):
-			return engine.ResolveSecret(parent, project, name)
-		default:
-			return "", false
-		}
-	}))
+	return tr.secretResolverForLayers(binding.ProjectID, binding.ApplicationID)
 }
 
 func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunnerOption) *TestRunner {

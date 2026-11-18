@@ -45,6 +45,7 @@ func (s *Server) scriptSecretStatuses(r *http.Request, script *dsl.Script, names
 		status.Provider, _ = item["provider"].(string)
 		status.Writable, _ = item["writable"].(bool)
 		status.SourceScope, _ = item["source_scope"].(string)
+		status.BoundValues, _ = item["bound_values"].([]secretstore.BoundValue)
 		statuses = append(statuses, status)
 	}
 	return statuses, app.ID, nil
@@ -76,6 +77,7 @@ func (s *Server) applicationSecretCapabilities() map[string]any {
 	}
 	return map[string]any{"provider": provider, "writable": writable,
 		"create_supported": create, "replace_supported": writable,
+		"bound_values_supported":                 supportsSecretBoundValues(s.applicationSecretStore),
 		"source_secret_migration_policy_enabled": false}
 }
 
@@ -117,6 +119,9 @@ func (s *Server) applicationSecretStatuses(ctx context.Context, app *storage.App
 			if err == nil && engine.IsUsableResolvedSecretValue(value) {
 				status["configured"], status["provider"], status["writable"], status["source_scope"] =
 					true, metadata.Provider, metadata.Writable, "application"
+				if len(metadata.BoundValues) > 0 {
+					status["bound_values"] = metadata.BoundValues
+				}
 			} else if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
 				return nil, err
 			}
@@ -127,6 +132,9 @@ func (s *Server) applicationSecretStatuses(ctx context.Context, app *storage.App
 				if err == nil && engine.IsUsableResolvedSecretValue(value) {
 					status["configured"], status["provider"], status["writable"], status["source_scope"] =
 						true, metadata.Provider, metadata.Writable, "project"
+					if len(metadata.BoundValues) > 0 {
+						status["bound_values"] = metadata.BoundValues
+					}
 				} else if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
 					return nil, err
 				}
@@ -250,6 +258,10 @@ func (s *Server) handleCreateApplicationSecrets(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusServiceUnavailable, "no atomic application secret provider is configured")
 		return
 	}
+	if projectSecretInputsHaveBoundValues(inputs) && !supportsSecretBoundValues(s.applicationSecretStore) {
+		writeError(w, http.StatusConflict, secretstore.ErrBoundValuesUnsupported.Error())
+		return
+	}
 	unlock, err := s.acquireSecretReferenceMutation(app.ProjectID)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "secret usage fence is unavailable")
@@ -280,8 +292,8 @@ func (s *Server) handleCreateApplicationSecrets(w http.ResponseWriter, r *http.R
 				"application secret audit is unavailable", input.Name, created)
 			return
 		}
-		metadata, outcome, err := createProjectSecretWithReconciliation(ctx, s.applicationSecretStore,
-			scopeID, input.Name, input.Value, secretActorSubject(s, r))
+		metadata, outcome, err := createProjectSecretWithBoundValuesReconciliation(ctx, s.applicationSecretStore,
+			scopeID, input.Name, input.Value, input.BoundValues, secretActorSubject(s, r))
 		status := "success"
 		if err != nil {
 			status = "failed"
@@ -298,14 +310,16 @@ func (s *Server) handleCreateApplicationSecrets(w http.ResponseWriter, r *http.R
 		}
 		if err != nil {
 			code := http.StatusServiceUnavailable
-			if errors.Is(err, secretstore.ErrAlreadyExists) {
+			message := "application secret could not be created; refresh status before retrying"
+			if boundStatus, boundMessage, ok := boundValuesWriteStatus(err); ok {
+				code, message = boundStatus, boundMessage
+			} else if errors.Is(err, secretstore.ErrAlreadyExists) {
 				code = http.StatusConflict
 			}
 			if len(created) > 0 {
-				writeApplicationSecretPartialFailure(w, code, app,
-					"application secret could not be created; refresh status before retrying", input.Name, created)
+				writeApplicationSecretPartialFailure(w, code, app, message, input.Name, created)
 			} else {
-				writeError(w, code, "application secret could not be created; refresh status before retrying")
+				writeError(w, code, message)
 			}
 			return
 		}
@@ -330,6 +344,11 @@ func (s *Server) handleRotateApplicationSecret(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := validateProjectSecretValue(req.Value); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bound, err := validateRotationBoundValues(name, req)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -364,19 +383,33 @@ func (s *Server) handleRotateApplicationSecret(w http.ResponseWriter, r *http.Re
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), projectSecretMutationBudget)
 	defer cancel()
-	metadata, outcome, err := replaceProjectSecretWithReconciliation(ctx, s.applicationSecretStore,
-		storage.ApplicationSecretScopeID(app.ID), name, req.Value, secretActorSubject(s, r))
+	before := boundValuesBeforeRotation(ctx, s.applicationSecretStore, storage.ApplicationSecretScopeID(app.ID), name, bound)
+	metadata, outcome, err := replaceProjectSecretWithBoundValuesReconciliation(ctx, s.applicationSecretStore,
+		storage.ApplicationSecretScopeID(app.ID), name, req.Value, bound, req.ExpectedBoundValuesRevision, secretActorSubject(s, r))
 	status := "success"
+	details := map[string]any{"application_id": app.ID, "provider": metadata.Provider}
 	if err != nil {
 		status = "failed"
+		if errors.Is(err, secretstore.ErrBoundValuesConflictAfterRotation) {
+			// The value itself was rotated; only the bound values were not saved.
+			details["commit_state"] = "value_committed"
+		}
+	} else {
+		for key, value := range rotationBoundValueChanges(before, bound, metadata) {
+			details[key] = value
+		}
 	}
 	auditErr := s.completeRequiredAuditOperation(r, operationID, "application_secret.rotate", status, outcome,
-		"application_secret", name, app.ProjectID, map[string]any{"application_id": app.ID, "provider": metadata.Provider})
+		"application_secret", name, app.ProjectID, details)
 	if auditErr != nil {
 		writeProjectSecretAuditUnavailable(w)
 		return
 	}
 	if err != nil {
+		if boundStatus, boundMessage, ok := boundValuesWriteStatus(err); ok {
+			writeError(w, boundStatus, boundMessage)
+			return
+		}
 		code := http.StatusServiceUnavailable
 		if errors.Is(err, secretstore.ErrNotFound) {
 			code = http.StatusNotFound

@@ -363,7 +363,7 @@ func splitURLUserinfo(raw string) (string, string, bool) {
 	if at < 0 {
 		return "", "", false
 	}
-	username, password, found := strings.Cut(authority[:at], ":")
+	username, password, found := cutOutsideTemplates(authority[:at], ':')
 	if !found {
 		return "", "", false
 	}
@@ -601,4 +601,24 @@ func actionCredentialCompositeSurfaces(
 		})
 	}
 	return surfaces
+}
+
+// cutOutsideTemplates is strings.Cut at the first sep that is not inside a
+// {{...}} template, so a bound value reference such as
+// {{secret.LOGIN:username}} in a URL user name is not split at its ":".
+func cutOutsideTemplates(value string, sep byte) (before, after string, found bool) {
+	depth := 0
+	for index := 0; index < len(value); index++ {
+		switch {
+		case strings.HasPrefix(value[index:], "{{"):
+			depth++
+			index++
+		case depth > 0 && strings.HasPrefix(value[index:], "}}"):
+			depth--
+			index++
+		case depth == 0 && value[index] == sep:
+			return value[:index], value[index+1:], true
+		}
+	}
+	return value, "", false
 }

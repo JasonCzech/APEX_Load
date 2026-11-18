@@ -76,7 +76,9 @@ func containsPlatformSecretReference(raw string) bool {
 		return false
 	}
 	for _, token := range templatePattern.FindAllString(raw, -1) {
-		if strings.HasPrefix(strings.TrimSpace(token[2:len(token)-2]), "secret.") {
+		// A bound value ({{secret.NAME:field}}) is plain: it does not make a
+		// credential half platform-managed.
+		if isSecretValueExpression(token[2 : len(token)-2]) {
 			return true
 		}
 	}
@@ -96,10 +98,50 @@ func runtimeProtocolAuthCompositeValues(script *dsl.Script, resolver SecretResol
 		return nil
 	}
 	config := buildProtoConfigWithSecretResolver(script, resolver)
-	return appendPlatformManagedCompositeValues(
+	values := appendPlatformManagedCompositeValues(
 		make([]string, 0, 8),
 		scriptCredentialCompositeSurfaces(script, config)...,
 	)
+	return withoutBareBoundValues(script, resolver, values)
+}
+
+// withoutBareBoundValues drops registered values that are exactly a resolved
+// bound value ({{secret.NAME:field}}): bound values are plain, and a surface
+// that registers every component of a store-sourced field (a connection
+// string's query values, say) must not turn one into a mask. Combined forms
+// that contain a bound value (user:password, Basic ...) are kept, and so is a
+// value that is also a referenced secret's value.
+func withoutBareBoundValues(script *dsl.Script, resolver SecretResolver, values []string) []string {
+	if resolver == nil || len(values) == 0 {
+		return values
+	}
+	boundKeys, err := ReferencedSecretBoundValues(script)
+	if err != nil || len(boundKeys) == 0 {
+		return values
+	}
+	bound := make(map[string]struct{}, len(boundKeys))
+	for _, key := range boundKeys {
+		if value, ok := resolver.Resolve(key); ok && value != "" {
+			bound[value] = struct{}{}
+		}
+	}
+	if names, err := ReferencedSecretNames(script); err == nil {
+		for _, name := range names {
+			if value, ok := resolver.Resolve(name); ok {
+				delete(bound, value)
+			}
+		}
+	}
+	if len(bound) == 0 {
+		return values
+	}
+	kept := values[:0:0]
+	for _, value := range values {
+		if _, plain := bound[value]; !plain {
+			kept = append(kept, value)
+		}
+	}
+	return kept
 }
 
 // runtimeActionCompositeValues returns the composite credential spellings

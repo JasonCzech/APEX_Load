@@ -1,6 +1,16 @@
 import type { ScriptDefinition } from './scripts'
 import type { SecretBindingRequirement } from './scriptImports'
 
+/**
+ * A named, non-secret value stored with a secret, such as the user name that
+ * belongs to a password. Scripts read one as `{{secret.NAME:field}}`. Bound
+ * values are plain: listed in clear and shown in run evidence.
+ */
+export interface SecretBoundValue {
+  name: string
+  value: string
+}
+
 export interface ProjectSecretMetadata {
   name: string
   provider: string
@@ -8,6 +18,8 @@ export interface ProjectSecretMetadata {
   created_at?: string
   updated_at?: string
   created_by?: string
+  bound_values?: SecretBoundValue[]
+  bound_values_revision?: string
 }
 
 export interface ProjectSecretStatus {
@@ -16,6 +28,7 @@ export interface ProjectSecretStatus {
   provider?: string
   writable?: boolean
   source_scope?: 'project' | 'application'
+  bound_values?: SecretBoundValue[]
 }
 
 export interface ProjectSecretCapabilities {
@@ -23,6 +36,7 @@ export interface ProjectSecretCapabilities {
   writable: boolean
   create_supported: boolean
   replace_supported: boolean
+  bound_values_supported?: boolean
   source_secret_migration_policy_enabled: boolean
 }
 
@@ -42,6 +56,7 @@ export interface ProjectSecretStatusesResponse {
 export interface ProjectSecretWrite {
   name: string
   value: string
+  bound_values?: SecretBoundValue[]
   expected_usage?: {
     usage_revision: string
     exclusive_script_id?: string
@@ -83,6 +98,8 @@ export interface ProjectSecretUsage {
 export interface ScriptSecretBinding extends ProjectSecretStatus {
   occurrence_count: number
   locations: string[]
+  /** Bound value names the script reads through {{secret.NAME:field}}. */
+  referenced_bound_values?: string[]
 }
 
 export interface ScriptSecretStatus {
@@ -92,9 +109,28 @@ export interface ScriptSecretStatus {
   required: string[]
   configured: string[]
   missing: string[]
+  /** NAME:field keys a run reads, and those the answering secret lacks. */
+  required_bound_values?: string[]
+  missing_bound_values?: string[]
   secrets: ProjectSecretStatus[]
   capabilities: ProjectSecretCapabilities
   bindings?: ScriptSecretBinding[]
+}
+
+/** Options for rotating a secret; bound_values replaces them in the same write. */
+export interface SecretRotationOptions {
+  expected_usage_revision?: string
+  acknowledge_shared_usage?: boolean
+  bound_values?: SecretBoundValue[]
+  expected_bound_values_revision?: string
+}
+
+/** Body of PUT .../secrets/{name}/bound-values (full replacement). */
+export interface SecretBoundValuesUpdate {
+  bound_values: SecretBoundValue[]
+  expected_bound_values_revision: string
+  expected_usage_revision?: string
+  acknowledge_shared_usage?: boolean
 }
 
 export interface RebindScriptSecretReferenceResponse {

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react'
 
 import { Application, LoadComparisonRequestOptions, LoadComparisonResponse, LoadComparisonScope, Release, ReleaseTrend } from '../../types'
-import type { ProjectSecretStatusesResponse, ProjectSecretUsage, ProjectSecretsResponse, ProjectSecretsWriteResponse, ProjectSecretWrite } from '../../types/secrets'
+import type { ProjectSecretStatusesResponse, ProjectSecretUsage, ProjectSecretsResponse, ProjectSecretsWriteResponse, ProjectSecretWrite, SecretBoundValuesUpdate, SecretRotationOptions } from '../../types/secrets'
 import { apiFetch, request } from '../apiClient'
 import { withCallOptions, type ApiCallOptions } from './requestOptions'
 
@@ -41,9 +41,14 @@ export function useApplicationApi() {
       method: 'POST', body: JSON.stringify({ secrets }), timeoutMs: 15000,
     }, options)), [])
   const rotateApplicationSecret = useCallback(
-    (id: string, name: string, value: string, usage?: { expected_usage_revision?: string; acknowledge_shared_usage?: boolean }, options?: ApiCallOptions) =>
+    (id: string, name: string, value: string, usage?: SecretRotationOptions, options?: ApiCallOptions) =>
       request<ProjectSecretsWriteResponse>(`/applications/${encodeURIComponent(id)}/secrets/${encodeURIComponent(name)}`, withCallOptions({
         method: 'PUT', body: JSON.stringify({ value, ...usage }), timeoutMs: 15000,
+      }, options)), [])
+  const updateApplicationSecretBoundValues = useCallback(
+    (id: string, name: string, update: SecretBoundValuesUpdate, options?: ApiCallOptions) =>
+      request<ProjectSecretsWriteResponse>(`/applications/${encodeURIComponent(id)}/secrets/${encodeURIComponent(name)}/bound-values`, withCallOptions({
+        method: 'PUT', body: JSON.stringify(update), timeoutMs: 15000,
       }, options)), [])
   const listApplications = useCallback((projectId?: string, options?: ApiCallOptions) => {
     const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
@@ -110,6 +115,7 @@ export function useApplicationApi() {
       getApplicationSecretUsage,
       createApplicationSecrets,
       rotateApplicationSecret,
+      updateApplicationSecretBoundValues,
       createApplication,
       updateApplication,
       deleteApplication,
@@ -122,6 +128,6 @@ export function useApplicationApi() {
       getLoadComparison,
       deleteRelease,
     }),
-    [listApplications, listApplicationSecrets, getApplicationSecretStatuses, getApplicationSecretUsage, createApplicationSecrets, rotateApplicationSecret, createApplication, updateApplication, deleteApplication, listReleases, createRelease, updateRelease, archiveRelease, downloadReleaseTrend, getReleaseTrend, getLoadComparison, deleteRelease],
+    [listApplications, listApplicationSecrets, getApplicationSecretStatuses, getApplicationSecretUsage, createApplicationSecrets, rotateApplicationSecret, updateApplicationSecretBoundValues, createApplication, updateApplication, deleteApplication, listReleases, createRelease, updateRelease, archiveRelease, downloadReleaseTrend, getReleaseTrend, getLoadComparison, deleteRelease],
   )
 }

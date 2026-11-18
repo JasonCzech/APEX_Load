@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jasonczech/apexload/pkg/convert/credentialpolicy"
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/dslwalk"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -208,12 +209,18 @@ func ReserveExistingSecretNames(raw any, registry *SecretSuggestionRegistry) {
 	if err := json.Unmarshal(payload, &script); err != nil {
 		return
 	}
-	names, err := engine.ReferencedSecretNames(&script)
+	// A secret referenced only through one of its bound values
+	// ({{secret.NAME:field}}) exists too: never suggest its name for a new
+	// imported credential.
+	keys, err := engine.ReferencedSecretResolutionKeys(&script)
 	if err != nil {
 		return
 	}
-	for _, name := range names {
-		registry.Reserve(name)
+	for _, key := range keys {
+		if name, _, bound := strings.Cut(key, credential.BoundValueSeparator); bound {
+			key = name
+		}
+		registry.Reserve(key)
 	}
 }
 

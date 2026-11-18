@@ -1,3 +1,5 @@
+import SecretBoundValuesEditor from './SecretBoundValuesEditor'
+import { boundValueDraftsIssue, toBoundValues, type BoundValueDraft } from './secretBoundValues'
 import DialogLayer from './ux/DialogLayer'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -44,6 +46,19 @@ interface Props {
 }
 
 type BindingRow = ScriptSecretBinding & { usage?: ProjectSecretUsage }
+
+/** The bound value names this draft reads that the configured secret does not hold. */
+function missingBoundValueNames(binding: BindingRow): string[] {
+  const referenced = binding.referenced_bound_values || []
+  if (!binding.configured) return referenced
+  const held = new Set((binding.bound_values || []).map(item => item.name))
+  return referenced.filter(name => !held.has(name))
+}
+
+/** Bound value rows for a new secret, prefilled with the names the draft reads. */
+function defaultNewBoundValues(binding: BindingRow): BoundValueDraft[] {
+  return (binding.referenced_bound_values || []).map(name => ({ id: `${binding.name}-${name}`, name, value: '' }))
+}
 type BindMode = 'existing' | 'create'
 
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -179,11 +194,13 @@ export default function ScriptSecretBindingsDialog({
   const [newNames, setNewNames] = useState<Record<string, string>>({})
   // Write-only: a typed value lives here only until its create succeeds.
   const [newValues, setNewValues] = useState<Record<string, string>>({})
+  // Plain bound values to store with a new secret, by reference name.
+  const [newBoundValues, setNewBoundValues] = useState<Record<string, BoundValueDraft[]>>({})
   const [createSupported, setCreateSupported] = useState<boolean | null>(null)
   const [createForbidden, setCreateForbidden] = useState(false)
   useLayoutEffect(() => {
     setValues({}); setReuseNames({}); setShareAcknowledged({}); setBusyName(''); setMessage('')
-    setBindModes({}); setNewNames({}); setNewValues({}); setCreateSupported(null); setCreateForbidden(false)
+    setBindModes({}); setNewNames({}); setNewValues({}); setNewBoundValues({}); setCreateSupported(null); setCreateForbidden(false)
     setReferencedNames(new Set()); createdNamesRef.current = new Set()
   }, [scriptId, projectId, applicationId])
   useLayoutEffect(() => { setBusyName('') }, [script])
@@ -256,8 +273,10 @@ export default function ScriptSecretBindingsDialog({
           provider: status?.provider || savedBinding?.provider,
           writable: status?.writable ?? savedBinding?.writable,
           source_scope: status?.source_scope,
+          bound_values: status?.bound_values,
           occurrence_count: summary.occurrence_count,
           locations: summary.locations,
+          referenced_bound_values: summary.bound_values,
           usage: usageByName.get(summary.name),
         }
       }))
@@ -439,7 +458,9 @@ export default function ScriptSecretBindingsDialog({
     const name = normalizeNewSecretName(newNames[binding.name] ?? suggestionFor(binding))
     const value = newValues[binding.name] || ''
     const rebind = name !== binding.name
-    if (!value || busyName || !canCreateNew || newNameProblem(binding, name) || (rebind && rebindDisabled)) return
+    const boundDrafts = newBoundValues[binding.name] ?? defaultNewBoundValues(binding)
+    if (!value || busyName || !canCreateNew || newNameProblem(binding, name) || boundValueDraftsIssue(boundDrafts, name) || (rebind && rebindDisabled)) return
+    const boundValues = toBoundValues(boundDrafts)
     const scope = mutationScopeRef.current
     const current = () => mountedRef.current && mutationScopeRef.current === scope
     setBusyName(binding.name)
@@ -482,6 +503,7 @@ export default function ScriptSecretBindingsDialog({
       await create(applicationId || projectId, [{
         name,
         value,
+        ...(boundValues.length ? { bound_values: boundValues } : {}),
         expected_usage: {
           usage_revision: usage.usage_revision,
           ...(!rebind && usage.consumer_count === 1 && thisScriptConsumes ? { exclusive_script_id: scriptId } : {}),
@@ -491,6 +513,7 @@ export default function ScriptSecretBindingsDialog({
       createdNamesRef.current.add(name)
       setNewValues(current => omitKey(current, binding.name))
       setNewNames(current => omitKey(current, binding.name))
+      setNewBoundValues(current => omitKey(current, binding.name))
       if (!current()) return
       if (rebind) {
         const response = await api.rebindScriptSecretReference(script, binding.name, name, authoringBaseline!)
@@ -605,6 +628,12 @@ export default function ScriptSecretBindingsDialog({
                     {binding.provider ? ` · ${binding.provider}` : ''}
                     {binding.source_scope ? ` · ${binding.source_scope} scope` : ''}
                   </p>
+                  {missingBoundValueNames(binding).length > 0 && (
+                    <p className="script-secret-shared-warning">
+                      Missing bound value{missingBoundValueNames(binding).length === 1 ? '' : 's'}: {missingBoundValueNames(binding).join(', ')}
+                      {binding.configured ? '. Add it in Shared assets → Secrets with Edit bound values.' : '. Add it when you create the secret.'}
+                    </p>
+                  )}
                   {shared && (
                     <p className="script-secret-shared-warning">
                       This name is shared by {binding.usage?.consumer_count} scripts. Creating or rotating its value affects all of them.
@@ -753,6 +782,12 @@ export default function ScriptSecretBindingsDialog({
                         referenceName={newName}
                       />
                       {nameProblem && <p id={`${rowId}-new-${index}-problem`} className="settings-error-inline">{nameProblem}</p>}
+                      <SecretBoundValuesEditor
+                        value={newBoundValues[binding.name] ?? defaultNewBoundValues(binding)}
+                        onChange={next => setNewBoundValues(current => ({ ...current, [binding.name]: next }))}
+                        secretName={newName}
+                        disabled={busy}
+                      />
                       {createSharesValue && (
                         <label className="script-secret-impact-acknowledgement">
                           <input
@@ -767,7 +802,8 @@ export default function ScriptSecretBindingsDialog({
                         <button
                           className="btn btn-primary btn-sm"
                           type="button"
-                          disabled={!newValues[binding.name] || Boolean(nameProblem) || Boolean(busyName) || (newNameRebinds && rebindDisabled) || (createSharesValue && !shareAcknowledged[binding.name])}
+                          disabled={!newValues[binding.name] || Boolean(nameProblem) || Boolean(busyName) || (newNameRebinds && rebindDisabled) || (createSharesValue && !shareAcknowledged[binding.name])
+                            || Boolean(boundValueDraftsIssue(newBoundValues[binding.name] ?? defaultNewBoundValues(binding), newName))}
                           onClick={() => { void createNewAndBind(binding) }}
                         >
                           {busy ? 'Creating…' : newNameRebinds ? 'Create and bind' : 'Create value'}

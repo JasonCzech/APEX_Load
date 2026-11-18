@@ -16,7 +16,7 @@ func configureStandaloneConversion(service *Service) {
 	response := ports.Response
 	ports.Response = func(r *http.Request, opts importreview.ScriptImportResponseOptions) map[string]any {
 		body := response(r, opts)
-		body["secret_store"] = map[string]any{"provider": "unavailable", "writable": false, "create_supported": false, "replace_supported": false, "source_secret_migration_policy_enabled": false}
+		body["secret_store"] = map[string]any{"provider": "unavailable", "writable": false, "create_supported": false, "replace_supported": false, "bound_values_supported": false, "source_secret_migration_policy_enabled": false}
 		return body
 	}
 	service.Conversion = ConversionPorts{Drafts: ports, WriteImportResponse: WriteMemoryDraftResponse, ProjectRecordingProfile: func(_, id string) (*recordingprofile.Profile, error) {

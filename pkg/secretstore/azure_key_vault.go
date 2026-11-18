@@ -131,6 +131,7 @@ func (s *AzureKeyVaultStore) Replace(ctx context.Context, projectID, name, value
 		return Metadata{}, ErrMetadataCommit
 	}
 	metadata.CreatedAt = existing.CreatedAt
+	listedBoundValues(&metadata, existing.BoundValuesJSON)
 	return metadata, nil
 }
 
@@ -234,7 +235,7 @@ func (s *AzureKeyVaultStore) Get(ctx context.Context, projectID, name string) (s
 		decoded.Value = ""
 		return "", Metadata{}, err
 	}
-	return decoded.Value, Metadata{
+	metadata := Metadata{
 		ProjectID: managed.ProjectID,
 		Name:      managed.SecretName,
 		Provider:  managed.Provider,
@@ -242,7 +243,13 @@ func (s *AzureKeyVaultStore) Get(ctx context.Context, projectID, name string) (s
 		CreatedAt: managed.CreatedAt,
 		UpdatedAt: managed.UpdatedAt,
 		CreatedBy: managed.CreatedBy,
-	}, nil
+	}
+	if err := applyStoredBoundValues(&metadata, managed.BoundValuesJSON); err != nil {
+		// Fail closed: a script may read these bound values.
+		decoded.Value = ""
+		return "", Metadata{}, errors.New("invalid project secret bound values")
+	}
+	return decoded.Value, metadata, nil
 }
 
 // DiscoverManagedMetadata probes only caller-supplied deterministic names and
@@ -345,7 +352,7 @@ func (s *AzureKeyVaultStore) List(ctx context.Context, projectID string) ([]Meta
 		if record.Provider != keyVaultProvider {
 			continue
 		}
-		result = append(result, Metadata{
+		metadata := Metadata{
 			ProjectID: record.ProjectID,
 			Name:      record.SecretName,
 			Provider:  record.Provider,
@@ -353,7 +360,9 @@ func (s *AzureKeyVaultStore) List(ctx context.Context, projectID string) ([]Meta
 			CreatedAt: record.CreatedAt,
 			UpdatedAt: record.UpdatedAt,
 			CreatedBy: record.CreatedBy,
-		})
+		}
+		listedBoundValues(&metadata, record.BoundValuesJSON)
+		result = append(result, metadata)
 	}
 	return result, nil
 }

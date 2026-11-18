@@ -706,6 +706,12 @@ const FeatureSecretBundleV1 = "secret_bundle_v1"
 // omits a referenced name.
 const FeatureSecretBundleRequiredOnlyV1 = "secret_bundle_required_only_v1"
 
+// FeatureSecretBundleBoundValuesV1 means AssignWork accepts bound value keys
+// (NAME:field) in the secret bundle: the plain values stored with a secret
+// that a script reads as {{secret.NAME:field}}. They are resolved like
+// secrets but never registered as redaction material.
+const FeatureSecretBundleBoundValuesV1 = "secret_bundle_bound_values_v1"
+
 // FeatureMessageDetailCaptureV1 means the generator honors deterministic
 // per-execution success-capture hints and enforces cumulative item/byte budgets
 // in its archive recorder.

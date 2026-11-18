@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 )
@@ -21,7 +23,11 @@ const (
 	maxSecretUsagePageSize     = 200
 )
 
-var exactScriptSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}`)
+// exactScriptSecretReferencePattern matches {{secret.NAME}} and the bound
+// value form {{secret.NAME:field}}. Group 1 is the secret name, group 2 the
+// bound value name (empty for a value reference). A bound value reference
+// counts as a reference to, and its script as a consumer of, NAME.
+var exactScriptSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)(?::(` + credential.BoundValueNameInputPattern + `))?\s*\}\}`)
 
 type scriptSecretReferenceLocation struct {
 	Name string
@@ -35,6 +41,9 @@ type scriptSecretBindingDetail struct {
 	Writable        bool     `json:"writable,omitempty"`
 	OccurrenceCount int      `json:"occurrence_count"`
 	Locations       []string `json:"locations"`
+	// ReferencedBoundValues are the bound value names the script reads
+	// through {{secret.NAME:field}}.
+	ReferencedBoundValues []string `json:"referenced_bound_values,omitempty"`
 }
 
 type projectSecretConsumer struct {
@@ -228,9 +237,19 @@ func scriptSecretBindingDetails(script *dsl.Script, statuses []projectSecretStat
 		}
 		locationsByName[location.Name][location.Path] = struct{}{}
 	}
+	if keys, err := engine.ReferencedSecretBoundValues(script); err == nil {
+		for _, key := range keys {
+			name, field, bound, parseErr := engine.ParseSecretReferenceKey(key)
+			if parseErr != nil || !bound || byName[name] == nil || slices.Contains(byName[name].ReferencedBoundValues, field) {
+				continue
+			}
+			byName[name].ReferencedBoundValues = append(byName[name].ReferencedBoundValues, field)
+		}
+	}
 	result := make([]scriptSecretBindingDetail, 0, len(byName))
 	for _, status := range statuses {
 		detail := byName[status.Name]
+		sort.Strings(detail.ReferencedBoundValues)
 		for path := range locationsByName[status.Name] {
 			detail.Locations = append(detail.Locations, path)
 		}
@@ -384,12 +403,17 @@ func walkScriptSecretJSON(value any, path string, root, dedicatedField bool, vis
 func replaceSecretReferencesInString(value, path string, visit func(path, name string) string) string {
 	return exactScriptSecretReferencePattern.ReplaceAllStringFunc(value, func(reference string) string {
 		match := exactScriptSecretReferencePattern.FindStringSubmatch(reference)
-		if len(match) != 2 {
+		if len(match) != 3 {
 			return reference
 		}
 		updated := visit(path, match[1])
 		if updated == match[1] {
 			return reference
+		}
+		if match[2] != "" {
+			// Rebinding keeps the bound value name: {{secret.OLD:f}} becomes
+			// {{secret.NEW:f}}, whether or not NEW has that bound value yet.
+			return "{{secret." + updated + credential.BoundValueSeparator + match[2] + "}}"
 		}
 		return "{{secret." + updated + "}}"
 	})

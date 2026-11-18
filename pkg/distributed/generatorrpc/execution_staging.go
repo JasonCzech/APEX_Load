@@ -1195,11 +1195,11 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 	// secret_bundle_required_only_v1 still receive them. Staging demands only
 	// the required names (engine.RequiredSecretNames) and admits any
 	// referenced name, but no name the script does not reference.
-	referencedSecrets, err := engine.ReferencedSecretNames(&script)
+	referencedSecrets, err := engine.ReferencedSecretResolutionKeys(&script)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "inspect script secret references")
 	}
-	requiredSecrets, err := engine.RequiredSecretNames(&script)
+	requiredSecrets, err := engine.RequiredSecretResolutionKeys(&script)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "inspect script secret references")
 	}

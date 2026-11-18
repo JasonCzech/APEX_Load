@@ -1,0 +1,157 @@
+import type { SecretBoundValue } from '../types/secrets'
+
+// Bound values are named, non-secret values stored with a secret, such as the
+// user name that belongs to a password. Scripts read one as
+// {{secret.NAME:field}}. These rules mirror the controller's
+// (pkg/credential/bound_values.go, pkg/secretstore/bound_values.go); the
+// controller stays authoritative and returns the same wording.
+
+export const MAX_BOUND_VALUES = 16
+export const MAX_BOUND_VALUE_BYTES = 1024
+export const BOUND_VALUE_SEPARATOR = ':'
+
+const boundValueNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
+const secretNamePattern = /^[A-Za-z0-9_.-]{1,249}$/
+const reservedBoundValueNames = new Set(['value', 'secret', 'name'])
+// Credential words refused anywhere in a name, run together or not.
+const credentialWords = [
+  'accesskey', 'apikey', 'bearer', 'cookie', 'credential', 'jwt', 'passcode', 'passphrase',
+  'passwd', 'password', 'privatekey', 'privkey', 'saskey', 'secret', 'signature', 'token',
+]
+// Credential words refused as a whole word (api_key, session_id, auth).
+const credentialWholeWords = new Set([
+  'auth', 'authorization', 'clientsecret', 'csrf', 'dsn', 'pass', 'pw', 'pwd', 'sas', 'session', 'sessionid', 'sid', 'xsrf',
+])
+const credentialSuffixes = ['pwd', 'pass', 'pin', 'otp']
+
+/** One editable bound value row; `id` keeps React keys stable while typing. */
+export interface BoundValueDraft {
+  id: string
+  name: string
+  value: string
+}
+
+let draftSequence = 0
+
+export function newBoundValueDraft(name = '', value = ''): BoundValueDraft {
+  draftSequence += 1
+  return { id: `bound-value-${draftSequence}`, name, value }
+}
+
+export function boundValueDrafts(values: SecretBoundValue[] | undefined): BoundValueDraft[] {
+  return (values || []).map(item => newBoundValueDraft(item.name, item.value))
+}
+
+function normalizedWords(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+}
+
+/** True when a bound value name reads like a credential, which must be its own secret. */
+export function credentialLikeBoundValueName(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (normalized === 'tokenurl' || normalized.endsWith('tokenendpointurl') || normalized === 'sharedaccesskeyname') return false
+  if (credentialWords.some(word => normalized.includes(word))) return true
+  if (credentialSuffixes.some(suffix => normalized.endsWith(suffix))) return true
+  const words = normalizedWords(name)
+  for (let start = 0; start < words.length; start += 1) {
+    let combined = ''
+    for (let end = start; end < words.length && end < start + 3; end += 1) {
+      combined += words[end]
+      if (credentialWholeWords.has(combined)) return true
+    }
+  }
+  return false
+}
+
+/** The controller's message for a bound value name, or '' when it is accepted. */
+export function boundValueNameIssue(raw: string): string {
+  const name = raw.trim()
+  if (!boundValueNamePattern.test(name)) return 'Bound value name must start with a letter and contain 1-32 letters, digits, or underscores.'
+  const lower = name.toLowerCase()
+  if (reservedBoundValueNames.has(lower)) return `Bound value name "${lower}" is reserved; choose another name.`
+  if (credentialLikeBoundValueName(name)) return `Bound value "${lower}" looks like a credential; bound values are shown in clear, so store it as its own secret.`
+  return ''
+}
+
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length
+}
+
+/** The controller's message for a bound value, or '' when it is accepted. */
+export function boundValueValueIssue(name: string, value: string): string {
+  const label = name.trim().toLowerCase() || 'value'
+  const bytes = byteLength(value)
+  if (bytes === 0 || bytes > MAX_BOUND_VALUE_BYTES) return `Bound value "${label}" must contain 1-${MAX_BOUND_VALUE_BYTES} bytes.`
+  if (value !== value.trim()) return `Bound value "${label}" cannot start or end with whitespace.`
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return `Bound value "${label}" cannot contain control characters.`
+  if (value.toLowerCase() === '[redacted]') return `Bound value "${label}" cannot be the [REDACTED] sentinel.`
+  return ''
+}
+
+function isBlankDraft(draft: BoundValueDraft): boolean {
+  return !draft.name.trim() && !draft.value
+}
+
+/** The first problem with a set of drafts, or '' when they can be saved. Blank rows are ignored. */
+export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = ''): string {
+  const filled = drafts.filter(draft => !isBlankDraft(draft))
+  if (filled.length > MAX_BOUND_VALUES) return `A secret can carry at most ${MAX_BOUND_VALUES} bound values.`
+  const seen = new Set<string>()
+  for (const draft of filled) {
+    const nameIssue = boundValueNameIssue(draft.name)
+    if (nameIssue) return nameIssue
+    const name = draft.name.trim().toLowerCase()
+    if (seen.has(name)) return `Bound value "${name}" is listed more than once.`
+    seen.add(name)
+    const valueIssue = boundValueValueIssue(name, draft.value)
+    if (valueIssue) return valueIssue
+    if (secretName && secretName.length + 1 + name.length > 249) {
+      return `Secret name and bound value name "${name}" together exceed 249 characters.`
+    }
+  }
+  return ''
+}
+
+/** Canonical bound values: lower-case names, sorted, blank rows dropped. */
+export function toBoundValues(drafts: BoundValueDraft[]): SecretBoundValue[] {
+  return drafts
+    .filter(draft => !isBlankDraft(draft))
+    .map(draft => ({ name: draft.name.trim().toLowerCase(), value: draft.value }))
+    .sort((left, right) => left.name.localeCompare(right.name))
+}
+
+export function sameBoundValues(left: SecretBoundValue[] | undefined, right: SecretBoundValue[] | undefined): boolean {
+  return JSON.stringify(left || []) === JSON.stringify(right || [])
+}
+
+/** A secret reference target split into its secret name and optional bound value name. */
+export interface SecretReferenceTarget {
+  name: string
+  field?: string
+}
+
+/**
+ * Parses the text after "secret." in a template: NAME or NAME:field. Returns
+ * null for anything the controller would refuse (whitespace around the
+ * separator, a second separator, an empty half).
+ */
+export function parseSecretReferenceTarget(raw: string): SecretReferenceTarget | null {
+  const target = raw.trim()
+  const separator = target.indexOf(BOUND_VALUE_SEPARATOR)
+  if (separator < 0) return secretNamePattern.test(target) ? { name: target } : null
+  const name = target.slice(0, separator)
+  const field = target.slice(separator + 1)
+  if (field.includes(BOUND_VALUE_SEPARATOR) || !secretNamePattern.test(name) || !boundValueNamePattern.test(field)) return null
+  if (target.length > 249) return null
+  return { name, field: field.toLowerCase() }
+}
+
+/** The script reference for one bound value of a secret. */
+export function secretBoundValueReference(secretName: string, field: string): string {
+  return `{{secret.${secretName}${BOUND_VALUE_SEPARATOR}${field}}}`
+}

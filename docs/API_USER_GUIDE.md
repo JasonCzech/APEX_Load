@@ -647,7 +647,12 @@ Row `status` is free text; rows whose status is `consumed`, `used`, `disabled`, 
 - `POST /api/v1/projects/{id}/secrets` — Create secrets
 - `POST /api/v1/projects/{id}/secrets/status` — Check secret status
 - `PUT /api/v1/projects/{id}/secrets/{name}` — Rotate a secret
+- `PUT /api/v1/projects/{id}/secrets/{name}/bound-values` — Replace a secret's bound values
 - `GET /api/v1/projects/{id}/secrets/{name}/usage` — Where a secret is used
+
+A secret can carry up to 16 **bound values**: named, non-secret values stored with it, such as the user name that belongs to a password. Send them as `bound_values: [{"name": "username", "value": "svc_load"}]` on a create item. Names start with a letter and hold up to 32 letters, digits or underscores; they are case-insensitive and returned lower-case. `value`, `secret` and `name` are reserved, and a name that looks like a credential (`password`, `token`, `api_key`, …) is refused, because bound values are not encrypted and are returned in clear by the list and status endpoints. Each value is 1–1024 bytes with no control characters and no leading or trailing whitespace.
+
+List, create and rotate responses return a secret's `bound_values` and its `bound_values_revision`. To change only the bound values, send `PUT …/secrets/{name}/bound-values` with the full new list and the `expected_bound_values_revision` you read; a stale revision returns 409. This route is open to editors (rotating the value stays admin-only) and follows rotation's shared-usage rule: when more than one script consumes the secret, send the current `expected_usage_revision` and `acknowledge_shared_usage: true`. An admin can also send `bound_values` and `expected_bound_values_revision` with a rotation so the value and its bound values change in one write; without them, rotation keeps the bound values. `PUT /api/v1/applications/{id}/secrets/{name}/bound-values` works the same way for application secrets; only a secret stored in the application can be edited there, so override an inherited project secret first.
 
 Secret writes are intentionally unavailable to service accounts even when the account has broad roles; use an authorized human workflow and audit the result. A partial batch failure can report already-created entries, the failed entry, and unattempted entries, so clients should read the response and refresh status before retrying.
 

@@ -1357,7 +1357,7 @@ func (vu *VUser) noteTransformedBodySpellings(token, actual string, spell func(s
 	}
 	set := &vu.transformedBodySpellings
 	expr := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(token, "{{"), "}}"))
-	if strings.HasPrefix(expr, "secret.") {
+	if isSecretValueExpression(expr) {
 		set.add(actual, true, spell)
 		return
 	}
@@ -1520,9 +1520,12 @@ func (vu *VUser) interpolateWithSecretsPolicyBounded(s string, transform func(in
 		} else if vu.recordUnresolvedVariables && strings.HasPrefix(expr, "var.") {
 			vu.noteUnresolvedVariable(strings.TrimSpace(strings.TrimPrefix(expr, "var.")))
 		}
-		if strings.HasPrefix(expr, "secret.") {
+		if isSecretValueExpression(expr) {
 			hasRedaction = true
 			redactedValue = "[REDACTED]"
+		} else if strings.HasPrefix(expr, "secret.") {
+			// A bound value ({{secret.NAME:field}}) is plain: its redacted
+			// twin is the resolved value itself.
 		} else if strings.HasPrefix(expr, "file.") {
 			hasRedaction = true
 			if resolvedOK {

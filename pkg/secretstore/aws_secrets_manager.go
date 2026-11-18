@@ -176,6 +176,7 @@ func (s *AwsSecretsManagerStore) Replace(ctx context.Context, projectID, name, v
 		return Metadata{}, ErrMetadataCommit
 	}
 	metadata.CreatedAt = existing.CreatedAt
+	listedBoundValues(&metadata, existing.BoundValuesJSON)
 	return metadata, nil
 }
 
@@ -261,7 +262,7 @@ func (s *AwsSecretsManagerStore) Get(ctx context.Context, projectID, name string
 		decoded.SecretString = ""
 		return "", Metadata{}, err
 	}
-	return decoded.SecretString, Metadata{
+	metadata := Metadata{
 		ProjectID: managed.ProjectID,
 		Name:      managed.SecretName,
 		Provider:  managed.Provider,
@@ -269,7 +270,13 @@ func (s *AwsSecretsManagerStore) Get(ctx context.Context, projectID, name string
 		CreatedAt: managed.CreatedAt,
 		UpdatedAt: managed.UpdatedAt,
 		CreatedBy: managed.CreatedBy,
-	}, nil
+	}
+	if err := applyStoredBoundValues(&metadata, managed.BoundValuesJSON); err != nil {
+		// Fail closed: a script may read these bound values.
+		decoded.SecretString = ""
+		return "", Metadata{}, errors.New("invalid project secret bound values")
+	}
+	return decoded.SecretString, metadata, nil
 }
 
 // DiscoverManagedMetadata probes only caller-supplied deterministic names and
@@ -363,7 +370,7 @@ func (s *AwsSecretsManagerStore) List(ctx context.Context, projectID string) ([]
 		if record.Provider != secretsManagerProvider {
 			continue
 		}
-		result = append(result, Metadata{
+		metadata := Metadata{
 			ProjectID: record.ProjectID,
 			Name:      record.SecretName,
 			Provider:  record.Provider,
@@ -371,7 +378,9 @@ func (s *AwsSecretsManagerStore) List(ctx context.Context, projectID string) ([]
 			CreatedAt: record.CreatedAt,
 			UpdatedAt: record.UpdatedAt,
 			CreatedBy: record.CreatedBy,
-		})
+		}
+		listedBoundValues(&metadata, record.BoundValuesJSON)
+		result = append(result, metadata)
 	}
 	return result, nil
 }

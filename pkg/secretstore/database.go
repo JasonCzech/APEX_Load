@@ -42,6 +42,10 @@ func (s *DatabaseStore) Create(ctx context.Context, projectID, name, value, acto
 	if err != nil {
 		return Metadata{}, err
 	}
+	return s.createRecord(record)
+}
+
+func (s *DatabaseStore) createRecord(record *storage.ProjectSecretCipher) (Metadata, error) {
 	created, err := s.Records.CreateProjectSecretCipher(record)
 	if err != nil {
 		return Metadata{}, err
@@ -69,6 +73,8 @@ func (s *DatabaseStore) Replace(ctx context.Context, projectID, name, value, act
 		return Metadata{}, err
 	}
 	record.CreatedAt = existing.CreatedAt
+	// A plain replace keeps the stored bound values.
+	record.BoundValuesJSON = existing.BoundValuesJSON
 	replaced, err := s.Records.ReplaceProjectSecretCipher(record)
 	if err != nil {
 		return Metadata{}, err
@@ -182,6 +188,10 @@ func (s *DatabaseStore) Get(ctx context.Context, projectID, name string) (string
 	if record.Provider != databaseProvider {
 		return "", Metadata{}, errors.New("unsupported encrypted project secret provider")
 	}
+	if _, err := DecodeBoundValues(record.BoundValuesJSON); err != nil {
+		// Fail closed: a script may read these bound values.
+		return "", Metadata{}, errors.New("invalid project secret bound values")
+	}
 	var wrapped keywrap.WrappedKey
 	if err := json.Unmarshal([]byte(record.WrappedKeyJSON), &wrapped); err != nil {
 		return "", Metadata{}, errors.New("invalid wrapped project secret key")
@@ -230,7 +240,7 @@ func (s *DatabaseStore) List(ctx context.Context, projectID string) ([]Metadata,
 	}
 	result := make([]Metadata, 0, len(records))
 	for _, record := range records {
-		result = append(result, Metadata{
+		metadata := Metadata{
 			ProjectID: record.ProjectID,
 			Name:      record.SecretName,
 			Provider:  record.Provider,
@@ -238,7 +248,9 @@ func (s *DatabaseStore) List(ctx context.Context, projectID string) ([]Metadata,
 			CreatedAt: record.CreatedAt,
 			UpdatedAt: record.UpdatedAt,
 			CreatedBy: record.CreatedBy,
-		})
+		}
+		listedBoundValues(&metadata, record.BoundValuesJSON)
+		result = append(result, metadata)
 	}
 	return result, nil
 }
@@ -263,7 +275,7 @@ func secretAAD(projectID, name string) []byte {
 }
 
 func metadataFromRecord(record *storage.ProjectSecretCipher, writable bool) Metadata {
-	return Metadata{
+	metadata := Metadata{
 		ProjectID: record.ProjectID,
 		Name:      record.SecretName,
 		Provider:  record.Provider,
@@ -272,6 +284,8 @@ func metadataFromRecord(record *storage.ProjectSecretCipher, writable bool) Meta
 		UpdatedAt: record.UpdatedAt,
 		CreatedBy: record.CreatedBy,
 	}
+	listedBoundValues(&metadata, record.BoundValuesJSON)
+	return metadata
 }
 
 func zeroBytes(value []byte) {

@@ -1020,8 +1020,9 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 }
 
 func validateCIRequiredProjectSecrets(script *dsl.Script, resolver engine.SecretResolver) error {
-	// Required names only: an inactive proxy credential's secret never blocks.
-	names, err := engine.RequiredSecretNames(script)
+	// Required keys only: an inactive proxy credential's secret never blocks.
+	// Bound value keys (NAME:field) must resolve too.
+	names, err := engine.RequiredSecretResolutionKeys(script)
 	if err != nil {
 		return fmt.Errorf("inspect controller-managed secrets")
 	}

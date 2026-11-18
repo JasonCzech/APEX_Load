@@ -7,6 +7,8 @@ import {
   type ProjectSecretsResponse,
   type ProjectSecretsWriteResponse,
   type ProjectSecretWrite,
+  type SecretBoundValuesUpdate,
+  type SecretRotationOptions,
 } from '../../types/secrets'
 import type { ScenarioDraft, ScenarioDraftSave, ScenarioDraftSummary } from '../../types/scenarioDrafts'
 import type { SharedAssetUsage, SharedAssetUsageKind } from '../../types/sharedAssets'
@@ -123,10 +125,20 @@ export function useProjectApi() {
   )
 
   const rotateProjectSecret = useCallback(
-    (projectId: string, name: string, value: string, usage?: { expected_usage_revision?: string; acknowledge_shared_usage?: boolean }, options?: ApiCallOptions) =>
+    (projectId: string, name: string, value: string, usage?: SecretRotationOptions, options?: ApiCallOptions) =>
       request<ProjectSecretsWriteResponse>(`/projects/${encodeURIComponent(projectId)}/secrets/${encodeURIComponent(name)}`, withCallOptions({
         method: 'PUT',
         body: JSON.stringify({ value, ...usage }),
+        timeoutMs: PROJECT_SECRET_MUTATION_TIMEOUT_MS,
+      }, options)),
+    [],
+  )
+
+  const updateProjectSecretBoundValues = useCallback(
+    (projectId: string, name: string, update: SecretBoundValuesUpdate, options?: ApiCallOptions) =>
+      request<ProjectSecretsWriteResponse>(`/projects/${encodeURIComponent(projectId)}/secrets/${encodeURIComponent(name)}/bound-values`, withCallOptions({
+        method: 'PUT',
+        body: JSON.stringify(update),
         timeoutMs: PROJECT_SECRET_MUTATION_TIMEOUT_MS,
       }, options)),
     [],
@@ -169,11 +181,12 @@ export function useProjectApi() {
       deleteScenarioDraft,
       createProjectSecrets,
       rotateProjectSecret,
+      updateProjectSecretBoundValues,
       listFolders,
       createFolder,
       updateFolder,
       deleteFolder,
     }),
-    [listProjects, createProject, updateProject, deleteProject, listProjectSecrets, getProjectSecretStatuses, getProjectSecretUsage, getSharedAssetUsage, listScenarioDrafts, getScenarioDraft, createScenarioDraft, updateScenarioDraft, deleteScenarioDraft, createProjectSecrets, rotateProjectSecret, listFolders, createFolder, updateFolder, deleteFolder],
+    [listProjects, createProject, updateProject, deleteProject, listProjectSecrets, getProjectSecretStatuses, getProjectSecretUsage, getSharedAssetUsage, listScenarioDrafts, getScenarioDraft, createScenarioDraft, updateScenarioDraft, deleteScenarioDraft, createProjectSecrets, rotateProjectSecret, updateProjectSecretBoundValues, listFolders, createFolder, updateFolder, deleteFolder],
   )
 }

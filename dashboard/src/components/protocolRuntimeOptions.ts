@@ -266,7 +266,7 @@ export function databaseDSNPlaceholder(driver: string | undefined): string {
   return DATABASE_DSN_PLACEHOLDERS.sqlite
 }
 
-const SECRET_TEMPLATE = /\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})\s*\}\}/g
+const SECRET_TEMPLATE = /\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})(?::[A-Za-z][A-Za-z0-9_]{0,31})?\s*\}\}/g
 
 /** Project secret names a value references with {{secret.NAME}}, in order, without duplicates. */
 export function secretReferenceNames(value: unknown): string[] {

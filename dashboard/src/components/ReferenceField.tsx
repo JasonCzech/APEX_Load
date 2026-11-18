@@ -132,7 +132,7 @@ export default function ReferenceField({ value, onChange, field, label, multilin
   const typed = (next: string, caret: number) => {
     onChange(next)
     // Typing after {{ lists references in place, narrowed by what follows.
-    const match = /\{\{([\w.()-]*)$/.exec(next.slice(0, caret))
+    const match = /\{\{([\w.():-]*)$/.exec(next.slice(0, caret))
     setPicker(match && scope ? { mode: 'inline', start: caret - match[0].length, query: match[1] } : null)
   }
 

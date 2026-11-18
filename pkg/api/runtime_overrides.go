@@ -13,14 +13,23 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
 var runtimeOverrideEnvPattern = regexp.MustCompile(`\{\{\s*env\.([^{}\s]+)\s*\}\}`)
-var runtimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}$`)
-var runtimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)\s*\}\}`)
+
+// runtimeOverrideExactSecretPattern matches one whole-value reference to a
+// secret's value or to one of its bound values ({{secret.NAME:field}}).
+// Group 1 is the secret name, group 2 the bound value name (empty for a
+// value reference). A whole-value reference is kept verbatim, never sealed.
+var runtimeOverrideExactSecretPattern = regexp.MustCompile(`^\{\{\s*secret\.(` + engine.LogicalSecretNameInputPattern + `)(?::(` + credential.BoundValueNameInputPattern + `))?\s*\}\}$`)
+
+// runtimeOverrideSecretReferencePattern finds references in text; group 1 is
+// the secret name (a bound value reference names its secret).
+var runtimeOverrideSecretReferencePattern = regexp.MustCompile(`\{\{\s*secret\.\s*(` + engine.LogicalSecretNameInputPattern + `)` + engine.SecretBoundValueSuffixPattern + `\s*\}\}`)
 var runtimeOverrideAnySecretPattern = regexp.MustCompile(`\{\{\s*secret\.`)
 
 const runtimeOverrideSecretPrefix = engine.RuntimeOverrideSecretPrefix

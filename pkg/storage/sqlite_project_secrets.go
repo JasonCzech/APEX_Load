@@ -13,16 +13,18 @@ func (s *SQLiteStore) SaveProjectSecretCipher(secret *ProjectSecretCipher) error
 	_, err := s.db.Exec(`
 		INSERT INTO project_secrets (
 			project_id, secret_name, provider, ciphertext, wrapped_key_json,
-			created_at, updated_at, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			created_at, updated_at, created_by, bound_values_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id, secret_name) DO UPDATE SET
 			provider = excluded.provider,
 			ciphertext = excluded.ciphertext,
 			wrapped_key_json = excluded.wrapped_key_json,
 			updated_at = excluded.updated_at,
-			created_by = excluded.created_by
+			created_by = excluded.created_by,
+			bound_values_json = excluded.bound_values_json
 	`, secret.ProjectID, secret.SecretName, secret.Provider, secret.Ciphertext,
-		secret.WrappedKeyJSON, secret.CreatedAt, secret.UpdatedAt, strings.TrimSpace(secret.CreatedBy))
+		secret.WrappedKeyJSON, secret.CreatedAt, secret.UpdatedAt, strings.TrimSpace(secret.CreatedBy),
+		nullableString(secret.BoundValuesJSON))
 	return err
 }
 
@@ -33,11 +35,12 @@ func (s *SQLiteStore) CreateProjectSecretCipher(secret *ProjectSecretCipher) (bo
 	result, err := s.db.Exec(`
 		INSERT INTO project_secrets (
 			project_id, secret_name, provider, ciphertext, wrapped_key_json,
-			created_at, updated_at, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			created_at, updated_at, created_by, bound_values_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id, secret_name) DO NOTHING
 	`, secret.ProjectID, secret.SecretName, secret.Provider, secret.Ciphertext,
-		secret.WrappedKeyJSON, secret.CreatedAt, secret.UpdatedAt, strings.TrimSpace(secret.CreatedBy))
+		secret.WrappedKeyJSON, secret.CreatedAt, secret.UpdatedAt, strings.TrimSpace(secret.CreatedBy),
+		nullableString(secret.BoundValuesJSON))
 	if err != nil {
 		return false, err
 	}
@@ -49,13 +52,12 @@ func (s *SQLiteStore) ReplaceProjectSecretCipher(secret *ProjectSecretCipher) (b
 	if _, err := s.validateProjectSecretCipher(secret); err != nil {
 		return false, err
 	}
-	result, err := s.db.Exec(`
-		UPDATE project_secrets
-		SET provider = ?, ciphertext = ?, wrapped_key_json = ?,
-		    updated_at = ?, created_by = ?
-		WHERE project_id = ? AND secret_name = ?
-	`, secret.Provider, secret.Ciphertext, secret.WrappedKeyJSON, secret.UpdatedAt,
-		strings.TrimSpace(secret.CreatedBy), secret.ProjectID, secret.SecretName)
+	query, args := replaceSecretRowQuery(`UPDATE project_secrets
+		SET provider = ?, ciphertext = ?, wrapped_key_json = ?, updated_at = ?, created_by = ?`,
+		[]any{secret.Provider, secret.Ciphertext, secret.WrappedKeyJSON, secret.UpdatedAt, strings.TrimSpace(secret.CreatedBy)},
+		`project_id = ? AND secret_name = ?`, []any{secret.ProjectID, secret.SecretName},
+		secret.ReplaceBoundValues, secret.BoundValuesJSON, secret.ExpectedBoundValuesJSON)
+	result, err := s.db.Exec(query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -114,12 +116,13 @@ func (s *SQLiteStore) GetProjectSecretCipher(projectID, secretName string) (*Pro
 	var secret ProjectSecretCipher
 	err := s.db.QueryRow(`
 		SELECT project_id, secret_name, provider, ciphertext, wrapped_key_json,
-		       created_at, updated_at, COALESCE(created_by, '')
+		       created_at, updated_at, COALESCE(created_by, ''), COALESCE(bound_values_json, '')
 		FROM project_secrets
 		WHERE project_id = ? AND secret_name = ?
 	`, strings.TrimSpace(projectID), strings.TrimSpace(secretName)).Scan(
 		&secret.ProjectID, &secret.SecretName, &secret.Provider, &secret.Ciphertext,
 		&secret.WrappedKeyJSON, &secret.CreatedAt, &secret.UpdatedAt, &secret.CreatedBy,
+		&secret.BoundValuesJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -132,7 +135,8 @@ func (s *SQLiteStore) ListProjectSecretMetadata(projectID string) ([]ProjectSecr
 		return nil, errors.New("project secret storage is not configured")
 	}
 	rows, err := s.db.Query(`
-		SELECT project_id, secret_name, provider, created_at, updated_at, COALESCE(created_by, '')
+		SELECT project_id, secret_name, provider, created_at, updated_at, COALESCE(created_by, ''),
+		       COALESCE(bound_values_json, '')
 		FROM project_secrets
 		WHERE project_id = ?
 		ORDER BY secret_name
@@ -145,7 +149,7 @@ func (s *SQLiteStore) ListProjectSecretMetadata(projectID string) ([]ProjectSecr
 	for rows.Next() {
 		var metadata ProjectSecretMetadata
 		if err := rows.Scan(&metadata.ProjectID, &metadata.SecretName, &metadata.Provider,
-			&metadata.CreatedAt, &metadata.UpdatedAt, &metadata.CreatedBy); err != nil {
+			&metadata.CreatedAt, &metadata.UpdatedAt, &metadata.CreatedBy, &metadata.BoundValuesJSON); err != nil {
 			return nil, err
 		}
 		result = append(result, metadata)
@@ -165,11 +169,11 @@ func (s *SQLiteStore) CreateProjectSecretMetadata(metadata *ProjectSecretMetadat
 	}
 	result, err := s.db.Exec(`
 		INSERT INTO project_secret_provider_metadata (
-			project_id, secret_name, provider, created_at, updated_at, created_by
-		) VALUES (?, ?, ?, ?, ?, ?)
+			project_id, secret_name, provider, created_at, updated_at, created_by, bound_values_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id, secret_name) DO NOTHING
 	`, metadata.ProjectID, metadata.SecretName, metadata.Provider, metadata.CreatedAt,
-		metadata.UpdatedAt, strings.TrimSpace(metadata.CreatedBy))
+		metadata.UpdatedAt, strings.TrimSpace(metadata.CreatedBy), nullableString(metadata.BoundValuesJSON))
 	if err != nil {
 		return false, err
 	}
@@ -181,12 +185,12 @@ func (s *SQLiteStore) ReplaceProjectSecretMetadata(metadata *ProjectSecretMetada
 	if err := validateExternalProjectSecretMetadata(s, metadata); err != nil {
 		return false, err
 	}
-	result, err := s.db.Exec(`
-		UPDATE project_secret_provider_metadata
-		SET provider = ?, updated_at = ?, created_by = ?
-		WHERE project_id = ? AND secret_name = ?
-	`, metadata.Provider, metadata.UpdatedAt, strings.TrimSpace(metadata.CreatedBy),
-		metadata.ProjectID, metadata.SecretName)
+	query, args := replaceSecretRowQuery(`UPDATE project_secret_provider_metadata
+		SET provider = ?, updated_at = ?, created_by = ?`,
+		[]any{metadata.Provider, metadata.UpdatedAt, strings.TrimSpace(metadata.CreatedBy)},
+		`project_id = ? AND secret_name = ?`, []any{metadata.ProjectID, metadata.SecretName},
+		metadata.ReplaceBoundValues, metadata.BoundValuesJSON, metadata.ExpectedBoundValuesJSON)
+	result, err := s.db.Exec(query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -200,12 +204,13 @@ func (s *SQLiteStore) GetProjectSecretMetadata(projectID, secretName string) (*P
 	}
 	var metadata ProjectSecretMetadata
 	err := s.db.QueryRow(`
-		SELECT project_id, secret_name, provider, created_at, updated_at, COALESCE(created_by, '')
+		SELECT project_id, secret_name, provider, created_at, updated_at, COALESCE(created_by, ''),
+		       COALESCE(bound_values_json, '')
 		FROM project_secret_provider_metadata
 		WHERE project_id = ? AND secret_name = ?
 	`, strings.TrimSpace(projectID), strings.TrimSpace(secretName)).Scan(
 		&metadata.ProjectID, &metadata.SecretName, &metadata.Provider,
-		&metadata.CreatedAt, &metadata.UpdatedAt, &metadata.CreatedBy,
+		&metadata.CreatedAt, &metadata.UpdatedAt, &metadata.CreatedBy, &metadata.BoundValuesJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -218,7 +223,8 @@ func (s *SQLiteStore) ListExternalProjectSecretMetadata(projectID string) ([]Pro
 		return nil, errors.New("project secret metadata storage is not configured")
 	}
 	rows, err := s.db.Query(`
-		SELECT project_id, secret_name, provider, created_at, updated_at, COALESCE(created_by, '')
+		SELECT project_id, secret_name, provider, created_at, updated_at, COALESCE(created_by, ''),
+		       COALESCE(bound_values_json, '')
 		FROM project_secret_provider_metadata
 		WHERE project_id = ?
 		ORDER BY secret_name
@@ -231,7 +237,7 @@ func (s *SQLiteStore) ListExternalProjectSecretMetadata(projectID string) ([]Pro
 	for rows.Next() {
 		var metadata ProjectSecretMetadata
 		if err := rows.Scan(&metadata.ProjectID, &metadata.SecretName, &metadata.Provider,
-			&metadata.CreatedAt, &metadata.UpdatedAt, &metadata.CreatedBy); err != nil {
+			&metadata.CreatedAt, &metadata.UpdatedAt, &metadata.CreatedBy, &metadata.BoundValuesJSON); err != nil {
 			return nil, err
 		}
 		result = append(result, metadata)
@@ -270,7 +276,64 @@ func validateExternalProjectSecretMetadata(s *SQLiteStore, metadata *ProjectSecr
 	return nil
 }
 
+func (s *SQLiteStore) UpdateProjectSecretCipherBoundValues(projectID, secretName, boundValuesJSON, expectedBoundValuesJSON string, updatedAt time.Time) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, errors.New("project secret storage is not configured")
+	}
+	return s.updateSecretRowBoundValues("project_secrets", "project_id", strings.TrimSpace(projectID), secretName, boundValuesJSON, expectedBoundValuesJSON, updatedAt)
+}
+
+func (s *SQLiteStore) UpdateProjectSecretMetadataBoundValues(projectID, secretName, boundValuesJSON, expectedBoundValuesJSON string, updatedAt time.Time) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, errors.New("project secret metadata storage is not configured")
+	}
+	return s.updateSecretRowBoundValues("project_secret_provider_metadata", "project_id", strings.TrimSpace(projectID), secretName, boundValuesJSON, expectedBoundValuesJSON, updatedAt)
+}
+
+// updateSecretRowBoundValues is the compare-and-set behind the bound values
+// stores. table and scopeColumn are chosen only by internal callers. It never
+// changes created_by: that column is the row's owner for create rollback and
+// runtime-credential retirement, and editing plain bound values must not take
+// a secret over. The actor is recorded by the caller's audit event instead.
+func (s *SQLiteStore) updateSecretRowBoundValues(table, scopeColumn, scopeID, secretName, boundValuesJSON, expectedBoundValuesJSON string, updatedAt time.Time) (bool, error) {
+	secretName = strings.TrimSpace(secretName)
+	if scopeID == "" || secretName == "" {
+		return false, errors.New("secret scope and name are required")
+	}
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+	result, err := s.db.Exec(`UPDATE `+table+`
+		SET bound_values_json = ?, updated_at = ?
+		WHERE `+scopeColumn+` = ? AND secret_name = ? AND COALESCE(bound_values_json, '') = ?`,
+		nullableString(boundValuesJSON), updatedAt, scopeID, secretName, expectedBoundValuesJSON)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
+}
+
+// replaceSecretRowQuery appends the optional bound values compare-and-set to
+// a secret row UPDATE. Without replaceBoundValues the stored bound values are
+// kept.
+func replaceSecretRowQuery(set string, setArgs []any, where string, whereArgs []any, replaceBoundValues bool, boundValuesJSON, expectedBoundValuesJSON string) (string, []any) {
+	args := append([]any{}, setArgs...)
+	if replaceBoundValues {
+		set += `, bound_values_json = ?`
+		args = append(args, nullableString(boundValuesJSON))
+	}
+	args = append(args, whereArgs...)
+	if replaceBoundValues {
+		where += ` AND COALESCE(bound_values_json, '') = ?`
+		args = append(args, expectedBoundValuesJSON)
+	}
+	return set + ` WHERE ` + where, args
+}
+
 var _ ProjectSecretCipherStore = (*SQLiteStore)(nil)
+var _ ProjectSecretCipherBoundValuesStore = (*SQLiteStore)(nil)
+var _ ProjectSecretMetadataBoundValuesStore = (*SQLiteStore)(nil)
 var _ ProjectSecretCipherStore = (*PostgresStore)(nil)
 var _ ProjectSecretMetadataStore = (*SQLiteStore)(nil)
 var _ ProjectSecretMetadataStore = (*PostgresStore)(nil)

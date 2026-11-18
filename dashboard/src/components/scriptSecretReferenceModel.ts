@@ -3,7 +3,8 @@ import type { ScriptDefinition } from '../types/scripts'
 import { inactiveProxyCredentialNotes, proxyCredentialSecretRefs, withoutProxyCredentials, type ProxyCredentialKind, type ProxyCredentialSecretRef } from './proxyCredentialSecrets'
 
 const LOGICAL_SECRET_NAME = /^[A-Za-z0-9_.-]{1,249}$/
-const SECRET_TEMPLATE = /\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})\s*\}\}/g
+// Group 1 is the secret name; group 2 the bound value name of {{secret.NAME:field}}.
+const SECRET_TEMPLATE = /\{\{\s*secret\.\s*([A-Za-z0-9_.-]{1,249})(?::([A-Za-z][A-Za-z0-9_]{0,31}))?\s*\}\}/g
 // Fields whose plain value is a logical secret name, as the controller's
 // dedicatedLogicalSecretFields (pkg/engine/secret_references.go) reads them.
 const DEDICATED_SECRET_FIELDS = new Set([
@@ -95,11 +96,13 @@ export interface ScriptSecretReferenceSummary {
   name: string
   occurrence_count: number
   locations: string[]
+  /** Bound value names (lower case) read through {{secret.NAME:field}}. */
+  bound_values: string[]
 }
 
 function collectSecretReferenceSummaries(
   value: unknown,
-  summaries: Map<string, { count: number; locations: Set<string> }>,
+  summaries: Map<string, { count: number; locations: Set<string>; boundValues: Set<string> }>,
   root = false,
   dedicatedField = false,
   path = '',
@@ -132,26 +135,28 @@ function collectSecretReferenceSummaries(
   }
   if (typeof value !== 'string') return
 
-  const recordOccurrence = (rawName: string) => {
+  const recordOccurrence = (rawName: string, field?: string) => {
     const name = canonicalSecretName(rawName)
-    const summary = summaries.get(name) || { count: 0, locations: new Set<string>() }
+    const summary = summaries.get(name) || { count: 0, locations: new Set<string>(), boundValues: new Set<string>() }
     summary.count += 1
     summary.locations.add(path)
+    if (field) summary.boundValues.add(field.toLowerCase())
     summaries.set(name, summary)
   }
-  for (const match of value.matchAll(SECRET_TEMPLATE)) recordOccurrence(match[1])
+  for (const match of value.matchAll(SECRET_TEMPLATE)) recordOccurrence(match[1], match[2])
   const candidate = value.trim()
   if (dedicatedField && !candidate.includes('{{') && LOGICAL_SECRET_NAME.test(candidate)) recordOccurrence(candidate)
 }
 
 export function scriptSecretReferenceSummaries(script?: ScriptDefinition | null): ScriptSecretReferenceSummary[] {
   if (!script) return []
-  const summaries = new Map<string, { count: number; locations: Set<string> }>()
+  const summaries = new Map<string, { count: number; locations: Set<string>; boundValues: Set<string> }>()
   collectSecretReferenceSummaries(script, summaries, true)
   return Array.from(summaries, ([name, summary]) => ({
     name,
     occurrence_count: summary.count,
     locations: Array.from(summary.locations).sort(),
+    bound_values: Array.from(summary.boundValues).sort(),
   })).sort((left, right) => left.name.localeCompare(right.name))
 }
 

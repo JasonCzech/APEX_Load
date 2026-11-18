@@ -185,3 +185,47 @@ http:
   await expect(dialog).toBeHidden()
   await expect(controls.getByRole('button', { name: 'Credentials: 1 not configured', exact: true })).toBeVisible()
 })
+
+test('a secret carries bound values that scripts read in clear while its value stays hidden', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const workspace = await createWorkspace(page.context().request)
+  await page.goto(`/#/shared-assets?section=secrets&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+  const vault = page.locator('.project-secrets-panel')
+  await expect(vault.getByText('Loading secret metadata…')).toBeHidden()
+
+  await vault.getByLabel('Secret name').fill('CRM_LOGIN')
+  await vault.getByLabel('Secret value').fill('test-only-password')
+  const create = vault.locator('.project-secret-create')
+  await create.getByRole('button', { name: 'Add bound value', exact: true }).click()
+  await create.locator('.secret-bound-value-row').getByLabel('Name', { exact: true }).fill('password')
+  await expect(create.getByText(/looks like a credential/)).toBeVisible()
+  await create.locator('.secret-bound-value-row').getByLabel('Name', { exact: true }).fill('username')
+  await create.locator('.secret-bound-value-row').getByLabel('Value', { exact: true }).fill('svc_load')
+  await vault.getByRole('button', { name: 'Create secret', exact: true }).click()
+  const row = vault.locator('.project-secret-row').filter({ hasText: 'CRM_LOGIN' })
+  await expect(row.getByText('username: svc_load')).toBeVisible()
+  await expect(page.getByText('test-only-password')).toHaveCount(0)
+
+  await row.getByRole('button', { name: 'Edit bound values', exact: true }).click()
+  await row.locator('.secret-bound-value-row').getByLabel('Value', { exact: true }).fill('svc_two')
+  await row.getByRole('button', { name: 'Save bound values', exact: true }).click()
+  await expect(vault.getByText('CRM_LOGIN bound values were saved.')).toBeVisible()
+  await expect(row.getByText('username: svc_two')).toBeVisible()
+
+  // A replay sends the bound value in clear and keeps the secret value hidden.
+  const replay = await page.context().request.post('/api/v1/scripts/replay', { data: {
+    project_id: workspace.projectId,
+    script: {
+      name: 'Bound values', version: '1', protocol: 'http', project_id: workspace.projectId,
+      config: { base_url: new URL(page.url()).origin },
+      actions: [{ name: 'Health', type: 'request', method: 'GET', target: '/api/v1/system/health',
+        headers: { 'X-User': '{{secret.CRM_LOGIN:username}}', 'X-Pass': '{{secret.CRM_LOGIN}}' } }],
+    },
+  } })
+  expect(replay.ok()).toBe(true)
+  const evidence = JSON.stringify(await json(replay))
+  expect(evidence).toContain('"X-User":"svc_two"')
+  expect(evidence).toContain('"X-Pass":"[REDACTED]"')
+  expect(evidence).not.toContain('test-only-password')
+})

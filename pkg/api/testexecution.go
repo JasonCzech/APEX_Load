@@ -667,14 +667,16 @@ func (tr *TestRunner) validateStartSecretRequirements(id string) error {
 		// Only required names gate the start: an unbound secret behind a proxy
 		// credential the runtime never sends (No proxy / System / PAC, or a
 		// browser proxy without a server) must not hold it.
-		names, err := engine.RequiredSecretNames(group.Script)
+		// Bound value keys (NAME:field) are pinned with the secret names, so
+		// a run reads the user name and the password from one admitted row.
+		names, err := engine.RequiredSecretResolutionKeys(group.Script)
 		if err != nil {
 			return &startSecretRequirementError{
 				message: fmt.Sprintf("group[%d] %q: inspect secret references", index, group.Name),
 				cause:   err,
 			}
 		}
-		referenced, err := engine.ReferencedSecretNames(group.Script)
+		referenced, err := engine.ReferencedSecretResolutionKeys(group.Script)
 		if err != nil {
 			return &startSecretRequirementError{
 				message: fmt.Sprintf("group[%d] %q: inspect secret references", index, group.Name),
@@ -1217,8 +1219,9 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 		}
 		if group.script != nil {
 			// The fingerprint resolves every name it lists, so it lists only
-			// the names the run consumes (see RequiredSecretNames).
-			names, err := engine.RequiredSecretNames(group.script)
+			// the keys the run consumes (see RequiredSecretResolutionKeys),
+			// bound value keys (NAME:field) included.
+			names, err := engine.RequiredSecretResolutionKeys(group.script)
 			if err != nil {
 				return scriptShakeoutInputFingerprint{}, fmt.Errorf("collect executable secret references for group %q: %w", group.Name, err)
 			}
@@ -1262,11 +1265,27 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 			metadataUpdatedAt := time.Time{}
 			sourceScope := ""
 			foundSource := false
+			// A bound value key (NAME:field) reads the row that answers NAME.
+			// When that row lacks the field the key is missing: a later scope's
+			// field is never used (rowAnswered stops the project lookup).
+			lookupName, boundField, isBound := name, "", false
+			if base, field, bound, parseErr := engine.ParseSecretReferenceKey(name); parseErr == nil && bound {
+				lookupName, boundField, isBound = base, field, true
+			}
+			selectStored := func(storedValue string, metadata secretstore.Metadata) (string, bool) {
+				if !isBound {
+					return storedValue, true
+				}
+				return metadata.BoundValue(boundField)
+			}
+			rowAnswered := false
 			if applicationID != "" && applicationSecretStore != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				storedValue, metadata, getErr := applicationSecretStore.Get(ctx, storage.ApplicationSecretScopeID(applicationID), name)
+				storedValue, metadata, getErr := applicationSecretStore.Get(ctx, storage.ApplicationSecretScopeID(applicationID), lookupName)
 				cancel()
-				if getErr == nil && engine.IsUsableResolvedSecretValue(storedValue) {
+				rowAnswered = getErr == nil && engine.IsUsableResolvedSecretValue(storedValue)
+				storedValue, hasField := selectStored(storedValue, metadata)
+				if rowAnswered && hasField {
 					foundSource = true
 					sourceScope = "application"
 					metadataProvider = strings.TrimSpace(metadata.Provider)
@@ -1283,11 +1302,13 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 					}
 				}
 			}
-			if !foundSource && secretStore != nil {
+			if !foundSource && !rowAnswered && secretStore != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				storedValue, metadata, getErr := secretStore.Get(ctx, sourceProjectID, name)
+				storedValue, metadata, getErr := secretStore.Get(ctx, sourceProjectID, lookupName)
 				cancel()
-				if getErr == nil && engine.IsUsableResolvedSecretValue(storedValue) {
+				rowFound := getErr == nil && engine.IsUsableResolvedSecretValue(storedValue)
+				storedValue, hasField := selectStored(storedValue, metadata)
+				if rowFound && hasField {
 					foundSource = true
 					sourceScope = "project"
 					metadataProvider = strings.TrimSpace(metadata.Provider)

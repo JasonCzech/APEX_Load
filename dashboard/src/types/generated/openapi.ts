@@ -39173,6 +39173,7 @@ export interface operations {
       content: {
         "application/json": {
           "secrets"?: Array<{
+            "bound_values"?: Array<Record<string, unknown>>;
             "expected_usage"?: ({
               "exclusive_script_id"?: string;
               "usage_revision"?: string;
@@ -39200,6 +39201,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -45284,6 +45290,7 @@ export interface operations {
       content: {
         "application/json": {
           "secrets"?: Array<{
+            "bound_values"?: Array<Record<string, unknown>>;
             "expected_usage"?: ({
               "exclusive_script_id"?: string;
               "usage_revision"?: string;
@@ -194125,6 +194132,8 @@ export interface operations {
       content: {
         "application/json": {
           "acknowledge_shared_usage"?: boolean;
+          "bound_values"?: (Array<Record<string, unknown>>) | null;
+          "expected_bound_values_revision"?: string;
           "expected_usage_revision"?: string;
           "value"?: string;
         };
@@ -194230,6 +194239,8 @@ export interface operations {
       content: {
         "application/json": {
           "acknowledge_shared_usage"?: boolean;
+          "bound_values"?: (Array<Record<string, unknown>>) | null;
+          "expected_bound_values_revision"?: string;
           "expected_usage_revision"?: string;
           "value"?: string;
         };
@@ -225975,6 +225986,59 @@ export interface operations {
       };
     };
   };
+  "handleUpdateApplicationSecretBoundValues": {
+    parameters: {
+      "path": {
+        "id": string;
+        "name": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "acknowledge_shared_usage"?: boolean;
+          "bound_values"?: (Array<Record<string, unknown>>) | null;
+          "expected_bound_values_revision"?: string;
+          "expected_usage_revision"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": Record<string, unknown>;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleUpdateAuthoringSession": {
     parameters: {
       "path": {
@@ -230145,6 +230209,59 @@ export interface operations {
         };
       };
       "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleUpdateProjectSecretBoundValues": {
+    parameters: {
+      "path": {
+        "id": string;
+        "name": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "acknowledge_shared_usage"?: boolean;
+          "bound_values"?: (Array<Record<string, unknown>>) | null;
+          "expected_bound_values_revision"?: string;
+          "expected_usage_revision"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": Record<string, unknown>;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -246131,6 +246248,9 @@ export interface paths {
   "/api/v1/applications/{id}/secrets/{name}": {
     "put": operations["handleRotateApplicationSecret"];
   };
+  "/api/v1/applications/{id}/secrets/{name}/bound-values": {
+    "put": operations["handleUpdateApplicationSecretBoundValues"];
+  };
   "/api/v1/applications/{id}/secrets/{name}/usage": {
     "get": operations["handleApplicationSecretUsage"];
   };
@@ -246997,6 +247117,9 @@ export interface paths {
   };
   "/api/v1/projects/{id}/secrets/{name}": {
     "put": operations["handleRotateProjectSecret"];
+  };
+  "/api/v1/projects/{id}/secrets/{name}/bound-values": {
+    "put": operations["handleUpdateProjectSecretBoundValues"];
   };
   "/api/v1/projects/{id}/secrets/{name}/usage": {
     "get": operations["handleProjectSecretUsage"];

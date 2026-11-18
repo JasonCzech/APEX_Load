@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/internal/aurapayload"
 )
@@ -20,6 +21,10 @@ const (
 	// aliases for underscores; NormalizeLogicalSecretName returns the canonical
 	// uppercase/underscore storage name.
 	LogicalSecretNameInputPattern = `[A-Za-z0-9_.-]{1,249}`
+	// SecretBoundValueSuffixPattern is the optional ":field" of a bound value
+	// reference ({{secret.NAME:field}}), as a non-capturing group to append
+	// after LogicalSecretNameInputPattern in reference patterns.
+	SecretBoundValueSuffixPattern = `(?::` + credential.BoundValueNameInputPattern + `)?`
 )
 
 var logicalSecretNameInputPattern = regexp.MustCompile(`^` + LogicalSecretNameInputPattern + `$`)
@@ -66,6 +71,44 @@ func ValidLogicalSecretName(raw string) bool {
 	return err == nil
 }
 
+// ParseSecretReferenceKey classifies a resolution key: the trimmed text after
+// "secret." in a template reference. A plain key (NAME) returns the canonical
+// secret name with bound false. A bound key (NAME:field) returns the canonical
+// secret name, the lower-case bound value name and bound true. Anything else is
+// an error.
+func ParseSecretReferenceKey(key string) (name, field string, bound bool, err error) {
+	name, field, err = credential.ParseSecretReferenceTarget(key)
+	if err != nil {
+		return "", "", false, err
+	}
+	return name, field, field != "", nil
+}
+
+// IsSecretBoundValueKey reports whether key is a valid bound value key
+// (NAME:field).
+func IsSecretBoundValueKey(key string) bool {
+	_, _, bound, err := ParseSecretReferenceKey(key)
+	return err == nil && bound
+}
+
+// SecretBoundValueKey returns the resolution key for one bound value.
+func SecretBoundValueKey(name, field string) string {
+	return credential.BoundValueKey(name, field)
+}
+
+// isSecretValueExpression reports whether a template expression reads a
+// stored secret's value ({{secret.NAME}}), as opposed to one of its plain
+// bound values ({{secret.NAME:field}}) or another namespace. Anything under
+// "secret." that is not a valid bound value key counts as a value reference,
+// so a malformed reference fails toward masking.
+func isSecretValueExpression(expression string) bool {
+	expression = strings.TrimSpace(expression)
+	if !strings.HasPrefix(expression, "secret.") {
+		return false
+	}
+	return !IsSecretBoundValueKey(strings.TrimPrefix(expression, "secret."))
+}
+
 type runSecretSnapshot struct {
 	values   map[string]string
 	missing  map[string]struct{}
@@ -97,7 +140,7 @@ func (r runSecretSnapshot) Resolve(name string) (string, bool) {
 // Blocking checks (missing-secret preflight, test start, distributed and CI
 // delivery, the runtime snapshot) use RequiredSecretNames instead.
 func ReferencedSecretNames(script *dsl.Script) ([]string, error) {
-	return executableSecretNames(script, nil)
+	return executableSecretNames(script, nil, secretValueKeys)
 }
 
 // RequiredSecretNames returns the referenced secret names an execution
@@ -108,21 +151,68 @@ func ReferencedSecretNames(script *dsl.Script) ([]string, error) {
 // server, therefore never blocks. A name also used anywhere else stays
 // required.
 func RequiredSecretNames(script *dsl.Script) ([]string, error) {
-	return executableSecretNames(script, dsl.InactiveProxyCredentialPaths(script))
+	return executableSecretNames(script, dsl.InactiveProxyCredentialPaths(script), secretValueKeys)
 }
 
-// nonProxySecretNames returns the referenced names used outside every proxy
-// credential field, active or not.
-func nonProxySecretNames(script *dsl.Script) ([]string, error) {
+// ReferencedSecretBoundValues returns the bound value keys (NAME:field, as
+// the script spells them) that executable script content reads through
+// {{secret.NAME:field}}. Bound values are plain, so these keys are resolved
+// and delivered like secrets but never registered as redaction material.
+func ReferencedSecretBoundValues(script *dsl.Script) ([]string, error) {
+	return executableSecretNames(script, nil, secretBoundValueKeys)
+}
+
+// RequiredSecretBoundValues is ReferencedSecretBoundValues minus keys used
+// only by inactive proxy credential fields, as RequiredSecretNames.
+func RequiredSecretBoundValues(script *dsl.Script) ([]string, error) {
+	return executableSecretNames(script, dsl.InactiveProxyCredentialPaths(script), secretBoundValueKeys)
+}
+
+// ReferencedSecretResolutionKeys returns every key a run resolves for the
+// script: the ReferencedSecretNames plus the ReferencedSecretBoundValues.
+func ReferencedSecretResolutionKeys(script *dsl.Script) ([]string, error) {
+	return executableSecretNames(script, nil, allSecretKeys)
+}
+
+// RequiredSecretResolutionKeys is RequiredSecretNames plus
+// RequiredSecretBoundValues: every key that blocks a run when it is missing.
+func RequiredSecretResolutionKeys(script *dsl.Script) ([]string, error) {
+	return executableSecretNames(script, dsl.InactiveProxyCredentialPaths(script), allSecretKeys)
+}
+
+// secretKeyFilter selects which collected keys a caller wants.
+type secretKeyFilter int
+
+const (
+	secretValueKeys secretKeyFilter = iota
+	secretBoundValueKeys
+	allSecretKeys
+)
+
+func (f secretKeyFilter) keeps(key string) bool {
+	switch f {
+	case secretValueKeys:
+		return !IsSecretBoundValueKey(key)
+	case secretBoundValueKeys:
+		return IsSecretBoundValueKey(key)
+	default:
+		return true
+	}
+}
+
+// nonProxySecretKeys returns the referenced keys (names and bound value keys)
+// used outside every proxy credential field, active or not.
+func nonProxySecretKeys(script *dsl.Script) ([]string, error) {
 	return executableSecretNames(script, []string{
 		dsl.HTTPProxyUsernamePath, dsl.HTTPProxyPasswordPath,
 		dsl.BrowserProxyUsernamePath, dsl.BrowserProxyPasswordPath,
-	})
+	}, allSecretKeys)
 }
 
-// executableSecretNames collects the executable secret names with the
-// excluded slash paths (as the walk spells them) removed first.
-func executableSecretNames(script *dsl.Script, excludedPaths []string) ([]string, error) {
+// executableSecretNames collects the executable secret keys with the
+// excluded slash paths (as the walk spells them) removed first, keeping those
+// filter selects.
+func executableSecretNames(script *dsl.Script, excludedPaths []string, filter secretKeyFilter) ([]string, error) {
 	if script == nil {
 		return nil, nil
 	}
@@ -143,7 +233,9 @@ func executableSecretNames(script *dsl.Script, excludedPaths []string) ([]string
 	}
 	names := make([]string, 0, len(seen))
 	for name := range seen {
-		names = append(names, name)
+		if filter.keeps(name) {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	return names, nil
@@ -176,7 +268,7 @@ func MissingSecretProxyBlockers(script *dsl.Script, missing []string) (proxyMess
 		return nil, nil
 	}
 	nonProxy := map[string]struct{}{}
-	if names, err := nonProxySecretNames(script); err == nil {
+	if names, err := nonProxySecretKeys(script); err == nil {
 		for _, name := range names {
 			nonProxy[name] = struct{}{}
 		}
@@ -209,10 +301,38 @@ func MissingSecretsError(script *dsl.Script, prefix string, missing []string) er
 	}
 	proxyMessages, others := MissingSecretProxyBlockers(script, missing)
 	parts := append([]string(nil), proxyMessages...)
-	if len(others) > 0 {
-		parts = append(parts, prefix+strings.Join(others, ", "))
+	names, boundValues := splitMissingBoundValues(others)
+	if len(names) > 0 {
+		parts = append(parts, prefix+strings.Join(names, ", "))
+	}
+	if len(boundValues) > 0 {
+		parts = append(parts, "bound value(s) not set: "+strings.Join(boundValues, ", ")+" (add them to the secret, or create the secret)")
 	}
 	return errors.New(strings.Join(parts, "; "))
+}
+
+// splitMissingBoundValues separates missing bound value keys (NAME:field)
+// from missing secret names. A bound value of a secret that is itself missing
+// folds into that secret: configuring the secret is the first step.
+func splitMissingBoundValues(missing []string) (names, boundValues []string) {
+	missingSecrets := map[string]struct{}{}
+	for _, key := range missing {
+		if name, _, bound, err := ParseSecretReferenceKey(key); err == nil && !bound {
+			missingSecrets[name] = struct{}{}
+		}
+	}
+	for _, key := range missing {
+		name, _, bound, err := ParseSecretReferenceKey(key)
+		if err != nil || !bound {
+			names = append(names, key)
+			continue
+		}
+		if _, secretMissing := missingSecrets[name]; secretMissing {
+			continue
+		}
+		boundValues = append(boundValues, key)
+	}
+	return names, boundValues
 }
 
 func collectExecutableSecretNames(value any, path string, root, dedicatedField bool, seen, dedicated map[string]struct{}) error {
@@ -333,8 +453,14 @@ func collectExecutableSecretNames(value any, path string, root, dedicatedField b
 				continue
 			}
 			name := strings.TrimSpace(strings.TrimPrefix(expression, "secret."))
-			if _, err := NormalizeLogicalSecretName(name); err != nil {
+			_, _, bound, err := ParseSecretReferenceKey(name)
+			if err != nil {
 				return fmt.Errorf("script contains an invalid logical secret name")
+			}
+			if bound && dedicatedField {
+				// A dedicated field names a secret whose value it consumes; a
+				// bound value is not a secret.
+				return fmt.Errorf("script reads a secret bound value in a field that takes a secret name")
 			}
 			seen[name] = struct{}{}
 			if dedicated != nil && dedicatedField {
@@ -408,10 +534,13 @@ func snapshotReferencedSecretsContext(ctx context.Context, script *dsl.Script, r
 	if resolver == nil {
 		return nil, nil, nil
 	}
-	// Only required names are snapshotted: a proxy credential the runtime
+	// Only required keys are snapshotted: a proxy credential the runtime
 	// never sends (appendHTTPSecurityConfig / appendBrowserConfig drop it) is
-	// neither resolved nor allowed to fail the run when it is unbound.
-	names, err := RequiredSecretNames(script)
+	// neither resolved nor allowed to fail the run when it is unbound. Bound
+	// value keys (NAME:field) are snapshotted with the secret names so a run
+	// reads one consistent set, but they are plain values: they are never
+	// returned as redaction material.
+	names, err := RequiredSecretResolutionKeys(script)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -439,7 +568,9 @@ func snapshotReferencedSecretsContext(ctx context.Context, script *dsl.Script, r
 			}
 			snapshotBytes += len(name) + len(value)
 			snapshot.values[name] = value
-			values = append(values, value)
+			if !IsSecretBoundValueKey(name) {
+				values = append(values, value)
+			}
 		} else {
 			if len(name) > maxCachedSecretBytes-snapshotBytes {
 				return nil, nil, fmt.Errorf("resolved script secrets exceed the runtime snapshot limit")

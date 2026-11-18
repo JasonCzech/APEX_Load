@@ -49,7 +49,7 @@ func rotationScenario(groups ...CreateGroupEntry) CreateScenarioRequest {
 func secretNameOf(t *testing.T, reference string) string {
 	t.Helper()
 	match := runtimeOverrideExactSecretPattern.FindStringSubmatch(strings.TrimSpace(reference))
-	if len(match) != 2 {
+	if len(match) != 3 || match[2] != "" {
 		t.Fatalf("value %q is not a governed secret reference", reference)
 	}
 	return match[1]

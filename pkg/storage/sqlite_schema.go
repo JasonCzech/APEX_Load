@@ -529,6 +529,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			created_by TEXT,
+			bound_values_json TEXT,
 			PRIMARY KEY(project_id, secret_name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS project_secret_provider_metadata (
@@ -538,6 +539,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			created_by TEXT,
+			bound_values_json TEXT,
 			PRIMARY KEY(project_id, secret_name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS application_secrets (
@@ -549,6 +551,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			created_by TEXT,
+			bound_values_json TEXT,
 			PRIMARY KEY(application_id, secret_name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS application_secret_provider_metadata (
@@ -558,6 +561,7 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			created_by TEXT,
+			bound_values_json TEXT,
 			PRIMARY KEY(application_id, secret_name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS protected_source_secret_sessions (
@@ -2319,6 +2323,13 @@ func schemaColumnMigrations() []optionalSchemaMigration {
 		// inherits (TEL-B). Existing scenarios' runs use the system threshold
 		// settings.
 		{name: "scenarios.telemetry_budget_policy_id", query: `ALTER TABLE scenarios ADD COLUMN telemetry_budget_policy_id TEXT`},
+		// Named, non-secret values stored with a secret (a user name, a
+		// domain), read by scripts as {{secret.NAME:field}}. A canonical JSON
+		// array of {name, value} sorted by name; NULL means none.
+		{name: "project_secrets.bound_values_json", query: `ALTER TABLE project_secrets ADD COLUMN bound_values_json TEXT`},
+		{name: "project_secret_provider_metadata.bound_values_json", query: `ALTER TABLE project_secret_provider_metadata ADD COLUMN bound_values_json TEXT`},
+		{name: "application_secrets.bound_values_json", query: `ALTER TABLE application_secrets ADD COLUMN bound_values_json TEXT`},
+		{name: "application_secret_provider_metadata.bound_values_json", query: `ALTER TABLE application_secret_provider_metadata ADD COLUMN bound_values_json TEXT`},
 	}
 }
 

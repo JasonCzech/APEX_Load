@@ -20,6 +20,8 @@ const apiMock = vi.hoisted(() => ({
   getApplicationSecretUsage: vi.fn(),
   createApplicationSecrets: vi.fn(),
   rotateApplicationSecret: vi.fn(),
+  updateProjectSecretBoundValues: vi.fn(),
+  updateApplicationSecretBoundValues: vi.fn(),
 }))
 
 vi.mock('../hooks/useApi', () => ({
@@ -963,5 +965,97 @@ describe('ProjectSecretsPanel', () => {
     })
     expect(container.textContent).toContain('LATEST_A')
     expect(container.textContent).not.toContain('STALE_A')
+  })
+
+  it('creates a secret with bound values and lists them with copyable references', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+      secrets: [{ name: 'CRM_LOGIN', provider: 'encrypted_database', writable: true, bound_values: [{ name: 'username', value: 'svc_load' }], bound_values_revision: 'rev-1' }],
+      count: 1,
+    })
+    await act(async () => {
+      root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate={false} />)
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('username: svc_load')
+    expect(container.querySelector('[aria-label="Copy reference {{secret.CRM_LOGIN:username}}"]')).not.toBeNull()
+
+    const createInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create > label input')
+    act(() => {
+      setInput(createInputs[0], 'erp login')
+      setInput(createInputs[1], 'erp-password')
+    })
+    const addBound = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button')).find(button => button.textContent === 'Add bound value')
+    await act(async () => addBound?.click())
+    const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+    act(() => setInput(boundInputs[0], 'password'))
+    act(() => setInput(boundInputs[1], 'x'))
+    const createButton = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Create secret')
+    expect(container.textContent).toContain('looks like a credential')
+    expect(createButton()?.disabled).toBe(true)
+    act(() => setInput(boundInputs[0], 'Domain'))
+    act(() => setInput(boundInputs[1], 'CORP'))
+    await act(async () => createButton()?.click())
+    await flushPromises()
+    expect(apiMock.createProjectSecrets).toHaveBeenCalledWith('project-1', [{
+      name: 'ERP_LOGIN',
+      value: 'erp-password',
+      bound_values: [{ name: 'domain', value: 'CORP' }],
+    }])
+  })
+
+  it('lets an editor change bound values with the current revision and reloads on a conflict', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+      secrets: [{ name: 'CRM_LOGIN', provider: 'encrypted_database', writable: true, bound_values: [{ name: 'username', value: 'svc_load' }], bound_values_revision: 'rev-1' }],
+      count: 1,
+    })
+    apiMock.updateProjectSecretBoundValues.mockRejectedValueOnce(new ApiError('bound values changed; refresh the secret before saving', 409))
+    await act(async () => {
+      root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate={false} />)
+    })
+    await flushPromises()
+    const edit = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Edit bound values')
+    await act(async () => edit?.click())
+    const valueInput = container.querySelectorAll<HTMLInputElement>('.project-secret-rotate .secret-bound-value-row input')[1]
+    act(() => setInput(valueInput, 'svc_two'))
+    const save = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save bound values')
+    const loadsBefore = apiMock.listProjectSecrets.mock.calls.length
+    await act(async () => save()?.click())
+    await flushPromises()
+    expect(apiMock.updateProjectSecretBoundValues).toHaveBeenCalledWith('project-1', 'CRM_LOGIN', {
+      bound_values: [{ name: 'username', value: 'svc_two' }],
+      expected_bound_values_revision: 'rev-1',
+      expected_usage_revision: 'usage-1',
+      acknowledge_shared_usage: undefined,
+    })
+    expect(container.textContent).toContain('refresh the secret before saving')
+    expect(apiMock.listProjectSecrets.mock.calls.length).toBeGreaterThan(loadsBefore)
+  })
+
+  it('prefills an application override with the project secret bound values', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+      secrets: [{ name: 'EXISTING_TOKEN', provider: 'encrypted_database', writable: true, bound_values: [{ name: 'username', value: 'project-user' }] }],
+      count: 1,
+    })
+    apiMock.listApplicationSecrets.mockResolvedValue({
+      application_id: 'app-1', project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true },
+      secrets: [], count: 0,
+    })
+    await act(async () => {
+      root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" applicationId="app-1" applicationName="Store" canCreate canRotate={false} />)
+    })
+    await flushPromises()
+    const override = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Override in application')
+    await act(async () => override?.click())
+    const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+    expect(boundInputs[0]?.value).toBe('username')
+    expect(boundInputs[1]?.value).toBe('project-user')
+    expect(container.textContent).toContain('The application secret replaces the project secret and its bound values.')
   })
 })

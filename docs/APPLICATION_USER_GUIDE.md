@@ -695,6 +695,20 @@ never the values. Secret writes require an authorized human action: editors and
 project admins add project secrets (from Project secrets, the script editor's
 Configure secrets, or an import's credential setup), and project admins rotate them;
 viewers see the inventory and what uses each secret.
+A secret can also carry **bound values**: named values that belong with it but are not
+secret themselves, such as the user name for a password, a domain or a client ID. Add
+them under **Bound values** when you create the secret, or later with **Edit bound
+values** (editors can do both; changing the secret value itself still takes **Rotate**,
+where an admin can also change bound values in the same step). A script reads one as
+`{{secret.NAME:field}}`, for example `{{secret.CRM_LOGIN:username}}` next to
+`{{secret.CRM_LOGIN}}` for the password, and the reference picker lists them. A bound
+value comes from the same project or application secret that supplies the password: an
+application override that lacks a bound value does not fall back to the project's, so add
+it to the override too (**Override in application** copies the project's bound values
+into the form). Bound values are plain text: they are listed in Shared assets and shown in
+run evidence and the debugger, so names that look like credentials (`password`, `token`,
+`api_key`) are refused; store those as secrets of their own. A run that reads a bound
+value the secret does not have is blocked before it starts and names it.
 Imports name each secret after its field or variable: a Bruno collection uses the
 name alone (`PASSWORD`, `X_API_KEY`), and other formats put the format or the request
 in front (`POSTMAN_AUTHORIZATION`). A second credential in the same import that wants
