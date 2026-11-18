@@ -152,8 +152,8 @@ func (s *Server) handleCreateAuthoringSession(w http.ResponseWriter, r *http.Req
 	}
 	// Validated here rather than only at approval so a bad folder is reported
 	// while the author is still looking at the editor.
-	if err := validateScriptFolderProject(s.store, &req.Draft); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if err := validateScriptPlacement(s.store, &req.Draft); err != nil {
+		writeScriptPlacementError(w, err)
 		return
 	}
 	var importAttestationClaim *importDraftAttestationClaim
@@ -554,8 +554,8 @@ func (s *Server) handleApproveAuthoringSession(w http.ResponseWriter, r *http.Re
 	// Re-checked at approval: a folder that was valid when the session was
 	// created can be deleted or moved to another project during review, and
 	// nothing downstream of here validates the placement.
-	if err := validateScriptFolderProject(s.store, session.Draft); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if err := validateScriptPlacement(s.store, session.Draft); err != nil {
+		writeScriptPlacementError(w, err)
 		return
 	}
 
@@ -635,6 +635,13 @@ func (s *Server) handleApproveAuthoringSession(w http.ResponseWriter, r *http.Re
 	}
 	stored, err := s.runner.createAuthoringApprovedScriptDurable(session.Draft)
 	if err != nil {
+		// Read before any rollback error is joined in: only a clean rollback
+		// leaves a link refusal a plain client conflict.
+		linkRefused := errors.Is(err, storage.ErrScriptDataPoolLink)
+		linkText := ""
+		if linkRefused {
+			linkText = dataPoolLinkErrorText(err)
+		}
 		session.Status = previousStatus
 		session.ReviewState = previousReviewState
 		session.UpdatedAt = previousUpdatedAt
@@ -644,6 +651,11 @@ func (s *Server) handleApproveAuthoringSession(w http.ResponseWriter, r *http.Re
 			err = errors.Join(err, fmt.Errorf("rollback approval intent: %w", rollbackErr))
 		} else if !rolledBack {
 			err = errors.Join(err, errors.New("approval intent changed before rollback"))
+		}
+		if linkRefused && rollbackErr == nil && rolledBack {
+			// The data pool was deleted between the placement check and the write.
+			writeError(w, http.StatusConflict, linkText)
+			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to save approved script: "+err.Error())
 		return

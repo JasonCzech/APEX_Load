@@ -1155,9 +1155,16 @@ type PacingConfig struct {
 	Quota          *QuotaPacingConfig `json:"quota,omitempty"`
 }
 
+// DataSourceTypeDataPool is a dataset that links a project data pool instead
+// of holding rows. Runs and replays do not read links yet: the engine and
+// distributed dispatch refuse one.
+const DataSourceTypeDataPool = "data_pool"
+
 type DataSource struct {
 	Name           string            `json:"name"`
-	Type           string            `json:"type"` // "csv", "dat", "file", "jsonl"
+	Type           string            `json:"type"`                // "csv", "dat", "file", "jsonl", "data_pool"
+	PoolID         string            `json:"pool_id,omitempty"`   // data_pool: the linked project data pool
+	PoolName       string            `json:"pool_name,omitempty"` // data_pool: the pool's name when the link was last saved
 	Path           string            `json:"path,omitempty"`
 	InlineData     string            `json:"inline_data,omitempty"` // optional inline CSV/DAT/JSONL content
 	Encoding       string            `json:"encoding,omitempty"`    // for file inline_data: "text" (default) or "base64"
@@ -1170,6 +1177,11 @@ type DataSource struct {
 	FirstRowHeader bool              `json:"first_row_header"`
 	Columns        []string          `json:"columns,omitempty"` // explicit column names if no header
 	Fields         map[string]string `json:"fields,omitempty"`  // for jsonl: column name -> JSON path or top-level key
+}
+
+// IsDataPoolLink reports whether the source links a project data pool.
+func (source DataSource) IsDataPoolLink() bool {
+	return strings.EqualFold(strings.TrimSpace(source.Type), DataSourceTypeDataPool)
 }
 
 type Parameter struct {

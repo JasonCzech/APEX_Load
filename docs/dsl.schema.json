@@ -8744,6 +8744,12 @@
         "path": {
           "type": "string"
         },
+        "pool_id": {
+          "type": "string"
+        },
+        "pool_name": {
+          "type": "string"
+        },
         "staged_asset": {
           "type": "string"
         },

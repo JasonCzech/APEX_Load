@@ -596,28 +596,51 @@ export const FALLBACK_DSL_PARAMETER_CATALOG: DslParameterCatalog = {
         "csv",
         "dat",
         "jsonl",
-        "file"
+        "file",
+        "data_pool"
       ],
       "group": "identity"
     },
     {
       "name": "type",
       "label": "Type",
-      "description": "csv and dat hold delimited rows, jsonl holds one JSON object per line, file is a single asset referenced as {{file.<name>}}.",
+      "description": "csv and dat hold delimited rows, jsonl holds one JSON object per line, file is a single asset referenced as {{file.<name>}}, and data_pool links a project data pool instead of holding rows.",
       "kind": "enum",
       "options": [
         "csv",
         "dat",
         "jsonl",
-        "file"
+        "file",
+        "data_pool"
       ],
       "types": [
         "csv",
         "dat",
         "jsonl",
-        "file"
+        "file",
+        "data_pool"
       ],
       "group": "identity"
+    },
+    {
+      "name": "pool_id",
+      "label": "Data pool",
+      "description": "For data_pool: the project data pool this dataset links. Runs cannot read data pool links yet. Blank means the link must be chosen again.",
+      "kind": "string",
+      "types": [
+        "data_pool"
+      ],
+      "group": "content"
+    },
+    {
+      "name": "pool_name",
+      "label": "Data pool name",
+      "description": "For data_pool: the data pool's name when the link was last saved. Shown with the link, and kept when the link must be chosen again.",
+      "kind": "string",
+      "types": [
+        "data_pool"
+      ],
+      "group": "content"
     },
     {
       "name": "inline_data",
@@ -706,7 +729,8 @@ export const FALLBACK_DSL_PARAMETER_CATALOG: DslParameterCatalog = {
       "types": [
         "csv",
         "dat",
-        "jsonl"
+        "jsonl",
+        "data_pool"
       ],
       "group": "parsing"
     },
@@ -735,12 +759,13 @@ export const FALLBACK_DSL_PARAMETER_CATALOG: DslParameterCatalog = {
     {
       "name": "columns",
       "label": "Columns",
-      "description": "Column names when the first row is not a header. For jsonl, the columns to expose.",
+      "description": "Column names when the first row is not a header. For jsonl, the columns to expose. For data_pool, the data pool's columns when the link was last saved.",
       "kind": "string_list",
       "types": [
         "csv",
         "dat",
-        "jsonl"
+        "jsonl",
+        "data_pool"
       ],
       "group": "parsing"
     },

@@ -51,7 +51,7 @@ func (s *SQLiteStore) CommitBrunoImport(commit *BrunoImportCommit) (*BrunoImport
 	if err := validateScriptFolderProjectTx(tx, script.ProjectID, script.FolderID); err != nil {
 		return nil, err
 	}
-	if err := validateScriptObjectRepositoryProjectsTx(tx, script.ProjectID, script); err != nil {
+	if err := validateScriptSharedAssetReferencesTx(tx, script.ProjectID, script); err != nil {
 		return nil, err
 	}
 	if commit.ExpectedScriptAuthoring != nil {

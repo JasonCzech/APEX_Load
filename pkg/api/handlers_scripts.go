@@ -556,8 +556,8 @@ func (s *Server) handleUpdateScript(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := validateScriptFolderProject(s.store, script); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if err := validateScriptPlacement(s.store, script); err != nil {
+		writeScriptPlacementError(w, err)
 		return
 	}
 	if err := validateJavaVMParameterSafety(script); err != nil {
@@ -621,7 +621,7 @@ func (s *Server) handleUpdateScript(w http.ResponseWriter, r *http.Request) {
 		status, outcome := "failure", "unknown"
 		if err == nil && ok {
 			status, outcome = "success", "committed"
-		} else if err == nil || errors.Is(err, storage.ErrScriptAuthoringConflict) || errors.Is(err, storage.ErrScriptAuthoringPreconditionRequired) || errors.Is(err, storage.ErrScriptAuthoringNotFound) || errors.Is(err, storage.ErrScriptAuthoringInvalidRevision) {
+		} else if err == nil || errors.Is(err, storage.ErrScriptAuthoringConflict) || errors.Is(err, storage.ErrScriptAuthoringPreconditionRequired) || errors.Is(err, storage.ErrScriptAuthoringNotFound) || errors.Is(err, storage.ErrScriptAuthoringInvalidRevision) || errors.Is(err, storage.ErrScriptDataPoolLink) {
 			outcome = "not_committed"
 		}
 		if auditErr := s.completeRequiredAuditOperation(r, operationID, "script.update", status, outcome, "script", stored.ID, stored.ProjectID, details); auditErr != nil {
