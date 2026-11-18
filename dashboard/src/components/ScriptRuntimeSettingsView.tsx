@@ -373,6 +373,10 @@ export function ScriptRuntimeSettingsView({
       const tagged = target.closest('[data-catalog-path], [data-override-path]')
       if (tagged) {
         const rawPath = tagged.getAttribute('data-catalog-path') ?? tagged.getAttribute('data-override-path') ?? ''
+        if (rawPath === 'protocol' || rawPath === 'version') {
+          onSelectField(rawPath)
+          return
+        }
         const field = runtimeConfigField(rawPath)
         onSelectField(field ? field.path : null)
         return

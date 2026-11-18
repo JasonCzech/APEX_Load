@@ -16,7 +16,7 @@ type ConfigFieldRichHelp struct {
 	OptionNotes  map[string]string `json:"option_notes,omitempty"`
 }
 
-var canonicalConfigRichHelp = []ConfigFieldRichHelp{
+var coreConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.base_url",
 		WhatItDoes:   "Defines the default origin (scheme, host, and optional base path) prepended to relative action targets during replay.",
@@ -360,6 +360,14 @@ var canonicalConfigRichHelp = []ConfigFieldRichHelp{
 		},
 	},
 }
+
+var canonicalConfigRichHelp = func() []ConfigFieldRichHelp {
+	combined := make([]ConfigFieldRichHelp, 0, len(coreConfigRichHelpEntries)+len(extendedConfigRichHelpEntries)+len(protocolConfigRichHelpEntries))
+	combined = append(combined, coreConfigRichHelpEntries...)
+	combined = append(combined, extendedConfigRichHelpEntries...)
+	combined = append(combined, protocolConfigRichHelpEntries...)
+	return combined
+}()
 
 var canonicalConfigRichHelpIndex = func() map[string]int {
 	index := make(map[string]int, len(canonicalConfigRichHelp))

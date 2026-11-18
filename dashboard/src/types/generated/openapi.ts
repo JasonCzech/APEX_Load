@@ -1162,6 +1162,8 @@ export interface operations {
               "inline_data"?: string;
               "name"?: string;
               "path"?: string;
+              "pool_id"?: string;
+              "pool_name"?: string;
               "staged_asset"?: string;
               "storage_ref"?: string;
               "strategy"?: string;
@@ -64053,6 +64055,57 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleDSLHelpCatalog": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "config_fields": Array<{
+              "implications"?: string;
+              "option_notes"?: Record<string, string>;
+              "path": string;
+              "what_it_does": string;
+            }>;
+            "keywords": Array<{
+              "example"?: string;
+              "implications"?: string;
+              "key": string;
+              "label": string;
+              "option_notes"?: Record<string, string>;
+              "scope": string;
+              "summary": string;
+              "type": string;
+              "what_it_does": string;
+            }>;
+            "templates": Array<{
+              "category": string;
+              "example"?: string;
+              "implications"?: string;
+              "key": string;
+              "summary": string;
+              "syntax": string;
+              "what_it_does": string;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -244919,6 +244972,9 @@ export interface paths {
   };
   "/api/v1/dsl/config-defaults": {
     "get": operations["handleConfigDefaults"];
+  };
+  "/api/v1/dsl/help-catalog": {
+    "get": operations["handleDSLHelpCatalog"];
   };
   "/api/v1/dsl/parameter-allocation-preview": {
     "post": operations["handlePreviewParameterAllocation"];

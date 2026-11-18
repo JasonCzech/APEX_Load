@@ -98,7 +98,14 @@ import {
   type ScriptParameterDefinition,
   type ScriptValidationResponse,
   type ReplayPreflight,
+  type SourceReviewMapping,
 } from '../types/scripts'
+import {
+  normalizeActionFieldTarget,
+  resolveConfigPathWithMapParent,
+  type DslCursorContext,
+} from './dslCursorContext'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import ScriptBrowserEvidence from './ScriptBrowserEvidence'
 import IssueDetailsDialog, { type IssueDetail } from './IssueDetailsDialog'
 import ObjectHistoryDialog from './ObjectHistoryDialog'
@@ -296,6 +303,7 @@ import {
   findActionIndexByName,
   findDataSourceIndexByName,
   findFirstParameterIndexByDataSource,
+  hasImportedRuntimeArchive,
   type Web2ObjectDescriptorRow,
   type Web2SelectorCandidate,
 } from './scriptEditorImportModel'
@@ -1546,6 +1554,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setAuthorOutlineCollapsed(maximized)
     setAuthorRightSidebarCollapsed(maximized)
   }, [])
+  const [portalScopeVersion, setPortalScopeVersion] = useState(0)
   const importReviewController = useScriptImportReviewController({
     activeCenterTabId: workspaceTab === 'debug' && DEBUG_HIDDEN_CENTER_TABS.has(centerTabsState.activeTabId)
       ? ACTION_LIST_TAB_ID
@@ -1555,6 +1564,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     editorHistory,
     importBaselineScript,
     onWorkspaceMaximizedChange: handleImportWorkspaceMaximizedChange,
+    resetKey: portalScopeVersion,
     script,
   })
   const {
@@ -1631,7 +1641,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [])
   // Mount each fixed center tab document only once the operator visits it, then
   // keep its portal subtree alive in a persistent host across Author <-> Debug switches.
-  const [portalScopeVersion, setPortalScopeVersion] = useState(0)
   const [visitedCenterTabIds, setVisitedCenterTabIds] = useState<ReadonlySet<CenterWorkbenchTabId>>(
     () => new Set([effectiveActiveCenterTabId]),
   )
@@ -1889,6 +1898,32 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     workspaceTab,
   )
   const companionAgentSession = useScriptCompanionAgentSession(companionResetKey, projectId)
+  const [dslCursorContext, setDslCursorContext] = useState<DslCursorContext | null>(null)
+  const [focusedActionField, setFocusedActionField] = useState<{ path: string; nested: boolean; actionType?: string } | null>(null)
+  const [bodyTemplateToken, setBodyTemplateToken] = useState<string | null>(null)
+  const [focusedDataField, setFocusedDataField] = useState<{ kind: 'parameter' | 'data_source'; name: string; draft?: boolean } | null>(null)
+  const [selectedSourceMapping, setSelectedSourceMapping] = useState<SourceReviewMapping | null>(null)
+  const importedRuntimeFiles = useMemo(() => readImportedRuntimeFiles(script.metadata?.import), [script.metadata?.import])
+  const hasSourceMappingRuntimeArchive = hasImportedRuntimeArchive(
+    Object.keys(importedRuntimeFiles).length,
+    script.config?.run_logic,
+  )
+  const effectiveSourceMappingViewMode: 'mapping' | 'runtime-archive' =
+    hasSourceMappingRuntimeArchive && sourceMappingSubView === 'runtime-archive'
+      ? 'runtime-archive'
+      : 'mapping'
+  const [lastContextualPortalScope, setLastContextualPortalScope] = useState(portalScopeVersion)
+  if (lastContextualPortalScope !== portalScopeVersion) {
+    setLastContextualPortalScope(portalScopeVersion)
+    if (selectedSourceMapping !== null) setSelectedSourceMapping(null)
+    if (sourceMappingSubView !== 'mapping') setSourceMappingSubView('mapping')
+  }
+  if (!sourceReview && selectedSourceMapping !== null) {
+    setSelectedSourceMapping(null)
+  }
+  if (!hasSourceMappingRuntimeArchive && sourceMappingSubView !== 'mapping') {
+    setSourceMappingSubView('mapping')
+  }
   const selectJsonDetailsTab = useCallback(() => {
     setScriptJsonSidebarTab(current => (current === 'help' || current === 'agent' ? current : 'details'))
   }, [setScriptJsonSidebarTab])
@@ -6193,6 +6228,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const beginParameterEditFromActionEditor = (draft: ActionEditorParameterDraft) => {
+    setFocusedDataField(null)
     setPendingParameterDraft(draft)
     openCenterTab('parameter-data')
     setError('')
@@ -9461,7 +9497,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         />
       )
     }
-    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openReferenceInDataWorkspace(reference); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
+    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onTemplateTokenChange={setBodyTemplateToken} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openReferenceInDataWorkspace(reference); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
     if (tabId === ACTION_LIST_TAB_ID) return workspaceTab === 'debug' ? null : renderActionListCenterDocument()
     return null
   }
@@ -9634,9 +9670,129 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const agentDraftBlockedReason = jsonDirty || jsonParseMessage
     ? 'Apply or reset your DSL changes before applying agent proposals to the script draft.'
     : undefined
+
+  useEffect(() => {
+    setFocusedActionField(null)
+    setBodyTemplateToken(null)
+  }, [activeInspectorScope?.key, effectiveActiveCenterTabId, portalScopeVersion, workspaceTab])
+
+  const hasPendingParameterDraft = Boolean(pendingParameterDraft)
+  useEffect(() => {
+    setFocusedDataField(null)
+  }, [resolvedDataWorkspaceSection, authorSelectedParameter?.name, authorSelectedDataSource?.name, hasPendingParameterDraft, effectiveActiveCenterTabId, workspaceTab, portalScopeVersion])
+
+  useEffect(() => {
+    setDslCursorContext(null)
+  }, [effectiveActiveCenterTabId, portalScopeVersion, workspaceTab])
+
+  const handleContextualHelpFieldFocus = useCallback((target: EventTarget | null) => {
+    if (!(target instanceof Element) || target.closest('[aria-modal="true"]')) return
+    const tagged = target.closest('[data-dsl-field], [data-parameter-field], [data-datasource-field]')
+    if (!tagged) return
+    const dslField = tagged.getAttribute('data-dsl-field')
+    if (dslField) {
+      const nestedContainer = tagged.closest('[data-dsl-nested="true"]')
+      const nested = Boolean(nestedContainer)
+      const actionType = nestedContainer?.getAttribute('data-dsl-action-type') || undefined
+      setFocusedActionField(prev => (
+        prev && prev.path === dslField && prev.nested === nested && prev.actionType === actionType
+          ? prev
+          : { path: dslField, nested, ...(actionType ? { actionType } : {}) }
+      ))
+      if (dslField !== 'body') {
+        setBodyTemplateToken(prev => (prev === null ? prev : null))
+      }
+      return
+    }
+    const paramField = tagged.getAttribute('data-parameter-field')
+    if (paramField) {
+      const draft = Boolean(tagged.closest('[data-parameter-draft="true"]'))
+      setFocusedDataField(prev => (
+        prev?.kind === 'parameter' && prev.name === paramField && Boolean(prev.draft) === draft
+          ? prev
+          : { kind: 'parameter', name: paramField, ...(draft ? { draft: true } : {}) }
+      ))
+      return
+    }
+    const dsField = tagged.getAttribute('data-datasource-field')
+    if (dsField) {
+      setFocusedDataField(prev => (prev?.kind === 'data_source' && prev.name === dsField ? prev : { kind: 'data_source', name: dsField }))
+    }
+  }, [])
+
+  const resolveContextualAgentFieldPath = useCallback((
+    tabId: CenterWorkbenchTabId,
+    workspaceMode: 'author' | 'debug',
+    runtimePath?: string | null,
+  ): string | undefined => {
+    const sanitizeTemplateToken = (token: string): string => (
+      /^{{\s*secret\./i.test(token.trim()) ? '{{secret.<name>}}' : token
+    )
+    const toAgentActionPath = (path: string, scope: string): string => {
+      if (path.startsWith('params.')) return 'action.params'
+      const { lookupScope, lookupKey, topKey } = normalizeActionFieldTarget(path, scope)
+      return `${lookupScope}.${topKey || lookupKey}`
+    }
+    if (tabId === 'runtime-settings') {
+      return runtimePath || undefined
+    }
+    if (tabId === SCRIPT_JSON_TAB_ID) {
+      if (dslCursorContext?.templateToken) return sanitizeTemplateToken(dslCursorContext.templateToken)
+      if (dslCursorContext?.configPath) {
+        return (
+          resolveConfigPathWithMapParent(dslCursorContext.configPath, runtimeConfigField)?.field.path ??
+          dslCursorContext.configPath
+        )
+      }
+      if (dslCursorContext?.actionFieldPath) {
+        return toAgentActionPath(dslCursorContext.actionFieldPath, dslCursorContext.scope)
+      }
+      if (dslCursorContext?.propertyKey) return `${dslCursorContext.scope}.${dslCursorContext.propertyKey}`
+      return undefined
+    }
+    if (workspaceMode === 'author' && (tabId === ACTION_LIST_TAB_ID || tabId === 'request-body')) {
+      if (tabId === 'request-body' && bodyTemplateToken) return sanitizeTemplateToken(bodyTemplateToken)
+      return focusedActionField ? toAgentActionPath(focusedActionField.path, 'action') : undefined
+    }
+    if (tabId === 'parameter-data' && focusedDataField) {
+      return `${focusedDataField.kind}.${focusedDataField.name}`
+    }
+    return undefined
+  }, [bodyTemplateToken, dslCursorContext, focusedActionField, focusedDataField])
+
+  const authorSelectedFieldPathForAgent = resolveContextualAgentFieldPath(
+    effectiveActiveCenterTabId,
+    'author',
+    runtimeCompanion.authorSelectedFieldPath,
+  )
+  const debugSelectedFieldPathForAgent = resolveContextualAgentFieldPath(
+    effectiveActiveCenterTabId,
+    'debug',
+    runtimeCompanion.debugSelectedFieldPath,
+  )
+
+  const agentSelectedParameterName = effectiveActiveCenterTabId === 'parameter-data'
+    ? (resolvedDataWorkspaceSection === 'parameters' ? authorSelectedParameter?.name : undefined)
+    : selectedOutlineParameterExists && selectedOutlineParameter
+      ? selectedOutlineParameter.name
+      : undefined
+  const dataWorkspaceFocusLabel = effectiveActiveCenterTabId === 'parameter-data'
+    ? (resolvedDataWorkspaceSection === 'datasets' && authorSelectedDataSource
+      ? `Dataset: ${authorSelectedDataSource.name}`
+      : resolvedDataWorkspaceSection === 'shared' && authorSelectedSharedAlias
+        ? `Shared table: ${authorSelectedSharedAlias}`
+        : resolvedDataWorkspaceSection === 'parameters' && authorSelectedParameter
+          ? `Parameter: ${authorSelectedParameter.name}`
+          : `Data section: ${resolvedDataWorkspaceSection}`)
+    : undefined
+  const debugResolvedGroupId = runtimeCompanion.debugActiveGroupId
+    ?? getCanonicalGroupForSection(activeRuntimeSettingsSection, activeHTTPTransportTab)
+  const debugResolvedGroupLabel = getCanonicalRuntimeGroup(debugResolvedGroupId).label
+
   const authorAgentPageContext = useMemo<AIAgentPageContext>(() => ({
     workspace: 'author',
     active_tab: effectiveActiveCenterTabId,
+    selected_field_path: authorSelectedFieldPathForAgent,
     selected_action: activeInspectorScope
       ? {
           phase: activeInspectorScope.phase,
@@ -9644,40 +9800,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           step_path: authorCodeFocus?.stepPath,
         }
       : undefined,
-    selected_parameter:
-      effectiveActiveCenterTabId === 'parameter-data'
-        ? (resolvedDataWorkspaceSection === 'parameters' ? authorSelectedParameter?.name : undefined)
-        : selectedOutlineParameterExists && selectedOutlineParameter
-          ? selectedOutlineParameter.name
-          : undefined,
+    selected_parameter: agentSelectedParameterName,
     data_section: effectiveActiveCenterTabId === 'parameter-data' ? resolvedDataWorkspaceSection : undefined,
   }), [
     activeInspectorScope,
+    agentSelectedParameterName,
     authorCodeFocus?.stepPath,
-    authorSelectedParameter?.name,
+    authorSelectedFieldPathForAgent,
     effectiveActiveCenterTabId,
     resolvedDataWorkspaceSection,
-    selectedOutlineParameter,
-    selectedOutlineParameterExists,
   ])
-  const authorAgentFocusLabel = (() => {
-    if (effectiveActiveCenterTabId === 'parameter-data') {
-      if (resolvedDataWorkspaceSection === 'datasets' && authorSelectedDataSource) {
-        return `Dataset: ${authorSelectedDataSource.name}`
-      }
-      if (resolvedDataWorkspaceSection === 'shared' && authorSelectedSharedAlias) {
-        return `Shared table: ${authorSelectedSharedAlias}`
-      }
-      if (resolvedDataWorkspaceSection === 'parameters' && authorSelectedParameter) {
-        return `Parameter: ${authorSelectedParameter.name}`
-      }
-      return `Data section: ${resolvedDataWorkspaceSection}`
-    }
-    if (activeInspectorScope) {
-      return `Step: ${activeInspectorScope.action.name || activeInspectorScope.action.type}`
-    }
-    return `Surface: ${authorPrimaryTabLabel}`
-  })()
+  const authorAgentFocusLabel = dataWorkspaceFocusLabel
+    || (activeInspectorScope ? `Step: ${activeInspectorScope.action.name || activeInspectorScope.action.type}` : `Surface: ${authorPrimaryTabLabel}`)
   const debugAgentPageContext = useMemo<AIAgentPageContext>(() => {
     const isRuntimeTab = effectiveActiveCenterTabId === 'runtime-settings'
     const isDataTab = effectiveActiveCenterTabId === 'parameter-data'
@@ -9723,59 +9857,35 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             ...(debugOverridePaths.length > 0 ? { session_override_paths: debugOverridePaths } : {}),
           }
         : undefined
-    const debugResolvedGroupId = runtimeCompanion.debugActiveGroupId
-      ?? getCanonicalGroupForSection(activeRuntimeSettingsSection, activeHTTPTransportTab)
     return {
       workspace: 'debug',
       active_tab: effectiveActiveCenterTabId,
       active_group: isRuntimeTab ? debugResolvedGroupId : undefined,
       active_section: isRuntimeTab ? activeRuntimeSettingsSection : undefined,
-      selected_field_path: isRuntimeTab ? (runtimeCompanion.debugSelectedFieldPath || undefined) : undefined,
+      selected_field_path: debugSelectedFieldPathForAgent,
       selected_action: debugSelectedAction,
-      selected_parameter:
-        isDataTab
-          ? (resolvedDataWorkspaceSection === 'parameters' ? authorSelectedParameter?.name : undefined)
-          : selectedOutlineParameterExists && selectedOutlineParameter
-            ? selectedOutlineParameter.name
-            : undefined,
+      selected_parameter: agentSelectedParameterName,
       data_section: isDataTab ? resolvedDataWorkspaceSection : undefined,
       debug_context: debugContext,
     }
   }, [
-    activeHTTPTransportTab,
     activeInspectorScope,
     activeRuntimeSettingsSection,
+    agentSelectedParameterName,
     authorCodeFocus?.stepPath,
-    authorSelectedParameter?.name,
+    debugResolvedGroupId,
+    debugSelectedFieldPathForAgent,
     effectiveActiveCenterTabId,
     replayOptions.runtimeOverrides,
     resolvedDataWorkspaceSection,
-    runtimeCompanion.debugActiveGroupId,
-    runtimeCompanion.debugSelectedFieldPath,
     selectedDebugRow,
-    selectedOutlineParameter,
-    selectedOutlineParameterExists,
     selectedReplayEvent,
   ])
-  const debugResolvedGroupId = runtimeCompanion.debugActiveGroupId
-    ?? getCanonicalGroupForSection(activeRuntimeSettingsSection, activeHTTPTransportTab)
-  const debugResolvedGroupLabel = getCanonicalRuntimeGroup(debugResolvedGroupId).label
   const debugAgentFocusLabel = (() => {
     if (effectiveActiveCenterTabId === 'runtime-settings') {
       return undefined
     }
-    if (effectiveActiveCenterTabId === 'parameter-data') {
-      if (resolvedDataWorkspaceSection === 'datasets' && authorSelectedDataSource) {
-        return `Dataset: ${authorSelectedDataSource.name}`
-      }
-      if (resolvedDataWorkspaceSection === 'shared' && authorSelectedSharedAlias) {
-        return `Shared table: ${authorSelectedSharedAlias}`
-      }
-      if (resolvedDataWorkspaceSection === 'parameters' && authorSelectedParameter) {
-        return `Parameter: ${authorSelectedParameter.name}`
-      }
-      return `Data section: ${resolvedDataWorkspaceSection}`
-    }
+    if (dataWorkspaceFocusLabel) return dataWorkspaceFocusLabel
     if (selectedReplayEvent) {
       return `Replay step: ${selectedReplayEvent.action_name || selectedReplayEvent.action_type || selectedReplayEvent.phase}`
     }
@@ -9987,6 +10097,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       )}
     </div>
   )
+  const commonContextualHelpProps = {
+    script,
+    selectedParameter: authorSelectedParameter,
+    dataWorkspaceSection: resolvedDataWorkspaceSection,
+    selectedDataSource: authorSelectedDataSource,
+    selectedSharedAlias: authorSelectedSharedAlias,
+    dslCursorContext,
+    focusedDataField,
+    selectedSourceMapping: sourceReview ? selectedSourceMapping : null,
+    sourceMappingViewMode: effectiveSourceMappingViewMode,
+  }
+  const commonCompanionAgentProps = {
+    session: companionAgentSession,
+    script: agentScriptPayload,
+    scriptId,
+    projectId,
+    pendingPromptSeed: runtimeCompanion.pendingPromptSeed,
+    onUpdateField: agentDraftBlockedReason ? undefined : updateField,
+    draftEditBlockedReason: agentDraftBlockedReason,
+  }
   const renderContextualRightSidebarContent = (): ReactNode => {
     switch (authorRightSidebarContext.kind) {
       case 'auto-parameterization': {
@@ -10183,15 +10313,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           <LazyLoadBoundary title="Help companion could not be loaded.">
             <Suspense fallback={<LoadingState what="contextual help" />}>
               <ScriptContextualHelpPanel
+                {...commonContextualHelpProps}
                 surface={authorHelpSurface}
-                script={script}
                 selectedAction={activeInspectorScope?.action ?? null}
                 selectedActionPath={activeInspectorScope?.path ?? null}
                 selectedActionIsSubAction={Boolean(activeInspectorScope?.subAction)}
-                selectedParameter={authorSelectedParameter}
-                dataWorkspaceSection={resolvedDataWorkspaceSection}
-                selectedDataSource={authorSelectedDataSource}
-                selectedSharedAlias={authorSelectedSharedAlias}
+                focusedActionField={focusedActionField?.path ?? null}
+                focusedActionNested={focusedActionField?.nested}
+                focusedActionTypeHint={focusedActionField?.actionType ?? null}
+                bodyTemplateToken={bodyTemplateToken}
+                onClearFieldSelection={() => {
+                  if (authorHelpSurface === 'source') {
+                    setDslCursorContext(null)
+                  } else if (authorHelpSurface === 'parameter-data') {
+                    setFocusedDataField(null)
+                  } else if (authorHelpSurface === 'imported-metadata') {
+                    setSelectedSourceMapping(null)
+                  } else {
+                    setFocusedActionField(null)
+                    setBodyTemplateToken(null)
+                  }
+                }}
                 onAskAgent={promptText => runtimeCompanion.askAgentAboutItem(
                   promptText,
                   effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
@@ -10208,16 +10350,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             <LazyLoadBoundary title="AI agent companion could not be loaded.">
               <Suspense fallback={<LoadingState what="AI agent" />}>
                 <RuntimeSettingsAgentPanel
+                  {...commonCompanionAgentProps}
                   active
-                  session={companionAgentSession}
-                  script={agentScriptPayload}
-                  scriptId={scriptId}
-                  projectId={projectId}
+                  selectedFieldPath={authorSelectedFieldPathForAgent}
                   focusSummaryLabel={authorAgentFocusLabel}
                   pageContext={authorAgentPageContext}
-                  pendingPromptSeed={runtimeCompanion.pendingPromptSeed}
-                  onUpdateField={agentDraftBlockedReason ? undefined : updateField}
-                  draftEditBlockedReason={agentDraftBlockedReason}
                 />
               </Suspense>
             </LazyLoadBoundary>
@@ -10243,7 +10380,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       <button className="btn btn-secondary" onClick={returnToSource}>{returnTarget.label}</button>
       {returnTarget.description && <span>{returnTarget.description}</span>}
     </div>}
-<div className="script-editor" ref={editorElementRef} data-author-pane={narrowAuthorPane} role="presentation" onKeyDown={event => {
+<div
+      className="script-editor"
+      ref={editorElementRef}
+      data-author-pane={narrowAuthorPane}
+      role="presentation"
+      onFocusCapture={event => handleContextualHelpFieldFocus(event.target)}
+      onClickCapture={event => handleContextualHelpFieldFocus(event.target)}
+      onKeyDown={event => {
       if (workspaceTab !== 'author' || jsonDirty || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || isTextEntryTarget(event.target)) return
       event.preventDefault()
       if (event.shiftKey) redoEditorChange(); else undoEditorChange()
@@ -10855,24 +10999,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       parityEntries={importSummary.runtimeSettingsParity}
                       paritySummary={runtimeSettingParitySummary}
                     />
-                  ) : effectiveActiveCenterTabId === 'parameter-data' ? (
-                    <ScriptContextualHelpPanel
-                      surface="parameter-data"
-                      script={script}
-                      selectedParameter={authorSelectedParameter}
-                      dataWorkspaceSection={resolvedDataWorkspaceSection}
-                      selectedDataSource={authorSelectedDataSource}
-                      selectedSharedAlias={authorSelectedSharedAlias}
-                      onAskAgent={askDebugAgent}
-                    />
                   ) : (
                     <ScriptContextualHelpPanel
-                      surface="debug-replay"
-                      script={script}
+                      {...commonContextualHelpProps}
+                      surface={
+                        authorHelpSurface === 'action-list' || authorHelpSurface === 'request-body'
+                          ? 'debug-replay'
+                          : authorHelpSurface
+                      }
+                      debugActiveSubTab={effectiveActiveCenterTabId}
                       replayEvent={selectedReplayEvent}
                       selectedAction={selectedDebugRow?.action ?? activeInspectorScope?.action ?? null}
                       selectedActionPath={selectedDebugRow ? `${selectedDebugRow.phase}[${selectedDebugRow.actionIndex}]` : (activeInspectorScope?.path ?? null)}
                       selectedActionIsSubAction={selectedReplayEvent ? Boolean(selectedReplayEvent.step_path?.length) : Boolean(activeInspectorScope?.subAction)}
+                      onClearFieldSelection={
+                        effectiveActiveCenterTabId === 'parameter-data'
+                          ? () => setFocusedDataField(null)
+                          : effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
+                            ? () => setDslCursorContext(null)
+                            : effectiveActiveCenterTabId === 'imported-metadata'
+                              ? () => setSelectedSourceMapping(null)
+                              : undefined
+                      }
                       onAskAgent={askDebugAgent}
                     />
                   )}
@@ -10883,8 +11031,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <LazyLoadBoundary title="AI agent companion could not be loaded.">
                 <Suspense fallback={<LoadingState what="AI agent" />}>
                   <RuntimeSettingsAgentPanel
+                    {...commonCompanionAgentProps}
                     active={debuggerTab === 'agent'}
-                    session={companionAgentSession}
                     workspaceMode="debug"
                     replaying={replaying || nativeReplayBusy}
                     sessionOverrides={replayOptions.runtimeOverrides}
@@ -10894,18 +11042,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         ? resetSessionOverride(prev.runtimeOverrides, overridePath)
                         : setSessionOverride(prev.runtimeOverrides, overridePath, value),
                     }))}
-                    script={agentScriptPayload}
-                    scriptId={scriptId}
-                    projectId={projectId}
                     activeGroupId={effectiveActiveCenterTabId === 'runtime-settings' ? debugResolvedGroupId : undefined}
                     activeGroupLabel={effectiveActiveCenterTabId === 'runtime-settings' ? debugResolvedGroupLabel : undefined}
                     activeSection={effectiveActiveCenterTabId === 'runtime-settings' ? activeRuntimeSettingsSection : undefined}
-                    selectedFieldPath={effectiveActiveCenterTabId === 'runtime-settings' ? runtimeCompanion.debugSelectedFieldPath : undefined}
+                    selectedFieldPath={debugSelectedFieldPathForAgent}
                     focusSummaryLabel={debugAgentFocusLabel}
                     pageContext={debugAgentPageContext}
-                    pendingPromptSeed={runtimeCompanion.pendingPromptSeed}
-                    onUpdateField={agentDraftBlockedReason ? undefined : updateField}
-                    draftEditBlockedReason={agentDraftBlockedReason}
                   />
                 </Suspense>
               </LazyLoadBoundary>
@@ -10973,6 +11115,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     onOpenParameterEditor={openJsonParameterEditor}
                     onOpenExistingParameter={openJsonExistingParameterChooser}
                     onOpenOccurrenceReview={openJsonParameterOccurrenceReview}
+                    cursorContextActive={Boolean(dslCursorContext)}
+                    onCursorContextChange={setDslCursorContext}
                     sourceActions={importMetadata && workspaceTab !== 'debug'
                       ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowMetadataJsonDialog(true)}>Imported metadata JSON</button>
                       : undefined}
@@ -11237,7 +11381,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 }
                 const openSourceMappingArchive = importMetadata
                   ? () => {
-                      setSourceMappingSubView('runtime-archive')
+                      setSourceMappingSubView(hasSourceMappingRuntimeArchive ? 'runtime-archive' : 'mapping')
                       openCenterTab('imported-metadata')
                     }
                   : undefined
@@ -11474,7 +11618,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               key={portalScopeVersion}
               active={workspaceTab === 'author' && effectiveActiveCenterTabId === 'imported-metadata'}
               render={() => renderStructuredCenterDocument('Source Mapping', (() => {
-                const importedRuntimeFiles = readImportedRuntimeFiles(script.metadata?.import)
                 const importedRuntimeDispositions = readImportedRuntimeSettingDispositions(script.metadata?.import)
                 const importedRuntimeFileNames = Object.keys(importedRuntimeFiles).sort((left, right) => {
                   const leftSelected = importedRuntimeDispositions[left] ? 0 : 1
@@ -11489,8 +11632,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     baselineScript={importBaselineScript || initialScript}
                     onChangeReview={state => replaceScriptWithHistory(withMappingReviewState(script, state))}
                     draftDirty={scriptEditorDirty}
-                    viewMode={sourceMappingSubView}
+                    viewMode={effectiveSourceMappingViewMode}
                     onChangeViewMode={setSourceMappingSubView}
+                    onSelectMapping={setSelectedSourceMapping}
                     importedSourceArchive={{
                       importedRuntimeFileNames,
                       importedRuntimeFiles,

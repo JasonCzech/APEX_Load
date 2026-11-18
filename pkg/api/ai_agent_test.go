@@ -2738,3 +2738,63 @@ func TestAIAgentMultiSurfaceMinimizedContextAndDebugScrubbing(t *testing.T) {
 		}
 	}
 }
+
+func TestAIAgentContextSelectedDSLKeywordAndTemplateEnrichment(t *testing.T) {
+	script := &dsl.Script{
+		Name:     "DSLHelpCheck",
+		Version:  "1.0",
+		Protocol: "http",
+	}
+
+	kwEncoded, err := buildMinimizedAIAgentContext(script, AIAgentPageContext{
+		Workspace:         "author",
+		ActiveTab:         "source",
+		SelectedFieldPath: "extractor.on_miss",
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(extractor.on_miss): %v", err)
+	}
+	var kwCtx aiAgentMinimizedContext
+	if err := json.Unmarshal([]byte(kwEncoded), &kwCtx); err != nil {
+		t.Fatal(err)
+	}
+	if kwCtx.PageContext.SelectedFieldPath != "extractor.on_miss" || kwCtx.SelectedFieldHelp == nil || kwCtx.SelectedFieldHelp.Path != "extractor.on_miss" || kwCtx.SelectedFieldHelp.WhatItDoes == "" {
+		t.Fatalf("expected extractor.on_miss keyword help, got %+v", kwCtx.SelectedFieldHelp)
+	}
+	if kwCtx.SelectedFieldHelp.OptionNotes["fail"] == "" {
+		t.Fatalf("expected extractor.on_miss option_notes, got %+v", kwCtx.SelectedFieldHelp)
+	}
+
+	// Secret and variable template paths must resolve canonically without leaking raw names.
+	tplEncoded, err := buildMinimizedAIAgentContext(script, AIAgentPageContext{
+		Workspace:         "author",
+		ActiveTab:         "source",
+		SelectedFieldPath: "{{secret.production_db_password}}",
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(secret template): %v", err)
+	}
+	if strings.Contains(tplEncoded, "production_db_password") {
+		t.Fatalf("template selection leaked secret identifier: %s", tplEncoded)
+	}
+	var tplCtx aiAgentMinimizedContext
+	if err := json.Unmarshal([]byte(tplEncoded), &tplCtx); err != nil {
+		t.Fatal(err)
+	}
+	if tplCtx.PageContext.SelectedFieldPath != "{{secret.<name>}}" || tplCtx.SelectedFieldHelp == nil || tplCtx.SelectedFieldHelp.Path != "{{secret.<name>}}" {
+		t.Fatalf("expected canonical {{secret.<name>}} help, got path=%q help=%+v", tplCtx.PageContext.SelectedFieldPath, tplCtx.SelectedFieldHelp)
+	}
+
+	// Unrecognized paths normalize to empty without leaking user input.
+	unknownEncoded, err := buildMinimizedAIAgentContext(script, AIAgentPageContext{
+		Workspace:         "author",
+		ActiveTab:         "source",
+		SelectedFieldPath: "super_secret_unknown_field_xyz",
+	})
+	if err != nil {
+		t.Fatalf("buildMinimizedAIAgentContext(unknown field): %v", err)
+	}
+	if strings.Contains(unknownEncoded, "super_secret_unknown_field_xyz") {
+		t.Fatalf("unknown field path leaked into minimized context: %s", unknownEncoded)
+	}
+}

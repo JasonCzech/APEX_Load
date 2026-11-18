@@ -829,7 +829,7 @@ function AddParameterDialog({
                 <span className="cell-mono">{`{{param.${resolvedName}}}`}</span>
               </div>
               <div className="parameter-settings-grid">
-                <label>
+                <label data-parameter-field="name">
                   <span>Parameter name</span>
                   <input
                     aria-label="Parameter name"
@@ -838,7 +838,7 @@ function AddParameterDialog({
                     placeholder={defaultParameterName}
                   />
                 </label>
-                <label>
+                <label data-parameter-field="type">
                   <span>New parameter type</span>
                   <select
                     aria-label="New parameter type"
@@ -1411,7 +1411,7 @@ function ParameterDraftPanel({
   onUpdateParameterDraftValue,
 }: ParameterDraftPanelProps) {
   return (
-    <div className="parameter-draft-panel">
+    <div className="parameter-draft-panel" data-parameter-draft="true">
       <div className="panel-title-row" style={{ marginBottom: 8 }}>
         <div>
           <strong style={{ display: 'block', marginBottom: 4 }}>Parameterize selection</strong>
@@ -1423,7 +1423,7 @@ function ParameterDraftPanel({
         </div>
       </div>
       <div className="parameter-draft-grid">
-        <label>
+        <label data-parameter-field="name">
           <span>Name</span>
           <input
             value={draft.requestedName}
@@ -1431,7 +1431,7 @@ function ParameterDraftPanel({
             placeholder="param_name"
           />
         </label>
-        <label>
+        <label data-parameter-field="values">
           <span>Value</span>
           <input
             value={draft.seedValue}

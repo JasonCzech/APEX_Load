@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 func TestHandleListDSLActionsReturnsFullCatalog(t *testing.T) {
@@ -216,5 +218,32 @@ func TestConfigCatalogAdvertisesPartialRuntimeOverrides(t *testing.T) {
 	}
 	if !slices.Contains(response.Capabilities, "runtime_overrides_partial") {
 		t.Fatalf("capabilities = %v, want runtime_overrides_partial", response.Capabilities)
+	}
+}
+
+func TestHandleDSLHelpCatalogReturnsCatalog(t *testing.T) {
+	server := NewServer(ServerConfig{})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/dsl/help-catalog", nil)
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d body=%s", resp.Code, http.StatusOK, resp.Body.String())
+	}
+
+	var result dsl.HelpCatalogDoc
+	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	want := dsl.HelpCatalog()
+	if len(result.ConfigFields) != len(want.ConfigFields) {
+		t.Errorf("len(ConfigFields) = %d, want %d", len(result.ConfigFields), len(want.ConfigFields))
+	}
+	if len(result.Keywords) != len(want.Keywords) {
+		t.Errorf("len(Keywords) = %d, want %d", len(result.Keywords), len(want.Keywords))
+	}
+	if len(result.Templates) != len(want.Templates) {
+		t.Errorf("len(Templates) = %d, want %d", len(result.Templates), len(want.Templates))
 	}
 }

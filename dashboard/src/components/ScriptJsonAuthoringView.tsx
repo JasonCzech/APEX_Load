@@ -30,6 +30,12 @@ import {
   type ScriptCodeMatchRange,
 } from './scriptCodeDecorations'
 import type { LineRange } from './dslJsonPointers'
+import {
+  resolveDslCursorContextFallback,
+  resolveDslCursorContextFromTree,
+  textareaSelectionHead,
+  type DslCursorContext,
+} from './dslCursorContext'
 import { buildParameterizeSelectionRequest } from './scriptEditorUtils'
 import CodeLineWrapToggle from './CodeLineWrapToggle'
 import { useCodeLineWrapPreference } from './codeLineWrapPreference'
@@ -79,6 +85,9 @@ export interface ScriptCodePaneProps {
   onFormat: () => void
   onReset: () => void
   onRequestParameterize?: (selection: JsonPaneSelectionRequest) => void
+  onCursorContextChange?: (context: DslCursorContext | null) => void
+  cursorContextActive?: boolean
+  cursorRootScope?: 'script' | 'action'
   /** Why the pane cannot be edited, shown on the Read-only pill. */
   readOnlyReason?: string
 }
@@ -111,11 +120,38 @@ export function ScriptCodePane({
   onFormat,
   onReset,
   onRequestParameterize,
+  onCursorContextChange,
+  cursorContextActive,
+  cursorRootScope = 'script',
   readOnlyReason,
 }: ScriptCodePaneProps) {
   const viewRef = useRef<EditorView | null>(null)
   const onDocumentChangeRef = useRef(onChange)
   onDocumentChangeRef.current = onChange
+  const onCursorContextChangeRef = useRef(onCursorContextChange)
+  onCursorContextChangeRef.current = onCursorContextChange
+  const inactiveRef = useRef(inactive)
+  inactiveRef.current = inactive
+  const lastCursorContextKeyRef = useRef<string | null>(null)
+  const pendingCursorRafRef = useRef<number | null>(null)
+  const cursorRootScopeRef = useRef(cursorRootScope)
+  cursorRootScopeRef.current = cursorRootScope
+
+  useEffect(() => {
+    if (cursorContextActive === false) {
+      lastCursorContextKeyRef.current = null
+    }
+  }, [cursorContextActive])
+
+  useEffect(() => {
+    lastCursorContextKeyRef.current = null
+    return () => {
+      if (pendingCursorRafRef.current != null) {
+        cancelAnimationFrame(pendingCursorRafRef.current)
+        pendingCursorRafRef.current = null
+      }
+    }
+  }, [inactive, cursorRootScope])
   const handleDocumentChange = useCallback((nextValue: string) => onDocumentChangeRef.current(nextValue), [])
   const parameterNavigationRef = useRef<{ name?: string; editorReadyVersion: number }>({ editorReadyVersion: -1 })
   const [jsonEditEnabled, setJsonEditEnabled] = useState(() => Boolean(allowDirectEdit && defaultEditEnabled))
@@ -167,6 +203,22 @@ export function ScriptCodePane({
       ...(isDirectlyEditable ? { 'aria-describedby': keyboardHintId } : {}),
     }),
     ...(wrapLines ? [EditorView.lineWrapping] : []),
+    EditorView.updateListener.of(update => {
+      if (inactiveRef.current || !onCursorContextChangeRef.current) return
+      if (!update.selectionSet && !(update.focusChanged && update.view.hasFocus) && !update.docChanged) return
+      if (pendingCursorRafRef.current != null) cancelAnimationFrame(pendingCursorRafRef.current)
+      pendingCursorRafRef.current = requestAnimationFrame(() => {
+        pendingCursorRafRef.current = null
+        if (inactiveRef.current || !onCursorContextChangeRef.current) return
+        const pos = update.state.selection.main.head
+        const next = resolveDslCursorContextFromTree(update.state, pos, cursorRootScopeRef.current)
+        const nextKey = next?.contextKey ?? null
+        if (nextKey !== lastCursorContextKeyRef.current) {
+          lastCursorContextKeyRef.current = nextKey
+          onCursorContextChangeRef.current(next)
+        }
+      })
+    }),
     ...(assistExtensions ?? []),
   ], [ariaLabel, assistExtensions, isDirectlyEditable, keyboardHintId, title, wrapLines])
 
@@ -291,6 +343,21 @@ export function ScriptCodePane({
     onRequestParameterize({ ...request, x: coords?.left ?? 0, y: coords?.bottom ?? 0 })
   }, [onRequestParameterize])
 
+  const handleTextareaCursorActivity = useCallback((event: { target: EventTarget | null }) => {
+    if (inactiveRef.current || !onCursorContextChangeRef.current) return
+    if (!(event.target instanceof HTMLTextAreaElement)) return
+    const next = resolveDslCursorContextFallback(
+      event.target.value,
+      textareaSelectionHead(event.target),
+      cursorRootScopeRef.current,
+    )
+    const nextKey = next?.contextKey ?? null
+    if (nextKey !== lastCursorContextKeyRef.current) {
+      lastCursorContextKeyRef.current = nextKey
+      onCursorContextChangeRef.current(next)
+    }
+  }, [])
+
   return (
     <section className={`script-code-pane ${className}`} aria-label={ariaLabel}>
       <div className="script-code-toolbar">
@@ -347,6 +414,10 @@ export function ScriptCodePane({
         data-invalid={status === 'invalid' ? 'true' : 'false'}
         data-readonly={isDirectlyEditable ? 'false' : 'true'}
         onContextMenu={handleEditorContextMenu}
+        onClickCapture={handleTextareaCursorActivity}
+        onInputCapture={handleTextareaCursorActivity}
+        onKeyUpCapture={handleTextareaCursorActivity}
+        onSelectCapture={handleTextareaCursorActivity}
       >
         <CodeMirror
           value={value}
@@ -432,6 +503,8 @@ export function ScriptJsonDocument({
   onOpenParameterEditor,
   onOpenExistingParameter,
   onOpenOccurrenceReview,
+  onCursorContextChange,
+  cursorContextActive,
   sourceActions,
 }: {
   fullScriptOnly?: boolean
@@ -450,10 +523,22 @@ export function ScriptJsonDocument({
   onOpenParameterEditor: (nextExistingName?: string | null) => void
   onOpenExistingParameter: () => void
   onOpenOccurrenceReview: () => void
+  onCursorContextChange?: (context: DslCursorContext | null) => void
+  cursorContextActive?: boolean
   /** Further actions on the script's source (e.g. imported metadata), shown in the scope bar. */
   sourceActions?: ReactNode
 }) {
   const [pendingFullScriptEdit, setPendingFullScriptEdit] = useState(false)
+  const docOnCursorContextChangeRef = useRef(onCursorContextChange ?? sourcePane.onCursorContextChange)
+  docOnCursorContextChangeRef.current = onCursorContextChange ?? sourcePane.onCursorContextChange
+  const activeCursorDocKey = showSelectedActionJson && scope ? `action:${scope.key}` : 'script'
+  const prevCursorDocKeyRef = useRef(activeCursorDocKey)
+  useEffect(() => {
+    if (prevCursorDocKeyRef.current !== activeCursorDocKey) {
+      prevCursorDocKeyRef.current = activeCursorDocKey
+      docOnCursorContextChangeRef.current?.(null)
+    }
+  }, [activeCursorDocKey])
   useEffect(() => {
     if (!showSelectedActionJson && pendingFullScriptEdit) {
       setPendingFullScriptEdit(false)
@@ -489,6 +574,9 @@ export function ScriptJsonDocument({
           actionCount={1}
           allowDirectEdit={false}
           inactive={inactive}
+          cursorRootScope="action"
+          cursorContextActive={cursorContextActive ?? sourcePane.cursorContextActive}
+          onCursorContextChange={onCursorContextChange ?? sourcePane.onCursorContextChange}
           readOnlyReason={readOnly ? 'Editing is off while debugging.' : undefined}
           ariaLabel={selectedTitle}
           title={selectedTitle}
@@ -509,6 +597,9 @@ export function ScriptJsonDocument({
       <ScriptCodePane
         {...sourcePane}
         inactive={inactive}
+        cursorRootScope="script"
+        cursorContextActive={cursorContextActive ?? sourcePane.cursorContextActive}
+        onCursorContextChange={onCursorContextChange ?? sourcePane.onCursorContextChange}
         allowDirectEdit={readOnly ? false : sourcePane.allowDirectEdit}
         defaultEditEnabled={readOnly ? false : (pendingFullScriptEdit || sourcePane.defaultEditEnabled)}
         onRequestParameterize={readOnly ? undefined : sourcePane.onRequestParameterize}

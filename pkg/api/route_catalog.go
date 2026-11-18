@@ -184,6 +184,7 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 	routeAuth(http.MethodGet, "/api/v1/dsl/config-catalog", viewerGlobalAccess()),
 	routeAuth(http.MethodGet, "/api/v1/scripts/import/settings/fields", viewerGlobalAccess()),
 	routeAuth(http.MethodGet, "/api/v1/dsl/browser-emulation-catalog", viewerGlobalAccess()),
+	routeAuth(http.MethodGet, "/api/v1/dsl/help-catalog", viewerGlobalAccess()),
 	routeAuth(http.MethodGet, "/api/v1/browser-recorder/devices", viewerGlobalAccess()),
 	routeAuth(http.MethodGet, "/api/v1/browser-recorder/install", viewerGlobalAccess()),
 	routeAuth(http.MethodPost, "/api/v1/browser-recorder/install", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}}),

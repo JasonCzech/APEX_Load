@@ -55,6 +55,7 @@ interface Props {
   focusRequestId?: number
   focusedSourceFile?: string
   focusedMappingId?: string
+  onSelectMapping?: (mapping: SourceReviewMapping | null) => void
   id?: string
   onToggleWorkspaceMaximized?: () => void
   /** Project the review's full source texts load from; defaults to the script's. */
@@ -290,6 +291,7 @@ export default function SourceMappingReview({
   focusRequestId = 0,
   focusedMappingId = '',
   focusedSourceFile = '',
+  onSelectMapping,
   id,
   onToggleWorkspaceMaximized,
   projectId: projectIdProp,
@@ -503,6 +505,12 @@ export default function SourceMappingReview({
     () => mappings.find(mapping => mapping.id === selectedMappingId) || null,
     [mappings, selectedMappingId],
   )
+  useEffect(() => {
+    onSelectMapping?.(noOriginTarget ? null : selectedMapping)
+  }, [onSelectMapping, selectedMapping, noOriginTarget, appliedFocusRequestId, appliedIssueFocusRevision])
+  useEffect(() => () => {
+    onSelectMapping?.(null)
+  }, [onSelectMapping])
   const selectedFile = useMemo(
     () => unmappedIssueFocus && !unmappedIssueFocus.filePath ? null : selectedFilePath
       ? findExactSourceFile(files, selectedFilePath)
@@ -653,6 +661,7 @@ export default function SourceMappingReview({
 
   const selectMapping = useCallback((mapping: SourceReviewMapping | null, origin?: 'source' | 'dsl') => {
     if (!mapping) return
+    onSelectMapping?.(mapping)
     const nextFile = mapping.source_file ? findSourceFile(files, mapping.source_file, sourcePathResolver) : null
     const switchingSourceFile = Boolean(nextFile && nextFile.path !== selectedFile?.path)
     setUnmappedIssueFocus(null)
@@ -673,7 +682,7 @@ export default function SourceMappingReview({
       setSelectedFilePath(nextFile?.path || '')
     }
     setCopied('')
-  }, [files, selectedFile?.path, sourcePathResolver])
+  }, [files, onSelectMapping, selectedFile?.path, sourcePathResolver])
 
   useEffect(() => {
     const hasNewFocusRequest = !!focusedMappingId && lastTableScrollFocusRequestRef.current !== focusRequestId
@@ -709,6 +718,7 @@ export default function SourceMappingReview({
     setInspectedUnmappedFilePath(nextMapping ? '' : filePath)
     setSelectedFilePath(filePath)
     setSelectedMappingId(nextMapping?.id || '')
+    onSelectMapping?.(nextMapping || null)
     setNoOriginTarget('')
     setLastSelectionOrigin(null)
     setSourceRevealRequestId(value => value + 1)
@@ -1016,7 +1026,7 @@ export default function SourceMappingReview({
           >
             <div className="source-map-review-controls import-review-toolbar">
               <label>{sourceOnly ? 'Source scope' : 'Comparison scope'}<select value={contextOnly ? 'context' : 'full'} onChange={event => { setContextOnly(event.target.value === 'context'); setLastSelectionOrigin(null); setSourceRevealRequestId(value => value + 1); setDestinationRevealRequestId(value => value + 1) }}><option value="context">Mapped context</option><option value="full">Full document</option></select></label>
-              {!sourceOnly && <label>Destination version<select value={destinationView} onChange={event => { setDestinationView(event.target.value as typeof destinationView); setNoOriginTarget(''); setDestinationRevealRequestId(value => value + 1) }}><option value="current">Current draft</option><option value="baseline" disabled={!identity.state?.snapshot}>Review baseline</option></select></label>}
+              {!sourceOnly && <label>Destination version<select value={destinationView} onChange={event => { setDestinationView(event.target.value as typeof destinationView); setNoOriginTarget(''); if (noOriginTarget) onSelectMapping?.(selectedMapping); setDestinationRevealRequestId(value => value + 1) }}><option value="current">Current draft</option><option value="baseline" disabled={!identity.state?.snapshot}>Review baseline</option></select></label>}
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
@@ -1058,7 +1068,7 @@ export default function SourceMappingReview({
       {!sourceOnly && destinationView === 'baseline' && <p>Review baseline captured {identity.state?.capturedAt ? formatDateTime(identity.state.capturedAt, { seconds: true }) : 'when this script was opened'}. This is a review reference, not a verified original import snapshot.</p>}
       {identity.error && <p role="alert">{identity.error}</p>}
 
-      {!sourceOnly && showNoOrigin && !identity.checking && <div className="source-map-origin-list" aria-label="Destination items without source origin">{dslStatus.withoutOrigin.length ? dslStatus.withoutOrigin.map(path => <button className="btn btn-sm btn-ghost" type="button" key={path} onClick={() => { setNoOriginTarget(path); setDestinationRevealRequestId(value => value + 1) }}>{path}</button>) : <p>Every tracked destination item has a source mapping.</p>}</div>}
+      {!sourceOnly && showNoOrigin && !identity.checking && <div className="source-map-origin-list" aria-label="Destination items without source origin">{dslStatus.withoutOrigin.length ? dslStatus.withoutOrigin.map(path => <button className="btn btn-sm btn-ghost" type="button" key={path} onClick={() => { setNoOriginTarget(path); onSelectMapping?.(null); setDestinationRevealRequestId(value => value + 1) }}>{path}</button>) : <p>Every tracked destination item has a source mapping.</p>}</div>}
       <div className={`source-map-workspace ${isTableCollapsed ? '' : 'with-navigator'}`}>
       <div id="source-mapping-table-region" ref={tableWrapRef} className="source-map-table-wrap" data-table-pagination="off" role="region" aria-label="Source mapping table keyboard navigation" tabIndex={0} onKeyDownCapture={handleTableKeyDown} style={{ display: isTableCollapsed ? 'none' : 'block' }}>
         <table className="source-map-table" aria-label="Source conversion mappings">

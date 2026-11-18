@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/jasonczech/apexload/pkg/dsl/schemagen"
 )
@@ -21,7 +22,7 @@ func main() {
 	schemaPath := flag.String("schema", "docs/dsl.schema.json", "output path for the generated JSON Schema")
 	referencePath := flag.String("reference", "docs/DSL_ACTION_REFERENCE.md", "output path for the generated action reference")
 	catalogTSPath := flag.String("catalog-ts", schemagen.ConfigCatalogTSPath, "output path for the generated TypeScript runtime settings catalog")
-	helpTSPath := flag.String("help-ts", schemagen.ConfigRichHelpTSPath, "output path for the generated TypeScript runtime settings rich help")
+	helpTSPath := flag.String("help-ts", schemagen.HelpCatalogFixtureTSPath, "output path for the generated TypeScript test help catalog fixture")
 	check := flag.Bool("check", false, "verify the committed artifacts match the catalog instead of writing")
 	flag.Parse()
 
@@ -37,9 +38,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "generate config catalog: %v\n", err)
 		os.Exit(1)
 	}
-	helpTS, err := schemagen.GenerateConfigRichHelpTS()
+	helpTS, err := schemagen.GenerateHelpCatalogFixtureTS()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "generate config rich help: %v\n", err)
+		fmt.Fprintf(os.Stderr, "generate help catalog fixture: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -69,6 +70,10 @@ func main() {
 	}
 
 	for _, artifact := range artifacts {
+		if err := os.MkdirAll(filepath.Dir(artifact.path), 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "mkdir %s: %v\n", filepath.Dir(artifact.path), err)
+			os.Exit(1)
+		}
 		if err := os.WriteFile(artifact.path, artifact.content, 0o644); err != nil {
 			fmt.Fprintf(os.Stderr, "write %s: %v\n", artifact.path, err)
 			os.Exit(1)

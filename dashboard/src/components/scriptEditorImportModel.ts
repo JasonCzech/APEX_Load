@@ -848,3 +848,16 @@ export function applyValidationRuntimeSettingsMetadata(
     },
   }
 }
+
+/** Reports whether imported source runtime archive data or run logic exists for Source Mapping. */
+export function hasImportedRuntimeArchive(
+  runtimeFileCount: number,
+  runLogic?: { blocks?: unknown[]; block_scheduling?: unknown; action_sequence?: unknown[] } | null,
+): boolean {
+  return Boolean(
+    runtimeFileCount > 0
+    || runLogic?.blocks?.length
+    || runLogic?.block_scheduling !== undefined
+    || runLogic?.action_sequence?.length,
+  )
+}

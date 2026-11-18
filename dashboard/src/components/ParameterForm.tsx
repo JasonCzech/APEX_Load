@@ -702,14 +702,14 @@ export default function ParameterForm({
 
     if (wrapWithDiv) {
       return (
-        <div key={fieldName} className={fieldClass}>
+        <div key={fieldName} data-parameter-field={fieldName} className={fieldClass}>
           {body}
         </div>
       )
     }
 
     return (
-      <label key={fieldName} className={fieldClass}>
+      <label key={fieldName} data-parameter-field={fieldName} className={fieldClass}>
         {body}
       </label>
     )
@@ -735,7 +735,7 @@ export default function ParameterForm({
             >
               <h5 className="parameter-info-group-title">{PARAMETER_GROUP_LABELS[group]}</h5>
               {setSourceFields.map(field => (
-                <div key={field.name} className="parameter-form-readonly-row">
+                <div key={field.name} data-parameter-field={field.name} className="parameter-form-readonly-row">
                   <span>{field.label}</span>
                   <span className="parameter-info-readonly cell-mono">{String(parameterRecord[field.name])}</span>
                 </div>

@@ -12,6 +12,8 @@ import { ScriptRuntimeSettingsSidebar } from './ScriptRuntimeSettingsSidebar'
 import { ScriptRuntimeSettingsView } from './ScriptRuntimeSettingsView'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { useRuntimeSettingsCompanionState } from './useRuntimeSettingsCompanionState'
+import { resetCachedDslHelpCatalogForTests, setCachedDslHelpCatalogForTests } from './dslHelpCatalog'
+import { GENERATED_DSL_HELP_CATALOG } from '../test/generated/dslHelpCatalogFixture'
 
 const mockAgentApi = vi.hoisted(() => ({
   getAIAgentStatus: vi.fn(),
@@ -47,6 +49,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    setCachedDslHelpCatalogForTests(GENERATED_DSL_HELP_CATALOG)
     mockAgentApi.getAIAgentStatus.mockReset().mockResolvedValue({
       enabled: true,
       configured: true,
@@ -78,6 +81,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
   afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    resetCachedDslHelpCatalogForTests()
   })
 
   it('shows the active group overview by default without legacy checklists and preserves the imported parity link', async () => {
@@ -1309,5 +1313,83 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     expect(onApplySessionOverride).toHaveBeenCalledWith('http.cookies_enabled', undefined)
     expect(cookiesCard.querySelector('[data-testid="runtime-agent-proposal-applied"]')?.textContent).toBe('Applied to session')
     expect(onUpdateField).not.toHaveBeenCalled()
+  })
+
+  it('shows rich contextual help for script protocol, version, newly documented enum settings, and imported_source section', async () => {
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={baseScript}
+          selectedFieldPath="protocol"
+          activeTab="help"
+          onSelectTab={vi.fn()}
+          onClearSelection={vi.fn()}
+          onAskAgentAboutSetting={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+    expect(container.querySelector('[data-testid="runtime-field-help"]')?.textContent).toContain('script.protocol')
+    expect(container.querySelector('[data-testid="runtime-help-option-http"]')?.getAttribute('data-current')).toBe('true')
+
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={{ ...baseScript, config: { ...baseScript.config, http: { ip_version: 'ipv4' } } }}
+          selectedFieldPath="config.http.ip_version"
+          activeTab="help"
+          onSelectTab={vi.fn()}
+          onClearSelection={vi.fn()}
+          onAskAgentAboutSetting={vi.fn()}
+        />,
+      )
+    })
+    await flushLazyHelp()
+    expect(container.querySelector('[data-testid="runtime-help-option-ipv4"]')?.getAttribute('data-current')).toBe('true')
+    expect(container.querySelector('[data-testid="runtime-help-option-ipv4"]')?.textContent).toContain('Forces IPv4')
+
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={baseScript}
+          activeSection="imported_source"
+          activeTab="help"
+          parityEntries={[{ area: 'http', id: 'legacy_header', status: 'preserved' }]}
+          paritySummary="1 imported entry"
+          onSelectTab={vi.fn()}
+          onAskAgentAboutSetting={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('[data-testid="runtime-help-overview"]')?.textContent).toContain('Imported source settings')
+  })
+
+  it('focusing Protocol or Version inside ScriptRuntimeSettingsTargetSection selects protocol/version help', async () => {
+    const onSelectField = vi.fn()
+    await act(async () => {
+      root.render(
+        <ScriptRuntimeSettingsView
+          activeHTTPTransportTab="request_defaults"
+          activeSection="script_config"
+          canEditProtocol
+          editorMode="author"
+          hideSave
+          onSelectField={onSelectField}
+          onSave={() => {}}
+          onSelectHTTPTransportTab={() => {}}
+          onSelectSection={() => {}}
+          onUpdateField={() => {}}
+          onUpdateProtocol={() => {}}
+          saveDisabled
+          saving={false}
+          script={baseScript}
+        />,
+      )
+    })
+    const protocolSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Protocol"]')!
+    await act(async () => {
+      protocolSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenCalledWith('protocol')
   })
 })

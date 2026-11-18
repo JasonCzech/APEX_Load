@@ -657,7 +657,15 @@ export function RuntimeSettingsAgentPanel({
   const composerAriaLabel = isAuthorRuntimeSettingsSurface || isRuntimeTab
     ? 'Ask the AI agent about runtime settings'
     : 'Ask the AI agent'
-  const resolvedSelectedFieldTitle = selectedFieldTitle || (selectedFieldPath ? runtimeConfigFieldDisplayLabel(selectedFieldPath) : undefined)
+  const resolvedSelectedFieldTitle = selectedFieldTitle || (
+    selectedFieldPath === 'protocol'
+      ? 'Script protocol'
+      : selectedFieldPath === 'version'
+        ? 'Script version'
+        : selectedFieldPath
+          ? (runtimeConfigFieldDisplayLabel(selectedFieldPath) ?? runtimeConfigField(selectedFieldPath)?.label)
+          : undefined
+  )
   const focusLine = focusSummaryLabel
     || (selectedFieldPath
       ? `Focus: ${resolvedSelectedFieldTitle || selectedFieldPath} (${selectedFieldPath})`
@@ -684,19 +692,15 @@ export function RuntimeSettingsAgentPanel({
         <p className="runtime-help-copy">{contextSummaryLine}</p>
         <details className="runtime-agent-disclosure">
           <summary>What is sent</summary>
-          {isAuthorRuntimeSettingsSurface ? (
-            <p className="runtime-help-copy">
-              Sent: script protocol and group, host-masked <code>config</code> structure (<code>&lt;host&gt;</code> with ports kept and headers marked <code>[present]</code>), selected catalog field help, action/parameter/dataset counts, and scrubbed config warnings. Never sent: action URLs or bodies, header values, parameters, CSV datasets, credentials, or environment values.
-            </p>
-          ) : isDebugWorkspace ? (
-            <p className="runtime-help-copy">
-              Sent: active debug tab ({pageContext?.active_tab || 'debug'}), scrubbed replay step outcome and diagnosis category/cause, unresolved variable names, active session override field paths, host-masked <code>config</code> structure (<code>&lt;host&gt;</code>), and parameter/dataset schema names. Never sent: response bodies, request payloads, header values, cookies, CSV rows, literal parameters, or credentials.
-            </p>
-          ) : (
-            <p className="runtime-help-copy">
-              Sent: active tab ({pageContext?.active_tab || 'author'}), script protocol, host-masked <code>config</code> structure (<code>&lt;host&gt;</code>), selected step metadata (type, extractor variable names, assertion count), parameter/dataset schema names, and scrubbed warnings. Never sent: request/response bodies, header values, CSV rows, literal parameter values, credentials, or environment values.
-            </p>
-          )}
+          <p className="runtime-help-copy">
+            Sent:{' '}
+            {isAuthorRuntimeSettingsSurface
+              ? 'protocol, group, selected field help,'
+              : isDebugWorkspace
+                ? `debug tab (${pageContext?.active_tab || 'debug'}), step outcome/diagnosis, unresolved variable names, session override paths,`
+                : `active tab (${pageContext?.active_tab || 'author'}), protocol, selected step metadata,`}
+            {' '}host-masked <code>config</code> (<code>&lt;host&gt;</code>), schema counts/names, and scrubbed warnings. Never sent: URLs, payloads, headers, cookies, dataset rows, parameter values, or secrets.
+          </p>
         </details>
       </div>
 

@@ -3514,6 +3514,10 @@ paths:
                             type: string
                           path:
                             type: string
+                          pool_id:
+                            type: string
+                          pool_name:
+                            type: string
                           staged_asset:
                             type: string
                           storage_ref:
@@ -70844,6 +70848,120 @@ paths:
       tags:
         - Dsl
       x-handler: handleConfigDefaults
+  /api/v1/dsl/help-catalog:
+    get:
+      summary: DSL Help Catalog
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      operationId: handleDSLHelpCatalog
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  config_fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        implications:
+                          type: string
+                        option_notes:
+                          type: object
+                          additionalProperties:
+                            type: string
+                        path:
+                          type: string
+                        what_it_does:
+                          type: string
+                      required:
+                        - path
+                        - what_it_does
+                  keywords:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        example:
+                          type: string
+                        implications:
+                          type: string
+                        key:
+                          type: string
+                        label:
+                          type: string
+                        option_notes:
+                          type: object
+                          additionalProperties:
+                            type: string
+                        scope:
+                          type: string
+                        summary:
+                          type: string
+                        type:
+                          type: string
+                        what_it_does:
+                          type: string
+                      required:
+                        - key
+                        - label
+                        - scope
+                        - summary
+                        - type
+                        - what_it_does
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        category:
+                          type: string
+                        example:
+                          type: string
+                        implications:
+                          type: string
+                        key:
+                          type: string
+                        summary:
+                          type: string
+                        syntax:
+                          type: string
+                        what_it_does:
+                          type: string
+                      required:
+                        - category
+                        - key
+                        - summary
+                        - syntax
+                        - what_it_does
+                required:
+                  - config_fields
+                  - keywords
+                  - templates
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; service-account scope: read'
+      tags:
+        - Dsl
+      x-handler: handleDSLHelpCatalog
   /api/v1/dsl/parameter-allocation-preview:
     post:
       summary: Preview Parameter Allocation

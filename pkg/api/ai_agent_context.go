@@ -1202,32 +1202,68 @@ func configValidationWarnings(projected *dsl.Script) []string {
 	return warnings
 }
 
+func sortedHelpOptionKeys(notes map[string]string) []string {
+	if len(notes) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(notes))
+	for k := range notes {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func fieldMetaToSelectedContext(path string) *aiAgentFieldContext {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
 		return nil
 	}
-	meta, ok := dsl.ConfigFieldForPath(trimmed)
-	if !ok {
-		return nil
+	if meta, ok := dsl.ConfigFieldForPath(trimmed); ok {
+		ctx := &aiAgentFieldContext{
+			Path:        meta.Path,
+			Group:       meta.Group,
+			Subgroup:    meta.Subgroup,
+			Label:       meta.Label,
+			Description: meta.Description,
+			Type:        meta.Type,
+			Unit:        meta.Unit,
+			Options:     meta.Options,
+			Default:     meta.Default,
+		}
+		if rich, hasRich := dsl.ConfigRichHelpForPath(meta.Path); hasRich {
+			ctx.WhatItDoes = rich.WhatItDoes
+			ctx.Implications = rich.Implications
+			ctx.OptionNotes = rich.OptionNotes
+		}
+		return ctx
 	}
-	ctx := &aiAgentFieldContext{
-		Path:        meta.Path,
-		Group:       meta.Group,
-		Subgroup:    meta.Subgroup,
-		Label:       meta.Label,
-		Description: meta.Description,
-		Type:        meta.Type,
-		Unit:        meta.Unit,
-		Options:     meta.Options,
-		Default:     meta.Default,
+	if tpl, ok := dsl.LookupDSLTemplateHelp(trimmed); ok {
+		return &aiAgentFieldContext{
+			Path:         tpl.Syntax,
+			Group:        "template",
+			Subgroup:     tpl.Category,
+			Label:        tpl.Syntax,
+			Description:  tpl.Summary,
+			Type:         tpl.Category,
+			WhatItDoes:   tpl.WhatItDoes,
+			Implications: tpl.Implications,
+		}
 	}
-	if rich, hasRich := dsl.ConfigRichHelpForPath(meta.Path); hasRich {
-		ctx.WhatItDoes = rich.WhatItDoes
-		ctx.Implications = rich.Implications
-		ctx.OptionNotes = rich.OptionNotes
+	if kw, ok := dsl.LookupDSLKeywordHelp("", trimmed); ok {
+		return &aiAgentFieldContext{
+			Path:         kw.Scope + "." + kw.Key,
+			Group:        kw.Scope,
+			Label:        kw.Label,
+			Description:  kw.Summary,
+			Type:         kw.Type,
+			Options:      sortedHelpOptionKeys(kw.OptionNotes),
+			WhatItDoes:   kw.WhatItDoes,
+			Implications: kw.Implications,
+			OptionNotes:  kw.OptionNotes,
+		}
 	}
-	return ctx
+	return nil
 }
 
 func groupFieldSummariesForContext(activeGroup string, protocol string) []aiAgentGroupFieldSummary {
@@ -1812,11 +1848,19 @@ func normalizeSelectedFieldPath(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
-	if !strings.HasPrefix(trimmed, "config.") {
-		trimmed = "config." + trimmed
-	}
 	if meta, ok := dsl.ConfigFieldForPath(trimmed); ok {
 		return meta.Path
+	}
+	if !strings.HasPrefix(trimmed, "config.") {
+		if meta, ok := dsl.ConfigFieldForPath("config." + trimmed); ok {
+			return meta.Path
+		}
+	}
+	if tpl, ok := dsl.LookupDSLTemplateHelp(trimmed); ok {
+		return tpl.Syntax
+	}
+	if kw, ok := dsl.LookupDSLKeywordHelp("", trimmed); ok {
+		return kw.Scope + "." + kw.Key
 	}
 	return ""
 }
@@ -2417,10 +2461,10 @@ func buildMinimizedAIAgentContext(sourceScript *dsl.Script, page AIAgentPageCont
 		}
 	}
 	groupID := ctx.PageContext.ActiveGroup
-	if groupID == "" && ctx.SelectedFieldHelp != nil {
+	if groupID == "" && ctx.SelectedFieldHelp != nil && strings.HasPrefix(sanitizedFieldPath, "config.") {
 		groupID = ctx.SelectedFieldHelp.Group
 	}
-	if sanitizedPage.ActiveTab == "" || sanitizedPage.ActiveTab == "runtime-settings" || ctx.SelectedFieldHelp != nil {
+	if sanitizedPage.ActiveTab == "" || sanitizedPage.ActiveTab == "runtime-settings" || strings.HasPrefix(sanitizedFieldPath, "config.") {
 		ctx.GroupFields = groupFieldSummariesForContext(groupID, protocol)
 	}
 

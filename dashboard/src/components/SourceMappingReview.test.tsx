@@ -1717,4 +1717,66 @@ describe('SourceMappingReview', () => {
     expect(copyButton?.getAttribute('title')).toContain('kept only a preview')
   })
 
+  it('clears and re-emits onSelectMapping across no-origin selection and Destination version switch', async () => {
+    const onSelectMapping = vi.fn()
+    const twoActionScript = {
+      ...script,
+      actions: [
+        ...script.actions,
+        { name: 'Extra Action', type: 'GET', method: 'GET', target: '/extra' },
+      ],
+    }
+    const withSnapshotScript = {
+      ...twoActionScript,
+      metadata: {
+        import: {
+          source: 'loadrunner',
+          preserved: {
+            source_review: sourceReview,
+            source_mapping_review: {
+              version: 1,
+              importRevision: 'rev-1',
+              capturedAt: '2026-01-01T00:00:00Z',
+              snapshot: twoActionScript,
+              bindings: {},
+              decisions: {},
+            },
+          },
+        },
+      },
+    }
+    await act(async () => {
+      root.render(
+        <SourceMappingReview
+          sourceReview={sourceReview}
+          script={withSnapshotScript}
+          baselineScript={twoActionScript}
+          onSelectMapping={onSelectMapping}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(onSelectMapping).toHaveBeenLastCalledWith(expect.objectContaining({ id: sourceReview.mappings[0].id }))
+
+    const noOriginPill = Array.from(container.querySelectorAll<HTMLButtonElement>('.source-map-status'))
+      .find(b => b.textContent?.includes('DSL without source origin:'))!
+    await act(async () => { noOriginPill.click() })
+    const noOriginItemBtn = container.querySelector<HTMLButtonElement>('.source-map-origin-list button')!
+    expect(noOriginItemBtn).toBeTruthy()
+    await act(async () => { noOriginItemBtn.click() })
+    expect(onSelectMapping).toHaveBeenLastCalledWith(null)
+
+    const viewOptionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(b => b.textContent?.trim() === 'View options & export')!
+    await act(async () => { viewOptionsBtn.click() })
+    const destSelect = Array.from(document.body.querySelectorAll<HTMLSelectElement>('select'))
+      .find(sel => Array.from(sel.options).some(opt => opt.value === 'baseline'))!
+    expect(destSelect).toBeTruthy()
+    await act(async () => {
+      destSelect.value = 'baseline'
+      destSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onSelectMapping).toHaveBeenLastCalledWith(expect.objectContaining({ id: sourceReview.mappings[0].id }))
+  })
+
 })

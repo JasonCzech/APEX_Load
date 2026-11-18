@@ -2,6 +2,7 @@
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ActionBodyWorkspace } from './ActionBodyWorkspace'
@@ -122,5 +123,113 @@ describe('ActionBodyWorkspace', () => {
     expect(container.textContent).toContain('This step has Aura envelope edits that are not applied')
     show(owner({}))
     expect(container.textContent).not.toContain('This step has Aura envelope edits that are not applied')
+  })
+
+  it('emits template tokens on CodeMirror docChanged and selection changes without keyup', () => {
+    const initialBody = '{"token":"{{var.init}}"}'
+    const action: ScriptActionDefinition = { name: 'post', type: 'request', method: 'POST', target: '/x', body: initialBody }
+    const onTemplateTokenChange = vi.fn()
+    act(() => root.render(
+      <ActionBodyWorkspace
+        action={action}
+        index={0}
+        path="script.actions[0]"
+        parameters={[]}
+        onUpdate={vi.fn()}
+        onParameterize={vi.fn()}
+        onTemplateTokenChange={onTemplateTokenChange}
+      />,
+    ))
+    const cmContent = container.querySelector<HTMLElement>('.cm-content')!
+    const view = EditorView.findFromDOM(cmContent)
+    expect(view).toBeTruthy()
+
+    const tokenOffset = initialBody.indexOf('init') + 2
+    act(() => {
+      view!.dispatch({ selection: { anchor: tokenOffset } })
+    })
+    expect(onTemplateTokenChange).toHaveBeenLastCalledWith('{{var.init}}')
+
+    // Equal-length in-place doc replacement keeping cursor at same offset (`docChanged` without `selectionSet`):
+    const from = initialBody.indexOf('init')
+    act(() => {
+      view!.dispatch({ changes: { from, to: from + 4, insert: 'abcd' } })
+    })
+    expect(onTemplateTokenChange).toHaveBeenLastCalledWith('{{var.abcd}}')
+
+    // Non-collapsed forward drag-selection resolves template token at active caret `head` (not `from`):
+    const headInsideToken = initialBody.indexOf('init') + 2
+    act(() => {
+      view!.dispatch({ selection: { anchor: 0, head: headInsideToken } })
+    })
+    expect(onTemplateTokenChange).toHaveBeenLastCalledWith('{{var.abcd}}')
+
+    // Non-collapsed forward selection ending in trailing literal text clears token to `null`:
+    act(() => {
+      view!.dispatch({ selection: { anchor: headInsideToken, head: view!.state.doc.length } })
+    })
+    expect(onTemplateTokenChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('clears bodyTemplateToken when switching to Editor language, multipart fields, or Aura envelope', () => {
+    const emptyBodyAction: ScriptActionDefinition = { name: 'post', type: 'request', method: 'POST', target: '/x', body: '' }
+    const onTemplateTokenChange = vi.fn()
+    act(() => root.render(
+      <ActionBodyWorkspace
+        action={emptyBodyAction}
+        index={0}
+        path="script.actions[0]"
+        parameters={[]}
+        onUpdate={vi.fn()}
+        onParameterize={vi.fn()}
+        onTemplateTokenChange={onTemplateTokenChange}
+      />,
+    ))
+    const langSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Editor language"]')!
+    expect(langSelect).toBeTruthy()
+    act(() => {
+      langSelect.focus()
+      langSelect.value = 'json'
+      langSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onTemplateTokenChange).toHaveBeenCalledWith(null)
+
+    onTemplateTokenChange.mockClear()
+    const multipartBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Use multipart form fields')!
+    act(() => { multipartBtn.click() })
+    expect(onTemplateTokenChange).toHaveBeenCalledWith(null)
+
+    const auraAction: ScriptActionDefinition = {
+      name: 'Search Customers',
+      type: 'POST',
+      method: 'POST',
+      target: '/aura?r=7',
+      body: 'message=%7B%22actions%22%3A%5B%7B%22id%22%3A%221%3Ba%22%2C%22descriptor%22%3A%22aura%3A%2F%2FApexActionController%2FACTION%24execute%22%2C%22params%22%3A%7B%22classname%22%3A%22SearchCtrl%22%2C%22method%22%3A%22find%22%7D%7D%5D%7D&aura.token={{var.aura_token}}',
+    }
+    act(() => root.render(
+      <ActionBodyWorkspace
+        action={auraAction}
+        index={0}
+        path="script.actions[0]"
+        parameters={[]}
+        onUpdate={vi.fn()}
+        onParameterize={vi.fn()}
+        onTemplateTokenChange={onTemplateTokenChange}
+      />,
+    ))
+    act(() => {
+      Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Raw form body')!.click()
+    })
+    const auraCmContent = container.querySelector<HTMLElement>('.cm-content')!
+    const auraView = EditorView.findFromDOM(auraCmContent)!
+    const tokOff = auraAction.body!.indexOf('aura_token') + 3
+    act(() => { auraView.dispatch({ selection: { anchor: tokOff } }) })
+    expect(onTemplateTokenChange).toHaveBeenLastCalledWith('{{var.aura_token}}')
+
+    onTemplateTokenChange.mockClear()
+    act(() => {
+      Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Aura envelope')!.click()
+    })
+    expect(onTemplateTokenChange).toHaveBeenCalledWith(null)
   })
 })

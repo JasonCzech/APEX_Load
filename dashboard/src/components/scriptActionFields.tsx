@@ -65,7 +65,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
   return (
     <>
       {action.type === 'browser_wait' && (
-        <div className="sub-section browser-action-section">
+        <div className="sub-section browser-action-section" data-dsl-field="wait_for">
           <div className="sub-header"><h4>Wait Condition</h4></div>
           <div className="browser-action-grid">
             <label>
@@ -106,7 +106,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
         <div className="sub-section browser-action-section">
           <div className="sub-header"><h4>Long Press</h4></div>
           <div className="browser-action-grid">
-            <label>
+            <label data-dsl-field="params.duration_ms">
               <span>Duration (ms)</span>
               <input
                 type="number"
@@ -123,7 +123,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
         <div className="sub-section browser-action-section">
           <div className="sub-header"><h4>Swipe Gesture</h4></div>
           <div className="browser-action-grid">
-            <label>
+            <label data-dsl-field="params.direction">
               <span>Direction</span>
               <select
                 value={typeof params.direction === 'string' ? params.direction : 'left'}
@@ -135,7 +135,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
                 <option value="down">Down</option>
               </select>
             </label>
-            <label>
+            <label data-dsl-field="params.distance">
               <span>Distance (px)</span>
               <input
                 type="number"
@@ -152,7 +152,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
         <div className="sub-section browser-action-section">
           <div className="sub-header"><h4>Drag Target</h4></div>
           <div className="browser-action-grid">
-            <label className="full-width">
+            <label className="full-width" data-dsl-field="params.target">
               <span>Drop Target Selector</span>
               <input
                 value={typeof params.target === 'string' ? params.target : ''}
@@ -164,7 +164,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
         </div>
       )}
 
-      <details className="browser-action-section"><summary>Advanced: synchronization and capture</summary><div className="sub-section browser-action-section">
+      <details className="browser-action-section" data-dsl-field="sync"><summary>Advanced: synchronization and capture</summary><div className="sub-section browser-action-section">
         <div className="sub-header"><h4>Post-Action Sync</h4></div>
         <div className="browser-action-grid">
           <label>
@@ -208,7 +208,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
         </div>
       </div>
 
-      <div className="sub-section browser-action-section">
+      <div className="sub-section browser-action-section" data-dsl-field="capture">
         <div className="sub-header"><h4>Capture</h4></div>
         <div className="browser-capture-row">
           <label className="checkbox-label">
@@ -861,7 +861,7 @@ export function ProtocolHeadersSection({ action, index, onAddHeader, onRemoveHea
   }
 
   return (
-    <div className="sub-section">
+    <div className="sub-section" data-dsl-field={usesOrderedHeaders && orderedHeaders ? 'header_list' : 'headers'}>
       <div className="sub-header"><h4>Headers</h4><button type="button" className="btn btn-sm btn-ghost" onClick={addHeader}>+ Add</button></div>
       {usesOrderedHeaders && orderedHeaders
         ? <>

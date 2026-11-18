@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   RUNTIME_CONFIG_GROUPS,
   runtimeConfigField,
   runtimeConfigFieldDisplayLabel,
   type RuntimeConfigFieldMeta,
 } from '../types/generated/runtimeConfigCatalog'
-import type { RuntimeConfigFieldRichHelp } from '../types/generated/runtimeConfigHelp'
+import {
+  lookupConfigRichHelp,
+  lookupKeywordHelp,
+  useDslHelpCatalog,
+} from './dslHelpCatalog'
 import type { ScriptDefinition } from '../types/scripts'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import {
@@ -34,22 +38,6 @@ import { RuntimeSettingsAgentPanel } from './RuntimeSettingsAgentPanel'
 import type { ScriptCompanionAgentSession } from './useScriptCompanionAgentSession'
 import type { RuntimeAgentPromptSeed, RuntimeSettingsCompanionTab } from './useRuntimeSettingsCompanionState'
 import './ScriptRuntimeSettingsSidebar.css'
-
-type RichHelpLookup = (path: string) => RuntimeConfigFieldRichHelp | undefined
-
-let cachedRichHelpLookup: RichHelpLookup | null = null
-let pendingRichHelpLookup: Promise<RichHelpLookup> | null = null
-
-function loadRichHelpLookup(): Promise<RichHelpLookup> {
-  if (cachedRichHelpLookup) return Promise.resolve(cachedRichHelpLookup)
-  if (!pendingRichHelpLookup) {
-    pendingRichHelpLookup = import('../types/generated/runtimeConfigHelp').then(module => {
-      cachedRichHelpLookup = module.runtimeConfigRichHelp
-      return cachedRichHelpLookup
-    })
-  }
-  return pendingRichHelpLookup
-}
 
 export interface RuntimeParityEntry {
   area: string
@@ -126,8 +114,51 @@ function resolveActiveOptionValue(
   return undefined
 }
 
+function SidebarSubsection({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="utility-subsection">
+      <strong>{title}</strong>
+      <p className="runtime-help-copy">{text}</p>
+    </div>
+  )
+}
+
+function renderSidebarOptionChoices(
+  options: readonly string[] | undefined,
+  activeOption: string | undefined,
+  notes: Readonly<Record<string, string>> | undefined,
+) {
+  if (!options || options.length === 0) return null
+  return (
+    <div className="utility-subsection">
+      <strong>Available choices</strong>
+      <div className="utility-stack" data-testid="runtime-help-options">
+        {options.map(option => {
+          const isCurrent = activeOption === option
+          const optionLabel = option === '' ? 'Unset (default)' : option
+          const note = notes && Object.prototype.hasOwnProperty.call(notes, option) ? notes[option] : undefined
+          return (
+            <div
+              key={option || '__empty__'}
+              className={`utility-suggestion-card runtime-help-option${isCurrent ? ' current' : ''}`}
+              data-testid={`runtime-help-option-${option || 'unset'}`}
+              data-current={isCurrent ? 'true' : undefined}
+            >
+              <div className="runtime-help-option-head">
+                <strong>{optionLabel}</strong>
+                {isCurrent && <span className="ux-type-chip">Active</span>}
+              </div>
+              {note && <p>{note}</p>}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 export interface RuntimeSettingsConfigHelpBodyProps {
-  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol' | 'init' | 'actions' | 'teardown'>>
+  script: Pick<ScriptDefinition, 'config'> & Partial<Pick<ScriptDefinition, 'protocol' | 'version' | 'init' | 'actions' | 'teardown'>>
   selectedFieldPath?: string | null
   activeGroupId?: CanonicalRuntimeGroupId
   activeSection?: RuntimeSettingsSectionId
@@ -160,22 +191,13 @@ export function RuntimeSettingsConfigHelpBody({
   provenanceLabel,
   provenanceNote,
 }: RuntimeSettingsConfigHelpBodyProps) {
-  const [richHelpLookup, setRichHelpLookup] = useState<RichHelpLookup | null>(() => cachedRichHelpLookup)
-
-  useEffect(() => {
-    if (richHelpLookup) return
-    let active = true
-    void loadRichHelpLookup()
-      .then(lookup => {
-        if (active) setRichHelpLookup(() => lookup)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [richHelpLookup])
+  const { catalog: helpCatalog } = useDslHelpCatalog()
 
   const selectedField = selectedFieldPath ? runtimeConfigField(selectedFieldPath) : undefined
+  const scriptKeywordPath = !selectedField && (selectedFieldPath === 'protocol' || selectedFieldPath === 'version' || selectedFieldPath === 'script.protocol' || selectedFieldPath === 'script.version')
+    ? selectedFieldPath.replace(/^script\./, '')
+    : null
+  const scriptKeywordHelp = scriptKeywordPath ? lookupKeywordHelp(helpCatalog, 'script', scriptKeywordPath) : undefined
   const resolvedGroupId = activeGroupId ?? getCanonicalGroupForSection(activeSection, activeHTTPTransportTab)
   const group = RUNTIME_CONFIG_GROUPS.find(candidate => candidate.id === resolvedGroupId) ?? RUNTIME_CONFIG_GROUPS[0]
   const parityNotice = parityEntries.length > 0 ? (
@@ -194,48 +216,79 @@ export function RuntimeSettingsConfigHelpBody({
     </div>
   ) : null
 
-  if (!selectedField) {
-    const protocol = script.protocol || 'http'
-    const webSocketSteps = scriptUsesWebSocketSteps({
-      init: script.init ?? [],
-      actions: script.actions ?? [],
-      teardown: script.teardown ?? [],
-    })
-    const applicableCount = catalogFieldsForScript(protocol, 'author', { webSocketSteps })
-      .filter(field => field.group === group.id)
-      .length
-
+  if (!selectedField && !scriptKeywordPath) {
+    const isImported = activeSection === 'imported_source'
+    const applicableCount = isImported
+      ? 0
+      : catalogFieldsForScript(script.protocol || 'http', 'author', {
+          webSocketSteps: scriptUsesWebSocketSteps({
+            init: script.init ?? [],
+            actions: script.actions ?? [],
+            teardown: script.teardown ?? [],
+          }),
+        }).filter(field => field.group === group.id).length
     return (
       <div className="utility-card runtime-help-card" data-testid="runtime-help-overview">
         <div className="utility-card-header">
-          <strong>{group.label}</strong>
-          <span className="ux-type-chip">{applicableCount} {applicableCount === 1 ? 'setting' : 'settings'}</span>
+          <strong>{isImported ? 'Imported source settings' : group.label}</strong>
+          <span className="ux-type-chip">
+            {isImported
+              ? `${parityEntries.length} ${parityEntries.length === 1 ? 'entry' : 'entries'}`
+              : `${applicableCount} ${applicableCount === 1 ? 'setting' : 'settings'}`}
+          </span>
         </div>
-        <p className="runtime-help-copy">{group.description}</p>
+        <p className="runtime-help-copy">
+          {isImported
+            ? 'Compares runtime configuration extracted from the imported source bundle against APEX Load runtime settings.'
+            : group.description}
+        </p>
         <p className="utility-empty-state">
-          Select or focus any setting in the main panel to view what it controls, its engine default, and the trade-offs of its options.
+          {isImported
+            ? 'Review preserved source attributes here and select any editable APEX Load section or setting to configure runtime behavior.'
+            : 'Select or focus any setting in the main panel to view what it controls, its engine default, and the trade-offs of its options.'}
         </p>
         {parityNotice}
       </div>
     )
   }
 
-  const sensitive = isSensitiveCatalogField(selectedField)
-  const rawValue = readConfigValueAtPath(script.config, selectedField.path)
-  const currentValueDisplay = sensitive
-    ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
-    : formatHelpValue(rawValue, selectedField.unit, 'Unset (uses default)')
-  const defaultValueDisplay = sensitive
-    ? 'None (sensitive)'
-    : selectedField.default !== undefined
-      ? formatHelpValue(selectedField.default, selectedField.unit)
-      : 'Protocol / automatic default'
-  const richHelp = richHelpLookup?.(selectedField.path)
-  const whatItDoes = richHelp?.what_it_does || selectedField.description || 'Configures this runtime setting for script execution.'
-  const activeOption = resolveActiveOptionValue(selectedField, rawValue, sensitive)
-  const rangeBounds = formatRangeBounds(selectedField)
-  const title = runtimeConfigFieldDisplayLabel(selectedField.path) ?? selectedField.label
-  const askPrompt = `Explain ${title} (${selectedField.path}) and the trade-offs of its options for this ${script.protocol || 'http'} script.`
+  const sensitive = !scriptKeywordPath && Boolean(selectedField && isSensitiveCatalogField(selectedField))
+  const rawScriptValue = scriptKeywordPath === 'protocol' ? script.protocol : script.version
+  const rawValue = selectedField ? readConfigValueAtPath(script.config, selectedField.path) : undefined
+  const richHelp = selectedField ? lookupConfigRichHelp(helpCatalog, selectedField.path) : undefined
+
+  const title = scriptKeywordPath
+    ? (scriptKeywordHelp?.label || (scriptKeywordPath === 'protocol' ? 'Protocol' : 'DSL Schema Version'))
+    : (runtimeConfigFieldDisplayLabel(selectedField!.path) ?? selectedField!.label)
+  const codePath = scriptKeywordPath ? `script.${scriptKeywordPath}` : selectedField!.path
+  const currentValueDisplay = scriptKeywordPath
+    ? (rawScriptValue || 'Unset')
+    : sensitive
+      ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
+      : formatHelpValue(rawValue, selectedField!.unit, 'Unset (uses default)')
+  const defaultLabel = scriptKeywordPath ? 'Default' : 'Engine default'
+  const defaultValueDisplay = scriptKeywordPath
+    ? (scriptKeywordPath === 'version' ? '1.0' : 'http')
+    : sensitive
+      ? 'None (sensitive)'
+      : selectedField!.default !== undefined
+        ? formatHelpValue(selectedField!.default, selectedField!.unit)
+        : 'Protocol / automatic default'
+  const rangeBounds = selectedField ? formatRangeBounds(selectedField) : null
+  const whatItDoes = scriptKeywordPath
+    ? (scriptKeywordHelp?.what_it_does || scriptKeywordHelp?.summary || `Configures top-level script ${scriptKeywordPath}.`)
+    : (richHelp?.what_it_does || selectedField!.description || 'Configures this runtime setting for script execution.')
+  const implications = scriptKeywordPath ? scriptKeywordHelp?.implications : richHelp?.implications
+  const choiceOptions = scriptKeywordPath
+    ? (scriptKeywordHelp?.option_notes ? Object.keys(scriptKeywordHelp.option_notes) : [])
+    : selectedField!.options
+  const choiceActive = scriptKeywordPath
+    ? rawScriptValue
+    : resolveActiveOptionValue(selectedField!, rawValue, sensitive)
+  const choiceNotes = scriptKeywordPath ? scriptKeywordHelp?.option_notes : richHelp?.option_notes
+  const askPrompt = scriptKeywordPath
+    ? `Explain script ${scriptKeywordPath} (${rawScriptValue || 'unset'}) and how it affects this script.`
+    : `Explain ${title} (${selectedField!.path}) and the trade-offs of its options for this ${script.protocol || 'http'} script.`
 
   return (
     <div className="utility-card runtime-help-card" data-testid="runtime-field-help">
@@ -243,10 +296,10 @@ export function RuntimeSettingsConfigHelpBody({
         <div>
           <strong>{title}</strong>
           <div className="runtime-help-path">
-            <code>{selectedField.path}</code>
+            <code>{codePath}</code>
           </div>
         </div>
-        {provenanceLabel && (
+        {!scriptKeywordPath && provenanceLabel && (
           <span className="ux-type-chip" data-testid="runtime-help-provenance-chip">{provenanceLabel}</span>
         )}
         {onClearSelection && (
@@ -256,7 +309,7 @@ export function RuntimeSettingsConfigHelpBody({
         )}
       </div>
 
-      {provenanceNote && (
+      {!scriptKeywordPath && provenanceNote && (
         <p className="runtime-help-copy" data-testid="runtime-help-provenance-note">{provenanceNote}</p>
       )}
 
@@ -267,7 +320,7 @@ export function RuntimeSettingsConfigHelpBody({
         </div>
         {!sensitive && (
           <div>
-            <dt>Engine default</dt>
+            <dt>{defaultLabel}</dt>
             <dd data-testid="runtime-help-engine-default">{defaultValueDisplay}</dd>
           </div>
         )}
@@ -279,44 +332,11 @@ export function RuntimeSettingsConfigHelpBody({
         )}
       </dl>
 
-      <div className="utility-subsection">
-        <strong>What it does</strong>
-        <p className="runtime-help-copy">{whatItDoes}</p>
-      </div>
+      <SidebarSubsection title="What it does" text={whatItDoes} />
 
-      {richHelp?.implications && (
-        <div className="utility-subsection">
-          <strong>Implications</strong>
-          <p className="runtime-help-copy">{richHelp.implications}</p>
-        </div>
-      )}
+      {implications && <SidebarSubsection title="Implications" text={implications} />}
 
-      {selectedField.options && selectedField.options.length > 0 && (
-        <div className="utility-subsection">
-          <strong>Available choices</strong>
-          <div className="utility-stack" data-testid="runtime-help-options">
-            {selectedField.options.map(option => {
-              const isCurrent = activeOption === option
-              const optionLabel = option === '' ? 'Unset (default)' : option
-              const note = richHelp?.option_notes?.[option]
-              return (
-                <div
-                  key={option || '__empty__'}
-                  className={`utility-suggestion-card runtime-help-option${isCurrent ? ' current' : ''}`}
-                  data-testid={`runtime-help-option-${option || 'unset'}`}
-                  data-current={isCurrent ? 'true' : undefined}
-                >
-                  <div className="runtime-help-option-head">
-                    <strong>{optionLabel}</strong>
-                    {isCurrent && <span className="ux-type-chip">Active</span>}
-                  </div>
-                  {note && <p>{note}</p>}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      {renderSidebarOptionChoices(choiceOptions, choiceActive, choiceNotes)}
 
       <div className="utility-subsection">
         <div className="utility-inline-actions">
@@ -361,12 +381,8 @@ export function ScriptRuntimeSettingsSidebar({
   const activeTab = controlledActiveTab ?? internalTab
   const effectivePromptSeed = controlledPromptSeed ?? internalPromptSeed
 
-  const selectedField = selectedFieldPath ? runtimeConfigField(selectedFieldPath) : undefined
   const resolvedGroupId = activeGroupId ?? getCanonicalGroupForSection(activeSection, activeHTTPTransportTab)
   const group = RUNTIME_CONFIG_GROUPS.find(candidate => candidate.id === resolvedGroupId) ?? RUNTIME_CONFIG_GROUPS[0]
-  const selectedFieldTitle = selectedField
-    ? (runtimeConfigFieldDisplayLabel(selectedField.path) ?? selectedField.label)
-    : undefined
 
   const triggerAskAgent = (promptText: string) => {
     if (onAskAgentAboutSetting) {
@@ -426,7 +442,6 @@ export function ScriptRuntimeSettingsSidebar({
           activeGroupLabel={group.label}
           activeSection={activeSection}
           selectedFieldPath={selectedFieldPath}
-          selectedFieldTitle={selectedFieldTitle}
           pendingPromptSeed={effectivePromptSeed}
           onUpdateField={onUpdateField}
           draftEditBlockedReason={draftEditBlockedReason}
@@ -459,14 +474,7 @@ export function DebugRuntimeConfigHelpPanel({
   script,
   replayOptions,
   selectedFieldPath,
-  activeGroupId,
-  activeSection = 'script_config',
-  activeHTTPTransportTab = 'request_defaults',
-  onClearSelection,
-  onAskAgent,
-  parityEntries = [],
-  paritySummary,
-  onOpenImportedSource,
+  ...bodyProps
 }: DebugRuntimeConfigHelpPanelProps) {
   const engineDefaults = useEngineConfigDefaults()
   const selectedField = selectedFieldPath ? runtimeConfigField(selectedFieldPath) : undefined
@@ -571,16 +579,9 @@ export function DebugRuntimeConfigHelpPanel({
     <RuntimeSettingsConfigHelpBody
       script={effectiveScript}
       selectedFieldPath={selectedFieldPath}
-      activeGroupId={activeGroupId}
-      activeSection={activeSection}
-      activeHTTPTransportTab={activeHTTPTransportTab}
-      onClearSelection={onClearSelection}
-      onAskAgent={onAskAgent}
-      parityEntries={parityEntries}
-      paritySummary={paritySummary}
-      onOpenImportedSource={onOpenImportedSource}
       provenanceLabel={provenanceLabel}
       provenanceNote={provenanceNote}
+      {...bodyProps}
     />
   )
 }

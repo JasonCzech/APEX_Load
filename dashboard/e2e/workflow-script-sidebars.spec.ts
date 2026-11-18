@@ -707,9 +707,30 @@ test('Companion Help | Agent persists across Author non-runtime tabs into Debug 
     await expect(authorSidebar.getByRole('tab', { name: 'Help', exact: true })).toBeVisible()
     await expect(authorSidebar.getByRole('tab', { name: 'Agent', exact: true })).toBeVisible()
 
-    // Author Action editor shows Context | Help | Agent and sends minimized structure context on Ask agent.
+    // Author Action editor shows Context | Help | Agent, tracks field focus, and DSL keyword selection via live catalog.
     await page.getByRole('tab', { name: 'Action editor', exact: true }).click()
     await expect(authorSidebar.getByRole('tab', { name: 'Context', exact: true })).toBeVisible()
+    await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
+    await expect(authorSidebar.getByTestId('contextual-help-card')).toBeVisible()
+    await page.locator('.action-editor-panel [data-author-field="target"]').click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText(/target/i)
+
+    // Switch to DSL -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
+    await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+    await page.getByRole('button', { name: 'Full Script JSON', exact: true }).click()
+    await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
+    await page.locator('.script-code-editor .cm-content').getByText('"error_handling"', { exact: true }).first().click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText('config.error_handling')
+    await page.locator('.script-code-editor .cm-scroller').evaluate(el => { el.scrollTop = 0 })
+    await page.locator('.script-code-editor .cm-content').getByText('"base_url"', { exact: true }).first().click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText('config.base_url')
+    await authorSidebar.getByTestId('contextual-help-clear-selection').click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toHaveCount(0)
+    await page.locator('.script-code-editor .cm-content').getByText('"base_url"', { exact: true }).first().click()
+    await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText('config.base_url')
+
+    // Return to Action editor Help and send minimized structure context on Ask agent.
+    await page.getByRole('tab', { name: 'Action editor', exact: true }).click()
     await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
     await expect(authorSidebar.getByTestId('contextual-help-card')).toBeVisible()
     await authorSidebar.getByTestId('contextual-help-ask-agent').click()

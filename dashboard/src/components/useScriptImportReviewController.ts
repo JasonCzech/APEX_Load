@@ -22,6 +22,7 @@ interface UseScriptImportReviewControllerOptions {
   editorHistory: EditorHistory
   importBaselineScript: ScriptDefinition | null
   onWorkspaceMaximizedChange: (maximized: boolean) => void
+  resetKey?: number
   script: ScriptDefinition
 }
 
@@ -30,12 +31,20 @@ export function useScriptImportReviewController({
   editorHistory,
   importBaselineScript,
   onWorkspaceMaximizedChange,
+  resetKey,
   script,
 }: UseScriptImportReviewControllerOptions) {
   const [showImportedParameterMappingsDialog, setShowImportedParameterMappingsDialog] = useState(false)
   const [showMetadataJsonDialog, setShowMetadataJsonDialog] = useState(false)
   const [sourceMappingWorkspaceMaximized, setSourceMappingWorkspaceMaximized] = useState(false)
   const [sourceMappingFocus, setSourceMappingFocus] = useState({ mappingId: '', requestId: 0 })
+  const [lastResetKey, setLastResetKey] = useState(resetKey)
+  if (lastResetKey !== resetKey) {
+    setLastResetKey(resetKey)
+    if (sourceMappingFocus.mappingId || sourceMappingFocus.requestId) {
+      setSourceMappingFocus({ mappingId: '', requestId: 0 })
+    }
+  }
 
   const importMetadata = scriptHasImportMetadata(script) ? script.metadata?.import : undefined
   const importSummary = useMemo(() => getImportSummary(importMetadata), [importMetadata])

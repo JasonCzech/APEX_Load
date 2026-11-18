@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { json } from '@codemirror/lang-json'
 import { EditorView } from '@codemirror/view'
-import type { ScriptDefinition, ScriptImportMetadata } from '../types/scripts'
+import type { ScriptDefinition, ScriptImportMetadata, SourceReviewMapping } from '../types/scripts'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { apexCodeMirrorTheme } from './codeMirrorTheme'
 import SourceMappingReview from './SourceMappingReview'
@@ -19,6 +19,7 @@ import {
   formatRuntimeSettingStatusLabel,
   formatTrueClientPromotionStatus,
   getImportedRuntimeSectionId,
+  hasImportedRuntimeArchive,
   type Web2ObjectDescriptorRow,
   type Web2SelectorCandidate,
 } from './scriptEditorImportModel'
@@ -533,6 +534,7 @@ export function SourceMappingReviewDocument({
   script,
   viewMode,
   onChangeViewMode,
+  onSelectMapping,
   importedSourceArchive,
 }: {
   controller: ImportReviewController
@@ -544,6 +546,7 @@ export function SourceMappingReviewDocument({
   script: ScriptDefinition
   viewMode?: 'mapping' | 'runtime-archive'
   onChangeViewMode?: (mode: 'mapping' | 'runtime-archive') => void
+  onSelectMapping?: (mapping: SourceReviewMapping | null) => void
   importedSourceArchive?: Omit<ImportedSourceRuntimeSectionProps, 'sectionIsActive' | 'onSelectSection'>
 }) {
   const { importSummary, sourceReview, trueClientPromotionReview } = controller
@@ -552,12 +555,8 @@ export function SourceMappingReviewDocument({
   const activeView = viewMode ?? internalView
   const setActiveView = onChangeViewMode ?? setInternalView
   const hasRuntimeArchive = Boolean(
-    importedSourceArchive && (
-      importedSourceArchive.importedRuntimeFileNames.length > 0
-      || importedSourceArchive.runLogic?.blocks?.length
-      || importedSourceArchive.runLogic?.block_scheduling !== undefined
-      || Boolean(importedSourceArchive.runLogic?.action_sequence?.length)
-    ),
+    importedSourceArchive
+    && hasImportedRuntimeArchive(importedSourceArchive.importedRuntimeFileNames.length, importedSourceArchive.runLogic),
   )
   return (
     <section id="imported-metadata-section" className="center-document import-metadata-panel config-panel imported-metadata-section open" aria-label="Source Mapping">
@@ -584,7 +583,7 @@ export function SourceMappingReviewDocument({
             </div>
           </div>
         )}
-        {activeView === 'runtime-archive' && importedSourceArchive ? (
+        {activeView === 'runtime-archive' && hasRuntimeArchive && importedSourceArchive ? (
           <ImportedSourceRuntimeSection
             {...importedSourceArchive}
             sectionIsActive={() => true}
@@ -602,6 +601,7 @@ export function SourceMappingReviewDocument({
             baselineScript={baselineScript}
             onChangeReview={onChangeReview}
             onEditTarget={onEditTarget}
+            onSelectMapping={onSelectMapping}
             draftDirty={draftDirty}
             onToggleWorkspaceMaximized={controller.toggleSourceMappingWorkspaceMaximized}
             showTitle={false}
