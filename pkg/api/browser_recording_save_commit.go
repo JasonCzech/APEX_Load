@@ -161,8 +161,8 @@ func (s *Server) handleAttestBridgedBrowserRecordingImport(w http.ResponseWriter
 			writeError(w, http.StatusBadRequest, "browser recording review metadata is invalid")
 			return
 		}
-		if err := validateScriptFolderProject(s.store, script); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+		if err := validateScriptPlacement(s.store, script); err != nil {
+			writeScriptPlacementError(w, err)
 			return
 		}
 		if err := validateJavaVMParameterSafety(script); err != nil {

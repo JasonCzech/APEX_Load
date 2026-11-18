@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -60,6 +61,10 @@ type fileDataSource struct {
 	storageRef  string
 	body        []byte
 }
+
+// ErrUnresolvedDataPoolLink refuses a data_pool source that was not replaced
+// with the data pool's rows. Only the controller can read data pools.
+var ErrUnresolvedDataPoolLink = errors.New("links a data pool; runs cannot read data pool links yet")
 
 const (
 	maxDataProviderSources    = 128
@@ -130,6 +135,11 @@ func NewShardedDataProviderWithAssets(sources []dsl.DataSource, shard DataShardC
 			return nil, fmt.Errorf("duplicate data source name %q", name)
 		}
 		src.Name = name
+		if src.IsDataPoolLink() {
+			// Checked before any content is read: a link that still carries
+			// inline data must never run that stale copy as CSV.
+			return nil, fmt.Errorf("data source %q: %w", src.Name, ErrUnresolvedDataPoolLink)
+		}
 		if strings.EqualFold(strings.TrimSpace(src.Type), "file") {
 			fileSource, err := loadFileDataSource(src, assets)
 			if err != nil {

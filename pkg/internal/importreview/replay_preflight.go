@@ -882,6 +882,10 @@ func ReplayDataSourceWarnings(script *dsl.Script) []string {
 			}
 			continue
 		}
+		if source.IsDataPoolLink() {
+			warnings = append(warnings, fmt.Sprintf("data source %q links a data pool, which replay does not read yet", NonEmptyLabel(name, "unnamed")))
+			continue
+		}
 		if strings.TrimSpace(source.Path) == "" && strings.TrimSpace(source.InlineData) == "" {
 			warnings = append(warnings, fmt.Sprintf("data source %q has no path or inline data", NonEmptyLabel(name, "unnamed")))
 		}
