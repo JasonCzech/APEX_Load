@@ -191,11 +191,13 @@ describe('AIAgentIntegrationPanel', () => {
 
   it('supports switching providers, auto-updating default base URLs while preserving custom endpoints, and caps Anthropic temperature at 1', async () => {
     const onChange = vi.fn()
+    const onFieldBlur = vi.fn()
     await act(async () => {
       root.render(
         <AIAgentIntegrationPanel
-          value={{ ...baseSettings, base_url: 'https://api.openai.com/v1' }}
+          value={{ ...baseSettings, base_url: 'https://api.openai.com/v1', temperature: 1.5 }}
           onChange={onChange}
+          onFieldBlur={onFieldBlur}
         />,
       )
     })
@@ -212,6 +214,7 @@ describe('AIAgentIntegrationPanel', () => {
       nativeSelectSetter?.call(providerSelect, 'anthropic')
       providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
+    expect(onFieldBlur).toHaveBeenCalledWith('ai_agent.temperature')
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
       provider: 'anthropic',
       base_url: 'https://api.anthropic.com/v1',
@@ -235,5 +238,46 @@ describe('AIAgentIntegrationPanel', () => {
       provider: 'gemini',
       base_url: 'https://proxy.corp.internal/ai',
     }))
+  })
+
+  it('wires htmlFor labels, fallback aria-describedby descriptions, error alerts, and onFieldBlur', async () => {
+    const onFieldBlur = vi.fn()
+    await act(async () => {
+      root.render(
+        <AIAgentIntegrationPanel
+          value={baseSettings}
+          onChange={vi.fn()}
+          onFieldBlur={onFieldBlur}
+          fieldIssues={() => []}
+        />,
+      )
+    })
+
+    const modelLabel = Array.from(container.querySelectorAll('label.setting-label')).find(l => l.textContent === 'Model') as HTMLLabelElement
+    const modelInput = container.querySelector('input[aria-label="AI agent model"]') as HTMLInputElement
+    expect(modelLabel.htmlFor).toBe(modelInput.id)
+    const defaultDescId = modelInput.getAttribute('aria-describedby')
+    expect(defaultDescId).toBeTruthy()
+    expect(document.getElementById(defaultDescId!)?.textContent).toContain('Model identifier forwarded')
+
+    await act(async () => {
+      modelInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(onFieldBlur).toHaveBeenCalledWith('ai_agent.model')
+
+    await act(async () => {
+      root.render(
+        <AIAgentIntegrationPanel
+          value={{ ...baseSettings, model: '' }}
+          onChange={vi.fn()}
+          onFieldBlur={onFieldBlur}
+          fieldIssues={field => (field === 'ai_agent.model' ? ['Model name is required when AI agent is enabled.'] : [])}
+        />,
+      )
+    })
+    const updatedModelInput = container.querySelector('input[aria-label="AI agent model"]') as HTMLInputElement
+    expect(updatedModelInput.getAttribute('aria-invalid')).toBe('true')
+    expect(updatedModelInput.getAttribute('aria-describedby')).toBe('settings-issue-ai_agent.model')
+    expect(document.getElementById('settings-issue-ai_agent.model')?.textContent).toContain('Model name is required')
   })
 })

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { matchesSettingsSearch, settingsSearchControl, SETTINGS_DESTINATIONS } from './settingsNavigation'
+import { settingsDestination, SETTINGS_DESTINATIONS } from './settingsNavigation'
+import { matchesSettingsSearch, settingsSearchControl } from './settingsPageNavigation'
 describe('Settings search', () => {
  it.each(['theme', 'DARK', 'word wrap', 'rows', 'motion', '  appearance  '])('finds personal controls for %s', query => {
   expect(SETTINGS_DESTINATIONS.filter(item => matchesSettingsSearch(item, query)).map(item => item.id)).toContain('preferences')
  })
  it('does not return unrelated sections or match impossible combinations', () => {
-  expect(matchesSettingsSearch(SETTINGS_DESTINATIONS[0], 'theme')).toBe(false)
+  expect(matchesSettingsSearch(settingsDestination('platform')!, 'theme')).toBe(false)
   expect(SETTINGS_DESTINATIONS.some(item => matchesSettingsSearch(item, 'theme kubernetes'))).toBe(false)
  })
 })
@@ -25,5 +26,6 @@ describe('settings search vocabulary', () => {
     expect(find('ldap')).toContain('authentication')
     expect(find('load generator')).toContain('pools')
     expect(find('dark mode')).toContain('preferences')
+    expect(find('client render')).toContain('analysis')
   })
 })

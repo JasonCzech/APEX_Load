@@ -71,3 +71,12 @@ it('lets an unverified connection be enabled for per-test capture and shows both
   await click('Save connection')
   expect(api.updateDynatraceConnection).toHaveBeenCalledWith('p', 'a', expect.objectContaining({ enabled: true }))
 })
+
+it('renders secret-reference inputs as non-password text fields without masking or exposing saved values', async () => {
+  await render()
+  await click('Edit')
+  expect(container.querySelector('input[type="password"]')).toBeNull()
+  const envRef = Array.from(container.querySelectorAll('label')).find(node => node.textContent?.startsWith('Environment token project-secret reference'))?.querySelector('input')
+  expect(envRef?.type).toBe('text')
+  expect(envRef?.value).toBe('')
+})

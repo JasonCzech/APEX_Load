@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 import { useAIAgentApi } from '../hooks/api/useAIAgentApi'
 import type { AIAgentTestConnectionResponse, DashboardAIAgentSettings } from '../types/settings'
@@ -17,6 +17,7 @@ type AIAgentIntegrationPanelProps = {
   canEdit?: boolean
   /** Validation messages for a field key (ai_agent.base_url …), shown under it. */
   fieldIssues?: (field: string) => string[]
+  onFieldBlur?: (field: string) => void
 }
 
 const KNOWN_AI_AGENT_DEFAULT_URLS = new Set<string>(Object.values(AI_AGENT_DEFAULT_BASE_URLS))
@@ -28,13 +29,18 @@ export default function AIAgentIntegrationPanel({
   hasUnsavedChanges = false,
   canEdit = true,
   fieldIssues,
+  onFieldBlur,
 }: AIAgentIntegrationPanelProps) {
-  const field = (key: string) => {
+  const idPrefix = useId()
+  const domId = (name: string) => `${idPrefix}-${name}`
+  const descId = (name: string) => `${domId(name)}-desc`
+  const field = (key: string, defaultDescId?: string) => {
     const messages = fieldIssues?.(key) || []
     return {
       props: {
-        'aria-invalid': messages.length > 0 || undefined,
-        'aria-describedby': messages.length ? `settings-issue-${key}` : undefined,
+        'aria-invalid': messages.length > 0 ? (true as const) : undefined,
+        'aria-describedby': messages.length ? `settings-issue-${key}` : defaultDescId,
+        onBlur: () => onFieldBlur?.(key),
       } as const,
       issues: messages.length ? (
         <div id={`settings-issue-${key}`} role="alert">
@@ -46,15 +52,15 @@ export default function AIAgentIntegrationPanel({
     }
   }
 
-  const providerField = field('ai_agent.provider')
-  const baseURLField = field('ai_agent.base_url')
-  const modelField = field('ai_agent.model')
-  const envVarField = field('ai_agent.api_key_env_var')
-  const caCertField = field('ai_agent.ca_cert_file')
-  const timeoutField = field('ai_agent.timeout_seconds')
-  const maxTokensField = field('ai_agent.max_tokens')
-  const temperatureField = field('ai_agent.temperature')
-  const systemPromptField = field('ai_agent.system_prompt')
+  const providerField = field('ai_agent.provider', descId('provider'))
+  const baseURLField = field('ai_agent.base_url', descId('base-url'))
+  const modelField = field('ai_agent.model', descId('model'))
+  const envVarField = field('ai_agent.api_key_env_var', descId('api-key-env'))
+  const caCertField = field('ai_agent.ca_cert_file', descId('ca-cert-file'))
+  const timeoutField = field('ai_agent.timeout_seconds', descId('timeout'))
+  const maxTokensField = field('ai_agent.max_tokens', descId('max-tokens'))
+  const temperatureField = field('ai_agent.temperature', descId('temperature'))
+  const systemPromptField = field('ai_agent.system_prompt', descId('system-prompt'))
 
   const aiAgentApi = useAIAgentApi()
   const [apiKeyInput, setApiKeyInput] = useState('')
@@ -146,6 +152,13 @@ export default function AIAgentIntegrationPanel({
   const handleProviderChange = (nextProvider: string) => {
     const trimmedBaseUrl = (value.base_url ?? '').trim().replace(/\/+$/, '')
     const shouldSwitchBaseUrl = trimmedBaseUrl === '' || KNOWN_AI_AGENT_DEFAULT_URLS.has(trimmedBaseUrl)
+    const nextMaxTemperature = normalizeAIAgentProviderId(nextProvider) === 'anthropic' ? 1 : 2
+    if (
+      value.temperature !== undefined
+      && (!Number.isFinite(value.temperature) || value.temperature < 0 || value.temperature > nextMaxTemperature)
+    ) {
+      onFieldBlur?.('ai_agent.temperature')
+    }
     update({
       provider: nextProvider,
       ...(shouldSwitchBaseUrl ? { base_url: defaultAIAgentBaseUrlForProvider(nextProvider) } : {}),
@@ -166,11 +179,13 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Enable AI agent</span>
-          <span className="setting-desc">Makes the Agent companion tab interactive across Script editor Author and Debug surfaces for authorized project editors.</span>
+          <label className="setting-label" htmlFor={domId('enabled')}>Enable AI agent</label>
+          <span id={descId('enabled')} className="setting-desc">Makes the Agent companion tab interactive across Script editor Author and Debug surfaces for authorized project editors.</span>
         </div>
         <label className="settings-checkbox-label">
           <input
+            id={domId('enabled')}
+            aria-describedby={descId('enabled')}
             type="checkbox"
             aria-label="Enable AI agent"
             checked={value.enabled}
@@ -183,10 +198,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Provider</span>
-          <span className="setting-desc">Wire protocol used when calling the configured model endpoint.</span>
+          <label className="setting-label" htmlFor={domId('provider')}>Provider</label>
+          <span id={descId('provider')} className="setting-desc">Wire protocol used when calling the configured model endpoint.</span>
         </div>
         <select
+          id={domId('provider')}
           {...providerField.props}
           className="settings-input"
           aria-label="AI agent provider"
@@ -203,10 +219,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Base URL</span>
-          <span className="setting-desc">Root API URL (before /chat/completions, /messages, or :generateContent). Cross-origin redirects and egress proxies are disabled.</span>
+          <label className="setting-label" htmlFor={domId('base-url')}>Base URL</label>
+          <span id={descId('base-url')} className="setting-desc">Root API URL (before /chat/completions, /messages, or :generateContent). Cross-origin redirects and egress proxies are disabled.</span>
         </div>
         <input
+          id={domId('base-url')}
           {...baseURLField.props}
           className="settings-input cell-mono"
           aria-label="AI agent base URL"
@@ -220,10 +237,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Model</span>
-          <span className="setting-desc">Model identifier forwarded in chat completion requests.</span>
+          <label className="setting-label" htmlFor={domId('model')}>Model</label>
+          <span id={descId('model')} className="setting-desc">Model identifier forwarded in chat completion requests.</span>
         </div>
         <input
+          id={domId('model')}
           {...modelField.props}
           className="settings-input cell-mono"
           aria-label="AI agent model"
@@ -237,14 +255,18 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">API key environment variable</span>
-          <span className="setting-desc">
+          <label className="setting-label" htmlFor={domId('api-key-env')}>API key environment variable</label>
+          <span id={descId('api-key-env')} className="setting-desc">
             {value.has_env_api_key
               ? 'Detected in controller environment. A stored API key below takes precedence when configured.'
               : 'Optional controller environment variable starting with APEXLOAD_. Stored API key takes precedence when configured.'}
           </span>
         </div>
         <input
+          id={domId('api-key-env')}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
           {...envVarField.props}
           className="settings-input cell-mono"
           aria-label="AI agent API key environment variable"
@@ -258,8 +280,8 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Stored API key</span>
-          <span className="setting-desc">
+          <label className="setting-label" htmlFor={domId('stored-api-key')}>Stored API key</label>
+          <span id={descId('stored-api-key')} className="setting-desc">
             {storedKeySummary}
             {hasUnsavedChanges && !keyStorageUnavailable
               ? ' Save pending settings first before storing a new key so encryption binds to the saved provider and base URL.'
@@ -268,6 +290,8 @@ export default function AIAgentIntegrationPanel({
         </div>
         <div className="settings-inline-actions">
           <input
+            id={domId('stored-api-key')}
+            aria-describedby={descId('stored-api-key')}
             type="password"
             autoComplete="new-password"
             className="settings-input cell-mono"
@@ -302,10 +326,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">CA certificate file</span>
-          <span className="setting-desc">Optional PEM bundle path on the controller for private HTTPS model gateways.</span>
+          <label className="setting-label" htmlFor={domId('ca-cert-file')}>CA certificate file</label>
+          <span id={descId('ca-cert-file')} className="setting-desc">Optional PEM bundle path on the controller for private HTTPS model gateways.</span>
         </div>
         <input
+          id={domId('ca-cert-file')}
           {...caCertField.props}
           className="settings-input cell-mono"
           aria-label="AI agent CA certificate file"
@@ -319,10 +344,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Timeout (seconds)</span>
-          <span className="setting-desc">Maximum wait per model call (1–120 seconds).</span>
+          <label className="setting-label" htmlFor={domId('timeout')}>Timeout (seconds)</label>
+          <span id={descId('timeout')} className="setting-desc">Maximum wait per model call (1–120 seconds).</span>
         </div>
         <input
+          id={domId('timeout')}
           {...timeoutField.props}
           className="settings-input settings-input-number"
           aria-label="AI agent timeout seconds"
@@ -343,10 +369,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Max tokens</span>
-          <span className="setting-desc">Completion token budget per response (64–8192). Increase if reasoning models hit length limits.</span>
+          <label className="setting-label" htmlFor={domId('max-tokens')}>Max tokens</label>
+          <span id={descId('max-tokens')} className="setting-desc">Completion token budget per response (64–8192). Increase if reasoning models hit length limits.</span>
         </div>
         <input
+          id={domId('max-tokens')}
           {...maxTokensField.props}
           className="settings-input settings-input-number"
           aria-label="AI agent max tokens"
@@ -367,10 +394,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Temperature</span>
-          <span className="setting-desc">Optional sampling temperature (0–{maxTemperature}). Leave blank to omit and use the provider default.</span>
+          <label className="setting-label" htmlFor={domId('temperature')}>Temperature</label>
+          <span id={descId('temperature')} className="setting-desc">Optional sampling temperature (0–{maxTemperature}). Leave blank to omit and use the provider default.</span>
         </div>
         <input
+          id={domId('temperature')}
           {...temperatureField.props}
           className="settings-input settings-input-number"
           aria-label="AI agent temperature"
@@ -391,10 +419,11 @@ export default function AIAgentIntegrationPanel({
 
       <div className="setting-row">
         <div className="setting-info">
-          <span className="setting-label">Administrator system prompt</span>
-          <span className="setting-desc">Optional instructions appended after built-in untrusted-context rules (up to 4000 characters).</span>
+          <label className="setting-label" htmlFor={domId('system-prompt')}>Administrator system prompt</label>
+          <span id={descId('system-prompt')} className="setting-desc">Optional instructions appended after built-in untrusted-context rules (up to 4000 characters).</span>
         </div>
         <textarea
+          id={domId('system-prompt')}
           {...systemPromptField.props}
           rows={3}
           className="settings-input"

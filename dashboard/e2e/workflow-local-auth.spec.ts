@@ -131,7 +131,24 @@ test('[U03] viewer personal settings persist without exposing administrative set
   await expect(page.getByRole('region', { name: 'Your account' })).toContainText('Local Viewer')
   await page.goto('/#/settings?setting=authentication')
   await expect(page.getByLabel('Dashboard Theme', { exact: true })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Personal settings sections' })).toBeVisible()
+  const personalNav = page.getByRole('navigation', { name: 'Personal settings sections' })
+  await expect(personalNav).toBeVisible()
+  // On wide viewports, the 4-item personal rail fits its contents instead of stretching to the bottom.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect.poll(async () => {
+    const b = await personalNav.boundingBox()
+    return Boolean(b && b.height > 0 && b.height < 300 && b.y + b.height < 480)
+  }).toBe(true)
+  await page.setViewportSize({ width: 768, height: 900 })
+  await expect(personalNav).toHaveClass(/section-nav/)
+  const rowBoxes = await personalNav.locator('button').evaluateAll(buttons => buttons.map(button => {
+    const rect = button.getBoundingClientRect()
+    return { y: rect.top, width: rect.width }
+  }))
+  expect(rowBoxes).toHaveLength(4)
+  expect(Math.max(...rowBoxes.map(b => b.y)) - Math.min(...rowBoxes.map(b => b.y))).toBeLessThanOrEqual(2)
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  expect(overflow).toBeLessThanOrEqual(1)
   expect(adminSettingsRequests).toEqual([])
   const denied = await page.context().request.put('/api/v1/system/settings', { data: {} })
   expect(denied.status()).toBe(403)

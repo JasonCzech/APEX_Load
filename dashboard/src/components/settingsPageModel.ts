@@ -549,18 +549,24 @@ export function reservationPoolIssues(reservations: CapacityReservation[] | unde
   return issues
 }
 
-const CAPACITY_DRAFT_FIELDS: Record<string, { label: string; subsection: CapacitySettingsSubsectionId }> = {
-  'capacity_planning.headroom_pct': { label: 'Headroom (%)', subsection: 'generator' },
-  'capacity_planning.generator.cpu_cores': { label: 'Generator CPU (cores)', subsection: 'generator' },
-  'capacity_planning.generator.memory_mb': { label: 'Generator memory (MB)', subsection: 'generator' },
-  'capacity_planning.generator.network_mbps': { label: 'Generator network (Mbps)', subsection: 'generator' },
-  'capacity_planning.generator.max_vusers': { label: 'Generator max VUsers', subsection: 'generator' },
-  'capacity_planning.availability.configured_available_generators': { label: 'Configured available generators', subsection: 'availability' },
-  'archive_retention.default_retention_days': { label: 'Default retention days', subsection: 'retention' },
-  'archive_retention.har_retention_days': { label: 'HAR retention days', subsection: 'retention' },
+const CAPACITY_DRAFT_FIELDS: Record<string, { label: string; section: SettingsSectionId; subsection?: string }> = {
+  'general.max_concurrent_tests': { label: 'Max concurrent tests', section: 'general', subsection: 'platform' },
+  'general.metrics_interval_seconds': { label: 'Metrics Interval (seconds)', section: 'general', subsection: 'platform' },
+  'general.usage_snapshot_interval_seconds': { label: 'Usage Snapshot Cadence (seconds)', section: 'general', subsection: 'platform' },
+  'capacity_planning.headroom_pct': { label: 'Headroom (%)', section: 'capacity', subsection: 'generator' },
+  'capacity_planning.generator.cpu_cores': { label: 'Generator CPU (cores)', section: 'capacity', subsection: 'generator' },
+  'capacity_planning.generator.memory_mb': { label: 'Generator memory (MB)', section: 'capacity', subsection: 'generator' },
+  'capacity_planning.generator.network_mbps': { label: 'Generator network (Mbps)', section: 'capacity', subsection: 'generator' },
+  'capacity_planning.generator.max_vusers': { label: 'Generator max VUsers', section: 'capacity', subsection: 'generator' },
+  'capacity_planning.availability.configured_available_generators': { label: 'Configured available generators', section: 'capacity', subsection: 'availability' },
+  'archive_retention.default_retention_days': { label: 'Default retention days', section: 'capacity', subsection: 'retention' },
+  'archive_retention.har_retention_days': { label: 'HAR retention days', section: 'capacity', subsection: 'retention' },
+  'prometheus.timeout_seconds': { label: 'Prometheus timeout (seconds)', section: 'integrations', subsection: 'prometheus' },
+  'opensearch.timeout_seconds': { label: 'OpenSearch timeout (seconds)', section: 'integrations', subsection: 'opensearch' },
+  'grafana.timeout_seconds': { label: 'Grafana timeout (seconds)', section: 'integrations', subsection: 'grafana' },
 }
 
-// Blank or non-numeric drafts for capacity number inputs block saving instead
+// Blank or non-numeric drafts for integer/number inputs block saving instead
 // of silently snapping the stored value to 0 while the admin is mid-edit.
 export function capacityDraftIssues(drafts: Record<string, string>): SettingsValidationIssue[] {
   const issues: SettingsValidationIssue[] = []
@@ -572,14 +578,50 @@ export function capacityDraftIssues(drafts: Record<string, string>): SettingsVal
     const known = CAPACITY_DRAFT_FIELDS[field]
     const reservationMatch = field.match(/^capacity_planning\.reservations\.(\d+)\.reserved_generators$/)
     if (known) {
-      issues.push({ section: 'capacity', subsection: known.subsection, field, message: `${known.label} ${problem}` })
+      issues.push({ section: known.section, subsection: known.subsection, field, message: `${known.label} ${problem}` })
     } else if (reservationMatch) {
       issues.push({ section: 'capacity', subsection: 'reservations', field, message: `Reservation ${Number(reservationMatch[1]) + 1} reserved generators ${problem}` })
     } else {
-      issues.push({ section: 'capacity', field, message: `A capacity value ${problem}` })
+      issues.push({ section: 'capacity', field, message: `A numeric setting ${problem}` })
     }
   })
   return issues
+}
+
+/** Drops keys under `prefix<removedIndex>(.*)` and shifts higher row indices down by one. */
+export function shiftIndexedRecordOnRemove<T>(
+  record: Record<string, T>,
+  prefix: string,
+  removedIndex: number,
+): Record<string, T> {
+  let changed = false
+  const next: Record<string, T> = {}
+  for (const [key, value] of Object.entries(record)) {
+    if (!key.startsWith(prefix)) {
+      next[key] = value
+      continue
+    }
+    const rest = key.slice(prefix.length)
+    const dot = rest.indexOf('.')
+    const indexText = dot === -1 ? rest : rest.slice(0, dot)
+    if (!/^\d+$/.test(indexText)) {
+      next[key] = value
+      continue
+    }
+    const rowIndex = Number(indexText)
+    const suffix = dot === -1 ? '' : rest.slice(dot)
+    if (rowIndex === removedIndex) {
+      changed = true
+      continue
+    }
+    if (rowIndex > removedIndex) {
+      next[`${prefix}${rowIndex - 1}${suffix}`] = value
+      changed = true
+      continue
+    }
+    next[key] = value
+  }
+  return changed ? next : record
 }
 
 export interface SettingsSaveErrorGuidance {
@@ -819,6 +861,9 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
   }
   if (settings.grafana && (!Number.isInteger(settings.grafana.timeout_seconds) || settings.grafana.timeout_seconds < 1 || settings.grafana.timeout_seconds > 60)) {
     push('integrations', 'grafana', 'grafana.timeout_seconds', 'Grafana timeout must be an integer between 1 and 60 seconds.')
+  }
+  if (settings.opensearch?.timeout_seconds !== undefined && (!Number.isInteger(settings.opensearch.timeout_seconds) || settings.opensearch.timeout_seconds < 1 || settings.opensearch.timeout_seconds > 60)) {
+    push('integrations', 'opensearch', 'opensearch.timeout_seconds', 'OpenSearch timeout must be an integer between 1 and 60 seconds.')
   }
   if (settings.powerbi?.enabled) {
     if (!settings.powerbi.tenant_id?.trim() || !settings.powerbi.client_id?.trim() || !settings.powerbi.client_secret_env_var?.trim() || !settings.powerbi.workspace_id?.trim()) {

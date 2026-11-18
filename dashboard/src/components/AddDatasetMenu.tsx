@@ -98,7 +98,7 @@ export default function AddDatasetMenu({
         Add dataset
       </button>
       {open && (
-        <div id={menuId} role="menu" tabIndex={-1} aria-label="Add dataset" className="ux-context-menu" data-escape-closes-menu="" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4 }} onKeyDown={onMenuKey}>
+        <div id={menuId} role="menu" aria-label="Add dataset" tabIndex={-1} className="ux-context-menu" data-escape-closes-menu="" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4 }} onKeyDown={onMenuKey}>
           <button type="button" role="menuitem" tabIndex={-1} className="ux-context-menu-item" onClick={() => choose(onNew)}>New dataset in this script</button>
           <button type="button" role="menuitem" tabIndex={-1} className="ux-context-menu-item" onClick={() => choose(onLink)}>Link a data pool…</button>
         </div>
