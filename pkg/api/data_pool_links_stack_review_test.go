@@ -334,7 +334,7 @@ func TestReplaySampleFitsTheEngineCellAndColumnCaps(t *testing.T) {
 		if cells := int64(len(got)+1) * int64(len(source.Columns)); cells > limits.SourceCells || len(got) < 1900 || len(got) >= len(rows) {
 			t.Fatalf("sample has %d rows of %d columns (%d values), want the most that fit %d values", len(got), len(source.Columns), cells, limits.SourceCells)
 		}
-		want := `"wide": replay used the first ` + itoa(len(got)) + ` of 2500 rows of the data pool "Cells"`
+		want := `"wide": replay used the first ` + groupThousands(itoa(len(got))) + ` of 2,500 rows of the data pool "Cells"`
 		if len(resolution.warnings) != 1 || !strings.Contains(resolution.warnings[0], want) {
 			t.Fatalf("warnings = %v, want %q", resolution.warnings, want)
 		}

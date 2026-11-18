@@ -495,9 +495,15 @@ The script then reads the data pool's active rows under its own dataset name and
 strategy, with no scenario needed. A test copies the rows when it is created (a revised copy,
 including any group it adds, reuses the same rows). Creating a test is refused when the
 compiled script, with its datasets and data pool rows, is larger than a load generator
-accepts (`APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES`, 64 MiB when unset). A replay or debug
+accepts (`APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES`, 64 MiB when unset). It is also refused
+when the scripts of its groups, with the data pool rows they copy, are together larger than
+one load generator holds and the groups could run on the same load generator; pin the groups
+to different load generators, raise the limit, or reduce the data. A replay or debug
 session reads up to the first 10,000 active rows of each linked data pool when it starts,
-within 8 MiB shared equally among the links, and warns when it read only part of one: `replay
+within 8 MiB and 2,000,000 values (rows × columns, counting the header, less the values of
+the script's own inline datasets) shared equally among the links. A data pool whose first row
+has more than 4,096 columns cannot be replayed. The replay warns when it read only part of a
+data pool: `replay
 used the first N of M rows`, a `for_each` loop over the dataset that runs only N times, and a
 parameter whose `start_row` is past the rows read. The replay asks the database for active
 rows only, so rows that runs skip (disabled or consumed ones, for example) count toward no
@@ -513,11 +519,15 @@ the active row count out as unknown, and refuses nothing about the rows or colum
 partial scan. A link can name only a data pool of the script's own project. Creating a test or starting a replay is refused when the linked data pool must be
 chosen again, is missing or archived, has no active rows, or lacks a column the script reads;
 a column no row has a value for yet (including one whose cells are all blank) is named as
-such. Saving a script or a scenario is never refused because of a link's data pool.
+such. A revised copy and a pre-start parameter edit are judged on the rows the test already
+copied, for linked and bound data pools alike; filling the column in then needs a new test.
+Saving a script or a scenario is never refused because of a link's data pool.
 
 At run time, a value read from a linked or bound data pool has its leading and trailing white
-space (spaces, tabs and line breaks) trimmed, and a CRLF line break inside a value becomes LF,
-as for every CSV dataset a script holds: the load engine reads a data pool's rows as CSV.
+space (spaces, tabs and line breaks) trimmed, so a value of only spaces reads as empty, and a
+CRLF line break inside a value becomes LF, as for every CSV dataset a script holds: the load
+engine reads a data pool's rows as CSV. Commas, quotes, tabs and line breaks inside a value
+are kept.
 
 Before a replay or debug session starts, its **Checks & readiness** lists each linked dataset
 with the data pool it reads, how many active rows (the rows a run reads) it has and which row

@@ -833,7 +833,7 @@ func TestReplayTrimsAWideSampleToItsShare(t *testing.T) {
 	if cells := int64(len(sampled)+1) * int64(len(wide.Columns)); cells > cellShare || len(sampled) < 900 {
 		t.Fatalf("sample has %d rows of %d columns (%d values), want the most that fit %d values", len(sampled), len(wide.Columns), cells, cellShare)
 	}
-	if want := `"wide": replay used the first ` + itoa(len(sampled)) + ` of 6000 rows`; len(warnings) != 1 || !strings.Contains(warnings[0], want) {
+	if want := `"wide": replay used the first ` + groupThousands(itoa(len(sampled))) + ` of 6,000 rows`; len(warnings) != 1 || !strings.Contains(warnings[0], want) {
 		t.Fatalf("warnings = %v, want %q", warnings, want)
 	}
 	if _, err := engine.NewDataProvider(resolved.DataSources); err != nil {
