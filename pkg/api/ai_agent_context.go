@@ -542,7 +542,7 @@ func sanitizeResidualConfigValue(v reflect.Value, path string) (reflect.Value, b
 		return v, false
 	}
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() {
 			return v, false
 		}

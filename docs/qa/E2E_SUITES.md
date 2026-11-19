@@ -454,8 +454,9 @@ with separate ports for the controller and agent. There are no new REST routes.
 
 ### CI
 
-`recording-e2e.yml` supports manual dispatch, relevant pull-request/main changes and
-merge queues. It follows the existing same-repository PR trust restriction and
+`recording-e2e.yml` supports manual dispatch, relevant `main` changes and
+merge queues (with pre-push local runs via `scripts/run-recording-e2e.sh` or
+`make ci-local-full`). It follows the non-PR trust boundary and
 GHES unprivileged-runner convention. Hosted Linux installs Xvfb; GHES runners must
 provide it and use configured dependency mirrors. Evidence uploads even on failure.
 

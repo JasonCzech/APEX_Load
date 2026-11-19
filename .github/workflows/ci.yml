@@ -190,7 +190,7 @@ jobs:
 
   go-quality:
     name: Go quality and generated artifacts
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 30
     steps:
@@ -275,7 +275,7 @@ jobs:
 
   content-concurrency:
     name: Content and CLI concurrency
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 10
     steps:
@@ -288,7 +288,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
       - name: Repeat isolated ownership and cancellation regressions
         run: |
           set -euo pipefail
@@ -313,28 +313,13 @@ jobs:
     # pkg/api (about 6,300 tests) and pkg/storage run on the pure-Go SQLite
     # driver, which the race detector slows past any single job: pkg/api alone
     # needs hours under -race. Every other package runs under -race in one
-    # leg; those two run without it in deterministic shards.
+    # leg; those two run without it in deterministic shards. On pull requests,
+    # pure-Go test lanes run locally before push and only the Linux browser/PSS
+    # admission lane runs here.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - lane: race
-          - lane: api 1 of 3
-            package: ./pkg/api
-            shard: 0
-            shards: 3
-          - lane: api 2 of 3
-            package: ./pkg/api
-            shard: 1
-            shards: 3
-          - lane: api 3 of 3
-            package: ./pkg/api
-            shard: 2
-            shards: 3
-          - lane: storage
-            package: ./pkg/storage
-            shard: 0
-            shards: 1
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"lane":"race"}]' || '[{"lane":"race"},{"lane":"api 1 of 3","package":"./pkg/api","shard":0,"shards":3},{"lane":"api 2 of 3","package":"./pkg/api","shard":1,"shards":3},{"lane":"api 3 of 3","package":"./pkg/api","shard":2,"shards":3},{"lane":"storage","package":"./pkg/storage","shard":0,"shards":1}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -347,33 +332,51 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: Setup JDK 21
+        if: matrix.lane != 'race' || github.event_name != 'pull_request'
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Install desktop development headers for script tests
-        if: github.server_url == 'https://github.com' && matrix.lane == 'race'
+        if: github.server_url == 'https://github.com' && matrix.lane == 'race' && github.event_name != 'pull_request'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install gotestsum
-        if: matrix.lane == 'race'
+        if: matrix.lane == 'race' && github.event_name != 'pull_request'
         run: go install gotest.tools/gotestsum@v1.13.0
 
-      - name: Install Playwright browser runtimes for Go integration tests
+      - name: Cache Playwright browser runtimes
+        if: matrix.lane == 'race'
+        id: playwright-go-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-go-${{ hashFiles('go.mod', 'third_party/playwright-go/run.go') }}
+
+      - name: Install Playwright browser runtimes on hosted runner
+        if: matrix.lane == 'race' && github.server_url == 'https://github.com'
         run: go run github.com/mxschmitt/playwright-go/cmd/playwright@v0.6100.0 install --with-deps chromium webkit
 
+      - name: Install Playwright browser runtimes from the GHES mirror
+        if: matrix.lane == 'race' && github.server_url != 'https://github.com'
+        run: go run github.com/mxschmitt/playwright-go/cmd/playwright@v0.6100.0 install chromium webkit
+
       - name: Setup Node for React recording regression
+        if: matrix.lane == 'race'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.23.3'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
 
       - name: Install React recording fixture dependencies
+        if: matrix.lane == 'race'
         working-directory: dashboard
         run: npm ci --ignore-scripts
 
@@ -406,7 +409,7 @@ jobs:
         run: go test -count=1 -timeout=2m ./pkg/engine -run '^TestParked(Group|Engine)?VUserStackShrinks$'
 
       - name: Run race tests
-        if: matrix.lane == 'race'
+        if: matrix.lane == 'race' && github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           mkdir -p test-results
@@ -427,7 +430,7 @@ jobs:
         run: scripts/ci/go-test-shard.sh "${TEST_PACKAGE}" "${TEST_SHARD}" "${TEST_SHARDS}" -shuffle=on -count=1 -timeout=40m
 
       - name: Coverage ratchet
-        if: matrix.lane == 'race'
+        if: matrix.lane == 'race' && github.event_name != 'pull_request'
         # REPORTING ONLY FOR NOW — see the sequence below before removing
         # continue-on-error.
         #
@@ -474,7 +477,7 @@ jobs:
           fi
 
       - name: Upload Go test evidence
-        if: always() && matrix.lane == 'race'
+        if: always() && matrix.lane == 'race' && github.event_name != 'pull_request'
         uses: ./.github/actions/upload-artifact
         with:
           name: go-test-evidence
@@ -484,7 +487,7 @@ jobs:
 
   build:
     name: Binary and Java runner build
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 35
     steps:
@@ -543,7 +546,7 @@ jobs:
 
   protocol-tags:
     name: Protocol profile (${{ matrix.profile }})
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 40
     strategy:
@@ -598,7 +601,7 @@ jobs:
 
   dashboard:
     name: Dashboard quality and browser smoke (${{ matrix.profile }})
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     # Each auth profile's workflow regressions run in their own leg; the
     # profile-independent checks run once, on the dev-admin leg. local-auth
@@ -626,7 +629,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: Install dashboard dependencies
         working-directory: dashboard
@@ -672,6 +675,13 @@ jobs:
         run: |
           set -euo pipefail
           npm run build
+
+      - name: Cache Playwright browsers
+        id: dashboard-playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-dashboard-${{ hashFiles('go.mod', 'third_party/playwright-go/run.go', 'dashboard/package-lock.json') }}
 
       - name: Install Chromium and hosted-runner dependencies
         if: github.server_url == 'https://github.com'
@@ -720,7 +730,7 @@ jobs:
 
   deployment-artifacts:
     name: Deployment artifact validation
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     # Full PostgreSQL storage and API suites run sequentially, each with a
     # 35-minute deadline (the API suite alone takes about 20 minutes here), in
@@ -737,12 +747,14 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.23.3
+          cache: npm
+          cache-dependency-path: deployments/azure/appservice/package-lock.json
 
       - name: Setup Go from go.mod
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: Validate App Service launcher
         working-directory: deployments/azure/appservice
@@ -1229,7 +1241,7 @@ jobs:
 
   govulncheck:
     name: Go vulnerability reachability
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 30
     steps:
@@ -1364,20 +1376,24 @@ jobs:
             workflow-policy go-quality go-tests content-concurrency build protocol-tags dashboard
             deployment-artifacts containers govulncheck codeql
           )
+          pr_env_ci_jobs=(
+            workflow-policy go-tests containers dependency-review codeql
+          )
+          pr_local_covered_jobs=(
+            go-quality content-concurrency build protocol-tags dashboard deployment-artifacts govulncheck
+          )
           expected_success=()
           expected_skipped=()
 
           if [[ "${IS_UNTRUSTED_PR}" == "true" ]]; then
             expected_success=(fork-static)
             expected_skipped=("${full_ci_jobs[@]}" dependency-review ghes-fork-block)
+          elif [[ "${IS_PULL_REQUEST}" == "true" ]]; then
+            expected_success=("${pr_env_ci_jobs[@]}")
+            expected_skipped=(fork-static ghes-fork-block "${pr_local_covered_jobs[@]}")
           else
             expected_success=("${full_ci_jobs[@]}")
-            expected_skipped=(fork-static ghes-fork-block)
-            if [[ "${IS_PULL_REQUEST}" == "true" ]]; then
-              expected_success+=(dependency-review)
-            else
-              expected_skipped+=(dependency-review)
-            fi
+            expected_skipped=(fork-static ghes-fork-block dependency-review)
           fi
 
           failures=()

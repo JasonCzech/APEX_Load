@@ -3,15 +3,22 @@ name: Build Client Packages
 on:
   push:
     branches: [main]
+  merge_group:
   pull_request:
     paths:
-      - '**/*.go'
       - 'desktop/**'
-      - 'dashboard/**'
-      - 'pkg/api/static/**'
-      - 'pkg/api/server.go'
       - 'cmd/apexload-record-agent/**'
       - 'pkg/recordagent/**'
+      - 'pkg/recordbridge/**'
+      - 'pkg/protocol/browser/**'
+      - 'pkg/analysis/**'
+      - 'pkg/internal/winfs/**'
+      - 'pkg/internal/procidentity/**'
+      - 'pkg/internal/localfs/**'
+      - 'pkg/internal/diskspace/**'
+      - 'scripts/ci/pkg-api-test-build-fits.sh'
+      - 'scripts/test_native_worker_startup.py'
+      - 'scripts/test_native_worker_startup_test.py'
       - 'scripts/package-desktop.sh'
       - 'scripts/package-recording-agent.sh'
       - 'scripts/package_desktop_test.go'
