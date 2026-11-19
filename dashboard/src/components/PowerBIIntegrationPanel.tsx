@@ -93,7 +93,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         <strong>{value.enabled ? 'Enabled' : 'Disabled'}</strong>
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.enabled">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('enabled')}>Enable Power BI publishing</label>
           <span id={descId('enabled')} className="setting-desc">Shows the Publish to Power BI action on completed runs.</span>
@@ -112,7 +112,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
       </div>
       {credentialsField.issues}
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.tenant_id">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('tenant-id')}>Azure AD tenant ID</label>
           <span id={descId('tenant-id')} className="setting-desc">Directory (tenant) ID of the app registration used as the publishing service principal.</span>
@@ -130,7 +130,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.client_id">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('client-id')}>Client ID</label>
           <span id={descId('client-id')} className="setting-desc">Application (client) ID of the service principal. It needs Member access on the target workspace.</span>
@@ -147,7 +147,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.client_secret_env_var">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('client-secret-env')}>Client secret environment variable</label>
           <span id={descId('client-secret-env')} className="setting-desc">Name of the controller environment variable holding the client secret. The secret itself is never stored.</span>
@@ -165,7 +165,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.workspace_id">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('workspace-id')}>Workspace ID</label>
           <span id={descId('workspace-id')} className="setting-desc">GUID of the Power BI workspace (group) that receives the dataset.</span>
@@ -187,7 +187,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         {workspaceField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.dataset_name">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('dataset-name')}>Dataset name</label>
           <span id={descId('dataset-name')} className="setting-desc">Push dataset created on first publish if it does not exist.</span>
@@ -204,7 +204,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.auth_base_url">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('authority-url')}>Authority URL</label>
           <span id={descId('authority-url')} className="setting-desc">Azure AD login endpoint. Change only for sovereign or internal clouds.</span>
@@ -221,7 +221,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.api_base_url">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('api-base-url')}>API base URL</label>
           <span id={descId('api-base-url')} className="setting-desc">Power BI REST API base. Change only for sovereign or internal deployments.</span>
@@ -238,7 +238,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.dashboard_base_url">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('dashboard-base-url')}>Dashboard base URL (optional)</label>
           <span id={descId('dashboard-base-url')} className="setting-desc">Absolute base used for the deep links pushed into the dataset (e.g. https://apexload.example.com). When empty, links are derived from the publish request&apos;s host.</span>
@@ -255,7 +255,7 @@ export default function PowerBIIntegrationPanel({ value, onChange, canEdit = tru
         />
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="powerbi.timeout_seconds">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('timeout')}>Timeout (seconds)</label>
           <span id={descId('timeout')} className="setting-desc">Maximum backend wait per Power BI API call.</span>

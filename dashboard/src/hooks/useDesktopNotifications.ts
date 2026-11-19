@@ -55,6 +55,7 @@ export function isDesktopNotificationsEnabled(): boolean {
 export function setDesktopNotificationsEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return
   writeStoredString(DESKTOP_NOTIFICATIONS_PREF_KEY, enabled ? 'true' : 'false')
+  window.dispatchEvent(new Event(DESKTOP_NOTIFICATIONS_PREF_KEY))
 }
 
 function windowIsFocused(): boolean {

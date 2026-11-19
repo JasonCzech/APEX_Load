@@ -23,7 +23,7 @@ import ClustersCard from './ClustersCard'
 import FleetPoolsCard from './FleetPoolsCard'
 import PoolAllocationCard from './PoolAllocationCard'
 import FleetGeneratorsCard from './FleetGeneratorsCard'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type DashboardThemePreference } from '../hooks/useDashboardTheme'
 import { useApplicationApi } from '../hooks/api/useApplicationApi'
 import { useRepositoryApi } from '../hooks/api/useRepositoryApi'
@@ -34,7 +34,7 @@ import type { ProjectMutation } from '../hooks/projectContext'
 import { useApi } from '../hooks/useApi'
 import { Application, ApplicationRepository, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
-import { readStoredString, removeStoredItem, writeStoredJSON } from '../utils/browserStorage'
+import { readStoredString, removeStoredItem, writeStoredJSON, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
 import {
   CAPACITY_SETTINGS_SUBSECTIONS,
@@ -138,6 +138,10 @@ import { useFleetApi } from '../hooks/api/useFleetApi'
 import type { FleetPool } from '../types/fleet'
 import { reconcileSettingsProjectSnapshots } from './settingsProjectCatalog'
 import FeatureAccessPanel, { type FeatureAccessController } from './FeatureAccessPanel'
+import { type ConfiguredSettingEntry } from './settingsConfiguredSummaryModel'
+import { type SelectedSettingTarget } from './settingsHelpCatalog'
+import SettingsRightRail from './SettingsRightRail'
+import { useSettingFieldSelection } from './useSettingFieldSelection'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 
 const AUDIT_BATCH_SIZE = 20
@@ -495,6 +499,11 @@ export default function SettingsPage({
   }, [currentDestination.id, currentDestination.scope])
   const [confirmingResetAll, setConfirmingResetAll] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(
+    () => readStoredString('apexload.settings.rightRailCollapsed') === 'true',
+  )
+  const [selectedFieldTarget, setSelectedFieldTarget] = useState<SelectedSettingTarget | null>(null)
+  const lastRequestedJumpRef = useRef<ConfiguredSettingEntry | null>(null)
   useEffect(() => {
     setMobileNavOpen(false)
   }, [currentDestination.id])
@@ -701,6 +710,16 @@ export default function SettingsPage({
     projectDraftGitHubSyncDirectory,
   ])
 
+  const clampSelectedRowBounds = useCallback((nextSettings: DashboardSystemSettings) => {
+    setSelectedFieldTarget(prev => {
+      if (!prev || prev.rowIndex === undefined) return prev
+      if (prev.key.startsWith('notifications.webhooks.') && prev.rowIndex >= nextSettings.notifications.webhooks.length) return null
+      if (prev.key.startsWith('capacity_planning.reservations.') && prev.rowIndex >= (nextSettings.capacity_planning.reservations?.length ?? 0)) return null
+      if (prev.key === 'thresholds.phase_latency' && prev.rowIndex >= (nextSettings.thresholds.phase_latency?.length ?? 0)) return null
+      return prev
+    })
+  }, [])
+
   const loadSettings = useCallback(async () => {
     const generation = ++settingsLoadGenerationRef.current
     setLoading(true)
@@ -713,6 +732,7 @@ export default function SettingsPage({
       // settings must never fabricate a clean persisted baseline from live pods.
       setSettings(response)
       setSavedSettings(response)
+      clampSelectedRowBounds(response)
       setCapacityFieldDrafts({})
       setTouchedFields(initialTouchedForSettings(response))
       setSaveAttempted(false)
@@ -724,6 +744,7 @@ export default function SettingsPage({
       // fieldset), so fabricated defaults are never editable or fake-clean.
       setSettings(DEFAULT_SETTINGS)
       setSavedSettings(DEFAULT_SETTINGS)
+      clampSelectedRowBounds(DEFAULT_SETTINGS)
       setCapacityFieldDrafts({})
       setTouchedFields({})
       setSaveAttempted(false)
@@ -731,7 +752,7 @@ export default function SettingsPage({
     } finally {
       if (generation === settingsLoadGenerationRef.current) setLoading(false)
     }
-  }, [api])
+  }, [api, clampSelectedRowBounds])
 
   useEffect(() => {
     void loadSettings()
@@ -1728,6 +1749,15 @@ export default function SettingsPage({
     setRequestError('')
   }
 
+  const reconcileSelectedRowRemoval = (prefix: string, removedIndex: number) => {
+    setSelectedFieldTarget(prev => {
+      if (!prev || !prev.key.startsWith(prefix) || prev.rowIndex === undefined) return prev
+      if (prev.rowIndex === removedIndex) return null
+      if (prev.rowIndex > removedIndex) return { ...prev, rowIndex: prev.rowIndex - 1 }
+      return prev
+    })
+  }
+
   const removeReservation = (index: number) => {
     setSettings((prev) => ({
       ...prev,
@@ -1738,6 +1768,7 @@ export default function SettingsPage({
     }))
     setCapacityFieldDrafts(prev => shiftIndexedRecordOnRemove(prev, 'capacity_planning.reservations.', index))
     setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'capacity_planning.reservations.', index))
+    reconcileSelectedRowRemoval('capacity_planning.reservations.', index)
     setSaveMessage('')
     setRequestError('')
   }
@@ -1926,6 +1957,7 @@ export default function SettingsPage({
       const response = normalizeDashboardSystemSettings(await api.updateSystemSettings(settings))
       setSettings(response)
       setSavedSettings(response)
+      clampSelectedRowBounds(response)
       setCapacityFieldDrafts({})
       setTouchedFields({})
       setSaveAttempted(false)
@@ -1957,7 +1989,7 @@ export default function SettingsPage({
       settingsMutationBusyRef.current = false
       setSettingsMutationBusy(false)
     }
-  }, [api, canSave, refreshAuthDiagnostics, settings, validationErrors.length])
+  }, [api, canSave, clampSelectedRowBounds, refreshAuthDiagnostics, settings, validationErrors.length])
 
   const resetSettings = useCallback(async () => {
     if (!canManageSystem || settingsMutationBusyRef.current) return
@@ -1970,6 +2002,7 @@ export default function SettingsPage({
       }))
       setSettings(response)
       setSavedSettings(response)
+      clampSelectedRowBounds(response)
       setCapacityFieldDrafts({})
       setTouchedFields({})
       setSaveAttempted(false)
@@ -1991,18 +2024,19 @@ export default function SettingsPage({
       settingsMutationBusyRef.current = false
       setSettingsMutationBusy(false)
     }
-  }, [api, canManageSystem, refreshAuthDiagnostics, savedSettings.revision])
+  }, [api, canManageSystem, clampSelectedRowBounds, refreshAuthDiagnostics, savedSettings.revision])
 
   const discardChanges = useCallback(() => {
     if (settingsMutationBusyRef.current) return
     setSettings(savedSettings)
+    clampSelectedRowBounds(savedSettings)
     setCapacityFieldDrafts({})
     setTouchedFields(initialTouchedForSettings(savedSettings))
     setSaveAttempted(false)
     setSaveMessage('')
     setRequestError('')
     setSaveRecovery('')
-  }, [savedSettings])
+  }, [clampSelectedRowBounds, savedSettings])
 
   const applyGeneratorPreset = (preset: typeof GENERATOR_PRESETS[number]) => {
     setSettings(prev => ({
@@ -2926,6 +2960,7 @@ export default function SettingsPage({
       },
     }))
     setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'notifications.webhooks.', index))
+    reconcileSelectedRowRemoval('notifications.webhooks.', index)
     setSaveMessage('')
     setRequestError('')
   }
@@ -3034,23 +3069,6 @@ export default function SettingsPage({
   const persistenceMode = destinationPersistenceMode(currentDestination.id)
   const destinationScopeLabel = currentDestination.scope === 'browser' ? 'This browser only' : currentDestination.scope === 'deployment' ? 'Entire deployment' : currentDestination.scope === 'domain' ? `Domain: ${activeDomain?.name || 'Select a domain'}` : `Project: ${(currentDestination.section === 'projects' ? selectedProject?.name : activeProject?.name) || 'Select a project'}`
   const [searchFocusTarget, setSearchFocusTarget] = useState<{ destination: string; control: string } | null>(null)
-  useEffect(() => {
-    const target = focusRequest || searchFocusTarget
-    if (!target || currentDestination.id !== target.destination) return
-    setMobileNavOpen(false)
-    // Always defer focus to requestAnimationFrame so both drawer collapse layout and
-    // parent AppShell route-focus effects complete before focusing/scrolling the target.
-    const frame = requestAnimationFrame(() => {
-      const control = document.getElementById(target.control)
-      if (control && !control.closest('[hidden]')) {
-        control.focus({ preventScroll: true })
-        control.scrollIntoView?.({ block: 'center' })
-        setSearchFocusTarget(null)
-        onFocusHandled?.()
-      }
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [currentDestination.id, searchFocusTarget, focusRequest, onFocusHandled])
   const updatePrometheusTimeout = (value: string) => {
     updateCapacityDraftNumber('prometheus.timeout_seconds', value, parsed => updatePrometheus({ timeout_seconds: parsed }))
   }
@@ -3063,26 +3081,172 @@ export default function SettingsPage({
     updateCapacityDraftNumber('grafana.timeout_seconds', value, parsed => updateGrafana({ timeout_seconds: parsed }))
   }
 
-  const selectDestination = (id: string, options?: { preserveDraft?: boolean }) => {
+  const handleSelectSettingField = useCallback((resolved: SelectedSettingTarget) => {
+    lastRequestedJumpRef.current = null
+    setSelectedFieldTarget(prev => (
+      prev?.key === resolved.key && prev?.rowIndex === resolved.rowIndex ? prev : resolved
+    ))
+  }, [])
+  const { callbackRef: settingsMainCallbackRef, elementRef: settingsMainRef } = useSettingFieldSelection(
+    handleSelectSettingField,
+    fieldIdPrefix,
+  )
+
+  const toggleRightRailCollapsed = () => {
+    setRightRailCollapsed((previous) => {
+      const next = !previous
+      writeStoredString('apexload.settings.rightRailCollapsed', String(next))
+      return next
+    })
+  }
+
+  const focusConfiguredEntry = useCallback((entry: ConfiguredSettingEntry) => {
+    const mainEl = settingsMainRef.current
+    let targetEl: HTMLElement | null = null
+    if (entry.domSelector && mainEl) {
+      targetEl = mainEl.querySelector<HTMLElement>(entry.domSelector)
+    } else if (entry.focusFieldId) {
+      const domId = `${fieldIdPrefix}-${entry.focusFieldId.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+      targetEl = document.getElementById(domId)
+    }
+    const isDisabledTarget = Boolean(
+      targetEl && (
+        targetEl.hasAttribute('disabled')
+        || ('disabled' in targetEl && Boolean((targetEl as HTMLButtonElement).disabled))
+        || targetEl.getAttribute('aria-disabled') === 'true'
+        || targetEl.closest('fieldset[disabled]')
+      )
+    )
+    if (!targetEl || isDisabledTarget) {
+      const titleEl = document.getElementById('settings-destination-title')
+      if (titleEl) {
+        if (typeof titleEl.scrollIntoView === 'function') {
+          titleEl.scrollIntoView({ block: 'nearest' })
+        }
+        titleEl.focus()
+      }
+      return
+    }
+    let detailsAncestor = targetEl.closest('details')
+    while (detailsAncestor) {
+      if (!detailsAncestor.open) {
+        detailsAncestor.open = true
+      }
+      detailsAncestor = detailsAncestor.parentElement?.closest('details') ?? null
+    }
+    if (typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ block: 'nearest' })
+    }
+    targetEl.focus()
+  }, [fieldIdPrefix, settingsMainRef])
+
+  useEffect(() => {
+    const target = focusRequest || searchFocusTarget
+    if (!target || currentDestination.id !== target.destination) return
+    setMobileNavOpen(false)
+    if (target.control.startsWith('configured-jump:')) {
+      const jumpId = target.control.slice('configured-jump:'.length)
+      const jumpEntry = lastRequestedJumpRef.current?.id === jumpId ? lastRequestedJumpRef.current : null
+      if (jumpEntry) {
+        setSelectedFieldTarget({ key: jumpEntry.key, rowIndex: jumpEntry.rowIndex })
+      }
+      const frame = requestAnimationFrame(() => {
+        if (jumpEntry) {
+          if (lastRequestedJumpRef.current?.id === jumpId) {
+            lastRequestedJumpRef.current = null
+          }
+          focusConfiguredEntry(jumpEntry)
+        }
+        setSearchFocusTarget(null)
+        onFocusHandled?.()
+      })
+      return () => cancelAnimationFrame(frame)
+    }
+    // Always defer focus to requestAnimationFrame so both drawer collapse layout and
+    // parent AppShell route-focus effects complete before focusing/scrolling the target.
+    const frame = requestAnimationFrame(() => {
+      const control = document.getElementById(target.control)
+      if (control && !control.closest('[hidden]')) {
+        control.focus({ preventScroll: true })
+        control.scrollIntoView?.({ block: 'center' })
+        setSearchFocusTarget(null)
+        onFocusHandled?.()
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [currentDestination.id, searchFocusTarget, focusRequest, onFocusHandled, focusConfiguredEntry])
+
+  const locationKey = [
+    currentDestination.id,
+    activeGeneralSubsection,
+    activeGovernanceSubsection,
+    activeCapacitySubsection,
+    activeProjectSubsection,
+    activeIntegrationSubsection,
+  ].join('\u0000')
+  const previousLocationKeyRef = useRef(locationKey)
+
+  useEffect(() => {
+    const locationChanged = previousLocationKeyRef.current !== locationKey
+    previousLocationKeyRef.current = locationKey
+    const activeTarget = focusRequest || searchFocusTarget
+    const isActiveConfiguredJump = Boolean(
+      activeTarget
+      && activeTarget.destination === currentDestination.id
+      && activeTarget.control.startsWith('configured-jump:'),
+    )
+    if (locationChanged && !isActiveConfiguredJump) {
+      setSelectedFieldTarget(null)
+    }
+  }, [locationKey, currentDestination.id, focusRequest, searchFocusTarget])
+
+  const handleJumpToSetting = (entry: ConfiguredSettingEntry) => {
+    if (entry.destinationId === currentDestination.id) {
+      lastRequestedJumpRef.current = null
+      setMobileNavOpen(false)
+      setSelectedFieldTarget({ key: entry.key, rowIndex: entry.rowIndex })
+      window.requestAnimationFrame(() => {
+        focusConfiguredEntry(entry)
+      })
+      return
+    }
+    lastRequestedJumpRef.current = entry
+    selectDestination(entry.destinationId, { preserveDraft: true, jumpControl: `configured-jump:${entry.id}` })
+  }
+
+  const rightRailAccessText = currentDestination.scope === 'browser'
+    ? 'Saved per user in this browser'
+    : currentDestination.scope === 'domain'
+      ? (canManageDomains ? 'Editable (domain manager)' : 'Read-only (domain manager required)')
+      : currentDestination.scope === 'project'
+        ? (canManageProjects ? 'Editable (project manager)' : 'Read-only (project manager required)')
+        : (canManageSystem ? 'Editable (system admin)' : 'Read-only (system admin required)')
+
+  const selectDestination = (id: string, options?: { preserveDraft?: boolean; jumpControl?: string }) => {
+    if (!options?.jumpControl) {
+      lastRequestedJumpRef.current = null
+    }
     const wasMobileNavOpen = mobileNavOpen
     const control = settingsSearchControl(id, navigationSearch)
     if (wasMobileNavOpen && id === currentDestination.id && !resourceIdProp && !control) {
       setMobileNavOpen(false)
-      setSearchFocusTarget({ destination: id, control: 'settings-destination-title' })
+      if (!options?.jumpControl) {
+        setSearchFocusTarget({ destination: id, control: 'settings-destination-title' })
+      }
       return
     }
-    const focusControl = control || (wasMobileNavOpen ? 'settings-destination-title' : undefined)
+    const focusControl = options?.jumpControl || control || (wasMobileNavOpen ? 'settings-destination-title' : undefined)
     if (onDestinationChange) {
       // Wait for navigation confirmation when a dirty guard is active so closing the
       // drawer does not hide the trigger element before UnsavedChangesModal captures focus.
       if (wasMobileNavOpen && !hasDirtyGuard()) setMobileNavOpen(false)
-      onDestinationChange(id, focusControl, options)
+      onDestinationChange(id, focusControl, options?.preserveDraft ? { preserveDraft: true } : undefined)
     } else {
       const item = settingsDestination(id)
       if (!item) return
       runGuarded(() => {
         setMobileNavOpen(false)
-        setSearchFocusTarget({ destination: id, control: control || 'settings-destination-title' })
+        setSearchFocusTarget({ destination: id, control: options?.jumpControl || control || 'settings-destination-title' })
         setActiveSection(item.section)
         if (item.section === 'general') setActiveGeneralSubsection(item.subsection as GeneralSettingsSubsectionId || 'platform')
         if (item.governance) setActiveGovernanceSubsection(item.governance as GovernanceSettingsSubsectionId)
@@ -3188,7 +3352,7 @@ export default function SettingsPage({
       </div>
 
       {/* Narrow viewports collapse Settings sections behind an accessible disclosure toggle. */}
-      <div className="settings-tabbed-layout">
+      <div className={`settings-tabbed-layout has-settings-right-rail${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
         {accessSettings && (
           <AccessNavigation
             currentSetting={destinationId}
@@ -3257,7 +3421,7 @@ export default function SettingsPage({
             </>
           )}
         </nav>
-        <div className="settings-main">
+        <div ref={settingsMainCallbackRef} className="settings-main">
           <header className="settings-task-heading"><p>{currentDestination.group}</p><h2 id="settings-destination-title" tabIndex={-1}>{currentDestination.title}</h2><p>Applies to: {destinationScopeLabel}</p><p className="setting-desc">{headingPersistenceHelpText}</p>{hasAnyUnsavedChanges && <p role="status">Pending: {[
         hasUnsavedChanges ? 'deployment configuration' : '',
         (projectHasUnsavedChanges || poolQuotaDraftDirty) ? `governance for ${selectedProject?.name || 'selected project'}` : '',
@@ -4194,7 +4358,7 @@ export default function SettingsPage({
                             <option value="require_operator_decision">Require operator decision</option>
                           </select>
                         </div>
-                        <div className="setting-row">
+                        <div className="setting-row" data-setting-field="schedule_defaults.blackout_window">
                           <div className="setting-info">
                             <span id={fieldDomId('schedule_defaults.blackout_window')} className="setting-label">Blackout Window</span>
                             <span id={fieldDescId('schedule_defaults.blackout_window')} className="setting-desc">Optional default daily no-run range. Schedules apply it in their selected timezone.</span>
@@ -4217,7 +4381,7 @@ export default function SettingsPage({
                           </div>
                           {renderFieldIssues('schedule_defaults.blackout')}
                         </div>
-                        <div className="setting-row">
+                        <div className="setting-row" data-setting-field="schedule_defaults.availability_window">
                           <div className="setting-info">
                             <span id={fieldDomId('schedule_defaults.availability_window')} className="setting-label">Availability Window</span>
                             <span id={fieldDescId('schedule_defaults.availability_window')} className="setting-desc">Optional default weekday allowed-run range. Leave blank to allow all weekdays.</span>
@@ -4523,14 +4687,16 @@ export default function SettingsPage({
               />
             </div>
             {renderFieldIssues('thresholds.p99_latency_stop_consecutive_samples')}
-            <PhaseLatencyThresholdEditor
-              rules={settings.thresholds.phase_latency}
-              onChange={updatePhaseLatencyRules}
-              onRemoveRule={removePhaseLatencyRule}
-              onTouchFields={markFieldsTouched}
-              fieldAccessibility={fieldAccessibility}
-              renderFieldIssues={renderFieldIssues}
-            />
+            <div data-setting-field="thresholds.phase_latency">
+              <PhaseLatencyThresholdEditor
+                rules={settings.thresholds.phase_latency}
+                onChange={updatePhaseLatencyRules}
+                onRemoveRule={removePhaseLatencyRule}
+                onTouchFields={markFieldsTouched}
+                fieldAccessibility={fieldAccessibility}
+                renderFieldIssues={renderFieldIssues}
+              />
+            </div>
             <div className="setting-row">
               <div className="setting-info">
                 <label className="setting-label" htmlFor={fieldDomId('thresholds.max_avg_server_processing_ms')}>Max Avg Server Processing (ms)</label>
@@ -4769,7 +4935,7 @@ export default function SettingsPage({
               />
             </div>
             {renderFieldIssues('capacity_planning.headroom_pct')}
-            <label className="setting-row">
+            <label className="setting-row" data-setting-field="capacity_planning.pod_reservations_enabled">
               <span className="setting-label">Enforce peak pod reservations</span>
               <input type="checkbox" checked={Boolean(settings.capacity_planning.pod_reservations_enabled)} onChange={event => setSettings(prev => ({ ...prev, capacity_planning: { ...prev.capacity_planning, pod_reservations_enabled: event.target.checked } }))} />
             </label>
@@ -4852,12 +5018,14 @@ export default function SettingsPage({
               {(settings.capacity_planning.reservations ?? []).map((reservation, index) => (
                 <div key={`reservation-${index}`}>
                   <div className="capacity-reservation-row setting-row">
-                    <select {...fieldAccessibility(`capacity_planning.reservations.${index}.project_id`)} className="settings-input" aria-label="Reservation project" value={reservation.project_id} onChange={event => updateReservation(index, { project_id: event.target.value })}>
+                    <select data-setting-field="capacity_planning.reservations.project_id" data-setting-row-index={index} {...fieldAccessibility(`capacity_planning.reservations.${index}.project_id`)} className="settings-input" aria-label="Reservation project" value={reservation.project_id} onChange={event => updateReservation(index, { project_id: event.target.value })}>
                       <option value="">Select project</option>
                       {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
                       {reservation.project_id && !projects.some(project => project.id === reservation.project_id) && <option value={reservation.project_id}>Unavailable project ({reservation.project_id})</option>}
                     </select>
                     <input
+                      data-setting-field="capacity_planning.reservations.reserved_generators"
+                      data-setting-row-index={index}
                       {...fieldAccessibility(`capacity_planning.reservations.${index}.reserved_generators`)}
                       className="settings-input"
                       inputMode="numeric"
@@ -4867,6 +5035,8 @@ export default function SettingsPage({
                       onChange={event => updateCapacityDraftNumber(`capacity_planning.reservations.${index}.reserved_generators`, event.target.value, parsed => updateReservation(index, { reserved_generators: parsed }))}
                     />
                     <select
+                      data-setting-field="capacity_planning.reservations.pool_id"
+                      data-setting-row-index={index}
                       {...fieldAccessibility(`capacity_planning.reservations.${index}.pool_id`)}
                       className="settings-input"
                       aria-label="Reservation pool"
@@ -4884,6 +5054,8 @@ export default function SettingsPage({
                       )}
                     </select>
                     <input
+                      data-setting-field="capacity_planning.reservations.window"
+                      data-setting-row-index={index}
                       {...fieldAccessibility(`capacity_planning.reservations.${index}.window`)}
                       className="settings-input"
                       type="datetime-local"
@@ -4892,6 +5064,8 @@ export default function SettingsPage({
                       onChange={event => updateReservation(index, { starts_at: fromDatetimeLocal(event.target.value) })}
                     />
                     <input
+                      data-setting-field="capacity_planning.reservations.window"
+                      data-setting-row-index={index}
                       {...fieldAccessibility(`capacity_planning.reservations.${index}.window`)}
                       className="settings-input"
                       type="datetime-local"
@@ -5154,6 +5328,7 @@ export default function SettingsPage({
                     disabled={!canManageDomains}
                   />
                   <textarea
+                    data-setting-field="domain.description"
                     className="settings-input"
                     value={domainDraftDescription}
                     onChange={event => {
@@ -5640,18 +5815,20 @@ export default function SettingsPage({
 
                   {/* Pool quotas need the global pool list, a system-admin read. */}
                   {selectedProject && canManageSystem && (
-                    <ProjectPoolQuotasCard
-                      ref={poolQuotaDraftRef}
-                      project={selectedProject}
-                      canManage={canManageProjects}
-                      onUpdate={updateProject}
-                      onDirtyChange={setPoolQuotaDraftDirty}
-                      onEdit={clearProjectActionFeedback}
-                      onUpdated={updated => {
-                        commitSettingsProject(updated)
-                        setProjectActionError('')
-                      }}
-                    />
+                    <div data-setting-field="project.pool_quotas">
+                      <ProjectPoolQuotasCard
+                        ref={poolQuotaDraftRef}
+                        project={selectedProject}
+                        canManage={canManageProjects}
+                        onUpdate={updateProject}
+                        onDirtyChange={setPoolQuotaDraftDirty}
+                        onEdit={clearProjectActionFeedback}
+                        onUpdated={updated => {
+                          commitSettingsProject(updated)
+                          setProjectActionError('')
+                        }}
+                      />
+                    </div>
                   )}
                 </div>
                   </div>
@@ -5676,7 +5853,7 @@ export default function SettingsPage({
                     </span>
                   </div>
                   <div className="project-redaction-rule-grid">
-                    <label className="project-redaction-rule-field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.enabled" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <input
                         type="checkbox"
                         checked={projectDraftGitHubEnabled}
@@ -5689,7 +5866,7 @@ export default function SettingsPage({
                       />
                       <span>Enable policy</span>
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.allowed_repos">
                       <span>Allowed Repositories</span>
                       <input
                         className="settings-input"
@@ -5703,7 +5880,7 @@ export default function SettingsPage({
                         placeholder="org/perf-scripts, org/team-*"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.allowed_branches">
                       <span>Allowed Branches</span>
                       <input
                         className="settings-input"
@@ -5717,7 +5894,7 @@ export default function SettingsPage({
                         placeholder="main, release/*"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.path_template">
                       <span>Path Template</span>
                       <input
                         className="settings-input"
@@ -5731,7 +5908,7 @@ export default function SettingsPage({
                         placeholder="apexload/scripts/{project}/{ref_key}.json"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.default_repo">
                       <span>Default Repository</span>
                       <input
                         className="settings-input"
@@ -5745,7 +5922,7 @@ export default function SettingsPage({
                         placeholder="org/perf-scripts"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.default_branch">
                       <span>Default Branch</span>
                       <input
                         className="settings-input"
@@ -5759,7 +5936,7 @@ export default function SettingsPage({
                         placeholder="main"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.default_sync_directory">
                       <span>Default Sync Folder</span>
                       <input
                         className="settings-input"
@@ -5773,7 +5950,7 @@ export default function SettingsPage({
                         placeholder="apexload/scripts"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.automation_identity">
                       <span>Automation Identity</span>
                       <input
                         className="settings-input"
@@ -5787,7 +5964,7 @@ export default function SettingsPage({
                         placeholder="apexload-bot"
                       />
                     </label>
-                    <label className="project-redaction-rule-field">
+                    <label className="project-redaction-rule-field" data-setting-field="project.github.app_installation_id">
                       <span>App Installation ID</span>
                       <input
                         className="settings-input"
@@ -5804,28 +5981,27 @@ export default function SettingsPage({
                     </label>
                   </div>
                   <div className="settings-inline-actions" style={{ flexWrap: 'wrap', marginTop: 8 }}>
-                    {[
-                      ['Require PR', projectDraftGitHubRequirePR, setProjectDraftGitHubRequirePR],
-                      ['Allow direct commit', projectDraftGitHubAllowDirect, setProjectDraftGitHubAllowDirect],
-                      ['Allow import', projectDraftGitHubAllowImport, setProjectDraftGitHubAllowImport],
-                      ['Allow push', projectDraftGitHubAllowPush, setProjectDraftGitHubAllowPush],
-                      ['Bulk sync', projectDraftGitHubBulkSync, setProjectDraftGitHubBulkSync],
-                      ['Webhook auto-sync', projectDraftGitHubAutoSync, setProjectDraftGitHubAutoSync],
-                      ['Publish checks', projectDraftGitHubChecks, setProjectDraftGitHubChecks],
-                    ].map(([label, checked, setter]) => (
-                      <label key={label as string} className="project-redaction-rule-field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 150 }}>
+                    {([
+                      ['Require PR', projectDraftGitHubRequirePR, setProjectDraftGitHubRequirePR, 'project.github.require_pull_request'],
+                      ['Allow direct commit', projectDraftGitHubAllowDirect, setProjectDraftGitHubAllowDirect, 'project.github.allow_direct_commit'],
+                      ['Allow import', projectDraftGitHubAllowImport, setProjectDraftGitHubAllowImport, 'project.github.allow_import'],
+                      ['Allow push', projectDraftGitHubAllowPush, setProjectDraftGitHubAllowPush, 'project.github.allow_push'],
+                      ['Bulk sync', projectDraftGitHubBulkSync, setProjectDraftGitHubBulkSync, 'project.github.bulk_sync_enabled'],
+                      ['Webhook auto-sync', projectDraftGitHubAutoSync, setProjectDraftGitHubAutoSync, 'project.github.auto_sync_enabled'],
+                      ['Publish checks', projectDraftGitHubChecks, setProjectDraftGitHubChecks, 'project.github.checks_enabled'],
+                    ] as const).map(([label, checked, setter, fieldKey]) => (
+                      <label key={label} className="project-redaction-rule-field" data-setting-field={fieldKey} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 150 }}>
                         <input
                           type="checkbox"
-                          checked={checked as boolean}
+                          checked={checked}
                           disabled={!canManageProjects}
                           onChange={event => {
-                            const applyChecked = setter as Dispatch<SetStateAction<boolean>>
-                            applyChecked(event.target.checked)
+                            setter(event.target.checked)
                             setProjectActionError('')
                             setProjectActionMessage('')
                           }}
                         />
-                        <span>{label as string}</span>
+                        <span>{label}</span>
                       </label>
                     ))}
                   </div>
@@ -5841,7 +6017,7 @@ export default function SettingsPage({
                   hidden={activeProjectSubsection !== 'redaction'}
                 >
                   <div className="settings-group">
-                <div className="settings-subsection">
+                <div className="settings-subsection" data-setting-field="project.redaction_rules">
                   <div className="settings-manager-summary">
                     <div>
                       <span className="setting-label">{destinationTitle('redaction')}</span>
@@ -6240,7 +6416,7 @@ export default function SettingsPage({
                       </div>
 
                       <div className="project-redaction-rule-grid">
-                        <label className="project-redaction-rule-field">
+                        <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.name" data-setting-row-index={index}>
                           <span>Webhook Name</span>
                           <input
                             className="settings-input"
@@ -6250,7 +6426,7 @@ export default function SettingsPage({
                           />
                         </label>
                         <div>
-                          <label className="project-redaction-rule-field">
+                          <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.format" data-setting-row-index={index}>
                             <span>Format</span>
                             <select
                               {...fieldAccessibility(`notifications.webhooks.${index}.format`)}
@@ -6268,7 +6444,7 @@ export default function SettingsPage({
                       </div>
 
                       <div>
-                        <label className="project-redaction-rule-field">
+                        <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.url" data-setting-row-index={index}>
                           <span>Destination URL</span>
                           <input
                             {...fieldAccessibility(`notifications.webhooks.${index}.url`)}
@@ -6283,7 +6459,7 @@ export default function SettingsPage({
 
                       {webhook.format === 'grafana' && (
                         <div>
-                          <label className="project-redaction-rule-field">
+                          <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.api_token" data-setting-row-index={index}>
                             <span>Grafana service account token</span>
                             <input
                               {...fieldAccessibility(`notifications.webhooks.${index}.api_token`)}
@@ -6302,7 +6478,7 @@ export default function SettingsPage({
                       {webhook.format === 'dynatrace' && (
                         <div className="project-redaction-rule-grid">
                           <div>
-                            <label className="project-redaction-rule-field">
+                            <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.api_token" data-setting-row-index={index}>
                               <span>Dynatrace API Token</span>
                               <input
                                 {...fieldAccessibility(`notifications.webhooks.${index}.api_token`)}
@@ -6326,7 +6502,7 @@ export default function SettingsPage({
                             {renderFieldIssues(`notifications.webhooks.${index}.api_token`)}
                           </div>
                           <div>
-                            <label className="project-redaction-rule-field">
+                            <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.timeout_minutes" data-setting-row-index={index}>
                               <span>Event Timeout (minutes)</span>
                               <input
                                 {...fieldAccessibility(`notifications.webhooks.${index}.timeout_minutes`)}
@@ -6343,7 +6519,7 @@ export default function SettingsPage({
                             </label>
                             {renderFieldIssues(`notifications.webhooks.${index}.timeout_minutes`)}
                           </div>
-                          <label className="project-redaction-rule-field project-redaction-rule-field-wide">
+                          <label className="project-redaction-rule-field project-redaction-rule-field-wide" data-setting-field="notifications.webhooks.entity_selector" data-setting-row-index={index}>
                             <span>Entity Selector</span>
                             <input
                               className="settings-input"
@@ -6356,7 +6532,7 @@ export default function SettingsPage({
                       )}
 
                       <NotificationDiagnostics format={webhook.format} index={index} revision={savedSettings.revision} saved={notificationsSaved && webhook.enabled} eventType={webhook.events?.[0]} />
-                      <div className="project-redaction-rule-field">
+                      <div className="project-redaction-rule-field" data-setting-field="notifications.webhooks.events" data-setting-row-index={index}>
                         <label>Event selection<select className="settings-select" value={webhook.events?.length ? 'selected' : 'all'} onChange={event => updateNotificationWebhook(index, { events: event.target.value === 'all' ? [] : ['test_failed'] })}><option value="all">All events</option><option value="selected">Selected events</option></select></label>
                         <p>{webhook.events?.length ? `${webhook.events.length} selected events. Keep at least one event selected, or choose All events.` : 'All current and future event types will be delivered.'}</p>
                         <span>Webhook Event Filters</span>
@@ -6398,7 +6574,7 @@ export default function SettingsPage({
               )}
 
               <div className="settings-inline-actions">
-                <button className="btn btn-secondary" type="button" onClick={addNotificationWebhook}>
+                <button className="btn btn-secondary" type="button" data-setting-add="notifications.webhooks" onClick={addNotificationWebhook}>
                   Add Webhook
                 </button>
               </div>
@@ -6422,6 +6598,55 @@ export default function SettingsPage({
             </button>
           </section>
         </div>
+        <SettingsRightRail
+          mode="workspace"
+          destinationId={currentDestination.id}
+          scopeLabel={destinationScopeLabel}
+          persistenceText={headingPersistenceHelpText}
+          accessText={rightRailAccessText}
+          selectedField={selectedFieldTarget}
+          onClearSelection={() => setSelectedFieldTarget(null)}
+          onJumpToSetting={handleJumpToSetting}
+          collapsed={rightRailCollapsed}
+          onToggleCollapsed={toggleRightRailCollapsed}
+          theme={theme}
+          authStatus={authStatus}
+          canManageSystem={canManageSystem}
+          settings={settings}
+          savedSettings={savedSettings}
+          capacityFieldDrafts={capacityFieldDrafts}
+          loading={loading}
+          loadFailed={loadFailed}
+          selectedDomain={selectedDomain}
+          domainDraftName={domainDraftName}
+          domainDraftDescription={domainDraftDescription}
+          selectedProject={selectedProject}
+          projects={projects}
+          fleetPools={fleetPools}
+          projectDraftName={projectDraftName}
+          projectDraftMaxConcurrentTests={projectDraftMaxConcurrentTests}
+          projectDraftMaxVUsers={projectDraftMaxVUsers}
+          projectDraftMaxVUsersPerTest={projectDraftMaxVUsersPerTest}
+          projectDraftMaxTestDurationMinutes={projectDraftMaxTestDurationMinutes}
+          projectDraftRules={projectDraftRules}
+          poolQuotaDraftDirty={poolQuotaDraftDirty}
+          projectDraftGitHubEnabled={projectDraftGitHubEnabled}
+          projectDraftGitHubAllowedRepos={projectDraftGitHubAllowedRepos}
+          projectDraftGitHubAllowedBranches={projectDraftGitHubAllowedBranches}
+          projectDraftGitHubPathTemplate={projectDraftGitHubPathTemplate}
+          projectDraftGitHubDefaultRepo={projectDraftGitHubDefaultRepo}
+          projectDraftGitHubDefaultBranch={projectDraftGitHubDefaultBranch}
+          projectDraftGitHubSyncDirectory={projectDraftGitHubSyncDirectory}
+          projectDraftGitHubAutomationIdentity={projectDraftGitHubAutomationIdentity}
+          projectDraftGitHubAppInstallation={projectDraftGitHubAppInstallation}
+          projectDraftGitHubRequirePR={projectDraftGitHubRequirePR}
+          projectDraftGitHubAllowDirect={projectDraftGitHubAllowDirect}
+          projectDraftGitHubAllowImport={projectDraftGitHubAllowImport}
+          projectDraftGitHubAllowPush={projectDraftGitHubAllowPush}
+          projectDraftGitHubBulkSync={projectDraftGitHubBulkSync}
+          projectDraftGitHubAutoSync={projectDraftGitHubAutoSync}
+          projectDraftGitHubChecks={projectDraftGitHubChecks}
+        />
       </div>
 
       <SettingsConfirmDialog open={Boolean(confirmDeleteDomain)} title="Delete Domain" confirmLabel={domainDeleteBusy ? 'Deleting…' : 'Delete Domain'} confirmDisabled={domainDeleteBusy || !canManageDomains} onCancel={() => { if (!domainDeleteBusy) setConfirmDeleteDomain(null) }} onConfirm={() => { if (confirmDeleteDomain) void deleteDomain(confirmDeleteDomain) }}>

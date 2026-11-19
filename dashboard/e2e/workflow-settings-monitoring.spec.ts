@@ -210,10 +210,14 @@ test('Settings -> AI agent saves endpoint settings, sealed API key, and verifies
 
     const keyInput = page.getByLabel('AI agent stored API key', { exact: true })
     await keyInput.fill('sk-e2e-secret-123')
+    await expect(page.getByTestId('settings-right-rail')).not.toContainText('sk-e2e-secret-123')
     const saveKeyResp = page.waitForResponse(r => r.url().includes('/api/v1/integrations/ai-agent/credentials') && r.request().method() === 'PUT')
     await page.getByRole('button', { name: 'Save API key', exact: true }).click()
     expect((await saveKeyResp).ok()).toBe(true)
     await expect(keyInput).toHaveValue('')
+    await keyInput.focus()
+    await expect(page.getByTestId('settings-help-current-value')).toHaveText('Key saved')
+    await expect(page.getByTestId('settings-right-rail')).not.toContainText('sk-e2e-secret-123')
     await expect(page.getByText(/Stored API key configured/)).toBeVisible()
     await expect(page.getByRole('button', { name: /Save pending/ })).toBeHidden()
 
@@ -360,4 +364,169 @@ test('left section-nav siderails extend towards the visible window bottom or fit
     return Boolean(b && b.y + b.height >= 435 && b.y + b.height <= 465)
   }).toBe(true)
   expect(await accessNav.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+})
+
+test('settings right companion rail provides contextual help, configured list search and jump, collapse persistence, and responsive stacking', async ({ page }) => {
+  const workspace = await createWorkspace(page.context().request)
+  const captureDir = process.env.APEXLOAD_E2E_CAPTURE_DIR
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/#/settings?setting=platform&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('heading', { name: 'Controller & runtime', exact: true })).toBeVisible()
+
+  const rail = page.getByTestId('settings-right-rail')
+  await expect(rail).toBeVisible()
+  await expect(rail.getByTestId('settings-panel-help')).toContainText('Controller & runtime')
+
+  // Verify 3-column desktop geometry, viewport bounding, and zero horizontal overflow.
+  await expect.poll(async () => {
+    const navBox = await page.locator('#settings-task-navigation').boundingBox()
+    const mainBox = await page.locator('.settings-main').boundingBox()
+    const railBox = await rail.boundingBox()
+    return Boolean(
+      navBox && mainBox && railBox
+      && navBox.x + navBox.width <= mainBox.x + 2
+      && mainBox.x + mainBox.width <= railBox.x + 2
+      && railBox.y + railBox.height <= 900,
+    )
+  }).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  // Focus/click a setting control in the center panel -> contextual field help updates.
+  const concurrentInput = page.getByLabel('Max Concurrent Tests', { exact: true })
+  await concurrentInput.click()
+  const fieldHelp = rail.getByTestId('settings-field-help')
+  await expect(fieldHelp).toBeVisible()
+  await expect(fieldHelp).toContainText('Max Concurrent Tests')
+  await expect(fieldHelp.getByTestId('settings-help-default-value')).toHaveText('10')
+  if (captureDir) {
+    await page.screenshot({ path: `${captureDir}/settings_right_rail_help.png` })
+  }
+
+  // Return to panel overview.
+  await rail.getByRole('button', { name: 'Panel overview', exact: true }).click()
+  await expect(rail.getByTestId('settings-panel-help')).toContainText('Controller & runtime')
+
+  // Edit a setting -> Configured tab tracks live unsaved value, supports search/filter & click-to-jump.
+  await concurrentInput.fill('24')
+  await rail.getByRole('tab', { name: /Configured/ }).click()
+  const configuredPanel = rail.getByTestId('settings-configured-panel')
+  await expect(configuredPanel.getByRole('button', { name: /Unsaved \(/ })).toBeVisible()
+  await expect(configuredPanel.locator('[data-setting-entry="general.max_concurrent_tests"]')).toContainText('24')
+
+  const filterInput = configuredPanel.getByRole('searchbox', { name: 'Filter configured settings' })
+  await filterInput.fill('zzz-unmatched')
+  await expect(configuredPanel).toContainText('No configured settings match.')
+  await configuredPanel.getByRole('button', { name: 'Clear search', exact: true }).click()
+  await expect(filterInput).toHaveValue('')
+  await filterInput.fill('Error Rate')
+  await expect(configuredPanel.locator('[data-setting-entry="thresholds.max_error_rate_pct"]')).toBeVisible()
+  if (captureDir) {
+    await page.screenshot({ path: `${captureDir}/settings_right_rail_configured.png` })
+  }
+
+  await configuredPanel.getByRole('button', { name: 'Max Error Rate (%)', exact: true }).click()
+  await expect(page).toHaveURL(/setting=thresholds/)
+  await expect(page.getByRole('heading', { name: 'Alert & stop policies', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Max Error Rate (%)', { exact: true })).toBeFocused()
+  await expect(page.getByRole('region', { name: 'Pending deployment edits' })).toContainText('general')
+
+  await page.getByRole('button', { name: 'Cancel deployment changes', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Pending deployment edits' })).toHaveCount(0)
+
+  // Populated phase-latency rule Jump focuses the first rule's <select>, not Add phase rule.
+  await page.getByRole('button', { name: 'Add phase rule', exact: true }).click()
+  await filterInput.fill('Phase latency')
+  await configuredPanel.getByRole('button', { name: 'Phase latency rules', exact: true }).click()
+  await expect(page.getByLabel('Phase rule 1 phase', { exact: true })).toBeFocused()
+  await page.getByRole('button', { name: 'Cancel deployment changes', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Pending deployment edits' })).toHaveCount(0)
+
+  // Seed 2 webhooks, partially remove one, and verify real-Chromium Jump focuses Add Webhook (not Preview sample payload) plus Discard row clamping.
+  const seededResp = await page.context().request.get('/api/v1/system/settings')
+  expect(seededResp.ok()).toBe(true)
+  const seededEtag = seededResp.headers()['etag']
+  const seededSystem = await seededResp.json()
+  try {
+    const seedPut = await page.context().request.put('/api/v1/system/settings', {
+      headers: seededEtag ? { 'If-Match': seededEtag } : undefined,
+      data: {
+        ...seededSystem,
+        notifications: {
+          ...seededSystem.notifications,
+          webhooks: [
+            { name: 'E2E Primary', format: 'slack', url: 'https://hooks.slack.com/services/T00/B00/ONE', enabled: true },
+            { name: 'E2E Secondary', format: 'slack', url: 'https://hooks.slack.com/services/T00/B00/TWO', enabled: true },
+          ],
+        },
+      },
+    })
+    expect(seedPut.ok()).toBe(true)
+
+    await page.goto(`/#/settings?setting=notifications&${scopeQuery(workspace)}`)
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Notification routes', exact: true })).toBeVisible()
+    await page.locator('#settings-integrations-panel-notifications').getByRole('button', { name: 'Remove', exact: true }).nth(1).click()
+
+    await rail.getByRole('tab', { name: /Configured/ }).click()
+    await configuredPanel.getByRole('searchbox', { name: 'Filter configured settings' }).fill('')
+    await configuredPanel.getByRole('button', { name: 'Removed notification routes', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Add Webhook', exact: true })).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Preview sample payload', exact: true }).first()).not.toBeFocused()
+
+    await page.getByRole('button', { name: 'Add Webhook', exact: true }).click()
+    await page.getByRole('button', { name: 'Add Webhook', exact: true }).click()
+    await page.locator('[data-setting-field="notifications.webhooks.url"][data-setting-row-index="2"] input').click()
+    await rail.getByRole('tab', { name: /Help/ }).click()
+    await expect(rail.getByTestId('settings-field-help')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel deployment changes', exact: true }).click()
+    await expect(rail.getByTestId('settings-field-help')).toHaveCount(0)
+    await expect(rail.getByTestId('settings-panel-help')).toBeVisible()
+  } finally {
+    const cleanupGet = await page.context().request.get('/api/v1/system/settings').catch(() => null)
+    if (cleanupGet && cleanupGet.ok()) {
+      const cleanupEtag = cleanupGet.headers()['etag']
+      const cleanupSystem = await cleanupGet.json()
+      await page.context().request.put('/api/v1/system/settings', {
+        headers: cleanupEtag ? { 'If-Match': cleanupEtag } : undefined,
+        data: { ...cleanupSystem, notifications: { ...cleanupSystem.notifications, webhooks: seededSystem.notifications?.webhooks ?? [] } },
+      }).catch(() => {})
+    }
+  }
+
+  // Collapse and verify persistence across reload, then expand.
+  await rail.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  await expect(rail).toBeHidden()
+  const restoreBtn = page.getByRole('button', { name: 'Expand right sidebar', exact: true })
+  await expect(restoreBtn).toBeVisible()
+  await expect(restoreBtn).toContainText('Help & configured')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Expand right sidebar', exact: true })).toBeVisible()
+  await expect(rail).toBeHidden()
+  await page.getByRole('button', { name: 'Expand right sidebar', exact: true }).click()
+  await expect(rail).toBeVisible()
+
+  // Medium desktop (1200x800): left rail in column 1, right rail stacks under center panel in column 2.
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await expect.poll(async () => {
+    const mainBox = await page.locator('.settings-main').boundingBox()
+    const railBox = await rail.boundingBox()
+    return Boolean(mainBox && railBox && railBox.y >= mainBox.y + mainBox.height - 2 && railBox.x >= mainBox.x - 2)
+  }).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  // Narrow viewport (900x800): single-column stack and horizontal restore strip when collapsed.
+  await page.setViewportSize({ width: 900, height: 800 })
+  await expect.poll(async () => {
+    const mainBox = await page.locator('.settings-main').boundingBox()
+    const railBox = await rail.boundingBox()
+    return Boolean(mainBox && railBox && railBox.y >= mainBox.y + mainBox.height - 2)
+  }).toBe(true)
+  await rail.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  const narrowRestore = page.getByRole('button', { name: 'Expand right sidebar', exact: true })
+  await expect(narrowRestore).toBeVisible()
+  const restoreBox = await narrowRestore.boundingBox()
+  expect(Boolean(restoreBox && restoreBox.width > 200)).toBe(true)
+  await narrowRestore.click()
+  await expect(rail).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

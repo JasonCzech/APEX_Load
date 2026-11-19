@@ -285,6 +285,8 @@ describe('SettingsPage', () => {
     window.localStorage.removeItem('apexload.settings.projectSubsection')
     window.localStorage.removeItem('apexload.settings.projectId')
     window.localStorage.removeItem('apexload.settings.integrationSubsection')
+    window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.settings.rightRailTab')
     delete (window as BridgeWindow).go
     projectContextMock.activeProject = { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' }
     projectContextMock.setActiveProject.mockReset()
@@ -781,6 +783,8 @@ describe('SettingsPage', () => {
     window.localStorage.removeItem('apexload.settings.projectSubsection')
     window.localStorage.removeItem('apexload.settings.projectId')
     window.localStorage.removeItem('apexload.settings.integrationSubsection')
+    window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.settings.rightRailTab')
     delete (window as BridgeWindow).go
   })
 
@@ -7402,6 +7406,335 @@ describe('SettingsPage', () => {
     await flushPromises()
     await flushPromises()
     expect(onDestinationChange).toHaveBeenCalledWith('projects', undefined, { preserveDraft: true, replace: true })
+  })
+
+  it('shows contextual help for the active panel and focused field, resets on destination switch, and jumps from configured settings', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const layout = container.querySelector('.settings-tabbed-layout')!
+    expect(layout.classList.contains('has-settings-right-rail')).toBe(true)
+
+    const rail = container.querySelector('[data-testid="settings-right-rail"]')!
+    expect(rail).toBeTruthy()
+    expect(rail.querySelector('[data-testid="settings-panel-help"]')?.textContent).toContain('Controller & runtime')
+
+    const maxConcurrent = findSettingInput(container, 'Max Concurrent Tests')!
+    expect(maxConcurrent).toBeTruthy()
+    await act(async () => {
+      maxConcurrent.focus()
+      maxConcurrent.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('Max Concurrent Tests')
+    expect(rail.querySelector('[data-testid="settings-help-default-value"]')?.textContent).toBe('10')
+
+    await setFieldValue(maxConcurrent, '28')
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('28')
+    expect(rail.querySelector('[data-testid="settings-help-saved-value"]')?.textContent).toBe('10')
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('Unsaved')
+
+    const panelOverviewBtn = Array.from(rail.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Panel overview')!
+    await act(async () => { panelOverviewBtn.click() })
+    expect(rail.querySelector('[data-testid="settings-panel-help"]')?.textContent).toContain('Controller & runtime')
+
+    await act(async () => {
+      maxConcurrent.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeTruthy()
+
+    await selectTopLevelSettingsTab('Domains')
+    expect(rail.querySelector('[data-testid="settings-panel-help"]')?.textContent).toContain('Domains & placement defaults')
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
+
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const concurrentEntry = rail.querySelector('[data-setting-entry="general.max_concurrent_tests"]')!
+    expect(concurrentEntry.textContent).toContain('28')
+    expect(concurrentEntry.textContent).toContain('Unsaved')
+
+    const errorRateJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="thresholds.max_error_rate_pct"] button.settings-configured-jump')!
+    await act(async () => {
+      errorRateJump.click()
+    })
+    await act(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(container.querySelector('#settings-destination-title')?.textContent).toBe('Alert & stop policies')
+    expect(document.activeElement).toBe(findSettingInput(container, 'Max Error Rate (%)'))
+
+    const collapseBtn = rail.querySelector<HTMLButtonElement>('button[aria-label="Collapse right sidebar"]')!
+    await act(async () => { collapseBtn.click() })
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(true)
+    expect(window.localStorage.getItem('apexload.settings.rightRailCollapsed')).toBe('true')
+    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand right sidebar"]')!
+    await act(async () => { expandBtn.click() })
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
+    expect(container.querySelector('[data-testid="settings-right-rail"]')).toBeTruthy()
+  })
+
+  it('resolves powerbi client secret env var, opens closed GitHub details on jump, targets Add Rule cleanly, and drops cancelled dirty-guard jumps', async () => {
+    function DirtyGuardStub({ dirty }: { dirty: boolean }) {
+      const register = useContext(NavigationGuardRegisterContext)
+      useEffect(() => register({
+        id: 'external-panel-guard',
+        label: 'External Panel',
+        canSave: false,
+        isDirty: () => dirty,
+        save: async () => true,
+        discard: () => {},
+      }, dirty), [register, dirty])
+      return null
+    }
+
+    function Harness({ externalDirty }: { externalDirty: boolean }) {
+      return (
+        <NavigationGuardProvider>
+          <TopbarContributionProvider>
+            <SettingsTopbarHarness />
+            <DirtyGuardStub dirty={externalDirty} />
+            <SettingsPage theme="dark" onThemeChange={vi.fn()} />
+          </TopbarContributionProvider>
+        </NavigationGuardProvider>
+      )
+    }
+
+    await act(async () => {
+      root.render(<Harness externalDirty={false} />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="settings-right-rail"]')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+
+    // 1) Jumping to github.app_id automatically opens its closed <details> container and focuses the input.
+    const appIdJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="github.app_id"] button.settings-configured-jump')!
+    await act(async () => { appIdJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    const appIdInput = container.querySelector<HTMLInputElement>('[data-setting-field="github.app_id"] input')!
+    expect(appIdInput.closest('details')?.open).toBe(true)
+    expect(document.activeElement).toBe(appIdInput)
+
+    // 2) Clicking/focusing powerbi.client_secret_env_var resolves Help AND Configured jump focuses that input.
+    const powerBiJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="powerbi.client_secret_env_var"] button.settings-configured-jump')!
+    await act(async () => { powerBiJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    const powerBiSecretInput = container.querySelector<HTMLInputElement>('[data-setting-field="powerbi.client_secret_env_var"] input')!
+    expect(document.activeElement).toBe(powerBiSecretInput)
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('powerbi.client_secret_env_var')
+
+    // 3) Jumping to project.redaction_rules with >=1 rule focuses the rule input, and with 0 rules focuses Add Rule.
+    const redactionJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="project.redaction_rules"] button.settings-configured-jump')!
+    await act(async () => { redactionJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    const firstRuleInput = container.querySelector<HTMLInputElement>('.project-redaction-rule-list input')!
+    expect(document.activeElement).toBe(firstRuleInput)
+
+    const removeRuleButton = container.querySelector<HTMLButtonElement>('.project-redaction-rule-card button')!
+    await act(async () => { removeRuleButton.click() })
+    await act(async () => { redactionJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    const addRuleButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Add Rule')!
+    expect(document.activeElement).toBe(addRuleButton)
+
+    // 4) Cancelled dirty-guard jump ("Keep editing") must not replay on a subsequent normal navigation.
+    await act(async () => {
+      root.render(<Harness externalDirty={true} />)
+    })
+    await flushPromises()
+    const errorRateJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="thresholds.max_error_rate_pct"] button.settings-configured-jump')!
+    await act(async () => { errorRateJump.click() })
+    const keepEditingBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Keep editing')!
+    expect(keepEditingBtn).toBeTruthy()
+    await act(async () => { keepEditingBtn.click() })
+    expect(container.querySelector('#settings-destination-title')?.textContent).toBe('Project redaction rules')
+
+    await act(async () => {
+      root.render(<Harness externalDirty={false} />)
+    })
+    await flushPromises()
+    await selectTopLevelSettingsTab('Performance thresholds')
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(container.querySelector('#settings-destination-title')?.textContent).toBe('Alert & stop policies')
+    expect(document.activeElement).not.toBe(findSettingInput(container, 'Max Error Rate (%)'))
+  })
+
+  it('moves focus to the section heading when Configured jump targets a disabled control', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: 'Controller-wide settings.',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Update settings', allowed: false },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="settings-right-rail"]')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+
+    const maxConcurrentJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="general.max_concurrent_tests"] button.settings-configured-jump')!
+    expect(maxConcurrentJump).toBeTruthy()
+    maxConcurrentJump.focus()
+    await act(async () => { maxConcurrentJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+
+    const headingEl = container.querySelector<HTMLElement>('#settings-destination-title')
+    expect(document.activeElement).toBe(headingEl)
+    expect(document.activeElement).not.toBe(maxConcurrentJump)
+  })
+
+  it('reconciles selectedFieldTarget when removing the selected or an earlier indexed webhook or reservation row', async () => {
+    const base = await apiMock.getSystemSettings()
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...base,
+      notifications: {
+        webhooks: [
+          { name: 'Hook One', format: 'slack', url: 'https://hooks.slack.com/services/ONE', has_api_token: false, enabled: true },
+          { name: 'Hook Two', format: 'slack', url: 'https://hooks.slack.com/services/TWO', has_api_token: false, enabled: true },
+        ],
+      },
+      capacity_planning: {
+        ...base.capacity_planning,
+        reservations: [
+          { project_id: 'project-1', reserved_generators: 2 },
+          { project_id: 'project-1', reserved_generators: 5 },
+        ],
+      },
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const clickNavDestination = async (title: string) => {
+      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
+        item => item.firstChild?.textContent === title,
+      )!
+      expect(btn).toBeTruthy()
+      await act(async () => { btn.click() })
+    }
+
+    const rail = container.querySelector('[data-testid="settings-right-rail"]')!
+    await clickNavDestination('Notification routes')
+    const hookTwoUrl = container.querySelector<HTMLInputElement>('[data-setting-field="notifications.webhooks.url"][data-setting-row-index="1"] input')!
+    await act(async () => {
+      hookTwoUrl.focus()
+      hookTwoUrl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('https://hooks.slack.com/services/TWO')
+
+    // Removing the selected row clears the orphaned inspector back to the destination overview.
+    const hookCards = Array.from(container.querySelectorAll('.settings-notification-webhook-card'))
+    const removeSecondHook = Array.from(hookCards[1].querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Remove')!
+    await act(async () => { removeSecondHook.click() })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
+    expect(rail.querySelector('[data-testid="settings-panel-help"]')).toBeTruthy()
+
+    // Removing an earlier row shifts a selected higher rowIndex down instead of leaving it out of bounds.
+    await clickNavDestination('Standing allocations')
+    const resCards = Array.from(container.querySelectorAll('.capacity-reservation-row'))
+    const resTwoGen = resCards[1].querySelector<HTMLInputElement>('input[data-setting-field="capacity_planning.reservations.reserved_generators"]')!
+    await act(async () => {
+      resTwoGen.focus()
+      resTwoGen.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('5')
+
+    const removeFirstRes = Array.from(resCards[0].querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Remove')!
+    await act(async () => { removeFirstRes.click() })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeTruthy()
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('5')
+    expect(rail.querySelector('[data-testid="settings-help-saved-value"]')?.textContent).toBe('2')
+
+    // Partial removal Configured entries jump to Add buttons, highlight only the collection entry, and render collection Help.
+    const helpTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Help'))!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    // Even though the surviving card's diagnostics buttons precede Add Webhook in DOM order, Jump targets Add Webhook.
+    await act(async () => { configuredTab.click() })
+
+    const removedWebhookJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="notifications.webhooks"] button.settings-configured-jump')!
+    expect(removedWebhookJump).toBeTruthy()
+    await act(async () => { removedWebhookJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    const previewPayloadBtn = findButton('Preview sample payload')!
+    const addHookBtnAfterJump = findButton('Add Webhook')!
+    expect(Boolean(previewPayloadBtn.compareDocumentPosition(addHookBtnAfterJump) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(document.activeElement).toBe(addHookBtnAfterJump)
+    expect(rail.querySelector('[data-setting-entry="notifications.webhooks"].selected')).toBeTruthy()
+    expect(rail.querySelector('[data-setting-entry="notifications.webhooks.url"].selected')).toBeNull()
+
+    await act(async () => { helpTab.click() })
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('1 route')
+    expect(rail.querySelector('[data-testid="settings-help-saved-value"]')?.textContent).toBe('2 routes')
+
+    await act(async () => { configuredTab.click() })
+    const removedResJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="capacity_planning.reservations"] button.settings-configured-jump')!
+    expect(removedResJump).toBeTruthy()
+    await act(async () => { removedResJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement?.textContent?.trim()).toBe('Add standing allocation')
+    expect(rail.querySelector('[data-setting-entry="capacity_planning.reservations"].selected')).toBeTruthy()
+
+    await act(async () => { helpTab.click() })
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('1 allocation')
+    expect(rail.querySelector('[data-testid="settings-help-saved-value"]')?.textContent).toBe('2 allocations')
+
+    // Phase latency Configured jump focuses Add phase rule when empty and the first rule <select> when populated.
+    await act(async () => { configuredTab.click() })
+    await act(async () => {
+      rail.querySelector<HTMLButtonElement>('[data-setting-entry="thresholds.phase_latency"] button.settings-configured-jump')!.click()
+    })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    const addPhaseRuleBtn = findButton('Add phase rule')!
+    expect(document.activeElement).toBe(addPhaseRuleBtn)
+    await act(async () => { addPhaseRuleBtn.click() })
+    await act(async () => {
+      rail.querySelector<HTMLButtonElement>('[data-setting-entry="thresholds.phase_latency"] button.settings-configured-jump')!.click()
+    })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(container.querySelector('select[aria-label="Phase rule 1 phase"]'))
+
+    // Discarding pending edits clamps an out-of-bounds selected row index back to the Panel overview.
+    await clickNavDestination('Notification routes')
+    const addWebhookBtn = findButton('Add Webhook')!
+    await act(async () => { addWebhookBtn.click() })
+    await act(async () => { findButton('Add Webhook')!.click() })
+    const addedHookUrl = container.querySelector<HTMLInputElement>('[data-setting-field="notifications.webhooks.url"][data-setting-row-index="2"] input')!
+    await act(async () => {
+      addedHookUrl.focus()
+      addedHookUrl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeTruthy()
+
+    await act(async () => { findButton('Discard Changes')!.click() })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
+    expect(rail.querySelector('[data-testid="settings-panel-help"]')).toBeTruthy()
   })
 })
 

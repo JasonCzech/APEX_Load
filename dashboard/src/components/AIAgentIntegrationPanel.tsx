@@ -177,7 +177,7 @@ export default function AIAgentIntegrationPanel({
         <strong>{value.enabled ? 'Enabled' : 'Disabled'}</strong>
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.enabled">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('enabled')}>Enable AI agent</label>
           <span id={descId('enabled')} className="setting-desc">Makes the Agent companion tab interactive across Script editor Author and Debug surfaces for authorized project editors.</span>
@@ -196,7 +196,7 @@ export default function AIAgentIntegrationPanel({
         </label>
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.provider">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('provider')}>Provider</label>
           <span id={descId('provider')} className="setting-desc">Wire protocol used when calling the configured model endpoint.</span>
@@ -217,7 +217,7 @@ export default function AIAgentIntegrationPanel({
         {providerField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.base_url">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('base-url')}>Base URL</label>
           <span id={descId('base-url')} className="setting-desc">Root API URL (before /chat/completions, /messages, or :generateContent). Cross-origin redirects and egress proxies are disabled.</span>
@@ -235,7 +235,7 @@ export default function AIAgentIntegrationPanel({
         {baseURLField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.model">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('model')}>Model</label>
           <span id={descId('model')} className="setting-desc">Model identifier forwarded in chat completion requests.</span>
@@ -253,7 +253,7 @@ export default function AIAgentIntegrationPanel({
         {modelField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.api_key_env_var">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('api-key-env')}>API key environment variable</label>
           <span id={descId('api-key-env')} className="setting-desc">
@@ -278,7 +278,7 @@ export default function AIAgentIntegrationPanel({
         {envVarField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.stored_api_key">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('stored-api-key')}>Stored API key</label>
           <span id={descId('stored-api-key')} className="setting-desc">
@@ -324,7 +324,7 @@ export default function AIAgentIntegrationPanel({
       {credError && <div className="settings-error" role="alert">{credError}</div>}
       {credMessage && <div className="settings-notice" role="status">{credMessage}</div>}
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.ca_cert_file">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('ca-cert-file')}>CA certificate file</label>
           <span id={descId('ca-cert-file')} className="setting-desc">Optional PEM bundle path on the controller for private HTTPS model gateways.</span>
@@ -342,7 +342,7 @@ export default function AIAgentIntegrationPanel({
         {caCertField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.timeout_seconds">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('timeout')}>Timeout (seconds)</label>
           <span id={descId('timeout')} className="setting-desc">Maximum wait per model call (1–120 seconds).</span>
@@ -367,7 +367,7 @@ export default function AIAgentIntegrationPanel({
         {timeoutField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.max_tokens">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('max-tokens')}>Max tokens</label>
           <span id={descId('max-tokens')} className="setting-desc">Completion token budget per response (64–8192). Increase if reasoning models hit length limits.</span>
@@ -392,7 +392,7 @@ export default function AIAgentIntegrationPanel({
         {maxTokensField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.temperature">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('temperature')}>Temperature</label>
           <span id={descId('temperature')} className="setting-desc">Optional sampling temperature (0–{maxTemperature}). Leave blank to omit and use the provider default.</span>
@@ -417,7 +417,7 @@ export default function AIAgentIntegrationPanel({
         {temperatureField.issues}
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row" data-setting-field="ai_agent.system_prompt">
         <div className="setting-info">
           <label className="setting-label" htmlFor={domId('system-prompt')}>Administrator system prompt</label>
           <span id={descId('system-prompt')} className="setting-desc">Optional instructions appended after built-in untrusted-context rules (up to 4000 characters).</span>

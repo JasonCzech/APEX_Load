@@ -36,4 +36,52 @@ describe('UserSettingsPage', () => {
     act(() => host.querySelector<HTMLButtonElement>('nav button')!.click())
     expect(navigate).toHaveBeenCalledWith('personal-appearance')
   })
+  it('renders a personal-only right companion rail without deployment settings or search inputs', () => {
+    const navigate = vi.fn()
+    act(() => root.render(
+      <UserSettingsPage
+        theme="solarized-dark"
+        onThemeChange={vi.fn()}
+        destinationId="personal-appearance"
+        onDestinationChange={navigate}
+        authStatus={{
+          enabled: true,
+          mode: 'local',
+          authenticated: true,
+          user: { subject: 'local:viewer', display_name: 'Viewer User', email: 'viewer@example.test', global_roles: [] },
+        }}
+      />,
+    ))
+
+    const rail = host.querySelector('[data-testid="settings-right-rail"]')!
+    expect(rail).toBeTruthy()
+    expect(rail.textContent).toContain('Appearance')
+    expect(rail.querySelector('input')).toBeNull()
+    expect(rail.textContent).not.toContain('Authentication')
+
+    const select = host.querySelector<HTMLSelectElement>('#personal-theme')!
+    act(() => {
+      select.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('Dashboard Theme')
+    expect(rail.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('Solarized Dark')
+
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    act(() => configuredTab.click())
+    expect(rail.textContent).toContain('Viewer User')
+    expect(rail.textContent).not.toContain('Controller & runtime')
+
+    const wrapJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="personal.word_wrap"] button.settings-configured-jump')!
+    act(() => wrapJump.click())
+    expect(navigate).toHaveBeenCalledWith('personal-workspace')
+
+    const collapseBtn = rail.querySelector<HTMLButtonElement>('button[aria-label="Collapse right sidebar"]')!
+    act(() => collapseBtn.click())
+    expect(host.querySelector('[data-testid="settings-right-rail"]')).toBeNull()
+    const expandBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Expand right sidebar"]')!
+    expect(expandBtn.textContent).toContain('Help & configured')
+    act(() => expandBtn.click())
+    expect(host.querySelector('[data-testid="settings-right-rail"]')).toBeTruthy()
+  })
 })
