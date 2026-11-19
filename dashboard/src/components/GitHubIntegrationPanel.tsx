@@ -278,6 +278,7 @@ export default function GitHubIntegrationPanel({
       {/* --- Global OAuth app config (SystemAdmin) --- */}
       <div className="project-redaction-rule-grid" style={{ marginTop: 12 }}>
         <label
+          data-setting-field="github.enabled"
           className="project-redaction-rule-field"
           style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
         >
@@ -291,7 +292,7 @@ export default function GitHubIntegrationPanel({
           />
           <span>Enable GitHub integration</span>
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.client_id">
           <span>OAuth Client ID</span>
           <input
             className="settings-input"
@@ -303,7 +304,7 @@ export default function GitHubIntegrationPanel({
             placeholder="Iv1.0123456789abcdef"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.client_secret_env_var">
           <span>Client Secret Env Var</span>
           <input
             className="settings-input"
@@ -318,7 +319,7 @@ export default function GitHubIntegrationPanel({
           />
         </label>
         <details className="project-redaction-rule-field"><summary>GitHub App automation credentials</summary><p>Required for installation-based automation. Interactive OAuth uses the client settings above. Values are provided in the controller environment or mounted key file.</p>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.app_id">
           <span>GitHub App ID</span>
           <input
             className="settings-input"
@@ -333,7 +334,7 @@ export default function GitHubIntegrationPanel({
             placeholder="123456"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.app_slug">
           <span>GitHub App Slug</span>
           <input
             className="settings-input"
@@ -345,7 +346,7 @@ export default function GitHubIntegrationPanel({
             placeholder="apex-load"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.app_private_key_env_var">
           <span>App Private Key Env Var</span>
           <input
             className="settings-input"
@@ -363,7 +364,7 @@ export default function GitHubIntegrationPanel({
             placeholder="APEXLOAD_GITHUB_APP_PRIVATE_KEY"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.app_private_key_file">
           <span>App Private Key File</span>
           <input
             className="settings-input"
@@ -378,7 +379,7 @@ export default function GitHubIntegrationPanel({
           />
         </label>
         </details>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.webhook_secret_env_var">
           <span>Webhook Secret Env Var</span>
           <input
             className="settings-input"
@@ -396,7 +397,7 @@ export default function GitHubIntegrationPanel({
             placeholder="APEXLOAD_GITHUB_WEBHOOK_SECRET"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.pat_env_var">
           <span>PAT Fallback Env Var</span>
           <input
             className="settings-input"
@@ -408,7 +409,7 @@ export default function GitHubIntegrationPanel({
             placeholder="APEXLOAD_GITHUB_PAT"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.automation_mode">
           <span>Automation Mode</span>
           <select
             className="settings-input"
@@ -427,6 +428,7 @@ export default function GitHubIntegrationPanel({
           </select>
         </label>
         <label
+          data-setting-field="github.checks_enabled"
           className="project-redaction-rule-field"
           style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
         >
@@ -442,7 +444,7 @@ export default function GitHubIntegrationPanel({
           />
           <span>Publish GitHub Checks</span>
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.api_base_url">
           <span>API Base URL</span>
           <input
             className="settings-input"
@@ -454,7 +456,7 @@ export default function GitHubIntegrationPanel({
             placeholder="https://ghe.example.com/api/v3"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.web_base_url">
           <span>Web Base URL</span>
           <input
             className="settings-input"
@@ -466,7 +468,7 @@ export default function GitHubIntegrationPanel({
             placeholder="https://ghe.example.com"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.scopes">
           <span>Scopes (comma separated)</span>
           <input
             className="settings-input"
@@ -487,7 +489,7 @@ export default function GitHubIntegrationPanel({
             placeholder="repo"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.default_repo">
           <span>Default Repository (owner/name)</span>
           <input
             className="settings-input"
@@ -499,7 +501,7 @@ export default function GitHubIntegrationPanel({
             placeholder="my-org/perf-scripts"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.default_branch">
           <span>Default Branch</span>
           <input
             className="settings-input"
@@ -511,7 +513,7 @@ export default function GitHubIntegrationPanel({
             placeholder="main"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.path_template">
           <span>Path Template</span>
           <input
             className="settings-input"
@@ -523,7 +525,7 @@ export default function GitHubIntegrationPanel({
             placeholder="apexload/scripts/{project}/{ref_key}.json"
           />
         </label>
-        <label className="project-redaction-rule-field">
+        <label className="project-redaction-rule-field" data-setting-field="github.ca_cert_file">
           <span>Internal CA Cert File (optional)</span>
           <input
             className="settings-input"
@@ -536,6 +538,7 @@ export default function GitHubIntegrationPanel({
           />
         </label>
         <label
+          data-setting-field="github.tls_insecure_skip_verify"
           className="project-redaction-rule-field"
           style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
         >

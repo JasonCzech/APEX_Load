@@ -139,6 +139,22 @@ test('[U03] viewer personal settings persist without exposing administrative set
     const b = await personalNav.boundingBox()
     return Boolean(b && b.height > 0 && b.height < 300 && b.y + b.height < 480)
   }).toBe(true)
+
+  const personalRightRail = page.getByTestId('settings-right-rail')
+  await expect(personalRightRail).toBeVisible()
+  await expect(personalRightRail.getByTestId('settings-panel-help')).toContainText('Appearance')
+  await expect(personalRightRail).not.toContainText('Authentication')
+  await expect(personalRightRail).not.toContainText('Controller & runtime')
+  await expect(personalRightRail.locator('input')).toHaveCount(0)
+  await personalRightRail.getByRole('tab', { name: /Configured/ }).click()
+  const configuredPanel = personalRightRail.getByTestId('settings-configured-panel')
+  await expect(configuredPanel).toContainText('Local Viewer')
+  await expect(configuredPanel).not.toContainText('Controller & runtime')
+  await expect(configuredPanel.locator('input')).toHaveCount(0)
+  if (process.env.APEXLOAD_E2E_CAPTURE_DIR) {
+    await page.screenshot({ path: `${process.env.APEXLOAD_E2E_CAPTURE_DIR}/settings_right_rail_personal.png` })
+  }
+
   await page.setViewportSize({ width: 768, height: 900 })
   await expect(personalNav).toHaveClass(/section-nav/)
   const rowBoxes = await personalNav.locator('button').evaluateAll(buttons => buttons.map(button => {

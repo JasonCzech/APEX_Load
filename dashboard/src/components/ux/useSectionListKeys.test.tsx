@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useSectionListKeys } from './useSectionListKeys'
+import { useSectionListKeys, useViewportMaxHeight } from './useSectionListKeys'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -322,6 +322,54 @@ describe('useSectionListKeys', () => {
     } finally {
       if (innerRoot && !unmounted) await act(async () => innerRoot!.unmount())
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('useViewportMaxHeight sets the custom CSS property above minWidthPx, removes it below, cleans up, and never mutates child tabIndex', async () => {
+    function ViewportHeightRail() {
+      const ref = useViewportMaxHeight({
+        maxHeightProperty: '--settings-right-rail-max-height',
+        minWidthPx: 1321,
+      })
+      return (
+        <aside ref={ref} aria-label="Companion">
+          <button type="button" tabIndex={0}>First</button>
+          <button type="button" tabIndex={0}>Second</button>
+        </aside>
+      )
+    }
+
+    const innerRoot = createRoot(host)
+    let unmounted = false
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+      await act(async () => { innerRoot.render(<ViewportHeightRail />) })
+
+      const rail = host.querySelector('aside')!
+      vi.spyOn(rail, 'getBoundingClientRect').mockImplementation(() => ({
+        top: 120, bottom: 520, left: 1000, right: 1320, width: 320, height: 400, x: 1000, y: 120, toJSON: () => {},
+      }))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(rail.style.getPropertyValue('--settings-right-rail-max-height')).toBe('752px')
+      const buttons = Array.from(rail.querySelectorAll('button'))
+      expect(buttons.map(btn => btn.getAttribute('tabindex'))).toEqual(['0', '0'])
+
+      await act(async () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
+        window.dispatchEvent(new Event('resize'))
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+      expect(rail.style.getPropertyValue('--settings-right-rail-max-height')).toBe('')
+
+      await act(async () => innerRoot.unmount())
+      unmounted = true
+    } finally {
+      if (!unmounted) await act(async () => innerRoot.unmount())
     }
   })
 })

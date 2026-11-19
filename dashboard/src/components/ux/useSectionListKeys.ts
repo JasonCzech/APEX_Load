@@ -13,14 +13,25 @@ export interface SectionListKeysOptions {
   maxHeightProperty?: string
 }
 
-function attachSectionNavMaxHeight(el: HTMLElement, cssVarName: string): () => void {
+export interface ViewportMaxHeightOptions {
+  /** Custom CSS property set on wide screens to bound rail height to the visible viewport. */
+  maxHeightProperty?: string
+  /** Minimum viewport width (px) before sticky height bounding activates (default 1101). */
+  minWidthPx?: number
+}
+
+function attachSectionNavMaxHeight(
+  el: HTMLElement,
+  cssVarName: string,
+  narrowBreakpointPx = NARROW_BREAKPOINT_PX,
+): () => void {
   const scroller = el.closest<HTMLElement>('.main-content')
   let rafId: number | null = null
 
   const updateMaxHeight = () => {
     if (!el.isConnected) return
-    // Narrow screens collapse section navigation into a horizontal row or compact disclosure drawer.
-    if (window.innerWidth <= NARROW_BREAKPOINT_PX || el.hidden || el.closest('[hidden]')) {
+    // Narrow screens collapse side panels into stacked or inline layouts.
+    if (window.innerWidth <= narrowBreakpointPx || el.hidden || el.closest('[hidden]')) {
       el.style.removeProperty(cssVarName)
       return
     }
@@ -197,4 +208,21 @@ export function useSectionListKeys(options?: SectionListKeysOptions) {
   })
 
   return ref
+}
+
+/**
+ * Bounds a sticky side-rail element's CSS max-height custom property to the
+ * visible viewport height without applying roving tabindex management.
+ */
+export function useViewportMaxHeight(options?: ViewportMaxHeightOptions) {
+  const maxHeightProperty = options?.maxHeightProperty || DEFAULT_MAX_HEIGHT_PROPERTY
+  const narrowBreakpointPx = (options?.minWidthPx ?? (NARROW_BREAKPOINT_PX + 1)) - 1
+  const cleanupRef = useRef<(() => void) | null>(null)
+  return useCallback((element: HTMLElement | null) => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+    if (element) {
+      cleanupRef.current = attachSectionNavMaxHeight(element, maxHeightProperty, narrowBreakpointPx)
+    }
+  }, [maxHeightProperty, narrowBreakpointPx])
 }

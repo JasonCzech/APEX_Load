@@ -1,0 +1,555 @@
+/*
+ * Right companion rail for Settings & UserSettingsPage.
+ * Imported only by lazy-loaded SettingsRightRail.tsx so zero bytes enter the initial shell.
+ */
+
+body .settings-tabbed-layout.has-settings-right-rail > :is(.settings-right-rail, .settings-right-rail-restore) {
+  min-width: 0;
+}
+
+.settings-right-rail {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.settings-right-rail-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  border-top-left-radius: var(--radius);
+  border-top-right-radius: var(--radius);
+  /* Match the card surface tint layered over --bg-primary so scrolled content never shows behind sticky tabs. */
+  background: linear-gradient(var(--bg-card), var(--bg-card)), var(--bg-primary);
+}
+
+.settings-right-rail-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.settings-right-rail-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-right-rail-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.settings-right-rail-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-right-rail-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.settings-right-rail-tab[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+/* Forced-colors safe underline indicator using a border rather than background or box-shadow alone. */
+.settings-right-rail-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 6px 0;
+  border-block-end: 2px solid var(--brand-highlight, var(--accent));
+}
+
+.settings-right-rail-count {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--subtle-fill-strong);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.settings-right-rail-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.settings-companion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  min-width: 0;
+}
+
+.settings-companion-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-companion-card-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.settings-companion-card-heading h3,
+.settings-companion-card-heading strong {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.settings-companion-card-heading h3.settings-companion-eyebrow {
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: var(--label-tracking, 0.05em);
+  text-transform: var(--label-case, uppercase);
+  color: var(--text-muted);
+}
+
+.settings-help-path {
+  font-size: 11px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.settings-companion-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-companion-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--subtle-fill);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.settings-companion-chip.unsaved {
+  border-color: var(--warning-border, var(--border));
+  background: var(--warning-bg, var(--subtle-fill));
+  color: var(--warning-text);
+}
+
+.settings-companion-chip.changed {
+  border-color: var(--accent-border, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--text-primary));
+}
+
+.settings-help-kv {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 0;
+  border-block: 1px solid var(--border-subtle, var(--border));
+}
+
+.settings-help-kv > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.settings-help-kv dt {
+  color: var(--text-muted);
+  flex: 0 0 auto;
+}
+
+.settings-help-kv dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.settings-help-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-help-subsection h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--label-tracking, 0.05em);
+  text-transform: var(--label-case, uppercase);
+  color: var(--text-muted);
+}
+
+.settings-help-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.settings-help-options {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-help-option {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+.settings-help-option.current {
+  border-color: var(--accent-border, var(--accent));
+  background: var(--accent-soft);
+}
+
+.settings-help-option-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-help-option-head strong {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.settings-companion-hint {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.settings-configured-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-configured-search input[type='search'] {
+  width: 100%;
+  min-width: 0;
+}
+
+.settings-configured-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-configured-filter-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings-configured-filter-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-configured-filter-btn[aria-pressed='true'] {
+  border-color: var(--accent-border, var(--accent));
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.settings-configured-filter-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-configured-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.settings-configured-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  list-style: none;
+}
+
+.settings-configured-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-configured-group > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.settings-configured-group[open] > summary {
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+}
+
+.settings-configured-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+
+.settings-configured-entry {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+}
+
+.settings-configured-entry.selected {
+  padding-inline-start: 7px;
+  border-inline-start: 3px solid var(--brand-highlight, var(--accent));
+  background: var(--accent-soft);
+}
+
+.settings-configured-entry + .settings-configured-entry {
+  border-top: 1px solid var(--border-subtle, var(--border));
+}
+
+.settings-configured-entry dt {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.settings-configured-entry dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.settings-configured-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text, var(--text-primary));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-configured-jump:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.settings-configured-jump:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.settings-configured-value {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-right-rail .ux-empty-state {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius, 8px);
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 12px;
+  text-align: left;
+}
+
+.settings-right-rail .ux-empty-state p {
+  margin: 0;
+}
+
+.settings-right-rail .ux-empty-state p + p,
+.settings-right-rail .ux-empty-state p + .btn {
+  margin-top: 6px;
+}
+
+.settings-right-rail .ux-empty-state .ux-empty-title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+
+.settings-right-rail-restore.ux-panel-toggle.ux-panel-rail:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Wide desktop (>= 1321px): three columns with viewport-bounded sticky right rail. */
+@media (min-width: 1321px) {
+  body .settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed):not(.right-rail-collapsed) {
+    grid-template-columns: 264px minmax(0, 1fr) 320px;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed).right-rail-collapsed {
+    grid-template-columns: 264px minmax(0, 1fr) auto;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail.navigation-collapsed:not(.right-rail-collapsed) {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail.navigation-collapsed.right-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail {
+    position: sticky;
+    top: 64px;
+    max-height: var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+    max-height: var(--settings-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore {
+    position: sticky;
+    top: 64px;
+    width: 36px;
+    min-height: 160px;
+    max-height: var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px));
+  }
+}
+
+/* Medium desktop (1101px–1320px): keep left rail + generous center column, stack right rail below .settings-main. */
+@media (min-width: 1101px) and (max-width: 1320px) {
+  body .settings-tabbed-layout.has-settings-right-rail:not(.navigation-collapsed) > :is(.settings-right-rail, .settings-right-rail-restore) {
+    grid-column: 2;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail,
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore {
+    position: static;
+    max-height: none;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
+    flex-direction: row;
+    justify-content: center;
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
+    writing-mode: horizontal-tb;
+  }
+}
+
+/* Narrow viewports (<= 1100px): single column stack, full-width horizontal restore strip. */
+@media (max-width: 1100px) {
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail,
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore {
+    position: static;
+    max-height: none;
+    width: 100%;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail {
+    flex-direction: row;
+    justify-content: center;
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+
+  body .settings-tabbed-layout.has-settings-right-rail > .settings-right-rail-restore.ux-panel-toggle.ux-panel-rail > span {
+    writing-mode: horizontal-tb;
+  }
+}
