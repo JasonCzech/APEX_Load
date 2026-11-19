@@ -711,6 +711,40 @@ describe('ProjectSecretsPanel', () => {
     expect(inputs[1].value).toBe('')
   })
 
+  it('does not report a leave-prompt save of bound values that cannot be saved', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+      secrets: [], count: 0,
+    })
+    let registration: { guard: NavigationGuard; dirty: boolean } | undefined
+    await act(async () => {
+      root.render(
+        <NavigationGuardRegisterContext.Provider value={(guard, dirty) => {
+          registration = { guard, dirty }
+          return () => undefined
+        }}>
+          <ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />
+        </NavigationGuardRegisterContext.Provider>,
+      )
+    })
+    await flushPromises()
+    const addBound = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button')).find(button => button.textContent === 'Add bound value')
+    await act(async () => addBound?.click())
+    const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+    act(() => {
+      setInput(boundInputs[0], 'username')
+      setInput(boundInputs[1], 'svc_load')
+    })
+    await flushPromises()
+    expect(registration?.dirty).toBe(true)
+    let saved: boolean | undefined
+    await act(async () => { saved = await registration?.guard.save() })
+    expect(saved).toBe(false)
+    expect(apiMock.createProjectSecrets).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Enter the secret name and value to create it with these bound values')
+  })
+
   it('clears write-only values and operation messages when the selected project changes', async () => {
     apiMock.listProjectSecrets.mockImplementation(async (projectId: string) => ({
       project_id: projectId,

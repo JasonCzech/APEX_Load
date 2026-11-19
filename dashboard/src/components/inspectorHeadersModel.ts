@@ -204,7 +204,9 @@ export function inspectorKeyHeaderRows(rows: readonly InspectorHeaderRow[]): Ins
   return key.length === 0 || key.length === rows.length ? null : key
 }
 
-const TEMPLATE_REFERENCE = /\{\{\s*([A-Za-z_][\w-]*)\.([A-Za-z0-9_.-]+)[^{}]*\}\}/g
+// Group 3 is the bound value name of {{secret.NAME:field}}: a plain value
+// stored with the secret, shown as sent (never masked).
+const TEMPLATE_REFERENCE = /\{\{\s*([A-Za-z_][\w-]*)\.([A-Za-z0-9_.-]+)(?::([A-Za-z][A-Za-z0-9_]{0,31}))?[^{}]*\}\}/g
 const ANY_TEMPLATE = /\{\{[^{}]*\}\}/
 
 /**
@@ -217,14 +219,16 @@ export function authoredValueSource(
   unresolvedVariables: readonly string[] = [],
   plain: InspectorValueSource = { kind: 'literal', label: 'Literal' },
 ): InspectorValueSource {
-  const refs = [...value.matchAll(TEMPLATE_REFERENCE)].map(match => ({ namespace: match[1].toLowerCase(), name: match[2] }))
-  const first = (namespace: string | string[]) => refs.find(ref => (Array.isArray(namespace) ? namespace : [namespace]).includes(ref.namespace))
+  const refs = [...value.matchAll(TEMPLATE_REFERENCE)].map(match => ({ namespace: match[1].toLowerCase(), name: match[2], field: match[3] }))
+  const first = (namespace: string | string[]) => refs.find(ref => (Array.isArray(namespace) ? namespace : [namespace]).includes(ref.namespace) && !ref.field)
   const secret = first('secret')
   if (secret) return { kind: 'secret', label: 'Secret', detail: `{{secret.${secret.name}}}` }
   const unset = refs.find(ref => ref.namespace === 'var' && unresolvedVariables.includes(ref.name))
   if (unset) return { kind: 'unset', label: 'Never set', detail: `{{var.${unset.name}}} was never set this run` }
   const variable = first('var')
   if (variable) return { kind: 'variable', label: `Variable ${variable.name}`, detail: `{{var.${variable.name}}}` }
+  const bound = refs.find(ref => ref.namespace === 'secret' && ref.field)
+  if (bound) return { kind: 'parameter', label: `Bound value ${bound.name}:${bound.field!.toLowerCase()}`, detail: `{{secret.${bound.name}:${bound.field!.toLowerCase()}}}` }
   const parameter = first(['param', 'data'])
   if (parameter) return { kind: 'parameter', label: `Parameter ${parameter.name}`, detail: `{{${parameter.namespace}.${parameter.name}}}` }
   const environment = first('env')

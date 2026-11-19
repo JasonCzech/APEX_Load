@@ -136,7 +136,7 @@ import type { ProjectSecretStatus, ScriptSecretStatus } from '../types/secrets'
 import PageViewToggle from './PageViewToggle'
 import ReplayPreflightCard from './ReplayPreflightCard'
 import ScriptSecretBindingsDialog from './ScriptSecretBindingsDialog'
-import { buildLocalReplayPreflight, reconcileReplayPreflightSecretStatus, replayPreflightStatusLabel, replayReviewGateIssues, templateVariableNames, withRefusedReviewGates } from './replayPreflightUtils'
+import { buildLocalReplayPreflight, missingBoundValuesText, reconcileReplayPreflightSecretStatus, replayPreflightStatusLabel, replayReviewGateIssues, splitMissingBoundValues, templateVariableNames, withRefusedReviewGates } from './replayPreflightUtils'
 import { draftImportFindings } from './importReviewIssues'
 import { blockedStepBadgeTitle, dependencyCodeValue, headerIssueText, openingEditorFocus, parseReviewGateIssue, replayReadinessIssues, replayRefusalSummary, type ProtectedBodySource, type ReadinessFacts } from './replayReadinessIssues'
 import { coveredByAuthoring, isPromotionOnlyValidationIssue, promotionFoldCoveredByGate, promotionReviewText, replayBlockers, replayGateAction, replayStartBlockedReason, replayStartGate, storedGateProblemCount, type ReplayStartGate } from './replayStartGate'
@@ -983,6 +983,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   } | null>(null)
   const projectSecretProbeRequestRef = useRef(0)
   const [projectSecretProbeRetryGeneration, setProjectSecretProbeRetryGeneration] = useState(0)
+  const [secretCatalogGeneration, setSecretCatalogGeneration] = useState(0)
   // The debug start gate and its handlers as the latest render computed them,
   // so every start entry point, a handler created earlier included, reads the
   // same answer the Debug button shows.
@@ -5256,11 +5257,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const requiredProjectSecretNames = withoutInactiveProxySecretNames(Array.from(new Set([
     ...(unreconciledReplayPreflight.required_secrets || []),
     ...(!jsonDirty && scriptSecretStatus
-      ? scriptSecretStatus.required || []
+      ? [...(scriptSecretStatus.required || []), ...(scriptSecretStatus.required_bound_values || [])]
       : []),
   ])).sort(), currentDraftScript)
-  const requiredProjectSecretNamesKey = requiredProjectSecretNames.join('\u0000')
 	const secretScopeProjectId = currentDraftScript.project_id || projectId
+  // A script placed in an application resolves its secrets there first (then
+  // in the project), so the status probe asks the application, as runs do.
+  const secretScopeApplicationId = authoringBaseline?.projection.library_placement.application_id || ''
+  // The probe's identity: what it asked, and where.
+  const requiredProjectSecretNamesKey = `${requiredProjectSecretNames.join('\u0000')}\u0001${secretScopeApplicationId}`
   const preflightWithAllRequiredSecrets: ReplayPreflight = {
     ...unreconciledReplayPreflight,
     required_secrets: requiredProjectSecretNames,
@@ -5268,9 +5273,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   useEffect(() => {
     const requestId = ++projectSecretProbeRequestRef.current
-    const requiredNames = requiredProjectSecretNamesKey === ''
-      ? []
-      : requiredProjectSecretNamesKey.split('\u0000')
+    const namesPart = requiredProjectSecretNamesKey.split('\u0001')[0]
+    const requiredNames = namesPart === '' ? [] : namesPart.split('\u0000')
     if (!secretScopeProjectId || requiredNames.length === 0 || typeof api.getProjectSecretStatuses !== 'function') {
       setProjectSecretProbe(null)
       return
@@ -5281,7 +5285,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       statuses: [],
       state: 'loading',
     })
-    void api.getProjectSecretStatuses(secretScopeProjectId, requiredNames)
+    const probe = secretScopeApplicationId && typeof api.getApplicationSecretStatuses === 'function'
+      ? api.getApplicationSecretStatuses(secretScopeApplicationId, requiredNames)
+      : api.getProjectSecretStatuses(secretScopeProjectId, requiredNames)
+    void probe
       .then(response => {
 		if (projectSecretProbeRequestRef.current !== requestId || response.project_id !== secretScopeProjectId) return
         setProjectSecretProbe({
@@ -5304,7 +5311,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return () => {
       if (projectSecretProbeRequestRef.current === requestId) projectSecretProbeRequestRef.current += 1
     }
-  }, [api, secretScopeProjectId, projectSecretProbeRetryGeneration, requiredProjectSecretNamesKey])
+  }, [api, secretScopeApplicationId, secretScopeProjectId, projectSecretProbeRetryGeneration, requiredProjectSecretNamesKey])
 
   const projectProbeIsCurrent = projectSecretProbe !== null
     && projectSecretProbe.projectId === secretScopeProjectId
@@ -5392,11 +5399,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const refs = activeProxySecretRefs.get(canonicalSecretName(name))
     return refs ? [[name, proxyCredentialBlockerText(name, refs)] as const] : []
   }))
-  const otherMissingProjectSecrets = missingProjectSecrets.filter(name => !missingProxySecretBlockers.has(name))
+  // A missing NAME:field is a bound value the secret lacks, counted and worded
+  // apart from missing secrets (one of a missing secret folds into it).
+  const { secrets: missingSecretNames, boundValues: missingBoundValueKeys } = splitMissingBoundValues(missingProjectSecrets)
+  const otherMissingProjectSecrets = missingSecretNames.filter(name => !missingProxySecretBlockers.has(name))
   const missingProjectSecretLabels = otherMissingProjectSecrets.map(name => secretDisplayName(secretLabels, name))
   const missingProxySecretDescriptions = [...missingProxySecretBlockers.values()].map(text => text.description)
   const missingProjectSecretsText = [
     missingProjectSecretLabels.length > 0 ? `Configure missing project secret${missingProjectSecretLabels.length === 1 ? '' : 's'} before running: ${missingProjectSecretLabels.join(', ')}.` : '',
+    missingBoundValuesText(missingBoundValueKeys),
     ...missingProxySecretDescriptions,
   ].filter(Boolean).join(' ')
   // The secret banner: a proxy-only blocker is titled and worded as the
@@ -5405,11 +5416,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const missingProxySecretTitles = [...new Set([...missingProxySecretBlockers.values()].map(text => text.title))]
   const missingSecretBannerTitle = otherMissingProjectSecrets.length > 0
     ? `${otherMissingProjectSecrets.length} project secret${otherMissingProjectSecrets.length === 1 ? ' still needs' : 's still need'} configuration`
-    : missingProxySecretBlockers.size === 1 ? missingProxySecretTitles[0]
+    : missingBoundValueKeys.length > 0
+      ? `${missingBoundValueKeys.length} bound value${missingBoundValueKeys.length === 1 ? ' is' : 's are'} not set`
+      : missingProxySecretBlockers.size === 1 ? missingProxySecretTitles[0]
       : missingProxySecretTitles.length === 1 ? missingProxySecretTitles[0].replace('credential not bound', 'credentials not bound')
         : 'Proxy credentials not bound'
   const missingSecretBannerText = [
-    otherMissingProjectSecrets.length > 0 ? 'The script is safely saved with references, but replay will remain blocked until values are available.' : '',
+    otherMissingProjectSecrets.length > 0 || missingBoundValueKeys.length > 0 ? 'The script is safely saved with references, but replay will remain blocked until values are available.' : '',
+    missingBoundValuesText(missingBoundValueKeys),
     ...missingProxySecretDescriptions,
   ].filter(Boolean).join(' ')
   const missingSecretDescriptions = missingProxySecretBlockers.size > 0
@@ -8368,7 +8382,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } }, scenarioBindings.byAlias)
     : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioBindings.byAlias, script])
   // Stored secrets and their bound values, so the picker offers {{secret.NAME:field}}.
-  const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope))
+  // The bindings dialog bumps the generation after it creates or rebinds one.
+  const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope), secretCatalogGeneration)
   // What the selected step can reference (slice: references you pick, not type).
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
@@ -10736,10 +10751,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           scriptName={currentDraftScript.name || 'Script'}
           onClose={() => setSecretBindingsOpen(false)}
           onConfigured={async () => {
+            setSecretCatalogGeneration(generation => generation + 1)
             await refreshScriptSecretStatus()
             setProjectSecretProbeRetryGeneration(generation => generation + 1)
           }}
           onRebound={(rebound, changedLocations, outcome) => {
+            setSecretCatalogGeneration(generation => generation + 1)
             commitJsonDraft(rebound)
             if (outcome?.createdSecretName) {
               pendingCreatedSecretNamesRef.current = Array.from(new Set([

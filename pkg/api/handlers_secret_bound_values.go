@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/secretstore"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -415,4 +416,107 @@ func (s *Server) handleUpdateApplicationSecretBoundValues(w http.ResponseWriter,
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"application_id": app.ID, "project_id": app.ProjectID,
 		"secret": applicationPublicSecretMetadata([]secretstore.Metadata{after}, app)[0], "usage": usage})
+}
+
+// normalizeSecretStatusName accepts a secret name or a bound value key
+// (NAME:field), the names a replay preflight lists as required. A bound value
+// key is returned canonical: NAME as the store names it, field lower-case.
+func normalizeSecretStatusName(raw string) (string, error) {
+	if strings.Contains(raw, credential.BoundValueSeparator) {
+		name, field, bound, err := engine.ParseSecretReferenceKey(raw)
+		if err != nil || !bound {
+			return "", errors.New("secret status name must be a secret name or NAME:field for one of its bound values")
+		}
+		return engine.SecretBoundValueKey(name, field), nil
+	}
+	return normalizeProjectSecretName(raw)
+}
+
+// secretStatusBaseNames lists the secret names to read for a status request:
+// each requested name, and the secret of each requested bound value key.
+func secretStatusBaseNames(names []string) []string {
+	seen := make(map[string]struct{}, len(names))
+	result := make([]string, 0, len(names))
+	for _, name := range names {
+		base, _, _ := strings.Cut(name, credential.BoundValueSeparator)
+		if _, exists := seen[base]; exists {
+			continue
+		}
+		seen[base] = struct{}{}
+		result = append(result, base)
+	}
+	return result
+}
+
+// boundValueStatus answers a bound value key from its secret's status: the
+// key is configured only when the secret is and the row that answered holds
+// the field.
+func boundValueStatus(key string, base projectSecretStatus) projectSecretStatus {
+	_, field, _ := strings.Cut(key, credential.BoundValueSeparator)
+	status := projectSecretStatus{Name: key}
+	if base.Configured && (secretstore.Metadata{BoundValues: base.BoundValues}).HasBoundValue(field) {
+		status.Configured = true
+		status.Provider, status.Writable, status.SourceScope = base.Provider, base.Writable, base.SourceScope
+	}
+	return status
+}
+
+// requestedSecretStatuses returns one status per requested name, in request
+// order, answering bound value keys from their secret's status.
+func requestedSecretStatuses(requested []string, statuses []projectSecretStatus) []projectSecretStatus {
+	byName := make(map[string]projectSecretStatus, len(statuses))
+	for _, status := range statuses {
+		byName[status.Name] = status
+	}
+	result := make([]projectSecretStatus, 0, len(requested))
+	for _, name := range requested {
+		base, _, bound := strings.Cut(name, credential.BoundValueSeparator)
+		if bound {
+			result = append(result, boundValueStatus(name, byName[base]))
+			continue
+		}
+		if status, ok := byName[name]; ok {
+			result = append(result, status)
+		} else {
+			result = append(result, projectSecretStatus{Name: name})
+		}
+	}
+	return result
+}
+
+// requestedApplicationSecretStatuses is requestedSecretStatuses for the
+// application status shape.
+func requestedApplicationSecretStatuses(requested []string, statuses []map[string]any) []map[string]any {
+	byName := make(map[string]map[string]any, len(statuses))
+	for _, status := range statuses {
+		if name, _ := status["name"].(string); name != "" {
+			byName[name] = status
+		}
+	}
+	result := make([]map[string]any, 0, len(requested))
+	for _, name := range requested {
+		base, _, bound := strings.Cut(name, credential.BoundValueSeparator)
+		if !bound {
+			if status, ok := byName[name]; ok {
+				result = append(result, status)
+			} else {
+				result = append(result, map[string]any{"name": name, "configured": false})
+			}
+			continue
+		}
+		source := byName[base]
+		baseStatus := projectSecretStatus{Name: base}
+		baseStatus.Configured, _ = source["configured"].(bool)
+		baseStatus.Provider, _ = source["provider"].(string)
+		baseStatus.Writable, _ = source["writable"].(bool)
+		baseStatus.SourceScope, _ = source["source_scope"].(string)
+		baseStatus.BoundValues, _ = source["bound_values"].([]secretstore.BoundValue)
+		status := boundValueStatus(name, baseStatus)
+		entry := map[string]any{"name": status.Name, "configured": status.Configured}
+		if status.Configured {
+			entry["provider"], entry["writable"], entry["source_scope"] = status.Provider, status.Writable, status.SourceScope
+		}
+		result = append(result, entry)
+	}
+	return result
 }

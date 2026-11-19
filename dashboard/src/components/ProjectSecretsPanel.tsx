@@ -19,6 +19,7 @@ import {
 } from './secretBoundValues'
 import './ProjectSecretsPanel.css'
 import { formatDateTime } from '../utils/dateTime'
+import { copyTextToClipboard } from '../utils/clipboardUtils'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 
@@ -33,7 +34,7 @@ interface Props {
 }
 
 /** A secret's plain bound values, each with a button that copies its script reference. */
-function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetadata; onCopied: (reference: string) => void }) {
+function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetadata; onCopied: (reference: string, copied: boolean) => void }) {
   if (!secret.bound_values?.length) return null
   return <ul className="project-secret-bound-values" aria-label={`Bound values of ${secret.name}`}>{secret.bound_values.map(item => {
     const reference = secretBoundValueReference(secret.name, item.name)
@@ -45,7 +46,7 @@ function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetad
         title={`Copy ${reference}`}
         aria-label={`Copy reference ${reference}`}
         onClick={() => {
-          void navigator.clipboard?.writeText(reference).then(() => onCopied(reference), () => undefined)
+          void copyTextToClipboard(reference).then(copied => onCopied(reference, copied))
         }}
       >
         Copy reference
@@ -528,6 +529,17 @@ export default function ProjectSecretsPanel({
   draftDirtyRef.current = draftDirty
   const saveDraftRef = useRef<() => Promise<boolean>>(async () => false)
   saveDraftRef.current = async () => {
+    // Bound values alone cannot be saved: a new secret needs its name and
+    // value, and a rotation its new value. Say so and stay, rather than
+    // reporting a save that dropped them.
+    if (toBoundValues(newBoundValues).length > 0 && !(normalizedNewName && newValue)) {
+      setError('Enter the secret name and value to create it with these bound values, or discard the draft.')
+      return false
+    }
+    if (rotateBoundDirty && !rotateValue) {
+      setError(`Enter a new value to rotate ${rotateName} with these bound values, or change them with Edit bound values instead.`)
+      return false
+    }
     if ((newName.trim() || newValue) && !(await createSecret())) return false
     if (rotateName && rotateValue && !(await rotateSecret(rotateName))) return false
     if (editBoundDirty && !(await saveBoundValues(editBoundName))) return false
@@ -625,7 +637,10 @@ export default function ProjectSecretsPanel({
                       : applicationId ? 'No assigned script references' : 'Unused vault entry'}
                   </span>
                   {secret.created_by && <span>Created by {secret.created_by}</span>}
-                  <SecretBoundValueList secret={secret} onCopied={reference => setMessage(`Copied ${reference}.`)} />
+                  <SecretBoundValueList
+                    secret={secret}
+                    onCopied={(reference, copied) => setMessage(copied ? `Copied ${reference}.` : `Could not copy to the clipboard. The reference is ${reference}.`)}
+                  />
                   {(usageByName[secret.name]?.consumers.length || 0) > 0 && (
                     <details>
                       <summary>Consumers</summary>

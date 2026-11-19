@@ -170,13 +170,13 @@ func (s *Server) handleApplicationSecretStatus(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	statuses, err := s.applicationSecretStatuses(r.Context(), app, names)
+	statuses, err := s.applicationSecretStatuses(r.Context(), app, secretStatusBaseNames(names))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "application secret status is unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"application_id": app.ID, "project_id": app.ProjectID,
-		"capabilities": s.applicationSecretCapabilities(), "secrets": statuses})
+		"capabilities": s.applicationSecretCapabilities(), "secrets": requestedApplicationSecretStatuses(names, statuses)})
 }
 
 func (s *Server) handleApplicationSecretUsage(w http.ResponseWriter, r *http.Request) {

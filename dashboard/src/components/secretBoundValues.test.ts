@@ -40,3 +40,17 @@ describe('secret bound values', () => {
     expect(secretBoundValueReference('CRM_LOGIN', 'username')).toBe('{{secret.CRM_LOGIN:username}}')
   })
 })
+
+describe('bound value name parity with the controller', () => {
+  it('accepts and refuses exactly the names pkg/credential CheckBoundValueName does', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const table = JSON.parse(readFileSync(new URL('../../../pkg/credential/testdata/bound_value_names.json', import.meta.url), 'utf8') as string) as {
+      names: Array<{ name: string; allowed: boolean }>
+    }
+    expect(table.names.length).toBeGreaterThan(20)
+    for (const entry of table.names) {
+      expect(boundValueNameIssue(entry.name) === '', entry.name).toBe(entry.allowed)
+    }
+  })
+})

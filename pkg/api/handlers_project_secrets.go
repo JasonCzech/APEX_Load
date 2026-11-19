@@ -324,7 +324,7 @@ func (s *Server) handleProjectSecretStatus(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	statuses, err := s.projectSecretStatuses(r, projectID, names)
+	statuses, err := s.projectSecretStatuses(r, projectID, secretStatusBaseNames(names))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "project secret status is unavailable")
 		return
@@ -332,7 +332,7 @@ func (s *Server) handleProjectSecretStatus(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project_id":   projectID,
 		"capabilities": s.projectSecretCapabilities(projectID),
-		"secrets":      statuses,
+		"secrets":      requestedSecretStatuses(names, statuses),
 	})
 }
 
@@ -1430,7 +1430,7 @@ func normalizeProjectSecretNames(raw []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(raw))
 	result := make([]string, 0, len(raw))
 	for _, value := range raw {
-		name, err := normalizeProjectSecretName(value)
+		name, err := normalizeSecretStatusName(value)
 		if err != nil {
 			return nil, err
 		}
