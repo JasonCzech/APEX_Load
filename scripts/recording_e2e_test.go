@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestRecordingSuiteIsIsolatedAndRequiredWhenInvoked(t *testing.T) {
@@ -43,12 +45,21 @@ func TestRecordingCIChangeAndTrustBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	workflow := string(b)
+	var parsed struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(b, &parsed); err != nil {
+		t.Fatalf("parse recording-e2e.yml: %v", err)
+	}
+	if _, hasPR := parsed.On["pull_request"]; hasPR {
+		t.Error("recording-e2e.yml must stay off pull_request pushes (covered locally via make ci-local-full and on main/merge_group)")
+	}
 	for _, path := range []string{"pkg/recorder/**", "pkg/recordagent/**", "pkg/protocol/browser/**", "pkg/protocol/http/**", "pkg/api/**", "pkg/engine/**", "pkg/controller/**", "pkg/protocol/*.go", "pkg/config/**", "pkg/dslwalk/**", "pkg/netpolicy/**", "pkg/fileasset/**", "pkg/dsl/**", "pkg/convert/**", "dashboard/**", "go.mod", "go.sum", "third_party/playwright-go/**"} {
-		if strings.Count(workflow, "'"+path+"'") != 2 {
-			t.Errorf("%s must trigger both pull-request and main-branch coverage", path)
+		if strings.Count(workflow, "- '"+path+"'") != 1 {
+			t.Errorf("%s must trigger main-branch coverage once", path)
 		}
 	}
-	for _, required := range []string{"workflow_dispatch:", "merge_group:", "github.event.pull_request.head.repo.id == github.event.repository.id", "persist-credentials: false", "scripts/run-recording-e2e.sh", "if: always()"} {
+	for _, required := range []string{"workflow_dispatch:", "merge_group:", "github.event_name != 'pull_request'", "persist-credentials: false", "scripts/run-recording-e2e.sh", "if: always()"} {
 		if !strings.Contains(workflow, required) {
 			t.Errorf("CI missing %s", required)
 		}

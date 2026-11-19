@@ -293,6 +293,11 @@ func TestWorkflowPolicyRejectsForkRunnerRegressions(t *testing.T) {
 			wantMessage: "skip fork pull requests",
 		},
 		{
+			name:        "local-covered lane loses non-PR guard",
+			workflow:    strings.Replace(workflow, "    if: github.event_name != 'pull_request'\n", "", 1),
+			wantMessage: "skip pull requests (including fork pull requests) for locally verified lanes",
+		},
+		{
 			name: "fork static loses changed-path boundary",
 			workflow: strings.ReplaceAll(
 				workflow,
@@ -561,6 +566,13 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 	}
 	script := strings.Join(scriptLines, "\n")
 
+	prEnvJobs := []string{
+		"workflow-policy", "go-tests", "containers", "dependency-review", "codeql",
+	}
+	prLocalJobs := []string{
+		"go-quality", "content-concurrency", "build", "protocol-tags",
+		"dashboard", "deployment-artifacts", "govulncheck",
+	}
 	fullJobs := []string{
 		"workflow-policy", "go-quality", "go-tests", "content-concurrency", "build", "protocol-tags",
 		"dashboard", "deployment-artifacts", "containers", "govulncheck", "codeql",
@@ -575,16 +587,24 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 
 	fork := results("skipped")
 	fork["fork-static"]["result"] = "success"
-	sameRepoPR := results("success")
-	sameRepoPR["fork-static"]["result"] = "skipped"
-	sameRepoPR["ghes-fork-block"]["result"] = "skipped"
+	sameRepoPR := results("skipped")
+	for _, job := range prEnvJobs {
+		sameRepoPR[job]["result"] = "success"
+	}
 	mainPush := results("success")
 	mainPush["fork-static"]["result"] = "skipped"
 	mainPush["ghes-fork-block"]["result"] = "skipped"
 	mainPush["dependency-review"]["result"] = "skipped"
-	unexpectedSkip := results("success")
-	unexpectedSkip["fork-static"]["result"] = "skipped"
-	unexpectedSkip["go-quality"]["result"] = "skipped"
+	unexpectedPRSkip := results("skipped")
+	for _, job := range prEnvJobs {
+		unexpectedPRSkip[job]["result"] = "success"
+	}
+	unexpectedPRSkip["containers"]["result"] = "skipped"
+	unexpectedMainSkip := results("success")
+	unexpectedMainSkip["fork-static"]["result"] = "skipped"
+	unexpectedMainSkip["ghes-fork-block"]["result"] = "skipped"
+	unexpectedMainSkip["dependency-review"]["result"] = "skipped"
+	unexpectedMainSkip[prLocalJobs[0]]["result"] = "skipped"
 	forkRanFullLane := results("skipped")
 	forkRanFullLane["fork-static"]["result"] = "success"
 	forkRanFullLane["build"]["result"] = "success"
@@ -597,9 +617,10 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 		wantSuccess bool
 	}{
 		{name: "GitHub.com fork static only", isPR: true, isUntrusted: true, results: fork, wantSuccess: true},
-		{name: "same repository pull request full CI", isPR: true, results: sameRepoPR, wantSuccess: true},
+		{name: "same repository pull request environment-only CI", isPR: true, results: sameRepoPR, wantSuccess: true},
 		{name: "main push full CI", results: mainPush, wantSuccess: true},
-		{name: "trusted event cannot hide a skipped lane", isPR: true, results: unexpectedSkip},
+		{name: "pull request cannot hide a skipped environment lane", isPR: true, results: unexpectedPRSkip},
+		{name: "main push cannot hide a skipped local-covered lane", results: unexpectedMainSkip},
 		{name: "fork cannot execute a full lane", isPR: true, isUntrusted: true, results: forkRanFullLane},
 	}
 

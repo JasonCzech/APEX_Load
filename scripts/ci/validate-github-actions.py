@@ -26,6 +26,7 @@ PARSED_SHA_REF = re.compile(
 LOCAL_REF = re.compile(r"^\./")
 JOB_ID = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_-]*):\s*(?:#.*)?$")
 MINIMUM_ACTION_MAJOR = {
+    "actions/cache": 4,
     "actions/checkout": 4,
     "actions/dependency-review-action": 4,
     "actions/download-artifact": 4,
@@ -46,24 +47,31 @@ GHES_ARTIFACT_WRAPPERS = {
     pathlib.Path(".github/actions/download-artifact/action.yml"),
     pathlib.Path(".github/actions/download-release-inputs/action.yml"),
 }
-CI_FULL_JOB_IDS = (
+CI_PR_SAME_REPO_JOB_IDS = (
     "workflow-policy",
-    "go-quality",
     "go-tests",
+    "containers",
+    "codeql",
+)
+CI_LOCAL_COVERED_JOB_IDS = (
+    "go-quality",
     "content-concurrency",
     "build",
     "protocol-tags",
     "dashboard",
     "deployment-artifacts",
-    "containers",
     "govulncheck",
-    "codeql",
+)
+CI_FULL_JOB_IDS = (
+    *CI_PR_SAME_REPO_JOB_IDS,
+    *CI_LOCAL_COVERED_JOB_IDS,
 )
 CI_FULL_PR_GUARD = (
     "if: github.event_name != 'pull_request' || "
     "(github.event.pull_request.head.repo.id == github.event.repository.id && "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
+CI_NON_PR_GUARD = "if: github.event_name != 'pull_request'"
 CI_DEPENDENCY_REVIEW_GUARD = (
     "if: github.event_name == 'pull_request' && "
     "github.event.pull_request.head.repo.id == github.event.repository.id && "
@@ -330,8 +338,11 @@ def check_authoritative_ci_fork_policy(
                 f".github/workflows/ci.yml:{start + 1}: fork-static may use only the reviewed checkout action"
             )
 
-    for job_id in CI_FULL_JOB_IDS:
+    for job_id in CI_PR_SAME_REPO_JOB_IDS:
         require_line(job_id, CI_FULL_PR_GUARD, "skip fork pull requests")
+    for job_id in CI_LOCAL_COVERED_JOB_IDS:
+        require_line(job_id, CI_NON_PR_GUARD, "skip pull requests (including fork pull requests) for locally verified lanes")
+    for job_id in CI_FULL_JOB_IDS:
         require_line(
             job_id,
             CI_UNPRIVILEGED_RUNNER,

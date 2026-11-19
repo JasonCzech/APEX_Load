@@ -148,9 +148,11 @@ func TestClientPackageWorkflowValidatesOnPullRequests(t *testing.T) {
 	}
 	workflow := string(content)
 	checks := []string{
+		"merge_group:",
 		"pull_request:",
 		"branches: [main]",
-		"- '**/*.go'",
+		"- 'desktop/**'",
+		"- 'cmd/apexload-record-agent/**'",
 		// Derived from the repository pin rather than hardcoded. A correct pin
 		// bump is *forced* to edit this workflow's setup-node line, so a literal
 		// here failed on exactly the change it was meant to bless. The

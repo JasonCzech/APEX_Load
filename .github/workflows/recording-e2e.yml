@@ -2,39 +2,6 @@ name: Recording and replay E2E
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'pkg/recorder/**'
-      - 'pkg/recordagent/**'
-      - 'pkg/protocol/browser/**'
-      - 'third_party/playwright-go/**'
-      - 'pkg/protocol/http/**'
-      - 'pkg/protocol/*.go'
-      - 'pkg/controller/**'
-      - 'pkg/config/**'
-      - 'pkg/dslwalk/**'
-      - 'pkg/netpolicy/**'
-      - 'pkg/fileasset/**'
-      - 'pkg/api/**'
-      - 'pkg/engine/**'
-      - 'pkg/dsl/**'
-      - 'pkg/convert/**'
-      - 'pkg/selector/**'
-      - 'pkg/scrub/**'
-      - 'pkg/secretstore/**'
-      - 'pkg/credential/**'
-      - 'pkg/scriptdisclosure/**'
-      - 'pkg/storage/**'
-      - 'cmd/controller/**'
-      - 'cmd/apexload-record-agent/**'
-      - 'dashboard/**'
-      - 'scripts/*recording*'
-      - 'scripts/run-optin-suites.sh'
-      - '.github/actions/upload-artifact/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.nvmrc'
-      - '.github/workflows/recording-e2e.yml'
   push:
     branches: [main]
     paths:
@@ -98,7 +65,13 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-recording-${{ hashFiles('go.mod', 'third_party/playwright-go/run.go', 'dashboard/package-lock.json') }}
       - name: Install pinned dependencies
         working-directory: dashboard
         run: npm ci --ignore-scripts
@@ -107,7 +80,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb
-          # The Go driver also replays phone and tablet recordings in WebKit.
+          # Playwright skips downloading browser archives already complete in ~/.cache/ms-playwright.
           go run github.com/mxschmitt/playwright-go/cmd/playwright@v0.6100.0 install --with-deps chromium webkit
           dashboard/node_modules/.bin/playwright install --with-deps chromium
       - name: Install browsers from GHES mirror

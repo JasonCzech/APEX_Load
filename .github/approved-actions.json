@@ -3,6 +3,7 @@
   "actions": [
     {"uses": "actions/attest-build-provenance", "sha": "0f67c3f4856b2e3261c31976d6725780e5e4c373", "version": "v4.1.1"},
     {"uses": "actions/attest-build-provenance", "sha": "4d101475d8b20a2381f78447822ac1eab6504dd8", "version": "v4.2.2"},
+    {"uses": "actions/cache", "sha": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "version": "v6.1.0"},
     {"uses": "actions/checkout", "sha": "11bd71901bbe5b1630ceea73d27597364c9af683", "version": "v4.2.2"},
     {"uses": "actions/checkout", "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1", "version": "v7.0.1"},
     {"uses": "actions/dependency-review-action", "sha": "a1d282b36b6f3519aa1f3fc636f609c47dddb294", "version": "v5.0.0"},

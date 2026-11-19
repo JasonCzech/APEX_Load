@@ -288,3 +288,22 @@ monitor-java-helper:
 
 test-monitor-java:
 	python3 runners/monitor-java/test_helper.py
+
+.PHONY: ci-local ci-local-full ci-local-postgres install-git-hooks uninstall-git-hooks
+ci-local:
+	./scripts/ci-local.sh
+
+ci-local-full:
+	./scripts/ci-local.sh --full
+
+ci-local-postgres:
+	./scripts/ci-local.sh --postgres
+
+install-git-hooks:
+	chmod +x scripts/ci-local.sh scripts/git-hooks/pre-push
+	git config core.hooksPath scripts/git-hooks
+	@echo "Installed git hooks from scripts/git-hooks (pre-push runs ./scripts/ci-local.sh; set APEXLOAD_SKIP_PRE_PUSH=1 to bypass)."
+
+uninstall-git-hooks:
+	git config --unset core.hooksPath || true
+	@echo "Removed custom core.hooksPath."
