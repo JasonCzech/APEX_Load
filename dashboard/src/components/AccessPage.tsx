@@ -7,7 +7,6 @@ import AccessUsagePanel from './AccessUsagePanel'
 import FormField from './ux/FormField'
 import TabList from './ux/TabList'
 import { confirmAction } from './ux/confirmAction'
-import PanelToggle from "./ux/PanelToggle"
 import { handleTabKey } from './tabKeyboard'
 import { AuditEventTable, LoadOlderEvents } from './AuditEventTable'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -18,17 +17,25 @@ import {
   DashboardAuthEffectiveAccess,
   DashboardAuditEvent,
   DashboardServiceAccount,
+  DashboardSystemSettings,
   DashboardUser,
   DashboardUserRoleBinding,
   DashboardUserRoleScopeType,
   UsageAccountingBucket,
 } from '../types'
+import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { AccessIssuedKeyModal } from './AccessIssuedKeyModal'
 import { SortHeader } from './SortHeader'
+import { type ConfiguredSettingEntry } from './accessConfiguredSummaryModel'
+import { isAccessWorkspaceView, resolveAccessFieldFromEventTarget } from './accessHelpCatalog'
+import AccessRightRail, { ACCESS_RIGHT_RAIL_COLLAPSED_KEY } from './AccessRightRail'
+import { type SelectedSettingTarget } from './settingsHelpCatalog'
+import { normalizeDashboardSystemSettings } from './settingsPageModel'
+import { useSettingFieldSelection } from './useSettingFieldSelection'
 import type {
   UserSortField, AccountSortField,
   ActivitySortField, SortState, AccessPageProps, PurposePreset, ServiceAccountForm,
@@ -198,7 +205,9 @@ function additionalScopedRoleEntries(
 export default function AccessPage({
   accessView,
   onViewChange,
+  onDestinationChange,
   authMode,
+  authStatus,
   projects,
   domains = [],
   applicationRepository,
@@ -209,12 +218,17 @@ export default function AccessPage({
   canViewUserActivity,
   canManageServiceAccounts,
   canManageSystem = true,
+  canAccessSecurityPolicies,
+  canManageProjects = false,
   currentHash,
   summaryCounts,
   onCountsChange,
   accessReviewRefreshSignal = 0,
 }: AccessPageProps) {
   const api = useApi()
+  const resolvedAuthMode = authMode ?? authStatus?.mode
+  const onDestinationChangeRef = useRef(onDestinationChange)
+  onDestinationChangeRef.current = onDestinationChange
   const settingsHrefForAuth = settingsHref('authentication', currentHash)
   const { runGuarded: runNavigationGuarded, markClean: markGuardClean } = useNavigationGuardRunner()
   const runGuarded = useCallback(
@@ -235,7 +249,18 @@ export default function AccessPage({
   const [selectedAccountID, setSelectedAccountID] = useState('')
   const [selectedActivityID, setSelectedActivityID] = useState('')
   const [accountsLoaded, setAccountsLoaded] = useState(false)
-  const [userInspectorCollapsed, setUserInspectorCollapsed] = useState(false)
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(
+    () => readStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY) === 'true',
+  )
+  const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0)
+  const [selectedFieldTarget, setSelectedFieldTarget] = useState<SelectedSettingTarget | null>(null)
+  const pendingJumpFieldTargetRef = useRef<SelectedSettingTarget | null>(null)
+  const [usageWindowLabel, setUsageWindowLabel] = useState('All recorded activity')
+  const [systemSettings, setSystemSettings] = useState<DashboardSystemSettings | undefined>(undefined)
+  const [savedSystemSettings, setSavedSystemSettings] = useState<DashboardSystemSettings | undefined>(undefined)
+  const [systemSettingsLoading, setSystemSettingsLoading] = useState(false)
+  const [systemSettingsLoadFailed, setSystemSettingsLoadFailed] = useState(false)
+  const systemSettingsGenerationRef = useRef(0)
   const userInspectorHeadingRef = useRef<HTMLHeadingElement>(null)
   const [userInspectorFocusRequest, setUserInspectorFocusRequest] = useState(0)
   const userEditorHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -244,14 +269,84 @@ export default function AccessPage({
   const accountEditorHeadingRef = useRef<HTMLHeadingElement>(null)
   const [accountEditorFocusRequest, setAccountEditorFocusRequest] = useState(0)
   useEffect(() => {
-    if (userInspectorFocusRequest && !userInspectorCollapsed) {
+    if (userInspectorFocusRequest && !rightRailCollapsed) {
       userInspectorHeadingRef.current?.focus({ preventScroll: true })
       userInspectorHeadingRef.current?.scrollIntoView?.({ block: 'nearest' })
     }
-  }, [userInspectorFocusRequest, userInspectorCollapsed])
+  }, [userInspectorFocusRequest, rightRailCollapsed])
 
-  const [accountInspectorCollapsed, setAccountInspectorCollapsed] = useState(false)
-  const [activityInspectorCollapsed, setActivityInspectorCollapsed] = useState(false)
+  const openRightRailDetails = useCallback(() => {
+    setRightRailCollapsed(previous => {
+      if (previous) {
+        writeStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY, 'false')
+      }
+      return false
+    })
+    setDetailsFocusTrigger(value => value + 1)
+  }, [])
+
+  const toggleRightRailCollapsed = useCallback(() => {
+    setRightRailCollapsed(previous => {
+      const next = !previous
+      writeStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY, String(next))
+      return next
+    })
+  }, [])
+
+  const handleSelectFieldTarget = useCallback((resolved: SelectedSettingTarget) => {
+    setSelectedFieldTarget(prev => (
+      prev?.key === resolved.key && prev?.rowIndex === resolved.rowIndex ? prev : resolved
+    ))
+  }, [])
+
+  const { callbackRef: accessMainCallbackRef, elementRef: accessMainRef } = useSettingFieldSelection(
+    handleSelectFieldTarget,
+    '',
+    resolveAccessFieldFromEventTarget,
+  )
+
+  useEffect(() => {
+    if (pendingJumpFieldTargetRef.current) {
+      setSelectedFieldTarget(pendingJumpFieldTargetRef.current)
+      pendingJumpFieldTargetRef.current = null
+      return
+    }
+    setSelectedFieldTarget(null)
+  }, [currentAccessView])
+
+  useEffect(() => {
+    const generation = ++systemSettingsGenerationRef.current
+    if (!canManageSystem || typeof api.getSystemSettings !== 'function') {
+      setSystemSettings(undefined)
+      setSavedSystemSettings(undefined)
+      setSystemSettingsLoading(false)
+      setSystemSettingsLoadFailed(false)
+      return
+    }
+    setSystemSettingsLoading(true)
+    setSystemSettingsLoadFailed(false)
+    void api.getSystemSettings()
+      .then(response => {
+        if (systemSettingsGenerationRef.current !== generation) return
+        const normalized = normalizeDashboardSystemSettings(response)
+        setSystemSettings(normalized)
+        setSavedSystemSettings(normalized)
+      })
+      .catch(() => {
+        if (systemSettingsGenerationRef.current !== generation) return
+        setSystemSettings(undefined)
+        setSavedSystemSettings(undefined)
+        setSystemSettingsLoadFailed(true)
+      })
+      .finally(() => {
+        if (systemSettingsGenerationRef.current === generation) {
+          setSystemSettingsLoading(false)
+        }
+      })
+    return () => {
+      systemSettingsGenerationRef.current += 1
+    }
+  }, [api, canManageSystem])
   const [userFilters, setUserFilters] = useState<UserFilterState>({ query: '', status: '', role: '', domainID: '', projectID: '' })
   const [accountFilters, setAccountFilters] = useState<AccountFilterState>({ query: '', status: '', role: '', scope: '', domainID: '', projectID: '' })
   const [showUserMetadata, setShowUserMetadata] = useState(false)
@@ -1004,7 +1099,7 @@ export default function AccessPage({
         if (userMatchesCurrentServerFilters(user)) setUsersTotal(total => total + 1)
         setAllUsersTotal(total => total !== undefined ? total + 1 : undefined)
         setSelectedUserID(user.id)
-        setUserInspectorCollapsed(false)
+        openRightRailDetails()
         // The draft is saved: clear it before switching tabs. The tab switch is a
         // guarded route change that reads the dirty flag synchronously, before
         // React re-renders, so a stale flag would raise "Unsaved changes" right
@@ -1254,7 +1349,7 @@ export default function AccessPage({
         setCopyMessage('')
         setIssuedKey({ key: response.api_key, accountName: response.service_account.name, mode: 'created' })
         setSelectedAccountID(response.service_account.id)
-        setAccountInspectorCollapsed(false)
+        openRightRailDetails()
         // Clear the saved draft before the guarded tab switch (see createUser);
         // otherwise the guard dialog stacks over the one-time API-key dialog.
         setForm(buildPresetForm(presetByID('ci'), activeProject?.id))
@@ -1285,7 +1380,7 @@ export default function AccessPage({
         setCopyMessage('')
         setIssuedKey({ key: response.api_key, accountName: response.service_account.name, mode: 'rotated' })
         setSelectedAccountID(response.service_account.id)
-        setAccountInspectorCollapsed(false)
+        openRightRailDetails()
         setActionMessage(`Rotated API key for ${response.service_account.name}.`)
         setActionError('')
         await loadAccounts()
@@ -1528,7 +1623,7 @@ export default function AccessPage({
       editingUserIDRef.current = ''
       editingUserSnapshotRef.current = null
       setSelectedUserID(user.id)
-      setUserInspectorCollapsed(false)
+      openRightRailDetails()
       setSelectedUserEditMode(false)
     })
   }
@@ -1544,7 +1639,7 @@ export default function AccessPage({
       editingUserIDRef.current = user.id
       editingUserSnapshotRef.current = user
       setSelectedUserID(user.id)
-      setUserInspectorCollapsed(false)
+      openRightRailDetails()
       setSelectedUserEditMode(true)
       seedEditUserForm(user)
       setUserActionError('')
@@ -1554,20 +1649,20 @@ export default function AccessPage({
 
   const selectAccount = (account: DashboardServiceAccount) => {
     if (!accountEditMode && selectedAccountID === account.id) {
-      setAccountInspectorCollapsed(false)
+      openRightRailDetails()
       return
     }
     runGuarded(() => {
       editingAccountIDRef.current = ''
       setSelectedAccountID(account.id)
-      setAccountInspectorCollapsed(false)
+      openRightRailDetails()
       setAccountEditMode(false)
     })
   }
 
   const selectActivity = (event: DashboardAuditEvent) => {
     setSelectedActivityID(event.id)
-    setActivityInspectorCollapsed(false)
+    openRightRailDetails()
   }
 
   const onboardDraftDirty = userSubTab === 'onboard'
@@ -1795,8 +1890,189 @@ export default function AccessPage({
 
   useTopbarContribution(accessTopbarContribution)
 
+  useEffect(() => {
+    setSelectedFieldTarget(prev => (
+      prev?.key.startsWith('access.users.')
+      && prev.key !== 'access.users.filters'
+      && prev.key !== 'access.users.columns'
+        ? null
+        : prev
+    ))
+  }, [selectedUserEditMode, selectedUserID, userSubTab])
+
+  useEffect(() => {
+    setSelectedFieldTarget(prev => (
+      prev?.key.startsWith('access.accounts.')
+      && prev.key !== 'access.accounts.filters'
+        ? null
+        : prev
+    ))
+  }, [accountEditMode, selectedAccountID, serviceAccountSubTab])
+
+  const handleJumpToAccessEntry = useCallback((entry: ConfiguredSettingEntry) => {
+    if (isAccessWorkspaceView(entry.destinationId)) {
+      const targetView = entry.destinationId
+      const nextField: SelectedSettingTarget = { key: entry.key, rowIndex: entry.rowIndex }
+      runGuarded(() => {
+        if (targetView !== currentAccessView) {
+          pendingJumpFieldTargetRef.current = nextField
+          setAccessView(targetView)
+        } else {
+          setSelectedFieldTarget(nextField)
+        }
+        if (entry.domSelector) {
+          requestAnimationFrame(() => {
+            const el = accessMainRef.current?.querySelector<HTMLElement>(entry.domSelector!)
+            el?.focus?.({ preventScroll: true })
+            el?.scrollIntoView?.({ block: 'nearest' })
+          })
+        }
+      })
+      return
+    }
+    if (onDestinationChangeRef.current) {
+      runGuarded(() => {
+        onDestinationChangeRef.current?.(entry.destinationId, `field-jump:${entry.key}`)
+      })
+    }
+  }, [accessMainRef, currentAccessView, runGuarded, setAccessView])
+
+  const hasDetailsTab = currentAccessView === 'users' || currentAccessView === 'accounts' || currentAccessView === 'events'
+  const accessPersistenceText = (
+    currentAccessView === 'onboard'
+    || currentAccessView === 'create-account'
+    || selectedUserEditMode
+    || accountEditMode
+  )
+    ? 'Guarded draft until saved'
+    : 'Saved immediately per action'
+  const accessRoleText = canManageSystem
+    ? 'Editable (system admin)'
+    : canManageUserBindings
+      ? 'Editable (scoped admin)'
+      : canViewUserActivity
+        ? 'Read-only audit viewer'
+        : 'Restricted'
+
+  const userDraftForRail = useMemo(() => {
+    if (activeTab !== 'users') return undefined
+    if (userSubTab === 'onboard') {
+      return {
+        mode: 'onboard' as const,
+        subject: userForm.subject,
+        email: userForm.email,
+        displayName: userForm.displayName,
+        bindingCount: normalizedUserBindingDrafts(onboardBindingDrafts).length,
+        dirty: onboardDraftDirty,
+      }
+    }
+    if (selectedUserEditMode && selectedUser) {
+      return {
+        mode: 'edit' as const,
+        subject: editUserForm.subject,
+        email: editUserForm.email,
+        displayName: editUserForm.displayName,
+        bindingCount: normalizedUserBindingDrafts(editBindingDrafts).length,
+        active: selectedUser.active,
+        dirty: selectedUserDraftDirty,
+        savedSubject: selectedUser.subject,
+        savedEmail: selectedUser.email || '',
+        savedDisplayName: selectedUser.display_name || '',
+        savedBindingCount: (selectedUser.bindings || []).length,
+        savedActive: selectedUser.active,
+      }
+    }
+    return undefined
+  }, [
+    activeTab,
+    editBindingDrafts,
+    editUserForm.displayName,
+    editUserForm.email,
+    editUserForm.subject,
+    onboardBindingDrafts,
+    onboardDraftDirty,
+    selectedUser,
+    selectedUserDraftDirty,
+    selectedUserEditMode,
+    userForm.displayName,
+    userForm.email,
+    userForm.subject,
+    userSubTab,
+  ])
+
+  const accountDraftForRail = useMemo(() => {
+    if (activeTab !== 'service_accounts') return undefined
+    const countScoped = (candidate: ServiceAccountForm) => (
+      Object.values(candidate.projectRoles).filter(Boolean).length
+      + Object.values(candidate.domainRoles).filter(Boolean).length
+      + Object.values(candidate.applicationRepositoryRoles).filter(Boolean).length
+    )
+    if (serviceAccountSubTab === 'generate') {
+      const baselineForm = buildPresetForm(presetByID('ci'), activeProject?.id)
+      return {
+        mode: 'create' as const,
+        purpose: form.purpose,
+        name: form.name,
+        description: form.description,
+        owner: form.owner,
+        contact: form.contact,
+        scopeCount: form.scopes.length,
+        globalRoleCount: form.globalRoles.length,
+        scopedRoleCount: countScoped(form),
+        expiresAt: form.expiresAt,
+        rotationDays: form.rotationDays,
+        dirty: accountCreationDraftDirty,
+        savedName: baselineForm.name,
+        savedDescription: baselineForm.description,
+        savedOwner: baselineForm.owner,
+        savedContact: baselineForm.contact,
+        savedScopeCount: baselineForm.scopes.length,
+        savedGlobalRoleCount: baselineForm.globalRoles.length,
+        savedScopedRoleCount: countScoped(baselineForm),
+        savedExpiresAt: baselineForm.expiresAt,
+        savedRotationDays: baselineForm.rotationDays,
+      }
+    }
+    if (accountEditMode && selectedAccount) {
+      const savedForm = formFromServiceAccount(selectedAccount)
+      return {
+        mode: 'edit' as const,
+        name: editAccountForm.name,
+        description: editAccountForm.description,
+        owner: editAccountForm.owner,
+        contact: editAccountForm.contact,
+        scopeCount: editAccountForm.scopes.length,
+        globalRoleCount: editAccountForm.globalRoles.length,
+        scopedRoleCount: countScoped(editAccountForm),
+        expiresAt: editAccountForm.expiresAt,
+        rotationDays: editAccountForm.rotationDays,
+        dirty: selectedAccountDraftDirty,
+        savedName: savedForm.name,
+        savedDescription: savedForm.description,
+        savedOwner: savedForm.owner,
+        savedContact: savedForm.contact,
+        savedScopeCount: savedForm.scopes.length,
+        savedGlobalRoleCount: savedForm.globalRoles.length,
+        savedScopedRoleCount: countScoped(savedForm),
+        savedExpiresAt: savedForm.expiresAt,
+        savedRotationDays: savedForm.rotationDays,
+      }
+    }
+    return undefined
+  }, [
+    accountCreationDraftDirty,
+    accountEditMode,
+    activeProject?.id,
+    activeTab,
+    editAccountForm,
+    form,
+    selectedAccount,
+    selectedAccountDraftDirty,
+    serviceAccountSubTab,
+  ])
+
   const renderUserBindingDraftEditor = (drafts: UserBindingForm[], setter: Dispatch<SetStateAction<UserBindingForm[]>>) => (
-    <div className="access-binding-editor">
+    <div className="access-binding-editor" data-setting-field="access.users.bindings">
       <div className="access-binding-draft-list">
         {drafts.length > 0 ? drafts.map((draft, index) => (
           <div className="access-binding-draft-row" key={draft.id}>
@@ -1894,12 +2170,12 @@ export default function AccessPage({
             <span className={`access-status-badge ${userStatusBadge(selectedUser).tone}`}>{userStatusBadge(selectedUser).label}</span>
           </div>
           <div className="access-form-grid">
-            <label>
+            <label data-setting-field="access.users.subject">
               <span>Subject</span>
               <input value={editUserForm.subject} onChange={event => setEditUserForm(prev => ({ ...prev, subject: event.target.value }))} disabled={!canManageUserLifecycle} />
             </label>
-            <FormField label="Email" htmlFor="edit-user-email" error={editUserEmailInvalid ? 'Enter a valid email address.' : undefined}><input value={editUserForm.email} onChange={event => setEditUserForm(prev => ({ ...prev, email: event.target.value }))} disabled={!canManageUserLifecycle} aria-invalid={editUserEmailInvalid || undefined} /></FormField>
-            <FormField label="Display name" htmlFor="edit-user-displayName"><input value={editUserForm.displayName} onChange={event => setEditUserForm(prev => ({ ...prev, displayName: event.target.value }))} disabled={!canManageUserLifecycle} /></FormField>
+            <FormField label="Email" htmlFor="edit-user-email" error={editUserEmailInvalid ? 'Enter a valid email address.' : undefined}><input data-setting-field="access.users.email" value={editUserForm.email} onChange={event => setEditUserForm(prev => ({ ...prev, email: event.target.value }))} disabled={!canManageUserLifecycle} aria-invalid={editUserEmailInvalid || undefined} /></FormField>
+            <FormField label="Display name" htmlFor="edit-user-displayName"><input data-setting-field="access.users.display_name" value={editUserForm.displayName} onChange={event => setEditUserForm(prev => ({ ...prev, displayName: event.target.value }))} disabled={!canManageUserLifecycle} /></FormField>
           </div>
           <div className="access-account-actions">
             <button className="btn btn-primary btn-sm" type="button" onClick={updateSelectedUser} disabled={accessMutationBusy || !canManageUserBindings || (canManageUserLifecycle && editUserEmailInvalid)}>Save changes</button>
@@ -1918,7 +2194,7 @@ export default function AccessPage({
   }
 
   const renderUserInspector = () => {
-    if (!selectedUser || userInspectorCollapsed) return null
+    if (!selectedUser) return null
     const selectedUsage = usageForUser(selectedUser, userBuckets)
     return (
       <aside className="access-inspector access-panel" id="access-user-details" aria-label="Selected user details">
@@ -1927,7 +2203,6 @@ export default function AccessPage({
             <h3 ref={userInspectorHeadingRef} tabIndex={-1}>User Details: {selectedUser.display_name || selectedUser.email || selectedUser.subject}</h3>
             <p>{selectedUser.display_name || selectedUser.email || selectedUser.subject}</p>
           </div>
-          <PanelToggle side="end" expanded={true} panelName="user details" controls="access-user-details" onToggle={() => setUserInspectorCollapsed(true)} />
         </div>
         <div className="access-inspector-title">
           <span className={`access-status-badge ${userStatusBadge(selectedUser).tone}`}>{userStatusBadge(selectedUser).label}</span>
@@ -1975,7 +2250,7 @@ export default function AccessPage({
     current: ServiceAccountForm,
     setter: Dispatch<SetStateAction<ServiceAccountForm>>,
   ) => (
-    <div className="access-control-section">
+    <div className="access-control-section" data-setting-field="access.accounts.scoped_roles">
       <div>
         <h4>{label}</h4>
         <p>{description}</p>
@@ -2025,7 +2300,7 @@ export default function AccessPage({
   // create form passes the active preset's project role as the default; edit defaults to viewer.
   const renderServiceAccountRoleControls = (current: ServiceAccountForm, setter: Dispatch<SetStateAction<ServiceAccountForm>>, projectDefaultRole = 'viewer') => (
     <>
-      <div className="access-control-section">
+      <div className="access-control-section" data-setting-field="access.accounts.global_roles">
         <div>
           <h4>Global Roles</h4>
           <p>System-wide RBAC roles granted to this key.</p>
@@ -2035,6 +2310,7 @@ export default function AccessPage({
             <button
               key={option.id}
               type="button"
+              data-setting-field="access.accounts.global_roles"
               aria-pressed={current.globalRoles.includes(option.id)}
               className={`access-chip ${current.globalRoles.includes(option.id) ? 'active' : ''}`}
               onClick={() => setter(prev => ({ ...prev, globalRoles: toggleValue(prev.globalRoles, option.id) }))}
@@ -2045,7 +2321,7 @@ export default function AccessPage({
         </div>
       </div>
 
-      <div className="access-control-section">
+      <div className="access-control-section" data-setting-field="access.accounts.scopes">
         <div>
           <h4>Token Scopes</h4>
           <p>Scopes are enforced in addition to RBAC roles.</p>
@@ -2055,6 +2331,7 @@ export default function AccessPage({
             <button
               key={option.id}
               type="button"
+              data-setting-field="access.accounts.scopes"
               aria-pressed={current.scopes.includes(option.id)}
               className={`access-chip ${current.scopes.includes(option.id) ? 'active' : ''}`}
               onClick={() => setter(prev => ({ ...prev, scopes: toggleValue(prev.scopes, option.id) }))}
@@ -2096,28 +2373,28 @@ export default function AccessPage({
     mode: 'create' | 'edit',
   ) => (
     <div className="access-form-grid">
-      <label>
+      <label data-setting-field="access.accounts.name">
         <span>Service Account Name</span>
         <input value={current.name} onChange={event => setter(prev => ({ ...prev, name: event.target.value }))} placeholder={mode === 'create' ? 'Nightly CI' : undefined} />
       </label>
-      <label>
+      <label data-setting-field="access.accounts.description">
         <span>Description</span>
         <input value={current.description} onChange={event => setter(prev => ({ ...prev, description: event.target.value }))} placeholder={mode === 'create' ? 'Runs nightly smoke coverage' : undefined} />
       </label>
-      <label>
+      <label data-setting-field="access.accounts.owner">
         <span>Owner</span>
         <input value={current.owner} onChange={event => setter(prev => ({ ...prev, owner: event.target.value }))} placeholder="team or person responsible" />
       </label>
-      <label>
+      <label data-setting-field="access.accounts.contact">
         <span>Contact Email</span>
         <input value={current.contact} onChange={event => setter(prev => ({ ...prev, contact: event.target.value }))} placeholder="oncall@example.com" aria-invalid={contactInvalid || undefined} />
         {contactInvalid && <span className="access-field-error">Enter a valid email address.</span>}
       </label>
-      <label>
+      <label data-setting-field="access.accounts.expires_at">
         <span>Expires At</span>
         <input type="datetime-local" value={current.expiresAt} onChange={event => setter(prev => ({ ...prev, expiresAt: event.target.value }))} />
       </label>
-      <label>
+      <label data-setting-field="access.accounts.rotation_days">
         <span>Rotation interval (days)</span>
         <input type="number" min={mode === 'create' ? 1 : 0} step={1} value={current.rotationDays} onChange={event => setter(prev => ({ ...prev, rotationDays: event.target.value }))} placeholder={mode === 'create' ? '90' : undefined} aria-invalid={Boolean(rotationError) || undefined} />
         {rotationError && <span className="access-field-error">{rotationError}</span>}
@@ -2170,7 +2447,7 @@ export default function AccessPage({
   }
 
   const renderAccountInspector = () => {
-    if (!selectedAccount || accountInspectorCollapsed) return null
+    if (!selectedAccount) return null
     const roles = accountRoleList(selectedAccount)
     const accessLabels = accountAccessLabels(selectedAccount, projects, domains)
     return (
@@ -2180,7 +2457,6 @@ export default function AccessPage({
             <h3>Account Details</h3>
             <p>{selectedAccount.name}</p>
           </div>
-          <PanelToggle side="end" expanded={true} panelName="service account details" controls="access-account-details" onToggle={() => setAccountInspectorCollapsed(true)} />
         </div>
         <div className="access-badge-row">
           {accountBadges(selectedAccount).map(badge => (
@@ -2233,7 +2509,7 @@ export default function AccessPage({
       editingUserSnapshotRef.current = null
       setSelectedUserEditMode(false)
       setUserFilters({ query: subject, status: '', role: '', domainID: '', projectID: '' })
-      setUserPage(0); setUsers([user]); setSelectedUserID(id); setUserInspectorCollapsed(false); setUserSubTab('existing')
+      setUserPage(0); setUsers([user]); setSelectedUserID(id); openRightRailDetails(); setUserSubTab('existing')
     } catch (error) { setAccessReviewError(getErrorMessage(error, 'Unable to inspect user')) }
   }
   const inspectReviewAccount = async (id: string) => {
@@ -2246,7 +2522,7 @@ export default function AccessPage({
       editingAccountIDRef.current = ''
       setAccountEditMode(false)
       setAccountFilters({ query: '', status: '', role: '', scope: '', domainID: '', projectID: '' })
-      setSelectedAccountID(id); setAccountInspectorCollapsed(false); setServiceAccountSubTab('existing')
+      setSelectedAccountID(id); openRightRailDetails(); setServiceAccountSubTab('existing')
     } catch (error) { setAccessReviewError(getErrorMessage(error, 'Unable to inspect service account')) }
   }
 
@@ -2256,15 +2532,15 @@ export default function AccessPage({
     if (!accessReview) return <div className="access-empty">No access review data.</div>
     const { users: reviewUsers, service_accounts: reviewAccounts, stale_after_days } = accessReview
     return (
-      <div className="access-review">
+      <div className="access-review" data-setting-field="access.review.queue">
         {reviewUsers.length === 0 && reviewAccounts.length === 0 && <p role="status">Nothing to review — no stale, unbound, over-privileged, or expiring principals.</p>}
-        <button className="btn btn-secondary" onClick={() => void exportReview()}>Export access review CSV</button>
+        <button className="btn btn-secondary" data-setting-field="access.review.queue" onClick={() => void exportReview()}>Export access review CSV</button>
         {reviewExportMessage && <p role="status">{reviewExportMessage}</p>}
         <p>Deployment-wide findings as of {formatTimestamp(accessReview.generated_at)}. Informational findings include disabled identities. Use Inspect to change access or rotate keys, then refresh to verify the finding is resolved.</p>
         <p className="setting-desc">
           Principals worth a periodic look. Users are flagged stale after {stale_after_days} days without sign-in.
           {' '}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => loadAccessReview()}>Refresh</button>
+          <button type="button" className="btn btn-ghost btn-sm" data-setting-field="access.review.queue" onClick={() => loadAccessReview()}>Refresh</button>
         </p>
         {reviewUsers.length > 0 && (
           <section>
@@ -2381,7 +2657,7 @@ export default function AccessPage({
   }
 
   const renderActivityInspector = () => {
-    if (!selectedActivity || activityInspectorCollapsed) return null
+    if (!selectedActivity) return null
     return (
       <aside className="access-inspector access-panel" id="access-activity-details" aria-label="Selected activity event details">
         <div className="access-panel-header">
@@ -2389,7 +2665,6 @@ export default function AccessPage({
             <h3>Event Details</h3>
             <p>{selectedActivity.action}</p>
           </div>
-          <PanelToggle side="end" expanded={true} panelName="activity event details" controls="access-activity-details" onToggle={() => setActivityInspectorCollapsed(true)} />
         </div>
         <span className={`access-status-badge ${selectedActivity.status === 'success' ? 'healthy' : 'warning'}`}>{selectedActivity.status}</span>
         <dl className="access-detail-grid">
@@ -2404,8 +2679,16 @@ export default function AccessPage({
     )
   }
 
+  const detailsSlot = currentAccessView === 'users'
+    ? renderUserInspector()
+    : currentAccessView === 'accounts'
+      ? renderAccountInspector()
+      : currentAccessView === 'events'
+        ? renderActivityInspector()
+        : null
+
   return (
-    <div className="page access-page section-layout">
+    <div className={`page access-page settings-tabbed-layout has-settings-right-rail${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
       {/* Totals only: counts that follow filters or loaded pages mislead. */}
       <AccessNavigation
         currentView={currentAccessView}
@@ -2414,7 +2697,7 @@ export default function AccessPage({
         counts={effectiveAccessCounts}
         canManageDomainFeatures={canManageSystem}
       />
-      <div className="section-layout-main">
+      <div className="section-layout-main" ref={accessMainCallbackRef}>
       <div className="page-header">
         <div>
           <h2>Access</h2>
@@ -2430,16 +2713,13 @@ export default function AccessPage({
       </div>
 
       {activeTab === 'users' && (
-        <section className={`access-workspace ${userSubTab === 'onboard' || userInspectorCollapsed || !selectedUser ? 'access-workspace-full' : ''}`} role="tabpanel" aria-label="Users access workspace">
+        <section className="access-workspace access-workspace-full" role="tabpanel" aria-label="Users access workspace">
           <article className="access-panel access-table-panel">
             <div className="access-panel-header">
               <div>
-                <h3>Users</h3>
+                <h3 data-access-section-heading="users" tabIndex={-1}>Users</h3>
                 <p>{usersLoading ? 'Loading users…' : `${filteredUsers.length} of ${usersTotal} users`}</p>
               </div>
-              {userSubTab === 'existing' && selectedUser && userInspectorCollapsed && (
-                <PanelToggle side="end" expanded={false} panelName="user details" controls="access-user-details" onToggle={() => setUserInspectorCollapsed(false)} />
-              )}
             </div>
             <TabList className="access-subtab-row" role="tablist" aria-label="User workspace views" onKeyDown={handleTabKey}>
               <button type="button" role="tab" aria-selected={userSubTab === 'existing'} className={`access-subtab ${userSubTab === 'existing' ? 'active' : ''}`} onClick={() => runGuarded(() => setUserSubTab('existing'))} tabIndex={(userSubTab === 'existing') ? 0 : -1}>Existing users</button>
@@ -2450,7 +2730,7 @@ export default function AccessPage({
 
             {userSubTab === 'existing' && (
               <>
-                <div className="access-table-toolbar">
+                <div className="access-table-toolbar" data-setting-field="access.users.filters">
                   <label>
                     <span>Search</span>
                     <input value={userFilters.query} onChange={event => setUserFilters(prev => ({ ...prev, query: event.target.value }))} placeholder="name, email, role, scope" />
@@ -2497,7 +2777,7 @@ export default function AccessPage({
                   </div>
                 )}
 
-                <label className="access-column-choice"><input type="checkbox" checked={showUserMetadata} onChange={event => setShowUserMetadata(event.target.checked)} /> Show email, dates and usage columns</label>
+                <label className="access-column-choice" data-setting-field="access.users.columns"><input type="checkbox" checked={showUserMetadata} onChange={event => setShowUserMetadata(event.target.checked)} /> Show email, dates and usage columns</label>
                 <div className="access-table-wrap">
                   <table className={`access-data-table access-users-table ${showUserMetadata ? '' : 'access-columns-compact'}`} data-table-pagination="off">
                     <thead>
@@ -2519,7 +2799,7 @@ export default function AccessPage({
                         const roles = userRoleList(user)
                         const accessLabels = userAccessLabels(user, projects, domains, applicationRepository)
                         const usage = usageForUser(user, userBuckets)
-                        const selected = selectedUserID === user.id && !userInspectorCollapsed
+                        const selected = selectedUserID === user.id && !rightRailCollapsed
                         return (
                           <tr key={user.id} className={selected ? 'selected' : ''} onClick={() => selectUser(user)}>
                         <td>
@@ -2584,15 +2864,15 @@ export default function AccessPage({
 
             {userSubTab === 'onboard' && canManageUserLifecycle && (
               <>
-                <p className="access-onboarding-help">This creates an access record, not an identity-provider account. No invitation or password is sent. {authMode === 'dev' || authMode === 'disabled' ? 'Development bypass is active; roles take effect when an identity-based authentication mode is enabled.' : authMode === 'local' ? 'Local Test Login uses the configured test personas; this form does not create a new local login.' : 'Create the identity in your configured provider first, copy its stable subject here, and have the user sign in through the deployment’s normal login flow.'} <a href={settingsHrefForAuth}>Review authentication setup</a></p>
+                <p className="access-onboarding-help">This creates an access record, not an identity-provider account. No invitation or password is sent. {resolvedAuthMode === 'dev' || resolvedAuthMode === 'disabled' ? 'Development bypass is active; roles take effect when an identity-based authentication mode is enabled.' : resolvedAuthMode === 'local' ? 'Local Test Login uses the configured test personas; this form does not create a new local login.' : 'Create the identity in your configured provider first, copy its stable subject here, and have the user sign in through the deployment’s normal login flow.'} <a href={settingsHrefForAuth}>Review authentication setup</a></p>
                 <div className="access-form-grid">
-                  <label>
+                  <label data-setting-field="access.users.subject">
                     <span>Subject</span>
                     <input value={userForm.subject} onChange={event => setUserForm(prev => ({ ...prev, subject: event.target.value }))} placeholder="oidc-subject-or-upstream-user" aria-describedby="identity-subject-help" />
                     <small id="identity-subject-help">The stable user identifier supplied by your identity provider, not the display name. Ask your identity administrator for this value.</small>
                   </label>
-                  <FormField label="Email" htmlFor="new-user-email" error={onboardEmailInvalid ? 'Enter a valid email address.' : undefined}><input value={userForm.email} onChange={event => setUserForm(prev => ({ ...prev, email: event.target.value }))} placeholder="person@example.com" aria-invalid={onboardEmailInvalid || undefined} /></FormField>
-                  <FormField label="Display name" htmlFor="new-user-displayName"><input value={userForm.displayName} onChange={event => setUserForm(prev => ({ ...prev, displayName: event.target.value }))} placeholder="Jordan Lee" /></FormField>
+                  <FormField label="Email" htmlFor="new-user-email" error={onboardEmailInvalid ? 'Enter a valid email address.' : undefined}><input data-setting-field="access.users.email" value={userForm.email} onChange={event => setUserForm(prev => ({ ...prev, email: event.target.value }))} placeholder="person@example.com" aria-invalid={onboardEmailInvalid || undefined} /></FormField>
+                  <FormField label="Display name" htmlFor="new-user-displayName"><input data-setting-field="access.users.display_name" value={userForm.displayName} onChange={event => setUserForm(prev => ({ ...prev, displayName: event.target.value }))} placeholder="Jordan Lee" /></FormField>
                 </div>
                 <div className="access-control-section">
                   <h4>Initial Permissions</h4><p>Viewer can inspect results. Editor can author and run tests. Project Admin additionally manages project access and settings.</p>
@@ -2617,21 +2897,17 @@ export default function AccessPage({
               </>
             )}
           </article>
-          {userSubTab === 'existing' && renderUserInspector()}
         </section>
       )}
 
       {activeTab === 'service_accounts' && (
-        <section className={`access-workspace ${serviceAccountSubTab === 'generate' || accountInspectorCollapsed || !selectedAccount ? 'access-workspace-full' : ''}`} role="tabpanel" aria-label="Service accounts access workspace">
+        <section className="access-workspace access-workspace-full" role="tabpanel" aria-label="Service accounts access workspace">
           <article className="access-panel access-table-panel">
             <div className="access-panel-header">
               <div>
-                <h3>Service accounts</h3>
+                <h3 data-access-section-heading="accounts" tabIndex={-1}>Service accounts</h3>
                 <p>{loading ? 'Loading service accounts…' : `${filteredAccounts.length} of ${accounts.length} automation principals`}</p>
               </div>
-              {serviceAccountSubTab === 'existing' && selectedAccount && accountInspectorCollapsed && (
-                <PanelToggle side="end" expanded={false} panelName="service account details" controls="access-account-details" onToggle={() => setAccountInspectorCollapsed(false)} />
-              )}
             </div>
             {accessReviewAttention && (accessReviewAttention.accountsFlagged > 0 || accessReviewAttention.denials > 0) && (
               <div className="access-alert access-attention-banner">
@@ -2653,7 +2929,7 @@ export default function AccessPage({
 
             {serviceAccountSubTab === 'existing' && (
               <>
-                <div className="access-table-toolbar">
+                <div className="access-table-toolbar" data-setting-field="access.accounts.filters">
                   <label>
                     <span>Search</span>
                     <input value={accountFilters.query} onChange={event => setAccountFilters(prev => ({ ...prev, query: event.target.value }))} placeholder="account, scope, role" />
@@ -2720,7 +2996,7 @@ export default function AccessPage({
                     </thead>
                     <tbody>
                       {filteredAccounts.map(account => {
-                        const selected = selectedAccountID === account.id && !accountInspectorCollapsed
+                        const selected = selectedAccountID === account.id && !rightRailCollapsed
                         const roles = accountRoleList(account)
                         const accessLabels = accountAccessLabels(account, projects, domains)
                         return (
@@ -2774,11 +3050,12 @@ export default function AccessPage({
 
             {serviceAccountSubTab === 'generate' && (
               <>
-                <div className="access-preset-grid">
+                <div className="access-preset-grid" data-setting-field="access.accounts.preset">
                   {PURPOSE_PRESETS.map(preset => (
                     <button
                       key={preset.id}
                       type="button"
+                      data-setting-field="access.accounts.preset"
                       className={`access-preset-card ${form.purpose === preset.id ? 'active' : ''}`}
                       onClick={() => applyPreset(preset)}
                     >
@@ -2802,22 +3079,18 @@ export default function AccessPage({
               </>
             )}
           </article>
-          {serviceAccountSubTab === 'existing' && renderAccountInspector()}
         </section>
       )}
 
       {activeTab === 'activity' && (
-        <section className={`access-workspace ${activitySubTab !== 'events' || activityInspectorCollapsed || !selectedActivity ? 'access-workspace-full' : ''}`} role="tabpanel" aria-label="Activity access workspace">
+        <section className="access-workspace access-workspace-full" role="tabpanel" aria-label="Activity access workspace">
           <article className="access-panel access-table-panel">
             <div className="access-panel-header">
               <div>
-                <h3>{activitySubTab === 'events' ? 'Audit events' : activitySubTab === 'usage' ? 'Usage by user' : 'Access review'}</h3>
+                <h3 data-access-section-heading={activitySubTab} tabIndex={-1}>{activitySubTab === 'events' ? 'Audit events' : activitySubTab === 'usage' ? 'Usage by user' : 'Access review'}</h3>
                 <p>{activitySubTab === 'events' ? activityLoading ? 'Loading events…' : `${activityEvents.length} events loaded${activityHasMore ? ' · older events available' : ''}` : activitySubTab === 'usage' ? 'Usage by user and matching runs' : 'Review flagged identities and their assigned roles'}</p>
               </div>
               <div className="access-account-actions">
-                {activitySubTab === 'events' && selectedActivity && activityInspectorCollapsed && (
-                  <PanelToggle side="end" expanded={false} panelName="activity event details" controls="access-activity-details" onToggle={() => setActivityInspectorCollapsed(false)} />
-                )}
                 {activitySubTab === 'events' && <button className="btn btn-secondary btn-sm" type="button" onClick={exportActivity} disabled={!canViewUserActivity || activityExporting}>
                   {activityExporting ? 'Exporting…' : 'Export all matching events CSV'}
                 </button>}
@@ -2840,7 +3113,7 @@ export default function AccessPage({
 
             {activitySubTab === 'events' && (
               <>
-                <div className="access-table-toolbar access-activity-filter-toolbar">
+                <div className="access-table-toolbar access-activity-filter-toolbar" data-setting-field="access.events.filters">
                   <label>
                     <span>User</span>
                     <input value={activityFilter.actorSubject} onChange={event => setActivityFilter(prev => ({ ...prev, actorSubject: event.target.value }))} placeholder="actor subject" />
@@ -2904,7 +3177,7 @@ export default function AccessPage({
 
                 {activityValidation && <p role="alert">{activityValidation}</p>}
                 <p className="access-query-summary">History snapshot: {formatTimestamp(activitySnapshot)}. Filters apply when you choose Apply Filters. Table search and sorting cover the loaded events; export includes all events matching the applied filters.{canManageUserLifecycle ? <> The deployment-wide trail of every actor, including automation and system changes, is in <a href={settingsHref('audit', currentHash)}>Governance audit</a>.</> : null}</p>
-                <AuditEventTable paginated events={filteredActivityEvents} footer={<LoadOlderEvents loaded={activityEvents.length} hasMore={activityHasMore && !activityLoadFailed} loading={activityLoading || activityOlderLoading} error={activityOlderError} onLoad={() => { void loadOlderActivity() }} />} selectedId={activityInspectorCollapsed ? undefined : selectedActivityID} onSelect={selectActivity} scopeLabel={event => eventScopeLabel(event, projects, domains)} header={<>
+                <AuditEventTable paginated events={filteredActivityEvents} footer={<LoadOlderEvents loaded={activityEvents.length} hasMore={activityHasMore && !activityLoadFailed} loading={activityLoading || activityOlderLoading} error={activityOlderError} onLoad={() => { void loadOlderActivity() }} />} selectedId={rightRailCollapsed ? undefined : selectedActivityID} onSelect={selectActivity} scopeLabel={event => eventScopeLabel(event, projects, domains)} header={<>
                         <SortHeader label="Time" field="time" sort={activitySort} onSort={field => setActivitySort(prev => nextSort(prev, field, activitySortDefaults))} />
                         <SortHeader label="Actor" field="actor" sort={activitySort} onSort={field => setActivitySort(prev => nextSort(prev, field, activitySortDefaults))} />
                         <SortHeader label="Action" field="action" sort={activitySort} onSort={field => setActivitySort(prev => nextSort(prev, field, activitySortDefaults))} />
@@ -2915,10 +3188,13 @@ export default function AccessPage({
               </>
             )}
 
-            {activitySubTab === 'usage' && <AccessUsagePanel key={`${activeDomain?.id || ""}:${activeProject?.id || ""}`} projects={projects} domains={domains} activeProject={activeProject} activeDomain={activeDomain} />}
+            {activitySubTab === 'usage' && (
+              <div data-setting-field="access.usage.window">
+                <AccessUsagePanel key={`${activeDomain?.id || ""}:${activeProject?.id || ""}`} projects={projects} domains={domains} activeProject={activeProject} activeDomain={activeDomain} onFilterSummaryChange={setUsageWindowLabel} />
+              </div>
+            )}
 
           </article>
-          {activitySubTab === 'events' && renderActivityInspector()}
         </section>
       )}
 
@@ -2944,6 +3220,72 @@ export default function AccessPage({
         />
       )}
       </div>
+      <AccessRightRail
+        hasDetailsTab={hasDetailsTab}
+        detailsSlot={detailsSlot}
+        detailsEmptyTitle={
+          currentAccessView === 'users'
+            ? 'No user selected'
+            : currentAccessView === 'accounts'
+              ? 'No service account selected'
+              : 'No audit event selected'
+        }
+        detailsEmptyHint={
+          currentAccessView === 'users'
+            ? 'Select a user row to inspect role bindings, usage, and lifecycle controls.'
+            : currentAccessView === 'accounts'
+              ? 'Select a service account to inspect scopes, rotation cadence, and key actions.'
+              : 'Select an audit event to inspect timestamp, actor, target resource, and metadata.'
+        }
+        detailsFocusTrigger={detailsFocusTrigger}
+        destinationId={currentAccessView}
+        scopeLabel={accessScopeLabel}
+        persistenceText={accessPersistenceText}
+        accessText={accessRoleText}
+        selectedField={selectedFieldTarget}
+        onClearSelection={() => setSelectedFieldTarget(null)}
+        onJumpToSetting={handleJumpToAccessEntry}
+        collapsed={rightRailCollapsed}
+        onToggleCollapsed={toggleRightRailCollapsed}
+        authStatus={authStatus}
+        canManageSystem={canManageSystem}
+        canAccessSecurityPolicies={canAccessSecurityPolicies}
+        canManageProjects={canManageProjects}
+        canUseUsers={canUseUsers}
+        canManageUserLifecycle={canManageUserLifecycle}
+        canManageServiceAccounts={canManageServiceAccounts}
+        accessCounts={effectiveAccessCounts}
+        settings={systemSettings}
+        savedSettings={savedSystemSettings}
+        loading={systemSettingsLoading}
+        loadFailed={systemSettingsLoadFailed}
+        selectedDomain={activeDomain}
+        selectedProject={activeProject}
+        auditEventCount={activityEvents.length}
+        userDraftDirty={onboardDraftDirty || selectedUserDraftDirty}
+        accountDraftDirty={accountCreationDraftDirty || selectedAccountDraftDirty}
+        userFilters={userFilters}
+        showUserMetadata={showUserMetadata}
+        userDraft={userDraftForRail}
+        accountFilters={accountFilters}
+        accountDraft={accountDraftForRail}
+        activityFilters={{
+          actorSubject: activityFilter.actorSubject,
+          domainID: activityFilter.domainID,
+          projectID: activityFilter.projectID,
+          action: activityFilter.action,
+          outcome: activityFilter.status,
+          createdAfter: activityFilter.createdAfter,
+          createdBefore: activityFilter.createdBefore,
+        }}
+        usageWindowLabel={usageWindowLabel}
+        reviewSummary={accessReviewAttention ? {
+          totalAttention: accessReviewAttention.total,
+          usersFlagged: accessReviewAttention.usersFlagged,
+          accountsFlagged: accessReviewAttention.accountsFlagged,
+          denials: accessReviewAttention.denials,
+        } : undefined}
+      />
     </div>
   )
 }

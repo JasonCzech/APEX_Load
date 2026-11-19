@@ -11,6 +11,7 @@ import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { useActiveTopbarContribution } from '../hooks/TopbarContributionProvider'
 import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import type { AccessView } from './accessDestinations'
+import { DEFAULT_SETTINGS } from './settingsPageModel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -35,6 +36,7 @@ const apiMock = {
   downloadAuthUserActivity: vi.fn(),
   getAccessReview: vi.fn(),
   getAuthEffectiveAccessForPrincipal: vi.fn(),
+  getSystemSettings: vi.fn(),
 }
 
 vi.mock('../hooks/useApi', () => ({
@@ -339,6 +341,8 @@ describe('AccessPage', () => {
         { id: 'tests', name: 'Tests', description: '', operations: [{ id: 'run_tests', label: 'Run tests', allowed: true }, { id: 'manage_tests', label: 'Manage tests', allowed: false }] },
       ],
     })
+    apiMock.getSystemSettings.mockResolvedValue(DEFAULT_SETTINGS)
+    window.localStorage.clear()
   })
 
   afterEach(async () => {
@@ -346,6 +350,7 @@ describe('AccessPage', () => {
       root.unmount()
     })
     container.remove()
+    window.localStorage.clear()
     vi.restoreAllMocks()
     vi.clearAllMocks()
   })
@@ -446,23 +451,23 @@ describe('AccessPage', () => {
     await flushPromises()
     await clickButton(container,'Inspect account')
     expect(container.textContent).toContain('Account is no longer available')
-    expect(container.querySelector('aside')).toBeNull()
+    expect(container.querySelector('.access-inspector')).toBeNull()
     apiMock.listAuthServiceAccounts.mockResolvedValue({service_accounts:[{id:'svc-later',name:'Later account',active:true,global_roles:['viewer'],scopes:['results:read']}],count:1})
     await clickButton(container,'Retry access review')
     await flushPromises()
     await clickButton(container,'Inspect account')
-    expect(container.querySelector('aside')?.textContent).toContain('Later account')
+    expect(container.querySelector('.access-inspector')?.textContent).toContain('Later account')
   })
 
   it('hides existing identities on creation and exposes permission selections', async () => {
     await act(async () => root.render(<AccessPage projects={projects} domains={domains} canManageUserLifecycle canManageUserBindings canManageServiceAccounts canViewUserActivity authMode="local" />))
     await flushPromises()
     await clickButton(container,'Onboard users')
-    expect(container.querySelector('aside')).toBeNull()
+    expect(container.querySelector('.access-inspector')).toBeNull()
     expect(container.textContent).toContain('does not create a new local login')
     await clickButton(container,'Service accounts',true)
     await clickButton(container,'Create service account')
-    expect(container.querySelector('aside')).toBeNull()
+    expect(container.querySelector('.access-inspector')).toBeNull()
     expect(container.querySelectorAll('button[aria-pressed]').length).toBeGreaterThan(0)
     expect(container.querySelector('select[aria-label="Role for Checkout"]')).not.toBeNull()
     expect(container.textContent).toContain('Rotation interval (days)')
@@ -483,7 +488,7 @@ describe('AccessPage', () => {
     await clickButton(container,'Inspect user')
     await flushPromises()
     expect(apiMock.getAuthUser).toHaveBeenCalledWith('review-user')
-    expect(container.querySelector('aside')?.textContent).toContain('Review Target')
+    expect(container.querySelector('.access-inspector')?.textContent).toContain('Review Target')
   })
 
   it('explains genuinely empty user scope without suggesting nonexistent filters', async () => {
@@ -1353,8 +1358,8 @@ describe('AccessPage', () => {
     expect(inspector?.textContent).toContain('User Details')
     expect(document.activeElement).toBe(inspector?.querySelector('h3'))
     expect(aliceButton.closest('td')?.hasAttribute('aria-label')).toBe(false)
-    await act(async () => inspector?.querySelector<HTMLButtonElement>('[aria-label="Collapse user details"]')?.click())
-    expect(container.querySelector('[aria-label="Expand user details"]')).not.toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Collapse right sidebar"]')?.click())
+    expect(container.querySelector('[aria-label="Expand right sidebar"]')).not.toBeNull()
     await act(async () => aliceButton.click())
     // Collapsing unmounted the inspector; selecting the user opens a new one.
     const reopened = container.querySelector<HTMLElement>('aside[aria-label="Selected user details"]')
@@ -2041,5 +2046,133 @@ describe('AccessPage', () => {
         Reflect.deleteProperty(navigator, 'clipboard')
       }
     }
+  })
+
+  it('integrates AccessRightRail (Details -> Help -> Configured jump) and skips getSystemSettings without canManageSystem', async () => {
+    const onDestinationChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts
+          canManageSystem={false}
+          onDestinationChange={onDestinationChange}
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(apiMock.getSystemSettings).not.toHaveBeenCalled()
+
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts
+          canManageSystem={true}
+          onDestinationChange={onDestinationChange}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(apiMock.getSystemSettings).toHaveBeenCalledTimes(1)
+
+    const rail = container.querySelector('[data-testid="access-right-rail"]')!
+    expect(rail).toBeTruthy()
+    const searchInput = container.querySelector<HTMLInputElement>('input[placeholder="name, email, role, scope"]')!
+    await act(async () => {
+      searchInput.focus()
+      searchInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('User Directory Filters')
+
+    const aliceButton = findButton(container, 'Alice Admin')!
+    await act(async () => { aliceButton.click() })
+    const tabs = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs.find(t => t.textContent?.trim() === 'Details')?.getAttribute('aria-selected')).toBe('true')
+
+    const configuredTab = tabs.find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const authJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="auth.mode"] button.settings-configured-jump')!
+    await act(async () => { authJump.click() })
+    expect(onDestinationChange).toHaveBeenCalledWith('authentication', 'field-jump:auth.mode')
+
+    // Jumping to Access review queue switches view, highlights row, shows Help, and focuses heading.
+    const reviewJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="access.identity.review"] button.settings-configured-jump')!
+    await act(async () => { reviewJump.click() })
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(container.querySelector('[data-access-section-heading="review"]'))
+    expect(rail.querySelector('[data-setting-entry="access.identity.review"]')?.classList.contains('selected')).toBe(true)
+    const helpTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(t => t.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('access.identity.review')
+  })
+
+  it('avoids false Unsaved badges on untouched account expiry/rotation edits and clears field help on Cancel', async () => {
+    apiMock.listAuthServiceAccounts.mockResolvedValue({
+      service_accounts: [
+        {
+          id: 'svc-exp',
+          name: 'Expiring CI',
+          description: 'Has expiration, zero rotation',
+          active: true,
+          global_roles: ['viewer'],
+          project_roles: { 'project-1': ['editor'] },
+          scopes: ['tests:run'],
+          expires_at: '2027-06-01T12:00:00Z',
+          rotation_interval_days: 0,
+          created_at: '2026-05-16T00:00:00Z',
+          updated_at: '2026-05-18T00:00:00Z',
+        },
+      ],
+      count: 1,
+    })
+
+    await act(async () => {
+      root.render(
+        <AccessPage
+          accessView="accounts"
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts
+        />,
+      )
+    })
+    await flushPromises()
+
+    await clickScopedButton(container.querySelector('.access-accounts-table')!, 'Edit')
+    const rail = container.querySelector('[data-testid="access-right-rail"]')!
+    const expiryInput = container.querySelector<HTMLInputElement>('[data-setting-field="access.accounts.expires_at"] input')!
+    await act(async () => {
+      expiryInput.focus()
+      expiryInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('access.accounts.expires_at')
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).not.toContain('Unsaved')
+
+    const rotationInput = container.querySelector<HTMLInputElement>('[data-setting-field="access.accounts.rotation_days"] input')!
+    await act(async () => {
+      rotationInput.focus()
+      rotationInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('Not scheduled')
+    expect(rail.querySelector('[data-testid="settings-field-help"]')?.textContent).not.toContain('Unsaved')
+
+    await clickScopedButton(container.querySelector('#access-account-editor')!, 'Cancel')
+    expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
+    expect(rail.querySelector('[data-testid="settings-panel-help"]')).toBeTruthy()
   })
 })

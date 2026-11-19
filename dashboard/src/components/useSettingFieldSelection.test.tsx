@@ -112,4 +112,40 @@ describe('useSettingFieldSelection', () => {
     strayParent.remove()
     expect(spy).not.toHaveBeenCalled()
   })
+
+  it('delegates target resolution to a custom 3rd resolveTarget callback when supplied', () => {
+    const selected: SelectedSettingTarget[] = []
+    const customResolver = vi.fn((target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return null
+      const attr = target.closest<HTMLElement>('[data-custom-key]')?.dataset.customKey
+      return attr ? { key: attr } : null
+    })
+
+    function CustomResolverHarness() {
+      const { callbackRef } = useSettingFieldSelection(
+        target => selected.push(target),
+        'p0',
+        customResolver,
+      )
+      return (
+        <div ref={callbackRef}>
+          <div data-custom-key="access.users.filters">
+            <input aria-label="Custom field" />
+          </div>
+        </div>
+      )
+    }
+
+    act(() => {
+      root.render(<CustomResolverHarness />)
+    })
+
+    const input = host.querySelector<HTMLInputElement>('input')!
+    act(() => {
+      input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+
+    expect(customResolver).toHaveBeenCalledWith(input, 'p0')
+    expect(selected).toContainEqual({ key: 'access.users.filters' })
+  })
 })

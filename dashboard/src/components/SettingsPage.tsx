@@ -139,6 +139,9 @@ import { useFleetApi } from '../hooks/api/useFleetApi'
 import type { FleetPool } from '../types/fleet'
 import { reconcileSettingsProjectSnapshots } from './settingsProjectCatalog'
 import FeatureAccessPanel, { type FeatureAccessController } from './FeatureAccessPanel'
+import type { AccessView } from './accessDestinations'
+import { isAccessWorkspaceView, resolveAccessFieldFromEventTarget, type DomainFeaturesSummary } from './accessHelpCatalog'
+import AccessRightRail, { ACCESS_RIGHT_RAIL_COLLAPSED_KEY } from './AccessRightRail'
 import { type ConfiguredSettingEntry } from './settingsConfiguredSummaryModel'
 import { type SelectedSettingTarget } from './settingsHelpCatalog'
 import SettingsRightRail from './SettingsRightRail'
@@ -315,6 +318,7 @@ interface SettingsPageProps {
   returnTo?: string
   currentHash?: string
   accessCounts?: AccessNavigationCounts
+  onOpenAccessView?: (view: AccessView) => void
   onOpenServiceAccounts?: () => void
   onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   focusRequest?: { destination: string; control: string } | null
@@ -345,6 +349,7 @@ export default function SettingsPage({
   returnTo: returnToProp,
   currentHash,
   accessCounts,
+  onOpenAccessView,
   onOpenServiceAccounts,
   onDestinationChange,
   focusRequest,
@@ -510,6 +515,10 @@ export default function SettingsPage({
   const [rightRailCollapsed, setRightRailCollapsed] = useState(
     () => readStoredString('apexload.settings.rightRailCollapsed') === 'true',
   )
+  const [accessRightRailCollapsed, setAccessRightRailCollapsed] = useState(
+    () => readStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY) === 'true',
+  )
+  const [featureAccessSummary, setFeatureAccessSummary] = useState<DomainFeaturesSummary | undefined>(undefined)
   const [selectedFieldTarget, setSelectedFieldTarget] = useState<SelectedSettingTarget | null>(null)
   const lastRequestedJumpRef = useRef<ConfiguredSettingEntry | null>(null)
   useEffect(() => {
@@ -3098,9 +3107,19 @@ export default function SettingsPage({
   const { callbackRef: settingsMainCallbackRef, elementRef: settingsMainRef } = useSettingFieldSelection(
     handleSelectSettingField,
     fieldIdPrefix,
+    accessSettings ? resolveAccessFieldFromEventTarget : undefined,
   )
 
+  const activeRightRailCollapsed = accessSettings ? accessRightRailCollapsed : rightRailCollapsed
   const toggleRightRailCollapsed = () => {
+    if (accessSettings) {
+      setAccessRightRailCollapsed((previous) => {
+        const next = !previous
+        writeStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY, String(next))
+        return next
+      })
+      return
+    }
     setRightRailCollapsed((previous) => {
       const next = !previous
       writeStoredString('apexload.settings.rightRailCollapsed', String(next))
@@ -3152,7 +3171,52 @@ export default function SettingsPage({
     const target = focusRequest || searchFocusTarget
     if (!target || currentDestination.id !== target.destination) return
     setMobileNavOpen(false)
+    if (target.control.startsWith('field-jump:')) {
+      if (
+        effectiveAuthAccessLoading
+        || (loading && currentDestination.scope === 'deployment')
+        || (currentDestination.id === 'features' && canManageSystem && (!featureAccessSummary || featureAccessSummary.loading))
+      ) {
+        return
+      }
+      const fieldKey = target.control.slice('field-jump:'.length)
+      const domSelector = fieldKey === 'features.toggle'
+        ? '#settings-section-feature-access [data-setting-field="features.domain"] select, #settings-section-feature-access [data-setting-field="features.toggle"] input[type="checkbox"]'
+        : fieldKey === 'project.redaction_rules'
+          ? '[data-setting-field="project.redaction_rules"] .project-redaction-rule-list input, [data-setting-field="project.redaction_rules"] > .settings-inline-actions button'
+          : fieldKey === 'access.governance.roles'
+            ? '#settings-governance-panel-service-account-apis button'
+            : fieldKey === 'access.governance.audit'
+              ? '#settings-governance-panel-recent-audit-events input[aria-label="Audit action"]'
+              : undefined
+      setSelectedFieldTarget({ key: fieldKey })
+      const frame = requestAnimationFrame(() => {
+        focusConfiguredEntry({
+          id: fieldKey,
+          key: fieldKey,
+          label: fieldKey,
+          destinationId: currentDestination.id,
+          destinationTitle: currentDestination.title,
+          focusFieldId: domSelector ? undefined : fieldKey,
+          domSelector,
+          valueText: '',
+          unsaved: false,
+          nonDefault: false,
+          canJump: true,
+        })
+        setSearchFocusTarget(null)
+        onFocusHandled?.()
+      })
+      return () => cancelAnimationFrame(frame)
+    }
     if (target.control.startsWith('configured-jump:')) {
+      if (
+        effectiveAuthAccessLoading
+        || (loading && currentDestination.scope === 'deployment')
+        || (currentDestination.id === 'features' && canManageSystem && (!featureAccessSummary || featureAccessSummary.loading))
+      ) {
+        return
+      }
       const jumpId = target.control.slice('configured-jump:'.length)
       const jumpEntry = lastRequestedJumpRef.current?.id === jumpId ? lastRequestedJumpRef.current : null
       if (jumpEntry) {
@@ -3182,7 +3246,19 @@ export default function SettingsPage({
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [currentDestination.id, searchFocusTarget, focusRequest, onFocusHandled, focusConfiguredEntry])
+  }, [
+    canManageSystem,
+    currentDestination.id,
+    currentDestination.scope,
+    currentDestination.title,
+    effectiveAuthAccessLoading,
+    featureAccessSummary,
+    focusConfiguredEntry,
+    focusRequest,
+    loading,
+    onFocusHandled,
+    searchFocusTarget,
+  ])
 
   const locationKey = [
     currentDestination.id,
@@ -3201,7 +3277,7 @@ export default function SettingsPage({
     const isActiveConfiguredJump = Boolean(
       activeTarget
       && activeTarget.destination === currentDestination.id
-      && activeTarget.control.startsWith('configured-jump:'),
+      && (activeTarget.control.startsWith('configured-jump:') || activeTarget.control.startsWith('field-jump:')),
     )
     if (locationChanged && !isActiveConfiguredJump) {
       setSelectedFieldTarget(null)
@@ -3209,6 +3285,18 @@ export default function SettingsPage({
   }, [locationKey, currentDestination.id, focusRequest, searchFocusTarget])
 
   const handleJumpToSetting = (entry: ConfiguredSettingEntry) => {
+    if (isAccessWorkspaceView(entry.destinationId)) {
+      lastRequestedJumpRef.current = null
+      setMobileNavOpen(false)
+      if (onOpenAccessView) {
+        onOpenAccessView(entry.destinationId)
+      } else if (entry.destinationId === 'accounts' && onOpenServiceAccounts) {
+        onOpenServiceAccounts()
+      } else {
+        onNavigate?.('access')
+      }
+      return
+    }
     if (entry.destinationId === currentDestination.id) {
       lastRequestedJumpRef.current = null
       setMobileNavOpen(false)
@@ -3360,7 +3448,7 @@ export default function SettingsPage({
       </div>
 
       {/* Narrow viewports collapse Settings sections behind an accessible disclosure toggle. */}
-      <div className={`settings-tabbed-layout has-settings-right-rail${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
+      <div className={`settings-tabbed-layout has-settings-right-rail${activeRightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
         {accessSettings && (
           <AccessNavigation
             currentSetting={destinationId}
@@ -4482,7 +4570,7 @@ export default function SettingsPage({
                   aria-labelledby="settings-governance-tab-service-account-apis"
                   hidden={activeGovernanceSubsection !== 'service-account-apis'}
                 >
-                  <div className="settings-group">
+                  <div className="settings-group" data-setting-field="access.governance.roles">
                     <div className="settings-subsection">
                       <div className="settings-manager-summary">
                         <div className="setting-info">
@@ -4497,7 +4585,7 @@ export default function SettingsPage({
                           <span className="setting-desc">Use the dedicated Access page for CI, MCP, reporting, script import, and system automation key generation.</span>
                         </div>
                         <div className="settings-inline-actions">
-                          <button className="btn btn-primary" type="button" onClick={() => { if (onOpenServiceAccounts) onOpenServiceAccounts(); else onNavigate?.('access') }} disabled={!canManageServiceAccounts || (!onOpenServiceAccounts && !onNavigate)}>
+                          <button className="btn btn-primary" type="button" data-setting-field="access.governance.roles" onClick={() => { if (onOpenAccessView) onOpenAccessView('accounts'); else if (onOpenServiceAccounts) onOpenServiceAccounts(); else onNavigate?.('access') }} disabled={!canManageServiceAccounts || (!onOpenAccessView && !onOpenServiceAccounts && !onNavigate)}>
                             Open Access & API Keys
                           </button>
                         </div>
@@ -4585,7 +4673,7 @@ export default function SettingsPage({
                   hidden={activeGovernanceSubsection !== 'recent-audit-events'}
                 >
                   <div className="settings-group">
-                    <div className="settings-subsection">
+                    <div className="settings-subsection" data-setting-field="access.governance.audit">
                       <div className="settings-manager-summary">
                         <div className="setting-info">
                           <span className="setting-label">{destinationTitle('audit')}</span>
@@ -5216,6 +5304,7 @@ export default function SettingsPage({
             domains={domains}
             initialDomainId={activeDomain?.id}
             onDirtyChange={setFeatureAccessDirty}
+            onSummaryChange={setFeatureAccessSummary}
           />}
         </div>}
 
@@ -6604,55 +6693,87 @@ export default function SettingsPage({
             </button>
           </section>
         </div>
-        <SettingsRightRail
-          mode="workspace"
-          destinationId={currentDestination.id}
-          scopeLabel={destinationScopeLabel}
-          persistenceText={headingPersistenceHelpText}
-          accessText={rightRailAccessText}
-          selectedField={selectedFieldTarget}
-          onClearSelection={() => setSelectedFieldTarget(null)}
-          onJumpToSetting={handleJumpToSetting}
-          collapsed={rightRailCollapsed}
-          onToggleCollapsed={toggleRightRailCollapsed}
-          theme={theme}
-          authStatus={authStatus}
-          canManageSystem={canManageSystem}
-          settings={settings}
-          savedSettings={savedSettings}
-          capacityFieldDrafts={capacityFieldDrafts}
-          loading={loading}
-          loadFailed={loadFailed}
-          selectedDomain={selectedDomain}
-          domainDraftName={domainDraftName}
-          domainDraftDescription={domainDraftDescription}
-          selectedProject={selectedProject}
-          projects={projects}
-          fleetPools={fleetPools}
-          projectDraftName={projectDraftName}
-          projectDraftMaxConcurrentTests={projectDraftMaxConcurrentTests}
-          projectDraftMaxVUsers={projectDraftMaxVUsers}
-          projectDraftMaxVUsersPerTest={projectDraftMaxVUsersPerTest}
-          projectDraftMaxTestDurationMinutes={projectDraftMaxTestDurationMinutes}
-          projectDraftRules={projectDraftRules}
-          poolQuotaDraftDirty={poolQuotaDraftDirty}
-          projectDraftGitHubEnabled={projectDraftGitHubEnabled}
-          projectDraftGitHubAllowedRepos={projectDraftGitHubAllowedRepos}
-          projectDraftGitHubAllowedBranches={projectDraftGitHubAllowedBranches}
-          projectDraftGitHubPathTemplate={projectDraftGitHubPathTemplate}
-          projectDraftGitHubDefaultRepo={projectDraftGitHubDefaultRepo}
-          projectDraftGitHubDefaultBranch={projectDraftGitHubDefaultBranch}
-          projectDraftGitHubSyncDirectory={projectDraftGitHubSyncDirectory}
-          projectDraftGitHubAutomationIdentity={projectDraftGitHubAutomationIdentity}
-          projectDraftGitHubAppInstallation={projectDraftGitHubAppInstallation}
-          projectDraftGitHubRequirePR={projectDraftGitHubRequirePR}
-          projectDraftGitHubAllowDirect={projectDraftGitHubAllowDirect}
-          projectDraftGitHubAllowImport={projectDraftGitHubAllowImport}
-          projectDraftGitHubAllowPush={projectDraftGitHubAllowPush}
-          projectDraftGitHubBulkSync={projectDraftGitHubBulkSync}
-          projectDraftGitHubAutoSync={projectDraftGitHubAutoSync}
-          projectDraftGitHubChecks={projectDraftGitHubChecks}
-        />
+        {accessSettings ? (
+          <AccessRightRail
+            hasDetailsTab={false}
+            destinationId={currentDestination.id}
+            scopeLabel={destinationScopeLabel}
+            persistenceText={headingPersistenceHelpText}
+            accessText={rightRailAccessText}
+            selectedField={selectedFieldTarget}
+            onClearSelection={() => setSelectedFieldTarget(null)}
+            onJumpToSetting={handleJumpToSetting}
+            collapsed={activeRightRailCollapsed}
+            onToggleCollapsed={toggleRightRailCollapsed}
+            authStatus={authStatus}
+            canManageSystem={canManageSystem}
+            canAccessSecurityPolicies={true}
+            canManageProjects={canManageProjects}
+            canUseUsers={!effectiveAuthAccessLoading && (canManageSystem || capabilityAllowed('manage_users') || capabilityAllowed('manage_user_bindings'))}
+            canManageUserLifecycle={!effectiveAuthAccessLoading && (canManageSystem || capabilityAllowed('manage_users'))}
+            canManageServiceAccounts={canManageServiceAccounts}
+            accessCounts={accessCounts}
+            settings={!effectiveAuthAccessLoading && !canManageSystem && loadFailed ? undefined : settings}
+            savedSettings={!effectiveAuthAccessLoading && !canManageSystem && loadFailed ? undefined : savedSettings}
+            loading={effectiveAuthAccessLoading ? true : (!canManageSystem && loadFailed ? false : loading)}
+            loadFailed={effectiveAuthAccessLoading ? false : (!canManageSystem && loadFailed ? false : loadFailed)}
+            selectedDomain={selectedDomain}
+            selectedProject={selectedProject}
+            projectDraftRules={projectDraftRules}
+            featureSummary={featureAccessSummary}
+            auditEventCount={auditEvents.length}
+          />
+        ) : (
+          <SettingsRightRail
+            mode="workspace"
+            destinationId={currentDestination.id}
+            scopeLabel={destinationScopeLabel}
+            persistenceText={headingPersistenceHelpText}
+            accessText={rightRailAccessText}
+            selectedField={selectedFieldTarget}
+            onClearSelection={() => setSelectedFieldTarget(null)}
+            onJumpToSetting={handleJumpToSetting}
+            collapsed={activeRightRailCollapsed}
+            onToggleCollapsed={toggleRightRailCollapsed}
+            theme={theme}
+            authStatus={authStatus}
+            canManageSystem={canManageSystem}
+            settings={settings}
+            savedSettings={savedSettings}
+            capacityFieldDrafts={capacityFieldDrafts}
+            loading={loading}
+            loadFailed={loadFailed}
+            selectedDomain={selectedDomain}
+            domainDraftName={domainDraftName}
+            domainDraftDescription={domainDraftDescription}
+            selectedProject={selectedProject}
+            projects={projects}
+            fleetPools={fleetPools}
+            projectDraftName={projectDraftName}
+            projectDraftMaxConcurrentTests={projectDraftMaxConcurrentTests}
+            projectDraftMaxVUsers={projectDraftMaxVUsers}
+            projectDraftMaxVUsersPerTest={projectDraftMaxVUsersPerTest}
+            projectDraftMaxTestDurationMinutes={projectDraftMaxTestDurationMinutes}
+            projectDraftRules={projectDraftRules}
+            poolQuotaDraftDirty={poolQuotaDraftDirty}
+            projectDraftGitHubEnabled={projectDraftGitHubEnabled}
+            projectDraftGitHubAllowedRepos={projectDraftGitHubAllowedRepos}
+            projectDraftGitHubAllowedBranches={projectDraftGitHubAllowedBranches}
+            projectDraftGitHubPathTemplate={projectDraftGitHubPathTemplate}
+            projectDraftGitHubDefaultRepo={projectDraftGitHubDefaultRepo}
+            projectDraftGitHubDefaultBranch={projectDraftGitHubDefaultBranch}
+            projectDraftGitHubSyncDirectory={projectDraftGitHubSyncDirectory}
+            projectDraftGitHubAutomationIdentity={projectDraftGitHubAutomationIdentity}
+            projectDraftGitHubAppInstallation={projectDraftGitHubAppInstallation}
+            projectDraftGitHubRequirePR={projectDraftGitHubRequirePR}
+            projectDraftGitHubAllowDirect={projectDraftGitHubAllowDirect}
+            projectDraftGitHubAllowImport={projectDraftGitHubAllowImport}
+            projectDraftGitHubAllowPush={projectDraftGitHubAllowPush}
+            projectDraftGitHubBulkSync={projectDraftGitHubBulkSync}
+            projectDraftGitHubAutoSync={projectDraftGitHubAutoSync}
+            projectDraftGitHubChecks={projectDraftGitHubChecks}
+          />
+        )}
       </div>
 
       <SettingsConfirmDialog open={Boolean(confirmDeleteDomain)} title="Delete Domain" confirmLabel={domainDeleteBusy ? 'Deleting…' : 'Delete Domain'} confirmDisabled={domainDeleteBusy || !canManageDomains} onCancel={() => { if (!domainDeleteBusy) setConfirmDeleteDomain(null) }} onConfirm={() => { if (confirmDeleteDomain) void deleteDomain(confirmDeleteDomain) }}>

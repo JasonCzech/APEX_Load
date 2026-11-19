@@ -160,4 +160,47 @@ describe('FeatureAccessPanel', () => {
     })
     expect(Array.from(table!.querySelectorAll('tbody tr')).map(row => row.querySelector('.feature-access-name')?.textContent)).toEqual(['Imported Collections & Scripts'])
   })
+
+  it('reports loading: true immediately on initial mount and domain switch before getDomainFeatures resolves', async () => {
+    let resolveFirst!: (value: DomainFeaturePolicy) => void
+    let resolveSecond!: (value: DomainFeaturePolicy) => void
+    repositoryApiMock.getDomainFeatures
+      .mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveSecond = resolve }))
+
+    const summaries: Array<{ domainId: string; loading: boolean }> = []
+    const domains = [
+      { id: 'domain-a', name: 'Domain A', created_at: '', updated_at: '' },
+      { id: 'domain-b', name: 'Domain B', created_at: '', updated_at: '' },
+    ]
+
+    await act(async () => {
+      root.render(
+        <FeatureAccessPanel
+          domains={domains}
+          onSummaryChange={summary => summaries.push({ domainId: summary.domainId, loading: summary.loading })}
+        />,
+      )
+    })
+
+    expect(summaries.length).toBeGreaterThan(0)
+    expect(summaries.every(s => s.loading)).toBe(true)
+
+    await act(async () => { resolveFirst(policy) })
+    await flush()
+    expect(summaries[summaries.length - 1]).toEqual({ domainId: 'domain-a', loading: false })
+
+    const domainSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Feature policy domain"]')!
+    await act(async () => {
+      domainSelect.value = 'domain-b'
+      domainSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(summaries.slice(summaries.findIndex(s => s.domainId === 'domain-b')).every(s => s.loading)).toBe(true)
+
+    await act(async () => {
+      resolveSecond({ ...policy, domain_id: 'domain-b' })
+    })
+    await flush()
+    expect(summaries[summaries.length - 1]).toEqual({ domainId: 'domain-b', loading: false })
+  })
 })

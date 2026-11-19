@@ -92,6 +92,8 @@ const repositoryApiMock = {
   createDomain: vi.fn(),
   updateDomain: vi.fn(),
   deleteDomain: vi.fn(),
+  getDomainFeatures: vi.fn(),
+  updateDomainFeatures: vi.fn(),
 }
 
 const applicationContextMock = {
@@ -716,6 +718,15 @@ describe('SettingsPage', () => {
     repositoryApiMock.createDomain.mockResolvedValue({ domain: retailDomain, application_repository: { id: 'repo-retail', domain_id: retailDomain.id, name: 'Application Repository', created_at: '', updated_at: '' }, default_category: { id: 'category-retail', domain_id: retailDomain.id, repository_id: 'repo-retail', name: 'Uncategorized', created_at: '', updated_at: '' } })
     repositoryApiMock.updateDomain.mockResolvedValue(retailDomain)
     repositoryApiMock.deleteDomain.mockResolvedValue({ deleted: retailDomain.id })
+    repositoryApiMock.getDomainFeatures.mockResolvedValue({
+      domain_id: 'default',
+      revision: 'feat-rev-1',
+      disabled_feature_ids: [],
+      categories: [{ id: 'authoring', name: 'Authoring' }],
+      features: [
+        { id: 'openapi', name: 'OpenAPI import', category: 'authoring', description: 'Import OpenAPI specs' },
+      ],
+    })
     seedProjectCatalog([
         {
           id: 'project-1',
@@ -7851,6 +7862,266 @@ describe('SettingsPage', () => {
     await act(async () => { findButton('Discard Changes')!.click() })
     expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
     expect(rail.querySelector('[data-testid="settings-panel-help"]')).toBeTruthy()
+  })
+
+  it('mounts AccessRightRail on accessSettings views, handles field-jump after load, and dispatches onOpenAccessView', async () => {
+    window.localStorage.setItem('apexload.access.rightRailTab', 'details')
+    const onOpenAccessView = vi.fn()
+    const onFocusHandled = vi.fn()
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="authentication"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          onOpenAccessView={onOpenAccessView}
+          accessCounts={{ users: 9, accounts: 3 }}
+          focusRequest={{ destination: 'authentication', control: 'field-jump:auth.mode' }}
+          onFocusHandled={onFocusHandled}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    expect(accessRail).toBeTruthy()
+    expect(container.querySelector('[data-testid="settings-right-rail"]')).toBeNull()
+
+    const tabs = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs.map(t => t.textContent?.replace(/\d+$/, '').trim())).toEqual(['Help', 'Configured'])
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    expect(onFocusHandled).toHaveBeenCalled()
+    expect(document.activeElement).toBe(findSettingSelect(container, 'Access Control Mode'))
+    expect(accessRail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('auth.mode')
+
+    const collapseBtn = accessRail.querySelector<HTMLButtonElement>('button[aria-label="Collapse right sidebar"]')!
+    await act(async () => { collapseBtn.click() })
+    expect(window.localStorage.getItem('apexload.access.rightRailCollapsed')).toBe('true')
+    expect(window.localStorage.getItem('apexload.settings.rightRailCollapsed')).toBeNull()
+
+    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand right sidebar"]')!
+    await act(async () => { expandBtn.click() })
+
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="access-right-rail"] [role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const usersJump = container.querySelector<HTMLButtonElement>('[data-testid="access-right-rail"] [data-setting-entry="access.identity.users"] button.settings-configured-jump')!
+    await act(async () => { usersJump.click() })
+    expect(onOpenAccessView).toHaveBeenCalledWith('users')
+  })
+
+  it('omits 403 deployment load errors in AccessRightRail for project admins and keeps Access review queue with manage_users', async () => {
+    apiMock.getSystemSettings.mockRejectedValue(new Error('Forbidden'))
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="redaction"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'padmin', display_name: 'Project Admin', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+
+    expect(accessRail.textContent).not.toContain('Deployment settings could not be loaded')
+    expect(accessRail.querySelector('[data-setting-entry="auth.mode"]')?.textContent).toContain('Native OIDC')
+    expect(accessRail.querySelector('[data-setting-entry="access.identity.review"]')).toBeTruthy()
+
+    // Clicking a disabled deployment field <label> on Authentication must also show runtime authStatus.mode in Help rather than DEFAULT_SETTINGS ('Dev Bypass').
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="authentication"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'padmin', display_name: 'Project Admin', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="access-right-rail"] [role="tab"]'))
+      .find(t => t.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    const authModeLabel = Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(el => el.textContent?.includes('Access Control Mode'))!
+    expect(authModeLabel).toBeTruthy()
+    await act(async () => {
+      authModeLabel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const fieldHelp = container.querySelector('[data-testid="settings-field-help"]')!
+    expect(fieldHelp.textContent).toContain('auth.mode')
+    expect(fieldHelp.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('Native OIDC')
+    expect(fieldHelp.textContent).not.toContain('Current value: Dev Bypass')
+  })
+
+  it('defers field-jump focus until delayed getAuthEffectiveAccess and FeatureAccessPanel loading finish, and focuses Audit action on Configured jump', async () => {
+    let resolveAccess!: (value: unknown) => void
+    const delayedAccess = new Promise(resolve => { resolveAccess = resolve })
+    apiMock.getAuthEffectiveAccess.mockReturnValue(delayedAccess)
+
+    const onFocusHandledFeatures = vi.fn()
+    function ControlledFeaturesAndAuditHarness() {
+      const [dest, setDest] = useState('features')
+      const [req, setReq] = useState<{ destination: string; control: string } | null>({
+        destination: 'features',
+        control: 'field-jump:features.toggle',
+      })
+      return (
+        <SettingsPage
+          destinationId={dest}
+          theme="dark"
+          onThemeChange={vi.fn()}
+          focusRequest={req}
+          onDestinationChange={(nextDest, control) => {
+            setDest(nextDest)
+            setReq(control ? { destination: nextDest, control } : null)
+          }}
+          onFocusHandled={() => {
+            onFocusHandledFeatures()
+            setReq(null)
+          }}
+        />
+      )
+    }
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <ControlledFeaturesAndAuditHarness />)
+    })
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(onFocusHandledFeatures).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [
+              { id: 'manage_system', label: 'Manage system', allowed: true, grant_source: 'global' },
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'global' },
+              { id: 'view_audit', label: 'View audit', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+
+    expect(onFocusHandledFeatures).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(container.querySelector('#settings-section-feature-access [data-setting-field="features.domain"] select'))
+
+    // Jumping to Governance audit in Configured focuses the Audit action input and opens its field help.
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const auditJump = accessRail.querySelector<HTMLButtonElement>('[data-setting-entry="access.governance.audit"] button.settings-configured-jump')!
+    await act(async () => { auditJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(container.querySelector('#settings-governance-panel-recent-audit-events input[aria-label="Audit action"]'))
+
+    const helpTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    expect(accessRail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('access.governance.audit')
+
+    // Delayed getAuthEffectiveAccess on project.redaction_rules with 0 custom rules also waits before focusing Add Rule.
+    seedProjectCatalog([{ id: 'project-1', name: 'Checkout', settings: {}, created_at: '', updated_at: '' }])
+    let resolveRedactionAccess!: (value: unknown) => void
+    apiMock.getAuthEffectiveAccess.mockReturnValue(new Promise(resolve => { resolveRedactionAccess = resolve }))
+    const onFocusHandledRedaction = vi.fn()
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="redaction-delayed"
+          destinationId="redaction"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          focusRequest={{ destination: 'redaction', control: 'field-jump:project.redaction_rules' }}
+          onFocusHandled={onFocusHandledRedaction}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(onFocusHandledRedaction).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveRedactionAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+
+    expect(onFocusHandledRedaction).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(findButton('Add Rule'))
   })
 })
 

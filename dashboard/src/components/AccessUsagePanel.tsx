@@ -14,11 +14,13 @@ export default function AccessUsagePanel({
   domains,
   activeProject,
   activeDomain,
+  onFilterSummaryChange,
 }: {
   projects: Project[]
   domains: Domain[]
   activeProject?: Project | null
   activeDomain?: Domain | null
+  onFilterSummaryChange?: (summary: string) => void
 }) {
   const api = useApi()
   const initial = {
@@ -39,6 +41,23 @@ export default function AccessUsagePanel({
   const [sort, setSort] = useState<'user' | 'runs' | 'vusers' | 'duration' | 'seconds'>('seconds')
   const [ascending, setAscending] = useState(false)
   const validation = activityDateError(draft.after, draft.before)
+  useEffect(() => {
+    if (!onFilterSummaryChange) return
+    const parts: string[] = []
+    if (filter.domain) {
+      parts.push(`Domain: ${domains.find(domain => domain.id === filter.domain)?.name || filter.domain}`)
+    }
+    if (filter.project) {
+      parts.push(`Project: ${projects.find(project => project.id === filter.project)?.name || filter.project}`)
+    }
+    if (filter.actor.trim()) {
+      parts.push(`Actor: ${filter.actor.trim()}`)
+    }
+    if (filter.after || filter.before) {
+      parts.push(`${filter.after || 'Any start'} to ${filter.before || 'Any end'}`)
+    }
+    onFilterSummaryChange(parts.length > 0 ? parts.join(' · ') : 'All recorded activity')
+  }, [domains, filter.actor, filter.after, filter.before, filter.domain, filter.project, onFilterSummaryChange, projects])
   useEffect(() => {
     let cancelled = false
     setData(null)

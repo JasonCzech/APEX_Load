@@ -327,20 +327,30 @@ const mib = (value) => value * 1024 * 1024
 // JS to 11.00 MiB raw / 3.22 MiB gzip and aggregate CSS to 1168 KiB raw /
 // 216 KiB gzip (~1.5-2% headroom), leaving every per-asset, route, and startup
 // guard unchanged.
+//
+// 2026-11-19 Access UX PR 1 + PR 2 (shell/RBAC fixes and unified AccessRightRail
+// companion across AccessPage and SettingsPage accessSettings views). The deferred
+// access/settings chunks measure JS 11,577,494 B (11.04 MiB) raw / 3,374,091 B
+// (3.22 MiB) gzip and CSS 1,188,275 B (1160.42 KiB) raw / 219,565 B (214.42 KiB)
+// gzip while Initial shell stays at 212,987 B (208.00 KiB <= 208 KiB), Scripts
+// library at 196.88 KiB (<= 238 KiB), and Test execution at 484.55 KiB (<= 520 KiB).
+// Recalibrate only the aggregate totals to 11.22 MiB raw / 3.28 MiB gzip JS and
+// 1182 KiB raw / 218 KiB gzip CSS (~1.5-2% headroom), leaving per-asset and all
+// route/startup guards unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.0),
-    maxTotalGzipBytes: mib(3.22),
+    maxTotalBytes: mib(11.22),
+    maxTotalGzipBytes: mib(3.28),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1168),
-    maxTotalGzipBytes: kib(216),
+    maxTotalBytes: kib(1182),
+    maxTotalGzipBytes: kib(218),
   }),
 })
 

@@ -145,7 +145,7 @@ test('Access review opens remediation and renders long identities at narrow widt
   await expect(page.locator('.access-inspector')).toContainText(name)
   await expect(page.getByPlaceholder('name, email, role, scope')).toHaveValue(subject)
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.getByRole('button', { name: 'Collapse user details', exact: true }).click()
+  await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
   const table = page.locator('.access-users-table')
   await expect.poll(() => table.evaluate(element => {
     const wrapper = element.closest('.access-table-wrap')!
@@ -162,4 +162,111 @@ test('Access review opens remediation and renders long identities at narrow widt
   const accountRow = page.locator('.access-review tbody tr').filter({ hasText: accountName })
   await accountRow.getByRole('button', { name: 'Inspect account', exact: true }).click()
   await expect(page.locator('.access-inspector')).toContainText(accountName)
+})
+
+test('Access right rail supports Details, contextual Help, Configured jumps, and responsive layouts', async ({
+  page,
+  request,
+}) => {
+  const workspace = await createWorkspace(request)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/#/access?accessView=users&${scopeQuery(workspace)}`)
+
+  const rail = page.getByTestId('access-right-rail')
+  await expect(rail).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Access administration' })
+  const main = page.locator('.section-layout-main')
+
+  // Wide desktop (1440x900): 3-column layout and viewport-bounded right rail.
+  await expect.poll(async () => {
+    const [navBox, mainBox, railBox] = await Promise.all([
+      nav.boundingBox(),
+      main.boundingBox(),
+      rail.boundingBox(),
+    ])
+    return Boolean(
+      navBox && mainBox && railBox
+      && navBox.x + navBox.width <= mainBox.x + 2
+      && mainBox.x + mainBox.width <= railBox.x + 2
+      && railBox.y + railBox.height <= 900,
+    )
+  }).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+
+  // Focusing a center control auto-switches Details -> Help and shows field guidance.
+  await page.getByPlaceholder('name, email, role, scope').click()
+  await expect(rail.getByRole('tab', { name: 'Help', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const fieldHelp = rail.getByTestId('settings-field-help')
+  await expect(fieldHelp).toBeVisible()
+  await expect(fieldHelp).toContainText('User Directory Filters')
+
+  await rail.getByRole('button', { name: 'Panel overview', exact: true }).click()
+  await expect(rail.getByTestId('settings-panel-help')).toContainText('Users')
+
+  // Clicking a table row switches Help back to Details.
+  await page.locator('.access-users-table tbody tr .access-row-primary').first().click()
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('#access-user-details')).toBeVisible()
+
+  // Cross-host jump from AccessPage Configured -> SettingsPage accessSettings Authentication view.
+  await rail.getByRole('tab', { name: /Configured/ }).click()
+  const configuredPanel = rail.getByTestId('settings-configured-panel')
+  await configuredPanel.getByRole('searchbox', { name: 'Filter configured access settings' }).fill('Access Control Mode')
+  await configuredPanel.locator('[data-setting-entry="auth.mode"] button.settings-configured-jump').click()
+
+  await expect(page).toHaveURL(/setting=authentication/)
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveCount(0)
+  await expect(rail.getByRole('tab', { name: /Configured/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByLabel('Access Control Mode', { exact: true })).toBeFocused()
+  await expect(configuredPanel.locator('[data-setting-entry="auth.mode"]')).toHaveClass(/selected/)
+  await rail.getByRole('tab', { name: 'Help', exact: true }).click()
+  await expect(rail.getByTestId('settings-field-help')).toContainText('auth.mode')
+
+  // Collapse persists across reload, then restore.
+  await rail.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  await expect(rail).toBeHidden()
+  await page.reload()
+  const restoreBtn = page.getByRole('button', { name: 'Expand right sidebar', exact: true })
+  await expect(restoreBtn).toBeVisible()
+  await restoreBtn.click()
+  await expect(rail).toBeVisible()
+
+  // Navigate back to Access Users view via the shared left nav and verify Details preference restores across !hasDetailsTab field selection.
+  await nav.getByRole('link', { name: /^Users\s+\d+/ }).click()
+  await expect(page).toHaveURL(/accessView=users/)
+  await expect(main).toBeVisible()
+  await page.locator('.access-users-table tbody tr .access-row-primary').first().click()
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('tab', { name: 'Onboard users', exact: true }).click()
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveCount(0)
+  await page.getByPlaceholder('oidc-subject-or-upstream-user').click()
+  await expect(rail.getByTestId('settings-field-help')).toContainText('access.users.subject')
+  await page.getByRole('tab', { name: 'Existing users', exact: true }).click()
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+
+  await nav.getByRole('link', { name: 'Authentication', exact: true }).click()
+  await expect(page).toHaveURL(/setting=authentication/)
+  await page.getByLabel('Access Control Mode', { exact: true }).focus()
+  await expect(rail.getByTestId('settings-field-help')).toContainText('auth.mode')
+  await nav.getByRole('link', { name: /^Users\s+\d+/ }).click()
+  await expect(page).toHaveURL(/accessView=users/)
+  await expect(rail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+
+  // Medium desktop (1200x900): left nav remains sticky beside main, right rail stacks below main.
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await expect.poll(async () => {
+    const [mainBox, railBox] = await Promise.all([main.boundingBox(), rail.boundingBox()])
+    return Boolean(mainBox && railBox && railBox.y >= mainBox.y + mainBox.height - 2)
+  }).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  // Narrow viewport (720x1000): single-column stack without horizontal document overflow.
+  await page.setViewportSize({ width: 720, height: 1000 })
+  await expect.poll(async () => {
+    const [mainBox, railBox] = await Promise.all([main.boundingBox(), rail.boundingBox()])
+    return Boolean(mainBox && railBox && railBox.y >= mainBox.y + mainBox.height - 2)
+  }).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

@@ -1,7 +1,7 @@
 import type { AccessNavigationCounts } from './AccessNavigation'
 import type { AccessView } from './accessDestinations'
 // Shared types for the Access page workspaces (extracted from AccessPage.tsx, A16).
-import { ApplicationRepository, Domain, Project, DashboardUserRoleScopeType } from '../types'
+import { ApplicationRepository, DashboardAuthStatus, Domain, Project, DashboardUserRoleScopeType } from '../types'
 
 export type AccessTab = 'users' | 'service_accounts' | 'activity'
 export type UserSubTab = 'existing' | 'onboard'
@@ -21,7 +21,9 @@ export type SortState<T extends string> = {
 export type AccessPageProps = {
   accessView?: AccessView
   onViewChange?: (view: AccessView) => void
+  onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   authMode?: string
+  authStatus?: DashboardAuthStatus
   projects: Project[]
   domains?: Domain[]
   applicationRepository?: ApplicationRepository | null
@@ -32,6 +34,8 @@ export type AccessPageProps = {
   canViewUserActivity: boolean
   canManageServiceAccounts: boolean
   canManageSystem?: boolean
+  canAccessSecurityPolicies?: boolean
+  canManageProjects?: boolean
   currentHash?: string
   summaryCounts?: AccessNavigationCounts
   onCountsChange?: (counts: AccessNavigationCounts) => void
