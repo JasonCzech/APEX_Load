@@ -624,7 +624,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   display: grid;
-  grid-template-columns: minmax(160px, 0.35fr) minmax(520px, 1fr) auto;
+  grid-template-columns: minmax(140px, 0.32fr) minmax(0, 1fr) auto;
   gap: 14px;
   align-items: center;
   padding: 14px;
@@ -1089,3 +1089,29 @@
 .access-flag-badge { white-space: nowrap; }
 .access-users-table.access-columns-compact { min-width: 760px; }
 .access-accounts-table.access-columns-compact { min-width: 860px; }
+.access-issued-close-confirm {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  justify-content: space-between;
+}
+.access-issued-close-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.access-account-management {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 12px;
+}
+@media (max-width: 820px) {
+  .access-issued-key-box {
+    grid-template-columns: 1fr;
+  }
+  .access-issued-key-box .access-copy-status {
+    grid-column: 1;
+    justify-self: start;
+  }
+}

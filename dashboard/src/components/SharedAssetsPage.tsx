@@ -7,7 +7,8 @@ import ObjectRepositoryPanel from './ObjectRepositoryPanel'
 import ProjectSecretsPanel from './ProjectSecretsPanel'
 import SavedBlocksPanel from './SavedBlocksPanel'
 import TestDataSection from './TestDataSection'
-import { DEFAULT_SHARED_ASSETS_SECTION, SHARED_ASSET_SECTIONS, sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
+import { DEFAULT_SHARED_ASSETS_SECTION, SHARED_ASSET_SECTIONS, sanitizeReturnToOrigin, sharedAssetsHref, sharedAssetsHrefWithReturn, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
+import { returnToOriginLabel } from './returnToOriginLabel'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 import './SharedAssetsPage.css'
 
@@ -25,7 +26,7 @@ export interface SharedAssetsPermissions {
  * Shared assets: what a project's scripts and scenarios share, one section
  * per kind, each editable as the viewer's role allows.
  */
-export default function SharedAssetsPage({ activeProject, applications = [], section, resourceId, kind, permissions }: {
+export default function SharedAssetsPage({ activeProject, applications = [], section, resourceId, kind, returnTo, currentHash, permissions }: {
   activeProject?: Project | null
   /** The project's applications, whose secrets override the project's. */
   applications?: Application[]
@@ -34,11 +35,24 @@ export default function SharedAssetsPage({ activeProject, applications = [], sec
   resourceId?: string
   /** Test data's filter on arrival. */
   kind?: TestDataKind
+  /** Originating Access or Settings address to offer a direct return link. */
+  returnTo?: string
+  /** Authoritative route hash from React router state (used before async window.location.hash sync). */
+  currentHash?: string
   permissions: SharedAssetsPermissions
 }) {
   const current = section ?? DEFAULT_SHARED_ASSETS_SECTION
   const entry = SHARED_ASSET_SECTIONS.find(item => item.id === current) ?? SHARED_ASSET_SECTIONS[0]
   const navRef = useSectionListKeys()
+  const activeHash = currentHash ?? (typeof window !== 'undefined' ? window.location.hash : '')
+  const validReturnTo = sanitizeReturnToOrigin(returnTo, 'shared-assets')
+  const returnHrefHash = useMemo(() => {
+    if (!validReturnTo) return ''
+    const params = new URLSearchParams(activeHash.split('?')[1] || '')
+    params.set('returnTo', validReturnTo)
+    return `#/shared-assets?${params}`
+  }, [activeHash, validReturnTo])
+  const returnLabel = returnToOriginLabel(validReturnTo)
   const contribution = useMemo(() => ({
     id: 'shared-assets',
     title: 'Shared assets',
@@ -53,7 +67,7 @@ export default function SharedAssetsPage({ activeProject, applications = [], sec
       <nav ref={navRef} className="section-nav shared-assets-navigation" aria-label="Shared assets">
         <div>
           <h3>Shared by scripts and scenarios</h3>
-          {SHARED_ASSET_SECTIONS.map(item => <a key={item.id} href={sharedAssetsHref(item.id)} aria-current={item.id === current ? 'page' : undefined}>{item.title}</a>)}
+          {SHARED_ASSET_SECTIONS.map(item => <a key={item.id} href={validReturnTo ? sharedAssetsHrefWithReturn(item.id, returnHrefHash) : sharedAssetsHref(item.id, undefined, activeHash)} aria-current={item.id === current ? 'page' : undefined}>{item.title}</a>)}
         </div>
       </nav>
       <section className="shared-assets-section" aria-labelledby="shared-assets-title" aria-describedby={entry.usage ? 'shared-assets-usage' : undefined}>
@@ -61,6 +75,13 @@ export default function SharedAssetsPage({ activeProject, applications = [], sec
         <header className="settings-task-heading">
           <h2 id="shared-assets-title" tabIndex={-1}>{entry.title}</h2>
         </header>
+        {validReturnTo && (
+          <p className="shared-assets-return">
+            <a className="btn btn-secondary btn-sm" href={validReturnTo}>
+              {returnLabel}
+            </a>
+          </p>
+        )}
         {entry.usage && <p id="shared-assets-usage" className="shared-assets-usage">{entry.usage}</p>}
         {!activeProject
           ? <p>Select a project to see what its scripts and scenarios share.</p>

@@ -244,4 +244,52 @@ describe('KeyboardShortcutProvider', () => {
     expect(onTrigger).toHaveBeenCalledTimes(1)
     expect(document.body.querySelector('[role="dialog"][aria-label="Command palette"]')).toBeNull()
   })
+
+  it('suppresses navigation, help, and palette shortcuts while a non-palette modal dialog is open', async () => {
+    const onNavigate = vi.fn()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <Publisher shortcuts={[{ id: 'dashboard', label: 'Dashboard', keys: 'g d', onTrigger: onNavigate }]} />
+          <div role="dialog" aria-modal="true" aria-label="Issued API key">
+            <button type="button">Copy key</button>
+          </div>
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    const copyButton = container.querySelector('button')!
+    copyButton.focus()
+
+    await act(async () => {
+      copyButton.dispatchEvent(keyboardEvent('g'))
+      copyButton.dispatchEvent(keyboardEvent('d'))
+      copyButton.dispatchEvent(keyboardEvent('?', { shiftKey: true }))
+      copyButton.dispatchEvent(keyboardEvent('k', { metaKey: true }))
+    })
+
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[aria-label="Command palette"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('Keyboard Shortcuts')
+  })
+
+  it('still lets Cmd+K toggle the command palette closed when the palette itself is open', async () => {
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <span>Ready</span>
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    await act(async () => {
+      window.dispatchEvent(keyboardEvent('k', { metaKey: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"][aria-label="Command palette"]')).not.toBeNull()
+
+    await act(async () => {
+      window.dispatchEvent(keyboardEvent('k', { metaKey: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"][aria-label="Command palette"]')).toBeNull()
+  })
 })

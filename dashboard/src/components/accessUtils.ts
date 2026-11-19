@@ -384,7 +384,7 @@ export function initialUserBindingDrafts(projects: Project[], domains: Domain[],
 
 export function userBindingDraftFromBinding(binding: DashboardUserRoleBinding): UserBindingForm {
   return {
-    id: binding.id,
+    id: binding.id || bindingSignature(binding),
     bindingID: binding.id,
     scopeType: binding.scope_type,
     scopeID: binding.scope_id || '',

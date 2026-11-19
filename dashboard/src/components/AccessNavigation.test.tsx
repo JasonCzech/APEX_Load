@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AccessNavigation from './AccessNavigation'
+import { accessHref } from './accessDestinations'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -23,6 +24,7 @@ describe('AccessNavigation', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
+    window.location.hash = ''
   })
 
   const entries = () => Array.from(container.querySelectorAll('nav[aria-label="Access administration"] :is(a, button)'))
@@ -67,10 +69,13 @@ describe('AccessNavigation', () => {
     expect(entries().find(entry => entry.textContent?.startsWith('Authentication'))?.tagName).toBe('A')
   })
 
-  it('says which policy entry leaves Access for Shared assets', async () => {
-    await act(async () => root.render(<AccessNavigation currentSetting="redaction" />))
+  it('says which policy entry leaves Access for Shared assets and prefers authoritative currentHash over stale window hash', async () => {
+    window.location.hash = '#/dashboard?projectId=stale-proj'
+    await act(async () => root.render(<AccessNavigation currentView="accounts" currentHash="#/access?accessView=accounts&projectId=p-1" />))
     const secrets = entries().find(entry => entry.textContent?.startsWith('Project secrets'))
     expect(secrets?.getAttribute('href')).toMatch(/^#\/shared-assets\?section=secrets/)
+    expect(secrets?.getAttribute('href')).toContain('returnTo=%23%2Faccess%3FaccessView%3Daccounts%26projectId%3Dp-1')
+    expect(secrets?.getAttribute('href')).toContain('projectId=p-1')
     expect(secrets?.querySelector('.settings-nav-elsewhere')?.textContent).toBe('Opens Shared assets')
     expect(entries().filter(entry => entry.querySelector('.settings-nav-elsewhere')).map(entry => entry.querySelector('span')?.textContent)).toEqual(['Project secrets'])
   })
@@ -81,5 +86,34 @@ describe('AccessNavigation', () => {
     expect(labels()).not.toContain('Users')
     expect(labels()).not.toContain('Service accounts')
     expect(labels()).not.toContain('Activity')
+  })
+
+  it('hides Domain feature policy when canManageDomainFeatures is false unless active', async () => {
+    await act(async () => root.render(<AccessNavigation currentView="users" canManageDomainFeatures={false} />))
+    expect(labels()).not.toContain('Domain feature policy')
+
+    await act(async () => root.render(<AccessNavigation currentSetting="features" canManageDomainFeatures={false} />))
+    expect(labels()).toContain('Domain feature policy')
+  })
+
+  it('uses authoritative currentHash for People links when onSelectView is omitted and stays SSR-safe in accessHref', async () => {
+    window.location.hash = '#/settings?setting=platform&projectId=stale-proj&applicationId=stale-app'
+    await act(async () => root.render(
+      <AccessNavigation
+        currentSetting="redaction"
+        currentHash="#/access?setting=redaction&projectId=p-new&applicationId=app-new"
+      />,
+    ))
+    const users = entries().find(entry => entry.textContent?.startsWith('Users'))
+    expect(users?.tagName).toBe('A')
+    expect(users?.getAttribute('href')).toBe('#/access?accessView=users&projectId=p-new&applicationId=app-new')
+
+    // Simulate SSR absence of window cleanly for accessHref.
+    vi.stubGlobal('window', undefined)
+    try {
+      expect(accessHref('accounts')).toBe('#/access?accessView=accounts')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

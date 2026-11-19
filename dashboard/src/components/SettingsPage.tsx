@@ -1,4 +1,6 @@
-import AccessNavigation from './AccessNavigation'
+import AccessNavigation, { type AccessNavigationCounts } from './AccessNavigation'
+import { sanitizeReturnToOrigin, sharedAssetsHref } from './sharedAssetsNavigation'
+import { returnToOriginLabel } from './returnToOriginLabel'
 import ELKConnectionsCard from './ELKConnectionsCard'
 import DynatraceConnectionsCard from './DynatraceConnectionsCard'
 import PrometheusConnectionsCard from './PrometheusConnectionsCard'
@@ -64,7 +66,6 @@ import EntitlementsPanel from './EntitlementsPanel'
 import EntitlementHeadroom from './EntitlementHeadroom'
 import ProjectPoolQuotasCard, { type ProjectPoolQuotasDraftController } from './ProjectPoolQuotasCard'
 import ProjectTelemetryEvidenceCard from './ProjectTelemetryEvidenceCard'
-import { sharedAssetsHref } from './sharedAssetsNavigation'
 import AnalysisPoliciesPanel from './analysisPolicies/AnalysisPoliciesPanel'
 import ProjectAnalysisSettingsPanel from './ProjectAnalysisSettingsPanel'
 import { listAllFleetPools } from './fleetCatalogModel'
@@ -312,6 +313,9 @@ interface SettingsPageProps {
   destinationId?: string
   resourceId?: string
   returnTo?: string
+  currentHash?: string
+  accessCounts?: AccessNavigationCounts
+  onOpenServiceAccounts?: () => void
   onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   focusRequest?: { destination: string; control: string } | null
   onFocusHandled?: () => void
@@ -339,6 +343,9 @@ export default function SettingsPage({
   destinationId,
   resourceId: resourceIdProp,
   returnTo: returnToProp,
+  currentHash,
+  accessCounts,
+  onOpenServiceAccounts,
   onDestinationChange,
   focusRequest,
   onFocusHandled,
@@ -365,7 +372,8 @@ export default function SettingsPage({
   const requestedReturn = hasDestinationNavigation
     ? (returnToProp || '')
     : (returnToProp ?? (new URLSearchParams(window.location.hash.split('?')[1] || '').get('returnTo') || ''))
-  const returnTo = /^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(requestedReturn) ? requestedReturn : ''
+  const ownerPage = accessSettings ? 'access' : 'settings'
+  const returnTo = sanitizeReturnToOrigin(requestedReturn, ownerPage)
   const [navigationSearch, setNavigationSearch] = useState('')
   const desktopSurface = isDesktopSurface()
   const api = useApi()
@@ -3356,7 +3364,10 @@ export default function SettingsPage({
         {accessSettings && (
           <AccessNavigation
             currentSetting={destinationId}
-            canViewPeople={effectiveAuthAccessLoading || canManageSystem || canManageServiceAccounts || capabilityAllowed('manage_users') || capabilityAllowed('manage_user_bindings') || capabilityAllowed('view_user_activity')}
+            currentHash={currentHash}
+            counts={accessCounts}
+            canViewPeople={!effectiveAuthAccessLoading && (canManageSystem || canManageServiceAccounts || capabilityAllowed('manage_users') || capabilityAllowed('manage_user_bindings') || capabilityAllowed('view_user_activity'))}
+            canManageDomainFeatures={!effectiveAuthAccessLoading && canManageSystem}
           />
         )}
         <button
@@ -3429,21 +3440,16 @@ export default function SettingsPage({
           {!effectiveAuthAccessLoading && !canManageSystem && currentDestination.scope === 'deployment' && (
             <p className="settings-notice" role="status">Read-only view: Current session can view deployment settings but cannot save global configuration changes.</p>
           )}
-          {accessSettings && !returnTo && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => selectDestination(canManageSystem ? 'platform' : canManageProjects ? 'projects' : canManageDomains ? 'domains' : 'preferences')}
-            >
-              Return to Settings
-            </button>
-          )}
           {hasUnsavedChanges && <section aria-label="Pending deployment edits" className="settings-subsection"><h3>Deployment configuration changes</h3><ul>{[...new Set([...changedSettingsFields(savedSettings, settings), ...Object.keys(capacityFieldDrafts).filter(field => capacityFieldDrafts[field] !== settingsDraftFieldValue(savedSettings, field)).map(field => field.replace(/_/g, ' ').replace(/\./g, ' › '))])].map(field => <li key={field}>{field}</li>)}</ul><button className="btn btn-primary" type="button" disabled={!canSave} onClick={() => void saveSettings()}>Save deployment changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy} onClick={discardChanges}>Cancel deployment changes</button></section>}
           {domainHasUnsavedChanges && <section aria-label="Pending domain edits" className="settings-subsection"><h3>Domain: {selectedDomain?.name}</h3><p>Changed fields: {[domainDraftName.trim() !== selectedDomain?.name && 'name', domainDraftDescription.trim() !== (selectedDomain?.description || '') && 'description'].filter(Boolean).join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageDomains || !!domainDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveDomain()}>Save domain changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardDomainChanges}>Cancel domain changes</button></section>}
           {projectHasUnsavedChanges && <section aria-label="Pending project edits" className="settings-subsection"><h3>Project: {selectedProject?.name}</h3><p>Changed fields: {projectChangedFields.join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageProjects || !!projectDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveProjectCompliance()}>Save project changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardProjectChanges}>Cancel project changes</button></section>}
           {currentDestination.group === 'Infrastructure' && canManageSystem && <InfrastructureSetupGuide />}
           {currentDestination.id === 'allocations' && <CapacityCommitments reservations={savedSettings.capacity_planning.reservations || []} projectId={activeProject?.id} projects={projects} pools={fleetPools || []} />}
-          {returnTo && <a className="btn btn-secondary" href={returnTo}>{/^#\/repository(?:\?|$)/.test(returnTo) ? 'Return to repository' : 'Return to originating workflow'}</a>}
+          {returnTo && (
+            <a className="btn btn-secondary" href={returnTo}>
+              {returnToOriginLabel(returnTo)}
+            </a>
+          )}
           {currentDestination.id === 'preferences' && <section aria-label="Personal preferences"><PersonalSettings theme={theme} onThemeChange={onThemeChange} authStatus={authStatus} /></section>}
           {destination?.resource && <section className="settings-resource-editor">
 <button className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>
@@ -4491,7 +4497,7 @@ export default function SettingsPage({
                           <span className="setting-desc">Use the dedicated Access page for CI, MCP, reporting, script import, and system automation key generation.</span>
                         </div>
                         <div className="settings-inline-actions">
-                          <button className="btn btn-primary" type="button" onClick={() => onNavigate?.('access')} disabled={!canManageServiceAccounts || !onNavigate}>
+                          <button className="btn btn-primary" type="button" onClick={() => { if (onOpenServiceAccounts) onOpenServiceAccounts(); else onNavigate?.('access') }} disabled={!canManageServiceAccounts || (!onOpenServiceAccounts && !onNavigate)}>
                             Open Access & API Keys
                           </button>
                         </div>
@@ -4607,7 +4613,7 @@ export default function SettingsPage({
                         <label className="settings-filter-field">Until (local time)<input className="settings-input" type="datetime-local" value={auditBefore} onChange={e => { setAuditBefore(e.target.value) }} aria-invalid={Boolean(auditDateError) || undefined} aria-describedby={auditDateError ? 'audit-date-error' : undefined} /></label>
                       </div>
                       {auditDateError && <p id="audit-date-error" className="settings-error-inline settings-field-error" role="alert">{auditDateError}</p>}
-                      <p className="setting-desc">This is the deployment-wide trail of every actor. To review one person's sign-ins, changes, usage and access, use <a href={accessHref('events')}>Access › Activity</a>.</p>
+                      <p className="setting-desc">This is the deployment-wide trail of every actor. To review one person's sign-ins, changes, usage and access, use <a href={accessHref('events', currentHash)}>Access › Activity</a>.</p>
                       {auditLoading && <p role="status">Loading audit history…</p>}
                       {auditLoadError && <p role="alert">{auditLoadError}</p>}
                       <p>Exports include up to 1,000 matching events.</p>
@@ -5490,7 +5496,7 @@ export default function SettingsPage({
             {activeApplication && (
               <div className="settings-subsection">
                 <span className="setting-label">Application secrets</span>
-                <p className="setting-desc">{`Secrets for ${activeApplication.name} are in Shared assets, beside the project's: `}<a href={sharedAssetsHref('secrets', activeApplication.id)}>Open Secrets</a></p>
+                <p className="setting-desc">{`Secrets for ${activeApplication.name} are in Shared assets, beside the project's: `}<a href={sharedAssetsHref('secrets', activeApplication.id, currentHash)}>Open Secrets</a></p>
               </div>
             )}
 

@@ -11,7 +11,7 @@ export type AccessView = (typeof ACCESS_VIEWS)[number]
 export function isAccessView(value: string | null | undefined): value is AccessView {
   return ACCESS_VIEWS.includes(value as AccessView)
 }
-export function accessHref(view: AccessView = 'users', hash = window.location.hash): string {
+export function accessHref(view: AccessView = 'users', hash = typeof window === 'undefined' ? '' : window.location.hash): string {
   const current = new URLSearchParams(hash.split('?')[1] || '')
   const params = new URLSearchParams({ accessView: view })
   for (const key of ['projectId', 'applicationId', 'releaseId']) {

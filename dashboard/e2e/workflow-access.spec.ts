@@ -7,20 +7,17 @@ test('Access policy navigation keeps the requested body through links and reload
 }) => {
   const workspace = await createWorkspace(request)
   await page.goto(`/#/access?accessView=users&${scopeQuery(workspace)}`)
+  const nav = page.getByRole('navigation', { name: 'Access administration' })
+  await expect(nav.getByRole('button', { name: /^Users\s+\d+/ })).toBeVisible()
   for (const label of [
     'Authentication',
     'Import credential policy',
     'Project redaction rules',
     'Governance audit',
   ]) {
-    await page
-      .getByRole('navigation', { name: 'Access administration' })
-      .getByRole('link', { name: label, exact: true })
-      .click()
-    await page
-      .getByRole('navigation', { name: 'Access administration' })
-      .getByRole('link', { name: 'Domain feature policy', exact: true })
-      .click()
+    await nav.getByRole('link', { name: label, exact: true }).click()
+    await expect(nav.getByRole('link', { name: /^Users\s+\d+/ })).toBeVisible()
+    await nav.getByRole('link', { name: 'Domain feature policy', exact: true }).click()
     await expect(page.locator('#settings-section-feature-access')).toBeVisible()
     await expect(page.locator('#settings-section-general')).toBeHidden()
     await expect(page.getByText('Loading feature policy permissions…')).toBeHidden()
@@ -29,15 +26,14 @@ test('Access policy navigation keeps the requested body through links and reload
   await page.reload()
   await expect(page.locator('#settings-section-feature-access')).toBeVisible()
   // Project secrets is listed here and lives in Shared assets.
-  await page.getByRole('navigation', { name: 'Access administration' }).getByRole('link', { name: /^Project secrets/ }).click()
+  await nav.getByRole('link', { name: /^Project secrets/ }).click()
   await expect(page).toHaveURL(/#\/shared-assets\?section=secrets/)
   await expect(page.getByRole('heading', { name: 'Secrets', exact: true, level: 2 })).toBeVisible()
-  await page.goBack()
+  const returnToAccess = page.getByRole('link', { name: 'Return to Access', exact: true })
+  await expect(returnToAccess).toBeVisible()
+  await returnToAccess.click()
   await expect(page.locator('#settings-section-feature-access')).toBeVisible()
-  await page
-    .getByRole('navigation', { name: 'Access administration' })
-    .getByRole('link', { name: /^Service accounts/ })
-    .click()
+  await nav.getByRole('link', { name: /^Service accounts/ }).click()
   await page.getByRole('tab', { name: 'Create service account', exact: true }).click()
   await expect(page).toHaveURL(/accessView=create-account/)
   await expect(page.locator('.access-inspector')).toHaveCount(0)
@@ -54,9 +50,19 @@ test('Access policy navigation keeps the requested body through links and reload
   await page.getByRole('button', { name: 'Create account', exact: true }).click()
   const issued = page.getByRole('dialog', { name: 'Issued API key', exact: true })
   await expect(issued).toBeVisible()
+  await expect(issued.getByRole('button', { name: 'Copy key', exact: true })).toBeFocused()
   await expect(issued.locator('.access-issued-examples')).toContainText(new URL(page.url()).origin)
   await issued.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(issued.getByRole('button', { name: 'Close without copying', exact: true })).toBeVisible()
+  await issued.getByRole('button', { name: 'Close without copying', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Existing Accounts', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const firstEditButton = page.locator('.access-accounts-table tbody tr').first().getByRole('button', { name: /^Edit / })
+  await firstEditButton.click()
+  await expect(page.locator('#access-account-editor')).toBeVisible()
+  await expect(page.locator('#access-account-editor').getByRole('heading', { name: 'Edit Account', exact: true })).toBeFocused()
+  await expect(page.locator('#access-account-details input')).toHaveCount(0)
+  await page.locator('#access-account-editor').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.locator('#access-account-editor')).toHaveCount(0)
 })
 
 test('Access history loads older events beyond 50 into the same table and downloads all matching events', async ({ page, request }) => {

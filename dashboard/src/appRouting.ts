@@ -2,7 +2,7 @@ import { isAccessView, type AccessView } from './components/accessDestinations'
 import { API_GUIDE_DEFAULT_PAGE, isApiGuideContentPageID, type ApiGuideContentPageID } from './apiGuideNavigation'
 import type { NavPage } from './components/Sidebar'
 import { isScriptImportLauncher, isScriptImportMode, LEGACY_IMPORT_ROUTE_LAUNCHER } from './scriptImportLaunchers'
-import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
+import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, sanitizeReturnToOrigin, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
 import type { ScenarioWizardStep } from './components/scenarioWizardUtils'
 import { settingsDestination, settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
 
@@ -14,7 +14,7 @@ export type AppWorkspaceScope = {
 
 export type AppView = AppWorkspaceScope & (
   | { page: Exclude<NavPage, 'command-center' | 'new-test' | 'scripts' | 'shared-assets' | 'tests' | 'docs' | 'monitoring' | 'settings' | 'access' | 'repository' | 'activity'> }
-  | { page: 'shared-assets'; section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind }
+  | { page: 'shared-assets'; section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind; returnTo?: string }
   | { page: 'activity'; activityQuery?: string }
   | { page: 'settings' | 'access' | 'repository'; setting?: string; returnTo?: string; resourceId?: string; accessView?: AccessView }
   | { page: 'monitoring'; category?: MonitoringCategoryID }
@@ -316,7 +316,14 @@ export function parseAppViewFromHash(hash: string): AppView {
     // Only Test data (the default section) reads kind; it then names the section.
     const kind: TestDataKind | undefined = legacyLiveTables ? 'live' : (section ?? 'test-data') === 'test-data' && isTestDataKind(rawKind) ? rawKind : undefined
     const resourceId = params.get('resourceId') || undefined
-    return { page: 'shared-assets', ...(kind ? { section: 'test-data' as const, kind } : section ? { section } : {}), ...(resourceId ? { resourceId } : {}), ...workspaceScope }
+    const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'shared-assets')
+    return {
+      page: 'shared-assets',
+      ...(kind ? { section: 'test-data' as const, kind } : section ? { section } : {}),
+      ...(resourceId ? { resourceId } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
+      ...workspaceScope,
+    }
   }
 
   if (page === 'scripts') {
@@ -373,10 +380,12 @@ export function parseAppViewFromHash(hash: string): AppView {
     // What scripts and scenarios share moved to Shared assets; old addresses open its section there.
     const sharedAssetSection = sharedAssetsSectionForSetting(setting)
     const sharedAssetKind = sharedAssetsKindForSetting(setting)
-    if (sharedAssetSection) return { page: 'shared-assets', section: sharedAssetSection, ...(sharedAssetKind ? { kind: sharedAssetKind } : {}), ...(resourceId ? { resourceId } : {}), ...workspaceScope }
+    const sharedReturnTo = sanitizeReturnToOrigin(returnTo, 'shared-assets')
+    if (sharedAssetSection) return { page: 'shared-assets', section: sharedAssetSection, ...(sharedAssetKind ? { kind: sharedAssetKind } : {}), ...(resourceId ? { resourceId } : {}), ...(sharedReturnTo ? { returnTo: sharedReturnTo } : {}), ...workspaceScope }
     const knownSetting = setting ? settingsDestination(setting) : undefined
     const resolvedPage = knownSetting ? (settingsOwner(knownSetting.id) as 'settings' | 'access') : page
-    return { page: resolvedPage, ...(resolvedPage === 'access' && !knownSetting && isAccessView(params.get('accessView')) ? { accessView: params.get('accessView') as AccessView } : {}), ...(resourceId ? { resourceId } : {}), ...(setting ? { setting } : {}), ...(/^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(returnTo) ? { returnTo } : {}), ...workspaceScope }
+    const validReturnTo = sanitizeReturnToOrigin(returnTo, resolvedPage)
+    return { page: resolvedPage, ...(resolvedPage === 'access' && !knownSetting && isAccessView(params.get('accessView')) ? { accessView: params.get('accessView') as AccessView } : {}), ...(resourceId ? { resourceId } : {}), ...(setting ? { setting } : {}), ...(validReturnTo ? { returnTo: validReturnTo } : {}), ...workspaceScope }
   }
 
   if (page === 'monitoring') {
@@ -479,10 +488,12 @@ export function parseDesktopDeepLink(raw: string): AppView | null {
 export function viewToLocationHash(view: AppView): string {
   if (view.page === 'shared-assets') {
     const params = new URLSearchParams()
-    // The same order as sharedAssetsHref, so a link and the address it becomes match.
+    // The same order as sharedAssetsHrefWithReturn, so a link and the address it becomes match.
     if (view.section || view.kind) params.set('section', view.section ?? 'test-data')
     if (view.kind && (view.section ?? 'test-data') === 'test-data') params.set('kind', view.kind)
     if (view.resourceId) params.set('resourceId', view.resourceId)
+    const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'shared-assets')
+    if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
     return params.size ? `#/shared-assets?${params}` : '#/shared-assets'
   }
@@ -491,7 +502,8 @@ export function viewToLocationHash(view: AppView): string {
     if (view.setting) params.set('setting', view.setting)
     if (view.page === 'access' && view.accessView) params.set('accessView', view.accessView)
     if (view.resourceId) params.set('resourceId', view.resourceId)
-    if (view.returnTo && /^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(view.returnTo)) params.set('returnTo', view.returnTo)
+    const validReturnTo = sanitizeReturnToOrigin(view.returnTo, view.page)
+    if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
     return params.size ? `#/${view.page}?${params}` : `#/${view.page}`
   }

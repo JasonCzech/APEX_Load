@@ -5,6 +5,8 @@ import { contextualHelpHash } from './contextualHelp';
 import { scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
 import PageHeader from './components/ux/PageHeader'
 import { settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
+import { sanitizeReturnToOrigin } from "./components/sharedAssetsNavigation";
+import type { AccessNavigationCounts } from "./components/AccessNavigation";
 import {
   Suspense,
   lazy,
@@ -379,7 +381,7 @@ function AppShell({
   const { theme, setTheme } = useDashboardTheme();
   usePersonalAppearance();
   const { mode: devViewMode } = useDevView();
-  const { getAuthEffectiveAccess } = useSystemApi();
+  const { getAuthEffectiveAccess, listAuthUsers, listAuthServiceAccounts, getAccessReview } = useSystemApi();
   const libraryApi = useLibraryApi();
   const repositoryApi = useRepositoryApi();
   const isDevUserPreview = authStatus?.mode === "dev" && devViewMode === "user";
@@ -1256,6 +1258,71 @@ function AppShell({
     "manage_projects",
     false,
   );
+  const canManageDomains = effectiveAccessLoaded && !effectiveAccessError && isEffectiveOperationAllowed(
+    effectiveAccessResources,
+    "manage_domains",
+    false,
+  );
+  const canAccessSecurityPolicies = !isDevUserPreview && effectiveAccessLoaded && !effectiveAccessError && (
+    canManageSystem || canManageDomains || canManageProjects
+  );
+  const currentViewHash =
+    view.page === "access" || view.page === "settings" || view.page === "shared-assets"
+      ? viewToLocationHash(view)
+      : "";
+  const canUseUsersForAccess = canManageUserLifecycle || canManageUserBindings;
+  const accessPolicySummaryActive = canAccessSecurityPolicies && (
+    (view.page === "access" && Boolean(view.setting))
+    || (view.page === "settings" && typeof view.setting === "string" && settingsOwner(view.setting) === "access")
+  );
+  const [accessSummaryCounts, setAccessSummaryCounts] = useState<AccessNavigationCounts>({});
+  const accessCountsGenerationRef = useRef(0);
+  useEffect(() => {
+    if (!accessPolicySummaryActive) {
+      accessCountsGenerationRef.current += 1;
+      return;
+    }
+    let cancelled = false;
+    const generation = ++accessCountsGenerationRef.current;
+    void import("./hooks/useAccessSummaryCounts")
+      .then(({ fetchAccessSummaryCountUpdater }) =>
+        fetchAccessSummaryCountUpdater(
+          { listAuthUsers, listAuthServiceAccounts, getAccessReview },
+          {
+            canUseUsers: canUseUsersForAccess,
+            canManageUserLifecycle,
+            canManageServiceAccounts,
+          },
+        ),
+      )
+      .then((updater) => {
+        if (!cancelled && accessCountsGenerationRef.current === generation) {
+          setAccessSummaryCounts(updater);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      accessCountsGenerationRef.current += 1;
+    };
+  }, [
+    accessPolicySummaryActive,
+    accessReviewSignal,
+    canManageServiceAccounts,
+    canManageUserLifecycle,
+    canUseUsersForAccess,
+    getAccessReview,
+    listAuthServiceAccounts,
+    listAuthUsers,
+  ]);
+  const handleAccessCountsChange = useCallback((nextCounts: AccessNavigationCounts) => {
+    accessCountsGenerationRef.current += 1;
+    setAccessSummaryCounts(current => (
+      current.users === nextCounts.users
+      && current.accounts === nextCounts.accounts
+      && current.reviewAttention === nextCounts.reviewAttention
+    ) ? current : nextCounts);
+  }, []);
   // What Shared assets lets this role change, by the API's own operations.
   const sharedAssetsPermissions = useMemo(() => {
     const allowed = (operation: string) => effectiveAccessLoaded && !effectiveAccessError && isEffectiveOperationAllowed(effectiveAccessResources, operation, false);
@@ -2613,12 +2680,12 @@ function AppShell({
         onTrigger: () => requestDashboardZoom("reset"),
       },
       ...buildNavigationShortcuts({
-        canUseAccessWorkspace,
+        canUseAccessWorkspace: canUseAccessWorkspace || canAccessSecurityPolicies,
         isDevUserPreview,
         onNavigate: handleNavigate,
       }),
     ],
-    [canUseAccessWorkspace, handleNavigate, isDevUserPreview, navigateBack],
+    [canAccessSecurityPolicies, canUseAccessWorkspace, handleNavigate, isDevUserPreview, navigateBack],
   );
   useKeyboardShortcuts(appShellShortcuts);
 
@@ -3122,20 +3189,31 @@ function AppShell({
     if (view.page !== "dashboard") setAccessRedirectNotice(false);
   }, [view.page]);
   useEffect(() => {
-    if (
-      effectiveAccessLoaded &&
-      view.page === "access" && !view.setting &&
-      !canUseAccessWorkspace
-    ) {
+    if (view.page !== "access") return;
+    const redirectAccess = (page: AppView) => {
+      setView((current) => {
+        const target = scopeAppViewToWorkspace(page, workspaceScopeForAppView(current));
+        replaceRouteTargetHash.current = viewToLocationHash(target);
+        return target;
+      });
+    };
+    if (!view.setting) {
+      if (!effectiveAccessLoaded || canUseAccessWorkspace) return;
+      const targetPage: AppView | null = !isDevUserPreview && !effectiveAccessError
+        ? (canManageProjects ? { page: "access", setting: "redaction" } : canManageDomains ? { page: "settings", setting: "domains" } : null)
+        : null;
+      if (targetPage) {
+        redirectAccess(targetPage);
+        return;
+      }
       setAccessRedirectNotice(true);
-      setView((current) =>
-        scopeAppViewToWorkspace(
-          { page: "dashboard" },
-          workspaceScopeForAppView(current),
-        ),
-      );
+      setView((current) => scopeAppViewToWorkspace({ page: "dashboard" }, workspaceScopeForAppView(current)));
+      return;
     }
-  }, [canUseAccessWorkspace, effectiveAccessLoaded, view]);
+    if (isDevUserPreview || (effectiveAccessLoaded && !canAccessSecurityPolicies)) {
+      redirectAccess({ page: "settings", setting: "preferences" });
+    }
+  }, [canAccessSecurityPolicies, canManageDomains, canManageProjects, canUseAccessWorkspace, effectiveAccessError, effectiveAccessLoaded, isDevUserPreview, view]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3371,7 +3449,7 @@ function AppShell({
           onCreateRelease={createAndSelectRelease}
           canCreateProjects={canManageRepositoryProjects}
           canCreateReleases={canCreateReleases}
-          showAccess={canUseAccessWorkspace}
+          showAccess={canUseAccessWorkspace || canAccessSecurityPolicies}
           onDevPreviewLogout={onDevPreviewLogout}
         />
         <main
@@ -3902,7 +3980,7 @@ function AppShell({
               {view.page === "access" && !view.setting && !routeAssetScopeBlocked && accessPermissionsInitialized && (
                 <AccessPage
                   accessView={view.accessView}
-                  onViewChange={accessView => setGuardedView({ ...view, accessView })}
+                  onViewChange={accessView => setGuardedView({ ...view, accessView }, undefined, { retainedGuardIds: ["access-uncopied-issued-key"] })}
                   authMode={authStatus?.mode}
                   projects={projects}
                   domains={domains}
@@ -3913,6 +3991,10 @@ function AppShell({
                   canManageUserBindings={canManageUserBindings}
                   canViewUserActivity={canViewUserActivity}
                   canManageServiceAccounts={canManageServiceAccounts}
+                  canManageSystem={canManageSystem}
+                  currentHash={currentViewHash}
+                  summaryCounts={accessSummaryCounts}
+                  onCountsChange={handleAccessCountsChange}
                   accessReviewRefreshSignal={accessReviewSignal}
                 />
               )}
@@ -3924,27 +4006,40 @@ function AppShell({
                     section={view.section}
                     resourceId={view.resourceId}
                     kind={view.kind}
+                    returnTo={view.returnTo}
+                    currentHash={currentViewHash}
                     permissions={sharedAssetsPermissions} />
                   // Until access is known, do not tell an editor they cannot change anything.
                   : <p className="page" role="status">Checking access…</p>
               )}
               {(view.page === "settings" || ((view.page === "access" || view.page === "repository") && view.setting)) && !routeAssetScopeBlocked && (
-                (!isDevUserPreview && effectiveAccessLoaded && !effectiveAccessError &&
-                  (["manage_system", "manage_domains", "manage_projects"] as const).some(operation => isEffectiveOperationAllowed(effectiveAccessResources, operation, false))) ? <SettingsPage
+                canAccessSecurityPolicies ? <SettingsPage
                   destinationId={view.setting}
                   resourceId={"resourceId" in view ? view.resourceId : undefined}
                   returnTo={"returnTo" in view ? view.returnTo : undefined}
+                  currentHash={currentViewHash}
+                  accessCounts={accessSummaryCounts}
+                  onOpenServiceAccounts={() => setGuardedView({ page: "access", accessView: "accounts" })}
                   focusRequest={settingsFocusRequest}
                   onFocusHandled={clearSettingsFocusRequest}
                   onDestinationChange={(setting, control, options) => {
                     const section = sharedAssetsSectionForSetting(setting);
                     const kind = sharedAssetsKindForSetting(setting);
-                    if (section) setGuardedView({ page: "shared-assets", section, ...(kind ? { kind } : {}) });
-                    else {
+                    if (section) {
+                      const currentReturnTo = currentViewHash || ("returnTo" in view ? view.returnTo : undefined);
+                      setGuardedView({ page: "shared-assets", section, ...(kind ? { kind } : {}), ...(currentReturnTo ? { returnTo: currentReturnTo } : {}) });
+                    } else {
                       const keepsSettingsMounted =
                         view.page === "settings" || ((view.page === "access" || view.page === "repository") && Boolean(view.setting));
+                      const targetOwner = settingsOwner(setting) as "settings" | "access";
+                      const inheritedReturnTo = "returnTo" in view ? view.returnTo : undefined;
+                      const preservedReturnTo = sanitizeReturnToOrigin(inheritedReturnTo, targetOwner) || undefined;
+                      const nextReturnTo =
+                        (view.page === "settings" || view.page === "access") && targetOwner !== view.page
+                          ? (preservedReturnTo ?? currentViewHash)
+                          : preservedReturnTo;
                       setGuardedView(
-                        { page: settingsOwner(setting) as "settings" | "access", setting, returnTo: "returnTo" in view ? view.returnTo : undefined },
+                        { page: targetOwner, setting, ...(nextReturnTo ? { returnTo: nextReturnTo } : {}) },
                         () => setSettingsFocusRequest(control ? { destination: setting, control } : null),
                         options?.preserveDraft && keepsSettingsMounted
                           ? { retainedGuardIds: ["system-settings"], replace: options.replace }
@@ -3964,7 +4059,9 @@ function AppShell({
                   onDomainChange={handleSidebarDomainChange}
                   onDomainsRefresh={refreshDomains}
                   onProjectUpdate={updateOuterProject}
-                /> : <UserSettingsPage destinationId={view.setting} onDestinationChange={setting => setGuardedView({ page: "settings", setting })} theme={theme} onThemeChange={setTheme} authStatus={authStatus} />
+                /> : view.page === "settings"
+                  ? <UserSettingsPage destinationId={view.setting} onDestinationChange={setting => setGuardedView({ page: "settings", setting })} theme={theme} onThemeChange={setTheme} authStatus={authStatus} />
+                  : <p className="page" role="status">Checking access…</p>
               )}
             </Suspense>
           </LazyLoadBoundary>

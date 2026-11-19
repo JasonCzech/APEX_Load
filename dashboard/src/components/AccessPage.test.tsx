@@ -8,6 +8,8 @@ import AccessPage from './AccessPage'
 import { downloadBlob } from '../utils/fileUtils'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
+import { useActiveTopbarContribution } from '../hooks/TopbarContributionProvider'
+import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import type { AccessView } from './accessDestinations'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -587,8 +589,11 @@ describe('AccessPage', () => {
     if (!nameInput) return
     changeInput(nameInput, 'Nightly CI v2')
 
-    // Add a domain-scoped role in the edit form (the Domain Roles section lists "Payments").
-    const domainCheckbox = Array.from(container.querySelectorAll('.access-inspector input[type="checkbox"]')).find(input => {
+    // Add a domain-scoped role in the center edit form (the Domain Roles section lists "Payments").
+    const accountEditor = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(accountEditor).toBeTruthy()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
+    const domainCheckbox = Array.from(container.querySelectorAll('#access-account-editor input[type="checkbox"]')).find(input => {
       const row = input.closest('.access-project-role-row')
       return row?.textContent?.includes('Payments')
     }) as HTMLInputElement | undefined
@@ -826,11 +831,12 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    const userManagement = container.querySelector('.access-user-management') as HTMLElement | null
-    expect(userManagement).toBeTruthy()
-    if (!userManagement) return
-    await clickScopedButton(userManagement, 'Edit')
-    const editManagement = container.querySelector('.access-user-management') as HTMLElement | null
+    expect(container.querySelector('#access-user-editor')).toBeNull()
+    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(userInspector).toBeTruthy()
+    if (!userInspector) return
+    await clickScopedButton(userInspector, 'Edit')
+    const editManagement = container.querySelector('#access-user-editor') as HTMLElement | null
     const profileInputs = editManagement?.querySelectorAll<HTMLInputElement>('.access-form-grid input')
     expect(profileInputs?.length).toBe(3)
     expect(profileInputs).toBeTruthy()
@@ -869,7 +875,8 @@ describe('AccessPage', () => {
     expect(accountInspector).toBeTruthy()
     if (!accountInspector) return
     await clickScopedButton(accountInspector, 'Edit')
-    const accountEditName = container.querySelector('aside[aria-label="Edit service account"] input') as HTMLInputElement | null
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
+    const accountEditName = container.querySelector('#access-account-editor input') as HTMLInputElement | null
     expect(accountEditName).toBeTruthy()
     if (!accountEditName) return
     changeInput(accountEditName, 'Nightly CI Draft')
@@ -1358,17 +1365,13 @@ describe('AccessPage', () => {
     expect(reopened.textContent).not.toContain('Save changes')
     expect(reopened.textContent).not.toContain('Add Project')
 
-    const userManagement = container.querySelector('.access-user-management') as HTMLElement | null
-    expect(userManagement?.textContent).toContain('User Access')
-    expect(userManagement?.textContent).toContain('Edit')
-    expect(userManagement).toBeTruthy()
-    if (!userManagement) return
-    expect(userManagement.querySelectorAll('input, select').length).toBe(0)
-
-    await clickScopedButton(userManagement, 'Edit')
-    const editManagement = container.querySelector('.access-user-management') as HTMLElement | null
+    expect(container.querySelector('#access-user-editor')).toBeNull()
+    expect(reopened.textContent).toContain('Edit')
+    await clickScopedButton(reopened, 'Edit')
+    const editManagement = container.querySelector('#access-user-editor') as HTMLElement | null
     expect(editManagement?.textContent).toContain('Edit User')
     expect(editManagement?.textContent).toContain('Roles, Domains, and Projects')
+    expect(document.activeElement).toBe(editManagement?.querySelector('h4'))
     expect(editManagement).toBeTruthy()
     if (!editManagement) return
 
@@ -1422,13 +1425,13 @@ describe('AccessPage', () => {
     expect(container.textContent).not.toContain('Onboard users')
     expect(container.textContent).not.toContain('Create user')
 
-    const userManagement = container.querySelector('.access-user-management') as HTMLElement | null
-    expect(userManagement?.textContent).toContain('User Access')
-    expect(userManagement).toBeTruthy()
-    if (!userManagement) return
-    await clickScopedButton(userManagement, 'Edit')
+    expect(container.querySelector('#access-user-editor')).toBeNull()
+    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(userInspector).toBeTruthy()
+    if (!userInspector) return
+    await clickScopedButton(userInspector, 'Edit')
 
-    const editManagement = container.querySelector('.access-user-management') as HTMLElement | null
+    const editManagement = container.querySelector('#access-user-editor') as HTMLElement | null
     expect(editManagement?.textContent).toContain('Edit User')
     expect(editManagement?.textContent).toContain('Roles, Domains, and Projects')
     expect(editManagement?.textContent).not.toContain('Add Global Role')
@@ -1488,11 +1491,11 @@ describe('AccessPage', () => {
     await flushPromises()
 
     const editBinding = async () => {
-      const management = container.querySelector('.access-user-management') as HTMLElement | null
-      expect(management).toBeTruthy()
-      if (!management) return
-      await clickScopedButton(management, 'Edit')
-      const editor = container.querySelector('.access-user-management') as HTMLElement | null
+      const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+      expect(userInspector).toBeTruthy()
+      if (!userInspector) return
+      await clickScopedButton(userInspector, 'Edit')
+      const editor = container.querySelector('#access-user-editor') as HTMLElement | null
       expect(editor).toBeTruthy()
       if (!editor) return
       const existingRemove = findButton(editor, 'Remove')
@@ -1596,5 +1599,447 @@ describe('AccessPage', () => {
     await clickSortHeader(container, 'VUser seconds')
     const sortedUsageRows = Array.from(container.querySelectorAll('.access-usage-table tbody tr')).map(row => row.textContent || '')
     expect(sortedUsageRows[0]).toContain('alice')
+  })
+
+  it('publishes Access Topbar scope status and save/discard controls for active drafts', async () => {
+    function TopbarHarness() {
+      const contribution = useActiveTopbarContribution()
+      return (
+        <div data-testid="access-topbar-probe">
+          <span>{contribution?.title}</span>
+          <div>{contribution?.controls}</div>
+          {contribution?.primaryActions?.filter(action => !action.hidden).map(action => (
+            <button key={action.id} type="button" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
+          ))}
+          {contribution?.secondaryActions?.filter(action => !action.hidden).map(action => (
+            <button key={action.id} type="button" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
+          ))}
+        </div>
+      )
+    }
+
+    await act(async () => {
+      root.render(
+        <TopbarContributionProvider>
+          <TopbarHarness />
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts />
+        </TopbarContributionProvider>,
+      )
+    })
+    await flushPromises()
+
+    const topbar = container.querySelector('[data-testid="access-topbar-probe"]') as HTMLElement
+    expect(topbar.textContent).toContain('Applies to: Global, domain & project roles')
+    expect(topbar.textContent).toContain('No pending changes')
+    expect(findButton(topbar, 'Save pending changes')).toBeUndefined()
+
+    await clickButton(container, 'Onboard users')
+    const subjectInput = inputByPlaceholder(container, 'oidc-subject-or-upstream-user')!
+    changeInput(subjectInput, 'topbar-user')
+    expect(topbar.textContent).not.toContain('No pending changes')
+    expect(findButton(topbar, 'Save pending changes')).toBeTruthy()
+    expect(findButton(topbar, 'Discard')).toBeTruthy()
+
+    await clickScopedButton(topbar, 'Discard')
+    expect(subjectInput.value).toBe('')
+    expect(topbar.textContent).toContain('No pending changes')
+
+    changeInput(subjectInput, 'topbar-saved-user')
+    await clickScopedButton(topbar, 'Save pending changes')
+    await flushPromises()
+    expect(apiMock.onboardAuthUser).toHaveBeenCalledWith(expect.objectContaining({ subject: 'topbar-saved-user' }))
+    expect(topbar.textContent).toContain('No pending changes')
+
+    // Topbar Save/Discard also operate cleanly on Edit User, Create service account, and Edit Account.
+    await clickButton(container, 'Existing users')
+    const userInspect = container.querySelector('aside[aria-label="Selected user details"]')!
+    await clickScopedButton(userInspect as HTMLElement, 'Edit')
+    const userDisplayInput = container.querySelectorAll<HTMLInputElement>('#access-user-editor .access-form-grid input')[2]
+    changeInput(userDisplayInput, 'Alice Topbar Edit')
+    await clickScopedButton(topbar, 'Save pending changes')
+    await flushPromises()
+    expect(apiMock.updateAuthUser).toHaveBeenCalledWith('user-3', expect.objectContaining({ display_name: 'Alice Topbar Edit' }))
+
+    await clickButton(container, 'Service accounts', true)
+    await clickButton(container, 'Create service account')
+    const accountNameCreate = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Service Account Name'))?.querySelector('input') as HTMLInputElement
+    changeInput(accountNameCreate, 'Topbar Created Account')
+    await clickScopedButton(topbar, 'Save pending changes')
+    await flushPromises()
+    expect(apiMock.createAuthServiceAccount).toHaveBeenCalledWith(expect.objectContaining({ name: 'Topbar Created Account' }))
+    await clickScopedButton(document.body, 'Close')
+    await clickScopedButton(document.body, 'Close without copying')
+
+    const nightlyEditBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Edit Nightly CI"]')!
+    expect(nightlyEditBtn).toBeTruthy()
+    await act(async () => { nightlyEditBtn.click() })
+    const accountNameEdit = container.querySelector('#access-account-editor input') as HTMLInputElement
+    changeInput(accountNameEdit, 'Nightly Topbar Saved')
+    await clickScopedButton(topbar, 'Save pending changes')
+    await flushPromises()
+    expect(apiMock.updateAuthServiceAccount).toHaveBeenCalledWith('svc-1', expect.objectContaining({ name: 'Nightly Topbar Saved' }))
+
+    await clickButton(container, 'Activity', true)
+    expect(topbar.textContent).toContain('Applies to: Deployment & scoped audit')
+    expect(topbar.textContent).toContain('No pending changes')
+  })
+
+  it('re-seeds Edit User immediately when switching directly from User A to User B (clean and after dirty guard)', async () => {
+    const alice = {
+      id: 'user-1',
+      subject: 'alice',
+      email: 'alice@example.com',
+      display_name: 'Alice Admin',
+      active: true,
+      bindings: [{ id: 'b-1', user_id: 'user-1', scope_type: 'global' as const, role: 'system_admin', created_at: '2026-05-15T00:00:00Z', updated_at: '2026-05-15T00:00:00Z' }],
+      created_at: '2026-05-15T00:00:00Z',
+      updated_at: '2026-05-15T00:00:00Z',
+    }
+    const bob = {
+      id: 'user-2',
+      subject: 'bob',
+      email: 'bob@example.com',
+      display_name: 'Bob Viewer',
+      active: true,
+      bindings: [{ id: 'b-2', user_id: 'user-2', scope_type: 'project' as const, scope_id: 'project-1', role: 'viewer', created_at: '2026-05-15T00:00:00Z', updated_at: '2026-05-15T00:00:00Z' }],
+      created_at: '2026-05-15T00:00:00Z',
+      updated_at: '2026-05-15T00:00:00Z',
+    }
+    apiMock.listAuthUsers.mockResolvedValue({ users: [alice, bob], count: 2, total: 2 })
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts={false} />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const aliceEdit = container.querySelector<HTMLButtonElement>('button[aria-label="Edit Alice Admin"]')!
+    const bobEdit = container.querySelector<HTMLButtonElement>('button[aria-label="Edit Bob Viewer"]')!
+    await act(async () => { aliceEdit.click() })
+    let editorInputs = container.querySelectorAll<HTMLInputElement>('#access-user-editor .access-form-grid input')
+    expect(editorInputs[0].value).toBe('alice')
+    expect(editorInputs[2].value).toBe('Alice Admin')
+
+    // Clean switch directly from Alice -> Bob must load Bob's fields and bindings.
+    await act(async () => { bobEdit.click() })
+    editorInputs = container.querySelectorAll<HTMLInputElement>('#access-user-editor .access-form-grid input')
+    expect(editorInputs[0].value).toBe('bob')
+    expect(editorInputs[1].value).toBe('bob@example.com')
+    expect(editorInputs[2].value).toBe('Bob Viewer')
+    expect(container.querySelector('#access-user-editor')?.textContent).not.toContain('System Admin')
+
+    // Dirty switch from Bob -> Alice via Discard changes must load Alice's fields cleanly.
+    changeInput(editorInputs[2], 'Bob Unsaved Edit')
+    await act(async () => { aliceEdit.click() })
+    expect(container.querySelector('[role="dialog"]')?.textContent).toContain('User editor has unsaved changes')
+    await clickButton(container, 'Discard changes')
+    editorInputs = container.querySelectorAll<HTMLInputElement>('#access-user-editor .access-form-grid input')
+    expect(editorInputs[0].value).toBe('alice')
+    expect(editorInputs[1].value).toBe('alice@example.com')
+    expect(editorInputs[2].value).toBe('Alice Admin')
+  })
+
+  it('opens symmetric center-panel Edit Account from the table row while keeping Account Details read-only', async () => {
+    await act(async () => {
+      root.render(<AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle={false} canManageUserBindings={false} canViewUserActivity={false} canManageServiceAccounts />)
+    })
+    await flushPromises()
+
+    const rowEditBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Edit Nightly CI"]')
+    expect(rowEditBtn).toBeTruthy()
+    await act(async () => { rowEditBtn?.click() })
+
+    const editor = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(editor).toBeTruthy()
+    expect(editor?.textContent).toContain('Edit Account')
+    expect(document.activeElement).toBe(editor?.querySelector('h4'))
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
+
+    const nameInput = editor?.querySelector('input') as HTMLInputElement
+    changeInput(nameInput, 'Nightly CI Center')
+    await clickScopedButton(editor as HTMLElement, 'Save changes')
+    await flushPromises()
+
+    expect(apiMock.updateAuthServiceAccount).toHaveBeenCalledWith('svc-1', expect.objectContaining({ name: 'Nightly CI Center' }))
+    expect(container.querySelector('#access-account-editor')).toBeNull()
+  })
+
+  it('forwards summaryCounts while loading, emits updates via onCountsChange, and gates Domain feature policy by canManageSystem', async () => {
+    const pendingUsers = deferred<{ users: []; count: number; total: number }>()
+    const pendingAccounts = deferred<{ service_accounts: []; count: number }>()
+    const pendingReview = deferred<{ generated_at: string; users: []; service_accounts: []; recent_denials: number }>()
+    apiMock.listAuthUsers.mockReturnValueOnce(pendingUsers.promise)
+    apiMock.listAuthServiceAccounts.mockReturnValueOnce(pendingAccounts.promise)
+    apiMock.getAccessReview.mockReturnValueOnce(pendingReview.promise)
+    const onCountsChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          activeDomain={domains[0]}
+          activeProject={projects[0]}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts
+          canManageSystem={false}
+          summaryCounts={{ users: 19, accounts: 4, reviewAttention: 2 }}
+          onCountsChange={onCountsChange}
+        />,
+      )
+    })
+
+    const nav = container.querySelector('nav[aria-label="Access administration"]')!
+    expect(nav.textContent).not.toContain('Domain feature policy')
+    expect(nav.textContent).toContain('19')
+    expect(nav.textContent).toContain('4')
+    expect(nav.textContent).toContain('2')
+    expect(onCountsChange).toHaveBeenCalledWith({ users: 19, accounts: 4, reviewAttention: 2 })
+
+    await act(async () => {
+      pendingUsers.resolve({ users: [], count: 0, total: 5 })
+      pendingAccounts.resolve({ service_accounts: [], count: 0 })
+      pendingReview.resolve({ generated_at: '', users: [], service_accounts: [], recent_denials: 0 })
+    })
+    await flushPromises()
+    expect(onCountsChange).toHaveBeenLastCalledWith({ users: 5, accounts: 0, reviewAttention: undefined })
+  })
+
+  it('passes authoritative currentHash to cross-route helper links in Activity and Onboard users', async () => {
+    window.location.hash = '#/dashboard?projectId=stale-proj'
+    try {
+      await act(async () => {
+        root.render(
+          <AccessPage
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity
+            canManageServiceAccounts={false}
+            accessView="events"
+            currentHash="#/access?accessView=events&projectId=project-2"
+          />,
+        )
+      })
+      await flushPromises()
+      const auditLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+        link => link.textContent?.trim() === 'Governance audit',
+      )
+      expect(auditLink?.getAttribute('href')).toContain('setting=audit')
+      expect(auditLink?.getAttribute('href')).toContain('projectId=project-2')
+      expect(auditLink?.getAttribute('href')).not.toContain('stale-proj')
+    } finally {
+      window.location.hash = ''
+    }
+  })
+
+  it('avoids duplicate binding keys on acknowledgement-only saves and resolves ids when removing bindings', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      apiMock.getAuthUser.mockResolvedValue({
+        id: 'user-1',
+        subject: 'alice',
+        email: 'alice@example.com',
+        display_name: 'Alice Admin',
+        active: true,
+        bindings: [
+          { id: 'binding-1', user_id: 'user-1', scope_type: 'project', scope_id: 'project-1', role: 'editor', created_at: '', updated_at: '' },
+          { id: 'server-domain-1', user_id: 'user-1', scope_type: 'domain', scope_id: 'domain-1', role: 'viewer', created_at: '', updated_at: '' },
+          { id: 'server-proj-2', user_id: 'user-1', scope_type: 'project', scope_id: 'project-2', role: 'viewer', created_at: '', updated_at: '' },
+        ],
+        created_at: '',
+        updated_at: '',
+      })
+
+      await act(async () => {
+        root.render(<AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts={false} />)
+      })
+      await flushPromises()
+
+      const aliceButton = findButton(container, 'Alice Admin')!
+      await act(async () => aliceButton.click())
+      await clickScopedButton(container.querySelector('#access-user-details')!, 'Edit')
+
+      const editor = container.querySelector<HTMLElement>('#access-user-editor')!
+      await clickScopedButton(editor, 'Add domain')
+      await clickScopedButton(editor, 'Add Project')
+      const projectRows = Array.from(editor.querySelectorAll<HTMLElement>('.access-binding-draft-row')).filter(
+        row => (row.querySelector('select') as HTMLSelectElement | null)?.value === 'project',
+      )
+      changeSelect(projectRows[1].querySelectorAll<HTMLSelectElement>('select')[1], 'project-2')
+
+      // Keep server users list stale without ids so inspector renders the two acknowledgement-only grants.
+      apiMock.listAuthUsers.mockResolvedValueOnce({
+        users: [{
+          id: 'user-1',
+          subject: 'alice',
+          email: 'alice@example.com',
+          display_name: 'Alice Admin',
+          active: true,
+          bindings: [{ id: 'binding-1', user_id: 'user-1', scope_type: 'project', scope_id: 'project-1', role: 'editor', created_at: '', updated_at: '' }],
+          created_at: '',
+          updated_at: '',
+        }],
+        count: 1,
+        total: 1,
+      })
+      await clickScopedButton(editor, 'Save changes')
+      await flushPromises()
+
+      const keyWarnings = consoleErrorSpy.mock.calls.filter(call => String(call[0]).includes('same key') || String(call[0]).includes('unique "key" prop'))
+      expect(keyWarnings).toEqual([])
+      expect(container.querySelectorAll('#access-user-details .access-binding-row')).toHaveLength(3)
+
+      // Removing an acknowledgement-only binding fetches its server id before calling deleteAuthUserBinding.
+      await clickScopedButton(container.querySelector('#access-user-details')!, 'Edit')
+      const editorAfterSave = container.querySelector<HTMLElement>('#access-user-editor')!
+      const removeButtons = Array.from(editorAfterSave.querySelectorAll<HTMLButtonElement>('.access-binding-draft-row button')).filter(
+        button => button.textContent?.trim() === 'Remove',
+      )
+      await act(async () => removeButtons[1].click())
+      await clickScopedButton(editorAfterSave, 'Save changes')
+      await flushPromises()
+
+      expect(apiMock.deleteAuthUserBinding).toHaveBeenCalledWith('user-1', 'server-domain-1')
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('renders a single status alert in Edit Account and resets edit mode after Access review inspection', async () => {
+    apiMock.getAccessReview.mockResolvedValue({
+      generated_at: '2026-06-26T00:00:00Z',
+      stale_after_days: 90,
+      expiring_within_days: 14,
+      users: [{ id: 'user-1', subject: 'alice', display_name: 'Alice Admin', active: true, global_roles: ['admin'], flags: ['stale'], bindings: [] }],
+      service_accounts: [{ id: 'svc-1', name: 'Nightly CI', scopes: ['automation:*'], flags: ['expiring_soon'] }],
+      summary: {},
+      recent_denials: 0,
+      recent_denial_window_hours: 24,
+    })
+
+    function Harness() {
+      const [accessView, setAccessView] = useState<AccessView>('accounts')
+      return (
+        <NavigationGuardProvider>
+          <AccessPage
+            accessView={accessView}
+            onViewChange={setAccessView}
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity
+            canManageServiceAccounts
+          />
+        </NavigationGuardProvider>
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    await flushPromises()
+
+    await clickScopedButton(container.querySelector('#access-account-details')!, 'Edit')
+    const accountEditor = container.querySelector<HTMLElement>('#access-account-editor')!
+    expect(accountEditor).toBeTruthy()
+    changeInput(accountEditor.querySelector('input') as HTMLInputElement, '')
+    await clickScopedButton(accountEditor, 'Save changes')
+    expect(container.querySelectorAll('.access-alert.error')).toHaveLength(1)
+    await clickScopedButton(accountEditor, 'Cancel')
+    // Re-open clean edit mode, jump to Access review, inspect the same account, and confirm edit mode is closed.
+    await clickScopedButton(container.querySelector('#access-account-details')!, 'Edit')
+    expect(container.querySelector('#access-account-editor')).not.toBeNull()
+    await clickButton(container, 'Activity', true)
+    await clickButton(container, 'Access review', true)
+    await flushPromises()
+    await clickButton(container, 'Inspect account')
+    await flushPromises()
+    expect(container.querySelector('#access-account-editor')).toBeNull()
+    expect(container.querySelector('#access-account-details')?.textContent).toContain('Nightly CI')
+
+    // Same reset holds when Edit User is open before inspecting from Access review.
+    await clickButton(container, 'Users', true)
+    await flushPromises()
+    await clickScopedButton(container.querySelector('#access-user-details')!, 'Edit')
+    expect(container.querySelector('#access-user-editor')).not.toBeNull()
+    await clickButton(container, 'Activity', true)
+    await clickButton(container, 'Access review', true)
+    await flushPromises()
+    await clickButton(container, 'Inspect user')
+    await flushPromises()
+    expect(container.querySelector('#access-user-editor')).toBeNull()
+    expect(container.querySelector('#access-user-details')?.textContent).toContain('Alice Admin')
+  })
+
+  it('guards navigation away while a newly issued API key has not been copied', async () => {
+    const proceed = vi.fn()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    function GuardedKeyHarness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      return (
+        <>
+          <button type="button" onClick={() => runGuarded(proceed)}>Leave Access</button>
+          <AccessPage
+            accessView="create-account"
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity
+            canManageServiceAccounts
+          />
+        </>
+      )
+    }
+
+    try {
+      await act(async () => root.render(<NavigationGuardProvider><GuardedKeyHarness /></NavigationGuardProvider>))
+      await flushPromises()
+
+      changeInput(inputByPlaceholder(container, 'Nightly CI')!, 'Deploy Bot')
+      await clickButton(container, 'Create account')
+      await flushPromises()
+
+      expect(document.body.querySelector('.access-issued-modal')).not.toBeNull()
+      await clickButton(container, 'Leave Access')
+      const guardDialog = document.body.querySelector<HTMLElement>('.unsaved-changes-modal')
+      expect(guardDialog?.textContent).toContain('not been copied yet')
+      expect(Array.from(guardDialog?.querySelectorAll('button') ?? []).some(button => button.textContent?.trim() === 'Save changes')).toBe(false)
+      expect(proceed).not.toHaveBeenCalled()
+
+      await clickScopedButton(guardDialog!, 'Keep editing')
+      await act(async () => {
+        document.body.querySelector<HTMLButtonElement>('.access-issued-key-box button')?.click()
+      })
+      await flushPromises()
+      expect(writeText).toHaveBeenCalledTimes(1)
+
+      await clickButton(container, 'Leave Access')
+      expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+      expect(proceed).toHaveBeenCalledTimes(1)
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard)
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    }
   })
 })

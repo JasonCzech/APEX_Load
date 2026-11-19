@@ -56,6 +56,10 @@ export function KeyboardShortcutProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
+      if (document.querySelector('[aria-modal="true"]:not(.command-palette)')) {
+        clearPendingSequence()
+        return
+      }
       const matches = matchingShortcutsForEvent(allShortcuts, event, pendingStepsRef.current)
       const selected = matches.exact[0]
       if (selected) {

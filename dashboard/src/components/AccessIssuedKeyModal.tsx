@@ -1,7 +1,8 @@
 import './Access.css'
 import { API_ORIGIN } from '../hooks/apiClient'
+import { useModalDialog } from '../hooks/useModalDialog'
 import DialogLayer from './ux/DialogLayer'
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { IssuedKeyState } from './accessTypes'
 
 type AccessIssuedKeyModalProps = {
@@ -21,39 +22,61 @@ export function AccessIssuedKeyModal({
   const curlExample = `curl -H "Authorization: Bearer ${issuedKey.key}" ${endpoint}/api/v1/projects`
   const mcpExample = `APEXLOAD_URL=${endpoint}/api/v1\nAPEXLOAD_API_KEY=${issuedKey.key}\npython3 mcp/server.py`
   const dialogRef = useRef<HTMLDivElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const copyButtonRef = useRef<HTMLButtonElement>(null)
+  const confirmCloseButtonRef = useRef<HTMLButtonElement>(null)
+  const [confirmingUncopiedClose, setConfirmingUncopiedClose] = useState(false)
+  const confirmCloseDescId = useId()
+  const hasCopiedKey = copyMessage === 'Copied'
 
-  // The plaintext key appears once, so keep focus contained until the user closes it.
+  const requestClose = () => {
+    if (hasCopiedKey) {
+      onClose()
+      return
+    }
+    if (confirmingUncopiedClose) {
+      confirmCloseButtonRef.current?.focus()
+      return
+    }
+    setConfirmingUncopiedClose(true)
+  }
+
+  const escapeHandlerRef = useRef<() => void>(() => undefined)
+  escapeHandlerRef.current = () => {
+    if (confirmingUncopiedClose) {
+      setConfirmingUncopiedClose(false)
+      copyButtonRef.current?.focus()
+      return
+    }
+    requestClose()
+  }
+
+  // Register before the mount focus effect so useModalDialog captures the true opener element.
+  useModalDialog({
+    dialogRef,
+    initialFocusRef: copyButtonRef,
+    onClose: () => escapeHandlerRef.current(),
+    returnFocusSelector: '#access-account-details button:not(:disabled), .access-accounts-table button:not(:disabled)',
+  })
+
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null
-    closeButtonRef.current?.focus()
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onClose()
-        return
+    setConfirmingUncopiedClose(false)
+    copyButtonRef.current?.focus()
+  }, [issuedKey.key])
+
+  useEffect(() => {
+    if (hasCopiedKey) {
+      if (confirmingUncopiedClose) setConfirmingUncopiedClose(false)
+      if (!dialogRef.current?.contains(document.activeElement)) {
+        copyButtonRef.current?.focus()
       }
-      if (event.key !== 'Tab') return
-      const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      )
-      if (!focusables || focusables.length === 0) return
-      const first = focusables[0]
-      const last = focusables[focusables.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
+      return
     }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      previouslyFocused?.focus?.()
+    if (confirmingUncopiedClose) {
+      confirmCloseButtonRef.current?.focus()
+    } else if (!dialogRef.current?.contains(document.activeElement)) {
+      copyButtonRef.current?.focus()
     }
-  }, [onClose])
+  }, [confirmingUncopiedClose, hasCopiedKey])
 
   return (
     <DialogLayer><div className="access-modal-overlay" role="presentation">
@@ -63,14 +86,31 @@ export function AccessIssuedKeyModal({
             <h3>{issuedKey.mode === 'created' ? 'API Key Created' : 'API Key Rotated'}</h3>
             <p>Copy this key now. APEX Load stores only a hash after this dialog closes.</p>
           </div>
-          <button ref={closeButtonRef} className="btn btn-ghost btn-sm" type="button" onClick={onClose}>Close</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={requestClose}>Close</button>
         </div>
         <div className="access-issued-key-box">
           <span>{issuedKey.accountName}</span>
           <code>{issuedKey.key}</code>
-          <button className="btn btn-secondary btn-sm" type="button" onClick={onCopy}>{copyMessage || 'Copy Key'}</button>
+          <button ref={copyButtonRef} className="btn btn-secondary btn-sm" type="button" onClick={onCopy}>{copyMessage || 'Copy key'}</button>
           <span className="access-copy-status" role="status" aria-live="polite">{copyMessage}</span>
         </div>
+        {confirmingUncopiedClose && !hasCopiedKey && (
+          <div className="access-alert warning access-issued-close-confirm" role="alert">
+            <span id={confirmCloseDescId}>This API key is only shown once. Copy it before closing.</span>
+            <div className="access-issued-close-confirm-actions">
+              <button className="btn btn-secondary btn-sm" type="button" onClick={onCopy}>Copy key</button>
+              <button
+                ref={confirmCloseButtonRef}
+                className="btn btn-danger btn-sm"
+                type="button"
+                aria-describedby={confirmCloseDescId}
+                onClick={onClose}
+              >
+                Close without copying
+              </button>
+            </div>
+          </div>
+        )}
         <div className="access-issued-examples">
           <div>
             <h4>cURL</h4>

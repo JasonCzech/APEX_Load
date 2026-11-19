@@ -6305,7 +6305,93 @@ describe('SettingsPage', () => {
     )
   })
 
-  it('shows People links in AccessNavigation for non-system user admins and renders Return to Settings', async () => {
+  it('gates People and Domain feature policy in AccessNavigation, forwards accessCounts, prefers onOpenServiceAccounts, and renders Return to Settings only from returnTo', async () => {
+    let resolveInitialAccess!: (value: Awaited<ReturnType<typeof apiMock.getAuthEffectiveAccess>>) => void
+    const pendingEffectiveAccess = new Promise<Awaited<ReturnType<typeof apiMock.getAuthEffectiveAccess>>>(resolve => {
+      resolveInitialAccess = resolve
+    })
+    apiMock.getAuthEffectiveAccess.mockReturnValueOnce(pendingEffectiveAccess)
+    const onDestinationChange = vi.fn()
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId="redaction"
+          onDestinationChange={onDestinationChange}
+          accessCounts={{ users: 12, accounts: 3, reviewAttention: 2 }}
+        />,
+      )
+    })
+    // While effective access is loading, People links must not flash visible.
+    const loadingAccessNav = container.querySelector('nav[aria-label="Access administration"]')!
+    expect(loadingAccessNav.textContent).not.toContain('Users')
+    expect(loadingAccessNav.textContent).not.toContain('Domain feature policy')
+
+    await act(async () => {
+      resolveInitialAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: 'System governance.',
+            operations: [
+              { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+              { id: 'manage_system', label: 'Manage system', allowed: false },
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            ],
+          },
+          {
+            id: 'identity_and_audit',
+            name: 'Identity, Service Accounts, and Audit',
+            description: 'Users.',
+            operations: [
+              { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    const accessNav = container.querySelector('nav[aria-label="Access administration"]')!
+    expect(accessNav.textContent).toContain('Users')
+    expect(accessNav.textContent).toContain('12')
+    expect(accessNav.textContent).toContain('3')
+    expect(accessNav.textContent).toContain('2')
+    expect(accessNav.textContent).not.toContain('Domain feature policy')
+    // Without an originating returnTo hash, no spurious Return to Settings control appears.
+    expect(findButton('Return to Settings')).toBeUndefined()
+    expect(Array.from(container.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Return to Settings')).toBeUndefined()
+
+    // With returnTo from Settings, an explicit Return to Settings link is offered.
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId="redaction"
+          returnTo="#/settings?setting=platform"
+          onDestinationChange={onDestinationChange}
+          accessCounts={{ users: 12, accounts: 3, reviewAttention: 2 }}
+        />,
+      )
+    })
+    await flushPromises()
+    const returnLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+      link => link.textContent?.trim() === 'Return to Settings',
+    )
+    expect(returnLink).toBeTruthy()
+    expect(returnLink?.getAttribute('href')).toBe('#/settings?setting=platform')
+
+    // Remount so System Admin effective access is loaded cleanly for Roles & access matrix.
+    await act(async () => root.unmount())
+    root = createRoot(container)
     apiMock.getAuthEffectiveAccess.mockResolvedValue({
       enabled: true,
       authenticated: true,
@@ -6317,32 +6403,62 @@ describe('SettingsPage', () => {
           description: 'System governance.',
           operations: [
             { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
-            { id: 'manage_system', label: 'Manage system', allowed: false },
-            { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            { id: 'manage_system', label: 'Manage system', allowed: true, grant_source: 'global' },
           ],
         },
         {
           id: 'identity_and_audit',
           name: 'Identity, Service Accounts, and Audit',
-          description: 'Users.',
+          description: 'Service accounts.',
           operations: [
-            { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+            { id: 'manage_service_accounts', label: 'Manage service accounts', allowed: true, grant_source: 'global' },
           ],
         },
       ],
     })
-    const onDestinationChange = vi.fn()
+    const onOpenServiceAccounts = vi.fn()
+    const onNavigate = vi.fn()
     await act(async () => {
-      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="redaction" onDestinationChange={onDestinationChange} />)
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId="roles"
+          onNavigate={onNavigate}
+          onOpenServiceAccounts={onOpenServiceAccounts}
+        />,
+      )
     })
     await flushPromises()
-    await flushPromises()
-    const accessNav = container.querySelector('nav[aria-label="Access administration"]')!
-    expect(accessNav.textContent).toContain('Users')
-    const returnBtn = findButton('Return to Settings')
-    expect(returnBtn).toBeTruthy()
-    await act(async () => returnBtn?.click())
-    expect(onDestinationChange).toHaveBeenCalledWith('projects', undefined, undefined)
+    const openAccessBtn = findButton('Open Access & API Keys')
+    expect(openAccessBtn).toBeTruthy()
+    await act(async () => openAccessBtn?.click())
+    expect(onOpenServiceAccounts).toHaveBeenCalledTimes(1)
+    expect(onNavigate).not.toHaveBeenCalled()
+
+    // Cross-route helper links and AccessNavigation People links prefer authoritative currentHash over stale window hash.
+    window.location.hash = '#/settings?setting=platform&projectId=stale-proj'
+    try {
+      await act(async () => {
+        renderWithSettingsTopbar(
+          root,
+          <SettingsPage
+            theme="dark"
+            onThemeChange={vi.fn()}
+            destinationId="audit"
+            currentHash="#/access?setting=audit&projectId=project-2"
+          />,
+        )
+      })
+      await flushPromises()
+      const activityHelperLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+        link => link.textContent?.trim() === 'Access › Activity',
+      )
+      expect(activityHelperLink?.getAttribute('href')).toBe('#/access?accessView=events&projectId=project-2')
+    } finally {
+      window.location.hash = ''
+    }
   })
 
   it('saves dirty ProjectPoolQuotasCard rows from Save Project Governance and hosts client render evidence in Analysis', async () => {

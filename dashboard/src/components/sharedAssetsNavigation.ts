@@ -4,6 +4,19 @@
 
 export type SharedAssetsSection = 'test-data' | 'secrets' | 'correlation-rules' | 'object-repositories' | 'saved-blocks'
 
+/** Valid hash origins allowed for `returnTo` handoff links across Settings, Access, Shared assets, and operational workspaces. */
+export const RETURN_TO_ORIGIN_PATTERN = /^#\/(access|settings|repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/
+
+/** Validates a `returnTo` hash origin and prevents self-referential loops back into `excludedOwner`. */
+export function sanitizeReturnToOrigin(
+  target: string | null | undefined,
+  excludedOwner?: string,
+): string {
+  if (!target || !RETURN_TO_ORIGIN_PATTERN.test(target)) return ''
+  if (excludedOwner && (target === `#/${excludedOwner}` || target.startsWith(`#/${excludedOwner}?`))) return ''
+  return target
+}
+
 /**
  * What Test data lists on arrival: data pools runs copy (snapshot), or project
  * live tables. Absent means both. Only Test data reads it.
@@ -38,6 +51,32 @@ export function isSharedAssetsSection(value: string | null | undefined): value i
   return SHARED_ASSET_SECTIONS.some(section => section.id === value)
 }
 
+function buildSharedAssetsHref(
+  section: SharedAssetsSection,
+  currentHash: string,
+  resourceId: string | undefined,
+  kind: TestDataKind | undefined,
+  includeReturnTo: boolean,
+): string {
+  const current = new URLSearchParams(currentHash.split('?')[1] || '')
+  const params = new URLSearchParams({ section })
+  if (kind && section === 'test-data') params.set('kind', kind)
+  if (resourceId) params.set('resourceId', resourceId)
+  if (includeReturnTo) {
+    const existingReturnTo = current.get('returnTo') || ''
+    const origin = sanitizeReturnToOrigin(currentHash, 'shared-assets')
+      || sanitizeReturnToOrigin(existingReturnTo, 'shared-assets')
+    if (origin) {
+      params.set('returnTo', origin)
+    }
+  }
+  for (const key of ['projectId', 'applicationId', 'releaseId']) {
+    const value = current.get(key)
+    if (value) params.set(key, value)
+  }
+  return `#/shared-assets?${params}`
+}
+
 /**
  * A link to a Shared assets section (and a row in it), in the workspace the
  * current address names. kind is Test data's filter on arrival; a pool or
@@ -46,13 +85,18 @@ export function isSharedAssetsSection(value: string | null | undefined): value i
  * are the same string.
  */
 export function sharedAssetsHref(section: SharedAssetsSection, resourceId?: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, kind?: TestDataKind): string {
-  const current = new URLSearchParams(currentHash.split('?')[1] || '')
-  const params = new URLSearchParams({ section })
-  if (kind && section === 'test-data') params.set('kind', kind)
-  if (resourceId) params.set('resourceId', resourceId)
-  for (const key of ['projectId', 'applicationId', 'releaseId']) {
-    const value = current.get(key)
-    if (value) params.set(key, value)
-  }
-  return `#/shared-assets?${params}`
+  return buildSharedAssetsHref(section, currentHash, resourceId, kind, false)
+}
+
+/**
+ * Like `sharedAssetsHref`, while preserving a valid non-Shared-assets `returnTo`
+ * origin so operators jumping from Access or Settings can return in one click.
+ */
+export function sharedAssetsHrefWithReturn(
+  section: SharedAssetsSection,
+  currentHash = typeof window === 'undefined' ? '' : window.location.hash,
+  resourceId?: string,
+  kind?: TestDataKind,
+): string {
+  return buildSharedAssetsHref(section, currentHash, resourceId, kind, true)
 }

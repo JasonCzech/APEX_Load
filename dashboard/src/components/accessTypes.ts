@@ -1,3 +1,4 @@
+import type { AccessNavigationCounts } from './AccessNavigation'
 import type { AccessView } from './accessDestinations'
 // Shared types for the Access page workspaces (extracted from AccessPage.tsx, A16).
 import { ApplicationRepository, Domain, Project, DashboardUserRoleScopeType } from '../types'
@@ -30,6 +31,10 @@ export type AccessPageProps = {
   canManageUserBindings: boolean
   canViewUserActivity: boolean
   canManageServiceAccounts: boolean
+  canManageSystem?: boolean
+  currentHash?: string
+  summaryCounts?: AccessNavigationCounts
+  onCountsChange?: (counts: AccessNavigationCounts) => void
   // Bumped by App when an `access_review_changed` WebSocket ping arrives, prompting a refetch.
   accessReviewRefreshSignal?: number
 }
