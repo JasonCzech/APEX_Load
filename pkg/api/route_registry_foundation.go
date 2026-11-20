@@ -59,6 +59,7 @@ var modularAPIRouteCatalogs = []apiRouteCatalog{
 	systemEntitlementsAPIRouteCatalog,
 	systemObservabilityAPIRouteCatalog,
 	systemAdministrationAPIRouteCatalog,
+	databaseBrowserAPIRouteCatalog,
 	generatorGatewayAPIRouteCatalog,
 	capacityAPIRouteCatalog,
 	fleetObservabilityAPIRouteCatalog,

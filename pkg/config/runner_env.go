@@ -81,6 +81,9 @@ const (
 	EnvJavaVuserSlotAPIJar  = "APEXLOAD_JAVA_VUSER_SLOT_API_JAR"
 	EnvJavaVuserSlotShimJar = "APEXLOAD_JAVA_VUSER_SLOT_SHIM_JAR"
 
+	// EnvDatabaseBrowserEnabled turns on the read-only admin database browser.
+	EnvDatabaseBrowserEnabled = "APEXLOAD_DB_BROWSER_ENABLED"
+
 	EnvK8sRestartEnabled           = "APEXLOAD_K8S_RESTART_ENABLED"
 	EnvK8sNamespace                = "APEXLOAD_K8S_NAMESPACE"
 	EnvK8sControllerDeployment     = "APEXLOAD_K8S_CONTROLLER_DEPLOYMENT"
@@ -279,6 +282,15 @@ func LoadK8sRestartOperatorConfig() K8sRestartOperatorConfig {
 		GeneratorSelector:    firstNonEmptyEnv(EnvK8sGeneratorSelector, DefaultK8sGeneratorSelector),
 		AllowForce:           envBoolDefault(EnvK8sRestartAllowForce, true),
 	}
+}
+
+// DatabaseBrowserEnabled reports whether system administrators may browse the
+// controller's own tables. A server keeps it off unless the operator sets
+// APEXLOAD_DB_BROWSER_ENABLED=true: in the dev auth mode every caller passes
+// the admin check. The desktop app, a single local user who already owns the
+// database file, has it on unless the variable turns it off.
+func DatabaseBrowserEnabled(desktop bool) bool {
+	return envBoolDefault(EnvDatabaseBrowserEnabled, desktop)
 }
 
 // JavaVuserRunnerEnabled reports whether an operator has enabled the Java Vuser

@@ -82751,6 +82751,69 @@ export interface operations {
       };
     };
   };
+  "handleGetDatabaseBrowserCapabilities": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "applied_schema_version"?: number;
+            "backend"?: string;
+            "disabled_reason"?: string;
+            "enabled": boolean;
+            "max_page_size": number;
+            "pending_migrations"?: number;
+            "read_only": boolean;
+            "schema_version"?: number;
+            "timeout_seconds": number;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetDatabaseTableRow": {
+    parameters: {
+      "path": {
+        "key": string;
+        "table": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetDeploymentLease": {
     parameters?: never;
     requestBody?: never;
@@ -132533,6 +132596,70 @@ export interface operations {
         };
       };
       "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListDatabaseTableRows": {
+    parameters: {
+      "path": {
+        "table": string;
+      };
+      "query"?: {
+        "cursor"?: string;
+        "filter_column"?: string;
+        "filter_value"?: string;
+        "limit"?: number;
+        "order"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListDatabaseTables": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -247799,6 +247926,18 @@ export interface paths {
   };
   "/api/v1/system/clusters/{id}/test": {
     "post": operations["handleTestClusterConnection"];
+  };
+  "/api/v1/system/database/capabilities": {
+    "get": operations["handleGetDatabaseBrowserCapabilities"];
+  };
+  "/api/v1/system/database/tables": {
+    "get": operations["handleListDatabaseTables"];
+  };
+  "/api/v1/system/database/tables/{table}/rows": {
+    "get": operations["handleListDatabaseTableRows"];
+  };
+  "/api/v1/system/database/tables/{table}/rows/{key}": {
+    "get": operations["handleGetDatabaseTableRow"];
   };
   "/api/v1/system/deployment-lease": {
     "get": operations["handleGetDeploymentLease"];
