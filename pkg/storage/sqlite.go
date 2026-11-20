@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -86,6 +87,9 @@ type storeDB struct {
 type storeTx struct {
 	tx      *sql.Tx
 	dialect storeDialect
+	// ended is set by the first Commit or Rollback, so only that one is
+	// reported to the query observer (observedTxEnd).
+	ended atomic.Bool
 }
 
 type optionalSchemaMigration struct {
@@ -316,7 +320,10 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	if databaseURL == "" {
 		return nil, errors.New("postgres database url is required")
 	}
-	db, err := sql.Open("pgx", databaseURL)
+	if err := options.validatePostgres(); err != nil {
+		return nil, err
+	}
+	db, err := openPostgresDB(databaseURL, options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open postgres db: %w", err)
 	}
@@ -340,22 +347,44 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	return &PostgresStore{SQLiteStore: s}, nil
 }
 
+// StoreConnectionOptions tunes the PostgreSQL pool and session. A zero field
+// means "not configured": the pool fields then take the defaults in
+// withPostgresPoolDefaults, and the two timeouts stay off.
 type StoreConnectionOptions struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+	// StatementTimeout and LockTimeout set PostgreSQL's statement_timeout and
+	// lock_timeout on every session when positive and the DSN does not set
+	// them. They are opt-in: long deletes and project locks legitimately wait.
+	StatementTimeout time.Duration
+	LockTimeout      time.Duration
+	// DisableSessionDefaults stops the store adding application_name and
+	// idle_in_transaction_session_timeout to the session, for poolers such as
+	// PgBouncer or RDS Proxy that reject unknown startup parameters. The
+	// opt-in timeouts above still apply when set.
+	DisableSessionDefaults bool
+
+	// envErr records variables StoreConfigFromEnv could not parse.
+	// NewPostgresStore reports it, so a typo fails startup instead of
+	// silently dropping the setting; SQLite ignores these options.
+	envErr error
 }
 
+// applyConnectionOptions bounds the PostgreSQL pool. Before this default an
+// unset APEXLOAD_DATABASE_MAX_OPEN_CONNS left the pool unbounded, so a burst
+// of requests could exhaust the server's max_connections.
 func applyConnectionOptions(db *sql.DB, options StoreConnectionOptions) {
 	if db == nil {
 		return
 	}
-	if options.MaxOpenConns > 0 {
-		db.SetMaxOpenConns(options.MaxOpenConns)
-	}
-	if options.MaxIdleConns > 0 {
-		db.SetMaxIdleConns(options.MaxIdleConns)
-	}
+	options = options.withPostgresPoolDefaults()
+	// Open before idle: database/sql caps max idle at max open, so an explicit
+	// MaxOpenConns below the idle default (say 4) still yields 4 idle, not 5.
+	db.SetMaxOpenConns(options.MaxOpenConns)
+	db.SetMaxIdleConns(options.MaxIdleConns)
+	db.SetConnMaxIdleTime(options.ConnMaxIdleTime)
 	if options.ConnMaxLifetime > 0 {
 		db.SetConnMaxLifetime(options.ConnMaxLifetime)
 	}
@@ -408,16 +437,27 @@ func (db *storeDB) QueryRow(query string, args ...any) *sql.Row {
 // forgotten rewrite silently ships SQLite-only SQL (`?` placeholders, DATETIME,
 // integer booleans) to PostgreSQL. TestStorageQueriesGoThroughTheDialectWrapper
 // keeps that bypass from reappearing.
+//
+// Every method also times the statement, logs it when slow and reports it to
+// the query observer, as do BeginTx and storeTx.Commit/Rollback
+// (query_observability.go).
 func (db *storeDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return db.executor().ExecContext(ctx, rewriteSQL(query, db.dialect), args...)
+	return observedExecContext(ctx, db.executor(), db.dialect, rewriteSQL(query, db.dialect), args...)
 }
 
 func (db *storeDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return db.executor().QueryContext(ctx, rewriteSQL(query, db.dialect), args...)
+	return observedQueryContext(ctx, db.executor(), db.dialect, rewriteSQL(query, db.dialect), args...)
 }
 
 func (db *storeDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return db.executor().QueryRowContext(ctx, rewriteSQL(query, db.dialect), args...)
+	return observedQueryRowContext(ctx, db.executor(), db.dialect, rewriteSQL(query, db.dialect), args...)
+}
+
+// execNativeContext runs a statement that is already written for the store's
+// dialect and must skip rewriteSQL (the PostgreSQL foreign-key DDL), while
+// still timing and observing it like every other statement.
+func (db *storeDB) execNativeContext(ctx context.Context, statement string, args ...any) (sql.Result, error) {
+	return observedExecContext(ctx, db.executor(), db.dialect, statement, args...)
 }
 
 func (db *storeDB) Begin() (*storeTx, error) {
@@ -425,7 +465,7 @@ func (db *storeDB) Begin() (*storeTx, error) {
 }
 
 func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, error) {
-	tx, err := db.executor().BeginTx(ctx, opts)
+	tx, err := observedBeginTx(ctx, db.executor(), db.dialect, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -440,36 +480,38 @@ func (db *storeDB) Ping() error {
 	return db.db.Ping()
 }
 
+// The context-free storeTx methods use context.Background(), exactly as
+// (*sql.Tx).Exec/Query/QueryRow do.
 func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
-	return tx.tx.Exec(rewriteSQL(query, tx.dialect), args...)
+	return tx.ExecContext(context.Background(), query, args...)
 }
 
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return tx.tx.ExecContext(ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedExecContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
-	return tx.tx.Query(rewriteSQL(query, tx.dialect), args...)
+	return tx.QueryContext(context.Background(), query, args...)
 }
 
 func (tx *storeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return tx.tx.QueryContext(ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
-	return tx.tx.QueryRow(rewriteSQL(query, tx.dialect), args...)
+	return tx.QueryRowContext(context.Background(), query, args...)
 }
 
 func (tx *storeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return tx.tx.QueryRowContext(ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryRowContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx *storeTx) Commit() error {
-	return tx.tx.Commit()
+	return observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT")
 }
 
 func (tx *storeTx) Rollback() error {
-	return tx.tx.Rollback()
+	return observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
 }
 
 var (
@@ -530,6 +572,13 @@ func rewriteSQL(query string, dialect storeDialect) string {
 	if dialect != storeDialectPostgres {
 		return query
 	}
+	return postgresRewriteCache.rewrite(query, rewritePostgresSQL)
+}
+
+// rewritePostgresSQL is the uncached SQLite-to-PostgreSQL translation. Call
+// rewriteSQL instead; it memoises this function's output
+// (sql_rewrite_cache.go).
+func rewritePostgresSQL(query string) string {
 	rewritten := query
 	insertOrIgnore := insertOrIgnorePrefix.MatchString(rewritten)
 	if insertOrIgnore {
