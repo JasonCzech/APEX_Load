@@ -25,6 +25,9 @@ type sqlStore struct {
 	db          *storeDB
 	backend     StoreBackendInfo
 	timescaleDB bool
+	// browse caches the table structure the admin database browser reads
+	// (table_browser.go).
+	browse browseCatalogCache
 }
 
 type SQLiteStore = sqlStore

@@ -17,14 +17,14 @@ import ConnectionDiagnostics from './ConnectionDiagnostics'
 import RedactionPreview from './RedactionPreview'
 import NotificationDiagnostics from './NotificationDiagnostics'
 import { handleTabKey } from './tabKeyboard'
-import { SETTINGS_DESTINATIONS, destinationTitle, settingsDestination, settingsOwner, settingsPageDestination } from './settingsNavigation'
+import { SETTINGS_DESTINATIONS, destinationTitle, settingsDestination, settingsHref, settingsOwner, settingsPageDestination } from './settingsNavigation'
 import { destinationForValidationIssue, destinationPersistenceMode, matchesSettingsSearch, settingsSearchControl } from './settingsPageNavigation'
 import ComputeInfrastructureCard from './ComputeInfrastructureCard'
 import ClustersCard from './ClustersCard'
 import FleetPoolsCard from './FleetPoolsCard'
 import PoolAllocationCard from './PoolAllocationCard'
 import FleetGeneratorsCard from './FleetGeneratorsCard'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type DashboardThemePreference } from '../hooks/useDashboardTheme'
 import { useApplicationApi } from '../hooks/api/useApplicationApi'
 import { useRepositoryApi } from '../hooks/api/useRepositoryApi'
@@ -142,6 +142,9 @@ import { type SelectedSettingTarget } from './settingsHelpCatalog'
 import SettingsRightRail from './SettingsRightRail'
 import { useSettingFieldSelection } from './useSettingFieldSelection'
 import { useSectionListKeys } from './ux/useSectionListKeys'
+
+// Loaded only when a system administrator opens it, to keep it out of the Settings chunk.
+const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
   { value: 'slack', label: 'Slack Block Kit' },
@@ -3364,7 +3367,9 @@ export default function SettingsPage({
     selectDestination(entry.destinationId, { preserveDraft: true, jumpControl: `configured-jump:${entry.id}` })
   }
 
-  const rightRailAccessText = currentDestination.scope === 'browser'
+  const rightRailAccessText = currentDestination.id === 'database'
+    ? (canManageSystem ? 'Read only (system admin)' : 'System administrators only')
+    : currentDestination.scope === 'browser'
     ? 'Saved per user in this browser'
     : currentDestination.scope === 'domain'
       ? (canManageDomains ? 'Editable (domain manager)' : 'Read-only (domain manager required)')
@@ -3416,6 +3421,8 @@ export default function SettingsPage({
         : 'No pending changes'
   const headingPersistenceHelpText = persistenceMode === 'immediate'
     ? 'Preferences apply immediately in this browser.'
+    : currentDestination.id === 'database'
+      ? 'Nothing here changes data: the browser only reads, and every table view is audited.'
     : persistenceMode === 'readonly'
       ? 'This view summarizes controller telemetry and exports on demand.'
       : persistenceMode === 'panel'
@@ -3555,7 +3562,7 @@ export default function SettingsPage({
             <>
               {(() => {
                 const canSearchDestination = (item: (typeof SETTINGS_DESTINATIONS)[number]) => {
-                  if (item.id === 'features') return canManageSystem
+                  if (item.id === 'features' || item.id === 'database') return canManageSystem
                   if (item.id === 'audit') return canViewAudit || canViewUserActivity
                   if (settingsOwner(item.id) === 'access') return effectiveAuthAccessLoading || canViewSecurityPolicies
                   return true
@@ -3578,7 +3585,7 @@ export default function SettingsPage({
           ) : (
             <>
               {SETTINGS_RAIL_GROUPS.filter(group => effectiveAuthAccessLoading || canManageSystem || !DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
-                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings')
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && (item.id !== 'database' || canManageSystem))
                 return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
                   const count = settingsIssuesForDestination(validationIssues, item).length
                   return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
@@ -3592,7 +3599,7 @@ export default function SettingsPage({
                 >
                   <summary>Deployment defaults (view only)</summary>
                   {SETTINGS_RAIL_GROUPS.filter(group => DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
-                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings')
+                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && (item.id !== 'database' || canManageSystem))
                     return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
                       const count = settingsIssuesForDestination(validationIssues, item).length
                       return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
@@ -3669,12 +3676,18 @@ export default function SettingsPage({
           )}
           {currentDestination.id === 'preferences' && <section aria-label="Personal preferences"><PersonalSettings theme={theme} onThemeChange={onThemeChange} authStatus={authStatus} /></section>}
           {destination?.resource && <section className="settings-resource-editor">
-<button className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>
+{destination.resource !== 'database' && <button className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
             {destination.resource === 'cloud' && <ComputeInfrastructureCard canManage={canManageSystem} />}
             {destination.resource === 'clusters' && <ClustersCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'pools' && <FleetPoolsCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'allocation' && <PoolAllocationCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'generators' && <FleetGeneratorsCard canManage={canManageSystem} />}
+            {/* The open table is written to the address without a navigation: it is a view of a read-only page, not a new history step, and must not trip the unsaved-settings guard. */}
+            {destination.resource === 'database' && (
+              <Suspense fallback={<p className="settings-notice" role="status">Loading the database browser…</p>}>
+                <DatabaseBrowserPage canManage={!effectiveAuthAccessLoading && canManageSystem} initialTable={resourceId} onTableChange={table => window.history.replaceState(window.history.state, '', settingsHref('database', window.location.hash, table))} />
+              </Suspense>
+            )}
           </section>}
           {loading && <p className="settings-notice" role="status" aria-live="polite">Loading settings…</p>}
           {activeSectionMessages.notices.map(msg => (

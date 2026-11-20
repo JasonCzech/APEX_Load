@@ -256,6 +256,8 @@ type Server struct {
 	telemetryNotificationSlots        chan struct{}
 	accessReviewNotifyCancel          context.CancelFunc
 	authAudit                         auditThrottle
+	databaseBrowse                    sync.Mutex
+	databaseBrowseAudit               auditThrottle
 	aiAgentRequests                   *aiAgentLimiter
 	fanoutCancel                      context.CancelFunc
 	fanoutSub                         FanoutSubscription
@@ -1555,6 +1557,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	}
 	s.registerAPIRouteCatalog(systemObservabilityAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(systemAdministrationAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(databaseBrowserAPIRouteCatalog, standardRouteMiddleware)
 	s.mux.Handle("GET /api/v1/desktop/status", cors(log(auth(http.HandlerFunc(s.handleDesktopStatus)))))
 	s.mux.Handle("GET /api/v1/runtime-settings/support-matrix", cors(log(auth(http.HandlerFunc(s.handleRuntimeSettingsSupportMatrix)))))
 	s.mux.Handle("GET /api/v1/protocol-bundles/support-matrix", cors(log(auth(http.HandlerFunc(s.handleProtocolBundleSupportMatrix)))))

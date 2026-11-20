@@ -491,6 +491,33 @@ func (o *sqliteStoreOverlay) BootstrapFirstAdmin(a0 *storage.User, a1 *storage.U
 	return o.base().BootstrapFirstAdmin(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) BrowseCatalog(a0 context.Context) (storage.BrowseCatalog, error) {
+	if fake, ok := o.fake.(interface {
+		BrowseCatalog(context.Context) (storage.BrowseCatalog, error)
+	}); ok {
+		return fake.BrowseCatalog(a0)
+	}
+	return o.base().BrowseCatalog(a0)
+}
+
+func (o *sqliteStoreOverlay) BrowseTableRow(a0 context.Context, a1 string, a2 string) (storage.BrowseRowDetail, error) {
+	if fake, ok := o.fake.(interface {
+		BrowseTableRow(context.Context, string, string) (storage.BrowseRowDetail, error)
+	}); ok {
+		return fake.BrowseTableRow(a0, a1, a2)
+	}
+	return o.base().BrowseTableRow(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) BrowseTableRows(a0 context.Context, a1 storage.BrowseRowsQuery) (storage.BrowseRowsPage, error) {
+	if fake, ok := o.fake.(interface {
+		BrowseTableRows(context.Context, storage.BrowseRowsQuery) (storage.BrowseRowsPage, error)
+	}); ok {
+		return fake.BrowseTableRows(a0, a1)
+	}
+	return o.base().BrowseTableRows(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) BulkAppendDataPoolRowsIfUnchanged(a0 string, a1 []*storage.SharedDataPoolRow, a2 []*storage.SharedDataPoolRow) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		BulkAppendDataPoolRowsIfUnchanged(string, []*storage.SharedDataPoolRow, []*storage.SharedDataPoolRow) (bool, error)
