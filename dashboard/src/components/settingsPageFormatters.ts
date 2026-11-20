@@ -22,6 +22,7 @@ export type DraftRedactionRule = {
 export const AUTH_ROLE_LABELS: Record<string, string> = {
   system_admin: 'System Admin',
   project_admin: 'Project Admin',
+  ci_runner: 'CI Runner',
   editor: 'Editor',
   viewer: 'Viewer',
 }
@@ -98,15 +99,26 @@ export function formatAuthRoleList(roles?: string[]): string {
   return roles.map(formatAuthRole).join(', ')
 }
 
-export function formatProjectRoleAssignments(projectRoles?: Record<string, string[]>): string {
+export function formatProjectRoleAssignments(
+  projectRoles?: Record<string, string[]>,
+  scopeNames?: ReadonlyMap<string, string>,
+): string {
   if (!projectRoles) {
     return 'None'
   }
 
   const assignments = Object.entries(projectRoles)
     .filter(([, roles]) => roles.length > 0)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([projectID, roles]) => `${projectID}: ${roles.map(formatAuthRole).join(', ')}`)
+    .map(([scopeID, roles]) => {
+      const resolvedName = scopeNames?.get(scopeID)?.trim()
+      const scopeLabel = resolvedName && resolvedName !== scopeID ? `${resolvedName} (${scopeID})` : scopeID
+      return {
+        sortKey: scopeLabel,
+        text: `${scopeLabel}: ${roles.map(formatAuthRole).join(', ')}`,
+      }
+    })
+    .sort((left, right) => left.sortKey.localeCompare(right.sortKey))
+    .map(item => item.text)
 
   if (assignments.length === 0) {
     return 'None'
@@ -162,6 +174,8 @@ export function formatRoleScope(scope: string): string {
   switch (scope) {
     case 'global':
       return 'Global only'
+    case 'project':
+      return 'Project only'
     case 'global_or_project':
       return 'Global or project'
     default:
@@ -188,8 +202,12 @@ export function formatGrantSource(grantSource?: string): string {
     return 'Allowed while auth is disabled'
   case 'global':
     return 'Allowed via global role'
+  case 'domain':
+    return 'Allowed via domain role'
   case 'project':
     return 'Allowed via project role'
+  case 'application_repository':
+    return 'Allowed via application repository role'
   default:
     return 'Not granted'
   }

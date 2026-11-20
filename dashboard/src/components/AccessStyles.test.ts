@@ -26,7 +26,7 @@ function ruleReceipt(tree: Root) {
   return rules
 }
 
-const consumers = ['AccessPage', 'AccessNavigation', 'AccessIssuedKeyModal', 'AccessUsagePanel', 'AuditEventTable', 'CapacityCommitments', 'FeatureAccessPanel']
+const consumers = ['AccessPage', 'AccessNavigation', 'AccessIssuedKeyModal', 'AccessUsagePanel', 'AuditEventTable', 'AuditTrailWorkspace', 'CapacityCommitments', 'FeatureAccessPanel', 'RolePermissionsSimulator']
 
 describe('access stylesheet ownership and preservation', () => {
   it('preserves the original scoped declarations, media contexts and rule order', async () => {

@@ -12,11 +12,16 @@ test('Access policy navigation keeps the requested body through links and reload
   for (const label of [
     'Authentication',
     'Import credential policy',
+    'Roles & access matrix',
     'Project redaction rules',
-    'Governance audit',
   ]) {
     await nav.getByRole('link', { name: label, exact: true }).click()
     await expect(nav.getByRole('link', { name: /^Users\s+\d+/ })).toBeVisible()
+    if (label === 'Roles & access matrix') {
+      await expect(page.getByRole('table', { name: 'Built-in role matrix', exact: true })).toBeVisible()
+      await expect(page.getByRole('table', { name: 'Current session effective access', exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Role permissions preview', exact: true })).toBeVisible()
+    }
     await nav.getByRole('link', { name: 'Domain feature policy', exact: true }).click()
     await expect(page.locator('#settings-section-feature-access')).toBeVisible()
     await expect(page.locator('#settings-section-general')).toBeHidden()
@@ -80,7 +85,8 @@ test('Access history loads older events beyond 50 into the same table and downlo
         data: { scope_type: 'project', scope_id: workspace.projectId, role: i % 2 ? 'viewer' : 'editor' },
       }),
     )
-  await page.goto(`/#/access?accessView=events&${scopeQuery(workspace)}`)
+  await page.goto(`/#/access?setting=audit&${scopeQuery(workspace)}`)
+  await expect(page).toHaveURL(/accessView=events/)
   await page.getByPlaceholder('auth.user.create').fill('auth.user.binding.create')
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click()
   const loadOlder = page.getByRole('button', { name: 'Load older events', exact: true })
@@ -135,7 +141,7 @@ test('Access review opens remediation and renders long identities at narrow widt
     }),
   )
   await page.goto(`/#/access?accessView=review&${scopeQuery(workspace)}`)
-  await expect(page.getByRole('heading', { name: 'Role permissions preview' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open Roles & access matrix', exact: true })).toBeVisible()
   const row = page.locator('.access-review tbody tr').filter({ hasText: name })
   await expect(row).toContainText('Review recommended')
   await page.setViewportSize({ width: 720, height: 1000 })
@@ -152,7 +158,7 @@ test('Access review opens remediation and renders long identities at narrow widt
     return wrapper.scrollWidth <= wrapper.clientWidth
   })).toBe(true)
   await page.screenshot({ path: 'test-results/access-users-desktop.png', animations: 'disabled' })
-  await page.getByRole('navigation', { name: 'Access administration' }).getByRole('button', { name: /^Activity/ }).click()
+  await page.getByRole('navigation', { name: 'Access administration' }).getByRole('button', { name: /^Audit & review/ }).click()
   await page.getByRole('tab', { name: 'Access review', exact: true }).click()
   const accountName = `Later review account ${Date.now()}`
   await json(await request.post('/api/v1/auth/service-accounts', { data: {

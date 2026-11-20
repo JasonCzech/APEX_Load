@@ -1,5 +1,7 @@
 import type { DashboardAuthStatus } from '../types'
+import { contextualHelpHash } from '../contextualHelp'
 import { ACCESS_VIEWS, type AccessView } from './accessDestinations'
+import { PURPOSE_PRESETS } from './accessUtils'
 import { formatAuthMode } from './settingsPageFormatters'
 import {
   describeSelectedSettingValues,
@@ -107,6 +109,7 @@ export interface AccessFieldValueContext extends SettingsValueResolutionContext 
   accountDraft?: AccessAccountDraftValueContext
   activityFilters?: {
     actorSubject: string
+    actorType?: string
     domainID: string
     projectID: string
     action: string
@@ -123,7 +126,7 @@ export interface AccessFieldValueContext extends SettingsValueResolutionContext 
   }
 }
 
-const ACCESS_DOCS_HREF = '#/docs?guide=user-guide&article=shared-assets&section=access-reference'
+const ACCESS_DOCS_HREF = contextualHelpHash({ page: 'access' }) ?? '#/docs?guide=admin-guide&article=administration&section=the-access-console'
 
 function makeViewHelp(
   id: AccessView,
@@ -265,8 +268,7 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
     options: [
       { value: 'viewer', label: 'Viewer', description: 'Read-only access to results, scripts, and dashboards within bound scopes.' },
       { value: 'editor', label: 'Editor', description: 'Author scripts, manage test plans/scenarios, and execute performance runs within bound scopes.' },
-      { value: 'project_admin', label: 'Project Admin', description: 'Manage project settings, secrets, redaction rules, and project-scoped user role bindings.' },
-      { value: 'domain_admin', label: 'Domain Admin', description: 'Manage domain workspaces, projects, and domain/project user role bindings.' },
+      { value: 'project_admin', label: 'Project Admin', description: 'Manage scoped settings, projects, secrets, redaction rules, and user role bindings across bound domains, repositories, or projects.' },
       { value: 'system_admin', label: 'System Admin', description: 'Full controller administration, authentication configuration, service accounts, and global access review.' },
     ],
   }),
@@ -286,11 +288,11 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
     whatItDoes: 'Applies a starting combination of token capability scopes and default role posture tailored to common automation integrations.',
     implications: 'Review scopes and bound domains/projects after choosing a preset; broad system presets grant elevated permissions.',
     options: [
-      { value: 'ci', label: 'CI / Runner', description: 'Scoped to launching tests and reading run results in CI/CD pipelines.' },
-      { value: 'mcp', label: 'MCP Agent', description: 'Scoped for Model Context Protocol clients inspecting results and workspace assets.' },
-      { value: 'reporting', label: 'Reporting / Telemetry', description: 'Read-oriented scopes for downstream analytics and metrics extraction.' },
-      { value: 'import', label: 'Asset / Script Import', description: 'Permits automated collection and script synchronization.' },
-      { value: 'system', label: 'System Automation', description: 'High-privilege preset for controller-level operational automation.' },
+      ...PURPOSE_PRESETS.map(preset => ({
+        value: preset.id,
+        label: preset.label,
+        description: preset.description,
+      })),
       { value: 'custom', label: 'Custom', description: 'Manual capability scopes and RBAC bindings without preset defaults.' },
     ],
   }),
@@ -369,7 +371,7 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
   }),
   makeAccessFieldHelp({
     key: 'access.events.filters',
-    label: 'Audit Event Filters',
+    label: 'Audit event filters',
     destinationId: 'events',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Filters controller audit events by actor subject, domain, project, action name, or outcome.',
@@ -420,8 +422,16 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
     label: 'Roles & access matrix',
     destinationId: 'roles',
     scopeLabel: 'Entire deployment',
-    whatItDoes: 'Shows built-in RBAC role definitions, route-level operation permissions, and effective access grants for the current session.',
+    whatItDoes: 'Shows built-in RBAC role definitions, route-level operation permissions, current session effective grants, and the principal role preview.',
     implications: 'API keys and user bindings are bounded both by RBAC roles and any narrowed service-account token scopes.',
+  }),
+  makeAccessFieldHelp({
+    key: 'access.simulator.principal',
+    label: 'Role permissions preview',
+    destinationId: 'roles',
+    scopeLabel: 'Active project',
+    whatItDoes: 'Simulates which role operations a user or service account would receive in the currently selected workspace scope.',
+    implications: 'Role preview evaluates RBAC bindings only; account status, token scopes, and route policies still apply at request time.',
   }),
   makeAccessFieldHelp({
     key: 'access.governance.audit',
@@ -646,14 +656,17 @@ export function describeAccessFieldValues(
       return { currentValueText: 'Configured in editor', unsaved: false, nonDefault: false }
     }
     switch (target.key) {
-      case 'access.accounts.preset':
+      case 'access.accounts.preset': {
+        const matchedPreset = PURPOSE_PRESETS.find(preset => preset.id === draft.purpose)
+        const defaultPreset = PURPOSE_PRESETS.find(preset => preset.id === 'ci')
         return {
-          currentValueText: formatCatalogText(draft.purpose, 'Custom'),
-          defaultValueText: 'ci',
-          activeOptionValue: draft.purpose,
+          currentValueText: matchedPreset?.label || (draft.purpose ? formatCatalogText(draft.purpose, 'Custom') : 'Custom'),
+          defaultValueText: defaultPreset?.label || 'CI runner',
+          activeOptionValue: matchedPreset ? matchedPreset.id : (draft.purpose || 'custom'),
           unsaved: false,
           nonDefault: Boolean(draft.purpose && draft.purpose !== 'ci'),
         }
+      }
       case 'access.accounts.name': {
         const unsaved = isAccountTextFieldUnsaved(draft.name, draft.savedName, draft.dirty, draft.mode)
         return {
@@ -806,6 +819,15 @@ export function describeAccessFieldValues(
   if (target.key === 'access.governance.roles') {
     return {
       currentValueText: 'Built-in RBAC reference & effective grants',
+      unsaved: false,
+      nonDefault: false,
+    }
+  }
+
+  if (target.key === 'access.simulator.principal') {
+    return {
+      currentValueText: context.selectedProject?.name || context.selectedDomain?.name || 'Global scope',
+      defaultValueText: 'Active project & domain',
       unsaved: false,
       nonDefault: false,
     }

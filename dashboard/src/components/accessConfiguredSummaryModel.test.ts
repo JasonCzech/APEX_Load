@@ -150,11 +150,38 @@ describe('accessConfiguredSummaryModel', () => {
     expect(entries403.find(e => e.id === 'access.identity.users')?.domSelector).toBe('[data-access-section-heading="users"]')
     expect(entries403.find(e => e.id === 'access.identity.service_accounts')?.domSelector).toBe('[data-access-section-heading="accounts"]')
     expect(entries403.find(e => e.id === 'access.identity.review')?.domSelector).toBe('[data-access-section-heading="review"]')
+    expect(entries403.find(e => e.id === 'access.identity.review')?.canJump).toBe(false)
     expect(entries403.find(e => e.id === 'access.governance.audit')?.domSelector).toBe(
-      '#settings-governance-panel-recent-audit-events input[aria-label="Audit action"]',
+      '#settings-governance-panel-recent-audit-events input[name="action"]',
     )
     expect(entries403.find(e => e.id === 'access.governance.roles')?.canJump).toBe(true)
-    expect(entries403.find(e => e.id === 'access.governance.audit')?.canJump).toBe(true)
+    expect(entries403.find(e => e.id === 'access.governance.audit')?.canJump).toBe(false)
+
+    const withAudit = buildConfiguredAccessSummary({
+      canManageSystem: false,
+      canAccessSecurityPolicies: true,
+      canManageProjects: false,
+      canViewAudit: true,
+    })
+    expect(withAudit.groups.flatMap(g => g.entries).find(e => e.id === 'access.governance.audit')?.canJump).toBe(true)
+
+    const withActivity = buildConfiguredAccessSummary({
+      canManageSystem: false,
+      canAccessSecurityPolicies: true,
+      canManageProjects: true,
+      canUseUsers: true,
+      canManageUserLifecycle: true,
+      canViewUserActivity: true,
+    })
+    const activityEntries = withActivity.groups.flatMap(g => g.entries)
+    expect(activityEntries.find(e => e.id === 'access.identity.review')?.canJump).toBe(true)
+    const activityAuditEntry = activityEntries.find(e => e.id === 'access.governance.audit')
+    expect(activityAuditEntry).toEqual(expect.objectContaining({
+      label: 'Audit events',
+      destinationId: 'events',
+      domSelector: '[data-access-section-heading="events"]',
+      canJump: true,
+    }))
 
     const operatorNoPolicies = buildConfiguredAccessSummary({
       canManageSystem: false,
@@ -165,5 +192,16 @@ describe('accessConfiguredSummaryModel', () => {
     const operatorEntries = operatorNoPolicies.groups.flatMap(g => g.entries)
     expect(operatorEntries.find(e => e.id === 'access.governance.roles')?.canJump).toBe(false)
     expect(operatorEntries.find(e => e.id === 'access.governance.audit')?.canJump).toBe(false)
+
+    const auditOnly = buildConfiguredAccessSummary({
+      canManageSystem: false,
+      canAccessSecurityPolicies: false,
+      canManageProjects: false,
+      canUseUsers: false,
+      canViewAudit: true,
+    })
+    const auditOnlyEntries = auditOnly.groups.flatMap(g => g.entries)
+    expect(auditOnlyEntries.find(e => e.id === 'access.governance.audit')?.canJump).toBe(true)
+    expect(auditOnlyEntries.find(e => e.id === 'access.governance.roles')?.canJump).toBe(false)
   })
 })

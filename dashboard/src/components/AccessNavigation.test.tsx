@@ -9,7 +9,7 @@ import { accessHref } from './accessDestinations'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const EXPECTED = ['Users', 'Service accounts', 'Activity', 'Authentication', 'Domain feature policy', 'Import credential policy', 'Roles & access matrix', 'Project redaction rules', 'Project secrets', 'Governance audit']
+const EXPECTED = ['Users', 'Service accounts', 'Audit & review', 'Authentication', 'Domain feature policy', 'Import credential policy', 'Roles & access matrix', 'Project redaction rules', 'Project secrets']
 
 describe('AccessNavigation', () => {
   let container: HTMLDivElement
@@ -38,14 +38,14 @@ describe('AccessNavigation', () => {
 
     await act(async () => root.render(<AccessNavigation currentSetting="audit" />))
     expect(labels()).toEqual(EXPECTED)
-    expect(current()).toEqual(['Governance audit'])
+    expect(current()).toEqual(['Audit & review'])
 
     await act(async () => root.render(<AccessNavigation currentView="create-account" />))
     expect(labels()).toEqual(EXPECTED)
     expect(current()).toEqual(['Service accounts'])
 
     await act(async () => root.render(<AccessNavigation currentView="review" />))
-    expect(current()).toEqual(['Activity'])
+    expect(current()).toEqual(['Audit & review'])
   })
 
   it('links identity views from policy pages and switches them in place on the Access page', async () => {
@@ -56,13 +56,13 @@ describe('AccessNavigation', () => {
 
     const onSelectView = vi.fn()
     await act(async () => root.render(<AccessNavigation currentView="users" onSelectView={onSelectView} counts={{ users: 2, accounts: 1, reviewAttention: 3 }} />))
-    // Access review lives under Activity; its attention count shows on the Activity entry.
-    const activity = entries().find(entry => entry.textContent?.startsWith('Activity'))
+    // Access review lives under Audit & review; its attention count shows on the Audit & review entry.
+    const activity = entries().find(entry => entry.textContent?.startsWith('Audit & review'))
     expect(activity?.tagName).toBe('BUTTON')
     const badge = activity?.querySelector('.access-attention-badge')
     expect(badge?.querySelector('[aria-hidden="true"]')?.textContent).toBe('3')
     expect(badge?.querySelector('.sr-only')?.textContent).toBe('3 access review items need attention')
-    // Activity shows no row count: loaded pages are not a total.
+    // Audit & review shows no row count: loaded pages are not a total.
     expect(activity?.querySelector('strong')).toBeNull()
     await act(async () => activity?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(onSelectView).toHaveBeenCalledWith('events')
@@ -80,12 +80,30 @@ describe('AccessNavigation', () => {
     expect(entries().filter(entry => entry.querySelector('.settings-nav-elsewhere')).map(entry => entry.querySelector('span')?.textContent)).toEqual(['Project secrets'])
   })
 
-  it('hides the People group when canViewPeople is false while keeping Security policy', async () => {
+  it('hides the People group when canViewPeople is false while keeping Security policy and Governance audit fallback', async () => {
     await act(async () => root.render(<AccessNavigation currentSetting="redaction" canViewPeople={false} />))
-    expect(labels()).toEqual(['Authentication', 'Domain feature policy', 'Import credential policy', 'Roles & access matrix', 'Project redaction rules', 'Project secrets', 'Governance audit'])
+    expect(labels()).toEqual(['Authentication', 'Domain feature policy', 'Import credential policy', 'Roles & access matrix', 'Project redaction rules', 'Project secrets'])
     expect(labels()).not.toContain('Users')
     expect(labels()).not.toContain('Service accounts')
-    expect(labels()).not.toContain('Activity')
+    expect(labels()).not.toContain('Audit & review')
+
+    await act(async () => root.render(<AccessNavigation currentSetting="audit" canViewPeople={false} canViewAudit={true} />))
+    expect(labels()).toEqual(['Authentication', 'Domain feature policy', 'Import credential policy', 'Roles & access matrix', 'Project redaction rules', 'Project secrets', 'Governance audit'])
+    expect(current()).toEqual(['Governance audit'])
+  })
+
+  it('hides settings-owned Security policy entries when canAccessSecurityPolicies is false', async () => {
+    await act(async () => root.render(<AccessNavigation currentView="users" canAccessSecurityPolicies={false} />))
+    expect(labels()).not.toContain('Authentication')
+    expect(labels()).not.toContain('Domain feature policy')
+    expect(labels()).not.toContain('Import credential policy')
+    expect(labels()).not.toContain('Roles & access matrix')
+    expect(labels()).not.toContain('Project redaction rules')
+    expect(labels()).toContain('Project secrets')
+
+    await act(async () => root.render(<AccessNavigation currentSetting="audit" canAccessSecurityPolicies={false} canViewPeople={false} canViewAudit={true} />))
+    expect(labels()).toEqual(['Project secrets', 'Governance audit'])
+    expect(current()).toEqual(['Governance audit'])
   })
 
   it('hides Domain feature policy when canManageDomainFeatures is false unless active', async () => {
@@ -115,5 +133,35 @@ describe('AccessNavigation', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('filters People entries by per-view capabilities and falls back to Governance audit when activity is hidden', async () => {
+    await act(async () => root.render(
+      <AccessNavigation
+        currentView="users"
+        canViewPeople={true}
+        canUseUsers={true}
+        canManageServiceAccounts={false}
+        canViewUserActivity={true}
+      />,
+    ))
+    expect(labels()).toContain('Users')
+    expect(labels()).not.toContain('Service accounts')
+    expect(labels()).toContain('Audit & review')
+
+    await act(async () => root.render(
+      <AccessNavigation
+        currentSetting="redaction"
+        canViewPeople={true}
+        canUseUsers={true}
+        canManageServiceAccounts={false}
+        canViewUserActivity={false}
+        canViewAudit={true}
+      />,
+    ))
+    expect(labels()).toContain('Users')
+    expect(labels()).not.toContain('Service accounts')
+    expect(labels()).not.toContain('Audit & review')
+    expect(labels()).toContain('Governance audit')
   })
 })

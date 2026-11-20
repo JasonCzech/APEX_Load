@@ -20,7 +20,7 @@ export type SortState<T extends string> = {
 
 export type AccessPageProps = {
   accessView?: AccessView
-  onViewChange?: (view: AccessView) => void
+  onViewChange?: (view: AccessView, options?: { replace?: boolean }) => void
   onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   authMode?: string
   authStatus?: DashboardAuthStatus
@@ -35,7 +35,9 @@ export type AccessPageProps = {
   canManageServiceAccounts: boolean
   canManageSystem?: boolean
   canAccessSecurityPolicies?: boolean
+  canViewAudit?: boolean
   canManageProjects?: boolean
+  effectiveAccessLoading?: boolean
   currentHash?: string
   summaryCounts?: AccessNavigationCounts
   onCountsChange?: (counts: AccessNavigationCounts) => void
@@ -97,6 +99,17 @@ export type AccountFilterState = {
   scope: string
   domainID: string
   projectID: string
+}
+
+export type AuditTrailFilterForm = {
+  actorSubject: string
+  actorType: string
+  domainID: string
+  projectID: string
+  action: string
+  status: string
+  createdAfter: string
+  createdBefore: string
 }
 
 export type ActivityFilterForm = {

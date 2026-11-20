@@ -1,5 +1,5 @@
 import './Access.css'
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react'
 
 import type { Domain } from '../types'
 import type { DomainFeaturePolicy, DomainFeatureState } from '../types/domainFeatures'
@@ -7,6 +7,7 @@ import { useRepositoryApi } from '../hooks/api/useRepositoryApi'
 import { getErrorMessage } from '../utils/errorUtils'
 import type { DomainFeaturesSummary } from './accessHelpCatalog'
 import { destinationTitle } from './settingsNavigation'
+import { confirmAction } from './ux/confirmAction'
 
 export type { DomainFeaturesSummary }
 
@@ -51,7 +52,6 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
   const [failedDomainId, setFailedDomainId] = useState('')
   const [notice, setNotice] = useState('')
 
-  const domainLockedHintId = useId()
   const dirty = policy !== null && JSON.stringify([...disabledIds].sort()) !== JSON.stringify([...(policy?.disabled_feature_ids || [])].sort())
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
 
@@ -148,6 +148,36 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
   const disabledCount = Math.max(0, totalCount - enabledCount)
   const selectedDomainName = domains.find(domain => domain.id === domainId)?.name || ''
   const loadingEffective = loading || (Boolean(domainId) && policy?.domain_id !== domainId && failedDomainId !== domainId)
+  const handleDomainSelect = async (nextDomainId: string) => {
+    if (nextDomainId === domainId) return
+    if (dirty && !(await confirmAction(
+      `Discard unsaved feature policy changes for ${selectedDomainName || domainId || 'this domain'} and switch domains?`,
+      {
+        title: 'Discard unsaved domain policy changes',
+        confirmLabel: 'Discard and switch',
+        destructive: true,
+      },
+    ))) {
+      return
+    }
+    setDomainId(nextDomainId)
+  }
+  const handleResetToDefaults = async () => {
+    if (disabledIds.length === 0) return
+    if (!(await confirmAction(
+      `Re-enable all ${disabledIds.length} disabled feature${disabledIds.length === 1 ? '' : 's'} for ${selectedDomainName || domainId || 'this domain'}? Save the policy afterward to apply.`,
+      {
+        title: 'Reset domain features to defaults',
+        confirmLabel: 'Reset to defaults',
+        destructive: true,
+      },
+    ))) {
+      return
+    }
+    setDisabledIds([])
+    setNotice('')
+    setError('')
+  }
   useEffect(() => {
     onSummaryChange?.({
       domainId,
@@ -179,10 +209,9 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
         <div className="access-table-toolbar">
           <label data-setting-field="features.domain">
             <span>Domain</span>
-            <select aria-label="Feature policy domain" value={domainId} onChange={event => setDomainId(event.target.value)} disabled={dirty || loadingEffective || saving} aria-describedby={dirty ? domainLockedHintId : undefined} title={dirty ? 'Save or discard your changes to switch domain' : undefined}>
+            <select aria-label="Feature policy domain" value={domainId} onChange={event => { void handleDomainSelect(event.target.value) }} disabled={loadingEffective || saving}>
               {domains.map(domain => <option key={domain.id} value={domain.id}>{domain.name}</option>)}
             </select>
-            {dirty && <small id={domainLockedHintId} className="setting-desc">Save or discard your changes to switch domain.</small>}
           </label>
           <label>
             <span>Search</span>
@@ -239,7 +268,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
       <div className="settings-inline-actions">
         <button type="button" className="btn btn-primary" disabled={!dirty || saving} onClick={() => void save()}>{saving ? 'Saving…' : `Save ${destinationTitle('features').toLowerCase()}`}</button>
         <button type="button" className="btn btn-secondary" disabled={!dirty || saving} onClick={discard}>Discard</button>
-        <button type="button" className="btn btn-ghost" disabled={saving || disabledIds.length === 0} onClick={() => { setDisabledIds([]); setNotice(''); setError('') }}>Reset to Defaults</button>
+        <button type="button" className="btn btn-ghost" disabled={saving || disabledIds.length === 0} onClick={() => { void handleResetToDefaults() }}>Reset to defaults</button>
       </div>
     </div>
   )

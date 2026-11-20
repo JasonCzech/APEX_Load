@@ -5,7 +5,7 @@ import type { AccessTab, ActivitySubTab, ServiceAccountSubTab, UserSubTab } from
 export function useAccessWorkspace(
   initialTab: AccessTab,
   value?: AccessView,
-  onChange?: (view: AccessView) => void,
+  onChange?: (view: AccessView, options?: { replace?: boolean }) => void,
 ) {
   const [local, setLocal] = useState<AccessView>(
     initialTab === 'service_accounts' ? 'accounts' : initialTab === 'activity' ? 'events' : 'users',
@@ -21,9 +21,9 @@ export function useAccessWorkspace(
   const serviceAccountSubTab: ServiceAccountSubTab = current === 'create-account' ? 'generate' : 'existing'
   const activitySubTab: ActivitySubTab = current === 'usage' || current === 'review' ? current : 'events'
   const change = useCallback(
-    (next: AccessView) => {
+    (next: AccessView, options?: { replace?: boolean }) => {
       if (next === current) return
-      if (onChange) onChange(next)
+      if (onChange) onChange(next, options)
       else setLocal(next)
     },
     [current, onChange],

@@ -28,6 +28,8 @@ export interface BuildConfiguredAccessInput {
   canUseUsers?: boolean
   canManageUserLifecycle?: boolean
   canManageServiceAccounts?: boolean
+  canViewUserActivity?: boolean
+  canViewAudit?: boolean
   authStatus?: DashboardAuthStatus
   accessCounts?: AccessNavigationCounts
   settings?: DashboardSystemSettings
@@ -51,6 +53,8 @@ export function buildConfiguredAccessSummary(input: BuildConfiguredAccessInput):
     canUseUsers = false,
     canManageUserLifecycle = false,
     canManageServiceAccounts = false,
+    canViewUserActivity = false,
+    canViewAudit = false,
     authStatus,
     accessCounts,
     settings,
@@ -115,7 +119,7 @@ export function buildConfiguredAccessSummary(input: BuildConfiguredAccessInput):
         : 'Clear',
       nonDefault: attention > 0,
       unsaved: false,
-      canJump: true,
+      canJump: Boolean(canViewUserActivity),
     })
   }
   const actorLabel = authStatus?.user?.display_name || authStatus?.user?.subject || (authStatus?.authenticated === false ? 'Unauthenticated' : 'Current operator')
@@ -214,26 +218,43 @@ export function buildConfiguredAccessSummary(input: BuildConfiguredAccessInput):
     label: 'Roles & access matrix',
     destinationId: 'roles',
     destinationTitle: destinationTitle('roles'),
-    domSelector: '#settings-governance-panel-service-account-apis button',
+    domSelector: '#settings-governance-panel-service-account-apis [data-access-roles-heading], #settings-governance-panel-service-account-apis button, #settings-governance-panel-service-account-apis a',
     valueText: 'Built-in RBAC reference & effective grants',
     nonDefault: false,
     unsaved: false,
     canJump: canOpenSecurityPolicies,
   })
-  governanceEntries.push({
-    id: 'access.governance.audit',
-    key: 'access.governance.audit',
-    label: 'Governance audit',
-    destinationId: 'audit',
-    destinationTitle: destinationTitle('audit'),
-    domSelector: '#settings-governance-panel-recent-audit-events input[aria-label="Audit action"]',
-    valueText: typeof auditEventCount === 'number'
-      ? `${auditEventCount} recent event${auditEventCount === 1 ? '' : 's'}`
-      : 'Recent security & policy audit trail',
-    nonDefault: false,
-    unsaved: false,
-    canJump: canOpenSecurityPolicies,
-  })
+  governanceEntries.push(
+    canViewUserActivity
+      ? {
+          id: 'access.governance.audit',
+          key: 'access.governance.audit',
+          label: 'Audit events',
+          destinationId: 'events',
+          destinationTitle: 'Audit & review',
+          domSelector: '[data-access-section-heading="events"]',
+          valueText: typeof auditEventCount === 'number'
+            ? `${auditEventCount} recent event${auditEventCount === 1 ? '' : 's'}`
+            : 'Recent security & policy audit trail',
+          nonDefault: false,
+          unsaved: false,
+          canJump: true,
+        }
+      : {
+          id: 'access.governance.audit',
+          key: 'access.governance.audit',
+          label: 'Governance audit',
+          destinationId: 'audit',
+          destinationTitle: destinationTitle('audit'),
+          domSelector: '#settings-governance-panel-recent-audit-events input[name="action"]',
+          valueText: typeof auditEventCount === 'number'
+            ? `${auditEventCount} recent event${auditEventCount === 1 ? '' : 's'}`
+            : 'Recent security & policy audit trail',
+          nonDefault: false,
+          unsaved: false,
+          canJump: Boolean(canViewAudit),
+        },
+  )
 
   const projectRedactionEntry = baseWorkspaceEntries.find(entry => entry.key === 'project.redaction_rules')
   const projectEntries: ConfiguredSettingEntry[] = projectRedactionEntry

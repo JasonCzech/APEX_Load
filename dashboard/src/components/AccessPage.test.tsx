@@ -422,23 +422,17 @@ describe('AccessPage', () => {
     expect(container.textContent).toContain('Matching run')
   })
 
-  it('searches and pages role-preview users independently of the main directory', async () => {
-    const target={id:'user-later',subject:'later',display_name:'Later directory user',active:true,bindings:[]}
-    const base=await apiMock.listAuthUsers()
-    apiMock.listAuthUsers.mockImplementation(async (query) => query.offset===50 || query.q==='later' ? {users:[target],count:1,has_more:false} : {...base,has_more:true})
+  it('links Access review to Roles & access matrix instead of embedding duplicate simulator', async () => {
     await act(async () => root.render(<AccessPage projects={projects} domains={domains} canManageUserLifecycle canManageUserBindings canManageServiceAccounts canViewUserActivity />))
     await flushPromises()
-    await clickButton(container,'Activity',true)
+    await clickButton(container,'Audit & review',true)
     await clickButton(container,'Access review')
     await flushPromises()
-    await clickButton(container,'More users')
-    expect(apiMock.listAuthUsers).toHaveBeenLastCalledWith(expect.objectContaining({offset:50,limit:50}))
-    expect(container.querySelector('.access-simulator')?.textContent).toContain('Later directory user')
-    const search=container.querySelector<HTMLInputElement>('.access-simulator input')!
-    changeInput(search,'later')
-    await flushPromises()
-    expect(apiMock.listAuthUsers).toHaveBeenLastCalledWith({q:'later',limit:50,offset:0})
-    expect(container.querySelector('.access-simulator')?.textContent).toContain('Later directory user')
+    expect(container.querySelector('.access-simulator')).toBeNull()
+    const matrixLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+      link => link.textContent?.trim() === 'Open Roles & access matrix',
+    )
+    expect(matrixLink?.getAttribute('href')).toContain('setting=roles')
   })
 
   it('refreshes service-account review targets and never substitutes another account', async () => {
@@ -446,7 +440,7 @@ describe('AccessPage', () => {
     apiMock.getAccessReview.mockResolvedValue({...base,service_accounts:[{id:'svc-later',name:'Later account',active:true,flags:['never_used']}]})
     await act(async () => root.render(<AccessPage projects={projects} domains={domains} canManageUserLifecycle canManageUserBindings canManageServiceAccounts canViewUserActivity />))
     await flushPromises()
-    await clickButton(container,'Activity',true)
+    await clickButton(container,'Audit & review',true)
     await clickButton(container,'Access review')
     await flushPromises()
     await clickButton(container,'Inspect account')
@@ -479,7 +473,7 @@ describe('AccessPage', () => {
     apiMock.getAuthUser.mockResolvedValue({id:'review-user',subject:'review',display_name:'Review Target',active:true,bindings:[]})
     await act(async () => root.render(<AccessPage projects={projects} domains={domains} canManageUserLifecycle canManageUserBindings canManageServiceAccounts canViewUserActivity />))
     await flushPromises()
-    await clickButton(container,'Activity',true)
+    await clickButton(container,'Audit & review',true)
     await clickButton(container,'Access review')
     await flushPromises()
     await clickButton(container,'Export access review CSV')
@@ -664,35 +658,21 @@ describe('AccessPage', () => {
     expect(container.textContent).toContain('at least one global role')
   })
 
-  it('runs the effective-access simulator for a selected principal (C11)', async () => {
+  it('shows Access review with a link to Roles & access matrix when policy access is available', async () => {
     await act(async () => {
-      root.render(<AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings={false} canViewUserActivity canManageServiceAccounts />)
+      root.render(<AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings={false} canViewUserActivity canManageServiceAccounts canAccessSecurityPolicies />)
     })
     await flushPromises()
 
-    await clickButton(container, 'Activity', true)
+    await clickButton(container, 'Audit & review', true)
     await clickButton(container, 'Access review')
     await flushPromises()
-    expect(container.textContent).toContain('Role permissions preview')
 
-    const simSelects = () => Array.from(container.querySelectorAll('.access-simulator select')) as HTMLSelectElement[]
-    expect(simSelects().length).toBeGreaterThanOrEqual(2)
-    changeSelect(simSelects()[0], 'service_account')
-    await flushPromises()
-    changeSelect(simSelects()[1], 'svc-1')
-    await flushPromises()
-
-    await clickButton(container, 'Simulate')
-    await flushPromises()
-
-    expect(apiMock.getAuthEffectiveAccessForPrincipal).toHaveBeenCalledWith(expect.objectContaining({
-      principal_type: 'service_account',
-      principal_id: 'svc-1',
-      domain_id: 'domain-1',
-    }))
-    // The result grid shows allowed operations and the scope-narrowing caveat.
-    expect(container.textContent).toContain('Run tests')
-    expect(container.textContent).toContain('token scopes')
+    const matrixLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+      link => link.textContent?.trim() === 'Open Roles & access matrix',
+    )
+    expect(matrixLink?.getAttribute('href')).toContain('setting=roles')
+    expect(container.querySelector('.access-simulator')).toBeNull()
   })
 
   it('hides access review for activity-only project admins', async () => {
@@ -701,7 +681,7 @@ describe('AccessPage', () => {
     })
     await flushPromises()
 
-    expect(container.textContent).toContain('Activity')
+    expect(container.textContent).toContain('Audit & review')
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === 'Access review')).toBe(false)
     expect(apiMock.getAccessReview).not.toHaveBeenCalled()
   })
@@ -1090,7 +1070,7 @@ describe('AccessPage', () => {
     await flushPromises()
 
     expect(apiMock.listAuthUsers).toHaveBeenLastCalledWith({ limit: 50, offset: 0, domain_id: 'domain-1', project_id: 'project-2' })
-    expect(container.querySelector('.access-panel-header')?.textContent).toContain('0 of 0 users')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('0 users')
     expect(tablePrimaryTexts(container)).not.toContain('Cara QA')
   })
 
@@ -1130,6 +1110,9 @@ describe('AccessPage', () => {
 
     await act(async () => changeSelect(projectSelect, 'project-1'))
     await flushPromises()
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1-1 of 1 user')
+    await clickSortHeader(container, 'Status')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1-1 of 1 user · sorted within loaded page')
     const removeAccess = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'Disable access')
     expect(removeAccess).toBeTruthy()
@@ -1147,7 +1130,7 @@ describe('AccessPage', () => {
     await flushPromises()
 
     expect(apiMock.listAuthUsers).toHaveBeenLastCalledWith({ limit: 50, offset: 0, project_id: 'project-2' })
-    expect(container.querySelector('.access-panel-header')?.textContent).toContain('0 of 0 users')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('0 users')
     expect(tablePrimaryTexts(container)).not.toContain('Alice Admin')
   })
 
@@ -1684,7 +1667,7 @@ describe('AccessPage', () => {
     await flushPromises()
     expect(apiMock.updateAuthServiceAccount).toHaveBeenCalledWith('svc-1', expect.objectContaining({ name: 'Nightly Topbar Saved' }))
 
-    await clickButton(container, 'Activity', true)
+    await clickButton(container, 'Audit & review', true)
     expect(topbar.textContent).toContain('Applies to: Deployment & scoped audit')
     expect(topbar.textContent).toContain('No pending changes')
   })
@@ -1814,7 +1797,7 @@ describe('AccessPage', () => {
     expect(onCountsChange).toHaveBeenLastCalledWith({ users: 5, accounts: 0, reviewAttention: undefined })
   })
 
-  it('passes authoritative currentHash to cross-route helper links in Activity and Onboard users', async () => {
+  it('passes authoritative currentHash to cross-route helper links in Audit & review and Onboard users', async () => {
     window.location.hash = '#/dashboard?projectId=stale-proj'
     try {
       await act(async () => {
@@ -1828,18 +1811,19 @@ describe('AccessPage', () => {
             canManageUserBindings
             canViewUserActivity
             canManageServiceAccounts={false}
-            accessView="events"
-            currentHash="#/access?accessView=events&projectId=project-2"
+            canAccessSecurityPolicies
+            accessView="review"
+            currentHash="#/access?accessView=review&projectId=project-2"
           />,
         )
       })
       await flushPromises()
-      const auditLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
-        link => link.textContent?.trim() === 'Governance audit',
+      const matrixLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+        link => link.textContent?.trim() === 'Open Roles & access matrix',
       )
-      expect(auditLink?.getAttribute('href')).toContain('setting=audit')
-      expect(auditLink?.getAttribute('href')).toContain('projectId=project-2')
-      expect(auditLink?.getAttribute('href')).not.toContain('stale-proj')
+      expect(matrixLink?.getAttribute('href')).toContain('setting=roles')
+      expect(matrixLink?.getAttribute('href')).toContain('projectId=project-2')
+      expect(matrixLink?.getAttribute('href')).not.toContain('stale-proj')
     } finally {
       window.location.hash = ''
     }
@@ -1963,7 +1947,7 @@ describe('AccessPage', () => {
     // Re-open clean edit mode, jump to Access review, inspect the same account, and confirm edit mode is closed.
     await clickScopedButton(container.querySelector('#access-account-details')!, 'Edit')
     expect(container.querySelector('#access-account-editor')).not.toBeNull()
-    await clickButton(container, 'Activity', true)
+    await clickButton(container, 'Audit & review', true)
     await clickButton(container, 'Access review', true)
     await flushPromises()
     await clickButton(container, 'Inspect account')
@@ -1976,7 +1960,7 @@ describe('AccessPage', () => {
     await flushPromises()
     await clickScopedButton(container.querySelector('#access-user-details')!, 'Edit')
     expect(container.querySelector('#access-user-editor')).not.toBeNull()
-    await clickButton(container, 'Activity', true)
+    await clickButton(container, 'Audit & review', true)
     await clickButton(container, 'Access review', true)
     await flushPromises()
     await clickButton(container, 'Inspect user')
@@ -2174,5 +2158,349 @@ describe('AccessPage', () => {
     await clickScopedButton(container.querySelector('#access-account-editor')!, 'Cancel')
     expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
     expect(rail.querySelector('[data-testid="settings-panel-help"]')).toBeTruthy()
+  })
+
+  it('normalizes unpermitted controlled accessView cleanly in one step, hides unauthorized JSX, and keeps untouched preset clean across late activeProject hydration', async () => {
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts={false}
+        />,
+      )
+    })
+    await flushPromises()
+
+    const nav = container.querySelector('nav[aria-label="Access administration"]')!
+    expect(nav.textContent).toContain('Users')
+    expect(nav.textContent).toContain('Audit & review')
+    expect(nav.textContent).not.toContain('Service accounts')
+
+    const onViewChangeCreate = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="controlled-create-account"
+          accessView="create-account"
+          onViewChange={onViewChangeCreate}
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts={false}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('[aria-label="Service accounts access workspace"]')).toBeNull()
+    expect(onViewChangeCreate).toHaveBeenCalledTimes(1)
+    expect(onViewChangeCreate).toHaveBeenCalledWith('users', { replace: true })
+
+    const onViewChangeReview = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="controlled-review"
+          accessView="review"
+          onViewChange={onViewChangeReview}
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings={false}
+          canViewUserActivity
+          canManageServiceAccounts={false}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(Array.from(container.querySelectorAll('a')).some(a => a.textContent?.trim() === 'Open Roles & access matrix')).toBe(false)
+    expect(onViewChangeReview).toHaveBeenCalledTimes(1)
+    expect(onViewChangeReview).toHaveBeenCalledWith('events', { replace: true })
+
+    apiMock.getAuthUserActivity.mockClear()
+    const onViewChangeUsage = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="controlled-usage-denied"
+          accessView="usage"
+          onViewChange={onViewChangeUsage}
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings
+          canViewUserActivity={false}
+          canManageServiceAccounts={false}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(apiMock.getAuthUserActivity).not.toHaveBeenCalled()
+    expect(container.querySelector('[aria-label="Activity access workspace"]')).toBeNull()
+    expect(onViewChangeUsage).toHaveBeenCalledTimes(1)
+    expect(onViewChangeUsage).toHaveBeenCalledWith('users', { replace: true })
+
+    const onViewChangeUsersDenied = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="controlled-users-denied"
+          accessView="users"
+          onViewChange={onViewChangeUsersDenied}
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings={false}
+          canViewUserActivity={false}
+          canManageServiceAccounts
+          canViewAudit
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('[aria-label="Users access workspace"]')).toBeNull()
+    expect(onViewChangeUsersDenied).toHaveBeenCalledTimes(1)
+    expect(onViewChangeUsersDenied).toHaveBeenCalledWith('accounts', { replace: true })
+    expect(container.querySelector('nav[aria-label="Access administration"]')?.textContent).toContain('Governance audit')
+
+    // Late activeProject hydration on an untouched Create service account or Onboard users form must not mark it dirty.
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider key="late-project-hydration">
+          <AccessPage
+            accessView="create-account"
+            projects={[]}
+            domains={[]}
+            activeDomain={null}
+            activeProject={null}
+            canManageUserLifecycle={false}
+            canManageUserBindings={false}
+            canViewUserActivity={false}
+            canManageServiceAccounts
+          />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider key="late-project-hydration">
+          <AccessPage
+            accessView="create-account"
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle={false}
+            canManageUserBindings={false}
+            canViewUserActivity={false}
+            canManageServiceAccounts
+          />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    expect(rail.textContent).not.toContain('Unsaved')
+
+    await clickButton(container, 'Existing Accounts')
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider key="late-project-hydration-onboard">
+          <AccessPage
+            accessView="onboard"
+            projects={[]}
+            domains={[]}
+            activeDomain={null}
+            activeProject={null}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity={false}
+            canManageServiceAccounts={false}
+          />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+    const initialOnboardScopeSelect = Array.from(container.querySelectorAll('.access-binding-draft-row label'))
+      .find(label => label.querySelector('span')?.textContent === 'Scope')
+      ?.querySelector<HTMLSelectElement>('select')
+    expect(initialOnboardScopeSelect?.value).toBe('global')
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider key="late-project-hydration-onboard">
+          <AccessPage
+            accessView="onboard"
+            projects={[]}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={null}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity={false}
+            canManageServiceAccounts={false}
+          />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+    const domainHydratedScopeSelect = Array.from(container.querySelectorAll('.access-binding-draft-row label'))
+      .find(label => label.querySelector('span')?.textContent === 'Scope')
+      ?.querySelector<HTMLSelectElement>('select')
+    expect(domainHydratedScopeSelect?.value).toBe('domain')
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider key="late-project-hydration-onboard">
+          <AccessPage
+            accessView="onboard"
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity={false}
+            canManageServiceAccounts={false}
+          />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const hydratedOnboardLabels = Array.from(container.querySelectorAll('.access-binding-draft-row label'))
+    const hydratedScopeSelect = hydratedOnboardLabels
+      .find(label => label.querySelector('span')?.textContent === 'Scope')
+      ?.querySelector<HTMLSelectElement>('select')
+    const hydratedProjectSelect = hydratedOnboardLabels
+      .find(label => label.querySelector('span')?.textContent === 'Project')
+      ?.querySelector<HTMLSelectElement>('select')
+    expect(hydratedScopeSelect?.value).toBe('project')
+    expect(hydratedProjectSelect?.value).toBe(projects[0].id)
+
+    const onboardRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const onboardConfiguredTab = Array.from(onboardRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => { onboardConfiguredTab.click() })
+    expect(onboardRail.textContent).not.toContain('Unsaved')
+    await clickButton(container, 'Existing users')
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Audit events fetch failure must display 'Audit events unavailable' in the header rather than '0 events loaded',
+    // and singular count renders '1 event loaded'.
+    apiMock.getAuthUserActivity.mockRejectedValueOnce(new Error('activity service down'))
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="events-load-failure"
+          accessView="events"
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings={false}
+          canViewUserActivity
+          canManageServiceAccounts={false}
+        />,
+      )
+    })
+    await flushPromises()
+    const eventsSubtitle = container.querySelector('.access-panel-header p')?.textContent
+    expect(eventsSubtitle).toBe('Audit events unavailable')
+    expect(eventsSubtitle).not.toContain('0 events loaded')
+
+    apiMock.getAuthUserActivity.mockResolvedValueOnce({
+      events: [{
+        id: 'evt-single',
+        action: 'auth.user.update',
+        actor_type: 'user',
+        actor_subject: 'alice',
+        resource_type: 'user',
+        resource_id: 'u-1',
+        status: 'success',
+        created_at: '2026-05-16T12:00:00Z',
+      }],
+      has_more: false,
+      usage: { by_user: [], by_domain: [] },
+    })
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="events-single-count"
+          accessView="events"
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings={false}
+          canViewUserActivity
+          canManageServiceAccounts={false}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('.access-panel-header p')?.textContent).toBe('1 event loaded')
+
+    // Service-accounts attention banner hides 'Open access review' when canViewUserActivity is false.
+    apiMock.getAccessReview.mockResolvedValueOnce({
+      generated_at: '2026-05-16T12:00:00Z',
+      users: [],
+      service_accounts: [{ id: 'svc-1', name: 'CI', reason: 'no rotation', reasons: ['no rotation'] }],
+      recent_denials: 1,
+    })
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="accounts-attention-without-activity"
+          accessView="accounts"
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity={false}
+          canManageServiceAccounts
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('.access-attention-banner')?.textContent).toContain('service account(s) have review findings')
+    expect(findButton(container, 'Open access review')).toBeUndefined()
+
+    // While effectiveAccessLoading is true, AccessPage holds the requested view without calling onViewChange or API endpoints.
+    vi.clearAllMocks()
+    const onViewChangeWhileLoading = vi.fn()
+    await act(async () => {
+      root.render(
+        <AccessPage
+          key="effective-access-loading"
+          accessView="events"
+          onViewChange={onViewChangeWhileLoading}
+          projects={projects}
+          domains={domains}
+          canManageUserLifecycle={false}
+          canManageUserBindings={false}
+          canViewUserActivity={false}
+          canManageServiceAccounts={false}
+          effectiveAccessLoading
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('Loading Access permissions…')
+    expect(onViewChangeWhileLoading).not.toHaveBeenCalled()
+    expect(apiMock.getAuthUserActivity).not.toHaveBeenCalled()
+    expect(apiMock.listAuthUsers).not.toHaveBeenCalled()
+    expect(apiMock.listAuthServiceAccounts).not.toHaveBeenCalled()
   })
 })

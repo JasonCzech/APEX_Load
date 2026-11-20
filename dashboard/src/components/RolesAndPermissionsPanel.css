@@ -1,0 +1,142 @@
+.roles-matrix-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.roles-matrix-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.roles-matrix-table-wrap {
+  max-height: 520px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.roles-matrix-table-wrap:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.roles-matrix-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+}
+
+.roles-matrix-table th,
+.roles-matrix-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.roles-matrix-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.roles-matrix-table tbody th[scope='row'] {
+  color: var(--text-primary);
+  font-weight: 600;
+  min-width: 220px;
+}
+
+.roles-matrix-group-header {
+  background: color-mix(in srgb, var(--bg-secondary) 75%, var(--bg-primary));
+  color: var(--text-primary);
+}
+
+.roles-matrix-group-header strong {
+  display: block;
+  font-size: 12px;
+}
+
+.roles-matrix-group-header span {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.roles-matrix-capabilities {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.roles-matrix-grant {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.roles-matrix-deny {
+  color: var(--text-muted);
+}
+
+.roles-matrix-session-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.roles-matrix-session-summary div {
+  display: grid;
+  gap: 3px;
+}
+
+.roles-matrix-session-summary dt {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: var(--label-tracking, 0.05em);
+  text-transform: var(--label-case, uppercase);
+}
+
+.roles-matrix-session-summary dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.roles-matrix-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.roles-matrix-badge.allowed {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text-primary);
+}
+
+.roles-matrix-badge.denied {
+  color: var(--text-muted);
+}

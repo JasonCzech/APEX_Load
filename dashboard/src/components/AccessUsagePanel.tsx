@@ -14,12 +14,14 @@ export default function AccessUsagePanel({
   domains,
   activeProject,
   activeDomain,
+  canQuery = true,
   onFilterSummaryChange,
 }: {
   projects: Project[]
   domains: Domain[]
   activeProject?: Project | null
   activeDomain?: Domain | null
+  canQuery?: boolean
   onFilterSummaryChange?: (summary: string) => void
 }) {
   const api = useApi()
@@ -59,6 +61,11 @@ export default function AccessUsagePanel({
     onFilterSummaryChange(parts.length > 0 ? parts.join(' · ') : 'All recorded activity')
   }, [domains, filter.actor, filter.after, filter.before, filter.domain, filter.project, onFilterSummaryChange, projects])
   useEffect(() => {
+    if (!canQuery) {
+      setData(null)
+      setError('')
+      return
+    }
     let cancelled = false
     setData(null)
     setError('')
@@ -83,7 +90,7 @@ export default function AccessUsagePanel({
     return () => {
       cancelled = true
     }
-  }, [api, filter, page, revision])
+  }, [api, canQuery, filter, page, revision])
   const rows = [...(data?.usage.by_user || [])].sort((a, b) => {
     const values = {
       user: (a.key || '').localeCompare(b.key || ''),

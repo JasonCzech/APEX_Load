@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { articleForSection, helpArticles, loadHelpSource } from '../helpContent'
 import { ACCESS_VIEWS } from './accessDestinations'
 import {
   ACCESS_FIELD_HELP,
@@ -14,13 +15,32 @@ import { SETTINGS_DESTINATIONS, settingsOwner } from './settingsNavigation'
 import { DEFAULT_SETTINGS, normalizeDashboardSystemSettings } from './settingsPageModel'
 
 describe('accessHelpCatalog', () => {
-  it('documents all 7 Access workspace views and falls back cleanly for Access-owned Settings views', () => {
+  it('documents all 7 Access workspace views and resolves valid documentation sections', async () => {
+    const assertDocsHrefResolves = async (label: string, docsHref?: string) => {
+      expect(docsHref, `${label} missing docsHref`).toBeTruthy()
+      const query = docsHref!.split('?')[1] || ''
+      const params = new URLSearchParams(query)
+      const guide = params.get('guide')
+      const articleId = params.get('article')
+      const section = params.get('section')
+      const article = helpArticles.find(candidate => candidate.id === articleId && candidate.area === guide)
+      expect(article, `${label}: ${docsHref}`).toBeDefined()
+      if (section && article) {
+        expect(
+          articleForSection(article.path, section, await loadHelpSource(article)),
+          `${label}: ${guide}/${articleId}#${section}`,
+        ).toBeDefined()
+      }
+    }
+
     for (const view of ACCESS_VIEWS) {
       const entry = ACCESS_VIEW_HELP[view]
       expect(entry, `Missing ACCESS_VIEW_HELP for ${view}`).toBeDefined()
       expect(entry.title.trim().length).toBeGreaterThan(0)
       expect(entry.summary.trim().length).toBeGreaterThan(0)
       expect(entry.implications.trim().length).toBeGreaterThan(0)
+      expect(entry.docsHref).toBe('#/docs?guide=admin-guide&article=administration&section=the-access-console')
+      await assertDocsHrefResolves(view, entry.docsHref)
       expect(getAccessDestinationHelp(view)).toEqual(entry)
       expect(isAccessWorkspaceView(view)).toBe(true)
     }
@@ -43,6 +63,7 @@ describe('accessHelpCatalog', () => {
       expect(help.title.trim().length).toBeGreaterThan(0)
       expect(help.summary.trim().length).toBeGreaterThan(0)
       expect(help.implications.trim().length).toBeGreaterThan(0)
+      await assertDocsHrefResolves(dest.id, help.docsHref)
       expect(isAccessWorkspaceView(dest.id)).toBe(false)
     }
   })
@@ -196,10 +217,37 @@ describe('accessHelpCatalog', () => {
         },
       ),
     ).toMatchObject({
-      currentValueText: 'mcp',
+      currentValueText: 'MCP automation',
+      defaultValueText: 'CI runner',
       activeOptionValue: 'mcp',
       nonDefault: true,
     })
+
+    expect(
+      describeAccessFieldValues(
+        { key: 'access.accounts.preset' },
+        {
+          accountDraft: {
+            mode: 'create',
+            purpose: 'script_importer',
+            name: 'Importer',
+            description: '',
+            owner: '',
+            contact: '',
+            scopeCount: 2,
+            globalRoleCount: 0,
+            scopedRoleCount: 1,
+            expiresAt: '',
+            rotationDays: '90',
+            dirty: true,
+          },
+        },
+      ),
+    ).toMatchObject({
+      currentValueText: 'Script importer',
+      activeOptionValue: 'script_importer',
+    })
+    expect(getAccessFieldHelp('access.users.bindings')?.options?.map(option => option.value)).not.toContain('domain_admin')
 
     expect(
       describeAccessFieldValues(

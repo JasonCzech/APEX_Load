@@ -12,7 +12,7 @@ administrator. Where a task needs a specific capability, this guide says so.
 
 Administrative controls are grouped by task:
 
-- **Access** (sidebar) — users, roles, service accounts, activity, and audit.
+- **Access** (sidebar) — users, roles, service accounts, and audit & review.
 - **Monitoring → Fleet** — generators, pools, capacity, and provisioning.
 - **Settings** — runtime configuration, integrations, capacity, scheduling and retention.
 - **Access → Security policy** — authentication, feature and import policy, redaction, project secrets and the governance audit.
@@ -55,8 +55,8 @@ do their job, and reserve `system_admin` for platform owners.
 ## The Access Console
 
 Open **Access** from the sidebar. This is the primary administrative console, with
-tabs for **Users**, **Service accounts**, and **Activity** (which includes an
-audit/review view). What you can do here depends on your capabilities — lifecycle
+sections for **Users**, **Service accounts**, and **Audit & review** (which includes
+audit events, run usage, and access review), plus **Security policy** pages. What you can do here depends on your capabilities — lifecycle
 actions such as creating or deleting users require `manage_users` (system admin);
 binding actions require `manage_users` or `manage_user_bindings`.
 
@@ -95,7 +95,7 @@ Grant the narrowest scope that fits. If someone only works on one project, bind 
 as `editor` on that project rather than globally. Remove bindings when they are no
 longer needed; every grant and revocation is recorded in the audit log.
 
-Use **Access → Activity → Access review → Role permissions preview** to inspect
+Use **Access → Roles & access matrix → Role permissions preview** to inspect
 operations granted by role bindings in the selected scope. This is not a complete
 API authorization check: account status, service-account token scopes, and
 route-specific policies can still deny those operations.
@@ -132,7 +132,7 @@ maintained in [Application and Project Secrets](ADMIN_USER_GUIDE.md#application-
 
 ## Activity, Audit, And Access Review
 
-The **Access → Activity** tab combines the audit log with per-user run-usage
+The **Access → Audit & review** workspace combines the audit log with per-user run-usage
 attribution, so you can answer both "who changed what" and "who ran what."
 
 - **Filter** activity by user, timeframe, domain, project, action, actor type,
@@ -204,7 +204,7 @@ bindings, so onboarding users is a prerequisite for production access.
 ### Governance
 
 Policy is grouped by task: [Schedule defaults](#/settings?setting=scheduling),
-[Import credential policy](#/access?setting=imports), service-account API governance,
+[Import credential policy](#/access?setting=imports), [Roles & access matrix](#/access?setting=roles),
 and [Governance audit](#/access?setting=audit). Use these to set the
 guardrails that keep self-service safe — for example, requiring review before certain
 imports or runs proceed.

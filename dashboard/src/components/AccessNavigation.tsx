@@ -11,11 +11,11 @@ export interface AccessNavigationCounts {
   reviewAttention?: number
 }
 
-// Access review is a sub-tab of Activity, so it is not repeated here.
+// Access review is a sub-tab of Audit & review, so it is not repeated here.
 const PEOPLE_ITEMS: ReadonlyArray<{ id: 'users' | 'accounts' | 'activity'; label: string; view: AccessView }> = [
   { id: 'users', label: 'Users', view: 'users' },
   { id: 'accounts', label: 'Service accounts', view: 'accounts' },
-  { id: 'activity', label: 'Activity', view: 'events' },
+  { id: 'activity', label: 'Audit & review', view: 'events' },
 ]
 
 // The same names the Settings list and each page card use, defined once.
@@ -32,7 +32,7 @@ function peopleItemFor(view: AccessView | undefined): (typeof PEOPLE_ITEMS)[numb
  * security-policy settings it owns. Entries and their order never change; the
  * current one is marked, the same way the Settings section list works.
  */
-export default function AccessNavigation({ currentSetting, currentView, currentHash, counts = {}, onSelectView, canViewPeople = true, canManageDomainFeatures = true }: {
+export default function AccessNavigation({ currentSetting, currentView, currentHash, counts = {}, onSelectView, canViewPeople = true, canUseUsers = canViewPeople, canManageServiceAccounts = canViewPeople, canViewUserActivity = canViewPeople, canManageDomainFeatures = true, canViewAudit = false, canAccessSecurityPolicies = true }: {
   currentSetting?: string
   currentView?: AccessView
   /** Authoritative route hash from React router state (used before async window.location.hash sync). */
@@ -41,26 +41,51 @@ export default function AccessNavigation({ currentSetting, currentView, currentH
   /** On the Access page the identity views switch in place (keeping the unsaved-changes guard). */
   onSelectView?: (view: AccessView) => void
   canViewPeople?: boolean
+  canUseUsers?: boolean
+  canManageServiceAccounts?: boolean
+  canViewUserActivity?: boolean
   /** Hides Domain feature policy when the active session cannot manage system configuration. */
   canManageDomainFeatures?: boolean
+  /** Shows Governance audit fallback link when People is unavailable and the session holds view_audit. */
+  canViewAudit?: boolean
+  /** Hides settings-owned Security policy entries when the session cannot open SettingsPage policy views. */
+  canAccessSecurityPolicies?: boolean
 }) {
   const navRef = useSectionListKeys()
-  const currentPeople = currentSetting ? undefined : peopleItemFor(currentView)
+  const currentPeople = currentSetting === 'audit' && canViewPeople && canViewUserActivity
+    ? 'activity'
+    : currentSetting
+      ? undefined
+      : peopleItemFor(currentView)
+  const peopleItems = canViewPeople
+    ? PEOPLE_ITEMS.filter(item => (
+      item.id === 'users'
+        ? canUseUsers
+        : item.id === 'accounts'
+          ? canManageServiceAccounts
+          : canViewUserActivity
+    ))
+    : []
+  const hasActivityPeopleItem = peopleItems.some(item => item.id === 'activity')
   const countFor = (id: (typeof PEOPLE_ITEMS)[number]['id']) => id === 'users' ? counts.users : id === 'accounts' ? counts.accounts : undefined
-  const policyItems = POLICY_ITEMS.filter(([id]) => id !== 'features' || canManageDomainFeatures || currentSetting === 'features')
+  const policyItems = POLICY_ITEMS.filter(([id]) => (
+    (canAccessSecurityPolicies || id === currentSetting || (id === 'audit' && canViewAudit) || settingsOwner(id) !== 'access')
+    && (id !== 'features' || canManageDomainFeatures || currentSetting === 'features')
+    && (id !== 'audit' || (!hasActivityPeopleItem && (canViewAudit || currentSetting === 'audit')))
+  ))
   return (
     <nav ref={navRef} className="section-nav access-navigation" aria-label="Access administration">
-      {canViewPeople && (
+      {peopleItems.length > 0 && (
         <div>
           <h3>People</h3>
-          {PEOPLE_ITEMS.map(item => {
+          {peopleItems.map(item => {
             const count = countFor(item.id)
             const content = (
               <>
                 <span>{item.label}</span>
                 {count !== undefined && <strong>{count}</strong>}
                 {item.id === 'activity' && Boolean(counts.reviewAttention) && (
-                  <span className="access-attention-badge" title={`${counts.reviewAttention} access review item${counts.reviewAttention === 1 ? '' : 's'} need attention (Activity › Access Review)`}>
+                  <span className="access-attention-badge" title={`${counts.reviewAttention} access review item${counts.reviewAttention === 1 ? '' : 's'} need attention (Audit & review › Access review)`}>
                     <span aria-hidden="true">{counts.reviewAttention}</span>
                     <span className="sr-only">{counts.reviewAttention} access review item{counts.reviewAttention === 1 ? '' : 's'} need attention</span>
                   </span>
@@ -74,19 +99,21 @@ export default function AccessNavigation({ currentSetting, currentView, currentH
           })}
         </div>
       )}
-      <div>
-        <h3>Security policy</h3>
-        {policyItems.map(([id, label]) => {
-          const isSharedAssets = settingsOwner(id) === 'shared-assets'
-          const href = isSharedAssets ? sharedAssetsHrefWithReturn('secrets', currentHash) : settingsHref(id, currentHash)
-          return (
-            <a key={id} href={href} aria-current={currentSetting === id ? 'page' : undefined}>
-              <span>{label}</span>
-              {isSharedAssets && <span className="settings-nav-elsewhere">Opens Shared assets</span>}
-            </a>
-          )
-        })}
-      </div>
+      {policyItems.length > 0 && (
+        <div>
+          <h3>Security policy</h3>
+          {policyItems.map(([id, label]) => {
+            const isSharedAssets = settingsOwner(id) === 'shared-assets'
+            const href = isSharedAssets ? sharedAssetsHrefWithReturn('secrets', currentHash) : settingsHref(id, currentHash)
+            return (
+              <a key={id} href={href} aria-current={currentSetting === id ? 'page' : undefined}>
+                <span>{label}</span>
+                {isSharedAssets && <span className="settings-nav-elsewhere">Opens Shared assets</span>}
+              </a>
+            )
+          })}
+        </div>
+      )}
     </nav>
   )
 }

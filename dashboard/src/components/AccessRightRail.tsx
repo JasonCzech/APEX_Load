@@ -67,6 +67,8 @@ export interface AccessRightRailProps {
   canUseUsers?: boolean
   canManageUserLifecycle?: boolean
   canManageServiceAccounts?: boolean
+  canViewUserActivity?: boolean
+  canViewAudit?: boolean
   accessCounts?: AccessNavigationCounts
   settings?: DashboardSystemSettings
   savedSettings?: DashboardSystemSettings
@@ -99,6 +101,7 @@ export interface AccessRightRailProps {
   accountDraft?: AccessAccountDraftValueContext
   activityFilters?: {
     actorSubject: string
+    actorType?: string
     domainID: string
     projectID: string
     action: string
@@ -137,6 +140,8 @@ export default function AccessRightRail({
   canUseUsers = false,
   canManageUserLifecycle = false,
   canManageServiceAccounts = false,
+  canViewUserActivity = false,
+  canViewAudit = false,
   accessCounts,
   settings,
   savedSettings,
@@ -216,6 +221,8 @@ export default function AccessRightRail({
       canUseUsers,
       canManageUserLifecycle,
       canManageServiceAccounts,
+      canViewUserActivity,
+      canViewAudit,
       authStatus,
       accessCounts,
       settings: settings ? effectiveSettings : undefined,
@@ -241,6 +248,8 @@ export default function AccessRightRail({
       canManageSystem,
       canManageUserLifecycle,
       canUseUsers,
+      canViewAudit,
+      canViewUserActivity,
       effectiveSavedSettings,
       effectiveSettings,
       featureSummary,

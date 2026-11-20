@@ -429,6 +429,7 @@ function AppShell({
     import("./types").DashboardAuthEffectiveAccessResource[]
   >([]);
   const [effectiveAccessLoaded, setEffectiveAccessLoaded] = useState(false);
+  const [loadedEffectiveAccessScope, setLoadedEffectiveAccessScope] = useState<string | null>(null);
   const [accessPermissionsInitialized, setAccessPermissionsInitialized] = useState(false);
   const [effectiveAccessError, setEffectiveAccessError] = useState(false);
   const [domains, setDomains] = useState<import("./types").Domain[]>([]);
@@ -1209,12 +1210,32 @@ function AppShell({
     desktopTestSnapshots,
     testStatuses,
   ]);
-  const effectiveAccessReady = effectiveAccessLoaded && !effectiveAccessError;
-  const canManageServiceAccounts = hasEffectiveOp(effectiveAccessResources, "manage_service_accounts");
-  const canManageUserLifecycle = hasEffectiveOp(effectiveAccessResources, "manage_users");
+  const { repository: applicationRepository, categories: repositoryCategories } =
+    repositoryCatalogForDomain(
+      repositoryCatalogState,
+      activeDomain?.id,
+    );
+  const effectiveAccessScope = [
+    activeProject?.id || "",
+    activeDomain?.id || "",
+    applicationRepository?.id || "",
+    authStatus?.mode || "",
+    devViewMode,
+  ].join("\u0000");
+  const loadedEffectiveAccessScopeRef = useRef(loadedEffectiveAccessScope);
+  loadedEffectiveAccessScopeRef.current = loadedEffectiveAccessScope;
+  const currentScopeAccessLoaded =
+    effectiveAccessLoaded && loadedEffectiveAccessScope === effectiveAccessScope;
+  const effectiveAccessReady = currentScopeAccessLoaded && !effectiveAccessError;
+  const canAccessOp = (op: string) =>
+    !isDevUserPreview &&
+    effectiveAccessReady &&
+    hasEffectiveOp(effectiveAccessResources, op);
+  const canManageServiceAccounts = canAccessOp("manage_service_accounts");
+  const canManageUserLifecycle = canAccessOp("manage_users");
   const canManageUserBindings =
-    canManageUserLifecycle || hasEffectiveOp(effectiveAccessResources, "manage_user_bindings");
-  const canViewUserActivity = hasEffectiveOp(effectiveAccessResources, "view_user_activity");
+    canManageUserLifecycle || canAccessOp("manage_user_bindings");
+  const canViewUserActivity = canAccessOp("view_user_activity");
   const canUseAccessWorkspace =
     canManageServiceAccounts || canManageUserBindings || canViewUserActivity;
   const canManageRepositoryProjects = hasEffectiveOp(effectiveAccessResources, "manage_repository_projects");
@@ -1224,17 +1245,30 @@ function AppShell({
   const canCreateReleases =
     effectiveAccessReady && (canManageApplications || canManageRepositoryReleases);
   const canManageRepository = hasEffectiveOp(effectiveAccessResources, "manage_application_repository");
-  const canManageSystem = hasEffectiveOp(effectiveAccessResources, "manage_system");
+  const canManageSystem = canAccessOp("manage_system");
   const canManageProjects =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_projects");
   const canManageTests =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_tests");
   const canManageDomains =
     effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "manage_domains");
+  const canViewAudit =
+    effectiveAccessReady && hasEffectiveOp(effectiveAccessResources, "view_audit");
   const canAccessSecurityPolicies =
     !isDevUserPreview &&
     effectiveAccessReady &&
     (canManageSystem || canManageDomains || canManageProjects);
+  const canOpenAccessAuditSetting =
+    !isDevUserPreview && effectiveAccessReady && canViewAudit;
+  const canEnterAccessSurface =
+    canUseAccessWorkspace || canAccessSecurityPolicies || canOpenAccessAuditSetting;
+  const canOpenAdminSettingsPage =
+    !isDevUserPreview &&
+    effectiveAccessReady &&
+    (canManageSystem ||
+      canManageDomains ||
+      canManageProjects ||
+      (canViewAudit && hasEffectiveOp(effectiveAccessResources, "view_system")));
   const currentViewHash =
     view.page === "access" || view.page === "settings" || view.page === "shared-assets"
       ? viewToLocationHash(view)
@@ -2057,6 +2091,14 @@ function AppShell({
       setGuardedView({ page: "shared-assets", section, ...(kind ? { kind } : {}), ...(currentReturnTo ? { returnTo: currentReturnTo } : {}) });
       return;
     }
+    if (setting === "audit" && canViewUserActivity) {
+      setGuardedView(
+        { page: "access", accessView: "events" },
+        undefined,
+        options?.replace ? { replace: true } : undefined,
+      );
+      return;
+    }
     const targetOwner = settingsOwner(setting) as "settings" | "access";
     const preservedReturnTo = sanitizeReturnToOrigin(viewReturnTo, targetOwner) || undefined;
     const nextReturnTo =
@@ -2678,12 +2720,12 @@ function AppShell({
         onTrigger: () => requestDashboardZoom("reset"),
       },
       ...buildNavigationShortcuts({
-        canUseAccessWorkspace: canUseAccessWorkspace || canAccessSecurityPolicies,
+        canUseAccessWorkspace: canEnterAccessSurface,
         isDevUserPreview,
         onNavigate: handleNavigate,
       }),
     ],
-    [canAccessSecurityPolicies, canUseAccessWorkspace, handleNavigate, isDevUserPreview, navigateBack],
+    [canEnterAccessSurface, handleNavigate, isDevUserPreview, navigateBack],
   );
   useKeyboardShortcuts(appShellShortcuts);
 
@@ -3126,11 +3168,6 @@ function AppShell({
     }
   }, [activeDomain, domainProjects, selectedProject, setOuterActiveProject]);
 
-  const { repository: applicationRepository, categories: repositoryCategories } =
-    repositoryCatalogForDomain(
-      repositoryCatalogState,
-      activeDomain?.id,
-    );
   const snapshotAudience = dashboardSnapshotAudience(
     authStatus,
     devViewMode,
@@ -3141,9 +3178,13 @@ function AppShell({
 
   useEffect(() => {
     let cancelled = false;
+    const shouldPreserveAccessResults =
+      loadedEffectiveAccessScopeRef.current === effectiveAccessScope;
     const loadEffectiveAccess = async () => {
-      setEffectiveAccessLoaded(false);
-      setEffectiveAccessError(false);
+      if (!shouldPreserveAccessResults) {
+        setEffectiveAccessLoaded(false);
+        setEffectiveAccessError(false);
+      }
       try {
         const response = await getAuthEffectiveAccess(activeProject?.id, {
           domain_id: activeDomain?.id,
@@ -3151,14 +3192,18 @@ function AppShell({
         });
         if (!cancelled) {
           setEffectiveAccessResources(response.resources || []);
+          setEffectiveAccessError(false);
         }
       } catch {
         if (!cancelled) {
-          setEffectiveAccessResources([]);
+          if (!shouldPreserveAccessResults) {
+            setEffectiveAccessResources([]);
+          }
           setEffectiveAccessError(true);
         }
       } finally {
         if (!cancelled) {
+          setLoadedEffectiveAccessScope(effectiveAccessScope);
           setEffectiveAccessLoaded(true);
           setAccessPermissionsInitialized(true);
         }
@@ -3176,6 +3221,7 @@ function AppShell({
     authStatus?.mode,
     accessReviewSignal,
     devViewMode,
+    effectiveAccessScope,
     getAuthEffectiveAccess,
   ]);
 
@@ -3196,9 +3242,15 @@ function AppShell({
       });
     };
     if (!view.setting) {
-      if (!effectiveAccessLoaded || canUseAccessWorkspace) return;
+      if (!currentScopeAccessLoaded || canUseAccessWorkspace) return;
       const targetPage: AppView | null = effectiveAccessReady && !isDevUserPreview
-        ? (canManageProjects ? { page: "access", setting: "redaction" } : canManageDomains ? { page: "settings", setting: "domains" } : null)
+        ? (canManageProjects
+          ? { page: "access", setting: "redaction" }
+          : canManageDomains
+            ? { page: "settings", setting: "domains" }
+            : canViewAudit
+              ? { page: "access", setting: "audit" }
+              : null)
         : null;
       if (targetPage) {
         redirectAccess(targetPage);
@@ -3208,10 +3260,20 @@ function AppShell({
       setView((current) => scopeAppViewToWorkspace({ page: "dashboard" }, workspaceScopeForAppView(current)));
       return;
     }
-    if (isDevUserPreview || (effectiveAccessLoaded && !canAccessSecurityPolicies)) {
-      redirectAccess({ page: "settings", setting: "preferences" });
+    if (view.setting === "audit" && currentScopeAccessLoaded && !isDevUserPreview && canViewUserActivity) {
+      redirectAccess({ page: "access", accessView: "events" });
+      return;
     }
-  }, [canAccessSecurityPolicies, canManageDomains, canManageProjects, canUseAccessWorkspace, effectiveAccessLoaded, effectiveAccessReady, isDevUserPreview, view]);
+    const canViewCurrentAccessSetting =
+      canAccessSecurityPolicies || (view.setting === "audit" && canOpenAccessAuditSetting);
+    if (isDevUserPreview || (currentScopeAccessLoaded && !canViewCurrentAccessSetting)) {
+      redirectAccess(
+        !isDevUserPreview && canOpenAccessAuditSetting
+          ? { page: "access", setting: "audit" }
+          : { page: "settings", setting: "preferences" },
+      );
+    }
+  }, [canAccessSecurityPolicies, canManageDomains, canManageProjects, canOpenAccessAuditSetting, canUseAccessWorkspace, canViewAudit, canViewUserActivity, currentScopeAccessLoaded, effectiveAccessReady, isDevUserPreview, view]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3455,7 +3517,7 @@ function AppShell({
           onCreateRelease={createAndSelectRelease}
           canCreateProjects={canManageRepositoryProjects}
           canCreateReleases={canCreateReleases}
-          showAccess={canUseAccessWorkspace || canAccessSecurityPolicies}
+          showAccess={canEnterAccessSurface}
           onDevPreviewLogout={onDevPreviewLogout}
         />
         <main
@@ -3768,7 +3830,7 @@ function AppShell({
                   onOpenOverview={() => navigateToCommandCenter()}
                   overviewActions={{
                     onNewTest: () => handleNavigate("new-test"),
-                    newTestDisabledReason: !effectiveAccessLoaded ? "Checking permissions…" : effectiveAccessError ? "Permissions could not be verified. Open New run from the sidebar to retry." : !canManageTests ? "Your current role cannot create test runs." : undefined,
+                    newTestDisabledReason: !currentScopeAccessLoaded ? "Checking permissions…" : effectiveAccessError ? "Permissions could not be verified. Open New run from the sidebar to retry." : !canManageTests ? "Your current role cannot create test runs." : undefined,
                     onBrowseScenarios: () => handleNavigate("tests"),
                     releases,
                     onSelectRelease: handleSidebarReleaseChange,
@@ -3918,7 +3980,7 @@ function AppShell({
                   canManageProjects={canManageProjects}
                   // An access lookup that failed leaves the observers to the
                   // controller to refuse, as before; loading asks for nothing yet.
-                  globalObservers={!effectiveAccessLoaded ? "loading" : effectiveAccessError || isEffectiveOperationAllowed(effectiveAccessResources, "view_global_observers", true) ? "allowed" : "denied"}
+                  globalObservers={!currentScopeAccessLoaded ? "loading" : effectiveAccessError || isEffectiveOperationAllowed(effectiveAccessResources, "view_global_observers", true) ? "allowed" : "denied"}
                   onScheduleForDate={navigateToScheduleForDate}
                   activeCategoryId={monitorCategoryForView(view)}
                   onCategoryChange={navigateToMonitorCategory}
@@ -3930,14 +3992,14 @@ function AppShell({
                   activePage={view.guidePage}
                   onNavigate={handleNavigate}
                   effectiveAccessResources={effectiveAccessResources}
-                  effectiveAccessLoaded={effectiveAccessLoaded}
+                  effectiveAccessLoaded={currentScopeAccessLoaded}
                   effectiveAccessError={effectiveAccessError}
                 />
               )}
               {view.page === "swagger" && !routeAssetScopeBlocked && (
                 <SwaggerDocsPage
                   effectiveAccessResources={effectiveAccessResources}
-                  effectiveAccessLoaded={effectiveAccessLoaded}
+                  effectiveAccessLoaded={currentScopeAccessLoaded}
                   effectiveAccessError={effectiveAccessError}
                 />
               )}
@@ -3970,7 +4032,11 @@ function AppShell({
               {view.page === "access" && !view.setting && !routeAssetScopeBlocked && (
                 accessPermissionsInitialized ? <AccessPage
                   accessView={view.accessView}
-                  onViewChange={accessView => setGuardedView({ ...view, accessView }, undefined, { retainedGuardIds: ["access-uncopied-issued-key"] })}
+                  onViewChange={(accessView, options) => setGuardedView(
+                    { ...view, accessView },
+                    undefined,
+                    { retainedGuardIds: ["access-uncopied-issued-key"], ...(options?.replace ? { replace: true } : {}) },
+                  )}
                   onDestinationChange={handleSettingsDestinationChange}
                   authStatus={authStatus}
                   projects={projects}
@@ -3984,7 +4050,9 @@ function AppShell({
                   canManageServiceAccounts={canManageServiceAccounts}
                   canManageSystem={canManageSystem}
                   canAccessSecurityPolicies={canAccessSecurityPolicies}
+                  canViewAudit={canViewAudit}
                   canManageProjects={canManageProjects}
+                  effectiveAccessLoading={!currentScopeAccessLoaded}
                   currentHash={currentViewHash}
                   summaryCounts={accessSummaryCounts}
                   onCountsChange={handleAccessCountsChange}
@@ -3992,7 +4060,7 @@ function AppShell({
                 /> : <p role="status">Loading Access permissions…</p>
               )}
               {view.page === "shared-assets" && !routeAssetScopeBlocked && (
-                isDevUserPreview || effectiveAccessLoaded || effectiveAccessError
+                isDevUserPreview || currentScopeAccessLoaded
                   ? <SharedAssetsPage
                     activeProject={activeProject}
                     applications={applications}
@@ -4006,7 +4074,11 @@ function AppShell({
                   : <p className="page" role="status">Checking access…</p>
               )}
               {settingsRouteActive && !routeAssetScopeBlocked && (
-                canAccessSecurityPolicies ? <SettingsPage
+                (view.page === "access" && view.setting === "audit" && currentScopeAccessLoaded && !isDevUserPreview && canViewUserActivity)
+                  ? <p className="page" role="status">Redirecting to Audit &amp; review…</p>
+                  : (view.page === "settings"
+                      ? canOpenAdminSettingsPage
+                      : (canAccessSecurityPolicies || (view.setting === "audit" && canOpenAccessAuditSetting))) ? <SettingsPage
                   destinationId={view.setting}
                   resourceId={"resourceId" in view ? view.resourceId : undefined}
                   returnTo={viewReturnTo}
@@ -4020,6 +4092,7 @@ function AppShell({
                   onThemeChange={setTheme}
                   authStatus={authStatus}
                   onNavigate={handleNavigate}
+                  allProjects={projects}
                   domains={domains}
                   activeDomain={activeDomain}
                   applicationRepository={applicationRepository}
