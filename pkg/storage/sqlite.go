@@ -28,6 +28,9 @@ type sqlStore struct {
 	historyTrims historyTrimCounters
 	// historyFinishers runs the end-of-run trims; Close waits for them.
 	historyFinishers historyFinishers
+	// browse caches the table structure the admin database browser reads
+	// (table_browser.go).
+	browse browseCatalogCache
 }
 
 type SQLiteStore = sqlStore
