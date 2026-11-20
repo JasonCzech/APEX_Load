@@ -49,6 +49,14 @@ func (t *auditThrottle) allow(key string, now time.Time, window time.Duration) b
 	return true
 }
 
+// forget drops key, so the next allow for it passes. A caller whose audit write
+// failed after allow uses it, so the failed event does not mute the retry.
+func (t *auditThrottle) forget(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.seen, key)
+}
+
 // resolveAuthEventActor derives the actor for a middleware-level audit event from the
 // resolution (which is populated before the request context is). Falls back to the
 // trusted-header subject, then anonymous, when no principal resolved.

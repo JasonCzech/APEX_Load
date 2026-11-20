@@ -148,6 +148,10 @@ const clustersApiMock = {
   getClusterCapacity: vi.fn(),
 }
 
+vi.mock('./DatabaseBrowserPage', () => ({
+  default: ({ canManage, initialTable }: { canManage: boolean; initialTable?: string }) => <p data-testid="database-browser">browser canManage={String(canManage)} table={initialTable}</p>,
+}))
+
 vi.mock('../hooks/useApi', () => ({
   useApi: () => apiProviderState.current,
 }))
@@ -827,6 +831,33 @@ describe('SettingsPage', () => {
     expect(container.querySelector<HTMLElement>('#settings-section-feature-access')?.hidden).toBe(false)
     expect(container.textContent).toContain('You do not have permission to manage domain feature policy.')
     expect(container.querySelector<HTMLElement>('#settings-task-navigation')?.hidden).toBe(true)
+  })
+
+  it('opens the database browser for system admins and hides it from everyone else', async () => {
+    const navEntries = () => [...container.querySelectorAll('#settings-task-navigation button')].map(item => item.textContent?.trim())
+    await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="database" resourceId="tests" />))
+    await flushPromises()
+    expect(container.querySelector('[data-testid="database-browser"]')?.textContent).toBe('browser canManage=true table=tests')
+    expect(navEntries()).toContain('Database browser')
+    expect(container.textContent).not.toContain('Return to Fleet monitoring')
+    expect(container.textContent).toContain('Read only (system admin)')
+    act(() => root.unmount())
+
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true, authenticated: true, project_id: 'project-1',
+      resources: [{ id: 'system_configuration', name: 'System Configuration', description: '', operations: [
+        { id: 'view_system', label: 'View settings and inventory', allowed: true, grant_source: 'global' },
+        { id: 'manage_system', label: 'Update system settings', allowed: false },
+      ] }],
+    })
+    root = createRoot(container)
+    await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="database" />))
+    await flushPromises()
+    expect(container.querySelector('[data-testid="database-browser"]')?.textContent).toContain('canManage=false')
+    expect(navEntries()).not.toContain('Database browser')
+    const search = container.querySelector('#settings-task-navigation input[type="search"]') as HTMLInputElement
+    await setFieldValue(search, 'database')
+    expect(navEntries()).not.toContain('Database browser')
   })
 
   it('edits and deletes a project from the catalog with confirmation', async () => {
