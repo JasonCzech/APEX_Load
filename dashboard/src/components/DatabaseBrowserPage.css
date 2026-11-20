@@ -1,0 +1,36 @@
+.database-browser { display: grid; gap: 12px; min-width: 0; }
+.database-browser-header h3 { margin: 0 0 4px; color: var(--text-primary); font-size: 16px; }
+.database-browser-header p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; max-width: 72ch; }
+.database-browser-layout { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.database-browser-tables { display: grid; gap: 8px; max-height: 70vh; overflow-y: auto; padding-right: 4px; border-right: 1px solid var(--border); }
+.database-browser-tables label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.database-browser-domain h4 { margin: 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.database-browser-domain ul { list-style: none; margin: 0; padding: 0; }
+.database-browser-domain button { width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; padding: 3px 6px; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.database-browser-domain button:hover { background: var(--bg-secondary); }
+.database-browser-domain button[aria-current='page'] { background: var(--accent-soft); color: var(--accent-text); }
+.database-browser-domain button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.database-browser-domain small { color: var(--text-muted); }
+.database-browser-main { display: grid; gap: 10px; min-width: 0; }
+.database-browser-table-summary h4 { margin: 0; color: var(--text-primary); font-size: 14px; }
+.database-browser-table-summary p, .database-browser-hint { margin: 0; color: var(--text-muted); font-size: 12px; }
+.database-browser-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.database-browser-filter label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); min-width: 0; }
+.database-browser-filter label.database-browser-order { display: flex; align-items: center; gap: 6px; }
+.database-browser-paging { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted); }
+.database-browser-detail { border: 1px solid var(--border); border-radius: 6px; padding: 12px; background: var(--bg-card); min-width: 0; }
+.database-browser-detail-header { display: flex; align-items: center; justify-content: space-between; }
+.database-browser-detail-header h4 { margin: 0; font-size: 14px; color: var(--text-primary); }
+.database-browser-detail dl { display: grid; gap: 8px; margin: 8px 0 0; }
+/* Name above value: the panel often sits between the Settings navigation and the help rail. */
+.database-browser-detail-row { display: grid; gap: 4px; border-top: 1px solid var(--border); padding-top: 6px; min-width: 0; }
+.database-browser-detail-row dt { font-family: var(--font-mono, monospace); font-size: 12px; color: var(--text-primary); overflow-wrap: anywhere; }
+.database-browser-detail-row dt small { margin-left: 8px; color: var(--text-muted); font-family: inherit; }
+.database-browser-detail-row dd { margin: 0; display: grid; gap: 4px; justify-items: start; min-width: 0; max-width: 100%; overflow-x: auto; }
+.database-browser-detail-row pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 320px; overflow-y: auto; max-width: 100%; }
+.database-browser-detail-row dd small { color: var(--text-muted); font-size: 11px; }
+.database-browser-null { color: var(--text-muted); font-style: italic; font-size: 12px; }
+@media (max-width: 760px) {
+  .database-browser-layout { grid-template-columns: 1fr; }
+  .database-browser-tables { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+}
