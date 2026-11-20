@@ -54,7 +54,7 @@ type prometheusInspectionProjection struct {
 
 func (s *Server) prometheusInspectionStore(w http.ResponseWriter) storage.PrometheusInspectionStore {
 	store, ok := s.store.(storage.PrometheusInspectionStore)
-	if !ok || store.EnsurePrometheusInspectionSchema() != nil {
+	if !ok {
 		writeError(w, 503, "Prometheus operation storage unavailable")
 		return nil
 	}
@@ -182,7 +182,7 @@ func (s *Server) resumePrometheusInspections(parent context.Context) {
 		return
 	}
 	store, ok := s.store.(storage.PrometheusInspectionStore)
-	if !ok || store.EnsurePrometheusInspectionSchema() != nil {
+	if !ok {
 		return
 	}
 	resumeDirectProviderOperations(

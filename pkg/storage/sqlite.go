@@ -24,6 +24,10 @@ type sqlStore struct {
 	db          *storeDB
 	backend     StoreBackendInfo
 	timescaleDB bool
+	// historyTrims paces the interval-history trim; see SaveHistory.
+	historyTrims historyTrimCounters
+	// historyFinishers runs the end-of-run trims; Close waits for them.
+	historyFinishers historyFinishers
 }
 
 type SQLiteStore = sqlStore
@@ -806,5 +810,6 @@ func sqlBool(value any) bool {
 }
 
 func (s *SQLiteStore) Close() error {
+	s.historyFinishers.close()
 	return s.db.Close()
 }
