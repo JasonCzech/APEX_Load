@@ -44361,6 +44361,14 @@ paths:
       summary: Apply Archive Retention
       description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: write'
       operationId: handleApplyArchiveRetention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_plan_fingerprint:
+                  type: string
       responses:
         "200":
           description: OK
@@ -44455,6 +44463,8 @@ paths:
                       required:
                         - path
                         - status
+                  plan_fingerprint:
+                    type: string
                   results:
                     type: array
                     items:
@@ -44505,7 +44515,14 @@ paths:
                   - candidates
                   - dry_run
                   - generated_at
+                  - plan_fingerprint
                   - summary
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Authentication required or invalid.
           content:
@@ -44522,6 +44539,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: write'
@@ -44627,6 +44656,8 @@ paths:
                       required:
                         - path
                         - status
+                  plan_fingerprint:
+                    type: string
                   results:
                     type: array
                     items:
@@ -44677,6 +44708,7 @@ paths:
                   - candidates
                   - dry_run
                   - generated_at
+                  - plan_fingerprint
                   - summary
         "401":
           description: Authentication required or invalid.

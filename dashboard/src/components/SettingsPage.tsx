@@ -32,7 +32,7 @@ import { useProject } from '../hooks/useProject'
 import type { DeleteEntityResponse } from '../hooks/api/useProjectApi'
 import type { ProjectMutation } from '../hooks/projectContext'
 import { useApi } from '../hooks/useApi'
-import { Application, ApplicationRepository, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
+import { Application, ApplicationRepository, ArchiveRetentionPlanChangedResponse, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { readStoredString, removeStoredItem, writeStoredJSON, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -358,6 +358,16 @@ interface SettingsPageProps {
 type SettingsSubsectionDefinition<SubsectionId extends string> = {
   id: SubsectionId
   title: string
+}
+
+
+/** The 409 retention_plan_changed body of a refused apply, if that is what failed. */
+function retentionPlanChangedPayload(error: unknown): ArchiveRetentionPlanChangedResponse | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'retention_plan_changed') return null
+  const payload = error.payload as Partial<ArchiveRetentionPlanChangedResponse> | undefined
+  return payload?.plan && Array.isArray(payload.plan.candidates) && payload.plan.summary
+    ? payload as ArchiveRetentionPlanChangedResponse
+    : null
 }
 
 export default function SettingsPage({
@@ -1904,11 +1914,20 @@ export default function SettingsPage({
     const policyKey = savedArchiveRetentionPolicyKey
     closeApplyRetentionConfirm()
     try {
-      const plan = await api.applyArchiveRetention()
+      const plan = await api.applyArchiveRetention(check.plan.plan_fingerprint)
       setArchiveRetentionPlanEntry({ plan, policyKey })
       setArchiveRetentionActionMessage(`Retention apply pruned ${plan.summary.pruned_count} archive${plan.summary.pruned_count === 1 ? '' : 's'}${plan.summary.failed_count ? ` with ${plan.summary.failed_count} failure${plan.summary.failed_count === 1 ? '' : 's'}` : ''}.`)
       setArchiveRetentionActionError('')
     } catch (error: unknown) {
+      const changed = retentionPlanChangedPayload(error)
+      if (changed) {
+        // The controller pruned nothing: show the plan it would run now and let
+        // the admin review it and apply again.
+        setArchiveRetentionPlanEntry({ plan: changed.plan, policyKey })
+        setArchiveRetentionActionError(`The retention plan changed since you confirmed it; nothing was pruned. It now matches ${changed.plan.summary.candidate_count} archive${changed.plan.summary.candidate_count === 1 ? '' : 's'}. Review it and apply again.`)
+        setArchiveRetentionActionMessage('')
+        return
+      }
       setArchiveRetentionActionError(getErrorMessage(error, 'Unable to apply archive retention'))
       setArchiveRetentionActionMessage('')
     }

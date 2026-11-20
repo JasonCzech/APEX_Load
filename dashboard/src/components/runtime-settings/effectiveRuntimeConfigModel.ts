@@ -75,11 +75,6 @@ export function isWholeValueSensitiveCatalogField(field: RuntimeConfigFieldMeta)
   )
 }
 
-/** Any sealed field, conditionally sealed ones included (authoring surfaces that mask them whole). */
-export function isSensitiveCatalogField(field: RuntimeConfigFieldMeta): boolean {
-  return Boolean(field.sealed) || isWholeValueSensitiveCatalogField(field)
-}
-
 // scheme://user:password@host: the userinfo before an authority's '@'.
 const URL_USERINFO_PATTERN = /([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi
 

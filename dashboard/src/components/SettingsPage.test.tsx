@@ -5907,6 +5907,48 @@ describe('SettingsPage', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('sends the confirmed plan fingerprint and shows the new plan when the controller refuses a changed one', async () => {
+    const planWith = (count: number, fingerprint: string) => ({
+      generated_at: '2026-05-18T12:00:00Z',
+      dry_run: true,
+      candidates: Array.from({ length: count }, (_, index) => ({
+        test_id: `run-${index}`, project_id: 'project-1', release_id: 'rel-1', run_status: 'COMPLETE', archive_path: `/tmp/run-${index}`,
+        policy_name: 'default', artifact_type: 'bundle', compliance_class: 'standard', reason: 'expired_by_policy', retention_days: 7,
+        completed_at: '2026-03-01T12:00:00Z', expired_at: '2026-03-08T12:00:00Z',
+      })),
+      summary: { candidate_count: count, pruned_count: 0, failed_count: 0 },
+      plan_fingerprint: fingerprint,
+    })
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)
+    })
+    await flushPromises()
+    const retentionPanel = container.querySelector('#settings-capacity-panel-retention')!
+    const applyButton = () => Array.from(retentionPanel.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    const confirmButton = () => Array.from(dialog()!.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+
+    apiMock.planArchiveRetention.mockResolvedValueOnce(planWith(2, 'fp-2'))
+    await act(async () => { findButton('Plan Retention')!.click() })
+    await flushPromises()
+    apiMock.planArchiveRetention.mockResolvedValueOnce(planWith(3, 'fp-3'))
+    await act(async () => { applyButton().click() })
+    await flushPromises()
+
+    // Another admin widened the policy between this confirmation and Confirm.
+    apiMock.applyArchiveRetention.mockRejectedValueOnce(new ApiError('the retention plan changed', 409, {
+      error: 'the retention plan changed since it was confirmed; review the new plan and apply again',
+      code: 'retention_plan_changed',
+      plan: planWith(5, 'fp-5'),
+    }))
+    await act(async () => { confirmButton().click() })
+    await flushPromises()
+
+    expect(apiMock.applyArchiveRetention).toHaveBeenCalledWith('fp-3')
+    expect(retentionPanel.textContent).toContain('The retention plan changed since you confirmed it; nothing was pruned. It now matches 5 archives.')
+    expect(retentionPanel.textContent).not.toContain('Retention apply pruned')
+  })
+
   it('withholds Apply in the retention confirmation while it re-checks, and when nothing matches any more', async () => {
     await act(async () => {
       renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)

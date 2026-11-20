@@ -26,7 +26,7 @@ import {
   sessionOverrideValue,
   type DebugSessionOverrideDraft,
 } from './debugSessionOverrides'
-import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import { normalizeRuntimeOverrideFieldPath } from './runtimeSettingsModel'
 import { readConfigValueAtPath } from './scriptFieldPath'
 import { settingsHref } from './settingsNavigation'
@@ -302,7 +302,9 @@ function AgentProposalCard({
 }: AgentProposalCardProps) {
   const proposalLabelId = useId()
   const fieldMeta = runtimeConfigField(proposal.path)
-  const sensitive = fieldMeta ? isSensitiveCatalogField(fieldMeta) : false
+  // Whole-value masking only for fields that are always credentials; a conditionally
+  // sealed field shows its current value with only the credential-shaped parts hidden.
+  const sensitive = fieldMeta ? isWholeValueSensitiveCatalogField(fieldMeta) : false
   const liveValue = readConfigValueAtPath(config, proposal.path)
   const targetValue = proposal.proposed_value === null ? undefined : proposal.proposed_value
   const canApplyDraft = Boolean(onApplyDraft && fieldMeta)
@@ -364,7 +366,10 @@ function AgentProposalCard({
     && (confirmCautionKey === draftConfirmKey || (workspaceMode !== 'debug' && confirmCautionKey === cardKey)),
   )
 
-  const baselineText = formatProposalDisplayValue(proposal.localBaselineValue, fieldMeta, sensitive, true)
+  const baselineDisplayValue = fieldMeta && !sensitive
+    ? catalogFieldDisplayValue(fieldMeta, proposal.localBaselineValue)
+    : proposal.localBaselineValue
+  const baselineText = formatProposalDisplayValue(baselineDisplayValue, fieldMeta, sensitive, true)
   const proposedText = formatProposalDisplayValue(proposal.proposed_value, fieldMeta, sensitive, false)
   const primaryAppliedLabel = workspaceMode === 'debug'
     ? (isAppliedToSession ? 'Applied to session' : isDraftApplied ? 'Applied to draft' : null)

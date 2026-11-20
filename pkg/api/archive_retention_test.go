@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,5 +320,118 @@ func TestArchiveRetentionPlanAndApplyHandlersPruneExpiredArchives(t *testing.T) 
 	}
 	if events[0].Details["compliance_class"] != "standard" || events[0].Details["reason"] != "expired_by_policy" {
 		t.Fatalf("audit details = %#v, want compliance class and reason", events[0].Details)
+	}
+}
+
+func TestArchiveRetentionApplyRefusesAStaleConfirmedPlan(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore returned error: %v", err)
+	}
+	defer store.Close()
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	settings := server.runner.GetSystemSettings()
+	settings.ArchiveRetention = ArchiveRetentionSettings{Enabled: true, DefaultRetentionDays: 1}
+	if _, err := server.runner.UpdateSystemSettings(settings); err != nil {
+		t.Fatalf("UpdateSystemSettings returned error: %v", err)
+	}
+	archiveRoot := t.TempDir()
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", archiveRoot)
+	completedAt := time.Now().UTC().Add(-48 * time.Hour)
+	if err := store.SaveProject(&storage.Project{ID: "project-a", Name: "Project A", CreatedAt: completedAt, UpdatedAt: completedAt}); err != nil {
+		t.Fatal(err)
+	}
+	addExpired := func(id string) string {
+		t.Helper()
+		dir := filepath.Join(archiveRoot, id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"test_id":"`+id+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		record := &storage.RunArchiveRecord{TestID: id, ArchiveBackend: archiveBackendFilesystem, ArchivePath: dir, ManifestPath: filepath.Join(dir, "manifest.json"), CompletedAt: completedAt}
+		if err := store.SaveTest(&storage.TestRecord{ID: id, Name: id, Status: "COMPLETE", ProjectID: "project-a", StartTime: completedAt}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveRunArchive(record); err != nil {
+			t.Fatal(err)
+		}
+		server.runner.mu.Lock()
+		server.runner.tests[id] = &ManagedTest{ID: id, Name: id, Status: "COMPLETE", ProjectID: "project-a", Archive: record}
+		server.runner.mu.Unlock()
+		return dir
+	}
+	post := func(path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		var reader *strings.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		var req *http.Request
+		if reader != nil {
+			req = httptest.NewRequest(http.MethodPost, path, reader)
+		} else {
+			req = httptest.NewRequest(http.MethodPost, path, nil)
+		}
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, req)
+		return resp
+	}
+
+	firstDir := addExpired("expired-one")
+	planResp := post("/api/v1/archives/retention/plan", "")
+	if planResp.Code != http.StatusOK {
+		t.Fatalf("plan status = %d body=%s", planResp.Code, planResp.Body.String())
+	}
+	var plan ArchiveRetentionPlanResponse
+	if err := json.Unmarshal(planResp.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.PlanFingerprint == "" || plan.Summary.CandidateCount != 1 {
+		t.Fatalf("plan = %#v, want one candidate and a fingerprint", plan)
+	}
+
+	// The policy's reach grows after the admin confirmed the one-archive plan.
+	secondDir := addExpired("expired-two")
+	staleResp := post("/api/v1/archives/retention/apply", `{"expected_plan_fingerprint":"`+plan.PlanFingerprint+`"}`)
+	if staleResp.Code != http.StatusConflict {
+		t.Fatalf("stale apply status = %d, want 409 body=%s", staleResp.Code, staleResp.Body.String())
+	}
+	var changed ArchiveRetentionPlanChangedResponse
+	if err := json.Unmarshal(staleResp.Body.Bytes(), &changed); err != nil {
+		t.Fatal(err)
+	}
+	if changed.Code != archiveRetentionPlanChangedCode || changed.Plan.Summary.CandidateCount != 2 || changed.Plan.PlanFingerprint == plan.PlanFingerprint {
+		t.Fatalf("409 body = %#v, want retention_plan_changed with the current two-candidate plan", changed)
+	}
+	for _, dir := range []string{firstDir, secondDir} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("a refused apply must prune nothing; %s: %v", dir, err)
+		}
+	}
+
+	freshResp := post("/api/v1/archives/retention/apply", `{"expected_plan_fingerprint":"`+changed.Plan.PlanFingerprint+`"}`)
+	if freshResp.Code != http.StatusOK {
+		t.Fatalf("apply with the current fingerprint status = %d body=%s", freshResp.Code, freshResp.Body.String())
+	}
+	var applied ArchiveRetentionPlanResponse
+	if err := json.Unmarshal(freshResp.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.Summary.PrunedCount != 2 {
+		t.Fatalf("applied summary = %#v, want both archives pruned", applied.Summary)
+	}
+}
+
+func TestArchiveRetentionPlanFingerprintIgnoresOrder(t *testing.T) {
+	a := ArchivePruneCandidate{TestID: "a", ArchivePath: "/x/a"}
+	b := ArchivePruneCandidate{TestID: "b", ArchivePath: "/x/b"}
+	h := HARArtifactPruneCandidate{Path: "/h/1.har"}
+	if archiveRetentionPlanFingerprint([]ArchivePruneCandidate{a, b}, []HARArtifactPruneCandidate{h}) != archiveRetentionPlanFingerprint([]ArchivePruneCandidate{b, a}, []HARArtifactPruneCandidate{h}) {
+		t.Fatal("fingerprint must not depend on candidate order")
+	}
+	if archiveRetentionPlanFingerprint([]ArchivePruneCandidate{a}, nil) == archiveRetentionPlanFingerprint([]ArchivePruneCandidate{a, b}, nil) {
+		t.Fatal("fingerprint must change when the candidate set changes")
 	}
 }
