@@ -707,7 +707,9 @@ application override that lacks a bound value does not fall back to the project'
 it to the override too (**Override in application** copies the project's bound values
 into the form). Bound values are plain text: they are listed in Shared assets and shown in
 run evidence and the debugger, so names that look like credentials (`password`, `token`,
-`api_key`) are refused; store those as secrets of their own. A run that reads a bound
+`api_key`) are refused; store those as secrets of their own. For the same reason,
+creating or rotating a secret refuses a bound value that is the same as the secret
+value. A run that reads a bound
 value the secret does not have is blocked before it starts and names it.
 Imports name each secret after its field or variable: a Bruno collection uses the
 name alone (`PASSWORD`, `X_API_KEY`), and other formats put the format or the request

@@ -13,46 +13,61 @@ export const BOUND_VALUE_SEPARATOR = ':'
 const boundValueNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
 const secretNamePattern = /^[A-Za-z0-9_.-]{1,249}$/
 const reservedBoundValueNames = new Set(['value', 'secret', 'name'])
-// The credential-name policy below is a port of the controller's
-// (pkg/credential bound_values.go credentialLikeBoundValueName and
-// credential.go SensitiveName / PasswordLikeName / NonCredentialName). Both
-// suites read pkg/credential/testdata/bound_value_names.json, so the two
-// cannot drift apart.
 
-// Credential words refused anywhere in a name, run together or not
-// (boundValueCredentialWords).
-const credentialWords = [
-  'accesskey', 'apikey', 'bearer', 'cookie', 'credential', 'jwt', 'passcode', 'passphrase',
-  'passwd', 'password', 'privatekey', 'privkey', 'saskey', 'secret', 'signature', 'token',
-]
-// The protected-value vocabulary (credential.go sensitiveNames), matched
-// against runs of up to four name components.
+// PARITY: pkg/credential (sensitiveNames, credentialPropertyWords,
+// credentialPropertyUnits, PasswordLikeName, NonCredentialName) and
+// pkg/credential/bound_values.go (boundValueCredentialWords). The shared table
+// pkg/credential/testdata/bound_value_names.json pins both sides.
 const sensitiveNames = new Set([
-  'accesskey', 'accesskeyid', 'accesstoken', 'accountkey', 'acktoken', 'apikey', 'apitoken',
-  'auth', 'authentication', 'authorization', 'basicauth',
-  'clientsecret', 'connectionstring', 'cookie', 'credential', 'credentials', 'csrf',
-  'csrftoken', 'deliverytag', 'dsn', 'idsecret', 'idtoken',
-  'jmssettlementtoken', 'locktoken', 'password', 'pass', 'passcode', 'passphrase', 'passwd',
-  'privatekey', 'proxyauthorization', 'pw', 'pwd', 'receipthandle',
-  'refreshtoken', 'sas', 'saskey', 'sassignature', 'secret',
-  'secretaccesskey', 'sharedaccesskey', 'sharedaccesssignature',
-  'session', 'sessionid', 'sessiontoken', 'sid', 'storagestate',
-  'settlementtoken', 'signature', 'token', 'xsrf', 'xsrftoken',
+  'accesskey', 'accesskeyid', 'accesstoken', 'accountkey', 'acktoken', 'apikey', 'apitoken', 'auth',
+  'authentication', 'authorization', 'basicauth', 'clientsecret', 'connectionstring', 'cookie', 'credential', 'credentials',
+  'csrf', 'csrftoken', 'deliverytag', 'dsn', 'idsecret', 'idtoken', 'jmssettlementtoken', 'locktoken',
+  'password', 'pass', 'passcode', 'passphrase', 'passwd', 'privatekey', 'proxyauthorization', 'pw',
+  'pwd', 'receipthandle', 'refreshtoken', 'sas', 'saskey', 'sassignature', 'secret', 'secretaccesskey',
+  'sharedaccesskey', 'sharedaccesssignature', 'session', 'sessionid', 'sessiontoken', 'sid', 'storagestate', 'settlementtoken',
+  'signature', 'token', 'xsrf', 'xsrftoken',
 ])
-// A final property word makes a name describe a credential rather than hold
-// one (session_timeout, auth_type): credentialPropertyWords.
-const credentialPropertyWords = new Set([
-  'count', 'duration', 'enabled', 'expiration', 'expires', 'expiry',
-  'feature', 'features', 'flag', 'flags', 'length', 'method', 'mode',
-  'timeout', 'ttl', 'type', 'version',
-])
-// A unit may follow the property word (session_timeout_ms): credentialPropertyUnits.
-const credentialPropertyUnits = new Set([
-  'ms', 'millis', 'milliseconds', 's', 'sec', 'secs', 'seconds',
-  'min', 'mins', 'minutes', 'us', 'ns',
-])
-const passwordLikeWords = ['password', 'passwd', 'passcode', 'passphrase', 'secret']
-const passwordLikeSuffixes = ['pwd', 'pass', 'pin', 'otp']
+const credentialPropertyWords = new Set(['count', 'duration', 'enabled', 'expiration', 'expires', 'expiry', 'feature', 'features', 'flag', 'flags', 'length', 'method', 'mode', 'timeout', 'ttl', 'type', 'version'])
+const credentialPropertyUnits = new Set(['ms', 'millis', 'milliseconds', 's', 'sec', 'secs', 'seconds', 'min', 'mins', 'minutes', 'us', 'ns'])
+// Credential words refused anywhere in a name, run together or not.
+const boundValueCredentialWords = ['accesskey', 'apikey', 'bearer', 'cookie', 'credential', 'jwt', 'passcode', 'passphrase', 'passwd', 'password', 'privatekey', 'privkey', 'saskey', 'secret', 'signature', 'token']
+
+function normalizeName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+// pkg/credential SensitiveName for a bound value name (ASCII, never encoded).
+function sensitiveName(name: string): boolean {
+  if (sensitiveNames.has(normalizeName(name))) return true
+  const parts = name.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  // The property word is the last component, or the one before a final unit
+  // (session_timeout_ms): a credential word before it names a property.
+  let propertyIndex = parts.length - 1
+  if (propertyIndex > 1 && credentialPropertyUnits.has(normalizeName(parts[propertyIndex]))) propertyIndex -= 1
+  const describesCredential = parts.length > 1 && credentialPropertyWords.has(normalizeName(parts[propertyIndex]))
+  for (let start = 0; start < parts.length; start += 1) {
+    let combined = ''
+    for (let end = start; end < parts.length && end < start + 4; end += 1) {
+      combined += normalizeName(parts[end])
+      if (sensitiveNames.has(combined) && !(describesCredential && end < propertyIndex)) return true
+    }
+  }
+  return false
+}
+
+// pkg/credential PasswordLikeName.
+function passwordLikeName(name: string): boolean {
+  const normalized = normalizeName(name)
+  if (normalized === 'pw') return true
+  if (['password', 'passwd', 'passcode', 'passphrase', 'secret'].some(word => normalized.includes(word))) return true
+  return ['pwd', 'pass', 'pin', 'otp'].some(word => normalized.endsWith(word))
+}
+
+// pkg/credential NonCredentialName.
+function nonCredentialName(name: string): boolean {
+  const normalized = normalizeName(name)
+  return normalized === 'tokenurl' || normalized.endsWith('tokenendpointurl') || normalized === 'sharedaccesskeyname'
+}
 
 /** One editable bound value row; `id` keeps React keys stable while typing. */
 export interface BoundValueDraft {
@@ -72,51 +87,18 @@ export function boundValueDrafts(values: SecretBoundValue[] | undefined): BoundV
   return (values || []).map(item => newBoundValueDraft(item.name, item.value))
 }
 
-/** credential.NormalizeName: lower case, letters and digits only. */
-function normalizeName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
-/** credential.SensitiveName for a bound value name (ASCII by grammar). */
-function sensitiveName(name: string): boolean {
-  if (!name) return false
-  if (sensitiveNames.has(normalizeName(name))) return true
-  const parts = name.split(/[^A-Za-z0-9]+/).filter(Boolean)
-  let propertyIndex = parts.length - 1
-  if (propertyIndex > 1 && credentialPropertyUnits.has(normalizeName(parts[propertyIndex]))) propertyIndex -= 1
-  const describesCredential = parts.length > 1 && credentialPropertyWords.has(normalizeName(parts[propertyIndex]))
-  for (let start = 0; start < parts.length; start += 1) {
-    let combined = ''
-    for (let end = start; end < parts.length && end < start + 4; end += 1) {
-      combined += normalizeName(parts[end])
-      if (sensitiveNames.has(combined) && !(describesCredential && end < propertyIndex)) return true
-    }
-  }
-  return false
-}
-
-/** credential.PasswordLikeName. */
-function passwordLikeName(name: string): boolean {
-  const normalized = normalizeName(name)
-  if (normalized === 'pw') return true
-  return passwordLikeWords.some(word => normalized.includes(word)) || passwordLikeSuffixes.some(suffix => normalized.endsWith(suffix))
-}
-
-/** credential.NonCredentialName: a token endpoint address or a SAS policy name. */
-function nonCredentialName(name: string): boolean {
-  const normalized = normalizeName(name)
-  return normalized === 'tokenurl' || normalized.endsWith('tokenendpointurl') || normalized === 'sharedaccesskeyname'
-}
-
-/** True when a bound value name reads like a credential, which must be its own secret. */
-export function credentialLikeBoundValueName(raw: string): boolean {
-  const name = raw.trim()
+/**
+ * True when a bound value name reads like a credential, which must be its own
+ * secret: pkg/credential/bound_values.go credentialLikeBoundValueName.
+ * camelCase word breaks are kept (dbPassword is checked as db_password), and
+ * run-together credential words are refused too.
+ */
+export function credentialLikeBoundValueName(name: string): boolean {
   if (nonCredentialName(name)) return false
-  // camelCase word breaks are kept: dbPassword is checked as db_Password.
-  const words = name.replace(/([a-z0-9])(?=[A-Z])/g, '$1_')
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
   if (sensitiveName(words) || passwordLikeName(name)) return true
   const normalized = normalizeName(name)
-  return credentialWords.some(word => normalized.includes(word))
+  return boundValueCredentialWords.some(word => normalized.includes(word))
 }
 
 /** The controller's message for a bound value name, or '' when it is accepted. */
@@ -149,8 +131,24 @@ function isBlankDraft(draft: BoundValueDraft): boolean {
   return !draft.name.trim() && !draft.value
 }
 
-/** The first problem with a set of drafts, or '' when they can be saved. Blank rows are ignored. */
-export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = ''): string {
+/**
+ * The controller's message when a bound value is the secret's own value
+ * (whitespace around the value aside), or ''. Bound values are shown in clear,
+ * so a copy of the value there would expose it. Only a form that writes the
+ * value checks this; editing bound values alone never can.
+ */
+export function boundValueRepeatingSecretValueIssue(values: SecretBoundValue[], secretValue: string): string {
+  const value = secretValue.trim()
+  if (!value) return ''
+  const repeated = values.find(entry => entry.value === value)
+  return repeated ? `Bound value "${repeated.name}" is the same as the secret value; bound values are shown in clear, so they cannot repeat it.` : ''
+}
+
+/**
+ * The first problem with a set of drafts, or '' when they can be saved. Blank
+ * rows are ignored. `secretValue` is the value the same form writes, if any.
+ */
+export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = '', secretValue = ''): string {
   const filled = drafts.filter(draft => !isBlankDraft(draft))
   if (filled.length > MAX_BOUND_VALUES) return `A secret can carry at most ${MAX_BOUND_VALUES} bound values.`
   const seen = new Set<string>()
@@ -166,18 +164,16 @@ export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = ''
       return `Secret name and bound value name "${name}" together exceed 249 characters.`
     }
   }
-  return ''
+  return boundValueRepeatingSecretValueIssue(toBoundValues(drafts), secretValue)
 }
 
-/**
- * Canonical bound values: lower-case names, sorted, blank rows dropped. Names
- * sort by code unit, as the controller sorts them by byte
- * (pkg/secretstore CanonicalBoundValues), so an unedited list reads as unchanged.
- */
+/** Canonical bound values: lower-case names, sorted, blank rows dropped. */
 export function toBoundValues(drafts: BoundValueDraft[]): SecretBoundValue[] {
   return drafts
     .filter(draft => !isBlankDraft(draft))
     .map(draft => ({ name: draft.name.trim().toLowerCase(), value: draft.value }))
+    // Code-unit order, as the controller stores them (Go byte order for these
+    // ASCII names): a locale order would read an unchanged list as edited.
     .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
 }
 

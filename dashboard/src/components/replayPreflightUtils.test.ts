@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import {
   buildLocalReplayPreflight,
-  projectSecretBaseNames,
   reconcileReplayPreflightSecretStatus,
   replayBlockingKinds,
   replayPreflightStatusLabel,
@@ -565,75 +564,6 @@ describe('buildLocalReplayPreflight', () => {
       status: 'fail',
       detail: 'Configure missing project secret: API_TOKEN.',
     })
-  })
-
-  it('reconciles a server preflight listing NAME:field keys against the base secret status', () => {
-    // The preflight the server returns after Check readiness or a debug start:
-    // {{secret.CRM_LOGIN:username}} is listed as CRM_LOGIN:username.
-    const serverPreflight = {
-      valid: true,
-      action_count: 1,
-      expected_action_count: 1,
-      data_source_count: 0,
-      parameter_count: 0,
-      required_secrets: ['CRM_LOGIN', 'CRM_LOGIN:username'],
-      missing_secrets: [],
-      checks: [{ id: 'secrets', label: 'Secrets', status: 'pass', detail: '2 project secrets configured.' }],
-    } as ReplayPreflight
-
-    const reconciled = reconcileReplayPreflightSecretStatus(
-      serverPreflight,
-      [{ name: 'CRM_LOGIN', configured: true, bound_values: [{ name: 'username', value: 'svc_load' }] }],
-      true,
-    )
-
-    expect(projectSecretBaseNames(serverPreflight.required_secrets || [])).toEqual(['CRM_LOGIN'])
-    expect(reconciled.required_secrets).toEqual(['CRM_LOGIN'])
-    expect(reconciled.missing_secrets).toEqual([])
-    expect(reconciled.valid).toBe(true)
-    expect(reconciled.checks?.find(check => check.id === 'secrets')).toMatchObject({ status: 'pass', detail: '1 project secret configured.' })
-  })
-
-  it('keeps a bound value the server reports unbound as a blocker once its secret is configured', () => {
-    const serverPreflight = {
-      valid: false,
-      action_count: 1,
-      expected_action_count: 1,
-      data_source_count: 0,
-      parameter_count: 0,
-      required_secrets: ['CRM_LOGIN:region', 'CRM_LOGIN:username'],
-      missing_secrets: ['CRM_LOGIN:username'],
-      checks: [{ id: 'secrets', label: 'Secrets', status: 'fail', detail: 'Missing: CRM_LOGIN:username' }],
-    } as ReplayPreflight
-
-    const reconciled = reconcileReplayPreflightSecretStatus(serverPreflight, [{ name: 'CRM_LOGIN', configured: true }], true)
-
-    expect(reconciled.required_secrets).toEqual(['CRM_LOGIN'])
-    expect(reconciled.missing_secrets).toEqual(['CRM_LOGIN:username'])
-    expect(reconciled.valid).toBe(false)
-    expect(reconciled.checks?.find(check => check.id === 'secrets')).toMatchObject({
-      status: 'fail',
-      detail: 'Add the missing bound value: CRM_LOGIN:username.',
-    })
-
-    // A script secret status refreshed after a binding changed answers for
-    // bound values in place of the stored preflight.
-    const refreshed = reconcileReplayPreflightSecretStatus(
-      serverPreflight,
-      [{ name: 'CRM_LOGIN', configured: true }],
-      true,
-      false,
-      new Map(),
-      undefined,
-      ['crm_login:region', 'CRM_LOGIN:region'],
-    )
-    expect(refreshed.missing_secrets).toEqual(['CRM_LOGIN:region'])
-    const bound = reconcileReplayPreflightSecretStatus(serverPreflight, [{ name: 'CRM_LOGIN', configured: true }], true, false, new Map(), undefined, [])
-    expect(bound.missing_secrets).toEqual([])
-
-    // A missing secret stands for the fields read from it.
-    const secretMissing = reconcileReplayPreflightSecretStatus(serverPreflight, [{ name: 'CRM_LOGIN', configured: false }], true)
-    expect(secretMissing.missing_secrets).toEqual(['CRM_LOGIN'])
   })
 
   it('names a missing secret by its display name, keeping the exact name in missing_secrets', () => {

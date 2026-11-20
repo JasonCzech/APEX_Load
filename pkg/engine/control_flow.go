@@ -253,9 +253,8 @@ func conditionOperandContainsSensitiveReference(value string) bool {
 		}
 		switch namespace {
 		case "secret":
-			// A bound value ({{secret.NAME:field}}) is plain and keeps its
-			// evaluated value; a secret's value (or a malformed reference,
-			// which fails toward masking) stays template text.
+			// A secret's value is sensitive; one of its plain bound values
+			// ({{secret.NAME:field}}) is shown as evaluated.
 			if isSecretValueExpression(expr) {
 				return true
 			}

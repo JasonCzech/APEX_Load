@@ -267,10 +267,6 @@ var errSecretResolutionInconsistent = errors.New("a managed secret store holds a
 // value: either way the secret is not known to be unconfigured. A Key Vault
 // fallback reports no errors to recheck, so its outage still reads as
 // unavailable.
-//
-// A bound value key (NAME:field) is re-read as the resolver reads it: the
-// first layer holding a usable NAME row answers, and that row lacking the
-// field is a genuine miss (not a failure), never a later layer's field.
 func (s *Server) secretProviderFailure(ctx context.Context, binding scriptSecretBinding, names []string) error {
 	tr := s.runner
 	if tr == nil || len(names) == 0 || binding.Refused {
@@ -292,27 +288,28 @@ func (s *Server) secretProviderFailure(ctx context.Context, binding scriptSecret
 	budget, cancel := engine.WithSecretResolutionBudget(ctx)
 	defer cancel()
 	for _, name := range names {
-		spelled, field, bound := strings.TrimSpace(name), "", false
-		if _, parsedField, isBound, err := engine.ParseSecretReferenceKey(spelled); err == nil && isBound {
-			// Stores are asked with the name as the script spells it, as the
-			// resolver asks them.
-			spelled, field, bound = strings.TrimSpace(spelled[:strings.LastIndex(spelled, ":")]), parsedField, true
+		// A bound value key (NAME:field) is read from its secret's row, as
+		// the resolver read it: the first scope holding a usable NAME
+		// answers, and when that row lacks the field the key is a genuine
+		// miss, never a provider failure (nor a later scope's field).
+		lookupName, field, bound := name, "", false
+		if base, boundField, isBound, err := engine.ParseSecretReferenceKey(name); err == nil && isBound {
+			lookupName, field, bound = base, boundField, true
 		}
+	layers:
 		for _, get := range lookups {
 			lookupCtx, lookupCancel := context.WithTimeout(budget, 5*time.Second)
-			value, metadata, err := get(lookupCtx, spelled)
+			value, metadata, err := get(lookupCtx, lookupName)
 			lookupCancel()
-			if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
+			switch {
+			case err == nil && engine.IsUsableResolvedSecretValue(value):
+				if bound && !metadata.HasBoundValue(field) {
+					break layers
+				}
+				return errSecretResolutionInconsistent
+			case err != nil && !errors.Is(err, secretstore.ErrNotFound):
 				return err
 			}
-			if err != nil || !engine.IsUsableResolvedSecretValue(value) {
-				continue
-			}
-			if !bound || metadata.HasBoundValue(field) {
-				return errSecretResolutionInconsistent
-			}
-			// The row that answers NAME lacks the field: a genuine miss.
-			break
 		}
 	}
 	return nil

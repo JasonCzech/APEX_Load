@@ -7,18 +7,21 @@ import type { SecretCatalogEntry } from './referenceScopeModel'
  * The stored secrets a script can reference, with their plain bound values,
  * for the reference picker: the application's secrets (when the script is in
  * one) ahead of the project's, as runs resolve them. Loaded only while
- * `enabled`; a failed load leaves the catalog empty, so the picker still
- * lists the secrets the script already references.
- *
- * The catalog answers for one project and application: another scope's never
- * shows. It loads again when `refreshKey` changes (a binding the editor just
- * configured) and when the window regains focus (a field added in another
- * tab); a failed reload keeps the scope's last catalog.
+ * `enabled`, again whenever `refreshToken` changes (a bound value was added
+ * from the bindings dialog) and when the window regains focus (one may have
+ * been added in another tab). A catalog loaded for another project or
+ * application is never returned, and a failed load leaves the catalog empty,
+ * so the picker still lists the secrets the script already references.
  */
-export function useSecretCatalog(projectId: string | undefined, applicationId: string | undefined, enabled: boolean, refreshKey = 0): SecretCatalogEntry[] | undefined {
+export function useSecretCatalog(
+  projectId: string | undefined,
+  applicationId: string | undefined,
+  enabled: boolean,
+  refreshToken = 0,
+): SecretCatalogEntry[] | undefined {
   const api = useApi()
-  const scopeKey = `${projectId || ''}:${applicationId || ''}`
-  const [loaded, setLoaded] = useState<{ scopeKey: string; catalog: SecretCatalogEntry[] | undefined } | null>(null)
+  const scopeKey = `${projectId || ''}\u0000${applicationId || ''}`
+  const [loaded, setLoaded] = useState<{ scopeKey: string; catalog: SecretCatalogEntry[] | undefined }>({ scopeKey: '', catalog: undefined })
   const [focusGeneration, setFocusGeneration] = useState(0)
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return
@@ -42,10 +45,12 @@ export function useSecretCatalog(projectId: string | undefined, applicationId: s
         for (const secret of applicationSecrets?.secrets || []) byName.set(secret.name, { name: secret.name, boundValues: secret.bound_values })
         setLoaded({ scopeKey, catalog: [...byName.values()].sort((left, right) => left.name.localeCompare(right.name)) })
       } catch {
-        if (current) setLoaded(previous => previous?.scopeKey === scopeKey ? previous : { scopeKey, catalog: undefined })
+        // A failed refresh keeps the catalog already loaded for this scope;
+        // a first load that fails leaves none.
+        if (current) setLoaded(previous => previous.scopeKey === scopeKey ? previous : { scopeKey, catalog: undefined })
       }
     })()
     return () => { current = false }
-  }, [api, applicationId, enabled, projectId, scopeKey, refreshKey, focusGeneration])
-  return loaded?.scopeKey === scopeKey ? loaded.catalog : undefined
+  }, [api, applicationId, enabled, focusGeneration, projectId, refreshToken, scopeKey])
+  return loaded.scopeKey === scopeKey ? loaded.catalog : undefined
 }

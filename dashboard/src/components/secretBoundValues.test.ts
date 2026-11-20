@@ -4,26 +4,13 @@ import {
   boundValueDrafts,
   boundValueDraftsIssue,
   boundValueNameIssue,
+  boundValueRepeatingSecretValueIssue,
   newBoundValueDraft,
   parseSecretReferenceTarget,
   sameBoundValues,
   secretBoundValueReference,
   toBoundValues,
 } from './secretBoundValues'
-
-interface BoundValueNameTable { accepted: string[], reserved: string[], credential: string[], grammar: string[] }
-
-// The controller's suite (pkg/credential TestCheckBoundValueNameParityTable)
-// reads the same table, so both policies classify every name alike.
-async function loadBoundValueNameTable(): Promise<BoundValueNameTable> {
-  // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
-  const { readFileSync } = await import('node:fs')
-  // @ts-expect-error As above. jsdom's URL is not Node's, so the path is resolved as text.
-  const { fileURLToPath } = await import('node:url')
-  const here = (fileURLToPath(import.meta.url) as string).replace(/[^/\\]+$/, '')
-  const source = readFileSync(`${here}../../../pkg/credential/testdata/bound_value_names.json`, 'utf8') as string
-  return JSON.parse(source) as BoundValueNameTable
-}
 
 describe('secret bound values', () => {
   it('accepts plain identity names and refuses credential-looking or reserved ones like the controller', () => {
@@ -36,15 +23,6 @@ describe('secret bound values', () => {
     }
     for (const name of ['value', 'Secret', 'name']) expect(boundValueNameIssue(name), name).toContain('reserved')
     expect(boundValueNameIssue('1st')).toContain('must start with a letter')
-  })
-
-  it('classifies every name in the shared parity table as the controller does', async () => {
-    const table = await loadBoundValueNameTable()
-    for (const list of [table.accepted, table.reserved, table.credential, table.grammar]) expect(list.length).toBeGreaterThan(0)
-    for (const name of table.accepted) expect(boundValueNameIssue(name), name).toBe('')
-    for (const name of table.reserved) expect(boundValueNameIssue(name), name).toContain('reserved')
-    for (const name of table.credential) expect(boundValueNameIssue(name), name).toContain('looks like a credential')
-    for (const name of table.grammar) expect(boundValueNameIssue(name), name).toContain('must start with a letter')
   })
 
   it('sorts names by code unit like the controller, so an unedited list is unchanged', () => {
@@ -68,10 +46,37 @@ describe('secret bound values', () => {
       .toEqual([{ name: 'domain', value: 'CORP' }, { name: 'username', value: 'svc' }])
   })
 
+  it('refuses a bound value that repeats the value the same form writes, like the controller', () => {
+    const repeated = 'Bound value "username" is the same as the secret value; bound values are shown in clear, so they cannot repeat it.'
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'pw' }], 'pw')).toBe(repeated)
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'pw' }], ' pw\n'), 'whitespace around the value').toBe(repeated)
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'svc' }], 'pw')).toBe('')
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'pw' }], ''), 'no value typed yet').toBe('')
+    const drafts = [newBoundValueDraft('domain', 'CORP'), newBoundValueDraft('UserName', 'pw')]
+    expect(boundValueDraftsIssue(drafts, 'CRM_LOGIN'), 'no value to compare').toBe('')
+    expect(boundValueDraftsIssue(drafts, 'CRM_LOGIN', 'pw')).toBe(repeated)
+    // A row's own problem comes first, as the controller validates before it compares.
+    expect(boundValueDraftsIssue([newBoundValueDraft('password', 'pw')], 'CRM_LOGIN', 'pw')).toContain('looks like a credential')
+  })
+
   it('parses reference targets as the engine does', () => {
     expect(parseSecretReferenceTarget('CRM_LOGIN')).toEqual({ name: 'CRM_LOGIN' })
     expect(parseSecretReferenceTarget('crm.login:UserName')).toEqual({ name: 'crm.login', field: 'username' })
     for (const bad of ['CRM_LOGIN:', ':username', 'CRM_LOGIN:user:name', 'CRM LOGIN']) expect(parseSecretReferenceTarget(bad), bad).toBeNull()
     expect(secretBoundValueReference('CRM_LOGIN', 'username')).toBe('{{secret.CRM_LOGIN:username}}')
+  })
+})
+
+describe('bound value name parity with the controller', () => {
+  it('accepts and refuses exactly the names pkg/credential CheckBoundValueName does', async () => {
+    // @ts-expect-error Vitest runs in Node, while the dashboard app intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const table = JSON.parse(readFileSync(new URL('../../../pkg/credential/testdata/bound_value_names.json', import.meta.url), 'utf8') as string) as {
+      names: Array<{ name: string; allowed: boolean }>
+    }
+    expect(table.names.length).toBeGreaterThan(20)
+    for (const entry of table.names) {
+      expect(boundValueNameIssue(entry.name) === '', entry.name).toBe(entry.allowed)
+    }
   })
 })

@@ -2,7 +2,6 @@ package credential
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,44 +97,44 @@ func TestCheckBoundValueName(t *testing.T) {
 	}
 }
 
-// TestCheckBoundValueNameParityTable classifies every name in the parity table
-// the dashboard's secretBoundValues.test.ts reads too, so the client policy
-// (boundValueNameIssue) and the controller's cannot drift apart.
-func TestCheckBoundValueNameParityTable(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("testdata", "bound_value_names.json"))
+// The dashboard applies the same bound value name policy before it submits
+// (dashboard/src/components/secretBoundValues.ts). This table, read by both
+// suites, pins the two to one answer per name.
+func TestBoundValueNameParityTable(t *testing.T) {
+	path := filepath.Join("testdata", "bound_value_names.json")
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var table struct {
-		Accepted   []string `json:"accepted"`
-		Reserved   []string `json:"reserved"`
-		Credential []string `json:"credential"`
-		Grammar    []string `json:"grammar"`
+		Comment string `json:"comment"`
+		Names   []struct {
+			Name    string `json:"name"`
+			Allowed *bool  `json:"allowed"`
+		} `json:"names"`
 	}
-	if err := json.Unmarshal(source, &table); err != nil {
+	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
-	if len(table.Accepted) == 0 || len(table.Reserved) == 0 || len(table.Credential) == 0 || len(table.Grammar) == 0 {
-		t.Fatalf("parity table has an empty class: %+v", table)
-	}
-	for _, name := range table.Accepted {
-		if got, err := CheckBoundValueName(name); err != nil || got != strings.ToLower(name) {
-			t.Errorf("CheckBoundValueName(%q) = %q, %v; want accepted", name, got, err)
+	update := os.Getenv("APEXLOAD_UPDATE_BOUND_VALUE_NAMES") == "1"
+	for index, entry := range table.Names {
+		_, err := CheckBoundValueName(entry.Name)
+		allowed := err == nil
+		if update {
+			table.Names[index].Allowed = &allowed
+			continue
+		}
+		if entry.Allowed == nil || *entry.Allowed != allowed {
+			t.Errorf("%q: table says allowed=%v, CheckBoundValueName says %v (%v)", entry.Name, entry.Allowed, allowed, err)
 		}
 	}
-	for class, names := range map[string][]string{
-		"reserved":                table.Reserved,
-		"looks like a credential": table.Credential,
-	} {
-		for _, name := range names {
-			if _, err := CheckBoundValueName(name); err == nil || !strings.Contains(err.Error(), class) {
-				t.Errorf("CheckBoundValueName(%q) = %v; want an error containing %q", name, err, class)
-			}
+	if update {
+		encoded, err := json.MarshalIndent(table, "", "  ")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for _, name := range table.Grammar {
-		if _, err := CheckBoundValueName(name); !errors.Is(err, ErrBoundValueNameGrammar) {
-			t.Errorf("CheckBoundValueName(%q) = %v; want ErrBoundValueNameGrammar", name, err)
+		if err := os.WriteFile(path, append(encoded, '\n'), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

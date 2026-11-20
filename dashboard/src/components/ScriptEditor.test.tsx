@@ -15347,17 +15347,14 @@ describe('ScriptEditor', () => {
       expect(topbarDebug().disabled).toBe(false)
     })
 
-    it('probes a {{secret.NAME:field}} read by its secret name after the server preflight lists NAME:field', async () => {
+    it('keeps Debug available after the server preflight lists a {{secret.NAME:field}} read as NAME:field', async () => {
       const script: ScriptDefinition = { ...initialScript, actions: [{ ...initialScript.actions[0], headers: { Authorization: 'Bearer {{secret.CRM_LOGIN}}', 'X-User': '{{secret.CRM_LOGIN:username}}' } }] }
-      // The status endpoint refuses ':' in a name (400), as the server does.
-      apiMock.getProjectSecretStatuses.mockImplementation(async (projectId: string, names: string[]) => {
-        if (names.some(name => name.includes(':'))) throw new ApiError('secret name must contain 1-249 letters, digits, underscores, dots, or hyphens', 400)
-        return {
-          project_id: projectId,
-          capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, source_secret_migration_policy_enabled: false },
-          secrets: names.map(name => ({ name, configured: true, bound_values: [{ name: 'username', value: 'svc_load' }] })),
-        }
-      })
+      // The status endpoint answers a NAME:field key as the server does (#399).
+      apiMock.getProjectSecretStatuses.mockImplementation(async (projectId: string, names: string[]) => ({
+        project_id: projectId,
+        capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, source_secret_migration_policy_enabled: false },
+        secrets: names.map(name => ({ name, configured: true })),
+      }))
       // The start's preflight lists the bound value key (#394), refused for a
       // secret value the controller could not resolve.
       const refused = { ...buildLocalReplayPreflight(script), valid: false, required_secrets: ['CRM_LOGIN', 'CRM_LOGIN:username'], missing_secrets: ['CRM_LOGIN'] }
@@ -15367,8 +15364,7 @@ describe('ScriptEditor', () => {
       await act(async () => { topbarDebug().click(); await Promise.resolve() })
       await flushReact()
       expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
-      expect(apiMock.getProjectSecretStatuses.mock.calls.every(([, names]) => (names as string[]).every(name => !name.includes(':')))).toBe(true)
-      expect(apiMock.getProjectSecretStatuses).toHaveBeenLastCalledWith('project-1', ['CRM_LOGIN'])
+      expect(apiMock.getProjectSecretStatuses).toHaveBeenLastCalledWith('project-1', ['CRM_LOGIN', 'CRM_LOGIN:username'])
       expect(container.textContent).not.toContain('temporarily unavailable')
       expect(topbarDebug().textContent).toBe('Debug')
       expect(topbarDebug().disabled).toBe(false)

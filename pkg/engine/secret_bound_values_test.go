@@ -195,3 +195,12 @@ func TestStoreSourcedConnectionStringDoesNotMaskItsBoundUserName(t *testing.T) {
 		t.Fatalf("composites = %v; the stored password must still be registered", values)
 	}
 }
+
+func TestConditionEvidenceShowsBoundValueOperands(t *testing.T) {
+	if conditionOperandContainsSensitiveReference("{{secret.CRM_LOGIN:region}}") {
+		t.Fatal("a bound value operand was treated as a secret; its evaluated value is plain")
+	}
+	if !conditionOperandContainsSensitiveReference("{{secret.CRM_LOGIN}}") {
+		t.Fatal("a secret value operand must keep its template text")
+	}
+}

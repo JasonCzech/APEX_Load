@@ -121,3 +121,19 @@ func TestDistributedTargetNeedsTheBoundValuesFeature(t *testing.T) {
 		t.Fatalf("a script without bound values needs no new feature: %v", err)
 	}
 }
+
+// A scenario draft may keep env and credential values that read a secret's
+// bound value, as it keeps {{secret.NAME}} references.
+func TestScenarioDraftKeepsBoundValueReferences(t *testing.T) {
+	draft := map[string]any{"groups": []any{map[string]any{
+		"runtimeSettings": map[string]any{"env": map[string]any{"DB_USER": "{{secret.CRM_LOGIN:username}}"}},
+		"password":        "{{ secret.CRM_LOGIN:username }}",
+	}}}
+	if reason := scenarioDraftInlineCredential(draft); reason != "" {
+		t.Fatalf("bound value references refused: %s", reason)
+	}
+	literal := map[string]any{"env": map[string]any{"DB_USER": "svc_load"}}
+	if scenarioDraftInlineCredential(literal) == "" {
+		t.Fatal("a literal env value must still be refused")
+	}
+}

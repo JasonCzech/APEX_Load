@@ -86,27 +86,13 @@ func validateRotationBoundValues(name string, req rotateProjectSecretRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	if err := boundValueRepeatsSecretValue(req.Value, bound); err != nil {
+	if err := boundValueRepeatingSecretValue(req.Value, bound); err != nil {
 		return nil, err
 	}
 	if bound == nil {
 		bound = []secretstore.BoundValue{}
 	}
 	return &bound, nil
-}
-
-// boundValueRepeatsSecretValue refuses, at create and rotate, a bound value
-// equal to the secret value written in the same request: bound values are
-// listed in clear and written unmasked to evidence, so the pasted secret would
-// leak through its "plain" field. The editor-only bound values PUT carries no
-// value and is not checked. The message never echoes the value.
-func boundValueRepeatsSecretValue(value string, bound []secretstore.BoundValue) error {
-	for _, item := range bound {
-		if value != "" && item.Value == value {
-			return fmt.Errorf("bound value %q is the same as the secret value; bound values are shown in clear, so the secret value cannot be stored as one", item.Name)
-		}
-	}
-	return nil
 }
 
 type cloneScriptDraftRequest struct {
@@ -341,7 +327,7 @@ func (s *Server) handleProjectSecretStatus(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	statuses, err := s.projectSecretStatuses(r, projectID, names)
+	statuses, err := s.projectSecretStatuses(r, projectID, secretStatusBaseNames(names))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "project secret status is unavailable")
 		return
@@ -349,7 +335,7 @@ func (s *Server) handleProjectSecretStatus(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project_id":   projectID,
 		"capabilities": s.projectSecretCapabilities(projectID),
-		"secrets":      statuses,
+		"secrets":      requestedSecretStatuses(names, statuses),
 	})
 }
 
@@ -524,6 +510,11 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusServiceUnavailable, "no writable project secret provider is configured")
 		return
 	}
+	before := boundValuesBeforeRotation(mutationCtx, s.projectSecretStore, projectID, name)
+	if status, message := rotationKeptBoundValuesIssue(req.Value, bound, before, "project secret bound values could not be read; retry the rotation"); status != 0 {
+		writeError(w, status, message)
+		return
+	}
 	if err := s.invalidateRetainedMonitorSecretPreparations(mutationCtx, projectID, name); err != nil {
 		writeError(w, 503, "monitoring credential authorization invalidation failed")
 		return
@@ -533,7 +524,6 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeProjectSecretAuditUnavailable(w)
 		return
 	}
-	before := boundValuesBeforeRotation(mutationCtx, s.projectSecretStore, projectID, name, bound)
 	metadata, outcome, err := replaceProjectSecretWithBoundValuesReconciliation(mutationCtx, s.projectSecretStore, projectID, name, req.Value, bound, req.ExpectedBoundValuesRevision, secretActorSubject(s, r))
 	if err != nil {
 		status := http.StatusServiceUnavailable
@@ -1447,7 +1437,7 @@ func normalizeProjectSecretNames(raw []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(raw))
 	result := make([]string, 0, len(raw))
 	for _, value := range raw {
-		name, err := normalizeProjectSecretName(value)
+		name, err := normalizeSecretStatusName(value)
 		if err != nil {
 			return nil, err
 		}
@@ -1504,7 +1494,7 @@ func validateProjectSecretInputs(raw []projectSecretInput) ([]projectSecretInput
 		if err != nil {
 			return nil, err
 		}
-		if err := boundValueRepeatsSecretValue(input.Value, bound); err != nil {
+		if err := boundValueRepeatingSecretValue(input.Value, bound); err != nil {
 			return nil, err
 		}
 		if total > projectSecretMaxBatchBytes-len(input.Value) {
