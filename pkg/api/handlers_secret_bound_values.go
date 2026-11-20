@@ -47,6 +47,23 @@ func canonicalSecretBoundValues(name string, values []secretstore.BoundValue) ([
 	return secretstore.CanonicalBoundValues(name, values)
 }
 
+// boundValueRepeatingSecretValue refuses a bound value that is the secret's
+// own value (whitespace around the value aside). Bound values are listed in
+// clear and written unmasked to run evidence, so a copy there would expose
+// the value. Requests that write the value check it: create, and rotate
+// against the bound values it sends or keeps. The editor-only bound values
+// update never compares: editors cannot read the value, and a refusal there
+// would tell them what it is.
+func boundValueRepeatingSecretValue(value string, bound []secretstore.BoundValue) error {
+	trimmed := []byte(strings.TrimSpace(value))
+	for _, entry := range bound {
+		if subtle.ConstantTimeCompare([]byte(entry.Value), trimmed) == 1 {
+			return fmt.Errorf("bound value %q is the same as the secret value; bound values are shown in clear, so they cannot repeat it", entry.Name)
+		}
+	}
+	return nil
+}
+
 func supportsSecretBoundValues(store secretstore.Store) bool {
 	return store != nil && secretstore.SupportsBoundValues(store)
 }
@@ -164,8 +181,8 @@ func replaceProjectSecretWithBoundValuesReconciliation(ctx context.Context, stor
 	return secretstore.Metadata{}, "provider_error_commit_ambiguous", err
 }
 
-// rotationBoundValuesBefore is what a rotation read of the bound values it is
-// about to replace: known is false when the read failed.
+// rotationBoundValuesBefore is what a rotation read of the bound values
+// stored with the secret: known is false when the read failed.
 type rotationBoundValuesBefore struct {
 	values []secretstore.BoundValue
 	known  bool
@@ -184,11 +201,13 @@ func rotationBoundValueChanges(before rotationBoundValuesBefore, bound *[]secret
 	return boundValueChanges(before.values, after.BoundValues)
 }
 
-// boundValuesBeforeRotation reads, from the value-free listing, the stored
-// bound values a rotation is about to replace, for its audit details. Nothing
-// is read when the rotation keeps them.
-func boundValuesBeforeRotation(ctx context.Context, store secretstore.Store, scopeID, name string, bound *[]secretstore.BoundValue) rotationBoundValuesBefore {
-	if bound == nil || store == nil {
+// boundValuesBeforeRotation reads, from the value-free listing, the bound
+// values stored with the secret a rotation is about to write: a rotation that
+// keeps them checks its new value against them, and one that replaces them
+// names what it changed in its audit details. A secret that is not listed
+// has none.
+func boundValuesBeforeRotation(ctx context.Context, store secretstore.Store, scopeID, name string) rotationBoundValuesBefore {
+	if store == nil {
 		return rotationBoundValuesBefore{}
 	}
 	ctx, cancel := engine.WithSecretResolutionBudget(ctx)
@@ -202,7 +221,25 @@ func boundValuesBeforeRotation(ctx context.Context, store secretstore.Store, sco
 			return rotationBoundValuesBefore{values: item.BoundValues, known: true}
 		}
 	}
-	return rotationBoundValuesBefore{}
+	return rotationBoundValuesBefore{known: true}
+}
+
+// rotationKeptBoundValuesIssue checks the new value of a rotation that keeps
+// the stored bound values against them. It returns the status and message to
+// refuse with, or 0 to go ahead. A failed read refuses (fail closed): the
+// listing reads the same database the write needs.
+func rotationKeptBoundValuesIssue(value string, bound *[]secretstore.BoundValue, before rotationBoundValuesBefore, unavailable string) (int, string) {
+	if bound != nil {
+		// validateRotationBoundValues checked the bound values it sends.
+		return 0, ""
+	}
+	if !before.known {
+		return http.StatusServiceUnavailable, unavailable
+	}
+	if err := boundValueRepeatingSecretValue(value, before.values); err != nil {
+		return http.StatusBadRequest, err.Error()
+	}
+	return 0, ""
 }
 
 func boundValuesMatch(metadata secretstore.Metadata, bound []secretstore.BoundValue) bool {

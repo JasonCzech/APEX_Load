@@ -131,8 +131,24 @@ function isBlankDraft(draft: BoundValueDraft): boolean {
   return !draft.name.trim() && !draft.value
 }
 
-/** The first problem with a set of drafts, or '' when they can be saved. Blank rows are ignored. */
-export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = ''): string {
+/**
+ * The controller's message when a bound value is the secret's own value
+ * (whitespace around the value aside), or ''. Bound values are shown in clear,
+ * so a copy of the value there would expose it. Only a form that writes the
+ * value checks this; editing bound values alone never can.
+ */
+export function boundValueRepeatingSecretValueIssue(values: SecretBoundValue[], secretValue: string): string {
+  const value = secretValue.trim()
+  if (!value) return ''
+  const repeated = values.find(entry => entry.value === value)
+  return repeated ? `Bound value "${repeated.name}" is the same as the secret value; bound values are shown in clear, so they cannot repeat it.` : ''
+}
+
+/**
+ * The first problem with a set of drafts, or '' when they can be saved. Blank
+ * rows are ignored. `secretValue` is the value the same form writes, if any.
+ */
+export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = '', secretValue = ''): string {
   const filled = drafts.filter(draft => !isBlankDraft(draft))
   if (filled.length > MAX_BOUND_VALUES) return `A secret can carry at most ${MAX_BOUND_VALUES} bound values.`
   const seen = new Set<string>()
@@ -148,7 +164,7 @@ export function boundValueDraftsIssue(drafts: BoundValueDraft[], secretName = ''
       return `Secret name and bound value name "${name}" together exceed 249 characters.`
     }
   }
-  return ''
+  return boundValueRepeatingSecretValueIssue(toBoundValues(drafts), secretValue)
 }
 
 /** Canonical bound values: lower-case names, sorted, blank rows dropped. */

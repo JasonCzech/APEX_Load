@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   boundValueDraftsIssue,
   boundValueNameIssue,
+  boundValueRepeatingSecretValueIssue,
   newBoundValueDraft,
   parseSecretReferenceTarget,
   secretBoundValueReference,
@@ -31,6 +32,19 @@ describe('secret bound values', () => {
     expect(boundValueDraftsIssue([newBoundValueDraft('username', 'svc\nload')])).toContain('control characters')
     expect(toBoundValues([newBoundValueDraft('UserName', 'svc'), blank, newBoundValueDraft('domain', 'CORP')]))
       .toEqual([{ name: 'domain', value: 'CORP' }, { name: 'username', value: 'svc' }])
+  })
+
+  it('refuses a bound value that repeats the value the same form writes, like the controller', () => {
+    const repeated = 'Bound value "username" is the same as the secret value; bound values are shown in clear, so they cannot repeat it.'
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'pw' }], 'pw')).toBe(repeated)
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'pw' }], ' pw\n'), 'whitespace around the value').toBe(repeated)
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'svc' }], 'pw')).toBe('')
+    expect(boundValueRepeatingSecretValueIssue([{ name: 'username', value: 'pw' }], ''), 'no value typed yet').toBe('')
+    const drafts = [newBoundValueDraft('domain', 'CORP'), newBoundValueDraft('UserName', 'pw')]
+    expect(boundValueDraftsIssue(drafts, 'CRM_LOGIN'), 'no value to compare').toBe('')
+    expect(boundValueDraftsIssue(drafts, 'CRM_LOGIN', 'pw')).toBe(repeated)
+    // A row's own problem comes first, as the controller validates before it compares.
+    expect(boundValueDraftsIssue([newBoundValueDraft('password', 'pw')], 'CRM_LOGIN', 'pw')).toContain('looks like a credential')
   })
 
   it('parses reference targets as the engine does', () => {

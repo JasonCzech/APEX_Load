@@ -86,6 +86,9 @@ func validateRotationBoundValues(name string, req rotateProjectSecretRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	if err := boundValueRepeatingSecretValue(req.Value, bound); err != nil {
+		return nil, err
+	}
 	if bound == nil {
 		bound = []secretstore.BoundValue{}
 	}
@@ -507,6 +510,11 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusServiceUnavailable, "no writable project secret provider is configured")
 		return
 	}
+	before := boundValuesBeforeRotation(mutationCtx, s.projectSecretStore, projectID, name)
+	if status, message := rotationKeptBoundValuesIssue(req.Value, bound, before, "project secret bound values could not be read; retry the rotation"); status != 0 {
+		writeError(w, status, message)
+		return
+	}
 	if err := s.invalidateRetainedMonitorSecretPreparations(mutationCtx, projectID, name); err != nil {
 		writeError(w, 503, "monitoring credential authorization invalidation failed")
 		return
@@ -516,7 +524,6 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 		writeProjectSecretAuditUnavailable(w)
 		return
 	}
-	before := boundValuesBeforeRotation(mutationCtx, s.projectSecretStore, projectID, name, bound)
 	metadata, outcome, err := replaceProjectSecretWithBoundValuesReconciliation(mutationCtx, s.projectSecretStore, projectID, name, req.Value, bound, req.ExpectedBoundValuesRevision, secretActorSubject(s, r))
 	if err != nil {
 		status := http.StatusServiceUnavailable
@@ -1485,6 +1492,9 @@ func validateProjectSecretInputs(raw []projectSecretInput) ([]projectSecretInput
 		}
 		bound, err := canonicalSecretBoundValues(name, input.BoundValues)
 		if err != nil {
+			return nil, err
+		}
+		if err := boundValueRepeatingSecretValue(input.Value, bound); err != nil {
 			return nil, err
 		}
 		if total > projectSecretMaxBatchBytes-len(input.Value) {

@@ -7,6 +7,8 @@ interface Props {
   onChange: (next: BoundValueDraft[]) => void
   /** The secret's name, for the length check and the example reference. */
   secretName?: string
+  /** The value the same form writes, if any: a bound value may not repeat it. */
+  secretValue?: string
   disabled?: boolean
   /** Shown as the heading; defaults to "Bound values". */
   label?: string
@@ -17,9 +19,9 @@ interface Props {
  * Values are typed in clear: bound values are not encrypted and are shown in
  * the Secrets list and in run evidence.
  */
-export default function SecretBoundValuesEditor({ value, onChange, secretName = '', disabled = false, label = 'Bound values' }: Props) {
+export default function SecretBoundValuesEditor({ value, onChange, secretName = '', secretValue = '', disabled = false, label = 'Bound values' }: Props) {
   const idPrefix = useId().replace(/:/g, '')
-  const issue = boundValueDraftsIssue(value, secretName.trim())
+  const issue = boundValueDraftsIssue(value, secretName.trim(), secretValue)
   const exampleSecret = secretName.trim() || 'NAME'
   const update = (id: string, patch: Partial<BoundValueDraft>) => {
     onChange(value.map(draft => draft.id === id ? { ...draft, ...patch } : draft))

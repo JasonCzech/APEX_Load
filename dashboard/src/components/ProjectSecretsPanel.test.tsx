@@ -1039,6 +1039,70 @@ describe('ProjectSecretsPanel', () => {
     }])
   })
 
+  describe('a bound value repeating the secret value', () => {
+    const repeated = 'Bound value "username" is the same as the secret value'
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === label)
+    beforeEach(() => {
+      apiMock.listProjectSecrets.mockResolvedValue({
+        project_id: 'project-1',
+        capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+        secrets: [{ name: 'CRM_LOGIN', provider: 'encrypted_database', writable: true, bound_values: [{ name: 'username', value: 'svc_load' }], bound_values_revision: 'rev-1' }],
+        count: 1,
+      })
+    })
+
+    it('blocks create', async () => {
+      await act(async () => {
+        root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate={false} />)
+      })
+      await flushPromises()
+      const createInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create > label input')
+      act(() => {
+        setInput(createInputs[0], 'erp login')
+        setInput(createInputs[1], 'erp-password')
+      })
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button')).find(item => item.textContent === 'Add bound value')?.click())
+      const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+      act(() => setInput(boundInputs[0], 'username'))
+      act(() => setInput(boundInputs[1], 'erp-password'))
+      expect(container.querySelector('.project-secret-create')?.textContent).toContain(repeated)
+      expect(button('Create secret')?.disabled).toBe(true)
+      act(() => setInput(boundInputs[1], 'erp_user'))
+      expect(container.querySelector('.project-secret-create')?.textContent).not.toContain(repeated)
+      expect(button('Create secret')?.disabled).toBe(false)
+    })
+
+    it('blocks a rotation to a kept or an edited bound value', async () => {
+      await act(async () => {
+        root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />)
+      })
+      await flushPromises()
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-row button')).find(item => item.textContent === 'Rotate')!.click())
+      const rotateValue = container.querySelector<HTMLInputElement>('#rotate-secret-CRM_LOGIN')!
+      const rotate = () => container.querySelector<HTMLButtonElement>('.project-secret-rotate .btn-primary')!
+      const rotateForm = () => container.querySelector('.project-secret-rotate')?.textContent || ''
+      act(() => setInput(rotateValue, 'svc_load'))
+      expect(rotateForm(), 'a kept bound value').toContain(repeated)
+      expect(rotate().disabled).toBe(true)
+      act(() => setInput(rotateValue, 'pw-new'))
+      expect(rotateForm()).not.toContain(repeated)
+      expect(rotate().disabled).toBe(false)
+
+      await act(async () => {
+        const details = container.querySelector<HTMLDetailsElement>('.project-secret-rotate details')!
+        details.open = true
+        details.dispatchEvent(new Event('toggle'))
+      })
+      const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-rotate .secret-bound-value-row input')
+      expect(boundInputs[1]?.value).toBe('svc_load')
+      act(() => setInput(boundInputs[1], 'pw-new'))
+      expect(rotateForm(), 'an edited bound value').toContain(repeated)
+      expect(rotate().disabled).toBe(true)
+      await act(async () => rotate().click())
+      expect(apiMock.rotateProjectSecret).not.toHaveBeenCalled()
+    })
+  })
+
   it('lets an editor change bound values with the current revision and reloads on a conflict', async () => {
     apiMock.listProjectSecrets.mockResolvedValue({
       project_id: 'project-1',

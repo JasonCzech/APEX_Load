@@ -879,6 +879,36 @@ describe('ScriptSecretBindingsDialog', () => {
       expect(loginRow().textContent).toContain('Missing bound value: username')
     })
 
+    it('refuses a bound value that repeats the secret value', async () => {
+      await act(async () => { root.render(<ScriptSecretBindingsDialog scriptId="script-1" script={boundScript} projectId="project-1" scriptName="Checkout Flow" onClose={vi.fn()} onRebound={vi.fn()} />) })
+      await flush()
+      const repeated = 'Bound value "username" is the same as the secret value'
+      // The exact reference control.
+      const exact = loginRow().querySelector<HTMLElement>('.script-secret-value-control')!
+      const exactBound = exact.querySelectorAll<HTMLInputElement>('.secret-bound-value-row input')
+      const configure = () => Array.from(exact.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === 'Configure exact reference')!
+      act(() => setInput(exact.querySelector<HTMLInputElement>('input[type="password"]')!, 'token-value'))
+      act(() => setInput(exactBound[1], 'token-value'))
+      expect(exact.textContent).toContain(repeated)
+      expect(configure().disabled).toBe(true)
+      act(() => setInput(exactBound[1], 'svc_load'))
+      expect(configure().disabled).toBe(false)
+      // The new secret control.
+      const radio = Array.from(loginRow().querySelectorAll<HTMLInputElement>('.script-secret-bind-mode input[type="radio"]'))
+        .find(input => input.nextElementSibling?.textContent === 'Create new secret')!
+      await act(async () => { radio.click() })
+      const control = loginRow().querySelector<HTMLElement>('.script-secret-create-control')!
+      const boundInputs = control.querySelectorAll<HTMLInputElement>('.secret-bound-value-row input')
+      act(() => setInput(control.querySelector<HTMLInputElement>('input[type="password"]')!, 'token-value'))
+      act(() => setInput(boundInputs[1], 'token-value'))
+      const createButton = () => Array.from(control.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === 'Create and bind' || item.textContent === 'Create value')!
+      expect(control.textContent).toContain(repeated)
+      expect(createButton().disabled).toBe(true)
+      act(() => setInput(boundInputs[1], 'svc_load'))
+      expect(createButton().disabled).toBe(false)
+      expect(apiMock.createProjectSecrets).not.toHaveBeenCalled()
+    })
+
     it('creates a new secret with the bound values the script reads', async () => {
       await act(async () => { root.render(<ScriptSecretBindingsDialog scriptId="script-1" script={boundScript} projectId="project-1" scriptName="Checkout Flow" onClose={vi.fn()} onRebound={vi.fn()} />) })
       await flush()
