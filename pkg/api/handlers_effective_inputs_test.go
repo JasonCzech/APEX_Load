@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -151,12 +152,31 @@ func TestHandleEvaluateScenarioEffectiveInputsEndpointAndRBAC(t *testing.T) {
 		t.Fatalf("cross-project scenario_id-only status = %d, want 403 body=%s", crossForbidden.Code, crossForbidden.Body.String())
 	}
 
-	// Cross-project script_id mixed with project_id -> 400.
-	if crossScript := send("viewer-a", "proj-a="+RoleViewer, EffectiveInputsRequest{
-		ProjectID: "proj-a",
-		Groups:    []EffectiveInputsGroupRequest{{Name: "Bad", ScriptID: "scr-b"}},
-	}); crossScript.Code != http.StatusBadRequest {
-		t.Fatalf("cross-project script status = %d, want 400 body=%s", crossScript.Code, crossScript.Body.String())
+	// Cross-project script_id (or ref key) mixed with project_id -> answered
+	// exactly as a missing one: 200 with script_unavailable (no existence
+	// oracle).
+	storedForeign, ok := server.runner.GetScript("scr-b")
+	if !ok {
+		t.Fatal("expected scr-b stored")
+	}
+	for _, foreignID := range []string{"scr-b", storedForeign.RefKey} {
+		crossScript := send("viewer-a", "proj-a="+RoleViewer, EffectiveInputsRequest{
+			ProjectID: "proj-a",
+			Groups:    []EffectiveInputsGroupRequest{{Name: "G1", ScriptID: foreignID}},
+		})
+		if crossScript.Code != http.StatusOK {
+			t.Fatalf("cross-project script %q status = %d, want 200 as for a missing one, body=%s", foreignID, crossScript.Code, crossScript.Body.String())
+		}
+		var crossResp EffectiveInputsResponse
+		if err := json.Unmarshal(crossScript.Body.Bytes(), &crossResp); err != nil {
+			t.Fatalf("Unmarshal crossScript: %v", err)
+		}
+		if issue, ok := hasEffectiveIssue(crossResp.Issues, effectiveInputsIssueScript, effectiveInputsSeverityError); !ok || issue.Message != fmt.Sprintf("script %q is unavailable", foreignID) {
+			t.Fatalf("cross-project script %q issues = %+v, want only script_unavailable", foreignID, crossResp.Issues)
+		}
+		if len(crossResp.Groups) != 1 || crossResp.Groups[0].ScriptName != "" || len(crossResp.Groups[0].Parameters) != 0 {
+			t.Fatalf("cross-project script %q disclosed its group: %+v", foreignID, crossResp.Groups)
+		}
 	}
 
 	// RefKey resolution & fail-closed missing-before-own checks (H1).
@@ -191,8 +211,10 @@ func TestHandleEvaluateScenarioEffectiveInputsEndpointAndRBAC(t *testing.T) {
 			{Name: "Own", ScriptID: "scr-a"},
 			{Name: "ForeignRef", ScriptID: storedB.RefKey},
 		},
-	}); mixedRefRec.Code != http.StatusBadRequest {
-		t.Fatalf("own + foreign RefKey without project_id status = %d, want 400 body=%s", mixedRefRec.Code, mixedRefRec.Body.String())
+	}); mixedRefRec.Code != http.StatusForbidden {
+		// As for a missing script after an own one (above), not a 400
+		// that tells a foreign ref key apart from an unused one.
+		t.Fatalf("own + foreign RefKey without project_id status = %d, want 403 body=%s", mixedRefRec.Code, mixedRefRec.Body.String())
 	}
 }
 

@@ -150,15 +150,30 @@ func isAIAgentBlockedMetadataHost(host string) bool {
 	if normalized == "" {
 		return false
 	}
-	if normalized == "metadata.google.internal" || normalized == "metadata.goog" {
+	// "metadata" is the GCE short name that the instance's DNS search path
+	// resolves to the metadata server.
+	if normalized == "metadata" || normalized == "metadata.google.internal" || normalized == "metadata.goog" {
 		return true
 	}
+	// A zoned IPv6 literal (fe80::1%eth0) does not parse until the zone is
+	// stripped; the zone never makes a link-local address acceptable.
+	if zone := strings.IndexByte(normalized, '%'); zone >= 0 {
+		normalized = normalized[:zone]
+	}
 	if ip := net.ParseIP(normalized); ip != nil {
-		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || strings.EqualFold(ip.String(), "fd00:ec2::254") {
-			return true
-		}
+		return isAIAgentBlockedMetadataIP(ip)
 	}
 	return false
+}
+
+// isAIAgentBlockedMetadataIP reports whether a (resolved) address is a
+// link-local or cloud metadata endpoint. Private ranges stay allowed so an
+// operator can point the agent at an internal model gateway.
+func isAIAgentBlockedMetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.Equal(net.ParseIP("fd00:ec2::254"))
 }
 
 func validateAIAgentEndpointSyntax(raw string) (*url.URL, error) {

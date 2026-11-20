@@ -459,6 +459,53 @@ func (s *SQLiteStore) SaveLiveTableSnapshotAsPool(ctx context.Context, in LiveTa
 	return &LiveTableSnapshotPoolResult{Pool: pool}, nil
 }
 
+const (
+	// liveRowInsertBatch rows x 7 params and liveRowLookupBatch ids stay under
+	// every driver's placeholder ceiling.
+	liveRowInsertBatch = 100
+	liveRowLookupBatch = 500
+)
+
+func sqlPlaceholderList(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// liveRowIDsInOtherPoolsTx returns which of ids already belong to a pool other
+// than poolID, looked up in batches.
+func liveRowIDsInOtherPoolsTx(ctx context.Context, tx *storeTx, poolID string, ids []string) (map[string]bool, error) {
+	foreign := map[string]bool{}
+	for start := 0; start < len(ids); start += liveRowLookupBatch {
+		end := min(start+liveRowLookupBatch, len(ids))
+		args := make([]any, 0, end-start+1)
+		args = append(args, poolID)
+		for _, id := range ids[start:end] {
+			args = append(args, id)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM shared_data_pool_rows WHERE pool_id<>? AND id IN (`+sqlPlaceholderList(end-start)+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			foreign[id] = true
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return foreign, nil
+}
+
 func replaceLiveActiveRowsTx(ctx context.Context, tx *storeTx, poolID string, replacements []*SharedDataPoolRow, now time.Time) error {
 	// Match the legacy free-text exclusion policy exactly. The original witness
 	// protects the complete pool, including these excluded rows.
@@ -475,11 +522,25 @@ func replaceLiveActiveRowsTx(ctx context.Context, tx *storeTx, poolID string, re
 			excluded[row.ID] = true
 		}
 	}
+	// Batched statements keep a large save (up to MaxLiveTableSeedRows) to a few
+	// thousand round trips instead of two per row, so it fits the API's fixed
+	// save budget on Postgres.
+	activeIDs := make([]string, 0, len(active))
 	for id := range active {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM shared_data_pool_rows WHERE id=? AND pool_id=?`, id, poolID); err != nil {
+		activeIDs = append(activeIDs, id)
+	}
+	for start := 0; start < len(activeIDs); start += liveRowLookupBatch {
+		end := min(start+liveRowLookupBatch, len(activeIDs))
+		args := make([]any, 0, end-start+1)
+		args = append(args, poolID)
+		for _, id := range activeIDs[start:end] {
+			args = append(args, id)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM shared_data_pool_rows WHERE pool_id=? AND id IN (`+sqlPlaceholderList(end-start)+`)`, args...); err != nil {
 			return err
 		}
 	}
+	ids := make([]string, len(replacements))
 	for index, row := range replacements {
 		id := row.ID
 		if id == "" {
@@ -488,28 +549,46 @@ func replaceLiveActiveRowsTx(ctx context.Context, tx *storeTx, poolID string, re
 		if excluded[id] {
 			return errors.New("live table output collides with an excluded source row")
 		}
-		// New output pools must not reuse globally unique IDs from their seed.
-		var existingPool string
-		err := tx.QueryRowContext(ctx, `SELECT pool_id FROM shared_data_pool_rows WHERE id=?`, id).Scan(&existingPool)
-		if err == nil && existingPool != poolID {
-			id = uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload:live-row:"+poolID+":"+id)).String()
-		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+		ids[index] = id
+	}
+	// New output pools must not reuse globally unique IDs from their seed.
+	foreign, err := liveRowIDsInOtherPoolsTx(ctx, tx, poolID, ids)
+	if err != nil {
+		return err
+	}
+	for index, id := range ids {
+		if foreign[id] {
+			ids[index] = uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload:live-row:"+poolID+":"+id)).String()
 		}
-		data, err := json.Marshal(row.Data)
-		if err != nil {
-			return err
+	}
+	for start := 0; start < len(replacements); start += liveRowInsertBatch {
+		end := min(start+liveRowInsertBatch, len(replacements))
+		var query strings.Builder
+		query.WriteString(`INSERT INTO shared_data_pool_rows(id,pool_id,data_json,status,version,created_at,updated_at) VALUES `)
+		args := make([]any, 0, (end-start)*7)
+		for index := start; index < end; index++ {
+			row := replacements[index]
+			if index > start {
+				query.WriteString(",")
+			}
+			query.WriteString("(?,?,?,?,?,?,?)")
+			id := ids[index]
+			data, err := json.Marshal(row.Data)
+			if err != nil {
+				return err
+			}
+			status, err := liveFinalRowStatus(row.Status)
+			if err != nil {
+				return err
+			}
+			version := 1
+			if previous := active[id]; previous != nil {
+				version = previous.Version + 1
+			}
+			at := now.Add(time.Duration(index) * time.Microsecond)
+			args = append(args, id, poolID, string(data), status, version, at, now)
 		}
-		status, err := liveFinalRowStatus(row.Status)
-		if err != nil {
-			return err
-		}
-		version := 1
-		if previous := active[id]; previous != nil {
-			version = previous.Version + 1
-		}
-		at := now.Add(time.Duration(index) * time.Microsecond)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO shared_data_pool_rows(id,pool_id,data_json,status,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, id, poolID, string(data), status, version, at, now); err != nil {
+		if _, err := tx.ExecContext(ctx, query.String(), args...); err != nil {
 			return err
 		}
 	}

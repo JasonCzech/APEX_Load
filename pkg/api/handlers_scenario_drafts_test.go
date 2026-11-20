@@ -105,6 +105,16 @@ func TestScenarioDraftsSaveToTheProjectAndNeverLaunch(t *testing.T) {
 	if spaced.Code != http.StatusCreated {
 		t.Fatalf("spaced secret references %d %s", spaced.Code, spaced.Body)
 	}
+	// A bound value reference ({{secret.NAME:field}}) is a reference too, in
+	// env and in a credential field.
+	bound := call(http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "Bound refs", "document": map[string]any{"version": 3, "form": map[string]any{"runtime_settings": map[string]any{"env": map[string]any{"DB_USER": "{{secret.CRM_LOGIN:username}}"}, "token": "{{ secret.CRM_LOGIN:region }}"}}}})
+	if bound.Code != http.StatusCreated {
+		t.Fatalf("bound value references %d %s", bound.Code, bound.Body)
+	}
+	malformed := call(http.MethodPost, "/api/v1/projects/draft-p/scenario-drafts", map[string]any{"name": "Malformed refs", "document": map[string]any{"version": 3, "form": map[string]any{"runtime_settings": map[string]any{"env": map[string]any{"DB_USER": "{{secret.CRM_LOGIN:user:name}}"}}}}})
+	if malformed.Code != http.StatusBadRequest {
+		t.Fatalf("malformed bound value reference %d %s", malformed.Code, malformed.Body)
+	}
 	// An edit draft names a scenario of its own project, never another's.
 	scenarioIDs := map[string]string{}
 	for _, projectID := range []string{"draft-p", "draft-other"} {

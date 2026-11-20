@@ -4,7 +4,7 @@ import {
   runtimeConfigFieldDisplayLabel,
   type RuntimeConfigFieldMeta,
 } from '../../types/generated/runtimeConfigCatalog'
-import { isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
+import { isSensitiveCredentialPreviewKey, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
 import { isPasswordLikeFieldName } from '../inspectorHeadersModel'
 import { debugContinuesAfterFailure } from '../scriptSidebarModel'
 import type { ReplayOptionsState } from '../scriptEditorState'
@@ -57,16 +57,48 @@ export interface EffectiveRuntimeConfigModel {
 
 export const SECRET_MASK = '••••••'
 
-export function isSensitiveCatalogField(field: RuntimeConfigFieldMeta): boolean {
+/**
+ * A field whose whole value is a credential: secret, always sealed, an import
+ * reference, or credential-named. A conditionally sealed field (a URL, a
+ * header or property map) is not: the debugger shows its script value with
+ * only the credential-shaped parts hidden (withoutCredentialParts).
+ */
+export function isWholeValueSensitiveCatalogField(field: RuntimeConfigFieldMeta): boolean {
   return Boolean(
     field.secret
-    || field.sealed
+    || field.sealed === 'always'
     || field.import_reference
     || isSensitiveCredentialPreviewName(field.path)
     || isSensitiveCredentialPreviewName(field.label)
     || isPasswordLikeFieldName(field.path)
     || isPasswordLikeFieldName(field.label),
   )
+}
+
+// scheme://user:password@host: the userinfo before an authority's '@'.
+const URL_USERINFO_PATTERN = /([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi
+
+/**
+ * A conditionally sealed value with its credential-shaped parts hidden: URL
+ * userinfo, and the values of credential-named keys (an Authorization
+ * header, a password property). Everything else shows as written.
+ */
+export function withoutCredentialParts(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(URL_USERINFO_PATTERN, `$1${SECRET_MASK}@`)
+  if (Array.isArray(value)) return value.map(withoutCredentialParts)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, child]) => [
+      key,
+      isSensitiveCredentialPreviewKey(key) ? maskIfSensitive(child, true) : withoutCredentialParts(child),
+    ]))
+  }
+  return value
+}
+
+/** A catalog field's value as the debugger may show it. */
+export function catalogFieldDisplayValue(field: RuntimeConfigFieldMeta, value: unknown): unknown {
+  if (isWholeValueSensitiveCatalogField(field)) return maskIfSensitive(value, true)
+  return field.sealed === 'conditional' ? withoutCredentialParts(value) : value
 }
 
 function maskIfSensitive(value: unknown, sensitive: boolean): unknown {
@@ -119,7 +151,7 @@ export function buildEffectiveRuntimeConfigModel({
     if (!allowedPaths.has(field.path)) continue
     const overridePath = field.path.replace(/^config\./, '')
     const groupId = field.group
-    const sensitive = isSensitiveCatalogField(field)
+    const sensitive = isWholeValueSensitiveCatalogField(field)
 
     const baselineResolved = inheritedDebugValue(overridePath, {
       script: script.config,
@@ -148,9 +180,9 @@ export function buildEffectiveRuntimeConfigModel({
       overridePath,
       groupId,
       label: runtimeConfigFieldDisplayLabel(field.path) || field.label,
-      baselineValue: maskIfSensitive(baselineResolved.value, sensitive),
-      effectiveValue: maskIfSensitive(rawEffectiveValue, sensitive),
-      defaultValue: maskIfSensitive(field.default, sensitive),
+      baselineValue: catalogFieldDisplayValue(field, baselineResolved.value),
+      effectiveValue: catalogFieldDisplayValue(field, rawEffectiveValue),
+      defaultValue: catalogFieldDisplayValue(field, field.default),
       source,
       isOverridden: source === 'session-override' || source === 'debug-option',
       sensitive,

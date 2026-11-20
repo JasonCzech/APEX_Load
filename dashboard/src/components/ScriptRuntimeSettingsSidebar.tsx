@@ -17,7 +17,7 @@ import {
   getCanonicalGroupForSection,
   type CanonicalRuntimeGroupId,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
-import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { readConfigValueAtPath, withScriptFieldValue } from './scriptFieldPath'
 import type { ReplayOptionsState } from './scriptEditorState'
@@ -252,9 +252,13 @@ export function RuntimeSettingsConfigHelpBody({
     )
   }
 
-  const sensitive = !scriptKeywordPath && Boolean(selectedField && isSensitiveCatalogField(selectedField))
+  // Mask whole values only for fields that are always credentials; a conditionally
+  // sealed field (base URL, proxy URL, header map) shows its script value with only
+  // the credential-shaped parts hidden, as the Debug runtime workspace does.
+  const sensitive = !scriptKeywordPath && Boolean(selectedField && isWholeValueSensitiveCatalogField(selectedField))
   const rawScriptValue = scriptKeywordPath === 'protocol' ? script.protocol : script.version
-  const rawValue = selectedField ? readConfigValueAtPath(script.config, selectedField.path) : undefined
+  const authoredValue = selectedField ? readConfigValueAtPath(script.config, selectedField.path) : undefined
+  const rawValue = selectedField && !sensitive ? catalogFieldDisplayValue(selectedField, authoredValue) : authoredValue
   const richHelp = selectedField ? lookupConfigRichHelp(helpCatalog, selectedField.path) : undefined
 
   const title = scriptKeywordPath

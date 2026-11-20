@@ -2,8 +2,10 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1229,7 +1231,10 @@ func measureGeneratorScriptBudget(script *dsl.Script) (int64, error) {
 type generatorScriptLoad struct {
 	group    string
 	scriptID string
-	bytes    int64
+	// script is the compiled copy, read only to tell copies of one script
+	// id apart.
+	script *dsl.Script
+	bytes  int64
 	// targets are the load generators the group is pinned to; none means it
 	// may run on any.
 	targets []string
@@ -1250,6 +1255,7 @@ func newGeneratorScriptLoad(group TestGroup, script *dsl.Script, measured int64,
 	return generatorScriptLoad{
 		group:       group.Name,
 		scriptID:    strings.TrimSpace(group.ScriptID),
+		script:      script,
 		bytes:       measured,
 		targets:     generatorScriptTargets(group, inherited),
 		carriesRows: carriesRows,
@@ -1280,8 +1286,10 @@ func generatorScriptTargets(group TestGroup, inherited *GeneratorAssignmentSetti
 // applies APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES to the total of the
 // scripts its assignments pin, and one generator can run several groups of a
 // test, so two groups that each fit can still be refused at run start. It
-// caches a script once per script id, so groups that run the same script
-// count once, at their largest compiled copy. Groups pinned to specific load
+// caches each distinct compiled copy of a script once (see
+// distributedStagedScriptID), so groups that run identical copies count
+// once, and groups whose copies differ (per-group parameter overrides or
+// runtime settings) count each copy. Groups pinned to specific load
 // generators count only against the generators they name; any other group may
 // land on any of them. As with one script, only a total that data pool rows
 // (linked or bound) enlarge is refused. Scripts that other tests pin on the
@@ -1308,6 +1316,10 @@ func checkGeneratorScriptTotalBudget(loads []generatorScriptLoad) error {
 		}
 	}
 	sort.Strings(candidates)
+	copyKeys, err := generatorScriptCopyKeys(loads)
+	if err != nil {
+		return err
+	}
 	limit := generatorrpc.GeneratorScriptMaxBytes()
 	var worstTotal int64
 	var worstGroups []string
@@ -1319,11 +1331,7 @@ func checkGeneratorScriptTotalBudget(loads []generatorScriptLoad) error {
 			if len(load.targets) > 0 && !slices.Contains(load.targets, candidate) {
 				continue
 			}
-			key := load.scriptID
-			if key == "" {
-				// No script id to share a cache entry under.
-				key = fmt.Sprintf("\x00group-%d", index)
-			}
+			key := copyKeys[index]
 			if size, counted := sizes[key]; !counted || load.bytes > size {
 				sizes[key] = load.bytes
 			}
@@ -1347,6 +1355,37 @@ func checkGeneratorScriptTotalBudget(loads []generatorScriptLoad) error {
 		return nil
 	}
 	return fmt.Errorf("the compiled scripts of groups %s, with their datasets and data pool rows, total %.1f MiB, more than the %.1f MiB a load generator accepts (APEXLOAD_GENERATOR_SCRIPT_CACHE_MAX_BYTES), and one load generator may run them all; read fewer rows or columns, split the data, or assign the groups to different load generators", quotedNameList(worstGroups), float64(worstTotal)/(1<<20), float64(limit)/(1<<20))
+}
+
+// generatorScriptCopyKeys names, for each load, the generator cache entry its
+// compiled script takes: its script id, and, when several loads share the id,
+// the copy's content too, so identical copies share an entry and different
+// ones do not. Only scripts whose id is shared are encoded again.
+func generatorScriptCopyKeys(loads []generatorScriptLoad) ([]string, error) {
+	shared := map[string]int{}
+	for _, load := range loads {
+		if load.scriptID != "" {
+			shared[load.scriptID]++
+		}
+	}
+	keys := make([]string, len(loads))
+	for index, load := range loads {
+		switch {
+		case load.scriptID == "":
+			// No script id to share a cache entry under.
+			keys[index] = fmt.Sprintf("\x00group-%d", index)
+		case shared[load.scriptID] < 2 || load.script == nil:
+			keys[index] = load.scriptID
+		default:
+			encoded, err := json.Marshal(load.script)
+			if err != nil {
+				return nil, fmt.Errorf("the compiled script of group %q could not be measured: %w", load.group, err)
+			}
+			sum := sha256.Sum256(encoded)
+			keys[index] = load.scriptID + "\x00" + hex.EncodeToString(sum[:])
+		}
+	}
+	return keys, nil
 }
 
 // quotedNameList joins names as "a", "b" and "c", naming at most five.
@@ -1715,6 +1754,50 @@ func readReplayPoolSample(store dataPoolPersistence, poolID, projectID string, s
 	return readReplayPoolSampleWithin(store, poolID, projectID, share, engine.DataLimits().SourceCells)
 }
 
+// replayDataPoolSampleAttempts bounds how often replay reads a data pool's
+// sample again because its rows changed while it was read.
+const replayDataPoolSampleAttempts = 3
+
+// errDataPoolRowsChangedDuringRead: the rows kept changing while replay read
+// its sample page by page.
+var errDataPoolRowsChangedDuringRead = errors.New("data pool rows changed while they were read")
+
+// replayDataPoolSampleOneVersion is replayDataPoolSampleWithScan read from one
+// version of the data pool's rows. The sample is read a page per query, so a
+// replace (or any row change) landing between two pages would mix old rows
+// with new ones; on a store that keeps a rows revision, the revision is read
+// before and after, and a sample read across a change is read again, then
+// refused. A revision that cannot be read leaves the read unfenced, as on a
+// store without one.
+func replayDataPoolSampleOneVersion(store dataPoolPersistence, poolID string, share int) (rows []*storage.SharedDataPoolRow, truncated, scanCapped bool, err error) {
+	fence, fenced := store.(dataPoolRowsPageStateReader)
+	for attempt := 0; ; attempt++ {
+		before := ""
+		if fenced {
+			var stateErr error
+			if before, _, stateErr = fence.DataPoolRowsPageState(poolID); stateErr != nil {
+				slog.Warn("data pool rows revision could not be read for replay", "pool_id", poolID, "error", stateErr)
+				fenced = false
+			}
+		}
+		rows, _, truncated, scanCapped, err = replayDataPoolSampleWithScan(store, poolID, replayLinkedRowLimit, share)
+		if err != nil || !fenced {
+			return rows, truncated, scanCapped, err
+		}
+		after, _, stateErr := fence.DataPoolRowsPageState(poolID)
+		if stateErr != nil {
+			slog.Warn("data pool rows revision could not be read for replay", "pool_id", poolID, "error", stateErr)
+			return rows, truncated, scanCapped, nil
+		}
+		if after == before {
+			return rows, truncated, scanCapped, nil
+		}
+		if attempt+1 >= replayDataPoolSampleAttempts {
+			return nil, false, false, errDataPoolRowsChangedDuringRead
+		}
+	}
+}
+
 // readReplayPoolSampleWithin is readReplayPoolSample with the values (the
 // CSV's cells, header included) this dataset may hold: its share of what the
 // engine parses for one replay.
@@ -1730,7 +1813,7 @@ func readReplayPoolSampleWithin(store dataPoolPersistence, poolID, projectID str
 	if pool.ArchivedAt != nil {
 		return replayPoolSample{pool: pool, failure: errDataPoolRowsArchived}
 	}
-	rows, _, truncated, scanCapped, err := replayDataPoolSampleWithScan(store, poolID, replayLinkedRowLimit, share)
+	rows, truncated, scanCapped, err := replayDataPoolSampleOneVersion(store, poolID, share)
 	if err != nil {
 		slog.Warn("linked data pool rows could not be read for replay", "pool_id", poolID, "error", err)
 		return replayPoolSample{pool: pool, failure: errDataPoolRowsUnreadable}

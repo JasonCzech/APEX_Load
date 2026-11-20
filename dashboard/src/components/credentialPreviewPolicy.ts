@@ -23,6 +23,14 @@ const credentialPropertyWords = new Set([
   'timeout', 'ttl', 'type', 'version',
 ])
 
+// A unit may follow a property word without changing what the name
+// describes: session_timeout_ms is still a timeout. Keep in parity with
+// pkg/credential credentialPropertyUnits.
+const credentialPropertyUnits = new Set([
+  'ms', 'millis', 'milliseconds', 's', 'sec', 'secs', 'seconds',
+  'min', 'mins', 'minutes', 'us', 'ns',
+])
+
 const broadSensitiveHeaderNames = new Set([
   'authorization',
   'proxy-authorization',
@@ -76,12 +84,16 @@ export function isCredentialLocatorName(name: string): boolean {
 export function isSensitiveCredentialPreviewName(name: string): boolean {
   if (sensitiveCredentialNames.has(normalizeCredentialPreviewName(name))) return true
   const parts = name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean)
-  const describesCredential = parts.length > 1 && credentialPropertyWords.has(normalizeCredentialPreviewName(parts[parts.length - 1]))
+  // The property word is the last part, or the one before a final unit
+  // (session_timeout_ms, token_ttl_seconds).
+  let propertyIndex = parts.length - 1
+  if (propertyIndex > 1 && credentialPropertyUnits.has(normalizeCredentialPreviewName(parts[propertyIndex]))) propertyIndex -= 1
+  const describesCredential = parts.length > 1 && credentialPropertyWords.has(normalizeCredentialPreviewName(parts[propertyIndex]))
   for (let start = 0; start < parts.length; start += 1) {
     let combined = ''
     for (let end = start; end < parts.length && end < start + 4; end += 1) {
       combined += normalizeCredentialPreviewName(parts[end])
-      if (sensitiveCredentialNames.has(combined) && !(describesCredential && end < parts.length - 1)) return true
+      if (sensitiveCredentialNames.has(combined) && !(describesCredential && end < propertyIndex)) return true
     }
   }
   return false

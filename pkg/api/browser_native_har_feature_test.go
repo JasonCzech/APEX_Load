@@ -394,6 +394,7 @@ func TestEvacuationShardAdjustmentRefusesReplacementWithoutNativeHAR(t *testing.
 		time.Second,
 		false,
 		map[string]TestGroup{"web": group},
+		[]TestGroup{group},
 		map[string]generatorClient{"gen-legacy": legacyClient},
 		map[string]*generatorrpc.MetricsStream{},
 		map[string][]GeneratorShardSummary{"web": {{Group: "web", Target: "gen-a", VUsers: 1}}},

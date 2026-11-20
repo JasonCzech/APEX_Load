@@ -1107,6 +1107,9 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	clientsByTarget := make(map[string]generatorClient)
 	streamsByTarget := make(map[string]*generatorrpc.MetricsStream)
 	distributedScripts := make(map[string]map[string]struct{})
+	// The first compiled copy staged for each library script id, by content
+	// hash (see distributedStagedScriptID).
+	firstStagedScriptHash := make(map[string]string)
 	loadByTarget := make(map[string]generatorLoadSnapshot)
 	startedTargets := make(map[string]struct{})
 	// Startup stages generators concurrently, so attempted-target bookkeeping is
@@ -1509,6 +1512,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			failStartup(fmt.Sprintf("stage script %q: %v", group.ScriptName, err))
 			return
 		}
+		stagedScriptID := distributedStagedScriptID(firstStagedScriptHash, group.ScriptID, contentHash)
 		rampUp, rampDown, initStrategy := distributedGroupRuntimeConfig(test, group)
 
 		for _, shard := range shards {
@@ -1521,7 +1525,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 				return
 			}
 		}
-		plans, planErr := planDistributedGroupTargetAssignments(shards, clientsByTarget, distributedScripts, group.ScriptID)
+		plans, planErr := planDistributedGroupTargetAssignments(shards, clientsByTarget, distributedScripts, stagedScriptID)
 		if planErr != nil {
 			failStartup(planErr.Error())
 			return
@@ -1560,7 +1564,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			executionCtx,
 			plans,
 			generatorrpc.Script{
-				ID:                  group.ScriptID,
+				ID:                  stagedScriptID,
 				ExecutionGeneration: executionGeneration,
 				Content:             scriptContent,
 				ContentHash:         contentHash,
@@ -1590,7 +1594,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 				ParameterOffset:                   uint32(allocationByGroup[group.Name].Offset),
 				TargetDuration:                    test.Duration,
 				StartOffset:                       groupStartOffsetDuration(group),
-				ScriptID:                          group.ScriptID,
+				ScriptID:                          stagedScriptID,
 				ExpectedScriptHash:                contentHash,
 				RampUp:                            rampUp,
 				RampDown:                          rampDown,
@@ -1632,7 +1636,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 				distributedScripts[plan.target] = make(map[string]struct{})
 			}
 			if outcomes[index].scriptDistributed {
-				distributedScripts[plan.target][group.ScriptID] = struct{}{}
+				distributedScripts[plan.target][stagedScriptID] = struct{}{}
 			}
 			snapshot := loadByTarget[plan.target]
 			for shardIndex, shard := range plan.shards {
@@ -1831,6 +1835,55 @@ type distributedTargetAssignmentOutcome struct {
 	err               error
 	scriptDistributed bool
 	results           []generatorrpc.AssignmentResult
+}
+
+// distributedStagedScriptID names the compiled copy of a group's script that
+// a load generator caches and pins, by id. Groups of one library script can
+// compile different copies (per-group parameter overrides or runtime
+// settings), and a generator holds one copy per id: the first copy staged
+// for a script id in a run keeps the library id, as before, and identical
+// copies share it; another copy is staged under the library id plus its
+// content hash, so each distinct copy is cached and pinned on its own.
+func distributedStagedScriptID(firstHashByScript map[string]string, scriptID, contentHash string) string {
+	first, seen := firstHashByScript[scriptID]
+	if !seen {
+		firstHashByScript[scriptID] = contentHash
+		return scriptID
+	}
+	if first == contentHash {
+		return scriptID
+	}
+	return scriptID + "@" + contentHash
+}
+
+// distributedGroupStagedScriptID returns the id the run's startup staged
+// groupName's compiled copy (whose content hash is contentHash) under:
+// distributedStagedScriptID over the test's groups in their order, as
+// startup applies it. Only the first earlier group of the same script is
+// prepared again, to learn its hash. A group not in groups keeps the
+// library id.
+func distributedGroupStagedScriptID(groups []TestGroup, groupName, scriptID, contentHash string) (string, error) {
+	first := map[string]string{}
+	for _, group := range groups {
+		if group.Name == groupName {
+			return distributedStagedScriptID(first, scriptID, contentHash), nil
+		}
+		if group.ScriptID != scriptID {
+			continue
+		}
+		if _, seen := first[scriptID]; seen {
+			continue
+		}
+		if group.script == nil {
+			return "", fmt.Errorf("group %q has no compiled script", group.Name)
+		}
+		_, hash, _, err := generatorrpc.PrepareDistributedScript(group.script)
+		if err != nil {
+			return "", fmt.Errorf("prepare the compiled script of group %q: %w", group.Name, err)
+		}
+		first[scriptID] = hash
+	}
+	return scriptID, nil
 }
 
 // planDistributedGroupTargetAssignments buckets a group's shards by generator

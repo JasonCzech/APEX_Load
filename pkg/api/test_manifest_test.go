@@ -666,8 +666,9 @@ func TestMaskTestRunManifestRedactsAndBoundsInputs(t *testing.T) {
 			if snap.Groups[gi].Parameters[0].Script != nil {
 				t.Fatalf("group[%d] api_token script = %+v, want nil in masked manifest snapshot", gi, snap.Groups[gi].Parameters[0].Script)
 			}
-			if got := snap.Groups[gi].Parameters[1].Effective.Values[0]; got != scrub.Redacted {
-				t.Fatalf("group[%d] auth_header effective value = %q, want %q", gi, got, scrub.Redacted)
+			// Masked as the editable projection masks it: the scheme stays.
+			if got := snap.Groups[gi].Parameters[1].Effective.Values[0]; got != "Bearer "+maskedScriptSecret {
+				t.Fatalf("group[%d] auth_header effective value = %q, want %q", gi, got, "Bearer "+maskedScriptSecret)
 			}
 			if got := len(snap.Groups[gi].Parameters[2].Effective.Values[0]); got > maxManifestInlinePreviewLen {
 				t.Fatalf("group[%d] oversized preview length = %d, want <= %d", gi, got, maxManifestInlinePreviewLen)

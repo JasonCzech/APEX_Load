@@ -496,3 +496,21 @@ func TestVUser_LifecycleControlLoopDoWhileRunsBodyAtLeastOnce(t *testing.T) {
 		t.Fatalf("lifecycle do_while loop ran body %d time(s), want exactly 1", len(proto.names))
 	}
 }
+
+// A {{secret.NAME:field}} operand is a plain bound value: condition evidence
+// shows its evaluated value. A secret's value, and a malformed bound reference
+// (which fails toward masking), keep their template text.
+func TestConditionEvidenceShowsASecretBoundValueOperand(t *testing.T) {
+	vu := &VUser{Variables: map[string]string{}}
+	if got := vu.conditionEvidenceOperand("{{secret.CRM_LOGIN:region}}", "eu-west"); got != "eu-west" {
+		t.Fatalf("bound value operand = %q, want the evaluated value", got)
+	}
+	if got := vu.conditionEvidenceOperand("{{ secret.CRM_LOGIN:region }}", "eu-west"); got != "eu-west" {
+		t.Fatalf("spaced bound value operand = %q, want the evaluated value", got)
+	}
+	for _, raw := range []string{"{{secret.CRM_LOGIN}}", "{{secret.CRM_LOGIN:user-name}}", "{{secret.CRM_LOGIN:region}}/{{secret.CRM_LOGIN}}"} {
+		if got := vu.conditionEvidenceOperand(raw, "pw-one"); got != raw {
+			t.Errorf("operand %q = %q, want its template text", raw, got)
+		}
+	}
+}

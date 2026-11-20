@@ -17350,7 +17350,13 @@ export interface operations {
   };
   "handleApplyArchiveRetention": {
     parameters?: never;
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": {
+          "expected_plan_fingerprint"?: string;
+        };
+      };
+    };
     responses: {
       "200": {
         content: {
@@ -17384,6 +17390,7 @@ export interface operations {
               "path": string;
               "status": string;
             }>;
+            "plan_fingerprint": string;
             "results"?: Array<{
               "archive_path": string;
               "compliance_class"?: string;
@@ -17403,12 +17410,27 @@ export interface operations {
           };
         };
       };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "401": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -150342,6 +150364,7 @@ export interface operations {
               "path": string;
               "status": string;
             }>;
+            "plan_fingerprint": string;
             "results"?: Array<{
               "archive_path": string;
               "compliance_class"?: string;

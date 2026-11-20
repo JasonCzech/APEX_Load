@@ -349,12 +349,17 @@ func TestEvaluateEffectiveInputsDataNeedsAndIssues(t *testing.T) {
 		if strings.Contains(issue.Message, "is archived") {
 			sawArchived = true
 		}
-		if strings.Contains(issue.Message, "does not belong to project") {
+		// Another project's data pool is answered as a missing one, so a
+		// viewer cannot learn which pool ids exist elsewhere.
+		if issue.Message == `data pool "pool-foreign" was not found` {
 			sawForeign = true
+		}
+		if strings.Contains(issue.Message, "does not belong to project") {
+			t.Fatalf("a cross-project pool is told apart from a missing one: %+v", issue)
 		}
 	}
 	if !sawArchived || !sawForeign {
-		t.Fatalf("expected archived & cross-project pool issues, got %+v", resp.Issues)
+		t.Fatalf("expected archived & cross-project (as missing) pool issues, got %+v", resp.Issues)
 	}
 }
 
@@ -753,5 +758,103 @@ func TestEffectiveInputsPlanLayerBindingOverridesScenarioBinding(t *testing.T) {
 	}
 	if len(clearedResp.Groups) != 1 || len(clearedResp.Groups[0].Data) != 1 || clearedResp.Groups[0].Data[0].Source != "missing" {
 		t.Fatalf("clearedResp.Groups = %+v, want source=missing after empty data_pools override", clearedResp.Groups)
+	}
+}
+
+// The frozen inputs snapshot (after start) should show the same script
+// parameter values the pre-start editable view shows; it must not hide a
+// non-credential script value by the wider runtime env-name rule.
+func TestFrozenInputsSnapshotMatchesPreStartProjection(t *testing.T) {
+	const rawURL = "postgres://db.internal:5432/app"
+	const rawPAT = "plain-literal"
+	runner := NewTestRunner(1, NewHub(), nil)
+	script := httpScript("script-frozen-inputs", "FrozenInputsFlow")
+	script.Parameters = []dsl.Parameter{
+		{Name: "database_url", Type: "list", Values: []string{rawURL}, Selection: "sequential", Update: "each_iteration"},
+		{Name: "GITHUB_PAT", Type: "list", Values: []string{rawPAT}, Selection: "sequential", Update: "each_iteration"},
+	}
+	runner.StoreScript(script)
+
+	test, err := runner.CreateTest(CreateTestRequest{
+		Name:      "Frozen inputs run",
+		ProjectID: storage.DefaultProjectID,
+		Duration:  "1m",
+		Groups:    []CreateGroupEntry{{Name: "Load", ScriptID: "script-frozen-inputs", VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+
+	pre, err := runner.GetTestEffectiveInputs(test.ID, nil)
+	if err != nil {
+		t.Fatalf("pre-start GetTestEffectiveInputs: %v", err)
+	}
+	preVals := map[string]string{}
+	for _, p := range pre.Groups[0].Parameters {
+		if len(p.Effective.Values) > 0 {
+			preVals[p.Name] = p.Effective.Values[0]
+		}
+	}
+	t.Logf("pre-start (editable=%v) values: %v", pre.Editable, preVals)
+
+	// Capture the frozen snapshot the way admission does: the real builder,
+	// then the provenance mask applied before persisting.
+	runner.mu.RLock()
+	managed := runner.tests[test.ID]
+	groups := cloneTestGroupInputSnapshotsLocked(managed.Groups)
+	projectID, scenarioID := managed.ProjectID, managed.ScenarioID
+	dataPools := cloneScenarioDataPoolBindings(managed.DataPools)
+	scenarioPools := cloneScenarioDataPoolBindings(managed.scenarioDataPools)
+	runner.mu.RUnlock()
+	inputs := runner.boundRunInputsSnapshotFromParts(projectID, scenarioID, groups, dataPools, scenarioPools)
+	if inputs == nil {
+		t.Fatalf("boundRunInputsSnapshotFromParts returned nil")
+	}
+	provenance := maskRunArchiveProvenance(RunArchiveProvenance{Inputs: inputs})
+
+	runner.mu.Lock()
+	managed.Status = "completed"
+	managed.initialArchiveProvenance = &provenance
+	runner.mu.Unlock()
+
+	frozen, err := runner.GetTestEffectiveInputs(test.ID, nil)
+	if err != nil {
+		t.Fatalf("frozen GetTestEffectiveInputs: %v", err)
+	}
+	if !frozen.Snapshot {
+		t.Fatalf("expected frozen snapshot response")
+	}
+	frozenVals := map[string]string{}
+	for _, p := range frozen.Groups[0].Parameters {
+		if len(p.Effective.Values) > 0 {
+			frozenVals[p.Name] = p.Effective.Values[0]
+		}
+	}
+	t.Logf("frozen snapshot values: %v", frozenVals)
+	for name, preVal := range preVals {
+		if frozenVals[name] != preVal {
+			t.Errorf("parameter %q: pre-start view shows %q but frozen snapshot shows %q", name, preVal, frozenVals[name])
+		}
+	}
+}
+
+// A value the editable projection already projected stays as it is in the
+// frozen snapshot, and a value shaped like a credential is projected the
+// same way, keeping its authentication scheme.
+func TestMaskEffectiveParameterValuesKeepsProjectedValues(t *testing.T) {
+	param := dsl.Parameter{Name: "greeting", Type: "list", Values: []string{
+		"Bearer " + maskedScriptSecret,
+		"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+		"plain",
+	}}
+	maskEffectiveParameterValues(&param)
+	if param.Values[0] != "Bearer "+maskedScriptSecret {
+		t.Fatalf("projected value = %q, want it kept", param.Values[0])
+	}
+	if param.Values[1] != "Bearer "+maskedScriptSecret {
+		t.Fatalf("token value = %q, want %q", param.Values[1], "Bearer "+maskedScriptSecret)
+	}
+	if param.Values[2] != "plain" {
+		t.Fatalf("plain value = %q, want it kept", param.Values[2])
 	}
 }

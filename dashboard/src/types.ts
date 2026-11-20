@@ -3905,6 +3905,15 @@ export interface ArchiveRetentionPlanResponse {
     pruned_count: number
     failed_count: number
   }
+  /** Identifies the candidate set; send it back as expected_plan_fingerprint on apply. */
+  plan_fingerprint?: string
+}
+
+/** 409 body of POST /archives/retention/apply when the confirmed plan changed. */
+export interface ArchiveRetentionPlanChangedResponse {
+  error: string
+  code: 'retention_plan_changed'
+  plan: ArchiveRetentionPlanResponse
 }
 
 export interface LaunchWindow {

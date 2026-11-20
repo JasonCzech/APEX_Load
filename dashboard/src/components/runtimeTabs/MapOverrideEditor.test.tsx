@@ -172,3 +172,37 @@ describe('MapOverrideEditor entry editing', () => {
     expect(written).toEqual({ 'x-tenant': 'perf' })
   })
 })
+
+// The value is typed hidden only under a name the server classifies as a
+// credential for that map: env names by the env-key rule, protocol
+// properties and gRPC metadata by the narrowed setting-name rules.
+describe('MapOverrideEditor credential-named keys', () => {
+  const inputType = (label: string, key: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label} ${key} value"]`)?.type
+
+  it('shows session and auth setting names as text and credential nouns hidden', () => {
+    render({ path: 'jms.properties', label: 'JMS connection properties', kind: 'map', group: 'JMS', credentialKeys: 'setting' }, {
+      Solace_JMS_Authentication_Scheme: 'AUTHENTICATION_SCHEME_BASIC',
+      session_token: 'abc123',
+    })
+    expect(inputType('JMS connection properties', 'Solace_JMS_Authentication_Scheme')).toBe('text')
+    expect(inputType('JMS connection properties', 'session_token')).toBe('password')
+
+    render({ path: 'grpc.metadata', label: 'Default gRPC metadata', kind: 'map', group: 'gRPC', credentialKeys: 'header' }, {
+      'x-session-affinity': 'blue',
+      'x-session-token': 'abc123',
+      'x-session-id': 'abc123',
+    })
+    expect(inputType('Default gRPC metadata', 'x-session-affinity')).toBe('text')
+    expect(inputType('Default gRPC metadata', 'x-session-token')).toBe('password')
+    expect(inputType('Default gRPC metadata', 'x-session-id')).toBe('password')
+
+    render({ path: 'env', label: 'Environment variables', kind: 'map', credentialKeys: 'setting' }, {
+      SESSION_TIMEOUT_MS: '30000',
+      SESSION_ID: 'abc123',
+    })
+    expect(inputType('Environment variables', 'SESSION_TIMEOUT_MS')).toBe('text')
+    // An env name keeps the env-key rule: a bare session word is a credential there.
+    expect(inputType('Environment variables', 'SESSION_ID')).toBe('password')
+  })
+})

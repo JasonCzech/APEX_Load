@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  boundValueDrafts,
   boundValueDraftsIssue,
   boundValueNameIssue,
   boundValueRepeatingSecretValueIssue,
   newBoundValueDraft,
   parseSecretReferenceTarget,
+  sameBoundValues,
   secretBoundValueReference,
   toBoundValues,
 } from './secretBoundValues'
@@ -21,6 +23,16 @@ describe('secret bound values', () => {
     }
     for (const name of ['value', 'Secret', 'name']) expect(boundValueNameIssue(name), name).toContain('reserved')
     expect(boundValueNameIssue('1st')).toContain('must start with a letter')
+  })
+
+  it('sorts names by code unit like the controller, so an unedited list is unchanged', () => {
+    // The controller (CanonicalBoundValues) sorts by byte: host2 before host_name.
+    const server = [{ name: 'host2', value: 'v-host2' }, { name: 'host_name', value: 'v-host_name' }]
+    const drafts = boundValueDrafts(server)
+    expect(toBoundValues(drafts).map(item => item.name)).toEqual(['host2', 'host_name'])
+    expect(sameBoundValues(toBoundValues(drafts), server)).toBe(true)
+    expect(toBoundValues([newBoundValueDraft('host_name', 'b'), newBoundValueDraft('host2', 'a')]).map(item => item.name))
+      .toEqual(['host2', 'host_name'])
   })
 
   it('validates a set of rows, ignoring blank rows', () => {

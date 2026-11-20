@@ -1903,8 +1903,8 @@ live table lists the scenarios whose runs it affects.
 
 Where a script or scenario uses one of these, the asset opens in Shared assets over the
 page, which keeps its place: **Edit this data pool's rows** at the scenario Data step,
-**Open data pool** or **Open live table** beside a binding in the script editor's **Data
-this script uses**, **Manage saved blocks** in the Insert dialog, and **Open Secrets**
+**Open data pool** or **Open live table** beside a binding under **Data a scenario
+supplies** in the script editor's **Data and parameters** tab, **Manage saved blocks** in the Insert dialog, and **Open Secrets**
 in an import's credential review. **Done** closes it — asking first about unsaved work
 such as a typed data-pool draft, a live-table definition, a row edit, a lifecycle
 reason, or a pending command whose outcome is unknown — and the page underneath shows the

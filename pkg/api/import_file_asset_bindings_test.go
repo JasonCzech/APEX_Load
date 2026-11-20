@@ -542,3 +542,199 @@ func TestProtectedOpenAPIEndToEndImportAllowsParameterizationAndOmittedScriptCom
 		t.Fatalf("expected execution_blocker cleared after upload+N+1 commit, got %#v", saved2.StoredScript.Script.Actions[0].Metadata)
 	}
 }
+
+// An attested (credential-preserving) import draft whose reviewer edits
+// the dataset list so that the placeholder file source moves to a different
+// index must still bind the uploaded file asset to that source, and must not
+// overwrite another dataset.
+func TestAttestedImportSaveBindsFileAssetAfterDatasetListEdit(t *testing.T) {
+	server, store := newAuditTestServer(t)
+	defer store.Close()
+
+	assetRoot := t.TempDir()
+	server.importAssetDir = assetRoot
+	if err := fileasset.RegisterProjectRoot(assetRoot); err != nil {
+		t.Fatalf("RegisterProjectRoot: %v", err)
+	}
+	assetBytes := []byte("same-project-file-bytes-list-edit")
+	assetSum := sha256.Sum256(assetBytes)
+	goodPath, err := storeImportAssetCapability(assetRoot, storage.DefaultProjectID, "imp-list-edit", hex.EncodeToString(assetSum[:]), assetBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodRef := (&url.URL{Scheme: "file", Path: goodPath}).String()
+
+	const credentialValue = "jmeter-file-asset-token-list-edit"
+	// Baseline: [users (csv), upload_doc (placeholder file)].
+	newSource := func(name string) *dsl.Script {
+		source := &dsl.Script{
+			Name:      name,
+			Version:   "1.0.0",
+			Protocol:  "http",
+			ProjectID: storage.DefaultProjectID,
+			Config:    dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+			Metadata:  &dsl.ScriptMetadata{Import: &dsl.ImportMetadata{Source: "jmeter"}},
+			DataSources: []dsl.DataSource{
+				{
+					Name:           "users",
+					Type:           "csv",
+					InlineData:     "id\n1\n",
+					FirstRowHeader: true,
+				},
+				{
+					Name:       "upload_doc",
+					Type:       "file",
+					FileName:   "doc.bin",
+					InlineData: requestimport.MissingFilePlaceholder,
+					Encoding:   "text",
+					Strategy:   "sequential",
+				},
+			},
+			Actions: []dsl.Action{{
+				Name:       "Upload",
+				Type:       "request",
+				Method:     http.MethodPost,
+				Target:     "/upload",
+				HeaderList: dsl.HeaderList{{Name: "Authorization", Value: "Bearer " + credentialValue}},
+				Params:     map[string]any{"file": map[string]any{"value": "{{file.upload_doc}}"}},
+			}},
+		}
+		if err := requestimport.ReconcileMissingFileBindings(source); err != nil {
+			t.Fatalf("ReconcileMissingFileBindings: %v", err)
+		}
+		return source
+	}
+	previewDraft := func(source *dsl.Script) dsl.Script {
+		preview := server.newScriptImportResponseWithSourceSecrets(
+			httptest.NewRequest(http.MethodPost, "/api/v1/scripts/import/jmeter", nil),
+			scriptImportResponseOptions{Script: source, Scripts: []*dsl.Script{source}},
+		)
+		rawScripts, ok := preview["scripts"].([]any)
+		if !ok || len(rawScripts) != 1 {
+			t.Fatalf("preview scripts = %#v", preview["scripts"])
+		}
+		draftBytes, _ := json.Marshal(rawScripts[0])
+		var draft dsl.Script
+		if err := json.Unmarshal(draftBytes, &draft); err != nil {
+			t.Fatal(err)
+		}
+		if importDraftAttestationToken(&draft) == "" {
+			t.Fatal("expected attested JMeter draft")
+		}
+		if len(draft.DataSources) != 2 || draft.DataSources[1].Name != "upload_doc" {
+			t.Fatalf("unexpected preview data sources %#v", draft.DataSources)
+		}
+		return draft
+	}
+	bindUpload := func(ds dsl.DataSource) dsl.DataSource {
+		ds.StorageRef = goodRef
+		ds.InlineData = ""
+		ds.Encoding = ""
+		return ds
+	}
+	saveAndLoad := func(draft dsl.Script) (int, string, *dsl.Script) {
+		body, _ := json.Marshal(map[string]any{"scripts": []dsl.Script{draft}})
+		resp := postJSON(t, server, "/api/v1/scripts/import/jmeter/save", body, "")
+		if resp.Code != http.StatusCreated {
+			return resp.Code, resp.Body.String(), nil
+		}
+		var saved struct {
+			Scripts []StoredScript `json:"scripts"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &saved); err != nil {
+			t.Fatal(err)
+		}
+		stored, ok := server.runner.GetScript(saved.Scripts[0].ID)
+		if !ok || stored == nil || stored.Script == nil {
+			t.Fatal("saved script missing from runner")
+		}
+		return resp.Code, resp.Body.String(), stored.Script
+	}
+	describe := func(list []dsl.DataSource) string {
+		parts := make([]string, 0, len(list))
+		for _, ds := range list {
+			parts = append(parts, ds.Name+"{type="+ds.Type+",storage_ref_set="+map[bool]string{true: "yes", false: "no"}[ds.StorageRef != ""]+",inline="+strings.ReplaceAll(ds.InlineData, "\n", "\\n")+"}")
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+
+	// Example 1: reviewer removes users and uploads upload_doc -> submitted [upload_doc+ref].
+	t.Run("RemovedEarlierDataset", func(t *testing.T) {
+		draft := previewDraft(newSource("FileAsset_Removed_Dataset"))
+		draft.DataSources = []dsl.DataSource{bindUpload(draft.DataSources[1])}
+		code, body, stored := saveAndLoad(draft)
+		if stored == nil {
+			t.Fatalf("save status = %d, want 201 body=%s", code, body)
+		}
+		if len(stored.DataSources) != 1 || stored.DataSources[0].Name != "upload_doc" ||
+			stored.DataSources[0].StorageRef != goodRef {
+			t.Errorf("uploaded file asset lost: stored data sources = %s, want [upload_doc{storage_ref=<uploaded>}]", describe(stored.DataSources))
+		}
+	})
+
+	// Example 2: reviewer reorders -> submitted [upload_doc+ref, users].
+	t.Run("ReorderedDatasets", func(t *testing.T) {
+		draft := previewDraft(newSource("FileAsset_Reordered_Datasets"))
+		draft.DataSources = []dsl.DataSource{bindUpload(draft.DataSources[1]), draft.DataSources[0]}
+		code, body, stored := saveAndLoad(draft)
+		if stored == nil {
+			t.Fatalf("save status = %d, want 201 body=%s", code, body)
+		}
+		var gotDoc, gotUsers bool
+		for _, ds := range stored.DataSources {
+			if ds.Name == "upload_doc" && ds.StorageRef == goodRef {
+				gotDoc = true
+			}
+			if ds.Name == "users" && ds.Type == "csv" {
+				gotUsers = true
+			}
+		}
+		if len(stored.DataSources) != 2 || !gotDoc || !gotUsers {
+			t.Errorf("dataset list corrupted: stored data sources = %s, want upload_doc bound to the upload and users csv kept", describe(stored.DataSources))
+		}
+	})
+}
+
+// The claim paths restore from the submitted-order
+// candidate and then apply the bound map, so the bound source must land on
+// the submitted placeholder's index.
+func TestBoundImportFileDataSourceAppliesToSubmittedOrder(t *testing.T) {
+	server, store := newAuditTestServer(t)
+	defer store.Close()
+	assetRoot := t.TempDir()
+	server.importAssetDir = assetRoot
+	if err := fileasset.RegisterProjectRoot(assetRoot); err != nil {
+		t.Fatalf("RegisterProjectRoot: %v", err)
+	}
+	assetBytes := []byte("submitted-order")
+	sum := sha256.Sum256(assetBytes)
+	path, err := storeImportAssetCapability(assetRoot, storage.DefaultProjectID, "imp-list-edit-direct", hex.EncodeToString(sum[:]), assetBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := (&url.URL{Scheme: "file", Path: path}).String()
+	placeholder := dsl.DataSource{Name: "document", Type: "file", FileName: "doc.bin", InlineData: requestimport.MissingFilePlaceholder, Encoding: "text", Strategy: "sequential"}
+	trusted := &dsl.Script{
+		Name: "FileAssetOrder", Protocol: "http", ProjectID: storage.DefaultProjectID,
+		DataSources: []dsl.DataSource{{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true}, placeholder},
+	}
+	uploaded := placeholder
+	uploaded.StorageRef = ref
+	uploaded.InlineData = ""
+	uploaded.Encoding = ""
+	submitted := &dsl.Script{Name: "FileAssetOrder", Protocol: "http", ProjectID: storage.DefaultProjectID, DataSources: []dsl.DataSource{uploaded}}
+
+	candidate, bound, err := server.prepareImportDraftFileAssetAttestation(submitted, trusted, storage.DefaultProjectID)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	restored := cloneScriptDefinition(candidate) // as the draft claim paths restore it
+	applyBoundImportFileDataSources(restored, bound)
+	keys := make([]int, 0, len(bound))
+	for k := range bound {
+		keys = append(keys, k)
+	}
+	if len(restored.DataSources) != 1 || restored.DataSources[0].StorageRef != ref {
+		t.Errorf("bound map keys = %v (trusted indexes) vs restored len %d; restored[0].StorageRef = %q, want the uploaded ref", keys, len(restored.DataSources), restored.DataSources[0].StorageRef)
+	}
+}

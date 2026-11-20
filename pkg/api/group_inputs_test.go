@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -1036,5 +1037,38 @@ func TestSaveScenarioAndExecutionPlanRejectCredentialShapedOverrides(t *testing.
 	server.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "credential-shaped") {
 		t.Fatalf("POST /api/v1/execution-plans status=%d body=%s, want 400 credential-shaped error", rec.Code, rec.Body.String())
+	}
+}
+
+// The run-creation binding column check agrees with the engine, which reads
+// a column exactly: a parameter column the bound data pool spells in another
+// letter case is refused, naming the data pool's spelling.
+func TestValidateBoundParameterColumnsMatchesTheEngineExactly(t *testing.T) {
+	scriptSources := []dsl.DataSource{{Name: "users", Type: "csv", FirstRowHeader: true, Delimiter: ",", InlineData: "Username\nscript-user\n"}}
+	bindings := []storage.ScenarioDataPoolBinding{{PoolID: "p1", Alias: "users", AccessMode: "read_only"}}
+	shared := []dsl.DataSource{dataPoolCSVSource("users", "sequential", "username\nalice\nbob\n", []string{"username"})}
+	kept, replaced, err := replaceBoundScriptDataSources(scriptSources, bindings, shared)
+	if err != nil || len(replaced) != 1 {
+		t.Fatalf("replaceBoundScriptDataSources = %v, %v", replaced, err)
+	}
+	dp, err := engine.NewDataProvider(append(kept, shared...))
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+	if _, ok := dp.GetColumnValues("users", "Username"); ok {
+		t.Fatal("precondition: the engine reads columns exactly")
+	}
+
+	cased := []dsl.Parameter{{Name: "login", Type: "list", DataSource: "users", Column: "Username"}}
+	err = validateBoundParameterColumns(cased, bindings, shared)
+	if err == nil || !strings.Contains(err.Error(), `but the data pool spells it "username"`) {
+		t.Fatalf("validateBoundParameterColumns(Username) = %v, want a refusal naming the data pool's spelling", err)
+	}
+	exact := []dsl.Parameter{{Name: "login", Type: "list", DataSource: "users", Column: "username"}}
+	if err := validateBoundParameterColumns(exact, bindings, shared); err != nil {
+		t.Fatalf("validateBoundParameterColumns(username) = %v, want nil", err)
+	}
+	if _, ok := dp.GetColumnValues("users", "username"); !ok {
+		t.Fatal("the engine should read the column the check accepted")
 	}
 }

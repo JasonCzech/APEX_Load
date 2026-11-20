@@ -2533,7 +2533,7 @@
       "category": "Integrations \u0026 Protocols",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write"
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
     },
     {
       "method": "PUT",
@@ -2543,7 +2543,7 @@
       "category": "Integrations \u0026 Protocols",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write"
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
     },
     {
       "method": "POST",
@@ -2553,7 +2553,7 @@
       "category": "Integrations \u0026 Protocols",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: write"
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
     },
     {
       "method": "GET",
@@ -4743,7 +4743,7 @@
       "category": "Test Execution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run"
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
     },
     {
       "method": "GET",

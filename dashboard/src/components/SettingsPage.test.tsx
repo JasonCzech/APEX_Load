@@ -5846,6 +5846,176 @@ describe('SettingsPage', () => {
     expect(planButton().disabled).toBe(false)
   })
 
+  it('clears a retention plan once the saved policy changes, and re-plans in the Apply confirmation', async () => {
+    apiMock.updateSystemSettings.mockImplementation(async (next) => next)
+    const planWith = (count: number) => ({
+      generated_at: '2026-05-18T12:00:00Z',
+      dry_run: true,
+      candidates: Array.from({ length: count }, (_, index) => ({
+        test_id: `run-${index}`, project_id: 'project-1', release_id: 'rel-1', run_status: 'COMPLETE', archive_path: `/tmp/run-${index}`,
+        policy_name: 'default', artifact_type: 'bundle', compliance_class: 'standard', reason: 'expired_by_policy', retention_days: 7,
+        completed_at: '2026-03-01T12:00:00Z', expired_at: '2026-03-08T12:00:00Z',
+      })),
+      summary: { candidate_count: count, pruned_count: 0, failed_count: 0 },
+    })
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)
+    })
+    await flushPromises()
+
+    const retentionPanel = container.querySelector('#settings-capacity-panel-retention')!
+    const planButton = () => findButton('Plan Retention')!
+    const applyButton = () => Array.from(retentionPanel.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    const dialogText = () => (dialog()?.textContent || '').replace(/\s+/g, ' ')
+    const confirmButton = () => Array.from(dialog()!.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+
+    // Planned under the saved 45-day policy.
+    await act(async () => { planButton().click() })
+    await flushPromises()
+    expect(applyButton().disabled).toBe(false)
+
+    // Saving a 7-day policy makes that plan meaningless: the server's apply re-plans from the saved policy.
+    await setFieldValue(findSettingInput(retentionPanel, 'Default Retention Days')!, '7')
+    await act(async () => { findButton('Save pending settings')?.click() })
+    await flushPromises()
+    expect(apiMock.updateSystemSettings).toHaveBeenCalledWith(expect.objectContaining({
+      archive_retention: expect.objectContaining({ default_retention_days: 7 }),
+    }))
+    expect(applyButton().disabled).toBe(true)
+    expect(retentionPanel.textContent).toContain('The saved retention policy changed after the last plan.')
+    expect(retentionPanel.textContent).not.toContain('Retention plan found 1 prune candidate.')
+    expect(retentionPanel.textContent).not.toContain('run-expired')
+
+    apiMock.planArchiveRetention.mockResolvedValueOnce(planWith(2))
+    await act(async () => { planButton().click() })
+    await flushPromises()
+    expect(applyButton().disabled).toBe(false)
+    expect(retentionPanel.textContent).not.toContain('The saved retention policy changed after the last plan.')
+
+    // The confirmation asks the server again and shows the count Apply will act on.
+    apiMock.planArchiveRetention.mockResolvedValueOnce(planWith(3))
+    await act(async () => { applyButton().click() })
+    await flushPromises()
+    expect(apiMock.planArchiveRetention).toHaveBeenCalledTimes(3)
+    expect(dialogText()).toContain('The plan changed since the last preview (2 before, 3 now).')
+    expect(dialogText()).toContain('This will permanently remove 3 archives.')
+    expect(confirmButton().disabled).toBe(false)
+    await act(async () => { confirmButton().click() })
+    await flushPromises()
+    expect(apiMock.applyArchiveRetention).toHaveBeenCalledTimes(1)
+    expect(dialog()).toBeNull()
+  })
+
+  it('sends the confirmed plan fingerprint and shows the new plan when the controller refuses a changed one', async () => {
+    const planWith = (count: number, fingerprint: string) => ({
+      generated_at: '2026-05-18T12:00:00Z',
+      dry_run: true,
+      candidates: Array.from({ length: count }, (_, index) => ({
+        test_id: `run-${index}`, project_id: 'project-1', release_id: 'rel-1', run_status: 'COMPLETE', archive_path: `/tmp/run-${index}`,
+        policy_name: 'default', artifact_type: 'bundle', compliance_class: 'standard', reason: 'expired_by_policy', retention_days: 7,
+        completed_at: '2026-03-01T12:00:00Z', expired_at: '2026-03-08T12:00:00Z',
+      })),
+      summary: { candidate_count: count, pruned_count: 0, failed_count: 0 },
+      plan_fingerprint: fingerprint,
+    })
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)
+    })
+    await flushPromises()
+    const retentionPanel = container.querySelector('#settings-capacity-panel-retention')!
+    const applyButton = () => Array.from(retentionPanel.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    const confirmButton = () => Array.from(dialog()!.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+
+    apiMock.planArchiveRetention.mockResolvedValueOnce(planWith(2, 'fp-2'))
+    await act(async () => { findButton('Plan Retention')!.click() })
+    await flushPromises()
+    apiMock.planArchiveRetention.mockResolvedValueOnce(planWith(3, 'fp-3'))
+    await act(async () => { applyButton().click() })
+    await flushPromises()
+
+    // Another admin widened the policy between this confirmation and Confirm.
+    apiMock.applyArchiveRetention.mockRejectedValueOnce(new ApiError('the retention plan changed', 409, {
+      error: 'the retention plan changed since it was confirmed; review the new plan and apply again',
+      code: 'retention_plan_changed',
+      plan: planWith(5, 'fp-5'),
+    }))
+    await act(async () => { confirmButton().click() })
+    await flushPromises()
+
+    expect(apiMock.applyArchiveRetention).toHaveBeenCalledWith('fp-3')
+    expect(retentionPanel.textContent).toContain('The retention plan changed since you confirmed it; nothing was pruned. It now matches 5 archives.')
+    expect(retentionPanel.textContent).not.toContain('Retention apply pruned')
+  })
+
+  it('withholds Apply in the retention confirmation while it re-checks, and when nothing matches any more', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)
+    })
+    await flushPromises()
+    const retentionPanel = container.querySelector('#settings-capacity-panel-retention')!
+    const applyButton = () => Array.from(retentionPanel.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    const confirmButton = () => Array.from(dialog()!.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+
+    await act(async () => { findButton('Plan Retention')!.click() })
+    await flushPromises()
+    let answer: (value: unknown) => void = () => {}
+    apiMock.planArchiveRetention.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    await act(async () => { applyButton().click() })
+    expect(dialog()?.textContent).toContain('Re-checking which archives the saved retention policy would remove')
+    expect(confirmButton().disabled).toBe(true)
+
+    await act(async () => { answer({ generated_at: '', dry_run: true, candidates: [], summary: { candidate_count: 0, pruned_count: 0, failed_count: 0 } }) })
+    await flushPromises()
+    expect(dialog()?.textContent).toContain('The saved retention policy no longer matches any archives. Nothing will be removed.')
+    expect(confirmButton().disabled).toBe(true)
+    await act(async () => { findButton('Cancel')!.click() })
+    expect(apiMock.applyArchiveRetention).not.toHaveBeenCalled()
+  })
+
+  it('names the issues that block Save after switching Access Control Mode to Native OIDC', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const authPanel = container.querySelector('#settings-general-panel-authentication')!
+    await setFieldValue(findSettingSelect(authPanel, 'Access Control Mode')!, 'oidc')
+    await flushPromises()
+
+    expect(findButton('Save pending settings')!.disabled).toBe(true)
+    expect(findButton('Save deployment changes')!.disabled).toBe(true)
+    // The fields the mode switch invalidated were never edited: the banner names them at once.
+    expect(container.querySelector('.settings-errors')?.textContent).toContain('OIDC auth requires an issuer URL.')
+    expect(container.querySelector('.settings-errors')?.textContent).toContain('OIDC auth requires a client ID.')
+    // Inline errors still wait for the operator to reach each field.
+    expect(authPanel.querySelectorAll('.settings-field-error')).toHaveLength(0)
+  })
+
+  it('says Save is blocked while the only issue is in a field still being edited, and shows it on request', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="prometheus" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const promPanel = container.querySelector('#settings-integrations-panel-prometheus')!
+    const urlInput = promPanel.querySelector<HTMLInputElement>('input[aria-label="Prometheus server URL"]')!
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      descriptor?.set?.call(urlInput, 'ftp://bad.example.test')
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }))
+      urlInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(findButton('Save pending settings')!.disabled).toBe(true)
+    // Not shouted while typing, but Save is not blocked silently either.
+    expect(container.querySelector('.settings-errors')).toBeNull()
+    expect(container.textContent).toContain('Save is blocked by 1 issue on this page.')
+    await act(async () => { findButton('Show issues')!.click() })
+    expect(urlInput.getAttribute('aria-invalid')).toBe('true')
+    expect(container.querySelector('.settings-errors')?.textContent).toMatch(/Prometheus server URL/i)
+    expect(container.textContent).not.toContain('Save is blocked by')
+  })
+
   it('reports accurate topbar save status and isolates Reset All Settings in a danger zone', async () => {
     await act(async () => {
       renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="preferences" onDestinationChange={vi.fn()} />)

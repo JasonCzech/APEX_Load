@@ -442,6 +442,19 @@ func runtimeSettingsReportForScenario(scenarioID string, scenario *StoredScenari
 		report.Findings = append(report.Findings, review.Findings...)
 		report.Warnings = append(report.Warnings, review.Warnings...)
 	}
+	// A stored runtime row this build cannot use refuses every run of the
+	// scenario (storedScenarioRuntimeSettingsUsable), so the report blocks
+	// on it rather than reading the scenario without that row.
+	for _, issue := range scenario.RuntimeSettingsIssues {
+		report.Findings = append(report.Findings, RuntimeSettingsFinding{
+			ID:                "stored_runtime_settings_unusable",
+			Scope:             "scenario",
+			Status:            "blocked",
+			Severity:          "blocker",
+			Summary:           fmt.Sprintf("Stored runtime settings cannot be used: %s.", issue),
+			RecommendedAction: "Save the scenario's runtime settings again to replace the rows this controller cannot use.",
+		})
+	}
 	report.StatusCounts = statusCounts
 	report.Findings = uniqueRuntimeSettingsFindings(report.Findings)
 	report.Warnings = uniqueStringsPreserveOrder(report.Warnings)

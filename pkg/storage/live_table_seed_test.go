@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -273,5 +274,75 @@ func TestLiveTableSeedLimitsAndEmptyProducerBinding(t *testing.T) {
 	}
 	if _, err := s.ReadLiveDataPoolSeed(context.Background(), seed.Identity.PoolID, DefaultProjectID, 100, 1); !errors.Is(err, ErrLiveTableLimit) {
 		t.Fatalf("byte bound=%v", err)
+	}
+}
+
+// A save larger than one statement batch keeps every row, its order and its
+// status, and still moves an id that another pool already owns to a derived id.
+func TestSaveLiveTableSnapshotAsPoolBatchesRowsAndRewritesForeignIDs(t *testing.T) {
+	s := newHAFencingStore(t)
+	_, term := liveTableTestFixture(t, s)
+	other := &SharedDataPool{ID: "other-pool", ProjectID: DefaultProjectID, Name: "Other", Schema: map[string]string{"id": "string"}}
+	if err := s.SaveDataPool(other); err != nil {
+		t.Fatal(err)
+	}
+	const total = 1234
+	const foreignEvery = 3
+	for i := 0; i < total; i += foreignEvery {
+		if err := s.SaveDataPoolRow(&SharedDataPoolRow{ID: fmt.Sprintf("row-%05d", i), PoolID: other.ID, Data: map[string]string{"id": "other"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := make([]*SharedDataPoolRow, 0, total)
+	for i := 0; i < total; i++ {
+		status := "available"
+		if i%7 == 0 {
+			status = "disabled"
+		}
+		rows = append(rows, &SharedDataPoolRow{ID: fmt.Sprintf("row-%05d", i), Data: map[string]string{"id": fmt.Sprintf("v%05d", i)}, Status: status})
+	}
+	rows = append(rows, &SharedDataPoolRow{Data: map[string]string{"id": "no-id"}, Status: "available"})
+	result, err := s.SaveLiveTableSnapshotAsPool(context.Background(), LiveTableSnapshotPoolRequest{PoolID: "batched-pool", ProjectID: DefaultProjectID, Name: "Batched", Columns: []string{"id"}, Rows: rows}, term)
+	if err != nil || result == nil || result.Pool == nil {
+		t.Fatalf("save result=%+v err=%v", result, err)
+	}
+	var rowCount int
+	if err := s.db.db.QueryRowContext(context.Background(), `SELECT row_count FROM shared_data_pools WHERE id=?`, "batched-pool").Scan(&rowCount); err != nil || rowCount != len(rows) {
+		t.Fatalf("row_count = %d (%v), want %d", rowCount, err, len(rows))
+	}
+	saved, err := s.ListDataPoolRows("batched-pool")
+	if err != nil || len(saved) != len(rows) {
+		t.Fatalf("saved rows = %d (%v), want %d", len(saved), err, len(rows))
+	}
+	rewritten := 0
+	for i, row := range saved {
+		if row.Data["id"] != rows[i].Data["id"] {
+			t.Fatalf("row %d data = %v, want %v (order lost)", i, row.Data, rows[i].Data)
+		}
+		wantStatus, _ := liveFinalRowStatus(rows[i].Status)
+		if row.Status != wantStatus || row.Version != 1 {
+			t.Fatalf("row %d status/version = %q/%d, want %q/1", i, row.Status, row.Version, wantStatus)
+		}
+		if i == total {
+			if row.ID == "" {
+				t.Fatal("row without an id kept an empty id")
+			}
+			continue
+		}
+		if i%foreignEvery == 0 {
+			if row.ID == rows[i].ID {
+				t.Fatalf("row %d reused id %q owned by another pool", i, row.ID)
+			}
+			rewritten++
+		} else if row.ID != rows[i].ID {
+			t.Fatalf("row %d id = %q, want %q", i, row.ID, rows[i].ID)
+		}
+	}
+	if want := (total + foreignEvery - 1) / foreignEvery; rewritten != want {
+		t.Fatalf("rewritten ids = %d, want %d", rewritten, want)
+	}
+	otherRows, err := s.ListDataPoolRows(other.ID)
+	if err != nil || len(otherRows) != (total+foreignEvery-1)/foreignEvery {
+		t.Fatalf("other pool rows = %d (%v)", len(otherRows), err)
 	}
 }

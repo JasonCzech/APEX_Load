@@ -862,20 +862,10 @@ func maskParameterOverridesSecrets(overrides map[string]dsl.ParameterPatch) map[
 				}
 			}
 		}
-		for _, field := range []*string{
-			patch.FormatDialect,
-			patch.SameLineAs,
-			patch.DataSource,
-			patch.Column,
-			patch.Format,
-			patch.Timezone,
-			patch.Charset,
-			patch.PadChar,
-		} {
-			if field != nil && *field != "" && !isPortableTemplateBinding(*field) && sensitiveEnvValue(*field) {
-				*field = scrub.Redacted
-			}
-		}
+		// The other fields (charset, format, column, data_source...) say how
+		// a value is made, not what it is; the save path never refuses them as
+		// credentials, so a read that masked one by its shape would make
+		// every save of the read refuse its own placeholder.
 	}
 	return out
 }

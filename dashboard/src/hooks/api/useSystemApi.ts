@@ -296,7 +296,12 @@ export function useSystemApi() {
   const captureUsageAccountingSnapshot = useCallback((projectId?: string) => request<UsageAccountingSnapshot>(`/system/usage/snapshots${buildQuery({ project_id: projectId })}`, { method: 'POST' }), [])
   const downloadUsageAccounting = useCallback((projectId?: string) => fetchBlob(`/system/usage/export${buildQuery({ project_id: projectId })}`), [])
   const planArchiveRetention = useCallback(() => request<ArchiveRetentionPlanResponse>('/archives/retention/plan', { method: 'POST' }), [])
-  const applyArchiveRetention = useCallback(() => request<ArchiveRetentionPlanResponse>('/archives/retention/apply', { method: 'POST' }), [])
+  // expectedPlanFingerprint: the confirmed plan's fingerprint; the controller
+  // prunes nothing and answers 409 retention_plan_changed when the plan moved.
+  const applyArchiveRetention = useCallback((expectedPlanFingerprint?: string) => request<ArchiveRetentionPlanResponse>('/archives/retention/apply', {
+    method: 'POST',
+    ...(expectedPlanFingerprint ? { body: JSON.stringify({ expected_plan_fingerprint: expectedPlanFingerprint }) } : {}),
+  }), [])
 
   const getSystemSettings = useCallback(() => request<DashboardSystemSettings>('/system/settings'), [])
 

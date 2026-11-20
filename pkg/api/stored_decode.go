@@ -28,6 +28,8 @@ type storedTestGroup struct {
 	ScriptRuntime      *groupScriptRuntime           `json:"script_runtime,omitempty"`
 	SharedDataSources  []dsl.DataSource              `json:"shared_data_sources,omitempty"`
 	RedactionRules     []engine.RedactionRule        `json:"redaction_rules,omitempty"`
+	// LiteralRuntimeIdentities persists TestGroup.literalRuntimeIdentities.
+	LiteralRuntimeIdentities bool `json:"literal_runtime_identities,omitempty"`
 }
 
 func encodeStoredGroups(groups []TestGroup) any {
@@ -45,6 +47,7 @@ func encodeStoredGroups(groups []TestGroup) any {
 			ScriptRuntime:             cloneGroupScriptRuntime(group.scriptRuntime),
 			SharedDataSources:         cloneDataSources(group.sharedDataSources),
 			RedactionRules:            cloneRedactionRules(group.redactionRules),
+			LiteralRuntimeIdentities:  group.literalRuntimeIdentities,
 		}
 		stored = append(stored, entry)
 	}
@@ -88,6 +91,7 @@ func decodeStoredGroups(value any) []TestGroup {
 		group.scriptRuntime = cloneGroupScriptRuntime(entry.ScriptRuntime)
 		group.sharedDataSources = cloneDataSources(entry.SharedDataSources)
 		group.redactionRules = cloneRedactionRules(entry.RedactionRules)
+		group.literalRuntimeIdentities = entry.LiteralRuntimeIdentities
 		groups = append(groups, group)
 	}
 	return groups

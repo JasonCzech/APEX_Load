@@ -2332,7 +2332,7 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		rootRuntime = revisionSource.RuntimeSettings
 		// A revised plan entry run keeps its plain usernames literal, as
 		// the run it revises did.
-		if revisionSource.ExecutionPlan != nil {
+		if managedTestLiteralRuntimeIdentities(revisionSource) {
 			req.planEntryRuntimeSettings = true
 		}
 	} else if scenario != nil {
@@ -3172,7 +3172,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if !ok {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: script not found: %s", index, group.ScriptID)
 	}
-	if issues := launchReviewGateIssues(script.Script); len(issues) > 0 && !group.preserveJMeterDraft {
+	// Durable import gates block on the stored script. The browser review
+	// policy is a runtime setting a scenario or run row may set, so its gate
+	// is checked on the compiled script once the overrides are applied.
+	if issues := scriptReviewGateIssuesWithBrowserPolicy(script.Script, "launch", false); len(issues) > 0 && !group.preserveJMeterDraft {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 	}
 
@@ -3344,6 +3347,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		stageDriven:                  stageDriven,
 		initialVUsers:                initialVUsers,
 		currentVUsers:                initialVUsers,
+		literalRuntimeIdentities:     group.literalRuntimeIdentities,
 	}
 
 	var authoredDefinition protocol.BrowserAuthoredDefinition
@@ -3488,7 +3492,9 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, runtimeProtectError(fmt.Sprintf("group[%d] runtime_settings", index), fmt.Sprintf("group[%d]: protect group runtime credentials", index), err)
 	}
-	executionRuntimeSettings := mergeRuntimeSettings(protectedRootSettings, protectedGroupSettings)
+	// A scenario root (or plan entry) row's sampled exchange capture applies
+	// to the groups that can capture; a non-HTTP group keeps its own setting.
+	executionRuntimeSettings := mergeRuntimeSettings(withoutUnsupportedInheritedMessageDetail(protectedRootSettings, scriptCopy.Protocol), protectedGroupSettings)
 	if effectiveIterations != nil {
 		executionRuntimeSettings = setRuntimeSettingsIteration(executionRuntimeSettings, *effectiveIterations)
 	}
@@ -3549,6 +3555,9 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			}
 			scriptCopy = *resolved
 		}
+	}
+	if issues := launchReviewGateIssues(&scriptCopy); len(issues) > 0 && !group.preserveJMeterDraft {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 	}
 	if stageDriven && engine.HasAllocatedParameters(&scriptCopy) {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: stage-driven rescaling cannot preserve unique parameter cursors or observer identities; use a fixed population with a planned ramp", index)

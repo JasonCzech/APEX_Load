@@ -3,8 +3,15 @@ import { describe, expect, it } from 'vitest'
 import type { PartialRuntimeSettingsOverride } from '../../types/runtimeSettings'
 import { draftTypedCredentialPaths, scenarioFormRuntimeRows, withoutRedactionMasks } from '../draftCredentialGuard'
 import { planEntryTypedCredentialPaths } from '../executionPlanRuntimeSecrets'
-import { freeTextSecretBearing, hasCredentialShapedText, isCredentialShapedValue } from './protocolCredentialLeaves'
-import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
+import { planEntryRuntimeSecretError } from '../executionPlanRuntimeSecrets'
+import { freeTextSecretBearing, hasCredentialShapedText, isCredentialShapedValue, protocolCredentialFieldPaths } from './protocolCredentialLeaves'
+import {
+  isRuntimeSensitiveEnvKey,
+  isRuntimeSensitiveHeader,
+  isRuntimeSensitiveMetadataName,
+  isRuntimeSensitiveName,
+  isRuntimeSensitivePropertyName,
+} from './runtimeCredentialNames'
 
 interface CredentialVectors {
   plan_rows: { name: string, typed_paths: string[], row: PartialRuntimeSettingsOverride }[]
@@ -146,5 +153,65 @@ describe('runtime credential vectors shared with the server', () => {
         expect(isRuntimeSensitiveName(spelling), spelling).toBe(false)
       }
     }
+  })
+})
+
+// pkg/api runtimeSettingNameCarriesCredential / runtimeMetadataNameCarriesCredential:
+// in a protocol property key or a gRPC metadata name, a bare session or auth
+// word names a session or auth setting, and the server stores such a value
+// as a plain literal (run_restore_runtime_literals_test.go
+// TestRunRestoreKeepsNonCredentialProtocolSettings).
+describe('session and auth setting names in protocol properties and metadata', () => {
+  const jmsRow = {
+    jms: { properties: { Solace_JMS_Authentication_Scheme: 'AUTHENTICATION_SCHEME_BASIC' } },
+    override_fields: ['jms.properties'],
+  } as unknown as PartialRuntimeSettingsOverride
+  const grpcRow = {
+    grpc: { metadata: { 'x-session-affinity': 'blue' } },
+    override_fields: ['grpc.metadata'],
+  } as unknown as PartialRuntimeSettingsOverride
+  const envRow = {
+    env: { SESSION_TIMEOUT_MS: '30000' },
+    override_fields: ['env.SESSION_TIMEOUT_MS'],
+  } as unknown as PartialRuntimeSettingsOverride
+
+  it('narrows bare session and auth words, keeping credential nouns beside them', () => {
+    for (const name of ['Solace_JMS_Authentication_Scheme', 'session.timeout.ms', 'session_id', 'auth_mode', 'tokenUrl']) {
+      expect(isRuntimeSensitivePropertyName(name), name).toBe(false)
+    }
+    for (const name of ['session_token', 'sessionToken', 'auth_token', 'Solace_JMS_SSL_TrustStorePassword', 'SESSION_TOKEN']) {
+      expect(isRuntimeSensitivePropertyName(name), name).toBe(true)
+    }
+    for (const name of ['x-session-affinity', 'x-auth-request-user', 'X-Session-Affinity']) {
+      expect(isRuntimeSensitiveMetadataName(name), name).toBe(false)
+      // An HTTP header keeps the header rule.
+      expect(isRuntimeSensitiveHeader(name), name).toBe(true)
+    }
+    for (const name of ['x-session-token', 'x-session-id', 'X-Session-Id', 'authorization', 'cookie', 'x-rapidapi-key']) {
+      expect(isRuntimeSensitiveMetadataName(name), name).toBe(true)
+    }
+    // A unit after a property word keeps an env name a property.
+    expect(isRuntimeSensitiveEnvKey('SESSION_TIMEOUT_MS')).toBe(false)
+    expect(isRuntimeSensitiveEnvKey('SESSION_TOKEN')).toBe(true)
+  })
+
+  it('still flags real credential names in a plan entry', () => {
+    expect(planEntryTypedCredentialPaths({ grpc: { metadata: { 'x-session-token': 'abc123' } } } as unknown as PartialRuntimeSettingsOverride)).toEqual(['grpc.metadata.x-session-token'])
+    expect(planEntryTypedCredentialPaths({ jms: { properties: { session_token: 'abc123' } } } as unknown as PartialRuntimeSettingsOverride)).toEqual(['jms.properties.session_token'])
+    expect(planEntryTypedCredentialPaths({ grpc: { metadata: { 'x-region': 'blue' } } } as unknown as PartialRuntimeSettingsOverride)).toEqual([])
+  })
+
+  it('accepts the server-accepted names in a plan entry, a draft and Apply to groups', () => {
+    for (const row of [jmsRow, grpcRow, envRow]) {
+      expect(planEntryTypedCredentialPaths(row)).toEqual([])
+      expect(planEntryRuntimeSecretError(row)).toBe('')
+    }
+    expect(draftTypedCredentialPaths([
+      { path: 'group 1', row: jmsRow as unknown as Record<string, unknown> },
+      { path: 'group 2', row: grpcRow as unknown as Record<string, unknown> },
+      { path: 'group 3', row: envRow as unknown as Record<string, unknown> },
+    ])).toEqual([])
+    expect(protocolCredentialFieldPaths(jmsRow, 'jms')).toEqual([])
+    expect(protocolCredentialFieldPaths(grpcRow, 'grpc')).toEqual([])
   })
 })

@@ -526,7 +526,7 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 		// its survivors' once the run resumes.
 		metricsParent = nil
 	}
-	openedStreams, newlyAssigned, touchedTargets, rollback, err := b.applyEvacuationShardAdjustments(executionCtx, metricsParent, tr, test, testID, executionGeneration, requireTestExecutionLease, remainingDuration, steadyElapsed, startPaused, groupByName, clientsByTarget, streamsByTarget, shardsByGroup, nextByGroup, target, runSupervisionToken)
+	openedStreams, newlyAssigned, touchedTargets, rollback, err := b.applyEvacuationShardAdjustments(executionCtx, metricsParent, tr, test, testID, executionGeneration, requireTestExecutionLease, remainingDuration, steadyElapsed, startPaused, groupByName, groups, clientsByTarget, streamsByTarget, shardsByGroup, nextByGroup, target, runSupervisionToken)
 	if err != nil {
 		var uncertain *distributedEvacuationUncertainError
 		if errors.As(err, &uncertain) {
@@ -1324,7 +1324,7 @@ func generatorSupportsEvacuationAssignmentState(snapshot generatorLoadSnapshot) 
 	return snapshot.HeartbeatOK && stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureEvacuationAssignmentStateV1)
 }
 
-func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent context.Context, metricsParent context.Context, tr *TestRunner, managedTest *ManagedTest, testID string, executionGeneration uint64, requireTestExecutionLease bool, remainingDuration time.Duration, steadyElapsed time.Duration, startPaused bool, groups map[string]TestGroup, clients map[string]generatorClient, streams map[string]*generatorrpc.MetricsStream, previousByGroup map[string][]GeneratorShardSummary, nextByGroup map[string][]GeneratorShardSummary, evacuatedTarget string, runSupervisionToken []byte) (map[string]*generatorrpc.MetricsStream, map[string]map[string]struct{}, map[string]struct{}, func() error, error) {
+func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent context.Context, metricsParent context.Context, tr *TestRunner, managedTest *ManagedTest, testID string, executionGeneration uint64, requireTestExecutionLease bool, remainingDuration time.Duration, steadyElapsed time.Duration, startPaused bool, groups map[string]TestGroup, orderedGroups []TestGroup, clients map[string]generatorClient, streams map[string]*generatorrpc.MetricsStream, previousByGroup map[string][]GeneratorShardSummary, nextByGroup map[string][]GeneratorShardSummary, evacuatedTarget string, runSupervisionToken []byte) (map[string]*generatorrpc.MetricsStream, map[string]map[string]struct{}, map[string]struct{}, func() error, error) {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -1494,10 +1494,17 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if err != nil {
 					return fail(fmt.Errorf("stage script %q for evacuation: %w", group.ScriptName, err))
 				}
+				// The id startup staged this group's compiled copy under, so a
+				// second copy of one script is not refused by (or run as) the
+				// first copy a replacement already holds.
+				stagedScriptID, err := distributedGroupStagedScriptID(orderedGroups, groupName, group.ScriptID, contentHash)
+				if err != nil {
+					return fail(fmt.Errorf("stage script %q for evacuation: %w", group.ScriptName, err))
+				}
 				rampUp, rampDown, initStrategy := distributedGroupRuntimeConfig(managedTest, group)
 				rampUp = distributedEvacuationRemainingRamp(rampUp, steadyElapsed)
 				ctx, cancel := context.WithTimeout(parent, b.timeout)
-				_, err = client.DistributeScript(ctx, generatorrpc.Script{ID: group.ScriptID, ExecutionGeneration: executionGeneration, Content: scriptContent, ContentHash: contentHash})
+				_, err = client.DistributeScript(ctx, generatorrpc.Script{ID: stagedScriptID, ExecutionGeneration: executionGeneration, Content: scriptContent, ContentHash: contentHash})
 				cancel()
 				if err != nil {
 					return fail(fmt.Errorf("distribute evacuation script %q to %s: %w", group.ScriptName, shard.Target, err))
@@ -1532,7 +1539,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 					TargetDurationSeconds:     distributedCompatibilityDurationSeconds(remainingDuration),
 					DurationOffset:            steadyElapsed,
 					StartOffset:               remainingGroupStartOffset(groupStartOffsetDuration(group), steadyElapsed),
-					ScriptID:                  group.ScriptID,
+					ScriptID:                  stagedScriptID,
 					ExpectedScriptHash:        contentHash,
 					VUserCount:                int32(shard.VUsers),
 					RampUp:                    rampUp,

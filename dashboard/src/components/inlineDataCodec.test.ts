@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import { validateDatasetReplacement } from './parameterIntegrity'
 import {
+  applyInlineDataCellEdits,
   dataSourceColumns,
   detectInlineDataDelimiter,
   hasHeaderRow,
@@ -10,6 +13,7 @@ import {
   stringifyInlineData,
   stringifyInlineRecords,
   summarizeInlineData,
+  withInlineDataRows,
   trimGoSpace,
   validateInlineData,
 } from './inlineDataCodec'
@@ -359,5 +363,66 @@ describe('inlineDataCodec', () => {
     expect(parseDatasetPaste('"unclosed\nnext', ',')).toEqual([['"unclosed'], ['next']])
     expect(parseDatasetPaste('a,1\nb,2\n', ',')).toEqual([['a', '1'], ['b', '2']])
     expect(parseDatasetPaste('a\t1\nb\t2\n', '\t')).toEqual([['a', '1'], ['b', '2']])
+  })
+})
+
+describe('grid writes keep how a dataset parses', () => {
+  const editCell = (source: ScriptDataSource, row: number, column: number, value: string): ScriptDataSource => {
+    const { columns, rows } = parseInlineData(source)
+    const nextRows = rows.map(cells => [...cells])
+    nextRows[row][column] = value
+    return withInlineDataRows(source, columns, nextRows)
+  }
+
+  it.each([
+    ['auto', { name: 'ds', type: 'csv', delimiter: 'auto', first_row_header: true }],
+    ['unset with a header row', { name: 'ds', type: 'csv', first_row_header: true }],
+  ])('pins the tab delimiter of a %s dataset when a comma-bearing value would tip the sniff', (_label, base) => {
+    const source = { ...base, inline_data: 'name\taddress\nalice\tx' } as ScriptDataSource
+    expect(resolveInlineDataDelimiter(source)).toBe('\t')
+
+    const next = editCell(source, 0, 1, '1 Main St, Apt 2, Springfield, IL')
+    expect(next.delimiter).toBe('tab')
+    expect(parseInlineData(next)).toEqual({ columns: ['name', 'address'], rows: [['alice', '1 Main St, Apt 2, Springfield, IL']] })
+  })
+
+  it('leaves the delimiter alone when the written text reads the same way', () => {
+    const source = { name: 'ds', type: 'csv', delimiter: 'auto', first_row_header: true, inline_data: 'name\taddress\nalice\tx' } as ScriptDataSource
+    const next = editCell(source, 0, 1, 'y')
+    expect(next.delimiter).toBe('auto')
+    expect(next.inline_data).toBe('name\taddress\nalice\ty')
+  })
+
+  it('applies staged cell edits through the dataset check and leaves a refused one out', () => {
+    const script = {
+      name: 'demo',
+      version: '1',
+      protocol: 'http',
+      config: {},
+      actions: [],
+      parameters: [{ name: 'addr', type: 'file', data_source: 'users', column: 'address' }],
+      data_sources: [{ name: 'users', type: 'csv', delimiter: 'auto', first_row_header: true, inline_data: 'name\taddress\nalice\tx\nbob\ty' }],
+    } as unknown as ScriptDefinition
+    const edits = [
+      { sourceIndex: 0, rowIndex: 0, columnIndex: 1, value: 'a, b, c, d' },
+      { sourceIndex: 0, rowIndex: 1, columnIndex: 0, value: 'refuse me' },
+    ]
+
+    // The real check: with the delimiter pinned, the comma-bearing edit keeps every column.
+    const checked = applyInlineDataCellEdits(script, edits.slice(0, 1), validateDatasetReplacement)
+    expect(checked.refused).toEqual([])
+    expect(parseInlineData(checked.script.data_sources![0]).columns).toEqual(['name', 'address'])
+
+    // A refused edit is not written; the others are.
+    const result = applyInlineDataCellEdits(script, edits, (_script, _index, proposed) => {
+      if (parseInlineData(proposed).rows.some(row => row.includes('refuse me'))) throw new Error('Remap these references')
+    })
+    expect(result.refused).toEqual([edits[1]])
+    expect(parseInlineData(result.script.data_sources![0]).rows).toEqual([['alice', 'a, b, c, d'], ['bob', 'y']])
+
+    // Nothing written at all: the same script back.
+    const none = applyInlineDataCellEdits(script, edits.slice(1), () => { throw new Error('refused') })
+    expect(none.script).toBe(script)
+    expect(none.refused).toEqual([edits[1]])
   })
 })

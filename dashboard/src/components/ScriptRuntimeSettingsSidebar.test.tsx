@@ -224,6 +224,38 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     expect(container.querySelector('[data-testid="runtime-help-engine-default"]')).toBeNull()
   })
 
+  it('shows a conditionally sealed field\'s script value with only its credential parts hidden', async () => {
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={{ ...baseScript, config: { ...baseScript.config, base_url: 'https://api.example.test' } }}
+          selectedFieldPath="config.base_url"
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('https://api.example.test')
+    expect(container.querySelector('[data-testid="runtime-help-engine-default"]')).not.toBeNull()
+
+    act(() => {
+      root.render(
+        <ScriptRuntimeSettingsSidebar
+          script={{
+            ...baseScript,
+            config: { ...baseScript.config, http: { proxy: { url: 'http://svc:proxy-pass-do-not-leak@proxy.example.test:8080' } } },
+          }}
+          selectedFieldPath="config.http.proxy.url"
+        />,
+      )
+    })
+    await flushLazyHelp()
+
+    const shown = container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent ?? ''
+    expect(shown).toContain('proxy.example.test:8080')
+    expect(container.textContent).not.toContain('proxy-pass-do-not-leak')
+  })
+
   it('tracks focus and click selection from ScriptRuntimeSettingsView and resets on group switches or untagged controls', async () => {
     function Harness({ script = baseScript }: { script?: ScriptDefinition }) {
       const [activeSection, setActiveSection] = useState<RuntimeSettingsSectionId>('script_config')
@@ -990,7 +1022,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
       },
     )
     expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
-    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Set')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1 key')
 
     await renderDebugHelp(
       'config.kafka.properties',
@@ -1002,7 +1034,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
       },
     )
     expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
-    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Set')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1 key')
 
     await renderDebugHelp(
       'config.soap.namespaces',
@@ -1045,7 +1077,7 @@ describe('ScriptRuntimeSettingsSidebar', () => {
     })
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
     expect(container.querySelector('[data-testid="runtime-help-provenance-chip"]')?.textContent).toBe('Session override')
-    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('Set')
+    expect(container.querySelector('[data-testid="runtime-help-current-value"]')?.textContent).toBe('1 key')
   })
 
   it('supports Apply to session, caution 2-step confirm, replaying disable, and non-overridable explanations in Debug agent mode', async () => {

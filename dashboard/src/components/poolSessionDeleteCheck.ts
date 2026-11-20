@@ -146,6 +146,12 @@ export type DeleteOutcome =
   /** Not deleted: kept (a reason it is not offered) or failed (try again), with what to tell the author. */
   | { outcome: 'kept' | 'failed'; problem: string; message: string }
 
+/** A 4xx answer the server gave about the data pool; a timeout or rate limit is transient, not a refusal. */
+function isRefusal(error: unknown): boolean {
+  const status = (error as { status?: unknown })?.status
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429
+}
+
 /** Who made the data pool: the Move rows attempt in the open dialog, this script edit, or an earlier one. */
 export type PoolMaker = 'dialog' | 'own' | 'handed'
 
@@ -191,8 +197,11 @@ export async function confirmAndDeletePool(
     await deps.deleteDataPool(entry.poolId, expectationOf(entry))
   } catch (error) {
     if ((error as { code?: unknown })?.code === 'data_pool_changed') return notDeleted('kept', CHANGED_PROBLEM)
-    // The server's refusal (something uses it now) is why it stays.
-    return notDeleted('kept', getErrorMessage(error, 'try again'))
+    // Only the server's real refusal (a 4xx: something uses it now) is why it
+    // stays. No answer (a network drop) or a server failure says nothing about
+    // the data pool, so the offer can be checked again.
+    if (isRefusal(error)) return notDeleted('kept', getErrorMessage(error, 'try again'))
+    return notDeleted('failed', `It could not be deleted: ${getErrorMessage(error, 'try again')}`)
   }
   return { outcome: 'deleted' }
 }

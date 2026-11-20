@@ -205,8 +205,10 @@ export function inspectorKeyHeaderRows(rows: readonly InspectorHeaderRow[]): Ins
 }
 
 // Group 3 is the bound value name of {{secret.NAME:field}}: a plain value
-// stored with the secret, shown as sent (never masked).
-const TEMPLATE_REFERENCE = /\{\{\s*([A-Za-z_][\w-]*)\.([A-Za-z0-9_.-]+)(?::([A-Za-z][A-Za-z0-9_]{0,31}))?[^{}]*\}\}/g
+// stored with the secret, shown as sent (never masked). It is taken only when
+// the reference ends right after it, as the engine reads it; anything else
+// under secret. (a malformed field) stays a masked secret value reference.
+const TEMPLATE_REFERENCE = /\{\{\s*([A-Za-z_][\w-]*)\.([A-Za-z0-9_.-]+)(?::([A-Za-z][A-Za-z0-9_]{0,31})(?=\s*\}\}))?[^{}]*\}\}/g
 const ANY_TEMPLATE = /\{\{[^{}]*\}\}/
 
 /**

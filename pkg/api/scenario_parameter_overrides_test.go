@@ -469,8 +469,11 @@ func TestMaskStoredScenarioMasksSensitiveParameterOverrides(t *testing.T) {
 	if vals := *ov["custom_header"].Values; vals[0] != scrub.Redacted || vals[1] != "plain-ok" {
 		t.Fatalf("custom_header Values = %v, want [%s plain-ok]", vals, scrub.Redacted)
 	}
-	if ov["custom_header"].Format == nil || *ov["custom_header"].Format != scrub.Redacted {
-		t.Fatalf("custom_header Format = %v, want %s", ov["custom_header"].Format, scrub.Redacted)
+	// Only values are masked: a non-value field says how values are made,
+	// and the save path never refuses one, so a masked read of it could
+	// not be saved again.
+	if ov["custom_header"].Format == nil || *ov["custom_header"].Format != "Bearer inline-secret" {
+		t.Fatalf("custom_header Format = %v, want it kept as authored", ov["custom_header"].Format)
 	}
 	if vals := *ov["user"].Values; vals[0] != "alice" {
 		t.Fatalf("non-sensitive user Values = %v, want [alice]", vals)

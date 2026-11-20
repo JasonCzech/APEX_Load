@@ -218,3 +218,36 @@ func TestLibraryImportRefusesAListedEnvKeyWithoutAValue(t *testing.T) {
 		})
 	}
 }
+
+// Stored legacy entries of one scenario whose listed-without-value env keys
+// nest (E1 {A, B}, E2 {A}) are accepted back in either order: the update's
+// entries are paired with the stored entries by a full matching, not by the
+// first stored superset.
+func TestExecutionPlanEntryListedEnvAcceptsAReorderOfNestedStoredRows(t *testing.T) {
+	both := json.RawMessage(`{"override_fields":["env.A","env.B"]}`)
+	onlyA := json.RawMessage(`{"override_fields":["env.A"]}`)
+	onlyB := json.RawMessage(`{"override_fields":["env.B"]}`)
+	plan := func(rows ...json.RawMessage) *storage.ExecutionPlan {
+		out := &storage.ExecutionPlan{}
+		for index, row := range rows {
+			out.Entries = append(out.Entries, storage.ExecutionPlanEntry{Order: index, ScenarioID: "scn-1", RuntimeOverrides: row})
+		}
+		return out
+	}
+	existing := plan(both, onlyA)
+	for _, update := range []*storage.ExecutionPlan{plan(both, onlyA), plan(onlyA, both), plan(onlyB, onlyA), plan(onlyA, onlyB)} {
+		if refusal := executionPlanEntryListedEnvWithoutValue(update, existing); refusal != "" {
+			t.Fatalf("update %s refused: %s", update.Entries[0].RuntimeOverrides, refusal)
+		}
+	}
+	// Still one update entry per stored entry: a third entry carrying a
+	// stored key is refused.
+	if refusal := executionPlanEntryListedEnvWithoutValue(plan(onlyA, both, onlyA), existing); !strings.Contains(refusal, "entry 3 (scn-1)") {
+		t.Fatalf("a third entry carrying a stored key = %q, want entry 3 refused", refusal)
+	}
+	// And a stored row cannot gain a key: {A, B} against stored {A, B} and {A}
+	// twice has only one superset for {A, B}.
+	if refusal := executionPlanEntryListedEnvWithoutValue(plan(both, both), existing); !strings.Contains(refusal, "entry 2 (scn-1)") {
+		t.Fatalf("a second {A, B} entry = %q, want entry 2 refused", refusal)
+	}
+}

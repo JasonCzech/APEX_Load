@@ -12,8 +12,33 @@ if [[ "${APEXLOAD_SKIP_PRE_PUSH:-0}" == "1" ]]; then
   exit 0
 fi
 
+# Git exports GIT_DIR (and, in some cases, GIT_WORK_TREE / GIT_INDEX_FILE) to
+# hooks. In a linked worktree GIT_DIR is <repo>/.git/worktrees/<name>, so every
+# git command ci-local.sh starts -- including the temp-directory repositories
+# its Go tests create -- would act on this repository instead (rewriting
+# core.bare and user.* in the shared config, committing on the pushed branch).
+# Clear git's repository-local variables; git rediscovers the repository from
+# the working directory, which git sets to the worktree root for hooks.
+while IFS= read -r git_local_var; do
+  [[ -n "${git_local_var}" ]] && unset "${git_local_var}"
+done < <(git rev-parse --local-env-vars)
+
 repo_root="$(git rev-parse --show-toplevel)"
 cd "${repo_root}"
+
+# ci-local.sh checks the working tree, so say so when the push sends commits
+# other than the checked-out HEAD (for example `git push origin other-branch`).
+# Git passes "<local ref> <local sha> <remote ref> <remote sha>" lines on stdin.
+head_sha="$(git rev-parse --verify --quiet HEAD || true)"
+zero_sha="0000000000000000000000000000000000000000"
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+  [[ -z "${local_ref:-}" || "${local_sha}" == "${zero_sha}" || "${local_ref}" == "(delete)" ]] && continue
+  if [[ "${local_sha}" != "${head_sha}" ]]; then
+    printf 'WARNING: pushing %s (%s), but local CI checks the checked-out tree (HEAD %s), not that ref.\n' \
+      "${local_ref}" "${local_sha:0:12}" "${head_sha:0:12}" >&2
+    printf '         Check out %s before pushing to gate it, or set APEXLOAD_SKIP_PRE_PUSH=1.\n' "${local_ref}" >&2
+  fi
+done
 
 if [[ "${APEXLOAD_PRE_PUSH_FULL:-0}" == "1" ]]; then
   exec ./scripts/ci-local.sh --pre-push --full

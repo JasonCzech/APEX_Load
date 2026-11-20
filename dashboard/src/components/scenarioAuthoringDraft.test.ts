@@ -41,6 +41,13 @@ describe('explicit scenario authoring checkpoints', () => {
     expect(() => assertDraftHasNoInlineCredentials({ env: { KEY: '{{ secret.api_key }}', OTHER: ' {{secret.other}} ' }, token: '{{ secret.token }}' })).not.toThrow()
     expect(() => assertDraftHasNoInlineCredentials({ env: { KEY: 'Bearer {{secret.api_key}}' } })).toThrow()
   })
+  it('retains bound value references ({{secret.NAME:field}}) in env and credential fields', () => {
+    expect(() => assertDraftHasNoInlineCredentials({ env: { DB_USER: '{{secret.CRM_LOGIN:username}}' } })).not.toThrow()
+    expect(() => assertDraftHasNoInlineCredentials({ env: { DB_USER: '{{ secret.CRM_LOGIN:username }}' }, token: '{{secret.CRM_LOGIN:region}}' })).not.toThrow()
+    const form = { name: 'S', groups: [{ name: 'g', script_id: 's', runtimeSettings: { env: { DB_USER: '{{secret.CRM_LOGIN:username}}' }, override_fields: ['env'] } }] }
+    expect(() => assertDraftHasNoInlineCredentials(form)).not.toThrow()
+    expect(() => assertDraftHasNoInlineCredentials({ env: { DB_USER: '{{secret.CRM_LOGIN:user:name}}' } })).toThrow()
+  })
   it('upgrades six-step checkpoints to the scripts-first step order', () => {
     // Version 1 and 2 forms carried the flat runtime mirrors.
     const legacy = (step: string, visited: number) => ({ ...draft(), form: { ...draft().form, ...flatMirrors() }, version: 1, step, visited })

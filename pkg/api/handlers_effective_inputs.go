@@ -64,10 +64,15 @@ func resolveEffectiveInputsProjectID(r *http.Request, store storage.Store) (stri
 			continue
 		}
 		if candidate != resolvedProjectID {
-			if explicitAnchor {
-				return "", http.StatusBadRequest, "group script belongs to a different project"
+			// A script of another project is answered exactly as a missing
+			// one (with a project, the handler reports the group's script
+			// unavailable), so a viewer cannot learn which script ids or ref
+			// keys exist in another project.
+			if !explicitAnchor {
+				return "", http.StatusNotFound, "script not found"
 			}
-			return "", http.StatusBadRequest, "group scripts span multiple projects"
+			hasMissingScript = true
+			continue
 		}
 	}
 

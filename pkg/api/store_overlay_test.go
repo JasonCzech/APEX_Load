@@ -72,6 +72,13 @@ func (o *sqliteStoreOverlay) AbandonAuthoringMutationReceipt(a0 string, a1 strin
 	return o.base().AbandonAuthoringMutationReceipt(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) AbandonCompletedAuthoringMutationReceipt(a0 string) (bool, error) {
+	if fake, ok := o.fake.(interface{ AbandonCompletedAuthoringMutationReceipt(string) (bool, error) }); ok {
+		return fake.AbandonCompletedAuthoringMutationReceipt(a0)
+	}
+	return o.base().AbandonCompletedAuthoringMutationReceipt(a0)
+}
+
 func (o *sqliteStoreOverlay) AbandonConfluencePublication(a0 string, a1 string, a2 string) error {
 	if fake, ok := o.fake.(interface {
 		AbandonConfluencePublication(string, string, string) error

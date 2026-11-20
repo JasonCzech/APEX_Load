@@ -506,7 +506,35 @@ func (c *ApiClient) createTestContext(ctx context.Context, scriptID string, vuse
 		}
 		return "", unconfirmed
 	}
+	if c.RuntimeSettings != nil {
+		// A partial row's value at a path its override_fields do not list is
+		// dropped when the run is stored; the controller names those paths so
+		// the operator learns the value does not apply.
+		var reported struct {
+			IgnoredRuntimeFields []string `json:"ignored_runtime_fields"`
+		}
+		_ = json.Unmarshal(created, &reported)
+		for _, line := range ignoredRuntimeFieldWarnings(reported.IgnoredRuntimeFields) {
+			fmt.Fprintln(os.Stderr, line)
+		}
+	}
 	return test.ID, nil
+}
+
+// ignoredRuntimeFieldWarnings words one warning per path a create response
+// lists in ignored_runtime_fields, each path once.
+func ignoredRuntimeFieldWarnings(paths []string) []string {
+	var lines []string
+	seen := map[string]bool{}
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		lines = append(lines, fmt.Sprintf("warning: the controller ignored the --runtime-overrides value at %s because override_fields does not list it; the run does not use it (add the path to override_fields to apply it)", path))
+	}
+	return lines
 }
 
 // cliCreateTestRequest is the create-test request with the run's runtime

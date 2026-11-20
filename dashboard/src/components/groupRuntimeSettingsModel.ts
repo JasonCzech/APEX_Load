@@ -1,11 +1,9 @@
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import {
-  prepareRuntimeOverrideReader,
   resetOverrideField,
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
-  sameRuntimeValue,
+  runtimeOverrideLeafEdits,
   setOverrideField,
-  upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 
 /** Field keys the Command Center dialog may send, mirroring the backend set. */
@@ -111,13 +109,12 @@ export function reapplyRuntimeEdits(
   edited: ScenarioRuntimeSettingsDraft | undefined,
   latest: ScenarioRuntimeSettingsDraft | undefined,
 ): { draft: ScenarioRuntimeSettingsDraft | undefined; paths: string[] } {
-  const before = prepareRuntimeOverrideReader(upgradeRuntimeDraftToPartial(baseline))
-  const after = prepareRuntimeOverrideReader(upgradeRuntimeDraftToPartial(edited))
-  const removed = before.fields.filter(path => !after.fields.includes(path))
-  const written = after.fields.filter(path => !before.fields.includes(path) || !sameRuntimeValue(before.value(path), after.value(path)))
-  if (removed.length === 0 && written.length === 0) return { draft: latest, paths: [] }
+  // Leaf by leaf: a section the rows list whole (a stored v1 http) is not
+  // written back whole, so another session's sibling edit survives.
+  const { set, reset } = runtimeOverrideLeafEdits(baseline, edited)
+  if (set.length === 0 && reset.length === 0) return { draft: latest, paths: [] }
   let draft = latest
-  for (const path of removed) draft = resetOverrideField(draft, path)
-  for (const path of written) draft = setOverrideField(draft, path, after.value(path))
-  return { draft, paths: [...new Set([...removed, ...written])].sort() }
+  for (const path of reset) draft = resetOverrideField(draft, path)
+  for (const [path, value] of set) draft = setOverrideField(draft, path, value)
+  return { draft, paths: [...new Set([...reset, ...set.map(([path]) => path)])].sort() }
 }

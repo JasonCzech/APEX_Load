@@ -1290,7 +1290,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	// A run created from an execution plan stores plain usernames as typed
 	// (the plan write rule), so restore keeps them literal as
 	// restoreStoredEngineGroupSpecs does.
-	literalIdentities := test.ExecutionPlan != nil
+	literalIdentities := managedTestLiteralRuntimeIdentities(test)
 	protectedRuntimeSettings, rootValues, rootChanged, err := protectStoredRuntimeOverrideSecretsIdentities(test.ID, -1, nil, test.RuntimeSettings, literalIdentities)
 	if err != nil {
 		return fmt.Errorf("protect restored test runtime credentials: %w", err)
@@ -1394,7 +1394,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			InitStrategy:                 group.Initialization,
 			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 			runtimeSecretScope:           test.ID,
-			literalRuntimeIdentities:     test.ExecutionPlan != nil,
+			literalRuntimeIdentities:     literalIdentities,
 			iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
 			linkedRowsSource:             linkedRowsSource,
 			dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
@@ -1502,6 +1502,28 @@ func (tr *TestRunner) persistManagedTestRuntimeRepair(test *ManagedTest) error {
 	return nil
 }
 
+// managedTestLiteralRuntimeIdentities reports whether a run's root runtime
+// row was protected as an execution plan entry's row, whose plain usernames
+// stay literal (protectPlanEntryRuntimeOverrideSecrets). Restore, its compiled
+// snapshot check and Command Center edits all key on it, so they apply the
+// rule creation applied. A run created from a plan has the plan link; a
+// revised copy of one has no link, so its groups carry the rule
+// (TestGroup.literalRuntimeIdentities, stored with each group).
+func managedTestLiteralRuntimeIdentities(test *ManagedTest) bool {
+	if test == nil {
+		return false
+	}
+	if test.ExecutionPlan != nil {
+		return true
+	}
+	for index := range test.Groups {
+		if test.Groups[index].literalRuntimeIdentities {
+			return true
+		}
+	}
+	return false
+}
+
 func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, error) {
 	specs := make([]engine.GroupConfig, 0, len(test.Groups))
 	for index := range test.Groups {
@@ -1558,9 +1580,26 @@ func restoreStoredEngineGroupSpecs(test *ManagedTest) ([]engine.GroupConfig, err
 		// literal it kept stays a literal.
 		// A plan entry's run kept its plain usernames literal at compile
 		// (protectPlanEntryRuntimeOverrideSecrets), so its restore does too.
-		_, projectedRuntimeSecrets, _, err := protectStoredRuleRuntimeOverrideSecrets(test.ID, index, group.script, mergeRuntimeSettings(test.RuntimeSettings, group.RuntimeSettings), false, test.ExecutionPlan != nil)
+		// Creation protects the root row and the group row separately (a
+		// username in one row beside the auth block in the other stays a
+		// literal), so restore classifies each row on its own as well, under
+		// the names creation gave it (root -1, group index).
+		literalIdentities := managedTestLiteralRuntimeIdentities(test)
+		_, projectedRuntimeSecrets, _, err := protectStoredRuleRuntimeOverrideSecrets(test.ID, -1, group.script, test.RuntimeSettings, false, literalIdentities)
+		if err != nil {
+			return nil, fmt.Errorf("group[%d] restore root runtime credentials: %w", index, err)
+		}
+		_, projectedGroupSecrets, _, err := protectStoredRuleRuntimeOverrideSecrets(test.ID, index, group.script, group.RuntimeSettings, false, literalIdentities)
 		if err != nil {
 			return nil, fmt.Errorf("group[%d] restore runtime credentials: %w", index, err)
+		}
+		if len(projectedGroupSecrets) > 0 {
+			if projectedRuntimeSecrets == nil {
+				projectedRuntimeSecrets = make(map[string]string, len(projectedGroupSecrets))
+			}
+			for name, value := range projectedGroupSecrets {
+				projectedRuntimeSecrets[name] = value
+			}
 		}
 		referencedRuntimeSecrets, err := filterReferencedRuntimeSecretValues(group.script, projectedRuntimeSecrets)
 		if err != nil {
@@ -2443,11 +2482,13 @@ func storedGroupsForLockedMarshal(groups []TestGroup) any {
 		stored = append(stored, storedTestGroup{
 			BrowserAuthoredDefinition: group.browserAuthoredDefinition,
 			TestGroup:                 group,
+			ParameterOverrides:        group.ParameterOverrides,
 			RuntimeScript:             group.script,
 			BaseScript:                group.baseScript,
 			ScriptRuntime:             group.scriptRuntime,
 			SharedDataSources:         group.sharedDataSources,
 			RedactionRules:            group.redactionRules,
+			LiteralRuntimeIdentities:  group.literalRuntimeIdentities,
 		})
 	}
 	return stored
