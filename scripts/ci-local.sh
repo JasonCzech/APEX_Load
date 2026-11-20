@@ -774,7 +774,9 @@ step "2/7 Dashboard quality, unit tests & bundle budgets"
     npm ci --ignore-scripts
   fi
   if [[ "${offline}" -eq 0 ]]; then
-    npm audit --audit-level=high
+    # Audit against the public registry, as CI does (it has no .npmrc): a
+    # local .npmrc mirror that is unreachable off the VPN must not block a push.
+    npm audit --audit-level=high --registry=https://registry.npmjs.org/
   fi
   npm run typecheck
   npm run lint
