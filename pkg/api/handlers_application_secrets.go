@@ -170,13 +170,13 @@ func (s *Server) handleApplicationSecretStatus(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	statuses, err := s.applicationSecretStatuses(r.Context(), app, names)
+	statuses, err := s.applicationSecretStatuses(r.Context(), app, secretStatusBaseNames(names))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "application secret status is unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"application_id": app.ID, "project_id": app.ProjectID,
-		"capabilities": s.applicationSecretCapabilities(), "secrets": statuses})
+		"capabilities": s.applicationSecretCapabilities(), "secrets": requestedApplicationSecretStatuses(names, statuses)})
 }
 
 func (s *Server) handleApplicationSecretUsage(w http.ResponseWriter, r *http.Request) {
@@ -375,15 +375,19 @@ func (s *Server) handleRotateApplicationSecret(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "no writable application secret provider is configured")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), projectSecretMutationBudget)
+	defer cancel()
+	before := boundValuesBeforeRotation(ctx, s.applicationSecretStore, storage.ApplicationSecretScopeID(app.ID), name)
+	if status, message := rotationKeptBoundValuesIssue(req.Value, bound, before, "application secret bound values could not be read; retry the rotation"); status != 0 {
+		writeError(w, status, message)
+		return
+	}
 	operationID, err := s.beginRequiredAuditOperation(r, "application_secret.rotate", "application_secret",
 		name, app.ProjectID, map[string]any{"application_id": app.ID})
 	if err != nil {
 		writeProjectSecretAuditUnavailable(w)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), projectSecretMutationBudget)
-	defer cancel()
-	before := boundValuesBeforeRotation(ctx, s.applicationSecretStore, storage.ApplicationSecretScopeID(app.ID), name, bound)
 	metadata, outcome, err := replaceProjectSecretWithBoundValuesReconciliation(ctx, s.applicationSecretStore,
 		storage.ApplicationSecretScopeID(app.ID), name, req.Value, bound, req.ExpectedBoundValuesRevision, secretActorSubject(s, r))
 	status := "success"

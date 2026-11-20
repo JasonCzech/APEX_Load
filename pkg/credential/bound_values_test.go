@@ -1,6 +1,9 @@
 package credential
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -90,6 +93,48 @@ func TestCheckBoundValueName(t *testing.T) {
 	for raw, want := range refused {
 		if _, err := CheckBoundValueName(raw); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("CheckBoundValueName(%q) error = %v; want it to mention %q", raw, err, want)
+		}
+	}
+}
+
+// The dashboard applies the same bound value name policy before it submits
+// (dashboard/src/components/secretBoundValues.ts). This table, read by both
+// suites, pins the two to one answer per name.
+func TestBoundValueNameParityTable(t *testing.T) {
+	path := filepath.Join("testdata", "bound_value_names.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Comment string `json:"comment"`
+		Names   []struct {
+			Name    string `json:"name"`
+			Allowed *bool  `json:"allowed"`
+		} `json:"names"`
+	}
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	update := os.Getenv("APEXLOAD_UPDATE_BOUND_VALUE_NAMES") == "1"
+	for index, entry := range table.Names {
+		_, err := CheckBoundValueName(entry.Name)
+		allowed := err == nil
+		if update {
+			table.Names[index].Allowed = &allowed
+			continue
+		}
+		if entry.Allowed == nil || *entry.Allowed != allowed {
+			t.Errorf("%q: table says allowed=%v, CheckBoundValueName says %v (%v)", entry.Name, entry.Allowed, allowed, err)
+		}
+	}
+	if update {
+		encoded, err := json.MarshalIndent(table, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(encoded, '\n'), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -272,30 +272,40 @@ func (s *Server) secretProviderFailure(ctx context.Context, binding scriptSecret
 	if tr == nil || len(names) == 0 || binding.Refused {
 		return nil
 	}
-	type lookup func(context.Context, string) (string, error)
+	type lookup func(context.Context, string) (string, secretstore.Metadata, error)
 	lookups := make([]lookup, 0, 2)
 	if binding.ApplicationID != "" && tr.applicationSecretStore != nil {
 		scope := storage.ApplicationSecretScopeID(binding.ApplicationID)
-		lookups = append(lookups, func(ctx context.Context, name string) (string, error) {
-			value, _, err := tr.applicationSecretStore.Get(ctx, scope, name)
-			return value, err
+		lookups = append(lookups, func(ctx context.Context, name string) (string, secretstore.Metadata, error) {
+			return tr.applicationSecretStore.Get(ctx, scope, name)
 		})
 	}
 	if projectID := binding.ProjectID; tr.projectSecretStore != nil && strings.TrimSpace(projectID) != "" {
-		lookups = append(lookups, func(ctx context.Context, name string) (string, error) {
-			value, _, err := tr.projectSecretStore.Get(ctx, projectID, name)
-			return value, err
+		lookups = append(lookups, func(ctx context.Context, name string) (string, secretstore.Metadata, error) {
+			return tr.projectSecretStore.Get(ctx, projectID, name)
 		})
 	}
 	budget, cancel := engine.WithSecretResolutionBudget(ctx)
 	defer cancel()
 	for _, name := range names {
+		// A bound value key (NAME:field) is read from its secret's row, as
+		// the resolver read it: the first scope holding a usable NAME
+		// answers, and when that row lacks the field the key is a genuine
+		// miss, never a provider failure (nor a later scope's field).
+		lookupName, field, bound := name, "", false
+		if base, boundField, isBound, err := engine.ParseSecretReferenceKey(name); err == nil && isBound {
+			lookupName, field, bound = base, boundField, true
+		}
+	layers:
 		for _, get := range lookups {
 			lookupCtx, lookupCancel := context.WithTimeout(budget, 5*time.Second)
-			value, err := get(lookupCtx, name)
+			value, metadata, err := get(lookupCtx, lookupName)
 			lookupCancel()
 			switch {
 			case err == nil && engine.IsUsableResolvedSecretValue(value):
+				if bound && !metadata.HasBoundValue(field) {
+					break layers
+				}
 				return errSecretResolutionInconsistent
 			case err != nil && !errors.Is(err, secretstore.ErrNotFound):
 				return err

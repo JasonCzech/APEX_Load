@@ -361,3 +361,13 @@ describe('headerRowsFromText, maskInspectorRows and maskedFieldNote', () => {
       .toBe('1 field is hidden here. Copy as cURL includes client-masked values; server-redacted values ([REDACTED]) remain redacted in exports (Copy as cURL / Download HAR).')
   })
 })
+
+describe('bound value references', () => {
+  it('show a {{secret.NAME:field}} value as a plain bound value, not a masked secret', () => {
+    expect(authoredValueSource('{{secret.CRM_LOGIN:username}}')).toEqual({
+      kind: 'parameter', label: 'Bound value CRM_LOGIN:username', detail: '{{secret.CRM_LOGIN:username}}',
+    })
+    // The secret value itself in the same field still masks it.
+    expect(authoredValueSource('{{secret.CRM_LOGIN:username}}:{{secret.CRM_LOGIN}}').kind).toBe('secret')
+  })
+})

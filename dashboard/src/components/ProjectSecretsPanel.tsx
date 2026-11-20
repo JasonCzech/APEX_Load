@@ -12,6 +12,7 @@ import SecretBoundValuesEditor from './SecretBoundValuesEditor'
 import {
   boundValueDrafts,
   boundValueDraftsIssue,
+  boundValueRepeatingSecretValueIssue,
   sameBoundValues,
   secretBoundValueReference,
   toBoundValues,
@@ -19,6 +20,7 @@ import {
 } from './secretBoundValues'
 import './ProjectSecretsPanel.css'
 import { formatDateTime } from '../utils/dateTime'
+import { copyTextToClipboard } from '../utils/clipboardUtils'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 
@@ -33,7 +35,7 @@ interface Props {
 }
 
 /** A secret's plain bound values, each with a button that copies its script reference. */
-function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetadata; onCopied: (reference: string) => void }) {
+function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetadata; onCopied: (reference: string, copied: boolean) => void }) {
   if (!secret.bound_values?.length) return null
   return <ul className="project-secret-bound-values" aria-label={`Bound values of ${secret.name}`}>{secret.bound_values.map(item => {
     const reference = secretBoundValueReference(secret.name, item.name)
@@ -45,7 +47,7 @@ function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetad
         title={`Copy ${reference}`}
         aria-label={`Copy reference ${reference}`}
         onClick={() => {
-          void navigator.clipboard?.writeText(reference).then(() => onCopied(reference), () => undefined)
+          void copyTextToClipboard(reference).then(copied => onCopied(reference, copied))
         }}
       >
         Copy reference
@@ -295,7 +297,7 @@ export default function ProjectSecretsPanel({
     if (secrets.some(secret => secret.name === normalizedNewName && (!applicationId || sourceScopeByName[secret.name] === 'application'))) return 'This secret already exists. Use Rotate to replace its value.'
     return ''
   }, [newName, normalizedNewName, secrets, applicationId, sourceScopeByName])
-  const newBoundValuesIssue = boundValueDraftsIssue(newBoundValues, normalizedNewName)
+  const newBoundValuesIssue = boundValueDraftsIssue(newBoundValues, normalizedNewName, newValue)
   const overridesProjectSecret = Boolean(applicationId && normalizedNewName && sourceScopeByName[normalizedNewName] === 'project')
 
   const reconcileSecretOutcome = async (pending: SecretReconciliation): Promise<boolean> => {
@@ -400,11 +402,17 @@ export default function ProjectSecretsPanel({
     }
   }
 
+  // The problem with a rotation's bound values, or '': the ones being edited,
+  // or else the stored ones it keeps, which its new value may not repeat.
+  const rotationBoundValuesIssue = (secret: ProjectSecretMetadata): string => rotateBoundValues
+    ? boundValueDraftsIssue(rotateBoundValues, secret.name, rotateValue)
+    : boundValueRepeatingSecretValueIssue(secret.bound_values || [], rotateValue)
+
   const rotateSecret = async (name: string): Promise<boolean> => {
     const secret = secrets.find(candidate => candidate.name === name)
     const usage = usageByName[name]
     if (activeMutationRef.current || !secret?.writable || !rotateValue || !canRotate || !writable || !replaceSupported || ((usage?.consumer_count || 0) > 1 && !rotationAcknowledged)) return false
-    if (rotateBoundValues && boundValueDraftsIssue(rotateBoundValues, name)) return false
+    if (rotationBoundValuesIssue(secret)) return false
     // Bound values ride along only when they changed; otherwise rotation keeps them.
     const nextBoundValues = rotateBoundValues ? toBoundValues(rotateBoundValues) : null
     const boundChange = nextBoundValues && !sameBoundValues(nextBoundValues, secret.bound_values)
@@ -523,11 +531,23 @@ export default function ProjectSecretsPanel({
   const editBoundDirty = Boolean(editBoundName && editedSecret && !sameBoundValues(toBoundValues(editBoundValues), editedSecret.bound_values))
   const rotatedSecret = secrets.find(candidate => candidate.name === rotateName)
   const rotateBoundDirty = Boolean(rotateBoundValues && rotatedSecret && !sameBoundValues(toBoundValues(rotateBoundValues), rotatedSecret.bound_values))
+  const rotateIssue = rotatedSecret ? rotationBoundValuesIssue(rotatedSecret) : ''
   const draftDirty = Boolean(newName.trim() || newValue || rotateValue || toBoundValues(newBoundValues).length || editBoundDirty || rotateBoundDirty)
   const draftDirtyRef = useRef(draftDirty)
   draftDirtyRef.current = draftDirty
   const saveDraftRef = useRef<() => Promise<boolean>>(async () => false)
   saveDraftRef.current = async () => {
+    // Bound values alone cannot be saved: a new secret needs its name and
+    // value, and a rotation its new value. Say so and stay, rather than
+    // reporting a save that dropped them.
+    if (toBoundValues(newBoundValues).length > 0 && !(normalizedNewName && newValue)) {
+      setError('Enter the secret name and value to create it with these bound values, or discard the draft.')
+      return false
+    }
+    if (rotateBoundDirty && !rotateValue) {
+      setError(`Enter a new value to rotate ${rotateName} with these bound values, or change them with Edit bound values instead.`)
+      return false
+    }
     if ((newName.trim() || newValue) && !(await createSecret())) return false
     if (rotateName && rotateValue && !(await rotateSecret(rotateName))) return false
     if (editBoundDirty && !(await saveBoundValues(editBoundName))) return false
@@ -625,7 +645,10 @@ export default function ProjectSecretsPanel({
                       : applicationId ? 'No assigned script references' : 'Unused vault entry'}
                   </span>
                   {secret.created_by && <span>Created by {secret.created_by}</span>}
-                  <SecretBoundValueList secret={secret} onCopied={reference => setMessage(`Copied ${reference}.`)} />
+                  <SecretBoundValueList
+                    secret={secret}
+                    onCopied={(reference, copied) => setMessage(copied ? `Copied ${reference}.` : `Could not copy to the clipboard. The reference is ${reference}.`)}
+                  />
                   {(usageByName[secret.name]?.consumers.length || 0) > 0 && (
                     <details>
                       <summary>Consumers</summary>
@@ -666,7 +689,7 @@ export default function ProjectSecretsPanel({
                       >
                         <summary>Change bound values too</summary>
                         {rotateBoundValues && (
-                          <SecretBoundValuesEditor value={rotateBoundValues} onChange={setRotateBoundValues} secretName={secret.name} disabled={Boolean(busyName)} />
+                          <SecretBoundValuesEditor value={rotateBoundValues} onChange={setRotateBoundValues} secretName={secret.name} secretValue={rotateValue} disabled={Boolean(busyName)} />
                         )}
                       </details>
                     )}
@@ -691,7 +714,7 @@ export default function ProjectSecretsPanel({
                       type="button"
                       onClick={() => { void rotateSecret(secret.name) }}
                       disabled={!secret.writable || !canRotate || !writable || !replaceSupported || !rotateValue || Boolean(busyName) || ((usageByName[secret.name]?.consumer_count || 0) > 1 && !rotationAcknowledged)
-                        || Boolean(rotateBoundValues && boundValueDraftsIssue(rotateBoundValues, secret.name))}
+                        || Boolean(rotateIssue)}
                     >
                       {busyName === secret.name ? 'Rotating…' : 'Rotate'}
                     </button>
@@ -709,6 +732,7 @@ export default function ProjectSecretsPanel({
                     >
                       Cancel
                     </button>
+                    {rotateBoundValues === null && rotateIssue && <p className="settings-error-inline project-secret-rotate-issue" role="alert">{rotateIssue}</p>}
                   </div>
                 ) : editBoundName === secret.name ? (
                   <div className="project-secret-rotate">
@@ -836,7 +860,7 @@ export default function ProjectSecretsPanel({
           </button>
           {boundValuesSupported && (
             <div className="project-secret-create-bound">
-              <SecretBoundValuesEditor value={newBoundValues} onChange={setNewBoundValues} secretName={normalizedNewName} disabled={Boolean(busyName)} />
+              <SecretBoundValuesEditor value={newBoundValues} onChange={setNewBoundValues} secretName={normalizedNewName} secretValue={newValue} disabled={Boolean(busyName)} />
             </div>
           )}
         </div>
