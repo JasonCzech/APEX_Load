@@ -1270,7 +1270,12 @@ function AppShell({
       canManageProjects ||
       (canViewAudit && hasEffectiveOp(effectiveAccessResources, "view_system")));
   const currentViewHash =
-    view.page === "access" || view.page === "settings" || view.page === "shared-assets"
+    view.page === "access" ||
+    view.page === "settings" ||
+    view.page === "shared-assets" ||
+    view.page === "monitoring" ||
+    view.page === "fleet" ||
+    view.page === "schedules"
       ? viewToLocationHash(view)
       : "";
   const accessPolicySummaryActive = canAccessSecurityPolicies && (
@@ -3984,6 +3989,7 @@ function AppShell({
                   onScheduleForDate={navigateToScheduleForDate}
                   activeCategoryId={monitorCategoryForView(view)}
                   onCategoryChange={navigateToMonitorCategory}
+                  currentHash={currentViewHash}
                   fleetEventSignal={fleetEventSignal}
                 />
               )}

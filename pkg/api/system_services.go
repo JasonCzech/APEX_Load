@@ -68,28 +68,46 @@ func (s *Server) systemServices(r *http.Request) SystemServicesResponse {
 		})
 	}
 
+	generatorNameCounts := make(map[string]int, len(inventory.Generators))
 	for _, generator := range inventory.Generators {
 		name := generator.GeneratorID
 		if name == "" {
 			name = generator.Target
 		}
+		generatorNameCounts[name]++
+	}
+
+	for _, generator := range inventory.Generators {
+		name := generator.GeneratorID
+		if name == "" {
+			name = generator.Target
+		}
+		serviceID := "generator:" + name
+		sharedID := generatorNameCounts[name] > 1 && generator.Target != "" && generator.Target != name
+		if sharedID {
+			serviceID = serviceID + "@" + generator.Target
+		}
+		metadata := map[string]any{
+			"role":               "generator",
+			"region":             generator.Region,
+			"available_capacity": generator.AvailableCapacity,
+			"active_vusers":      generator.ActiveVUsers,
+			"capacity_state":     generator.CapacityState,
+			"drain_state":        generator.DrainState,
+			"health_score":       generator.HealthScore,
+		}
+		if sharedID {
+			metadata["shared_generator_id"] = true
+		}
 		services = append(services, SystemServiceEntry{
-			ID:      "generator:" + name,
-			Name:    name,
-			Kind:    "backend",
-			Status:  generator.Status,
-			Address: generator.Target,
-			Version: generator.Version,
-			Source:  "generator_inventory",
-			Metadata: map[string]any{
-				"role":               "generator",
-				"region":             generator.Region,
-				"available_capacity": generator.AvailableCapacity,
-				"active_vusers":      generator.ActiveVUsers,
-				"capacity_state":     generator.CapacityState,
-				"drain_state":        generator.DrainState,
-				"health_score":       generator.HealthScore,
-			},
+			ID:       serviceID,
+			Name:     name,
+			Kind:     "backend",
+			Status:   generator.Status,
+			Address:  generator.Target,
+			Version:  generator.Version,
+			Source:   "generator_inventory",
+			Metadata: metadata,
 		})
 	}
 

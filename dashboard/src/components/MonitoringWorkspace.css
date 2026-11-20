@@ -1,6 +1,8 @@
 .monitoring-grid[data-active-category="telemetry"],
 .monitoring-grid[data-active-category="fleet"],
 .monitoring-grid[data-active-category="alerts"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.monitoring-grid .monitor-card-full { grid-column: 1 / -1; }
+.monitor-refresh-btn { margin-left: auto; }
 .monitoring-grid[data-active-category="telemetry"] .monitor-scroll-area { max-height: none; overflow: visible; }
 .monitoring-grid[data-active-category="telemetry"] .monitor-warning-list { background: var(--bg-secondary); border-color: var(--border); }
 .monitor-build-heading { margin: 8px 0; color: var(--text-secondary); font-size: 12px; font-weight: 700; }

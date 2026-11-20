@@ -6,7 +6,7 @@ import { thresholdAlertMetricLabel } from '../thresholdAlerts'
 import { incidentHealth, type Incident, type IncidentResponse, type IncidentHealth } from './thresholdIncidentModel'
 import { formatDateTime } from '../utils/dateTime'
 
-export default function ThresholdIncidentPanel({ projectId, canManage, onSelectTest, onHealth }: { projectId?: string; canManage: boolean; onSelectTest?: (id: string) => void; onHealth: (health: IncidentHealth) => void }) {
+export default function ThresholdIncidentPanel({ projectId, canManage, onSelectTest, onHealth, currentHash }: { projectId?: string; canManage: boolean; onSelectTest?: (id: string) => void; onHealth: (health: IncidentHealth) => void; currentHash?: string }) {
  const [data, setData] = useState<IncidentResponse | null>(null)
  const [error, setError] = useState<string | null>(null)
  const [busy, setBusy] = useState(false)
@@ -65,7 +65,7 @@ export default function ThresholdIncidentPanel({ projectId, canManage, onSelectT
   {error && <p role="alert">{error} Previously loaded incidents may be stale.</p>}
   {ackError && <p role="alert">{ackError}</p>}
   <div className="monitor-workflow-actions">
-   {canManage && <a className="btn btn-secondary btn-sm" href={settingsHref('thresholds')}>Configure policies</a>}
+   {canManage && <a className="btn btn-secondary btn-sm" href={settingsHref('thresholds', currentHash)}>Configure policies</a>}
    <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !projectId} onClick={() => void load()}>{busy ? 'Refreshing history…' : 'Refresh history'}</button>
   </div>
   <section className="monitor-incident-history" aria-labelledby="shared-sla-incident-history">

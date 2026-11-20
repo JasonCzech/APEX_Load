@@ -16,7 +16,7 @@ import { request } from '../hooks/apiClient'
 
 // canView says the session may list the project's connections (its editors
 // and administrators); others are not asked for a list the controller refuses.
-interface Props { projectId?: string; canManage?: boolean; canView?: boolean; summaryOnly?: boolean; canApprovePrivateNetworks?: boolean }
+interface Props { projectId?: string; canManage?: boolean; canView?: boolean; summaryOnly?: boolean; canApprovePrivateNetworks?: boolean; currentHash?: string }
 
 const emptyDraft = (): ELKConnectionInput => ({
   name: '', description: '', enabled: false, endpoint: '', index_pattern: '', timestamp_field: '@timestamp',
@@ -45,7 +45,7 @@ export default function ELKConnectionsCard(props: Props) {
   return <ELKConnectionEditor key={props.projectId || 'none'} {...props} />
 }
 
-function ELKConnectionEditor({ projectId, canManage = false, canView = true, summaryOnly = false, canApprovePrivateNetworks = false }: Props) {
+function ELKConnectionEditor({ projectId, canManage = false, canView = true, summaryOnly = false, canApprovePrivateNetworks = false, currentHash }: Props) {
   const api = useELKConnectionsApi()
   const [connections, setConnections] = useState<ELKConnection[]>([])
   const [editing, setEditing] = useState<ELKConnection | null>(null)
@@ -145,7 +145,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
     </div>)}
     {inspection.error && <p role="alert">{inspection.error}</p>}
     <ElasticInspectionResult operation={inspection.operation} onCancel={() => void inspection.cancel()} />
-    {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('elk-capture')}>Manage Elastic connections</a>}
+    {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('elk-capture', currentHash)}>Manage Elastic connections</a>}
     {canManage && !summaryOnly && !editorOpen && <button type="button" className="btn btn-primary" onClick={() => { resetDraft(); setEditorOpen(true); setNotice('') }}>Add ELK connection</button>}
     {canManage && !summaryOnly && editorOpen && <section aria-label="ELK connection editor"><fieldset className="capture-editor" disabled={busy}>
       <h3>{editing ? `Edit ${editing.name}` : 'Add ELK connection'}</h3>

@@ -8,7 +8,7 @@ import { formatDateTime } from '../utils/dateTime'
 
 // access says whether the session may read the deployment-wide graphs (the
 // controller's view_global_observers); they are not asked for otherwise.
-export default function MonitoringEvidenceCard({ canManage, access = 'allowed' }: { canManage: boolean; access?: 'allowed' | 'denied' | 'loading' }) {
+export default function MonitoringEvidenceCard({ canManage, access = 'allowed', currentHash }: { canManage: boolean; access?: 'allowed' | 'denied' | 'loading'; currentHash?: string }) {
   const [minutes, setMinutes] = useState(60)
   const [data, setData] = useState<PrometheusGraphsResponse | null>(null)
   const [error, setError] = useState('')
@@ -30,12 +30,12 @@ export default function MonitoringEvidenceCard({ canManage, access = 'allowed' }
   useEffect(() => { setData(null); void refresh(); return invalidate }, [refresh, invalidate])
   const points = data?.graphs.flatMap(graph => graph.series.flatMap(series => series.values)).filter(point => Number.isFinite(point.value)) || []
   const latest = points.reduce((value, point) => Math.max(value, point.timestamp_ms || Date.parse(point.timestamp) || 0), 0)
-  return <section className="monitor-card monitor-evidence" aria-labelledby="monitor-evidence-title">
+  return <section className="monitor-card monitor-evidence" data-card-id="target-evidence" aria-labelledby="monitor-evidence-title">
     <div className="monitor-header"><h3 id="monitor-evidence-title">Datasource evidence</h3></div>
     <div className="monitor-body">
       <p>Deployment-wide Prometheus metrics. APM traces and collector snapshots have separate delivery checks below.</p>
       {access === 'denied' ? <p className="monitor-status-note">Deployment-wide metrics are shown to workspace-wide viewers and administrators.</p> : <>
-      <div className="monitor-workflow-actions"><label>Metric timeframe<select value={minutes} onChange={event => setMinutes(Number(event.target.value))}><option value={15}>Last 15 minutes</option><option value={60}>Last hour</option><option value={1440}>Last 24 hours</option></select></label><button type="button" className="btn btn-secondary btn-sm" disabled={busy || access !== 'allowed'} onClick={() => void refresh()}>{busy ? 'Querying…' : 'Refresh evidence'}</button>{canManage && <a href={settingsHref('prometheus')}>Configure datasource</a>}</div>
+      <div className="monitor-workflow-actions"><label>Metric timeframe<select value={minutes} onChange={event => setMinutes(Number(event.target.value))}><option value={15}>Last 15 minutes</option><option value={60}>Last hour</option><option value={1440}>Last 24 hours</option></select></label><button type="button" className="btn btn-secondary btn-sm" disabled={busy || access !== 'allowed'} onClick={() => void refresh()}>{busy ? 'Querying…' : 'Refresh evidence'}</button>{canManage && <a className="related-link" href={settingsHref('prometheus', currentHash)}>Configure datasource</a>}</div>
       {error && <p role="alert">{error} Previously loaded samples may be stale.</p>}
       <p role="status">{busy || access === 'loading' ? 'Checking datasource…' : !data ? 'Datasource unavailable' : !data.enabled || !data.configured ? 'Datasource not enabled or configured' : !points.length ? 'Configured; no samples returned in this timeframe' : `${points.length.toLocaleString()} samples returned · Latest sample ${formatDateTime(latest, { seconds: true })}`}</p>
       {data && <p className="monitor-status-note">Query completed {formatDateTime(data.generated_at, { seconds: true })}. Refresh to check for newer data.</p>}

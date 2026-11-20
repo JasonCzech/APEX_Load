@@ -22,6 +22,7 @@ import EmptyState from './ux/EmptyState'
 interface Props {
   projectId?: string
   canManage?: boolean
+  currentHash?: string
 }
 
 function approvalPill(state: string): string {
@@ -74,7 +75,7 @@ function emptyDraft(): Draft {
 	return withDraftBaseline({ scenario_id: '', start_local: '', end_local: '', timezone: tz, generators: '', vusers: '', pool_id: '' })
 }
 
-export default function TimeslotsPanel({ projectId, canManage = false }: Props) {
+export default function TimeslotsPanel({ projectId, canManage = false, currentHash }: Props) {
   const api = useCapacityApi()
   const { listScenarios } = useScriptApi()
   const [scenarios, setScenarios] = useState<{ id: string; name: string }[]>([])
@@ -379,7 +380,7 @@ export default function TimeslotsPanel({ projectId, canManage = false }: Props) 
 
   return (
     <div className="pp-panel">
-      <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling')}>Schedule defaults</a> · <a href={settingsHref('allocations')}>Capacity commitments and standing allocations</a></nav>
+      <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling', currentHash)}>Schedule defaults</a> · <a href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a></nav>
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
           {timeslots.length} reservation{timeslots.length === 1 ? '' : 's'} — scheduled capacity windows with approval. Standing allocations are managed separately in Settings.
@@ -419,7 +420,7 @@ export default function TimeslotsPanel({ projectId, canManage = false }: Props) 
                   {slot.requested_capacity?.generators ? <span>{slot.requested_capacity.generators} gen</span> : null}
                   {/* Pool names and settings are an administrator's; others see that the slot is pool-scoped. */}
                   {slot.requested_capacity?.pool_id ? canManage
-                    ? <a className="pp-pill pp-pill-muted" href={settingsHref('pools', window.location.hash, slot.requested_capacity.pool_id)}>pool: {poolName(slot.requested_capacity.pool_id)}</a>
+                    ? <a className="pp-pill pp-pill-muted" href={settingsHref('pools', currentHash, slot.requested_capacity.pool_id)}>pool: {poolName(slot.requested_capacity.pool_id)}</a>
                     : <span className="pp-pill pp-pill-muted" title={`Fleet pool ${slot.requested_capacity.pool_id}`}>in a fleet pool</span> : null}
                   {slot.conflict_summary ? <span>{slot.conflict_summary}</span> : null}
                 </div>
