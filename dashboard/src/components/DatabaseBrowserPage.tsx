@@ -215,7 +215,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
         <nav className="database-browser-tables" aria-label="Tables">
           <label>
             Find a table
-            <input className="settings-input" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Table or domain" />
+            <input className="settings-input" type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Table or domain" />
           </label>
           {groups.map(group => (
             <div key={group.domain} className="database-browser-domain">
