@@ -210,8 +210,8 @@ func TestPlanArchiveRetentionPruneHonorsDisabledSetting(t *testing.T) {
 		Status:  "COMPLETE",
 		Archive: &storage.RunArchiveRecord{TestID: "old", ArchivePath: "/archives/old", CompletedAt: now.Add(-365 * 24 * time.Hour)},
 	}})
-	if len(candidates) != 0 {
-		t.Fatalf("candidates = %#v, want none while retention disabled", candidates)
+	if candidates == nil || len(candidates) != 0 {
+		t.Fatalf("candidates = %#v, want non-nil empty slice while retention disabled", candidates)
 	}
 }
 
@@ -433,5 +433,109 @@ func TestArchiveRetentionPlanFingerprintIgnoresOrder(t *testing.T) {
 	}
 	if archiveRetentionPlanFingerprint([]ArchivePruneCandidate{a}, nil) == archiveRetentionPlanFingerprint([]ArchivePruneCandidate{a, b}, nil) {
 		t.Fatal("fingerprint must change when the candidate set changes")
+	}
+}
+
+func TestArchiveRetentionPlanAndChangedApplySerializeEmptyCandidatesSlice(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore returned error: %v", err)
+	}
+	defer store.Close()
+	if err := store.SaveProject(&storage.Project{ID: "project-a", Name: "Project A", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
+	archiveRoot := t.TempDir()
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", archiveRoot)
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		var req *http.Request
+		if body != "" {
+			req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		} else {
+			req = httptest.NewRequest(http.MethodPost, path, nil)
+		}
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, req)
+		return resp
+	}
+
+	assertEmptyCandidatesJSON := func(t *testing.T, label, raw string) {
+		t.Helper()
+		if !strings.Contains(raw, `"candidates":[]`) || strings.Contains(raw, `"candidates":null`) {
+			t.Fatalf("%s body = %s, want non-null empty candidates array", label, raw)
+		}
+	}
+
+	// Default settings have archive retention disabled; /plan must still serialize "candidates":[] rather than null.
+	disabledPlanResp := post("/api/v1/archives/retention/plan", "")
+	if disabledPlanResp.Code != http.StatusOK {
+		t.Fatalf("disabled plan status = %d body=%s", disabledPlanResp.Code, disabledPlanResp.Body.String())
+	}
+	assertEmptyCandidatesJSON(t, "disabled plan", disabledPlanResp.Body.String())
+
+	// Enable retention with zero tests and verify /plan also serializes "candidates":[].
+	enabled := server.runner.GetSystemSettings()
+	enabled.ArchiveRetention = ArchiveRetentionSettings{Enabled: true, DefaultRetentionDays: 1}
+	if _, err := server.runner.UpdateSystemSettings(enabled); err != nil {
+		t.Fatalf("UpdateSystemSettings returned error: %v", err)
+	}
+	zeroTestsPlanResp := post("/api/v1/archives/retention/plan", "")
+	if zeroTestsPlanResp.Code != http.StatusOK {
+		t.Fatalf("zero-tests plan status = %d body=%s", zeroTestsPlanResp.Code, zeroTestsPlanResp.Body.String())
+	}
+	assertEmptyCandidatesJSON(t, "enabled zero-tests plan", zeroTestsPlanResp.Body.String())
+
+	// Add an expired archive to obtain a non-empty plan fingerprint, then disable retention before apply triggers 409 retention_plan_changed.
+	completedAt := time.Now().UTC().Add(-48 * time.Hour)
+	dir := filepath.Join(archiveRoot, "expired-one")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"test_id":"expired-one"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	record := &storage.RunArchiveRecord{TestID: "expired-one", ArchiveBackend: archiveBackendFilesystem, ArchivePath: dir, ManifestPath: filepath.Join(dir, "manifest.json"), CompletedAt: completedAt}
+	if err := store.SaveTest(&storage.TestRecord{ID: "expired-one", Name: "expired-one", Status: "COMPLETE", ProjectID: "project-a", StartTime: completedAt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveRunArchive(record); err != nil {
+		t.Fatal(err)
+	}
+	server.runner.mu.Lock()
+	server.runner.tests["expired-one"] = &ManagedTest{ID: "expired-one", Name: "expired-one", Status: "COMPLETE", ProjectID: "project-a", Archive: record}
+	server.runner.mu.Unlock()
+
+	activePlanResp := post("/api/v1/archives/retention/plan", "")
+	if activePlanResp.Code != http.StatusOK {
+		t.Fatalf("active plan status = %d body=%s", activePlanResp.Code, activePlanResp.Body.String())
+	}
+	var activePlan ArchiveRetentionPlanResponse
+	if err := json.Unmarshal(activePlanResp.Body.Bytes(), &activePlan); err != nil {
+		t.Fatal(err)
+	}
+	if activePlan.Summary.CandidateCount != 1 || activePlan.PlanFingerprint == "" {
+		t.Fatalf("activePlan = %#v, want 1 candidate and fingerprint", activePlan)
+	}
+
+	disabled := server.runner.GetSystemSettings()
+	disabled.ArchiveRetention.Enabled = false
+	if _, err := server.runner.UpdateSystemSettings(disabled); err != nil {
+		t.Fatalf("UpdateSystemSettings returned error: %v", err)
+	}
+
+	changedResp := post("/api/v1/archives/retention/apply", `{"expected_plan_fingerprint":"`+activePlan.PlanFingerprint+`"}`)
+	if changedResp.Code != http.StatusConflict {
+		t.Fatalf("changed apply status = %d, want 409 body=%s", changedResp.Code, changedResp.Body.String())
+	}
+	assertEmptyCandidatesJSON(t, "409 retention_plan_changed", changedResp.Body.String())
+	var changed ArchiveRetentionPlanChangedResponse
+	if err := json.Unmarshal(changedResp.Body.Bytes(), &changed); err != nil {
+		t.Fatal(err)
+	}
+	if changed.Code != archiveRetentionPlanChangedCode || changed.Plan.Summary.CandidateCount != 0 {
+		t.Fatalf("409 body = %#v, want retention_plan_changed with candidate_count=0", changed)
 	}
 }

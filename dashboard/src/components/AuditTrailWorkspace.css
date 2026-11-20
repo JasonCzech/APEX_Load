@@ -1,0 +1,101 @@
+.audit-trail-workspace {
+  display: grid;
+  gap: 12px;
+}
+
+.audit-trail-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.audit-trail-header-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.audit-trail-header-copy h4 {
+  color: var(--text-primary);
+  font-size: 14px;
+  margin: 0;
+}
+
+.audit-trail-header-copy p {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.audit-trail-filter-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  align-items: end;
+  gap: 10px;
+}
+
+.audit-trail-filter-form label,
+.audit-trail-search-bar label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.audit-trail-filter-form label span,
+.audit-trail-search-bar label span {
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: var(--label-tracking, 0.05em);
+  text-transform: var(--label-case, uppercase);
+}
+
+.audit-trail-filter-form input,
+.audit-trail-filter-form select,
+.audit-trail-search-bar input {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 7px 10px;
+}
+
+.audit-trail-filter-form input:focus,
+.audit-trail-filter-form select:focus,
+.audit-trail-search-bar input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.audit-trail-filter-form input[aria-invalid='true'] {
+  border-color: var(--danger-border);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger-border) 20%, transparent);
+}
+
+.audit-trail-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.audit-trail-search-bar {
+  display: grid;
+  grid-template-columns: minmax(220px, 420px);
+}
+
+.audit-trail-date-error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 600;
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SETTINGS_DESTINATIONS, settingsDestination, settingsHref, settingsOwner, settingsPageDestination, workspaceHref } from './settingsNavigation'
+import { returnToOriginLabel } from './returnToOriginLabel'
 import { destinationForValidationIssue, destinationPersistenceMode } from './settingsPageNavigation'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 
@@ -35,8 +36,12 @@ describe('settings task navigation', () => {
     expect(view).toMatchObject({ page: 'settings', setting: 'pools', resourceId: 'pool/a & b', returnTo: origin })
     expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
   })
-  it('rejects external return destinations', () => {
+  it('rejects external return destinations and preserves cross-owner Settings/Access/Shared assets returns', () => {
     expect(parseAppViewFromHash('#/settings?setting=grafana&returnTo=https%3A%2F%2Fevil.test')).toEqual({ page: 'settings', setting: 'grafana' })
+    expect(settingsHref('authentication', '#/settings?setting=platform&projectId=p')).toBe('#/access?setting=authentication&returnTo=%23%2Fsettings%3Fsetting%3Dplatform%26projectId%3Dp&projectId=p')
+    expect(settingsHref('grafana', '#/access?setting=authentication&projectId=p')).toBe('#/settings?setting=grafana&returnTo=%23%2Faccess%3Fsetting%3Dauthentication%26projectId%3Dp&projectId=p')
+    // Same-owner hops do not attach self-referential returnTo chains.
+    expect(settingsHref('features', '#/access?setting=authentication&projectId=p')).toBe('#/access?setting=features&projectId=p')
   })
   it('round trips alert monitoring routes', () => {
     expect(parseAppViewFromHash(viewToLocationHash({ page: 'monitoring', category: 'alerts' }))).toEqual({ page: 'monitoring', category: 'alerts' })
@@ -107,5 +112,12 @@ describe('operational workspace handoffs', () => {
        'Connections',
      ])
      expect(destinationForValidationIssue({ section: 'general' }).id).toBe('platform')
+   })
+
+   it('formats shared returnTo origin labels consistently', () => {
+     expect(returnToOriginLabel('#/repository?projectId=p')).toBe('Return to repository')
+     expect(returnToOriginLabel('#/settings?setting=platform')).toBe('Return to Settings')
+     expect(returnToOriginLabel('#/access?accessView=accounts')).toBe('Return to Access')
+     expect(returnToOriginLabel('#/dashboard?projectId=p')).toBe('Return to originating workflow')
    })
  })

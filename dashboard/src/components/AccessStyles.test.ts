@@ -26,7 +26,7 @@ function ruleReceipt(tree: Root) {
   return rules
 }
 
-const consumers = ['AccessPage', 'AccessNavigation', 'AccessIssuedKeyModal', 'AccessUsagePanel', 'AuditEventTable', 'CapacityCommitments', 'FeatureAccessPanel']
+const consumers = ['AccessPage', 'AccessNavigation', 'AccessIssuedKeyModal', 'AccessUsagePanel', 'AuditEventTable', 'AuditTrailWorkspace', 'CapacityCommitments', 'FeatureAccessPanel', 'RolePermissionsSimulator']
 
 describe('access stylesheet ownership and preservation', () => {
   it('preserves the original scoped declarations, media contexts and rule order', async () => {
@@ -41,7 +41,7 @@ describe('access stylesheet ownership and preservation', () => {
     // when keyboard focus outlines moved to the shared --focus-ring token.
     // @ts-expect-error Style contracts run in Node; application sources omit Node types.
     const { createHash } = await import('node:crypto')
-    expect(createHash('sha256').update(JSON.stringify(ruleReceipt(css))).digest('hex')).toBe('99ead86f9bb95678dfa5a970070cb8b2aa9fc913986a79a41773076718407614')
+    expect(createHash('sha256').update(JSON.stringify(ruleReceipt(css))).digest('hex')).toBe('c138217dd9b6179f98c049f0217bc157ca1497cdc007f519d51027801a9ef13a')
     css.walkRules(rule => { expect(rule.selectors.every(selector => /^\.access-[a-z0-9-]+(?:$|[^a-z0-9-])/i.test(selector))).toBe(true) })
   })
 

@@ -7,11 +7,25 @@ import {
   DashboardAuditEvent, DashboardAuditEventFilter, DashboardServiceAccount,
   DashboardUser, DashboardUserRoleBinding, DashboardUserRoleScopeType, UsageAccountingBucket,
 } from '../types'
+import type { AccessView } from './accessDestinations'
 import {
   AccessTab, SortDirection, SortState, PurposePreset, ServiceAccountForm,
-  UserBindingForm, ActivityFilterForm, UserSortField, AccountSortField,
+  UserBindingForm, ActivityFilterForm, AuditTrailFilterForm, UserSortField, AccountSortField,
   ActivitySortField, UsageSortField,
 } from './accessTypes'
+
+export function emptyAuditTrailFilter(domainID = '', projectID = ''): AuditTrailFilterForm {
+  return {
+    actorSubject: '',
+    actorType: '',
+    domainID,
+    projectID,
+    action: '',
+    status: '',
+    createdAfter: '',
+    createdBefore: '',
+  }
+}
 
 export const PURPOSE_PRESETS: PurposePreset[] = [
   {
@@ -87,6 +101,7 @@ export const SCOPE_OPTIONS = [
 export const ROLE_LABELS: Record<string, string> = {
   viewer: 'Viewer',
   editor: 'Editor',
+  ci_runner: 'CI Runner',
   project_admin: 'Project Admin',
   system_admin: 'System Admin',
 }
@@ -145,6 +160,37 @@ export function preferredTab(canUseUsers: boolean, canManageServiceAccounts: boo
   if (canManageServiceAccounts) return 'service_accounts'
   if (canViewUserActivity) return 'activity'
   return 'users'
+}
+
+export function normalizePermittedAccessView(
+  view: AccessView,
+  {
+    canUseUsers,
+    canManageUserLifecycle,
+    canManageServiceAccounts,
+    canViewUserActivity,
+  }: {
+    canUseUsers: boolean
+    canManageUserLifecycle: boolean
+    canManageServiceAccounts: boolean
+    canViewUserActivity: boolean
+  },
+): AccessView {
+  if (view === 'users') {
+    if (canUseUsers) return 'users'
+  } else if (view === 'onboard') {
+    if (canManageUserLifecycle) return 'onboard'
+    if (canUseUsers) return 'users'
+  } else if (view === 'accounts' || view === 'create-account') {
+    if (canManageServiceAccounts) return view
+  } else if (view === 'review') {
+    if (canViewUserActivity && canManageUserLifecycle) return 'review'
+    if (canViewUserActivity) return 'events'
+  } else if (view === 'events' || view === 'usage') {
+    if (canViewUserActivity) return view
+  }
+  const fallbackTab = preferredTab(canUseUsers, canManageServiceAccounts, canViewUserActivity)
+  return fallbackTab === 'service_accounts' ? 'accounts' : fallbackTab === 'activity' ? 'events' : 'users'
 }
 
 export function presetByID(id: string): PurposePreset {
@@ -384,7 +430,7 @@ export function initialUserBindingDrafts(projects: Project[], domains: Domain[],
 
 export function userBindingDraftFromBinding(binding: DashboardUserRoleBinding): UserBindingForm {
   return {
-    id: binding.id,
+    id: binding.id || bindingSignature(binding),
     bindingID: binding.id,
     scopeType: binding.scope_type,
     scopeID: binding.scope_id || '',

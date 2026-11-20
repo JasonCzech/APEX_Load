@@ -1,11 +1,13 @@
 import './Access.css'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useApi } from '../hooks/useApi'
 import type { Domain, Project, DashboardAuditEventFilter, DashboardUserActivityResponse } from '../types'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { csvBlob, activityDateError } from './accessReporting'
 import { formatDurationSeconds, formatNumber, formatTimestamp } from './accessUtils'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 
 type Filter = { project: string; domain: string; actor: string; after: string; before: string }
 /** The parent keys this report by workspace so a scope change discards pending results and filters. */
@@ -14,11 +16,15 @@ export default function AccessUsagePanel({
   domains,
   activeProject,
   activeDomain,
+  canQuery = true,
+  onFilterSummaryChange,
 }: {
   projects: Project[]
   domains: Domain[]
   activeProject?: Project | null
   activeDomain?: Domain | null
+  canQuery?: boolean
+  onFilterSummaryChange?: (summary: string) => void
 }) {
   const api = useApi()
   const initial = {
@@ -38,8 +44,34 @@ export default function AccessUsagePanel({
   const [exporting, setExporting] = useState(false)
   const [sort, setSort] = useState<'user' | 'runs' | 'vusers' | 'duration' | 'seconds'>('seconds')
   const [ascending, setAscending] = useState(false)
+  const baseId = useId().replace(/:/g, '')
+  const dateErrorId = `${baseId}-usage-date-error`
+  const usageCaptionId = `${baseId}-usage-caption`
+  const runsCaptionId = `${baseId}-usage-runs-caption`
   const validation = activityDateError(draft.after, draft.before)
   useEffect(() => {
+    if (!onFilterSummaryChange) return
+    const parts: string[] = []
+    if (filter.domain) {
+      parts.push(`Domain: ${domains.find(domain => domain.id === filter.domain)?.name || filter.domain}`)
+    }
+    if (filter.project) {
+      parts.push(`Project: ${projects.find(project => project.id === filter.project)?.name || filter.project}`)
+    }
+    if (filter.actor.trim()) {
+      parts.push(`Actor: ${filter.actor.trim()}`)
+    }
+    if (filter.after || filter.before) {
+      parts.push(`${filter.after || 'Any start'} to ${filter.before || 'Any end'}`)
+    }
+    onFilterSummaryChange(parts.length > 0 ? parts.join(' · ') : 'All recorded activity')
+  }, [domains, filter.actor, filter.after, filter.before, filter.domain, filter.project, onFilterSummaryChange, projects])
+  useEffect(() => {
+    if (!canQuery) {
+      setData(null)
+      setError('')
+      return
+    }
     let cancelled = false
     setData(null)
     setError('')
@@ -64,7 +96,7 @@ export default function AccessUsagePanel({
     return () => {
       cancelled = true
     }
-  }, [api, filter, page, revision])
+  }, [api, canQuery, filter, page, revision])
   const rows = [...(data?.usage.by_user || [])].sort((a, b) => {
     const values = {
       user: (a.key || '').localeCompare(b.key || ''),
@@ -128,7 +160,15 @@ export default function AccessUsagePanel({
         active elapsed time; VUser seconds is configured VUsers × active duration, not billed usage. A run is
         attributed to its starter, then creator; otherwise it is unattributed.
       </p>
-      <div className="access-table-toolbar">
+      <form
+        className="access-table-toolbar"
+        aria-label="Usage filters"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!validation) apply(draft)
+        }}
+      >
         <label>
           <span>Usage domain</span>
           <select
@@ -165,6 +205,9 @@ export default function AccessUsagePanel({
             value={draft.actor}
             onChange={(event) => setDraft({ ...draft, actor: event.target.value })}
             placeholder="Subject or unattributed"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
           />
         </label>
         <label>
@@ -173,6 +216,8 @@ export default function AccessUsagePanel({
             type="datetime-local"
             value={draft.after}
             onChange={(event) => setDraft({ ...draft, after: event.target.value })}
+            aria-invalid={validation ? 'true' : 'false'}
+            aria-describedby={validation ? dateErrorId : undefined}
           />
         </label>
         <label>
@@ -181,13 +226,15 @@ export default function AccessUsagePanel({
             type="datetime-local"
             value={draft.before}
             onChange={(event) => setDraft({ ...draft, before: event.target.value })}
+            aria-invalid={validation ? 'true' : 'false'}
+            aria-describedby={validation ? dateErrorId : undefined}
           />
         </label>
-        <button className="btn btn-primary" disabled={!!validation} onClick={() => apply(draft)}>
+        <button className="btn btn-primary" type="submit" disabled={!!validation}>
           Apply usage filters
         </button>
-      </div>
-      {validation && <p role="alert">{validation}</p>}
+      </form>
+      {validation && <p id={dateErrorId} role="alert">{validation}</p>}
       <p>
         Applied scope:{' '}
         {domains.find((domain) => domain.id === filter.domain)?.name || 'All authorized domains'} /{' '}
@@ -197,23 +244,23 @@ export default function AccessUsagePanel({
       </p>
       {error ? (
         <p role="alert">
-          {error} <button onClick={() => setRevision((value) => value + 1)}>Retry usage</button>
+          {error} <button type="button" onClick={() => setRevision((value) => value + 1)}>Retry usage</button>
         </p>
       ) : !data ? (
-        <p role="status">Loading usage…</p>
+        <LoadingState inline what="usage" />
       ) : (
         <>
           <div className="access-panel-header">
             <p>
               {data.usage.totals.run_count} matching runs · As of {formatTimestamp(data.usage.generated_at)}
             </p>
-            <button className="btn btn-secondary" disabled={exporting} onClick={() => void exportUsage()}>
+            <button className="btn btn-secondary" type="button" disabled={exporting} onClick={() => void exportUsage()}>
               Export usage CSV
             </button>
           </div>
-          <div className="access-table-wrap">
+          <div className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={usageCaptionId}>
             <table className="access-data-table access-usage-table">
-              <caption className="sr-only">Usage by user</caption>
+              <caption id={usageCaptionId} className="sr-only">Usage by user</caption>
               <thead>
                 <tr>
                   {(
@@ -227,8 +274,9 @@ export default function AccessUsagePanel({
                   ).map(([key, label]) => (
                     <th
                       key={key}
+                      scope="col"
                       className="sortable"
-                      aria-sort={sort === key ? (ascending ? 'ascending' : 'descending') : 'none'}
+                      aria-sort={sort === key ? (ascending ? 'ascending' : 'descending') : undefined}
                     >
                       <button
                         type="button"
@@ -248,6 +296,7 @@ export default function AccessUsagePanel({
                   <tr key={row.key || 'unattributed'}>
                     <td>
                       <button
+                        type="button"
                         className="access-row-primary"
                         aria-label={`Show runs for ${row.key || 'unattributed'}`}
                         onClick={() => {
@@ -269,17 +318,18 @@ export default function AccessUsagePanel({
             </table>
           </div>
           {!rows.length && (
-            <p role="status">No runs match these filters. Clear the actor or broaden the creation dates.</p>
+            <EmptyState compact title="No runs match these filters." hint="Clear the actor or broaden the creation dates." />
           )}
           <h4>Matching runs</h4>
-          <div className="access-table-wrap" data-table-pagination="off">
+          <div className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={runsCaptionId}>
             <table className="access-data-table">
+              <caption id={runsCaptionId} className="sr-only">Matching runs</caption>
               <thead>
                 <tr>
-                  <th>Run</th>
-                  <th>Actor</th>
-                  <th>Created</th>
-                  <th>Status</th>
+                  <th scope="col">Run</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -301,11 +351,11 @@ export default function AccessUsagePanel({
             </table>
           </div>
           <nav aria-label="Usage run pagination" className="access-pagination">
-            <button className="btn btn-secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            <button className="btn btn-secondary" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
               Previous runs
             </button>
             <span>Page {page + 1}</span>
-            <button className="btn btn-secondary" disabled={!data.has_more} onClick={() => setPage(page + 1)}>
+            <button className="btn btn-secondary" type="button" disabled={!data.has_more} onClick={() => setPage(page + 1)}>
               Next runs
             </button>
           </nav>

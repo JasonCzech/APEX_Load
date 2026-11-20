@@ -40,8 +40,8 @@ describe('SharedAssetsPage', () => {
     container.remove()
     window.location.hash = ''
   })
-  const render = async (props: { section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind; permissions?: SharedAssetsPermissions; activeProject?: Project | null } = {}) => {
-    await act(async () => root.render(<SharedAssetsPage activeProject={'activeProject' in props ? props.activeProject : project} applications={applications} section={props.section} resourceId={props.resourceId} kind={props.kind} permissions={props.permissions ?? editor} />))
+  const render = async (props: { section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind; returnTo?: string; currentHash?: string; permissions?: SharedAssetsPermissions; activeProject?: Project | null } = {}) => {
+    await act(async () => root.render(<SharedAssetsPage activeProject={'activeProject' in props ? props.activeProject : project} applications={applications} section={props.section} resourceId={props.resourceId} kind={props.kind} returnTo={props.returnTo} currentHash={props.currentHash} permissions={props.permissions ?? editor} />))
   }
   const propsOf = (name: string) => JSON.parse(container.querySelector(`[data-testid="${name}"]`)!.getAttribute('data-props')!) as Record<string, unknown>
 
@@ -122,5 +122,28 @@ describe('SharedAssetsPage', () => {
     await render({ activeProject: null })
     expect(container.textContent).toContain('Select a project to see what its scripts and scenarios share.')
     expect(container.querySelector('[data-testid="test-data"]')).toBeNull()
+  })
+
+  it('shows origin-specific return links, preserves them across section switches, and drops invalid targets', async () => {
+    await render({ section: 'secrets', returnTo: '#/access?accessView=users&projectId=project-1', currentHash: '#/shared-assets?section=secrets&projectId=project-2' })
+    const accessReturn = container.querySelector<HTMLAnchorElement>('.shared-assets-return a')
+    expect(accessReturn?.textContent).toBe('Return to Access')
+    expect(accessReturn?.getAttribute('href')).toBe('#/access?accessView=users&projectId=project-1')
+    const dataLink = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Shared assets"] a')]
+      .find(link => link.textContent === 'Test data')
+    expect(dataLink?.getAttribute('href')).toContain('returnTo=%23%2Faccess')
+    expect(dataLink?.getAttribute('href')).toContain('projectId=project-2')
+
+    await render({ section: 'secrets', returnTo: '#/settings?setting=platform' })
+    expect(container.querySelector('.shared-assets-return a')?.textContent).toBe('Return to Settings')
+
+    await render({ section: 'secrets', returnTo: '#/repository?setting=domains' })
+    expect(container.querySelector('.shared-assets-return a')?.textContent).toBe('Return to repository')
+
+    await render({ section: 'secrets', returnTo: '#/shared-assets?section=test-data' })
+    expect(container.querySelector('.shared-assets-return')).toBeNull()
+
+    await render({ section: 'secrets', returnTo: 'https://evil.example' })
+    expect(container.querySelector('.shared-assets-return')).toBeNull()
   })
 })

@@ -5,7 +5,13 @@ import type { Domain } from '../types'
 import type { DomainFeaturePolicy, DomainFeatureState } from '../types/domainFeatures'
 import { useRepositoryApi } from '../hooks/api/useRepositoryApi'
 import { getErrorMessage } from '../utils/errorUtils'
+import type { DomainFeaturesSummary } from './accessHelpCatalog'
 import { destinationTitle } from './settingsNavigation'
+import { confirmAction } from './ux/confirmAction'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
+
+export type { DomainFeaturesSummary }
 
 export interface FeatureAccessController {
   save: () => Promise<boolean>
@@ -16,6 +22,7 @@ interface Props {
   domains: Domain[]
   initialDomainId?: string
   onDirtyChange?: (dirty: boolean) => void
+  onSummaryChange?: (summary: DomainFeaturesSummary) => void
 }
 
 type FeatureFilter = 'all' | 'enabled' | 'disabled'
@@ -32,20 +39,22 @@ function effectiveEnabled(feature: DomainFeatureState, disabled: Set<string>, by
   return true
 }
 
-const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function FeatureAccessPanel({ domains, initialDomainId, onDirtyChange }, ref) {
+const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function FeatureAccessPanel({ domains, initialDomainId, onDirtyChange, onSummaryChange }, ref) {
   const api = useRepositoryApi()
-  const [domainId, setDomainId] = useState(initialDomainId || domains[0]?.id || '')
+  const initialDomain = initialDomainId || domains[0]?.id || ''
+  const [domainId, setDomainId] = useState(initialDomain)
   const [policy, setPolicy] = useState<DomainFeaturePolicy | null>(null)
   const [disabledIds, setDisabledIds] = useState<string[]>([])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FeatureFilter>('all')
   const [categoryFilter, setCategoryFilter] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => Boolean(initialDomain))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [failedDomainId, setFailedDomainId] = useState('')
   const [notice, setNotice] = useState('')
+  const featuresCaptionId = `${useId().replace(/:/g, '')}-domain-features-caption`
 
-  const domainLockedHintId = useId()
   const dirty = policy !== null && JSON.stringify([...disabledIds].sort()) !== JSON.stringify([...(policy?.disabled_feature_ids || [])].sort())
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
 
@@ -61,6 +70,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
     if (!nextDomainId) return
     setLoading(true)
     setError('')
+    setFailedDomainId('')
     setNotice('')
     try {
       const next = await api.getDomainFeatures(nextDomainId)
@@ -70,6 +80,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
     } catch (loadError: unknown) {
       setPolicy(null)
       setDisabledIds([])
+      setFailedDomainId(nextDomainId)
       setError(getErrorMessage(loadError, 'Unable to load feature access policy'))
     } finally {
       setLoading(false)
@@ -82,6 +93,8 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
     if (domainId) return
     setPolicy(null)
     setDisabledIds([])
+    setError('')
+    setFailedDomainId('')
   }, [domainId])
 
   const save = async () => {
@@ -135,6 +148,50 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
   }
   const enabledCount = policy?.features.filter(effective).length || 0
   const totalCount = policy?.features.length || 0
+  const disabledCount = Math.max(0, totalCount - enabledCount)
+  const selectedDomainName = domains.find(domain => domain.id === domainId)?.name || ''
+  const loadingEffective = loading || (Boolean(domainId) && policy?.domain_id !== domainId && failedDomainId !== domainId)
+  const handleDomainSelect = async (nextDomainId: string) => {
+    if (nextDomainId === domainId) return
+    if (dirty && !(await confirmAction(
+      `Discard unsaved feature policy changes for ${selectedDomainName || domainId || 'this domain'} and switch domains?`,
+      {
+        title: 'Discard unsaved domain policy changes',
+        confirmLabel: 'Discard and switch',
+        destructive: true,
+      },
+    ))) {
+      return
+    }
+    setDomainId(nextDomainId)
+  }
+  const handleResetToDefaults = async () => {
+    if (disabledIds.length === 0) return
+    if (!(await confirmAction(
+      `Re-enable all ${disabledIds.length} disabled feature${disabledIds.length === 1 ? '' : 's'} for ${selectedDomainName || domainId || 'this domain'}? Save the policy afterward to apply.`,
+      {
+        title: 'Reset domain features to defaults',
+        confirmLabel: 'Reset to defaults',
+        destructive: true,
+      },
+    ))) {
+      return
+    }
+    setDisabledIds([])
+    setNotice('')
+    setError('')
+  }
+  useEffect(() => {
+    onSummaryChange?.({
+      domainId,
+      domainName: selectedDomainName,
+      enabledCount,
+      totalCount,
+      disabledCount,
+      dirty,
+      loading: loadingEffective,
+    })
+  }, [dirty, disabledCount, domainId, enabledCount, loadingEffective, onSummaryChange, selectedDomainName, totalCount])
   const categoryNames = new Map((policy?.categories || []).map(category => [category.id, category.name]))
   const categoryOrder = new Map((policy?.categories || []).map((category, index) => [category.id, index]))
   const rows = (policy?.features || [])
@@ -152,17 +209,31 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
           </div>
           <strong>{enabledCount} / {totalCount}</strong>
         </div>
-        <div className="access-table-toolbar">
-          <label>
+        <form
+          className="access-table-toolbar"
+          role="search"
+          aria-label="Search and filter domain features"
+          onSubmit={event => event.preventDefault()}
+        >
+          <label data-setting-field="features.domain">
             <span>Domain</span>
-            <select aria-label="Feature policy domain" value={domainId} onChange={event => setDomainId(event.target.value)} disabled={dirty || loading || saving} aria-describedby={dirty ? domainLockedHintId : undefined} title={dirty ? 'Save or discard your changes to switch domain' : undefined}>
+            <select aria-label="Feature policy domain" value={domainId} onChange={event => { void handleDomainSelect(event.target.value) }} disabled={loadingEffective || saving}>
               {domains.map(domain => <option key={domain.id} value={domain.id}>{domain.name}</option>)}
             </select>
-            {dirty && <small id={domainLockedHintId} className="setting-desc">Save or discard your changes to switch domain.</small>}
           </label>
           <label>
             <span>Search</span>
-            <input type="search" autoComplete="off" aria-label="Search domain features" value={query} onChange={event => setQuery(event.target.value)} placeholder="name, key, description" />
+            <input
+              type="search"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-label="Search domain features"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder="name, key, description"
+            />
           </label>
           <label>
             <span>Category</span>
@@ -179,14 +250,14 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
               <option value="disabled">Disabled</option>
             </select>
           </label>
-        </div>
-        {loading && <p className="new-test-inline-note" role="status">Loading feature policy…</p>}
+        </form>
+        {loading && <LoadingState inline what="feature policy" className="new-test-inline-note" />}
         {error && <div className="settings-inline-actions" role="alert"><span className="settings-error-inline">{error}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>Reload</button></div>}
         {notice && <p className="settings-success-inline" role="status">{notice}</p>}
         {policy && (
-          <div className="access-table-wrap feature-access-table-wrap" data-table-pagination="off">
+          <div className="access-table-wrap feature-access-table-wrap" data-table-pagination="off" data-setting-field="features.toggle" tabIndex={0} role="region" aria-labelledby={featuresCaptionId}>
             <table className="access-data-table feature-access-table">
-              <caption className="sr-only">Domain features</caption>
+              <caption id={featuresCaptionId} className="sr-only">Domain features</caption>
               <thead><tr>{['Feature', 'Category', 'Key', 'Depends on', 'Status', 'Allow'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
               <tbody>{rows.map(feature => {
                 const enabled = effective(feature)
@@ -207,7 +278,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
                 )
               })}</tbody>
             </table>
-            {!rows.length && <div className="access-empty-state"><strong>No features match these filters</strong><span>Clear the search or choose a broader category or status.</span></div>}
+            {!rows.length && <EmptyState compact title="No features match these filters." hint="Clear the search or choose a broader category or status." />}
           </div>
         )}
       </div>
@@ -215,7 +286,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
       <div className="settings-inline-actions">
         <button type="button" className="btn btn-primary" disabled={!dirty || saving} onClick={() => void save()}>{saving ? 'Saving…' : `Save ${destinationTitle('features').toLowerCase()}`}</button>
         <button type="button" className="btn btn-secondary" disabled={!dirty || saving} onClick={discard}>Discard</button>
-        <button type="button" className="btn btn-ghost" disabled={saving || disabledIds.length === 0} onClick={() => { setDisabledIds([]); setNotice(''); setError('') }}>Reset to Defaults</button>
+        <button type="button" className="btn btn-ghost" disabled={saving || disabledIds.length === 0} onClick={() => { void handleResetToDefaults() }}>Reset to defaults</button>
       </div>
     </div>
   )

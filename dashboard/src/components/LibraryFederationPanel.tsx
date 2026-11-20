@@ -550,7 +550,7 @@ export default function LibraryFederationPanel({ projects = EMPTY_PROJECTS, appl
         <label className="project-redaction-rule-field">
           <span>Auth Method</span>
           <select className="settings-select" value={draft.auth_method} onChange={event => editDraft(prev => ({ ...prev, auth_method: event.target.value }))} disabled={loading}>
-            <option value="service_account">Service Account</option>
+            <option value="service_account">Service account</option>
             <option value="none">None</option>
           </select>
         </label>

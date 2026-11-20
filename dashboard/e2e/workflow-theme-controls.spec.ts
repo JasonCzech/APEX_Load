@@ -64,7 +64,7 @@ for (const theme of ['dark', 'light', 'solarized-dark', 'solarized-light', 'mono
     expect(await from.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(34)
     await from.fill('2026-09-01T09:30')
     await expect(from).toHaveValue('2026-09-01T09:30')
-    await expect(page.getByText('Audit actor type', { exact: true })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Actor type', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`${theme}-audit-controls.png`), fullPage: true })
     await page.goto(`/#/results?${scope}`)
     await page.getByRole('button', { name: 'Create a test', exact: true }).click()

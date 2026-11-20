@@ -17,8 +17,9 @@ export function SortHeader<T extends string>({
   const active = sort.field === field
   return (
     <th
+      scope="col"
       className={`sortable ${numeric ? 'num' : ''}`.trim()}
-      aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+      aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
     >
       <button type="button" onClick={() => onSort(field)}>
         {label}

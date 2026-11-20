@@ -161,6 +161,32 @@ describe('appRouting', () => {
     // Owner-mismatched URLs canonicalize to the destination owner so Topbar titles and nav agree.
     expect(parseAppViewFromHash('#/settings?setting=authentication')).toEqual({ page: 'access', setting: 'authentication' })
     expect(parseAppViewFromHash('#/access?setting=grafana')).toEqual({ page: 'settings', setting: 'grafana' })
+    // Cross-owner Access/Settings/Shared-assets returnTo round-trips safely while loops & external targets drop.
+    const fromAccessToSecrets = parseAppViewFromHash('#/shared-assets?section=secrets&projectId=p1&returnTo=%23%2Faccess%3FaccessView%3Daccounts%26projectId%3Dp1')
+    expect(fromAccessToSecrets).toEqual({
+      page: 'shared-assets',
+      section: 'secrets',
+      projectId: 'p1',
+      returnTo: '#/access?accessView=accounts&projectId=p1',
+    })
+    expect(parseAppViewFromHash(viewToLocationHash(fromAccessToSecrets))).toEqual(fromAccessToSecrets)
+    expect(parseAppViewFromHash('#/shared-assets?section=secrets&returnTo=%23%2Fshared-assets%3Fsection%3Dtest-data')).toEqual({
+      page: 'shared-assets',
+      section: 'secrets',
+    })
+    expect(parseAppViewFromHash('#/shared-assets?section=secrets&returnTo=https%3A%2F%2Fevil.test')).toEqual({
+      page: 'shared-assets',
+      section: 'secrets',
+    })
+    expect(parseAppViewFromHash('#/access?setting=authentication&returnTo=%23%2Faccess%3FaccessView%3Dusers')).toEqual({
+      page: 'access',
+      setting: 'authentication',
+    })
+    expect(parseAppViewFromHash('#/access?setting=authentication&returnTo=%23%2Fsettings%3Fsetting%3Dplatform')).toEqual({
+      page: 'access',
+      setting: 'authentication',
+      returnTo: '#/settings?setting=platform',
+    })
   })
 
   it('writes a scripts route every authoring state reopens at', () => {

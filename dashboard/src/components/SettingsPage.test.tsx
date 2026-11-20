@@ -23,10 +23,14 @@ const { downloadBlobMock } = vi.hoisted(() => ({
 
 const apiMock = {
   getAuthEffectiveAccess: vi.fn(),
+  getAuthEffectiveAccessForPrincipal: vi.fn(),
   getAuthAccessMatrix: vi.fn(),
   getAuthPolicy: vi.fn(),
   getAuthDiagnostics: vi.fn(),
   getAuthRoleCatalog: vi.fn(),
+  listAuthUsers: vi.fn(),
+  getAuthUserActivity: vi.fn(),
+  downloadAuthUserActivity: vi.fn(),
   listAuthServiceAccounts: vi.fn(),
   createAuthServiceAccount: vi.fn(),
   updateAuthServiceAccount: vi.fn(),
@@ -92,6 +96,8 @@ const repositoryApiMock = {
   createDomain: vi.fn(),
   updateDomain: vi.fn(),
   deleteDomain: vi.fn(),
+  getDomainFeatures: vi.fn(),
+  updateDomainFeatures: vi.fn(),
 }
 
 const applicationContextMock = {
@@ -287,6 +293,8 @@ describe('SettingsPage', () => {
     window.localStorage.removeItem('apexload.settings.integrationSubsection')
     window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
     window.localStorage.removeItem('apexload.settings.rightRailTab')
+    window.localStorage.removeItem('apexload.access.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.access.rightRailTab')
     delete (window as BridgeWindow).go
     projectContextMock.activeProject = { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' }
     projectContextMock.setActiveProject.mockReset()
@@ -493,6 +501,10 @@ describe('SettingsPage', () => {
       count: 1,
     })
     apiMock.downloadAuthAuditEvents.mockResolvedValue(new Blob(['id,action\n'], { type: 'text/csv' }))
+    apiMock.listAuthUsers.mockResolvedValue({ users: [], count: 0, limit: 50, offset: 0 })
+    apiMock.getAuthEffectiveAccessForPrincipal.mockResolvedValue({ principal_type: 'user', principal_id: '', resources: [] })
+    apiMock.getAuthUserActivity.mockResolvedValue({ events: [], has_more: false })
+    apiMock.downloadAuthUserActivity.mockResolvedValue(new Blob(['id,action\n'], { type: 'text/csv' }))
     apiMock.createAuthServiceAccount.mockResolvedValue({
       service_account: {
         id: 'svc-2',
@@ -556,7 +568,10 @@ describe('SettingsPage', () => {
             { id: 'manage_system', label: 'Update system settings', allowed: true, grant_source: 'global' },
             { id: 'manage_domains', label: 'Manage domains', allowed: true, grant_source: 'global' },
             { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'global' },
+            { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+            { id: 'manage_user_bindings', label: 'Manage user bindings', allowed: true, grant_source: 'global' },
             { id: 'manage_service_accounts', label: 'Manage service accounts', allowed: true, grant_source: 'global' },
+            { id: 'view_user_activity', label: 'View user activity', allowed: true, grant_source: 'global' },
             { id: 'view_audit', label: 'View audit', allowed: true, grant_source: 'global' },
           ],
         },
@@ -716,6 +731,15 @@ describe('SettingsPage', () => {
     repositoryApiMock.createDomain.mockResolvedValue({ domain: retailDomain, application_repository: { id: 'repo-retail', domain_id: retailDomain.id, name: 'Application Repository', created_at: '', updated_at: '' }, default_category: { id: 'category-retail', domain_id: retailDomain.id, repository_id: 'repo-retail', name: 'Uncategorized', created_at: '', updated_at: '' } })
     repositoryApiMock.updateDomain.mockResolvedValue(retailDomain)
     repositoryApiMock.deleteDomain.mockResolvedValue({ deleted: retailDomain.id })
+    repositoryApiMock.getDomainFeatures.mockResolvedValue({
+      domain_id: 'default',
+      revision: 'feat-rev-1',
+      disabled_feature_ids: [],
+      categories: [{ id: 'authoring', name: 'Authoring' }],
+      features: [
+        { id: 'openapi', name: 'OpenAPI import', category: 'authoring', description: 'Import OpenAPI specs' },
+      ],
+    })
     seedProjectCatalog([
         {
           id: 'project-1',
@@ -785,6 +809,8 @@ describe('SettingsPage', () => {
     window.localStorage.removeItem('apexload.settings.integrationSubsection')
     window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
     window.localStorage.removeItem('apexload.settings.rightRailTab')
+    window.localStorage.removeItem('apexload.access.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.access.rightRailTab')
     delete (window as BridgeWindow).go
   })
 
@@ -795,7 +821,7 @@ describe('SettingsPage', () => {
     expect(container.querySelector<HTMLElement>('#settings-section-feature-access')?.hidden).toBe(false)
     expect(container.querySelector<HTMLElement>('#settings-section-general')?.hidden).toBe(true)
     expect(container.textContent).toContain('Loading feature policy permissions')
-    expect(container.querySelector('nav[aria-label="Access administration"] a[aria-current="page"]')?.textContent).toBe('Domain feature policy')
+    expect(container.querySelector('nav[aria-label="Access administration"] a[aria-current="page"]')?.querySelector('span')?.textContent).toBe('Domain feature policy')
     await act(async () => resolve({enabled:true,authenticated:true,resources:[]}))
     await flushPromises()
     expect(container.querySelector<HTMLElement>('#settings-section-feature-access')?.hidden).toBe(false)
@@ -2803,13 +2829,14 @@ describe('SettingsPage', () => {
     expect(generalSection.textContent).toContain('Only a system administrator can change script import policy.')
 
     await selectSettingsSubnav(generalSection, 'Service account APIs')
-    expect(generalSection.textContent).toContain('Access & API Keys')
-    expect(generalSection.textContent).toContain('Current session can view auth settings but cannot manage service-account API keys.')
-    expect(findButton('Open Access & API Keys')?.disabled).toBe(true)
+    expect(generalSection.textContent).toContain('Built-in role matrix')
+    expect(generalSection.textContent).toContain('Service-account API keys require key-management access.')
+    expect(findButton('Manage service accounts')).toBeUndefined()
+    expect(generalSection.textContent).toContain('Simulating another principal’s permissions requires system administrator access.')
 
     await selectSettingsSubnav(generalSection, 'Governance audit')
     expect(generalSection.textContent).toContain('Governance audit')
-    expect(findButton('Export CSV')?.disabled).toBe(true)
+    expect(findButton('Export matching events CSV')?.disabled).toBe(true)
   })
 
   it('lets audit viewers navigate to read-only governance while system mutations stay disabled', async () => {
@@ -2869,7 +2896,7 @@ describe('SettingsPage', () => {
 
     const auditPanel = generalSection.querySelector('#settings-governance-panel-recent-audit-events')
     expect(auditPanel?.hasAttribute('hidden')).toBe(false)
-    expect(findButton('Export CSV')?.disabled).toBe(false)
+    expect(findButton('Export matching events CSV')?.disabled).toBe(false)
     expect(Array.from(auditPanel?.querySelectorAll('input') || []).every(input => !(input as HTMLInputElement).disabled)).toBe(true)
   })
 
@@ -3089,11 +3116,12 @@ describe('SettingsPage', () => {
     expect(findSettingsSubnavButton(generalSection, 'Schedule defaults')?.getAttribute('aria-selected')).toBe('true')
 
     await selectSettingsSubnav(generalSection, 'Service account APIs')
-    expect(generalSection.textContent).toContain('Service Account API Keys')
-    expect(generalSection.textContent).toContain('Generate, rotate, disable, and delete scoped API keys from Access & API Keys.')
+    expect(generalSection.textContent).toContain('Built-in role matrix')
+    expect(generalSection.textContent).toContain('Development bypass is active:')
+    expect(generalSection.textContent).toContain('Role permissions preview')
     expect(generalSection.querySelector('#settings-governance-panel-service-account-apis')?.hasAttribute('hidden')).toBe(false)
 
-    const openAccessButton = findButton('Open Access & API Keys')
+    const openAccessButton = findButton('Manage service accounts')
     expect(openAccessButton).toBeTruthy()
     if (!openAccessButton) return
 
@@ -3111,15 +3139,25 @@ describe('SettingsPage', () => {
     expect(auditPanel?.textContent).toContain('Governance audit')
     expect(auditPanel?.textContent).toContain('system.settings.update')
 
-    const auditFilterInputs = Array.from(auditPanel?.querySelectorAll('input') || []).filter(input => {
-      const element = input as HTMLInputElement
-      return element.placeholder === 'action' || element.placeholder === 'actor_type' || element.placeholder === 'status'
-    }) as HTMLInputElement[]
-    expect(auditFilterInputs).toHaveLength(3)
-    if (auditFilterInputs.length !== 3) return
-    await setFieldValue(auditFilterInputs[0], 'auth.service_account.rotate')
-    await setFieldValue(auditFilterInputs[1], 'dev_mode')
-    await setFieldValue(auditFilterInputs[2], 'success')
+    const actionInput = auditPanel?.querySelector<HTMLInputElement>('input[name="action"]')
+    const actorTypeSelect = auditPanel?.querySelector<HTMLSelectElement>('select[name="actor_type"]')
+    const statusSelect = auditPanel?.querySelector<HTMLSelectElement>('select[name="status"]')
+    expect(actionInput).toBeTruthy()
+    expect(actorTypeSelect).toBeTruthy()
+    expect(statusSelect).toBeTruthy()
+    if (!actionInput || !actorTypeSelect || !statusSelect) return
+    const callsBeforeEdit = apiMock.listAuthAuditEvents.mock.calls.length
+    await setFieldValue(actionInput, 'auth.service_account.rotate')
+    await setFieldValue(actorTypeSelect, 'dev_mode')
+    await setFieldValue(statusSelect, 'success')
+    await flushPromises()
+    expect(apiMock.listAuthAuditEvents).toHaveBeenCalledTimes(callsBeforeEdit)
+
+    const applyFiltersButton = Array.from(auditPanel?.querySelectorAll('button') || []).find(button => button.textContent?.trim() === 'Apply filters') as HTMLButtonElement | undefined
+    expect(applyFiltersButton).toBeTruthy()
+    await act(async () => {
+      applyFiltersButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     await flushPromises()
     expect(apiMock.listAuthAuditEvents).toHaveBeenLastCalledWith(expect.objectContaining({
       limit: 20,
@@ -3128,7 +3166,7 @@ describe('SettingsPage', () => {
       status: 'success',
     }))
 
-    const exportAuditButton = Array.from(auditPanel?.querySelectorAll('button') || []).find(button => button.textContent?.trim() === 'Export CSV') as HTMLButtonElement | undefined
+    const exportAuditButton = Array.from(auditPanel?.querySelectorAll('button') || []).find(button => button.textContent?.trim() === 'Export matching events CSV') as HTMLButtonElement | undefined
     expect(exportAuditButton).toBeTruthy()
     if (!exportAuditButton) return
     downloadBlobMock.mockResolvedValueOnce('cancelled')
@@ -3290,10 +3328,6 @@ describe('SettingsPage', () => {
     expect(generalSection.textContent).toContain('Authenticated')
     expect(generalSection.textContent).toContain('alice-admin')
     expect(generalSection.textContent).toContain('Alice Admin')
-    expect(generalSection.textContent).toContain('alice@example.com')
-    expect(generalSection.textContent).toContain('System Admin, Viewer')
-    expect(generalSection.textContent).toContain('project-1: Editor, Viewer')
-    expect(generalSection.textContent).toContain('project-2: Project Admin')
     expect(generalSection.textContent).toContain('Microsoft Entra ID Gateway Contract')
     expect(generalSection.textContent).toContain('Required Subject Header')
     expect(generalSection.textContent).toContain('X-Auth-Request-User')
@@ -3306,16 +3340,19 @@ describe('SettingsPage', () => {
     expect(generalSection.textContent).toContain('Current Request Identity')
     expect(generalSection.textContent).toContain('Pass | alice-admin')
 
-    await selectGeneralSubnav(generalSection, 'Governance')
-    await selectSettingsSubnav(generalSection, 'Service account APIs')
+    const viewRolesBtn = findButton('View session roles & effective access')
+    expect(viewRolesBtn).toBeTruthy()
+    await act(async () => { viewRolesBtn?.click() })
+    await flushPromises()
     expect(generalSection.querySelector('#settings-governance-panel-service-account-apis')?.hasAttribute('hidden')).toBe(false)
-    expect(generalSection.textContent).toContain('Built-In Role Reference')
-    expect(generalSection.textContent).toContain('Manage global settings')
-    expect(generalSection.textContent).toContain('Global only')
-    expect(generalSection.textContent).toContain('Route Access Matrix')
+    expect(generalSection.textContent).toContain('Built-in role matrix')
+    expect(generalSection.textContent).toContain('Current session effective access')
+    expect(generalSection.textContent).toContain('alice@example.com')
+    expect(generalSection.textContent).toContain('System Admin, Viewer')
+    expect(generalSection.textContent).toContain('Customer Portal (project-1): Editor, Viewer')
+    expect(generalSection.textContent).toContain('project-2: Project Admin')
     expect(generalSection.textContent).toContain('System Configuration')
-    expect(generalSection.textContent).toContain('Update system settings: Global: System Admin')
-    expect(generalSection.textContent).toContain('Effective Access For Current Session')
+    expect(generalSection.textContent).toContain('Update system settings')
     expect(generalSection.textContent).toContain('Tests and Scenarios')
     expect(generalSection.textContent).toContain('Allowed via project role')
   })
@@ -5975,6 +6012,65 @@ describe('SettingsPage', () => {
     expect(apiMock.applyArchiveRetention).not.toHaveBeenCalled()
   })
 
+  it('handles null retention candidate arrays cleanly across plan and 409 retention_plan_changed responses', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" />)
+    })
+    await flushPromises()
+    const retentionPanel = container.querySelector('#settings-capacity-panel-retention')!
+    const applyButton = () => Array.from(retentionPanel.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    const confirmButton = () => Array.from(dialog()!.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Apply Retention')!
+
+    // Disabled/empty plans with candidates: null must not crash SettingsPage.
+    apiMock.planArchiveRetention.mockResolvedValueOnce({
+      generated_at: '2026-05-18T12:00:00Z',
+      dry_run: true,
+      candidates: null as unknown as [],
+      summary: { candidate_count: 0, pruned_count: 0, failed_count: 0 },
+      plan_fingerprint: 'fp-empty',
+    })
+    await act(async () => { findButton('Plan Retention')!.click() })
+    await flushPromises()
+    expect(retentionPanel.textContent).toContain('Retention plan found 0 prune candidates.')
+    expect(applyButton().disabled).toBe(true)
+
+    // Non-empty plan -> confirm -> server disables retention concurrently -> 409 retention_plan_changed with candidates: null.
+    const oneCandidatePlan = {
+      generated_at: '2026-05-18T12:00:00Z',
+      dry_run: true,
+      candidates: [{
+        test_id: 'run-0', project_id: 'project-1', release_id: 'rel-1', run_status: 'COMPLETE', archive_path: '/tmp/run-0',
+        policy_name: 'default', artifact_type: 'bundle', compliance_class: 'standard', reason: 'expired_by_policy', retention_days: 7,
+        completed_at: '2026-03-01T12:00:00Z', expired_at: '2026-03-08T12:00:00Z',
+      }],
+      summary: { candidate_count: 1, pruned_count: 0, failed_count: 0 },
+      plan_fingerprint: 'fp-1',
+    }
+    apiMock.planArchiveRetention.mockResolvedValueOnce(oneCandidatePlan)
+    await act(async () => { findButton('Plan Retention')!.click() })
+    await flushPromises()
+    apiMock.planArchiveRetention.mockResolvedValueOnce(oneCandidatePlan)
+    await act(async () => { applyButton().click() })
+    await flushPromises()
+
+    apiMock.applyArchiveRetention.mockRejectedValueOnce(new ApiError('the retention plan changed', 409, {
+      error: 'the retention plan changed since it was confirmed; review the new plan and apply again',
+      code: 'retention_plan_changed',
+      plan: {
+        generated_at: '2026-05-18T12:00:00Z',
+        dry_run: true,
+        candidates: null as unknown as [],
+        summary: { candidate_count: 0, pruned_count: 0, failed_count: 0 },
+        plan_fingerprint: 'fp-disabled',
+      },
+    }))
+    await act(async () => { confirmButton().click() })
+    await flushPromises()
+    expect(retentionPanel.textContent).toContain('The retention plan changed since you confirmed it; nothing was pruned. It now matches 0 archives. Review it and apply again.')
+    expect(applyButton().disabled).toBe(true)
+  })
+
   it('names the issues that block Save after switching Access Control Mode to Native OIDC', async () => {
     await act(async () => {
       renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="authentication" onDestinationChange={vi.fn()} />)
@@ -6475,7 +6571,95 @@ describe('SettingsPage', () => {
     )
   })
 
-  it('shows People links in AccessNavigation for non-system user admins and renders Return to Settings', async () => {
+  it('gates People and Domain feature policy in AccessNavigation, forwards accessCounts, prefers onOpenServiceAccounts, and renders Return to Settings only from returnTo', async () => {
+    let resolveInitialAccess!: (value: Awaited<ReturnType<typeof apiMock.getAuthEffectiveAccess>>) => void
+    const pendingEffectiveAccess = new Promise<Awaited<ReturnType<typeof apiMock.getAuthEffectiveAccess>>>(resolve => {
+      resolveInitialAccess = resolve
+    })
+    apiMock.getAuthEffectiveAccess.mockReturnValueOnce(pendingEffectiveAccess)
+    const onDestinationChange = vi.fn()
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId="redaction"
+          onDestinationChange={onDestinationChange}
+          accessCounts={{ users: 12, accounts: 3, reviewAttention: 2 }}
+        />,
+      )
+    })
+    // While effective access is loading, People links must not flash visible.
+    const loadingAccessNav = container.querySelector('nav[aria-label="Access administration"]')!
+    expect(loadingAccessNav.textContent).not.toContain('Users')
+    expect(loadingAccessNav.textContent).not.toContain('Domain feature policy')
+
+    await act(async () => {
+      resolveInitialAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: 'System governance.',
+            operations: [
+              { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+              { id: 'manage_system', label: 'Manage system', allowed: false },
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            ],
+          },
+          {
+            id: 'identity_and_audit',
+            name: 'Identity, Service Accounts, and Audit',
+            description: 'Users.',
+            operations: [
+              { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+              { id: 'manage_service_accounts', label: 'Manage service accounts', allowed: true, grant_source: 'global' },
+              { id: 'view_user_activity', label: 'View user activity', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    const accessNav = container.querySelector('nav[aria-label="Access administration"]')!
+    expect(accessNav.textContent).toContain('Users')
+    expect(accessNav.textContent).toContain('12')
+    expect(accessNav.textContent).toContain('3')
+    expect(accessNav.textContent).toContain('2')
+    expect(accessNav.textContent).not.toContain('Domain feature policy')
+    // Without an originating returnTo hash, no spurious Return to Settings control appears.
+    expect(findButton('Return to Settings')).toBeUndefined()
+    expect(Array.from(container.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Return to Settings')).toBeUndefined()
+
+    // With returnTo from Settings, an explicit Return to Settings link is offered.
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId="redaction"
+          returnTo="#/settings?setting=platform"
+          onDestinationChange={onDestinationChange}
+          accessCounts={{ users: 12, accounts: 3, reviewAttention: 2 }}
+        />,
+      )
+    })
+    await flushPromises()
+    const returnLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('a')).find(
+      link => link.textContent?.trim() === 'Return to Settings',
+    )
+    expect(returnLink).toBeTruthy()
+    expect(returnLink?.getAttribute('href')).toBe('#/settings?setting=platform')
+
+    // Remount so System Admin effective access is loaded cleanly for Roles & access matrix.
+    await act(async () => root.unmount())
+    root = createRoot(container)
     apiMock.getAuthEffectiveAccess.mockResolvedValue({
       enabled: true,
       authenticated: true,
@@ -6487,32 +6671,70 @@ describe('SettingsPage', () => {
           description: 'System governance.',
           operations: [
             { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
-            { id: 'manage_system', label: 'Manage system', allowed: false },
-            { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            { id: 'manage_system', label: 'Manage system', allowed: true, grant_source: 'global' },
           ],
         },
         {
           id: 'identity_and_audit',
           name: 'Identity, Service Accounts, and Audit',
-          description: 'Users.',
+          description: 'Service accounts.',
           operations: [
             { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+            { id: 'manage_service_accounts', label: 'Manage service accounts', allowed: true, grant_source: 'global' },
+            { id: 'view_user_activity', label: 'View user activity', allowed: true, grant_source: 'global' },
           ],
         },
       ],
     })
-    const onDestinationChange = vi.fn()
+    const onOpenServiceAccounts = vi.fn()
+    const onNavigate = vi.fn()
     await act(async () => {
-      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="redaction" onDestinationChange={onDestinationChange} />)
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          theme="dark"
+          onThemeChange={vi.fn()}
+          destinationId="roles"
+          onNavigate={onNavigate}
+          onOpenServiceAccounts={onOpenServiceAccounts}
+        />,
+      )
     })
     await flushPromises()
-    await flushPromises()
-    const accessNav = container.querySelector('nav[aria-label="Access administration"]')!
-    expect(accessNav.textContent).toContain('Users')
-    const returnBtn = findButton('Return to Settings')
-    expect(returnBtn).toBeTruthy()
-    await act(async () => returnBtn?.click())
-    expect(onDestinationChange).toHaveBeenCalledWith('projects', undefined, undefined)
+    const openAccessBtn = findButton('Manage service accounts')
+    expect(openAccessBtn).toBeTruthy()
+    await act(async () => openAccessBtn?.click())
+    expect(onOpenServiceAccounts).toHaveBeenCalledTimes(1)
+    expect(onNavigate).not.toHaveBeenCalled()
+
+    // AccessNavigation People links on destinationId="audit" prefer authoritative currentHash over stale window hash.
+    window.location.hash = '#/settings?setting=platform&projectId=stale-proj'
+    try {
+      await act(async () => {
+        renderWithSettingsTopbar(
+          root,
+          <SettingsPage
+            theme="dark"
+            onThemeChange={vi.fn()}
+            destinationId="audit"
+            currentHash="#/access?setting=audit&projectId=project-2"
+          />,
+        )
+      })
+      await flushPromises()
+      expect(container.querySelector('.page-header h2')?.textContent).toBe('Access')
+      const usersNavLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Access administration"] a')).find(
+        link => link.textContent?.trim().startsWith('Users'),
+      )
+      expect(usersNavLink?.getAttribute('href')).toBe('#/access?accessView=users&projectId=project-2')
+      const auditReviewNavLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Access administration"] a')).find(
+        link => link.textContent?.trim().startsWith('Audit & review'),
+      )
+      expect(auditReviewNavLink?.getAttribute('href')).toBe('#/access?accessView=events&projectId=project-2')
+      expect(auditReviewNavLink?.getAttribute('aria-current')).toBe('page')
+    } finally {
+      window.location.hash = ''
+    }
   })
 
   it('saves dirty ProjectPoolQuotasCard rows from Save Project Governance and hosts client render evidence in Analysis', async () => {
@@ -7905,6 +8127,611 @@ describe('SettingsPage', () => {
     await act(async () => { findButton('Discard Changes')!.click() })
     expect(rail.querySelector('[data-testid="settings-field-help"]')).toBeNull()
     expect(rail.querySelector('[data-testid="settings-panel-help"]')).toBeTruthy()
+  })
+
+  it('mounts AccessRightRail on accessSettings views, handles field-jump after load, and dispatches onOpenAccessView', async () => {
+    window.localStorage.setItem('apexload.access.rightRailTab', 'details')
+    const onOpenAccessView = vi.fn()
+    const onFocusHandled = vi.fn()
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="authentication"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          onOpenAccessView={onOpenAccessView}
+          accessCounts={{ users: 9, accounts: 3 }}
+          focusRequest={{ destination: 'authentication', control: 'field-jump:auth.mode' }}
+          onFocusHandled={onFocusHandled}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    expect(accessRail).toBeTruthy()
+    expect(container.querySelector('[data-testid="settings-right-rail"]')).toBeNull()
+
+    const tabs = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs.map(t => t.textContent?.replace(/\d+$/, '').trim())).toEqual(['Help', 'Configured'])
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    expect(onFocusHandled).toHaveBeenCalled()
+    expect(document.activeElement).toBe(findSettingSelect(container, 'Access Control Mode'))
+    expect(accessRail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('auth.mode')
+
+    const collapseBtn = accessRail.querySelector<HTMLButtonElement>('button[aria-label="Collapse right sidebar"]')!
+    await act(async () => { collapseBtn.click() })
+    expect(window.localStorage.getItem('apexload.access.rightRailCollapsed')).toBe('true')
+    expect(window.localStorage.getItem('apexload.settings.rightRailCollapsed')).toBeNull()
+
+    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand right sidebar"]')!
+    await act(async () => { expandBtn.click() })
+
+    const configuredTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="access-right-rail"] [role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const usersJump = container.querySelector<HTMLButtonElement>('[data-testid="access-right-rail"] [data-setting-entry="access.identity.users"] button.settings-configured-jump')!
+    await act(async () => { usersJump.click() })
+    expect(onOpenAccessView).toHaveBeenCalledWith('users')
+  })
+
+  it('omits 403 deployment load errors in AccessRightRail for project admins and keeps Access review queue with manage_users', async () => {
+    apiMock.getSystemSettings.mockRejectedValue(new Error('Forbidden'))
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            { id: 'manage_users', label: 'Manage users', allowed: true, grant_source: 'global' },
+          ],
+        },
+      ],
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="redaction"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'padmin', display_name: 'Project Admin', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+
+    expect(accessRail.textContent).not.toContain('Deployment settings could not be loaded')
+    expect(accessRail.querySelector('[data-setting-entry="auth.mode"]')?.textContent).toContain('Native OIDC')
+    expect(accessRail.querySelector('[data-setting-entry="access.identity.review"]')).toBeTruthy()
+
+    // Clicking a disabled deployment field <label> on Authentication must also show runtime authStatus.mode in Help rather than DEFAULT_SETTINGS ('Dev Bypass').
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="authentication"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'padmin', display_name: 'Project Admin', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="access-right-rail"] [role="tab"]'))
+      .find(t => t.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    const authModeLabel = Array.from(container.querySelectorAll<HTMLLabelElement>('label'))
+      .find(el => el.textContent?.includes('Access Control Mode'))!
+    expect(authModeLabel).toBeTruthy()
+    expect(container.textContent).toContain('Restricted view: Global settings read permission is required')
+    expect(container.textContent).toContain('Active: Native OIDC')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Access Control Mode"]')?.value).toBe('oidc')
+    expect(container.textContent).not.toContain('Saved: Dev Bypass')
+    expect(container.textContent).not.toContain('Development Bypass')
+    expect(container.textContent).not.toContain('Open access for local development')
+    expect(container.querySelector('[data-testid="auth-mode-restart-pending"]')).toBeNull()
+    await act(async () => {
+      authModeLabel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const fieldHelp = container.querySelector('[data-testid="settings-field-help"]')!
+    expect(fieldHelp.textContent).toContain('auth.mode')
+    expect(fieldHelp.querySelector('[data-testid="settings-help-current-value"]')?.textContent).toBe('Native OIDC')
+    expect(fieldHelp.textContent).not.toContain('Current value: Dev Bypass')
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="imports"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'padmin', display_name: 'Project Admin', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+    const importsPanel = container.querySelector('#settings-governance-panel-script-imports')!
+    expect(importsPanel.textContent).toContain('Restricted')
+    expect(importsPanel.textContent).toContain('Global Settings Permission Required')
+    expect(importsPanel.querySelector('input[aria-label="Allow source secret migration"]')).toBeNull()
+
+    // On Roles & access matrix without view_system, runtime authStatus.mode overrides fallback DEFAULT_SETTINGS ('dev'),
+    // and non-audit views omit stale '0 recent events' in AccessRightRail Configured.
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="roles"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'padmin', display_name: 'Project Admin', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('.roles-matrix-panel')).toBeTruthy()
+    expect(container.textContent).not.toContain('Development bypass is active')
+    const rolesRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const rolesConfiguredTab = Array.from(rolesRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { rolesConfiguredTab.click() })
+    expect(rolesRail.querySelector('[data-setting-entry="access.governance.audit"]')?.textContent).toContain(
+      'Recent security & policy audit trail',
+    )
+    expect(rolesRail.querySelector('[data-setting-entry="access.governance.audit"]')?.textContent).not.toContain('0 recent events')
+  })
+
+  it('defers field-jump focus until delayed getAuthEffectiveAccess and FeatureAccessPanel loading finish, and focuses Audit action on Configured jump', async () => {
+    let resolveAccess!: (value: unknown) => void
+    const delayedAccess = new Promise(resolve => { resolveAccess = resolve })
+    apiMock.getAuthEffectiveAccess.mockReturnValue(delayedAccess)
+
+    const onFocusHandledFeatures = vi.fn()
+    function ControlledFeaturesAndAuditHarness() {
+      const [dest, setDest] = useState('features')
+      const [req, setReq] = useState<{ destination: string; control: string } | null>({
+        destination: 'features',
+        control: 'field-jump:features.toggle',
+      })
+      return (
+        <SettingsPage
+          destinationId={dest}
+          theme="dark"
+          onThemeChange={vi.fn()}
+          focusRequest={req}
+          onDestinationChange={(nextDest, control) => {
+            setDest(nextDest)
+            setReq(control ? { destination: nextDest, control } : null)
+          }}
+          onFocusHandled={() => {
+            onFocusHandledFeatures()
+            setReq(null)
+          }}
+        />
+      )
+    }
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <ControlledFeaturesAndAuditHarness />)
+    })
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(onFocusHandledFeatures).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [
+              { id: 'manage_system', label: 'Manage system', allowed: true, grant_source: 'global' },
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'global' },
+              { id: 'view_audit', label: 'View audit', allowed: true, grant_source: 'global' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+
+    expect(onFocusHandledFeatures).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(container.querySelector('#settings-section-feature-access [data-setting-field="features.domain"] select'))
+
+    // Jumping to Governance audit in Configured focuses the Audit action input and opens its field help.
+    const accessRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const auditJump = accessRail.querySelector<HTMLButtonElement>('[data-setting-entry="access.governance.audit"] button.settings-configured-jump')!
+    await act(async () => { auditJump.click() })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(container.querySelector('#settings-governance-panel-recent-audit-events input[name="action"]'))
+    expect(accessRail.querySelector('[data-setting-entry="access.governance.audit"]')?.classList.contains('selected')).toBe(true)
+
+    const helpTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    expect(accessRail.querySelector('[data-testid="settings-field-help"]')?.textContent).toContain('access.governance.audit')
+
+    const detailsTab = Array.from(accessRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(t => t.textContent?.trim() === 'Details')!
+    await act(async () => { detailsTab.click() })
+    expect(accessRail.querySelector('.settings-companion-card .settings-help-kv')?.textContent).toContain('Development Mode')
+    expect(accessRail.querySelector('.settings-help-card')).toBeNull()
+
+    // Delayed getAuthEffectiveAccess on project.redaction_rules with 0 custom rules also waits before focusing Add Rule.
+    seedProjectCatalog([{ id: 'project-1', name: 'Checkout', settings: {}, created_at: '', updated_at: '' }])
+    let resolveRedactionAccess!: (value: unknown) => void
+    apiMock.getAuthEffectiveAccess.mockReturnValue(new Promise(resolve => { resolveRedactionAccess = resolve }))
+    const onFocusHandledRedaction = vi.fn()
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="redaction-delayed"
+          destinationId="redaction"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          focusRequest={{ destination: 'redaction', control: 'field-jump:project.redaction_rules' }}
+          onFocusHandled={onFocusHandledRedaction}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(onFocusHandledRedaction).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveRedactionAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [
+              { id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' },
+            ],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+
+    expect(onFocusHandledRedaction).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(findButton('Add Rule'))
+  })
+
+  it('uses unfiltered allProjects for Governance audit while keeping Projects catalog domain-scoped, and scopes AccessNavigation for view_audit-only', async () => {
+    const activeDomainProject: Project = { id: 'project-1', domain_id: 'domain-1', name: 'Checkout', created_at: '', updated_at: '' }
+    const otherDomainProject: Project = { id: 'project-2', domain_id: 'domain-2', name: 'Billing Core', created_at: '', updated_at: '' }
+    seedProjectCatalog([activeDomainProject])
+    apiMock.listAuthAuditEvents.mockResolvedValue({
+      events: [
+        {
+          id: 'evt-cross-domain',
+          created_at: '2026-11-19T12:00:00Z',
+          actor_subject: 'sys-admin',
+          actor_type: 'user',
+          domain_id: 'domain-2',
+          project_id: 'project-2',
+          action: 'project.update',
+          resource_type: 'project',
+          resource_id: 'project-2',
+          status: 'success',
+          details: { quota_vusers: 500 },
+        },
+      ],
+      count: 1,
+      limit: 50,
+      offset: 0,
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="audit"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          allProjects={[activeDomainProject, otherDomainProject]}
+          domains={[
+            { id: 'domain-1', name: 'Storefront', created_at: '', updated_at: '' },
+            { id: 'domain-2', name: 'Finance', created_at: '', updated_at: '' },
+          ]}
+          activeDomain={{ id: 'domain-1', name: 'Storefront', created_at: '', updated_at: '' }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const auditPanel = container.querySelector('#settings-governance-panel-recent-audit-events')!
+    const projectFilterSelect = auditPanel.querySelector<HTMLSelectElement>('select[name="project_id"]')!
+    expect(Array.from(projectFilterSelect.options).map(o => o.textContent)).toContain('Billing Core')
+    expect(auditPanel.textContent).toContain('Finance / Billing Core')
+    expect(auditPanel.textContent).toContain('project/project-2')
+    expect(auditPanel.textContent).toContain('quota_vusers: 500')
+
+    const auditRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const detailsTab = Array.from(auditRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.trim() === 'Details')!
+    await act(async () => { detailsTab.click() })
+    const selectedDetailsCard = auditRail.querySelector('[aria-label="Selected audit event details"]')!
+    expect(selectedDetailsCard.textContent).toContain('Finance / Billing Core')
+    expect(selectedDetailsCard.textContent).toContain('quota_vusers: 500')
+    expect(selectedDetailsCard.textContent).not.toContain('Finance / project-2')
+
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          destinationId="projects"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          allProjects={[activeDomainProject, otherDomainProject]}
+          domains={[
+            { id: 'domain-1', name: 'Storefront', created_at: '', updated_at: '' },
+            { id: 'domain-2', name: 'Finance', created_at: '', updated_at: '' },
+          ]}
+          activeDomain={{ id: 'domain-1', name: 'Storefront', created_at: '', updated_at: '' }}
+        />,
+      )
+    })
+    await flushPromises()
+    const projectsPanel = container.querySelector('#settings-section-projects')!
+    expect(projectsPanel.textContent).toContain('Checkout')
+    expect(projectsPanel.textContent).not.toContain('Billing Core')
+
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'identity_and_audit',
+          name: 'Identity, Service Accounts, and Audit',
+          description: '',
+          operations: [
+            { id: 'view_audit', label: 'View audit events', allowed: true, grant_source: 'global' },
+          ],
+        },
+      ],
+    })
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="view-audit-only"
+          destinationId="audit"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          authStatus={{
+            enabled: true,
+            authenticated: true,
+            mode: 'oidc',
+            user: { subject: 'auditor', display_name: 'Auditor', global_roles: [] },
+          }}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const navLabels = Array.from(container.querySelectorAll('nav[aria-label="Access administration"] :is(a, button)'))
+      .map(el => el.querySelector('span')?.textContent)
+    expect(navLabels).toEqual(['Project secrets', 'Governance audit'])
+
+    // Audit initial loading shows 'Loading…' and suppresses false '0 recent events', while failures surface 'Unavailable'.
+    let resolvePendingAudit!: (value: { events: unknown[]; count: number; limit: number; offset: number }) => void
+    apiMock.listAuthAuditEvents.mockImplementationOnce(() => new Promise(resolve => { resolvePendingAudit = resolve }))
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="audit-loading-state"
+          destinationId="audit"
+          theme="dark"
+          onThemeChange={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('#settings-governance-panel-recent-audit-events .settings-manager-summary strong')?.textContent).toBe('Loading…')
+    const loadingAuditRail = container.querySelector('[data-testid="access-right-rail"]')!
+    const loadingConfiguredTab = Array.from(loadingAuditRail.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find(tab => tab.textContent?.includes('Configured'))!
+    await act(async () => { loadingConfiguredTab.click() })
+    expect(loadingAuditRail.querySelector('[data-setting-entry="access.governance.audit"]')?.textContent).toContain(
+      'Recent security & policy audit trail',
+    )
+    expect(loadingAuditRail.querySelector('[data-setting-entry="access.governance.audit"]')?.textContent).not.toContain('0 recent events')
+    await act(async () => {
+      resolvePendingAudit({ events: [], count: 0, limit: 50, offset: 0 })
+    })
+    await flushPromises()
+    expect(container.querySelector('#settings-governance-panel-recent-audit-events .settings-manager-summary strong')?.textContent).toBe('0')
+
+    apiMock.listAuthAuditEvents.mockRejectedValueOnce(new Error('audit service down'))
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="audit-failure-state"
+          destinationId="audit"
+          theme="dark"
+          onThemeChange={vi.fn()}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(container.querySelector('#settings-governance-panel-recent-audit-events .settings-manager-summary strong')?.textContent).toBe('Unavailable')
+
+    // Retrying a failed Governance audit query transitions from 'Unavailable' to 'Loading…' immediately while in flight.
+    let resolveRetryAudit!: (value: { events: unknown[]; count: number; limit: number; offset: number }) => void
+    apiMock.listAuthAuditEvents.mockImplementationOnce(() => new Promise(resolve => { resolveRetryAudit = resolve }))
+    const retryAuditBtn = findButton('Retry audit history')!
+    expect(retryAuditBtn).toBeTruthy()
+    await act(async () => { retryAuditBtn.click() })
+    await flushPromises()
+    expect(container.querySelector('#settings-governance-panel-recent-audit-events .settings-manager-summary strong')?.textContent).toBe('Loading…')
+    await act(async () => {
+      resolveRetryAudit({ events: [], count: 0, limit: 50, offset: 0 })
+    })
+    await flushPromises()
+    expect(container.querySelector('#settings-governance-panel-recent-audit-events .settings-manager-summary strong')?.textContent).toBe('0')
+
+    // Pending getAuthEffectiveAccess on destinationId="audit" shows 'Loading…' rather than '0', and denied view_audit shows 'Restricted'.
+    let resolveAuditEffectiveAccess!: (value: Awaited<ReturnType<typeof apiMock.getAuthEffectiveAccess>>) => void
+    apiMock.getAuthEffectiveAccess.mockReturnValue(new Promise(resolve => { resolveAuditEffectiveAccess = resolve }))
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="audit-access-pending-and-restricted"
+          destinationId="audit"
+          theme="dark"
+          onThemeChange={vi.fn()}
+        />,
+      )
+    })
+    const pendingAuditPanel = container.querySelector('#settings-governance-panel-recent-audit-events')!
+    expect(pendingAuditPanel.querySelector('.settings-manager-summary strong')?.textContent).toBe('Loading…')
+    expect(pendingAuditPanel.textContent).toContain('Checking permissions…')
+    expect(pendingAuditPanel.textContent).not.toContain('Audit queries are restricted')
+    expect(pendingAuditPanel.textContent).not.toContain('Restricted')
+    await act(async () => {
+      resolveAuditEffectiveAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'identity_and_audit',
+            name: 'Identity, Service Accounts, and Audit',
+            description: '',
+            operations: [{ id: 'view_audit', label: 'View audit events', allowed: false }],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(pendingAuditPanel.querySelector('.settings-manager-summary strong')?.textContent).toBe('Restricted')
+    expect(pendingAuditPanel.textContent).toContain('Audit queries are restricted for your current role.')
+
+    // People-only roles disable Related workspaces -> Access & Security mid-load, then route via onOpenAccessView('users') and hide Governance audit from Settings search.
+    let resolvePeopleOnlyAccess!: (value: Awaited<ReturnType<typeof apiMock.getAuthEffectiveAccess>>) => void
+    apiMock.getAuthEffectiveAccess.mockReturnValue(new Promise(resolve => { resolvePeopleOnlyAccess = resolve }))
+    const onOpenAccessViewPeopleOnly = vi.fn()
+    const onDestinationChangePeopleOnly = vi.fn()
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage
+          key="people-only-nav"
+          destinationId="projects"
+          theme="dark"
+          onThemeChange={vi.fn()}
+          onOpenAccessView={onOpenAccessViewPeopleOnly}
+          onDestinationChange={onDestinationChangePeopleOnly}
+        />,
+      )
+    })
+    const accessSecurityLoadingBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation .settings-nav-related button'))
+      .find(btn => btn.textContent?.includes('Access & Security'))!
+    expect(accessSecurityLoadingBtn.disabled).toBe(true)
+    await act(async () => { accessSecurityLoadingBtn.click() })
+    expect(onOpenAccessViewPeopleOnly).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolvePeopleOnlyAccess({
+        enabled: true,
+        authenticated: true,
+        project_id: 'project-1',
+        resources: [
+          {
+            id: 'system_configuration',
+            name: 'System Configuration',
+            description: '',
+            operations: [{ id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' }],
+          },
+          {
+            id: 'identity_and_audit',
+            name: 'Identity, Service Accounts, and Audit',
+            description: '',
+            operations: [{ id: 'manage_user_bindings', label: 'Manage user bindings', allowed: true, grant_source: 'domain' }],
+          },
+        ],
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+    const accessSecurityBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation .settings-nav-related button'))
+      .find(btn => btn.textContent?.includes('Access & Security'))!
+    expect(accessSecurityBtn.disabled).toBe(false)
+    await act(async () => { accessSecurityBtn.click() })
+    expect(onOpenAccessViewPeopleOnly).toHaveBeenCalledWith('users')
+    expect(onDestinationChangePeopleOnly).not.toHaveBeenCalled()
+
+    const searchInput = container.querySelector<HTMLInputElement>('#settings-task-navigation input[type="search"]')!
+    await setFieldValue(searchInput, 'Governance audit')
+    expect(container.querySelector('#settings-task-navigation')?.textContent).toContain('No settings match.')
   })
 })
 

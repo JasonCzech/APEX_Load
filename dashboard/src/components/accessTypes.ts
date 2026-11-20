@@ -1,6 +1,7 @@
+import type { AccessNavigationCounts } from './AccessNavigation'
 import type { AccessView } from './accessDestinations'
 // Shared types for the Access page workspaces (extracted from AccessPage.tsx, A16).
-import { ApplicationRepository, Domain, Project, DashboardUserRoleScopeType } from '../types'
+import { ApplicationRepository, DashboardAuthStatus, Domain, Project, DashboardUserRoleScopeType } from '../types'
 
 export type AccessTab = 'users' | 'service_accounts' | 'activity'
 export type UserSubTab = 'existing' | 'onboard'
@@ -19,8 +20,10 @@ export type SortState<T extends string> = {
 
 export type AccessPageProps = {
   accessView?: AccessView
-  onViewChange?: (view: AccessView) => void
+  onViewChange?: (view: AccessView, options?: { replace?: boolean }) => void
+  onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   authMode?: string
+  authStatus?: DashboardAuthStatus
   projects: Project[]
   domains?: Domain[]
   applicationRepository?: ApplicationRepository | null
@@ -30,6 +33,14 @@ export type AccessPageProps = {
   canManageUserBindings: boolean
   canViewUserActivity: boolean
   canManageServiceAccounts: boolean
+  canManageSystem?: boolean
+  canAccessSecurityPolicies?: boolean
+  canViewAudit?: boolean
+  canManageProjects?: boolean
+  effectiveAccessLoading?: boolean
+  currentHash?: string
+  summaryCounts?: AccessNavigationCounts
+  onCountsChange?: (counts: AccessNavigationCounts) => void
   // Bumped by App when an `access_review_changed` WebSocket ping arrives, prompting a refetch.
   accessReviewRefreshSignal?: number
 }
@@ -88,6 +99,17 @@ export type AccountFilterState = {
   scope: string
   domainID: string
   projectID: string
+}
+
+export type AuditTrailFilterForm = {
+  actorSubject: string
+  actorType: string
+  domainID: string
+  projectID: string
+  action: string
+  status: string
+  createdAfter: string
+  createdBefore: string
 }
 
 export type ActivityFilterForm = {

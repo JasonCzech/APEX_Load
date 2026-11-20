@@ -1,4 +1,6 @@
-import AccessNavigation from './AccessNavigation'
+import AccessNavigation, { type AccessNavigationCounts } from './AccessNavigation'
+import { sanitizeReturnToOrigin, sharedAssetsHref } from './sharedAssetsNavigation'
+import { returnToOriginLabel } from './returnToOriginLabel'
 import ELKConnectionsCard from './ELKConnectionsCard'
 import DynatraceConnectionsCard from './DynatraceConnectionsCard'
 import PrometheusConnectionsCard from './PrometheusConnectionsCard'
@@ -8,10 +10,9 @@ import FormField from './ux/FormField'
 import { InfrastructureSetupGuide } from './InfrastructureSetupGuide'
 import { CapacityCommitments } from './CapacityCommitments'
 import { changedSettingsFields } from './settingsChangeSummary'
-import { AuditEventTable, LoadOlderEvents } from './AuditEventTable'
-import { activityDateError } from './accessReporting'
-import { accessHref } from './accessDestinations'
-import { appendNewEvents } from './accessUtils'
+import AuditTrailWorkspace, { type AuditTrailFilterForm } from './AuditTrailWorkspace'
+import RolesAndPermissionsPanel from './RolesAndPermissionsPanel'
+import { detailsSummary, eventResourceLabel, eventScopeLabel, formatTimestamp } from './accessUtils'
 import ConnectionDiagnostics from './ConnectionDiagnostics'
 import RedactionPreview from './RedactionPreview'
 import NotificationDiagnostics from './NotificationDiagnostics'
@@ -64,25 +65,19 @@ import EntitlementsPanel from './EntitlementsPanel'
 import EntitlementHeadroom from './EntitlementHeadroom'
 import ProjectPoolQuotasCard, { type ProjectPoolQuotasDraftController } from './ProjectPoolQuotasCard'
 import ProjectTelemetryEvidenceCard from './ProjectTelemetryEvidenceCard'
-import { sharedAssetsHref } from './sharedAssetsNavigation'
 import AnalysisPoliciesPanel from './analysisPolicies/AnalysisPoliciesPanel'
 import ProjectAnalysisSettingsPanel from './ProjectAnalysisSettingsPanel'
 import { listAllFleetPools } from './fleetCatalogModel'
 import {
-  formatAccessOperation,
   formatAuthDiagnosticStatus,
   formatAuthDiagnosticsHeadline,
   formatAuthMode,
-  formatAuthRoleList,
   formatAuthScopes,
   formatAuthStatusSummary,
   formatBytes,
   formatDateTime,
   formatDurationSeconds,
-  formatGrantSource,
   formatHeaderContractValue,
-  formatProjectRoleAssignments,
-  formatRoleScope,
   formatSchedulePolicyLabel,
   formatStatusCounts,
   fromDatetimeLocal,
@@ -139,13 +134,14 @@ import { useFleetApi } from '../hooks/api/useFleetApi'
 import type { FleetPool } from '../types/fleet'
 import { reconcileSettingsProjectSnapshots } from './settingsProjectCatalog'
 import FeatureAccessPanel, { type FeatureAccessController } from './FeatureAccessPanel'
+import type { AccessView } from './accessDestinations'
+import { isAccessWorkspaceView, resolveAccessFieldFromEventTarget, type DomainFeaturesSummary } from './accessHelpCatalog'
+import AccessRightRail, { ACCESS_RIGHT_RAIL_COLLAPSED_KEY } from './AccessRightRail'
 import { type ConfiguredSettingEntry } from './settingsConfiguredSummaryModel'
 import { type SelectedSettingTarget } from './settingsHelpCatalog'
 import SettingsRightRail from './SettingsRightRail'
 import { useSettingFieldSelection } from './useSettingFieldSelection'
 import { useSectionListKeys } from './ux/useSectionListKeys'
-
-const AUDIT_BATCH_SIZE = 20
 
 const NOTIFICATION_FORMAT_OPTIONS = [
   { value: 'slack', label: 'Slack Block Kit' },
@@ -337,6 +333,10 @@ interface SettingsPageProps {
   destinationId?: string
   resourceId?: string
   returnTo?: string
+  currentHash?: string
+  accessCounts?: AccessNavigationCounts
+  onOpenAccessView?: (view: AccessView) => void
+  onOpenServiceAccounts?: () => void
   onDestinationChange?: (id: string, focusControl?: string, options?: { preserveDraft?: boolean; replace?: boolean }) => void
   focusRequest?: { destination: string; control: string } | null
   onFocusHandled?: () => void
@@ -344,6 +344,7 @@ interface SettingsPageProps {
   onThemeChange: (theme: DashboardThemePreference) => void
   authStatus?: DashboardAuthStatus
   onNavigate?: (page: 'access' | 'fleet') => void
+  allProjects?: Project[]
   domains?: Domain[]
   activeDomain?: Domain | null
   applicationRepository?: ApplicationRepository | null
@@ -361,19 +362,30 @@ type SettingsSubsectionDefinition<SubsectionId extends string> = {
 }
 
 
+function normalizeArchiveRetentionPlan(plan: ArchiveRetentionPlanResponse): ArchiveRetentionPlanResponse {
+  return Array.isArray(plan.candidates) ? plan : { ...plan, candidates: [] }
+}
+
 /** The 409 retention_plan_changed body of a refused apply, if that is what failed. */
 function retentionPlanChangedPayload(error: unknown): ArchiveRetentionPlanChangedResponse | null {
   if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'retention_plan_changed') return null
   const payload = error.payload as Partial<ArchiveRetentionPlanChangedResponse> | undefined
-  return payload?.plan && Array.isArray(payload.plan.candidates) && payload.plan.summary
-    ? payload as ArchiveRetentionPlanChangedResponse
-    : null
+  if (!payload?.plan || !payload.plan.summary) return null
+  if (payload.plan.candidates !== null && payload.plan.candidates !== undefined && !Array.isArray(payload.plan.candidates)) return null
+  return {
+    ...(payload as ArchiveRetentionPlanChangedResponse),
+    plan: normalizeArchiveRetentionPlan(payload.plan),
+  }
 }
 
 export default function SettingsPage({
   destinationId,
   resourceId: resourceIdProp,
   returnTo: returnToProp,
+  currentHash,
+  accessCounts,
+  onOpenAccessView,
+  onOpenServiceAccounts,
   onDestinationChange,
   focusRequest,
   onFocusHandled,
@@ -381,6 +393,7 @@ export default function SettingsPage({
   onThemeChange,
   authStatus,
   onNavigate,
+  allProjects,
   domains = [],
   activeDomain,
   applicationRepository,
@@ -400,7 +413,8 @@ export default function SettingsPage({
   const requestedReturn = hasDestinationNavigation
     ? (returnToProp || '')
     : (returnToProp ?? (new URLSearchParams(window.location.hash.split('?')[1] || '').get('returnTo') || ''))
-  const returnTo = /^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(requestedReturn) ? requestedReturn : ''
+  const ownerPage = accessSettings ? 'access' : 'settings'
+  const returnTo = sanitizeReturnToOrigin(requestedReturn, ownerPage)
   const [navigationSearch, setNavigationSearch] = useState('')
   const desktopSurface = isDesktopSurface()
   const api = useApi()
@@ -436,27 +450,23 @@ export default function SettingsPage({
   const [savedSettings, setSavedSettings] = useState<DashboardSystemSettings>(DEFAULT_SETTINGS)
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [authAccessResources, setAuthAccessResources] = useState<DashboardAuthAccessResource[]>([])
+  const [authPolicyLoading, setAuthPolicyLoading] = useState(false)
+  const [authPolicyError, setAuthPolicyError] = useState('')
+  const authPolicyGenerationRef = useRef(0)
   const [authDiagnostics, setAuthDiagnostics] = useState<DashboardAuthDiagnostics | null>(null)
   const [effectiveAuthAccessResources, setEffectiveAuthAccessResources] = useState<DashboardAuthEffectiveAccessResource[]>([])
   const [loadedEffectiveAuthAccessScope, setLoadedEffectiveAuthAccessScope] = useState<string | null>(null)
   const [authRoles, setAuthRoles] = useState<DashboardAuthRoleDefinition[]>([])
   const [serviceAccounts, setServiceAccounts] = useState<DashboardServiceAccount[]>([])
-  const [auditHasMore, setAuditHasMore] = useState(false)
-  const [auditOlderLoading, setAuditOlderLoading] = useState(false)
-  const [auditOlderError, setAuditOlderError] = useState('')
-  const auditLoadGenerationRef = useRef(0)
-  const [auditProjectFilter, setAuditProjectFilter] = useState('')
-  const [auditAfter, setAuditAfter] = useState('')
-  const [auditBefore, setAuditBefore] = useState('')
-  const auditDateError = activityDateError(auditAfter, auditBefore)
-  const [auditLoadError, setAuditLoadError] = useState('')
+  const [serviceAccountsLoaded, setServiceAccountsLoaded] = useState(false)
+  const [serviceAccountsLoadFailed, setServiceAccountsLoadFailed] = useState(false)
+  const [auditEventCount, setAuditEventCount] = useState(0)
   const [auditLoading, setAuditLoading] = useState(false)
-  const [auditEvents, setAuditEvents] = useState<DashboardAuditEvent[]>([])
-  const [auditActionMessage, setAuditActionMessage] = useState('')
-  const [auditActionError, setAuditActionError] = useState('')
-  const [auditActionFilter, setAuditActionFilter] = useState('')
-  const [auditActorTypeFilter, setAuditActorTypeFilter] = useState('')
-  const [auditStatusFilter, setAuditStatusFilter] = useState('')
+  const [auditLoadFailed, setAuditLoadFailed] = useState(false)
+  const [auditSettled, setAuditSettled] = useState(false)
+  const [selectedAuditEvent, setSelectedAuditEvent] = useState<DashboardAuditEvent | null>(null)
+  const [auditDetailsFocusTrigger, setAuditDetailsFocusTrigger] = useState(0)
+  const [auditFiltersForRail, setAuditFiltersForRail] = useState<AuditTrailFilterForm | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [settingsMutationBusy, setSettingsMutationBusy] = useState(false)
   const [policySaving, setPolicySaving] = useState(false)
@@ -537,6 +547,10 @@ export default function SettingsPage({
   const [rightRailCollapsed, setRightRailCollapsed] = useState(
     () => readStoredString('apexload.settings.rightRailCollapsed') === 'true',
   )
+  const [accessRightRailCollapsed, setAccessRightRailCollapsed] = useState(
+    () => readStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY) === 'true',
+  )
+  const [featureAccessSummary, setFeatureAccessSummary] = useState<DomainFeaturesSummary | undefined>(undefined)
   const [selectedFieldTarget, setSelectedFieldTarget] = useState<SelectedSettingTarget | null>(null)
   const lastRequestedJumpRef = useRef<ConfiguredSettingEntry | null>(null)
   useEffect(() => {
@@ -614,6 +628,7 @@ export default function SettingsPage({
   const [confirmArchiveRelease, setConfirmArchiveRelease] = useState<{ id: string; name: string } | null>(null)
   const [confirmApplyRetention, setConfirmApplyRetention] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
+  const installationProjects = allProjects ?? projects
   const settingsNavRef = useSectionListKeys()
   const [selectedProjectId, setSelectedProjectId] = useState('')
   const [newProjectName, setNewProjectName] = useState('')
@@ -676,6 +691,7 @@ export default function SettingsPage({
   const [usageActionError, setUsageActionError] = useState('')
   const [usageActionMessage, setUsageActionMessage] = useState('')
   const settingsLoadGenerationRef = useRef(0)
+  const loadedSettingsStateRef = useRef<{ api: unknown; loadedReadable: boolean } | null>(null)
   const settingsMutationBusyRef = useRef(false)
   const applicationCreateBusyRef = useRef(false)
   const releaseCreateBusyRef = useRef(false)
@@ -773,47 +789,6 @@ export default function SettingsPage({
     })
   }, [])
 
-  const loadSettings = useCallback(async () => {
-    const generation = ++settingsLoadGenerationRef.current
-    setLoading(true)
-    setRequestError('')
-    setSaveRecovery('')
-    try {
-      const response = normalizeDashboardSystemSettings(await api.getSystemSettings())
-      if (generation !== settingsLoadGenerationRef.current) return
-      // Inventory-derived capacity remains an explicit operator action. Loading
-      // settings must never fabricate a clean persisted baseline from live pods.
-      setSettings(response)
-      setSavedSettings(response)
-      clampSelectedRowBounds(response)
-      setCapacityFieldDrafts({})
-      setTouchedFields(initialTouchedForSettings(response))
-      setSaveAttempted(false)
-      setLoadFailed(false)
-    } catch (error: unknown) {
-      if (generation !== settingsLoadGenerationRef.current) return
-      setRequestError(getErrorMessage(error, 'Unable to load system settings'))
-      // Keep the form shape intact but disabled (loadFailed gates every
-      // fieldset), so fabricated defaults are never editable or fake-clean.
-      setSettings(DEFAULT_SETTINGS)
-      setSavedSettings(DEFAULT_SETTINGS)
-      clampSelectedRowBounds(DEFAULT_SETTINGS)
-      setCapacityFieldDrafts({})
-      setTouchedFields({})
-      setSaveAttempted(false)
-      setLoadFailed(true)
-    } finally {
-      if (generation === settingsLoadGenerationRef.current) setLoading(false)
-    }
-  }, [api, clampSelectedRowBounds])
-
-  useEffect(() => {
-    void loadSettings()
-    return () => {
-      settingsLoadGenerationRef.current += 1
-    }
-  }, [loadSettings])
-
   const fleetApi = useFleetApi()
   useLayoutEffect(() => {
     const applicationId = activeApplication?.id || ''
@@ -879,64 +854,40 @@ export default function SettingsPage({
 
 
   const shouldLoadAuthPolicy = !hasDestinationNavigation || currentDestination.id === 'roles'
-  useEffect(() => {
-    if (!shouldLoadAuthPolicy) return
-    let cancelled = false
-    // Single fetch for the static RBAC policy (role catalog + access matrix) via /auth/policy.
-    const loadAuthPolicy = async () => {
-      try {
-        const response = await api.getAuthPolicy()
-        if (!cancelled) {
-          setAuthAccessResources(response.resources || [])
-          setAuthRoles(response.roles || [])
-        }
-      } catch {
-        if (!cancelled) {
-          setAuthAccessResources([])
-          setAuthRoles([])
-        }
+  const loadAuthPolicy = useCallback(async () => {
+    const generation = ++authPolicyGenerationRef.current
+    setAuthPolicyLoading(true)
+    setAuthPolicyError('')
+    try {
+      const response = await api.getAuthPolicy()
+      if (authPolicyGenerationRef.current === generation) {
+        setAuthAccessResources(response.resources || [])
+        setAuthRoles(response.roles || [])
+      }
+    } catch (err) {
+      if (authPolicyGenerationRef.current === generation) {
+        setAuthAccessResources([])
+        setAuthRoles([])
+        setAuthPolicyError(err instanceof Error && err.message.trim() ? err.message : 'Unable to load RBAC policy matrix.')
+      }
+    } finally {
+      if (authPolicyGenerationRef.current === generation) {
+        setAuthPolicyLoading(false)
       }
     }
+  }, [api])
 
-    loadAuthPolicy()
+  useEffect(() => {
+    if (!shouldLoadAuthPolicy) {
+      setAuthPolicyLoading(false)
+      return
+    }
+    void loadAuthPolicy()
     return () => {
-      cancelled = true
+      authPolicyGenerationRef.current += 1
     }
-  }, [api, shouldLoadAuthPolicy])
+  }, [loadAuthPolicy, shouldLoadAuthPolicy])
 
-
-  const fetchAuditBatch = useCallback((offset: number) => api.listAuthAuditEvents({
-    limit: AUDIT_BATCH_SIZE,
-    offset,
-    project_id: auditProjectFilter || undefined,
-    created_after: auditAfter ? new Date(auditAfter).toISOString() : undefined,
-    created_before: auditBefore ? new Date(auditBefore).toISOString() : undefined,
-    action: auditActionFilter.trim() || undefined,
-    actor_type: auditActorTypeFilter.trim() || undefined,
-    status: auditStatusFilter.trim() || undefined,
-  }), [api, auditActionFilter, auditActorTypeFilter, auditStatusFilter, auditProjectFilter, auditAfter, auditBefore])
-
-
-  // Older events append to the loaded rows. The next offset is the number of
-  // rows already loaded (duplicates from newly recorded events are dropped),
-  // so a failed load retries the same batch and nothing is skipped.
-  const loadOlderAuditEvents = async () => {
-    const generation = auditLoadGenerationRef.current
-    const isCurrent = () => auditLoadGenerationRef.current === generation
-    setAuditOlderLoading(true)
-    setAuditOlderError('')
-    try {
-      const response = await fetchAuditBatch(auditEvents.length)
-      if (!isCurrent()) return
-      const older = response.events || []
-      setAuditEvents(current => appendNewEvents(current, older))
-      setAuditHasMore(older.length === AUDIT_BATCH_SIZE)
-    } catch {
-      if (isCurrent()) setAuditOlderError('Unable to load older audit events. Try again.')
-    } finally {
-      if (isCurrent()) setAuditOlderLoading(false)
-    }
-  }
 
   const shouldLoadUsage = !hasDestinationNavigation || currentDestination.id === 'usage'
   useEffect(() => {
@@ -1026,7 +977,6 @@ export default function SettingsPage({
   const authDiagnosticsStale = useMemo(() => JSON.stringify(settings.auth) !== JSON.stringify(savedSettings.auth), [settings.auth, savedSettings.auth])
   const activeAuthMode = authStatus?.mode
   const savedAuthMode = savedSettings.auth.mode
-  const authModeRestartPending = Boolean(activeAuthMode && activeAuthMode !== savedAuthMode)
   // Effective-access resources belong to the exact domain/project/repository
   // scope that produced them. While a new scope is loading, fail every
   // capability closed so standalone actions and topbar saves cannot reuse the
@@ -1040,7 +990,78 @@ export default function SettingsPage({
   const canManageProjects = capabilityAllowed('manage_projects')
   const canManageScripts = capabilityAllowed('manage_scripts')
   const canManageServiceAccounts = capabilityAllowed('manage_service_accounts')
+  const canManageUserLifecycle = capabilityAllowed('manage_users')
+  const canUseUsers = canManageUserLifecycle || capabilityAllowed('manage_user_bindings')
+  const canViewUserActivity = capabilityAllowed('view_user_activity')
   const canViewAudit = capabilityAllowed('view_audit')
+  const canReadSystemSettings = !effectiveAuthAccessLoading && (capabilityAllowed('view_system') || canManageSystem)
+  const hasReadableSystemSettings = !effectiveAuthAccessLoading && canReadSystemSettings && !loading && !loadFailed
+  const authModeRestartPending = Boolean(hasReadableSystemSettings && activeAuthMode && activeAuthMode !== savedAuthMode)
+  const canViewSecurityPolicies = !effectiveAuthAccessLoading && (canManageSystem || canManageDomains || canManageProjects)
+  const canViewPeopleInNav = canUseUsers || canManageServiceAccounts || canViewUserActivity
+
+  const loadSettings = useCallback(async () => {
+    if (effectiveAuthAccessLoading) return
+    const generation = ++settingsLoadGenerationRef.current
+    if (!canReadSystemSettings) {
+      loadedSettingsStateRef.current = { api, loadedReadable: false }
+      setSettings(DEFAULT_SETTINGS)
+      setSavedSettings(DEFAULT_SETTINGS)
+      clampSelectedRowBounds(DEFAULT_SETTINGS)
+      setCapacityFieldDrafts({})
+      setTouchedFields({})
+      setSaveAttempted(false)
+      setRequestError('')
+      setSaveRecovery('')
+      setLoadFailed(false)
+      setLoading(false)
+      return
+    }
+    loadedSettingsStateRef.current = { api, loadedReadable: true }
+    setLoading(true)
+    setRequestError('')
+    setSaveRecovery('')
+    try {
+      const response = normalizeDashboardSystemSettings(await api.getSystemSettings())
+      if (generation !== settingsLoadGenerationRef.current) return
+      // Inventory-derived capacity remains an explicit operator action. Loading
+      // settings must never fabricate a clean persisted baseline from live pods.
+      setSettings(response)
+      setSavedSettings(response)
+      clampSelectedRowBounds(response)
+      setCapacityFieldDrafts({})
+      setTouchedFields(initialTouchedForSettings(response))
+      setSaveAttempted(false)
+      setLoadFailed(false)
+    } catch (error: unknown) {
+      if (generation !== settingsLoadGenerationRef.current) return
+      setRequestError(getErrorMessage(error, 'Unable to load system settings'))
+      // Keep the form shape intact but disabled (loadFailed gates every
+      // fieldset), so fabricated defaults are never editable or fake-clean.
+      setSettings(DEFAULT_SETTINGS)
+      setSavedSettings(DEFAULT_SETTINGS)
+      clampSelectedRowBounds(DEFAULT_SETTINGS)
+      setCapacityFieldDrafts({})
+      setTouchedFields({})
+      setSaveAttempted(false)
+      setLoadFailed(true)
+    } finally {
+      if (generation === settingsLoadGenerationRef.current) setLoading(false)
+    }
+  }, [api, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
+
+  useEffect(() => {
+    if (effectiveAuthAccessLoading) return
+    const previous = loadedSettingsStateRef.current
+    if (previous?.api === api && previous.loadedReadable === canReadSystemSettings) {
+      return
+    }
+    void loadSettings()
+  }, [api, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
+
+  useEffect(() => () => {
+    settingsLoadGenerationRef.current += 1
+  }, [api])
 
   const prometheusSaved = useMemo(
     () => canManageSystem && JSON.stringify(settings.prometheus) === JSON.stringify(savedSettings.prometheus),
@@ -1111,15 +1132,21 @@ export default function SettingsPage({
   useEffect(() => {
     if (!shouldLoadServiceAccounts) return
     let cancelled = false
+    setServiceAccountsLoaded(false)
+    setServiceAccountsLoadFailed(false)
     const loadServiceAccounts = async () => {
       try {
         const response = await api.listAuthServiceAccounts()
         if (!cancelled) {
           setServiceAccounts(response.service_accounts || [])
+          setServiceAccountsLoaded(true)
+          setServiceAccountsLoadFailed(false)
         }
       } catch {
         if (!cancelled) {
           setServiceAccounts([])
+          setServiceAccountsLoaded(false)
+          setServiceAccountsLoadFailed(true)
         }
       }
     }
@@ -1129,41 +1156,6 @@ export default function SettingsPage({
       cancelled = true
     }
   }, [api, shouldLoadServiceAccounts])
-
-  const shouldLoadAudit = canViewAudit && (!hasDestinationNavigation || currentDestination.id === 'audit')
-  // Filters reload the first batch; it supersedes any older-events load in flight.
-  useEffect(() => {
-    if (!shouldLoadAudit) return
-    let cancelled = false
-    auditLoadGenerationRef.current += 1
-    // An inverted date range is reported beside the fields, not queried.
-    if (auditDateError) return () => { cancelled = true }
-    const loadAuditEvents = async () => {
-      setAuditLoading(true)
-      setAuditLoadError('')
-      setAuditOlderLoading(false)
-      setAuditOlderError('')
-      try {
-        const response = await fetchAuditBatch(0)
-        if (!cancelled) {
-          const events = response.events || []
-          setAuditEvents(events)
-          setAuditHasMore(events.length === AUDIT_BATCH_SIZE)
-        }
-      } catch {
-        if (!cancelled) {
-          setAuditEvents([])
-          setAuditHasMore(false)
-          setAuditLoadError('Unable to load audit history. Retry or check your access.')
-        }
-      } finally { if (!cancelled) setAuditLoading(false) }
-    }
-
-    loadAuditEvents()
-    return () => {
-      cancelled = true
-    }
-  }, [auditDateError, fetchAuditBatch, shouldLoadAudit])
 
   const canSave = validationErrors.length === 0 && !loading && !loadFailed && !settingsMutationBusy && hasUnsavedChanges && canManageSystem
   const formDisabled = loading || loadFailed || settingsMutationBusy || effectiveAuthAccessLoading || !canManageSystem
@@ -1305,19 +1297,28 @@ export default function SettingsPage({
       ? 'Live snapshot + configured ceiling'
       : 'Configured ceiling only'
     : 'Configured inventory only'
+  const auditQueryEnabled = canViewAudit && (!hasDestinationNavigation || currentDestination.id === 'audit')
+  const formatAuditSummary = useCallback((unit?: string): string => {
+    if (effectiveAuthAccessLoading) return 'Loading…'
+    if (!canViewAudit) return 'Restricted'
+    if (auditLoading || (auditQueryEnabled && !auditSettled)) return 'Loading…'
+    if (auditLoadFailed) return 'Unavailable'
+    if (!auditSettled) return 'Open to load'
+    return unit ? `${auditEventCount} ${unit}${auditEventCount === 1 ? '' : 's'}` : String(auditEventCount)
+  }, [auditEventCount, auditLoadFailed, auditLoading, auditQueryEnabled, auditSettled, canViewAudit, effectiveAuthAccessLoading])
   const generalSubsectionSummaries = useMemo<Record<GeneralSettingsSubsectionId, string>>(() => ({
     platform: `${settings.general.max_concurrent_tests} tests`,
     usage: usageAccounting ? `${usageAccounting.totals.run_count} runs` : 'No usage yet',
     entitlements: 'Edition & limits',
     authentication: formatAuthMode(settings.auth.mode),
-    governance: `${auditEvents.length} audit event${auditEvents.length === 1 ? '' : 's'}`,
-  }), [auditEvents.length, settings.auth.mode, settings.general.max_concurrent_tests, usageAccounting])
+    governance: formatAuditSummary('audit event'),
+  }), [formatAuditSummary, settings.auth.mode, settings.general.max_concurrent_tests, usageAccounting])
   const governanceSubsectionSummaries = useMemo<Record<GovernanceSettingsSubsectionId, string>>(() => ({
     'schedule-defaults': formatSchedulePolicyLabel(settings.schedule_defaults.approval_policy || 'auto'),
     'script-imports': settings.script_imports.allow_source_secret_migration ? 'Migration enabled' : 'Migration disabled',
-    'service-account-apis': `${serviceAccounts.length} account${serviceAccounts.length === 1 ? '' : 's'}`,
-    'recent-audit-events': `${auditEvents.length} event${auditEvents.length === 1 ? '' : 's'}`,
-  }), [auditEvents.length, serviceAccounts.length, settings.schedule_defaults.approval_policy, settings.script_imports.allow_source_secret_migration])
+    'service-account-apis': serviceAccountsLoadFailed ? 'Unavailable' : `${serviceAccounts.length} account${serviceAccounts.length === 1 ? '' : 's'}`,
+    'recent-audit-events': formatAuditSummary('event'),
+  }), [formatAuditSummary, serviceAccounts.length, serviceAccountsLoadFailed, settings.schedule_defaults.approval_policy, settings.script_imports.allow_source_secret_migration])
   const capacitySubsectionSummaries = useMemo<Record<CapacitySettingsSubsectionId, string>>(() => ({
     availability: `${availabilitySnapshot?.effective_available_generators ?? settings.capacity_planning.availability.configured_available_generators} available`,
     generator: `${settings.capacity_planning.generator.cpu_cores} CPU / ${settings.capacity_planning.generator.memory_mb} MB`,
@@ -1860,7 +1861,7 @@ export default function SettingsPage({
     }
     const policyKey = savedArchiveRetentionPolicyKey
     try {
-      const plan = await api.planArchiveRetention()
+      const plan = normalizeArchiveRetentionPlan(await api.planArchiveRetention())
       setArchiveRetentionPlanEntry({ plan, policyKey })
       setArchiveRetentionActionMessage(`Retention plan found ${plan.summary.candidate_count} prune candidate${plan.summary.candidate_count === 1 ? '' : 's'}.`)
       setArchiveRetentionActionError('')
@@ -1888,7 +1889,7 @@ export default function SettingsPage({
     setConfirmApplyRetention(true)
     setApplyRetentionCheck({ status: 'loading' })
     try {
-      const plan = await api.planArchiveRetention()
+      const plan = normalizeArchiveRetentionPlan(await api.planArchiveRetention())
       if (seq !== applyRetentionCheckSeqRef.current) return
       setArchiveRetentionPlanEntry({ plan, policyKey })
       setApplyRetentionCheck({ status: 'ready', plan, policyKey, previousCount })
@@ -1914,7 +1915,7 @@ export default function SettingsPage({
     const policyKey = savedArchiveRetentionPolicyKey
     closeApplyRetentionConfirm()
     try {
-      const plan = await api.applyArchiveRetention(check.plan.plan_fingerprint)
+      const plan = normalizeArchiveRetentionPlan(await api.applyArchiveRetention(check.plan.plan_fingerprint))
       setArchiveRetentionPlanEntry({ plan, policyKey })
       setArchiveRetentionActionMessage(`Retention apply pruned ${plan.summary.pruned_count} archive${plan.summary.pruned_count === 1 ? '' : 's'}${plan.summary.failed_count ? ` with ${plan.summary.failed_count} failure${plan.summary.failed_count === 1 ? '' : 's'}` : ''}.`)
       setArchiveRetentionActionError('')
@@ -2007,35 +2008,6 @@ export default function SettingsPage({
     }))
     setSaveMessage('')
     setRequestError('')
-  }
-
-  const exportAuditEvents = async () => {
-    if (!canViewAudit) {
-      setAuditActionError('Current session cannot export audit events.')
-      setAuditActionMessage('')
-      return
-    }
-    setAuditActionMessage('')
-    setAuditActionError('')
-    try {
-      const blob = await api.downloadAuthAuditEvents({
-        limit: 1000,
-        project_id: auditProjectFilter || undefined,
-        created_after: auditAfter ? new Date(auditAfter).toISOString() : undefined,
-        created_before: auditBefore ? new Date(auditBefore).toISOString() : undefined,
-        action: auditActionFilter.trim() || undefined,
-        actor_type: auditActorTypeFilter.trim() || undefined,
-        status: auditStatusFilter.trim() || undefined,
-      })
-      const date = new Date().toISOString().slice(0, 10)
-      const outcome = await downloadBlob(blob, `apexload-audit-events-${date}.csv`)
-      if (outcome === 'cancelled') return
-      setAuditActionMessage('Audit export downloaded (up to 1,000 matching events).')
-      setAuditActionError('')
-    } catch (error: unknown) {
-      setAuditActionError(getErrorMessage(error, 'Unable to export audit events'))
-      setAuditActionMessage('')
-    }
   }
 
   const refreshAuthDiagnostics = useCallback(async () => {
@@ -3189,9 +3161,19 @@ export default function SettingsPage({
   const { callbackRef: settingsMainCallbackRef, elementRef: settingsMainRef } = useSettingFieldSelection(
     handleSelectSettingField,
     fieldIdPrefix,
+    accessSettings ? resolveAccessFieldFromEventTarget : undefined,
   )
 
+  const activeRightRailCollapsed = accessSettings ? accessRightRailCollapsed : rightRailCollapsed
   const toggleRightRailCollapsed = () => {
+    if (accessSettings) {
+      setAccessRightRailCollapsed((previous) => {
+        const next = !previous
+        writeStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY, String(next))
+        return next
+      })
+      return
+    }
     setRightRailCollapsed((previous) => {
       const next = !previous
       writeStoredString('apexload.settings.rightRailCollapsed', String(next))
@@ -3243,7 +3225,52 @@ export default function SettingsPage({
     const target = focusRequest || searchFocusTarget
     if (!target || currentDestination.id !== target.destination) return
     setMobileNavOpen(false)
+    if (target.control.startsWith('field-jump:')) {
+      if (
+        effectiveAuthAccessLoading
+        || (loading && currentDestination.scope === 'deployment')
+        || (currentDestination.id === 'features' && canManageSystem && (!featureAccessSummary || featureAccessSummary.loading))
+      ) {
+        return
+      }
+      const fieldKey = target.control.slice('field-jump:'.length)
+      const domSelector = fieldKey === 'features.toggle'
+        ? '#settings-section-feature-access [data-setting-field="features.domain"] select, #settings-section-feature-access [data-setting-field="features.toggle"] input[type="checkbox"]'
+        : fieldKey === 'project.redaction_rules'
+          ? '[data-setting-field="project.redaction_rules"] .project-redaction-rule-list input, [data-setting-field="project.redaction_rules"] > .settings-inline-actions button'
+          : fieldKey === 'access.governance.roles'
+            ? '#settings-governance-panel-service-account-apis [data-access-roles-heading], #settings-governance-panel-service-account-apis button, #settings-governance-panel-service-account-apis a'
+            : fieldKey === 'access.governance.audit'
+              ? '#settings-governance-panel-recent-audit-events input[name="action"]'
+              : undefined
+      setSelectedFieldTarget({ key: fieldKey })
+      const frame = requestAnimationFrame(() => {
+        focusConfiguredEntry({
+          id: fieldKey,
+          key: fieldKey,
+          label: fieldKey,
+          destinationId: currentDestination.id,
+          destinationTitle: currentDestination.title,
+          focusFieldId: domSelector ? undefined : fieldKey,
+          domSelector,
+          valueText: '',
+          unsaved: false,
+          nonDefault: false,
+          canJump: true,
+        })
+        setSearchFocusTarget(null)
+        onFocusHandled?.()
+      })
+      return () => cancelAnimationFrame(frame)
+    }
     if (target.control.startsWith('configured-jump:')) {
+      if (
+        effectiveAuthAccessLoading
+        || (loading && currentDestination.scope === 'deployment')
+        || (currentDestination.id === 'features' && canManageSystem && (!featureAccessSummary || featureAccessSummary.loading))
+      ) {
+        return
+      }
       const jumpId = target.control.slice('configured-jump:'.length)
       const jumpEntry = lastRequestedJumpRef.current?.id === jumpId ? lastRequestedJumpRef.current : null
       if (jumpEntry) {
@@ -3273,7 +3300,19 @@ export default function SettingsPage({
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [currentDestination.id, searchFocusTarget, focusRequest, onFocusHandled, focusConfiguredEntry])
+  }, [
+    canManageSystem,
+    currentDestination.id,
+    currentDestination.scope,
+    currentDestination.title,
+    effectiveAuthAccessLoading,
+    featureAccessSummary,
+    focusConfiguredEntry,
+    focusRequest,
+    loading,
+    onFocusHandled,
+    searchFocusTarget,
+  ])
 
   const locationKey = [
     currentDestination.id,
@@ -3292,7 +3331,7 @@ export default function SettingsPage({
     const isActiveConfiguredJump = Boolean(
       activeTarget
       && activeTarget.destination === currentDestination.id
-      && activeTarget.control.startsWith('configured-jump:'),
+      && (activeTarget.control.startsWith('configured-jump:') || activeTarget.control.startsWith('field-jump:')),
     )
     if (locationChanged && !isActiveConfiguredJump) {
       setSelectedFieldTarget(null)
@@ -3300,6 +3339,18 @@ export default function SettingsPage({
   }, [locationKey, currentDestination.id, focusRequest, searchFocusTarget])
 
   const handleJumpToSetting = (entry: ConfiguredSettingEntry) => {
+    if (isAccessWorkspaceView(entry.destinationId)) {
+      lastRequestedJumpRef.current = null
+      setMobileNavOpen(false)
+      if (onOpenAccessView) {
+        onOpenAccessView(entry.destinationId)
+      } else if (entry.destinationId === 'accounts' && onOpenServiceAccounts) {
+        onOpenServiceAccounts()
+      } else {
+        onNavigate?.('access')
+      }
+      return
+    }
     if (entry.destinationId === currentDestination.id) {
       lastRequestedJumpRef.current = null
       setMobileNavOpen(false)
@@ -3450,8 +3501,12 @@ export default function SettingsPage({
     <div className={`page settings-page ${onDestinationChange ? 'settings-workspace' : ''}`}>
       <div className="page-header">
         <div>
-          <h2>Settings</h2>
-          <p className="page-subtitle">Configuration, thresholds, and integrations</p>
+          <h2>{accessSettings ? 'Access' : 'Settings'}</h2>
+          <p className="page-subtitle">
+            {accessSettings
+              ? 'Users, automation keys, and activity across domains and projects.'
+              : 'Configuration, thresholds, and integrations'}
+          </p>
           {scopeBreadcrumb.length > 0 && (
             <p className="page-subtitle settings-scope-breadcrumb" data-testid="settings-scope-breadcrumb">
               <span className="settings-scope-breadcrumb-label">Scope:</span>
@@ -3467,11 +3522,19 @@ export default function SettingsPage({
       </div>
 
       {/* Narrow viewports collapse Settings sections behind an accessible disclosure toggle. */}
-      <div className={`settings-tabbed-layout has-settings-right-rail${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
+      <div className={`settings-tabbed-layout has-settings-right-rail${activeRightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
         {accessSettings && (
           <AccessNavigation
             currentSetting={destinationId}
-            canViewPeople={effectiveAuthAccessLoading || canManageSystem || canManageServiceAccounts || capabilityAllowed('manage_users') || capabilityAllowed('manage_user_bindings') || capabilityAllowed('view_user_activity')}
+            currentHash={currentHash}
+            counts={accessCounts}
+            canAccessSecurityPolicies={canViewSecurityPolicies}
+            canViewPeople={canViewPeopleInNav}
+            canUseUsers={canUseUsers}
+            canManageServiceAccounts={canManageServiceAccounts}
+            canViewUserActivity={canViewUserActivity}
+            canManageDomainFeatures={!effectiveAuthAccessLoading && canManageSystem}
+            canViewAudit={!effectiveAuthAccessLoading && canViewAudit}
           />
         )}
         <button
@@ -3490,14 +3553,27 @@ export default function SettingsPage({
           <label className="settings-navigation-search">Find settings<input className="settings-input" type="search" autoComplete="off" value={navigationSearch} onChange={event => setNavigationSearch(event.target.value)} placeholder="Search connections, policies…" /></label>
           {navigationSearch.trim() ? (
             <>
-              {Array.from(new Set(SETTINGS_DESTINATIONS.map(item => item.group))).map(group => {
-                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch))
-                return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{settingsOwner(item.id) !== 'settings' && <span className="settings-nav-elsewhere">{settingsOwner(item.id) === 'access' ? 'Opens Access' : 'Opens Shared assets'}</span>}{(() => {
-                  const count = settingsIssuesForDestination(validationIssues, item).length
-                  return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
-                })()}</button>)}</div> : null
-              })}
-              {!SETTINGS_DESTINATIONS.some(item => (item.id !== 'features' || canManageSystem) && matchesSettingsSearch(item, navigationSearch)) && <p role="status">No settings match.</p>}
+              {(() => {
+                const canSearchDestination = (item: (typeof SETTINGS_DESTINATIONS)[number]) => {
+                  if (item.id === 'features') return canManageSystem
+                  if (item.id === 'audit') return canViewAudit || canViewUserActivity
+                  if (settingsOwner(item.id) === 'access') return effectiveAuthAccessLoading || canViewSecurityPolicies
+                  return true
+                }
+                const matchingDestinations = SETTINGS_DESTINATIONS.filter(item => canSearchDestination(item) && matchesSettingsSearch(item, navigationSearch))
+                return (
+                  <>
+                    {Array.from(new Set(SETTINGS_DESTINATIONS.map(item => item.group))).map(group => {
+                      const entries = matchingDestinations.filter(item => item.group === group)
+                      return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{settingsOwner(item.id) !== 'settings' && <span className="settings-nav-elsewhere">{settingsOwner(item.id) === 'access' ? 'Opens Access' : 'Opens Shared assets'}</span>}{(() => {
+                        const count = settingsIssuesForDestination(validationIssues, item).length
+                        return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
+                      })()}</button>)}</div> : null
+                    })}
+                    {matchingDestinations.length === 0 && <p role="status">No settings match.</p>}
+                  </>
+                )
+              })()}
             </>
           ) : (
             <>
@@ -3526,9 +3602,42 @@ export default function SettingsPage({
               )}
               <div className="settings-nav-related">
                 <h3>Related workspaces</h3>
-                <button type="button" onClick={() => selectDestination(canManageSystem ? 'authentication' : 'redaction')}>
-                  Access &amp; Security<span className="settings-nav-elsewhere">Opens Access</span>
-                </button>
+                {(effectiveAuthAccessLoading || canViewSecurityPolicies || canViewAudit || canViewPeopleInNav) && (
+                  <button
+                    type="button"
+                    disabled={effectiveAuthAccessLoading}
+                    onClick={() => {
+                      if (effectiveAuthAccessLoading) return
+                      if (canManageSystem) {
+                        selectDestination('authentication')
+                      } else if (canManageProjects) {
+                        selectDestination('redaction')
+                      } else if (canManageDomains) {
+                        selectDestination('roles')
+                      } else if (canViewAudit) {
+                        selectDestination('audit')
+                      } else {
+                        setMobileNavOpen(false)
+                        const targetView: AccessView = canUseUsers
+                          ? 'users'
+                          : canManageServiceAccounts
+                            ? 'accounts'
+                            : 'events'
+                        if (onOpenAccessView) {
+                          onOpenAccessView(targetView)
+                        } else if (targetView === 'accounts' && onOpenServiceAccounts) {
+                          onOpenServiceAccounts()
+                        } else if (onNavigate) {
+                          onNavigate('access')
+                        } else if (canViewUserActivity) {
+                          selectDestination('audit')
+                        }
+                      }
+                    }}
+                  >
+                    Access &amp; Security<span className="settings-nav-elsewhere">Opens Access</span>
+                  </button>
+                )}
                 <button type="button" onClick={() => selectDestination('test-data')}>
                   Shared assets<span className="settings-nav-elsewhere">Opens Shared assets</span>
                 </button>
@@ -3542,23 +3651,22 @@ export default function SettingsPage({
         (projectHasUnsavedChanges || poolQuotaDraftDirty) ? `governance for ${selectedProject?.name || 'selected project'}` : '',
       ].filter(Boolean).join('; ') || 'resource edits — review the editor’s save controls'}</p>}</header>
           {!effectiveAuthAccessLoading && !canManageSystem && currentDestination.scope === 'deployment' && (
-            <p className="settings-notice" role="status">Read-only view: Current session can view deployment settings but cannot save global configuration changes.</p>
-          )}
-          {accessSettings && !returnTo && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => selectDestination(canManageSystem ? 'platform' : canManageProjects ? 'projects' : canManageDomains ? 'domains' : 'preferences')}
-            >
-              Return to Settings
-            </button>
+            canReadSystemSettings ? (
+              <p className="settings-notice" role="status">Read-only view: Current session can view deployment settings but cannot save global configuration changes.</p>
+            ) : (
+              <p className="settings-notice" role="status">Restricted view: Global settings read permission is required to inspect saved deployment configuration; only runtime session and permitted governance data are shown.</p>
+            )
           )}
           {hasUnsavedChanges && <section aria-label="Pending deployment edits" className="settings-subsection"><h3>Deployment configuration changes</h3><ul>{[...new Set([...changedSettingsFields(savedSettings, settings), ...Object.keys(capacityFieldDrafts).filter(field => capacityFieldDrafts[field] !== settingsDraftFieldValue(savedSettings, field)).map(field => field.replace(/_/g, ' ').replace(/\./g, ' › '))])].map(field => <li key={field}>{field}</li>)}</ul><button className="btn btn-primary" type="button" disabled={!canSave} onClick={() => void saveSettings()}>Save deployment changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy} onClick={discardChanges}>Cancel deployment changes</button></section>}
           {domainHasUnsavedChanges && <section aria-label="Pending domain edits" className="settings-subsection"><h3>Domain: {selectedDomain?.name}</h3><p>Changed fields: {[domainDraftName.trim() !== selectedDomain?.name && 'name', domainDraftDescription.trim() !== (selectedDomain?.description || '') && 'description'].filter(Boolean).join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageDomains || !!domainDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveDomain()}>Save domain changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardDomainChanges}>Cancel domain changes</button></section>}
           {projectHasUnsavedChanges && <section aria-label="Pending project edits" className="settings-subsection"><h3>Project: {selectedProject?.name}</h3><p>Changed fields: {projectChangedFields.join(', ')}</p><button className="btn btn-primary" type="button" disabled={!canManageProjects || !!projectDraftValidationError || settingsMutationBusy || policySaving} onClick={() => void saveProjectCompliance()}>Save project changes</button> <button className="btn btn-secondary" type="button" disabled={settingsMutationBusy || policySaving} onClick={discardProjectChanges}>Cancel project changes</button></section>}
           {currentDestination.group === 'Infrastructure' && canManageSystem && <InfrastructureSetupGuide />}
-          {currentDestination.id === 'allocations' && <CapacityCommitments reservations={savedSettings.capacity_planning.reservations || []} projectId={activeProject?.id} projects={projects} pools={fleetPools || []} />}
-          {returnTo && <a className="btn btn-secondary" href={returnTo}>{/^#\/repository(?:\?|$)/.test(returnTo) ? 'Return to repository' : 'Return to originating workflow'}</a>}
+          {currentDestination.id === 'allocations' && <CapacityCommitments reservations={savedSettings.capacity_planning.reservations || []} projectId={activeProject?.id} projects={installationProjects} pools={fleetPools || []} />}
+          {returnTo && (
+            <a className="btn btn-secondary" href={returnTo}>
+              {returnToOriginLabel(returnTo)}
+            </a>
+          )}
           {currentDestination.id === 'preferences' && <section aria-label="Personal preferences"><PersonalSettings theme={theme} onThemeChange={onThemeChange} authStatus={authStatus} /></section>}
           {destination?.resource && <section className="settings-resource-editor">
 <button className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>
@@ -3847,7 +3955,11 @@ export default function SettingsPage({
                   <span className="setting-label">Access Control</span>
                   <span className="setting-desc">Choose open development access, non-production local test personas, trusted headers, or native OIDC. Service-account API keys remain available for automation.</span>
                 </div>
-                <strong>{authDiagnosticsStale ? 'Draft: ' : 'Saved: '}{formatAuthMode(settings.auth.mode)}</strong>
+                <strong>
+                  {hasReadableSystemSettings
+                    ? `${authDiagnosticsStale ? 'Draft: ' : 'Saved: '}${formatAuthMode(settings.auth.mode)}`
+                    : (activeAuthMode ? `Active: ${formatAuthMode(activeAuthMode)}` : 'Restricted')}
+                </strong>
               </div>
               <div className="setting-row">
                 <div className="setting-info">
@@ -3856,9 +3968,12 @@ export default function SettingsPage({
                 </div>
                 <select id={fieldDomId('auth.mode')} aria-describedby={fieldDescId('auth.mode')} aria-label="Access Control Mode"
                   className="settings-input"
-                  value={settings.auth.mode}
+                  value={!effectiveAuthAccessLoading && !canReadSystemSettings ? (activeAuthMode || '') : settings.auth.mode}
                   onChange={(e) => updateAuth('mode', e.target.value)}
                 >
+                  {!effectiveAuthAccessLoading && !canReadSystemSettings && !activeAuthMode && (
+                    <option value="">Restricted</option>
+                  )}
                   <option value="dev">Dev Bypass</option>
                   <option value="local">Local Test Login (non-production only)</option>
                   <option value="oidc" disabled={desktopSurface}>Native OIDC</option>
@@ -3881,6 +3996,19 @@ export default function SettingsPage({
                   Local Test Login and Dev Bypass work in the embedded desktop workspace. Native OIDC and Trusted Headers must be used from the hosted browser dashboard.
                 </div>
               )}
+              {(!effectiveAuthAccessLoading && !canReadSystemSettings) ? (
+                <div className="setting-row">
+                  <div className="setting-info">
+                    <span className="setting-label">Global Settings Permission Required</span>
+                    <span className="setting-desc">
+                      {activeAuthMode
+                        ? `Active runtime mode is ${formatAuthMode(activeAuthMode)}. Global settings read access is required to inspect saved provider configuration and diagnostics.`
+                        : 'Global settings read access is required to inspect saved authentication configuration and diagnostics.'}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <>
               {settings.auth.mode === 'dev' && (
                 <div className="settings-subsection">
                   <div className="settings-manager-summary">
@@ -4088,57 +4216,31 @@ export default function SettingsPage({
                     <div className="settings-manager-summary">
                       <div>
                         <span className="setting-label">Current Session Access</span>
-                        <span className="setting-desc">Shows the identity and role assignments from the trusted headers reaching APEX Load right now. User lifecycle remains managed by Microsoft Entra ID or another upstream OIDC or SAML gateway.</span>
+                        <span className="setting-desc">
+                          {authStatus?.authenticated && authStatus.user
+                            ? `Signed in as ${authStatus.user.subject}. Inspect full identity, roles, and effective grants in Roles & access matrix.`
+                            : 'Open the dashboard through the authenticating proxy so APEX Load receives identity and role headers.'}
+                        </span>
                       </div>
                       <strong>{formatAuthStatusSummary(authStatus)}</strong>
                     </div>
-                    {authStatus?.authenticated && authStatus.user ? (
-                      <>
-                        <div className="setting-row">
-                          <div className="setting-info">
-                            <span className="setting-label">Subject</span>
-                            <span className="setting-desc">Stable upstream identity key used for access checks.</span>
-                          </div>
-                          <span className="settings-value-display cell-mono">{authStatus.user.subject}</span>
-                        </div>
-                        <div className="setting-row">
-                          <div className="setting-info">
-                            <span className="setting-label">Display name</span>
-                            <span className="setting-desc">Friendly identity label if the proxy forwards one.</span>
-                          </div>
-                          <span className="settings-value-display">{authStatus.user.display_name || 'Not provided'}</span>
-                        </div>
-                        <div className="setting-row">
-                          <div className="setting-info">
-                            <span className="setting-label">Email</span>
-                            <span className="setting-desc">Optional email forwarded from the upstream identity provider.</span>
-                          </div>
-                          <span className="settings-value-display">{authStatus.user.email || 'Not provided'}</span>
-                        </div>
-                        <div className="setting-row">
-                          <div className="setting-info">
-                            <span className="setting-label">Global Roles</span>
-                            <span className="setting-desc">Effective instance-wide roles on this request.</span>
-                          </div>
-                          <span className="settings-value-display">{formatAuthRoleList(authStatus.user.global_roles)}</span>
-                        </div>
-                        <div className="setting-row">
-                          <div className="setting-info">
-                            <span className="setting-label">Project Roles</span>
-                            <span className="setting-desc">Project-scoped assignments resolved from the forwarded headers.</span>
-                          </div>
-                          <span className="settings-value-display">{formatProjectRoleAssignments(authStatus.user.project_roles)}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="setting-row">
-                        <div className="setting-info">
-                          <span className="setting-label">Session Status</span>
-                          <span className="setting-desc">Open the dashboard through the authenticating proxy so APEX Load receives identity and role headers.</span>
-                        </div>
-                        <span className="settings-value-display">No authenticated user detected</span>
+                    <div className="setting-row">
+                      <div className="setting-info">
+                        <span className="setting-label">Session role summary</span>
+                        <span className="setting-desc">
+                          {authStatus?.authenticated && authStatus.user
+                            ? `${authStatus.user.display_name || authStatus.user.subject} — review roles, project assignments, and route grants.`
+                            : 'No authenticated user detected on this request.'}
+                        </span>
                       </div>
-                    )}
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        type="button"
+                        onClick={() => selectDestination('roles', { preserveDraft: true })}
+                      >
+                        View session roles &amp; effective access
+                      </button>
+                    </div>
                   </div>
                   <div className="settings-subsection">
                     <div className="settings-manager-summary">
@@ -4405,6 +4507,8 @@ export default function SettingsPage({
                   )}
                 </div>
               )}
+                </>
+              )}
             </div>
               </div>
               </fieldset>
@@ -4554,39 +4658,59 @@ export default function SettingsPage({
                   hidden={activeGovernanceSubsection !== 'script-imports'}
                 >
                   <div className="settings-group">
-                    <div className="settings-subsection">
-                      <div className="settings-manager-summary">
-                        <div className="setting-info">
-                          <span className="setting-label">{destinationTitle('imports')}</span>
-                          <span className="setting-desc">
-                            Controls whether project and system administrators may opt in to copying recoverable credential values from a protected import session into the project secret provider.
+                    {(!effectiveAuthAccessLoading && !canReadSystemSettings) ? (
+                      <div className="settings-subsection" data-setting-field="script_imports.allow_source_secret_migration">
+                        <div className="settings-manager-summary">
+                          <div className="setting-info">
+                            <span className="setting-label">{destinationTitle('imports')}</span>
+                            <span className="setting-desc">
+                              Controls whether project and system administrators may opt in to copying recoverable credential values from a protected import session into the project secret provider.
+                            </span>
+                          </div>
+                          <strong>Restricted</strong>
+                        </div>
+                        <div className="setting-row">
+                          <div className="setting-info">
+                            <span className="setting-label">Global Settings Permission Required</span>
+                            <span className="setting-desc">Global settings read access is required to inspect saved script import credential policy.</span>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="settings-subsection">
+                        <div className="settings-manager-summary">
+                          <div className="setting-info">
+                            <span className="setting-label">{destinationTitle('imports')}</span>
+                            <span className="setting-desc">
+                              Controls whether project and system administrators may opt in to copying recoverable credential values from a protected import session into the project secret provider.
+                            </span>
+                          </div>
+                          <span className={`script-health-token ${settings.script_imports.allow_source_secret_migration ? 'warning' : ''}`}>
+                            {settings.script_imports.allow_source_secret_migration ? 'relaxed' : 'default'}
                           </span>
                         </div>
-                        <span className={`script-health-token ${settings.script_imports.allow_source_secret_migration ? 'warning' : ''}`}>
-                          {settings.script_imports.allow_source_secret_migration ? 'relaxed' : 'default'}
-                        </span>
-                      </div>
-                      <div className="setting-row">
-                        <div className="setting-info">
-                          <label className="setting-label" htmlFor={fieldDomId('script_imports.allow_source_secret_migration')}>Allow source secret migration</label>
-                          <span id={fieldDescId('script_imports.allow_source_secret_migration')} className="setting-desc">
-                            Default off. Enabling exposes an unchecked import option to administrators only. Imports remain create-only and never overwrite an existing project secret.
-                          </span>
+                        <div className="setting-row">
+                          <div className="setting-info">
+                            <label className="setting-label" htmlFor={fieldDomId('script_imports.allow_source_secret_migration')}>Allow source secret migration</label>
+                            <span id={fieldDescId('script_imports.allow_source_secret_migration')} className="setting-desc">
+                              Default off. Enabling exposes an unchecked import option to administrators only. Imports remain create-only and never overwrite an existing project secret.
+                            </span>
+                          </div>
+                          <label className="settings-checkbox-label">
+                            <input id={fieldDomId('script_imports.allow_source_secret_migration')} aria-describedby={fieldDescId('script_imports.allow_source_secret_migration')} aria-label="Allow source secret migration"
+                              type="checkbox"
+                              checked={settings.script_imports.allow_source_secret_migration}
+                              disabled={formDisabled}
+                              onChange={event => updateScriptImports({ allow_source_secret_migration: event.target.checked })}
+                            />
+                            <span>Allowed</span>
+                          </label>
                         </div>
-                        <label className="settings-checkbox-label">
-                          <input id={fieldDomId('script_imports.allow_source_secret_migration')} aria-describedby={fieldDescId('script_imports.allow_source_secret_migration')} aria-label="Allow source secret migration"
-                            type="checkbox"
-                            checked={settings.script_imports.allow_source_secret_migration}
-                            disabled={formDisabled}
-                            onChange={event => updateScriptImports({ allow_source_secret_migration: event.target.checked })}
-                          />
-                          <span>Allowed</span>
-                        </label>
+                        {!canManageSystem && (
+                          <p className="settings-notice">Only a system administrator can change script import policy.</p>
+                        )}
                       </div>
-                      {!canManageSystem && (
-                        <p className="settings-notice">Only a system administrator can change script import policy.</p>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </section>
 
@@ -4597,98 +4721,36 @@ export default function SettingsPage({
                   aria-labelledby="settings-governance-tab-service-account-apis"
                   hidden={activeGovernanceSubsection !== 'service-account-apis'}
                 >
-                  <div className="settings-group">
-                    <div className="settings-subsection">
-                      <div className="settings-manager-summary">
-                        <div className="setting-info">
-                          <span className="setting-label">Service Account API Keys</span>
-                          <span className="setting-desc">Generate, rotate, disable, and delete scoped API keys from Access & API Keys. Settings keeps the auth mode, role contract, and audit evidence here.</span>
-                        </div>
-                        <strong>{serviceAccounts.length}</strong>
-                      </div>
-                      <div className="setting-row">
-                        <div className="setting-info">
-                          <span className="setting-label">Provisioning Workspace</span>
-                          <span className="setting-desc">Use the dedicated Access page for CI, MCP, reporting, script import, and system automation key generation.</span>
-                        </div>
-                        <div className="settings-inline-actions">
-                          <button className="btn btn-primary" type="button" onClick={() => onNavigate?.('access')} disabled={!canManageServiceAccounts || !onNavigate}>
-                            Open Access & API Keys
-                          </button>
-                        </div>
-                      </div>
-                      {!canManageServiceAccounts && (
-                        <p className="settings-notice">Current session can view auth settings but cannot manage service-account API keys.</p>
-                      )}
-                    </div>
-                    {settings.auth.mode !== 'dev' && (
-                      <>
-                        {authRoles.length > 0 && (
-                          <div className="settings-subsection">
-                            <div className="settings-manager-summary">
-                              <div className="setting-info">
-                                <span className="setting-label">Built-In Role Reference</span>
-                                <span className="setting-desc">APEX Load applies these roles through the request RBAC matrix regardless of whether identity arrives from trusted headers or a native OIDC session.</span>
-                              </div>
-                              <strong>{authRoles.length} roles</strong>
-                            </div>
-                            {authRoles.map((role) => (
-                              <div className="setting-row" key={role.id}>
-                                <div className="setting-info">
-                                  <span className="setting-label">{role.name}</span>
-                                  <span className="setting-desc">{role.description}</span>
-                                </div>
-                                <span className="settings-value-display">{formatRoleScope(role.scope)}{role.capabilities && role.capabilities.length > 0 ? ` | ${role.capabilities.join(', ')}` : ''}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {authAccessResources.length > 0 && (
-                          <div className="settings-subsection">
-                            <div className="settings-manager-summary">
-                              <div className="setting-info">
-                                <span className="setting-label">Route Access Matrix</span>
-                                <span className="setting-desc">Backend-owned summary of which roles can read or mutate each major platform surface.</span>
-                              </div>
-                              <strong>{authAccessResources.length} resources</strong>
-                            </div>
-                            {authAccessResources.map((resource) => (
-                              <div className="setting-row" key={resource.id}>
-                                <div className="setting-info">
-                                  <span className="setting-label">{resource.name}</span>
-                                  <span className="setting-desc">{resource.description}</span>
-                                  {resource.operations.map((operation) => (
-                                    <span className="setting-desc" key={operation.id}>{operation.label}: {formatAccessOperation(operation)}</span>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {effectiveAuthAccessResources.length > 0 && (
-                          <div className="settings-subsection">
-                            <div className="settings-manager-summary">
-                              <div className="setting-info">
-                                <span className="setting-label">Effective Access For Current Session</span>
-                                <span className="setting-desc">Evaluates the current interactive identity against the active project selection and the backend RBAC policy.</span>
-                              </div>
-                              <strong>{activeProject?.name || 'Global'}</strong>
-                            </div>
-                            {effectiveAuthAccessResources.map((resource) => (
-                              <div className="setting-row" key={resource.id}>
-                                <div className="setting-info">
-                                  <span className="setting-label">{resource.name}</span>
-                                  <span className="setting-desc">{resource.description}</span>
-                                  {resource.operations.map((operation) => (
-                                    <span className="setting-desc" key={operation.id}>{operation.label}: {formatGrantSource(operation.grant_source)}</span>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    )}
+                  <div className="settings-group" data-setting-field="access.governance.roles">
+                    <RolesAndPermissionsPanel
+                      authMode={!effectiveAuthAccessLoading && canReadSystemSettings && !loadFailed ? settings.auth.mode : authStatus?.mode}
+                      authStatus={authStatus}
+                      authRoles={authRoles}
+                      authAccessResources={authAccessResources}
+                      policyLoading={authPolicyLoading}
+                      policyError={authPolicyError}
+                      onRetryPolicy={() => void loadAuthPolicy()}
+                      effectiveAuthAccessResources={effectiveAuthAccessResources}
+                      projects={installationProjects}
+                      domains={domains}
+                      applicationRepository={applicationRepository}
+                      activeDomain={activeDomain}
+                      activeProject={selectedAccessProject || activeProject}
+                      canSimulatePrincipals={canManageUserLifecycle}
+                      canManageServiceAccounts={canManageServiceAccounts}
+                      serviceAccounts={serviceAccountsLoaded ? serviceAccounts : undefined}
+                      currentHash={currentHash}
+                      active={
+                        !hasDestinationNavigation
+                          ? (activeSection === 'general' && activeGeneralSubsection === 'governance' && activeGovernanceSubsection === 'service-account-apis')
+                          : currentDestination.id === 'roles'
+                      }
+                      onOpenServiceAccounts={onOpenAccessView || onOpenServiceAccounts || onNavigate ? () => {
+                        if (onOpenAccessView) onOpenAccessView('accounts')
+                        else if (onOpenServiceAccounts) onOpenServiceAccounts()
+                        else onNavigate?.('access')
+                      } : undefined}
+                    />
                   </div>
                 </section>
 
@@ -4700,44 +4762,44 @@ export default function SettingsPage({
                   hidden={activeGovernanceSubsection !== 'recent-audit-events'}
                 >
                   <div className="settings-group">
-                    <div className="settings-subsection">
+                    <div className="settings-subsection" data-setting-field="access.governance.audit">
                       <div className="settings-manager-summary">
                         <div className="setting-info">
                           <span className="setting-label">{destinationTitle('audit')}</span>
                           <span className="setting-desc">Backend-recorded governance history for settings changes, project administration, service-account provisioning, and core test control actions.</span>
                         </div>
-                        <strong>{auditEvents.length}</strong>
+                        <strong>{formatAuditSummary()}</strong>
                       </div>
-                      <div className="setting-row">
-                        <div className="setting-info">
-                          <span className="setting-label">Audit Filters</span>
-                          <span className="setting-desc">Narrow the recent audit feed and CSV export by action, actor type, or status.</span>
-                        </div>
-                        <div className="settings-inline-actions">
-                          <label className="settings-filter-field">Audit action<input aria-label="Audit action" className="settings-input cell-mono" value={auditActionFilter} onChange={(e) => { setAuditActionFilter(e.target.value) }} placeholder="action" /></label>
-                          <label className="settings-filter-field">Audit actor type<input aria-label="Audit actor type" className="settings-input cell-mono" value={auditActorTypeFilter} onChange={(e) => { setAuditActorTypeFilter(e.target.value) }} placeholder="actor_type" /></label>
-                          <label className="settings-filter-field">Audit status<input aria-label="Audit status" className="settings-input cell-mono" value={auditStatusFilter} onChange={(e) => { setAuditStatusFilter(e.target.value) }} placeholder="status" /></label>
-                          <button className="btn btn-secondary" type="button" onClick={exportAuditEvents} disabled={!canViewAudit || Boolean(auditDateError)}>
-                            Export CSV
-                          </button>
-                        </div>
-                      </div>
-                      <div className="settings-inline-actions">
-                        <label className="settings-filter-field">Project scope<select className="settings-input" value={auditProjectFilter} onChange={e => { setAuditProjectFilter(e.target.value) }}><option value="">All authorized projects</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
-                        <label className="settings-filter-field">From (local time)<input className="settings-input" type="datetime-local" value={auditAfter} onChange={e => { setAuditAfter(e.target.value) }} aria-invalid={Boolean(auditDateError) || undefined} aria-describedby={auditDateError ? 'audit-date-error' : undefined} /></label>
-                        <label className="settings-filter-field">Until (local time)<input className="settings-input" type="datetime-local" value={auditBefore} onChange={e => { setAuditBefore(e.target.value) }} aria-invalid={Boolean(auditDateError) || undefined} aria-describedby={auditDateError ? 'audit-date-error' : undefined} /></label>
-                      </div>
-                      {auditDateError && <p id="audit-date-error" className="settings-error-inline settings-field-error" role="alert">{auditDateError}</p>}
-                      <p className="setting-desc">This is the deployment-wide trail of every actor. To review one person's sign-ins, changes, usage and access, use <a href={accessHref('events')}>Access › Activity</a>.</p>
-                      {auditLoading && <p role="status">Loading audit history…</p>}
-                      {auditLoadError && <p role="alert">{auditLoadError}</p>}
-                      <p>Exports include up to 1,000 matching events.</p>
-                      {(auditActionMessage || auditActionError) && (
-                        <div className={`settings-alert ${auditActionError ? 'error' : 'success'}`}>
-                          {auditActionError || auditActionMessage}
-                        </div>
-                      )}
-                      <AuditEventTable paginated events={auditEvents} footer={<LoadOlderEvents loaded={auditEvents.length} hasMore={auditHasMore} loading={auditLoading || auditOlderLoading} error={auditOlderError} onLoad={() => { void loadOlderAuditEvents() }} />} scopeLabel={event => projects.find(project => project.id === event.project_id)?.name || event.project_id || 'Deployment'} emptyMessage="No audit events yet" />
+                      <AuditTrailWorkspace
+                        mode="audit-events"
+                        canQuery={auditQueryEnabled}
+                        permissionsLoading={effectiveAuthAccessLoading}
+                        canExportAll={false}
+                        projects={installationProjects}
+                        domains={domains}
+                        activeDomain={activeDomain}
+                        activeProject={selectedAccessProject || activeProject}
+                        seedWorkspaceScope={false}
+                        autoSelectFirst={accessSettings}
+                        selectedEventId={selectedAuditEvent?.id}
+                        highlightSelection={accessSettings && !activeRightRailCollapsed}
+                        onSelectEvent={accessSettings ? (event, options) => {
+                          setSelectedAuditEvent(event)
+                          if (options?.userInitiated && event) {
+                            setAccessRightRailCollapsed(false)
+                            writeStoredString(ACCESS_RIGHT_RAIL_COLLAPSED_KEY, 'false')
+                            setAuditDetailsFocusTrigger(value => value + 1)
+                          }
+                        } : undefined}
+                        onStateChange={meta => {
+                          setAuditEventCount(meta.count)
+                          setAuditLoading(meta.loading)
+                          setAuditLoadFailed(meta.loadFailed)
+                          setAuditSettled(Boolean(meta.hasSettled))
+                        }}
+                        onFilterChange={setAuditFiltersForRail}
+                        emptyMessage="No audit events yet"
+                      />
                     </div>
                   </div>
                 </section>
@@ -5336,6 +5398,7 @@ export default function SettingsPage({
             domains={domains}
             initialDomainId={activeDomain?.id}
             onDirtyChange={setFeatureAccessDirty}
+            onSummaryChange={setFeatureAccessSummary}
           />}
         </div>}
 
@@ -5616,7 +5679,7 @@ export default function SettingsPage({
             {activeApplication && (
               <div className="settings-subsection">
                 <span className="setting-label">Application secrets</span>
-                <p className="setting-desc">{`Secrets for ${activeApplication.name} are in Shared assets, beside the project's: `}<a href={sharedAssetsHref('secrets', activeApplication.id)}>Open Secrets</a></p>
+                <p className="setting-desc">{`Secrets for ${activeApplication.name} are in Shared assets, beside the project's: `}<a href={sharedAssetsHref('secrets', activeApplication.id, currentHash)}>Open Secrets</a></p>
               </div>
             )}
 
@@ -6724,55 +6787,123 @@ export default function SettingsPage({
             </button>
           </section>
         </div>
-        <SettingsRightRail
-          mode="workspace"
-          destinationId={currentDestination.id}
-          scopeLabel={destinationScopeLabel}
-          persistenceText={headingPersistenceHelpText}
-          accessText={rightRailAccessText}
-          selectedField={selectedFieldTarget}
-          onClearSelection={() => setSelectedFieldTarget(null)}
-          onJumpToSetting={handleJumpToSetting}
-          collapsed={rightRailCollapsed}
-          onToggleCollapsed={toggleRightRailCollapsed}
-          theme={theme}
-          authStatus={authStatus}
-          canManageSystem={canManageSystem}
-          settings={settings}
-          savedSettings={savedSettings}
-          capacityFieldDrafts={capacityFieldDrafts}
-          loading={loading}
-          loadFailed={loadFailed}
-          selectedDomain={selectedDomain}
-          domainDraftName={domainDraftName}
-          domainDraftDescription={domainDraftDescription}
-          selectedProject={selectedProject}
-          projects={projects}
-          fleetPools={fleetPools}
-          projectDraftName={projectDraftName}
-          projectDraftMaxConcurrentTests={projectDraftMaxConcurrentTests}
-          projectDraftMaxVUsers={projectDraftMaxVUsers}
-          projectDraftMaxVUsersPerTest={projectDraftMaxVUsersPerTest}
-          projectDraftMaxTestDurationMinutes={projectDraftMaxTestDurationMinutes}
-          projectDraftRules={projectDraftRules}
-          poolQuotaDraftDirty={poolQuotaDraftDirty}
-          projectDraftGitHubEnabled={projectDraftGitHubEnabled}
-          projectDraftGitHubAllowedRepos={projectDraftGitHubAllowedRepos}
-          projectDraftGitHubAllowedBranches={projectDraftGitHubAllowedBranches}
-          projectDraftGitHubPathTemplate={projectDraftGitHubPathTemplate}
-          projectDraftGitHubDefaultRepo={projectDraftGitHubDefaultRepo}
-          projectDraftGitHubDefaultBranch={projectDraftGitHubDefaultBranch}
-          projectDraftGitHubSyncDirectory={projectDraftGitHubSyncDirectory}
-          projectDraftGitHubAutomationIdentity={projectDraftGitHubAutomationIdentity}
-          projectDraftGitHubAppInstallation={projectDraftGitHubAppInstallation}
-          projectDraftGitHubRequirePR={projectDraftGitHubRequirePR}
-          projectDraftGitHubAllowDirect={projectDraftGitHubAllowDirect}
-          projectDraftGitHubAllowImport={projectDraftGitHubAllowImport}
-          projectDraftGitHubAllowPush={projectDraftGitHubAllowPush}
-          projectDraftGitHubBulkSync={projectDraftGitHubBulkSync}
-          projectDraftGitHubAutoSync={projectDraftGitHubAutoSync}
-          projectDraftGitHubChecks={projectDraftGitHubChecks}
-        />
+        {accessSettings ? (
+          <AccessRightRail
+            hasDetailsTab={currentDestination.id === 'audit'}
+            detailsSlot={currentDestination.id === 'audit' && selectedAuditEvent ? (
+              <section className="settings-companion-card" aria-label="Selected audit event details">
+                <div className="settings-companion-card-header">
+                  <div className="settings-companion-card-heading">
+                    <strong>{selectedAuditEvent.action}</strong>
+                    <span className="settings-help-path">
+                      {eventScopeLabel(selectedAuditEvent, installationProjects, domains)}
+                    </span>
+                  </div>
+                  <span className="settings-companion-chip">{selectedAuditEvent.status}</span>
+                </div>
+                <dl className="settings-help-kv">
+                  <div><dt>Time</dt><dd>{formatTimestamp(selectedAuditEvent.created_at)}</dd></div>
+                  <div><dt>Actor</dt><dd>{selectedAuditEvent.actor_display_name || selectedAuditEvent.actor_subject || selectedAuditEvent.actor_type}</dd></div>
+                  <div><dt>Actor type</dt><dd>{selectedAuditEvent.actor_type}</dd></div>
+                  <div><dt>Resource</dt><dd>{eventResourceLabel(selectedAuditEvent)}</dd></div>
+                  <div><dt>Scope</dt><dd>{eventScopeLabel(selectedAuditEvent, installationProjects, domains)}</dd></div>
+                  <div><dt>Details</dt><dd>{detailsSummary(selectedAuditEvent.details)}</dd></div>
+                </dl>
+              </section>
+            ) : null}
+            detailsEmptyTitle="No audit event selected"
+            detailsEmptyHint="Select an audit event to inspect timestamp, actor, target resource, and metadata."
+            detailsFocusTrigger={auditDetailsFocusTrigger}
+            destinationId={currentDestination.id}
+            scopeLabel={destinationScopeLabel}
+            persistenceText={headingPersistenceHelpText}
+            accessText={rightRailAccessText}
+            selectedField={selectedFieldTarget}
+            onClearSelection={() => setSelectedFieldTarget(null)}
+            onJumpToSetting={handleJumpToSetting}
+            collapsed={activeRightRailCollapsed}
+            onToggleCollapsed={toggleRightRailCollapsed}
+            authStatus={authStatus}
+            canManageSystem={canManageSystem}
+            canAccessSecurityPolicies={canViewSecurityPolicies}
+            canManageProjects={canManageProjects}
+            canUseUsers={canUseUsers}
+            canManageUserLifecycle={canManageUserLifecycle}
+            canManageServiceAccounts={canManageServiceAccounts}
+            canViewUserActivity={canViewUserActivity}
+            canViewAudit={canViewAudit}
+            accessCounts={accessCounts}
+            settings={!effectiveAuthAccessLoading && !canManageSystem && (!canReadSystemSettings || loadFailed) ? undefined : settings}
+            savedSettings={!effectiveAuthAccessLoading && !canManageSystem && (!canReadSystemSettings || loadFailed) ? undefined : savedSettings}
+            loading={effectiveAuthAccessLoading ? true : (!canManageSystem && (!canReadSystemSettings || loadFailed) ? false : loading)}
+            loadFailed={effectiveAuthAccessLoading ? false : (!canManageSystem && (!canReadSystemSettings || loadFailed) ? false : loadFailed)}
+            selectedDomain={selectedDomain}
+            selectedProject={selectedProject}
+            projectDraftRules={projectDraftRules}
+            featureSummary={featureAccessSummary}
+            auditEventCount={currentDestination.id === 'audit' && canViewAudit && auditSettled && !auditLoading && !auditLoadFailed ? auditEventCount : undefined}
+            activityFilters={auditFiltersForRail ? {
+              actorSubject: auditFiltersForRail.actorSubject,
+              actorType: auditFiltersForRail.actorType,
+              domainID: auditFiltersForRail.domainID,
+              projectID: auditFiltersForRail.projectID,
+              action: auditFiltersForRail.action,
+              outcome: auditFiltersForRail.status,
+              createdAfter: auditFiltersForRail.createdAfter,
+              createdBefore: auditFiltersForRail.createdBefore,
+            } : undefined}
+          />
+        ) : (
+          <SettingsRightRail
+            mode="workspace"
+            destinationId={currentDestination.id}
+            scopeLabel={destinationScopeLabel}
+            persistenceText={headingPersistenceHelpText}
+            accessText={rightRailAccessText}
+            selectedField={selectedFieldTarget}
+            onClearSelection={() => setSelectedFieldTarget(null)}
+            onJumpToSetting={handleJumpToSetting}
+            collapsed={activeRightRailCollapsed}
+            onToggleCollapsed={toggleRightRailCollapsed}
+            theme={theme}
+            authStatus={authStatus}
+            canManageSystem={canManageSystem}
+            settings={settings}
+            savedSettings={savedSettings}
+            capacityFieldDrafts={capacityFieldDrafts}
+            loading={loading}
+            loadFailed={loadFailed}
+            selectedDomain={selectedDomain}
+            domainDraftName={domainDraftName}
+            domainDraftDescription={domainDraftDescription}
+            selectedProject={selectedProject}
+            projects={projects}
+            fleetPools={fleetPools}
+            projectDraftName={projectDraftName}
+            projectDraftMaxConcurrentTests={projectDraftMaxConcurrentTests}
+            projectDraftMaxVUsers={projectDraftMaxVUsers}
+            projectDraftMaxVUsersPerTest={projectDraftMaxVUsersPerTest}
+            projectDraftMaxTestDurationMinutes={projectDraftMaxTestDurationMinutes}
+            projectDraftRules={projectDraftRules}
+            poolQuotaDraftDirty={poolQuotaDraftDirty}
+            projectDraftGitHubEnabled={projectDraftGitHubEnabled}
+            projectDraftGitHubAllowedRepos={projectDraftGitHubAllowedRepos}
+            projectDraftGitHubAllowedBranches={projectDraftGitHubAllowedBranches}
+            projectDraftGitHubPathTemplate={projectDraftGitHubPathTemplate}
+            projectDraftGitHubDefaultRepo={projectDraftGitHubDefaultRepo}
+            projectDraftGitHubDefaultBranch={projectDraftGitHubDefaultBranch}
+            projectDraftGitHubSyncDirectory={projectDraftGitHubSyncDirectory}
+            projectDraftGitHubAutomationIdentity={projectDraftGitHubAutomationIdentity}
+            projectDraftGitHubAppInstallation={projectDraftGitHubAppInstallation}
+            projectDraftGitHubRequirePR={projectDraftGitHubRequirePR}
+            projectDraftGitHubAllowDirect={projectDraftGitHubAllowDirect}
+            projectDraftGitHubAllowImport={projectDraftGitHubAllowImport}
+            projectDraftGitHubAllowPush={projectDraftGitHubAllowPush}
+            projectDraftGitHubBulkSync={projectDraftGitHubBulkSync}
+            projectDraftGitHubAutoSync={projectDraftGitHubAutoSync}
+            projectDraftGitHubChecks={projectDraftGitHubChecks}
+          />
+        )}
       </div>
 
       <SettingsConfirmDialog open={Boolean(confirmDeleteDomain)} title="Delete Domain" confirmLabel={domainDeleteBusy ? 'Deleting…' : 'Delete Domain'} confirmDisabled={domainDeleteBusy || !canManageDomains} onCancel={() => { if (!domainDeleteBusy) setConfirmDeleteDomain(null) }} onConfirm={() => { if (confirmDeleteDomain) void deleteDomain(confirmDeleteDomain) }}>

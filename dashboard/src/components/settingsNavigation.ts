@@ -1,4 +1,4 @@
-import { sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
+import { RETURN_TO_ORIGIN_PATTERN, sanitizeReturnToOrigin, sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
 import type { SettingsSectionId } from './settingsSectionLayout'
 
 export interface SettingsDestination {
@@ -108,16 +108,26 @@ export function settingsOwner(id: string): 'settings' | 'access' | 'shared-asset
 export function settingsHref(id: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, resourceId?: string): string {
   const shared = sharedAssetsSectionForSetting(id)
   if (shared) return sharedAssetsHref(shared, resourceId, currentHash, sharedAssetsKindForSetting(id))
+  const targetOwner = settingsOwner(id)
   const current = new URLSearchParams(currentHash.split('?')[1] || '')
   const params = new URLSearchParams({ setting: settingsDestination(id)?.id || 'platform' })
-  const origin = /^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(currentHash) && !current.has('setting') ? currentHash : current.get('returnTo') || ''
-  if (/^#\/(repository|monitoring|fleet|dashboard|schedules|command-center|new-test|tests|test\/[^?#]+)(\?|$)/.test(origin)) params.set('returnTo', origin)
+  const currentBase = currentHash.split('?')[0]
+  const currentIsOtherOwner =
+    (currentBase === '#/settings' && targetOwner !== 'settings')
+    || (currentBase === '#/access' && targetOwner !== 'access')
+  const candidateOrigin = RETURN_TO_ORIGIN_PATTERN.test(currentHash) && (!current.has('setting') || currentIsOtherOwner)
+    ? currentHash
+    : current.get('returnTo') || ''
+  const validOrigin = sanitizeReturnToOrigin(candidateOrigin, targetOwner)
+  if (validOrigin) {
+    params.set('returnTo', validOrigin)
+  }
   if (resourceId) params.set('resourceId', resourceId)
   for (const key of ['projectId', 'applicationId', 'releaseId']) {
     const value = current.get(key)
     if (value) params.set(key, value)
   }
-  return `#/${settingsOwner(id)}?${params}`
+  return `#/${targetOwner}?${params}`
 }
 
 /**

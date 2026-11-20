@@ -95,7 +95,7 @@ type ArchivePruneCandidate struct {
 
 func planArchiveRetentionPrune(now time.Time, settings ArchiveRetentionSettings, tests []*ManagedTest) []ArchivePruneCandidate {
 	if !settings.Enabled || len(tests) == 0 {
-		return nil
+		return make([]ArchivePruneCandidate, 0)
 	}
 	settings.Policies = normalizeArchiveRetentionPolicies(settings.Policies)
 	if settings.DefaultRetentionDays <= 0 {

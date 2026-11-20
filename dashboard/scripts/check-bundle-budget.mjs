@@ -332,22 +332,29 @@ const mib = (value) => value * 1024 * 1024
 // 0415b9ce4 measured JS 10.99 MiB raw / 3.20 MiB gzip; the fixes (bound-value
 // name policy port, credential-name narrowing parity, staged-edit validation,
 // re-plan in the retention confirmation, and similar) add ~20 KiB raw and land
-// at 11.01 MiB / 3.21 MiB. Move only the aggregate JS limits to 11.10 MiB raw /
-// 3.25 MiB gzip; every per-asset, route and startup guard stays unchanged.
+// at 11.01 MiB / 3.21 MiB.
+//
+// 2026-11-19/20 Access UX (#403, consolidating #397/#398/#402/#403 across
+// AccessPage and SettingsPage accessSettings views + merged origin/main
+// review fixes): combined build measures JS 11.09 MiB raw / 3.23 MiB gzip
+// and CSS 1166.80 KiB (1.14 MiB) raw / 216.31 KiB gzip (Initial shell 207.48 KiB
+// gzip); keep per-asset, route, and Initial shell (<= 208 KiB) limits unchanged,
+// while holding aggregate totals at 11.22 MiB raw / 3.28 MiB gzip JS and
+// 1182 KiB raw / 218 KiB gzip CSS (~0.8-1.4% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.1),
-    maxTotalGzipBytes: mib(3.25),
+    maxTotalBytes: mib(11.22),
+    maxTotalGzipBytes: mib(3.28),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1168),
-    maxTotalGzipBytes: kib(216),
+    maxTotalBytes: kib(1182),
+    maxTotalGzipBytes: kib(218),
   }),
 })
 

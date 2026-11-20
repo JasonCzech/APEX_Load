@@ -6,15 +6,25 @@ import { resolveSettingFieldFromEventTarget, type SelectedSettingTarget } from '
  * identify the active setting field without adding interactive JSX props on a
  * non-interactive container element.
  */
+export type SettingFieldTargetResolver = (
+  target: EventTarget | null,
+  fieldIdPrefix?: string,
+) => SelectedSettingTarget | null
+
 export function useSettingFieldSelection(
   onSelect: (target: SelectedSettingTarget) => void,
   fieldIdPrefix = '',
+  resolveTarget: SettingFieldTargetResolver = resolveSettingFieldFromEventTarget,
 ) {
   const elementRef = useRef<HTMLDivElement | null>(null)
   const onSelectRef = useRef(onSelect)
+  const resolveTargetRef = useRef(resolveTarget)
   useEffect(() => {
     onSelectRef.current = onSelect
   }, [onSelect])
+  useEffect(() => {
+    resolveTargetRef.current = resolveTarget
+  }, [resolveTarget])
 
   const cleanupRef = useRef<(() => void) | null>(null)
 
@@ -27,7 +37,8 @@ export function useSettingFieldSelection(
     const listenerRoot: Document | HTMLDivElement = element.isConnected ? element.ownerDocument : element
     const handleEvent = (event: Event) => {
       if (!(event.target instanceof Node) || !element.contains(event.target)) return
-      const resolved = resolveSettingFieldFromEventTarget(event.target, fieldIdPrefix)
+      const resolve = resolveTargetRef.current ?? resolveSettingFieldFromEventTarget
+      const resolved = resolve(event.target, fieldIdPrefix)
       if (resolved) {
         onSelectRef.current(resolved)
       }

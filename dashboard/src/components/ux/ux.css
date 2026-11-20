@@ -11,11 +11,11 @@
   z-index: var(--ux-dialog-layer); pointer-events: none;
 }
 .ux-dialog-layer > * { pointer-events: auto; }
-.ux-dialog-layer :is(.modal-overlay, .pp-modal-overlay, .project-modal-backdrop, .access-modal-overlay, .lr-modal-backdrop) {
+.ux-dialog-layer :is(.modal-overlay, .pp-modal-overlay, .project-modal-backdrop, .lr-modal-backdrop) {
   position: fixed; inset: 0; padding: calc(20px * var(--dashboard-zoom-inverse, 1)); overflow: auto; display: flex; align-items: center; justify-content: center;
   background: var(--modal-backdrop); backdrop-filter: blur(8px); z-index: auto;
 }
-.ux-dialog-layer :is(.modal, .modal-content, .pp-modal, .project-modal, .access-modal) {
+.ux-dialog-layer :is(.modal, .modal-content, .pp-modal, .project-modal) {
   box-sizing: border-box; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border);
   border-radius: 12px; max-width: calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1)); max-height: calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1)); overflow-y: auto;
 }
@@ -35,8 +35,8 @@
 .ux-panel-toggle > span:first-child { font-size: 20px; line-height: 1; }
 .ux-panel-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media (max-width: 700px) {
-  .ux-dialog-layer :is(.modal-overlay, .pp-modal-overlay, .project-modal-backdrop, .access-modal-overlay, .lr-modal-backdrop) { padding: calc(12px * var(--dashboard-zoom-inverse, 1)); }
-  .ux-dialog-layer :is(.modal, .modal-content, .pp-modal, .project-modal, .access-modal) { max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1)); max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1)); }
+  .ux-dialog-layer :is(.modal-overlay, .pp-modal-overlay, .project-modal-backdrop, .lr-modal-backdrop) { padding: calc(12px * var(--dashboard-zoom-inverse, 1)); }
+  .ux-dialog-layer :is(.modal, .modal-content, .pp-modal, .project-modal) { max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1)); max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1)); }
   .ux-dialog-layer .test-notes-grid { grid-template-columns: 1fr; }
   .ux-dialog-layer .test-notes-list-pane { max-height: 170px; overflow: auto; }
 }

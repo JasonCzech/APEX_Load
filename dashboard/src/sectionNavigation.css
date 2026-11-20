@@ -164,8 +164,48 @@ body :is(.settings-task-navigation, .section-nav) .settings-nav-elsewhere::after
   content: ' \2192' / '';
 }
 
+body .section-nav.access-navigation :is(button, a) {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+body .section-nav.access-navigation .access-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+body .section-nav .access-nav-meta {
+  margin-left: auto;
+  padding-left: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 6px;
+  max-width: 100%;
+}
+
+body .section-nav .access-nav-scope {
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs, 11px);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+body .section-nav .access-nav-meta .settings-nav-elsewhere {
+  margin-left: 0;
+  padding-left: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+
 /* On wide screens the navigation column stays open; on <=1100px the drawer button reveals it. */
-body .settings-tabbed-layout .settings-browse-button {
+body .settings-tabbed-layout :is(.settings-browse-button, .access-browse-button) {
   display: none;
   border: 0;
   background: transparent;
@@ -312,8 +352,8 @@ body .help-columns > .help-sidebar {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Narrow screens: Help, Access and Shared assets collapse their side nav to one scrolling row. */
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) {
+  /* Narrow screens: Help and Shared assets collapse their side nav to one scrolling row. */
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) {
     position: static;
     display: flex;
     flex-direction: row;
@@ -326,7 +366,7 @@ body .help-columns > .help-sidebar {
     overscroll-behavior-x: contain;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(div, nav, ul, li) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(div, nav, ul, li) {
     display: flex;
     flex: 0 0 auto;
     flex-direction: row;
@@ -336,11 +376,11 @@ body .help-columns > .help-sidebar {
     gap: 0;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) > :is(div, nav) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) > :is(div, nav) {
     padding: 4px 4px 4px 0;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) > :is(div, nav) + :is(div, nav),
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) > :is(div, nav) + :is(div, nav),
   body .section-nav .help-article-group + .help-article-group {
     margin: 0;
     padding-top: 4px;
@@ -348,12 +388,12 @@ body .help-columns > .help-sidebar {
     border-left: 1px solid var(--border-subtle);
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(h2, h3, h4) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(h2, h3, h4) {
     margin: 0 4px 0 12px;
     white-space: nowrap;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(button, a) {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(button, a) {
     width: auto;
     min-height: 40px;
     padding: 8px 12px;
@@ -361,12 +401,12 @@ body .help-columns > .help-sidebar {
     box-shadow: inset 0 -3px 0 transparent;
   }
 
-  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav) :is(button, a)[aria-current='page'] {
+  body :is(.help-columns > .help-sidebar, .section-layout > .section-nav, .settings-tabbed-layout > .section-nav:not(.access-navigation)) :is(button, a)[aria-current='page'] {
     box-shadow: inset 0 -3px 0 var(--brand-highlight, var(--accent));
   }
 
-  /* Settings navigation collapses behind an accessible disclosure toggle at <= 1100px. */
-  body .settings-tabbed-layout > button.btn.btn-secondary.settings-browse-button:not([hidden]) {
+  /* Settings and Access navigation collapse behind an accessible disclosure toggle at <= 1100px. */
+  body .settings-tabbed-layout > button.btn.btn-secondary:is(.settings-browse-button, .access-browse-button):not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -381,18 +421,18 @@ body .help-columns > .help-sidebar {
     text-align: left;
   }
 
-  body .settings-tabbed-layout > button.btn.btn-secondary.settings-browse-button:not([hidden]):hover:not(:disabled) {
+  body .settings-tabbed-layout > button.btn.btn-secondary:is(.settings-browse-button, .access-browse-button):not([hidden]):hover:not(:disabled) {
     border-color: var(--accent-hover);
     background: var(--bg-hover);
     box-shadow: none;
     color: var(--accent-hover);
   }
 
-  body .settings-tabbed-layout > .settings-task-navigation:not(.is-open) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation):not(.is-open) {
     display: none;
   }
 
-  body .settings-tabbed-layout > .settings-task-navigation.is-open:not([hidden]) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation).is-open:not([hidden]) {
     position: static;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -425,7 +465,7 @@ body .help-columns > .help-sidebar {
     margin-bottom: 0;
   }
 
-  body .settings-tabbed-layout > .settings-task-navigation.is-open > :is(div, nav) + :is(div, nav) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation).is-open > :is(div, nav) + :is(div, nav) {
     border-top: 0;
   }
 }
