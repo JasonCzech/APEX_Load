@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { API_GUIDE_DEFAULT_PAGE, helpAreaForPage, isApiGuideContentPageID, type ApiGuideContentPageID } from '../apiGuideNavigation'
 import { buildAllowedOperationSet } from '../apiGuideAccess'
 import { articleBlocks, articleForSection, helpArticles, helpArticleHash, helpSectionID, loadHelpSource, resolveHelpLink, type HelpArticle } from '../helpContent'
@@ -12,6 +12,7 @@ import { useHelpHash } from '../hooks/useHelpHash'
 import { useApiGuideTopbarContribution } from './useApiGuideTopbarContribution'
 import dslSchemaURL from '../../../docs/dsl.schema.json?url'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
+import { settingsHref } from './settingsNavigation'
 
 const CloudTestParityDashboard = lazy(() => import('./CloudTestParityDashboard'))
 
@@ -29,6 +30,7 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
   const routedPage = hash.startsWith('#/docs') && isApiGuideContentPageID(params.get('guide')) ? params.get('guide') as ApiGuideContentPageID : activePage
   const operations = useMemo(() => buildAllowedOperationSet(effectiveAccessResources), [effectiveAccessResources])
   const isAdmin = effectiveAccessLoaded && !effectiveAccessError && ['manage_users', 'manage_user_bindings', 'view_user_activity', 'manage_service_accounts', 'manage_system'].some(operation => operations.has(operation))
+  const canBrowseDatabase = effectiveAccessLoaded && !effectiveAccessError && operations.has('manage_system')
   const requested = params.get('article') || (routedPage === 'mcp' ? 'mcp' : routedPage === 'authentication' ? 'authentication' : defaultArticle)
   const match = helpArticles.find(article => article.id === requested)
   const requestsAdmin = (match?.area || helpAreaForPage(routedPage)) === 'admin-guide'
@@ -57,14 +59,43 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
     <HelpWorkspace area={area} activeArticle={article.id} isAdmin={isAdmin}>
       {showDeniedNotice && <p role="status">Administration requires administrative access. Start with the public help articles or contact your administrator.</p>}
       {requested && !match && <p role="status">That article is not in this build. Choose an article below.</p>}
-      {accessPending ? <LoadingState what="help access" /> : <HelpArticleContent key={article.id} article={article} section={section} isAdmin={isAdmin} />}
+      {accessPending ? <LoadingState what="help access" /> : <HelpArticleContent key={article.id} article={article} section={section} isAdmin={isAdmin} canBrowseDatabase={canBrowseDatabase} />}
       {article.id === 'administration' && <details><summary>CloudTest compatibility and delivery reference</summary><Suspense fallback={<p role="status">Loading compatibility reference…</p>}><CloudTestParityDashboard /></Suspense></details>}
       {article.id === 'authentication' && isAdmin && onNavigate && <button type="button" className="btn btn-secondary" onClick={() => onNavigate('access')}>Open Access</button>}
     </HelpWorkspace>
   </div>
 }
 
-function HelpArticleContent({ article, section, isAdmin }: { article: HelpArticle; section?: string; isAdmin: boolean }) {
+// The data model article links each table to the database browser for people
+// who can open it: system administrators, while the controller has the browser
+// on. The browser's API module loads only then, outside the shell bundle.
+const DATA_MODEL_ARTICLE = 'data-model'
+
+function useDatabaseBrowserTables(enabled: boolean): ReadonlySet<string> | null {
+  const [tables, setTables] = useState<ReadonlySet<string> | null>(null)
+  useEffect(() => {
+    if (!enabled) {
+      setTables(null)
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const { databaseBrowserApi } = await import('./databaseBrowserModel')
+        const caps = await databaseBrowserApi.capabilities()
+        if (cancelled || !caps.enabled) return
+        const catalog = await databaseBrowserApi.tables()
+        if (!cancelled) setTables(new Set(catalog.tables.map(table => table.name)))
+      } catch {
+        // Without the browser the names stay plain text.
+      }
+    })()
+    return () => { cancelled = true }
+  }, [enabled])
+  return tables
+}
+
+function HelpArticleContent({ article, section, isAdmin, canBrowseDatabase }: { article: HelpArticle; section?: string; isAdmin: boolean; canBrowseDatabase: boolean }) {
   const [state, setState] = useState<{ source?: string; error?: string }>({})
   const [copied, setCopied] = useState('')
   const [controllerURL, setControllerURL] = useState('http://localhost:8080/api/v1')
@@ -90,6 +121,11 @@ function HelpArticleContent({ article, section, isAdmin }: { article: HelpArticl
   const validURL = /^https?:\/\//.test(controllerURL) && (() => { try { const u = new URL(controllerURL); return !u.username && !u.password && !u.search && !u.hash && /^[a-zA-Z0-9:/._~%[\]-]+$/.test(controllerURL) } catch { return false } })()
   const source = state.source && article.id === 'api-overview' && validURL ? state.source.split('http://localhost:8080/api/v1').join(controllerURL.replace(/\/$/, '')) : state.source || ''
   const blocks = useMemo(() => articleBlocks(displayArticle, source), [displayArticle, source])
+  const browsableTables = useDatabaseBrowserTables(canBrowseDatabase && displayArticle.id === DATA_MODEL_ARTICLE)
+  const tableHref = useCallback(
+    (name: string) => (browsableTables?.has(name) ? settingsHref('database', window.location.hash, name) : undefined),
+    [browsableTables],
+  )
   return <>
     {/* The section list marks the open article, so its title is for screen readers only. */}
     <header className="help-article-header"><h2 className="sr-only">{displayArticle.title}</h2>
@@ -111,6 +147,7 @@ function HelpArticleContent({ article, section, isAdmin }: { article: HelpArticl
       source={source} blocks={blocks} section={resolvedSection}
       sectionHref={id => helpArticleHash(displayArticle, id)}
       resolveLink={href => resolveHelpLink(href, displayArticle, state.source!)}
+      codeHref={browsableTables ? tableHref : undefined}
     />}
     {state.source && <p className="help-article-owner">Maintained by {displayArticle.owner}. <a href="#/docs?article=changes">Review scope & version</a></p>}
   </>

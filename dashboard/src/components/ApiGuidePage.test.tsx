@@ -8,6 +8,9 @@ import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { useActiveTopbarContribution } from '../hooks/TopbarContributionProvider'
 import ApiGuidePage from './ApiGuidePage'
 
+const browserApi = vi.hoisted(() => ({ capabilities: vi.fn(), tables: vi.fn() }))
+vi.mock('./databaseBrowserModel', () => ({ databaseBrowserApi: browserApi }))
+
 function Topbar() { const contribution = useActiveTopbarContribution(); return <div data-testid="topbar">{contribution?.title}{contribution?.controls}</div> }
 const access = (ids: string[]) => [{ id: 'test', name: 'Test', description: '', operations: ids.map(id => ({ id, label: id, allowed: true })) }]
 describe('Help documentation', () => {
@@ -233,4 +236,50 @@ describe('Help documentation', () => {
     await act(async () => root.unmount())
     expect(removeListenerSpy).toHaveBeenCalledWith('resize', expect.any(Function))
   })
+
+  describe('data model links into the database browser', () => {
+    const openDataModel = () => navigate('#/docs?guide=admin-guide&article=data-model')
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const tableLinks = () => Array.from(container.querySelectorAll<HTMLAnchorElement>('a[href*="setting=database"]'))
+    beforeEach(() => {
+      browserApi.capabilities.mockReset().mockResolvedValue({ enabled: true, read_only: true, max_page_size: 200, timeout_seconds: 3 })
+      browserApi.tables.mockReset().mockResolvedValue({ backend: 'sqlite', tables: [{ name: 'tests' }, { name: 'projects' }] })
+    })
+
+    it('links known tables for system administrators while the browser is on', async () => {
+      await openDataModel()
+      await render({ effectiveAccessResources: access(['manage_system']) })
+      await settle()
+      const links = tableLinks()
+      expect(links.length).toBeGreaterThan(0)
+      expect(new Set(links.map(link => new URLSearchParams(link.getAttribute('href')!.split('?')[1]).get('resourceId')))).toEqual(new Set(['tests', 'projects']))
+    })
+
+    it('keeps names plain when the browser is off', async () => {
+      browserApi.capabilities.mockResolvedValue({ enabled: false, read_only: true, max_page_size: 200, timeout_seconds: 3 })
+      await openDataModel()
+      await render({ effectiveAccessResources: access(['manage_system']) })
+      await settle()
+      expect(tableLinks()).toEqual([])
+      expect(browserApi.tables).not.toHaveBeenCalled()
+    })
+
+    it('asks nothing of the browser for administrators without manage_system', async () => {
+      await openDataModel()
+      await render({ effectiveAccessResources: access(['manage_users']) })
+      await settle()
+      // The article itself is open to them; only the links are withheld.
+      expect(container.textContent).toContain('test_notes')
+      expect(tableLinks()).toEqual([])
+      expect(browserApi.capabilities).not.toHaveBeenCalled()
+    })
+
+    it('does not link tables in other articles', async () => {
+      await navigate('#/docs?guide=admin-guide&article=administration')
+      await render({ effectiveAccessResources: access(['manage_system']) })
+      await settle()
+      expect(browserApi.capabilities).not.toHaveBeenCalled()
+    })
+  })
 })
+

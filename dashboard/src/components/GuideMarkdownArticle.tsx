@@ -11,6 +11,8 @@ type Props = {
   section?: string
   sectionHref?: (section: string) => string
   resolveLink?: (href: string) => string
+  /** See MarkdownRenderer's codeHref. */
+  codeHref?: (code: string) => string | undefined
 }
 
 type Heading = Extract<MarkdownBlock, { kind: 'heading' }>
@@ -93,7 +95,7 @@ function followDestination(article: HTMLElement, scroller: HTMLElement | null, t
   return { stop, realign }
 }
 
-export default function GuideMarkdownArticle({ source, blocks: providedBlocks, className, section, sectionHref, resolveLink }: Props) {
+export default function GuideMarkdownArticle({ source, blocks: providedBlocks, className, section, sectionHref, resolveLink, codeHref }: Props) {
   const blocks = useMemo(() => providedBlocks ?? parseMarkdown(source), [providedBlocks, source])
   const bodyBlocks = blocks.filter(block => block.kind !== 'heading' || block.level !== 1)
   const headings = bodyBlocks.filter((block): block is Heading => block.kind === 'heading' && block.level <= 3)
@@ -179,7 +181,7 @@ export default function GuideMarkdownArticle({ source, blocks: providedBlocks, c
       </ul>
     </nav>}
     <article className="repository-guide-content markdown-body">
-      <MarkdownRenderer blocks={bodyBlocks} blockKeyPrefix="block" resolveLink={resolveLink} copyExamples renderAfterHeading={heading => {
+      <MarkdownRenderer blocks={bodyBlocks} blockKeyPrefix="block" resolveLink={resolveLink} codeHref={codeHref} copyExamples renderAfterHeading={heading => {
         const children = sectionIndexes.get(heading.id)
         return children && <nav className="help-section-index" aria-label={`In this section: ${markdownPlainText(heading.text)}`}>
           <ul>{children.map(child => <li key={child.id}>{link(child)}</li>)}</ul>
