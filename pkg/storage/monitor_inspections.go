@@ -72,7 +72,7 @@ func (s *SQLiteStore) getProviderInspection(id, provider string) (*MonitorInspec
 	if err := s.EnsureMonitorInspectionSchema(); err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE id=? AND provider=? AND state IN ('pending','running') AND expires_at<=?`, id, provider, time.Now().UTC()); err != nil {
+	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE id=? AND provider=? AND state IN `+inspectionOpenIn+` AND expires_at<=?`, joinArgs([]any{id, provider}, inspectionOpenArgs, []any{time.Now().UTC()})...); err != nil {
 		return nil, err
 	}
 	return scanMonitorInspection(s.db.QueryRow(`SELECT `+monitorInspectionColumns+` FROM appdynamics_inspections WHERE id=? AND provider=?`, id, provider))
@@ -87,11 +87,11 @@ func (s *SQLiteStore) listProviderInspections(project, collector, provider strin
 	if err := s.EnsureMonitorInspectionSchema(); err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE provider=? AND collector_id=? AND state IN ('pending','running') AND expires_at<=?`, provider, collector, time.Now().UTC()); err != nil {
+	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE provider=? AND collector_id=? AND state IN `+inspectionOpenIn+` AND expires_at<=?`, joinArgs([]any{provider, collector}, inspectionOpenArgs, []any{time.Now().UTC()})...); err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + monitorInspectionColumns + ` FROM appdynamics_inspections WHERE collector_id=? AND provider=? AND state IN ('pending','running') AND expires_at>?`
-	args := []any{collector, provider, time.Now().UTC()}
+	query := `SELECT ` + monitorInspectionColumns + ` FROM appdynamics_inspections WHERE collector_id=? AND provider=? AND state IN ` + inspectionOpenIn + ` AND expires_at>?`
+	args := joinArgs([]any{collector, provider}, inspectionOpenArgs, []any{time.Now().UTC()})
 	if project != "" {
 		query += ` AND project_id=?`
 		args = append(args, project)

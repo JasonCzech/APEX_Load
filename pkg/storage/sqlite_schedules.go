@@ -587,7 +587,7 @@ func deleteScenarioScheduleGuardedIfRevisionWithExecutor(executor scenarioSchedu
 	}
 	var active int
 	if err := executor.QueryRow(`SELECT COUNT(*) FROM scenario_schedule_occurrences
-		WHERE schedule_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('materialized', 'failed', 'blocked', 'skipped')`, id).Scan(&active); err != nil {
+		WHERE schedule_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+scheduleOccurrenceSettledIn, joinArgs([]any{id}, scheduleOccurrenceSettledArgs)...).Scan(&active); err != nil {
 		return "", err
 	}
 	if active > 0 {
@@ -1161,11 +1161,11 @@ func (s *SQLiteStore) DeleteTerminalScenarioScheduleOccurrencesBefore(cutoff tim
 			FROM scenario_schedule_occurrences occurrence
 			JOIN scenario_schedules schedule ON schedule.id = occurrence.schedule_id
 			WHERE occurrence.planned_at < ?
-			  AND LOWER(TRIM(COALESCE(occurrence.status, ''))) IN ('materialized', 'failed', 'blocked', 'skipped')
+			  AND LOWER(TRIM(COALESCE(occurrence.status, ''))) IN `+scheduleOccurrenceSettledIn+`
 			  AND (schedule.next_run_at IS NULL OR schedule.next_run_at > occurrence.planned_at)
 			ORDER BY occurrence.planned_at ASC, occurrence.id ASC
 			LIMIT ?
-		)`, cutoff.UTC(), limit)
+		)`, joinArgs([]any{cutoff.UTC()}, scheduleOccurrenceSettledArgs, []any{limit})...)
 	if err != nil {
 		return 0, err
 	}
@@ -1240,12 +1240,12 @@ func (s *SQLiteStore) DeleteScenarioScheduleOccurrenceGuarded(id string) (Schedu
 	}
 	result, err := s.db.Exec(`DELETE FROM scenario_schedule_occurrences
 		WHERE id = ?
-		  AND LOWER(TRIM(COALESCE(status, ''))) IN ('materialized', 'failed', 'blocked', 'skipped')
+		  AND LOWER(TRIM(COALESCE(status, ''))) IN `+scheduleOccurrenceSettledIn+`
 		  AND EXISTS (
 			SELECT 1 FROM scenario_schedules s
 			WHERE s.id = scenario_schedule_occurrences.schedule_id
 			  AND (s.next_run_at IS NULL OR s.next_run_at > scenario_schedule_occurrences.planned_at)
-		  )`, id)
+		  )`, joinArgs([]any{id}, scheduleOccurrenceSettledArgs)...)
 	if err != nil {
 		return "", err
 	}

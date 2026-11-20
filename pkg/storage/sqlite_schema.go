@@ -2555,6 +2555,9 @@ func (s *SQLiteStore) init() error {
 	if _, err := s.db.Exec(`UPDATE releases SET group_id = id WHERE group_id IS NULL OR TRIM(group_id) = ''`); err != nil {
 		return fmt.Errorf("backfill release groups: %w", err)
 	}
+	if err := s.canonicalizeTestStatuses(); err != nil {
+		return err
+	}
 	if err := s.ensureSchedulerContentRevisionTracking(); err != nil {
 		return err
 	}

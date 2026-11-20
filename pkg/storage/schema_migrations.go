@@ -122,6 +122,7 @@ var schemaReleases = []schemaRelease{
 	{Version: 90, Name: "scenario-group-parameter-overrides", Fingerprint: "e31e9be013a6ec0afd683321394fe9fae4c282fd048a0b83ee7d543e685ef396"},
 	{Version: 91, Name: scriptDataPoolLinksPhase, Fingerprint: "456276fe88429449185383e48af1484ea5479b80ef2e33c210851500cc707ead"},
 	{Version: 92, Name: "secret-bound-values", Fingerprint: "a3e6301749ef224d92a97033a3a96f7b00bf6506b052d07b6fef4bf99239820a"},
+	{Version: 93, Name: canonicalTestStatusPhase, Fingerprint: "2b4ad848eb0dfc2912f8e77c13c940d99f10cfe008d77ee4d92bfb0aab1e0290"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets
@@ -224,6 +225,9 @@ func schemaConvergenceFingerprint() string {
 		// links, which a pre-release controller would drop when it rewrites a
 		// script and would not count when deleting a data pool.
 		scriptDataPoolLinksPhase,
+		// Data step: tests.status is rewritten to canonical form, and storage
+		// compares it without UPPER(TRIM(...)) from this release on.
+		canonicalTestStatusPhase,
 	} {
 		write("phase", phase, "")
 	}

@@ -36,14 +36,14 @@ func (s *SQLiteStore) rcaAutoAdmissionIdentity(tx *storeTx, id string) (*RCAAuto
 			return nil, err
 		}
 	}
-	q := `SELECT id,COALESCE(NULLIF(project_id,''),?),start_time,end_time,COALESCE(initial_provenance_json,'') FROM tests WHERE id=? AND status IN ('COMPLETE','FAILED','ABORTED') AND EXISTS(SELECT 1 FROM projects p WHERE p.id=COALESCE(NULLIF(tests.project_id,''),?)) AND NOT EXISTS(SELECT 1 FROM archive_cleanup_jobs c WHERE c.test_id=tests.id)`
+	q := `SELECT id,COALESCE(NULLIF(project_id,''),?),start_time,end_time,COALESCE(initial_provenance_json,'') FROM tests WHERE id=? AND status IN ` + terminalRunStatusIn + ` AND EXISTS(SELECT 1 FROM projects p WHERE p.id=COALESCE(NULLIF(tests.project_id,''),?)) AND NOT EXISTS(SELECT 1 FROM archive_cleanup_jobs c WHERE c.test_id=tests.id)`
 	if s.db.dialect == storeDialectPostgres {
 		q += ` FOR UPDATE`
 	}
 	var in RCAAutoAdmission
 	var provenance string
 	var end sql.NullTime
-	if err := tx.QueryRow(q, DefaultProjectID, id, DefaultProjectID).Scan(&in.TestID, &in.ProjectID, &in.StartTime, &end, &provenance); err != nil {
+	if err := tx.QueryRow(q, joinArgs([]any{DefaultProjectID, id}, terminalRunStatusArgs, []any{DefaultProjectID})...).Scan(&in.TestID, &in.ProjectID, &in.StartTime, &end, &provenance); err != nil {
 		return nil, err
 	}
 	incarnation, err := testRunIncarnationJSON(provenance)

@@ -606,9 +606,9 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
 				SELECT 1 FROM tests bound_test
 				WHERE bound_test.id = reservation.bound_test_id
-				  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
+				  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
 			  ))
-		)`, cutoff.UTC()); err != nil {
+		)`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...); err != nil {
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
@@ -616,8 +616,8 @@ func (s *SQLiteStore) DeleteCapacityReservationsEndedBefore(cutoff time.Time) (i
 		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = capacity_reservations.bound_test_id
-			  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
-		  ))`, cutoff.UTC())
+			  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
+		  ))`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...)
 	if err != nil {
 		return 0, err
 	}
@@ -644,9 +644,9 @@ func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time)
 			  AND (TRIM(COALESCE(reservation.bound_test_id, '')) = '' OR NOT EXISTS (
 				SELECT 1 FROM tests bound_test
 				WHERE bound_test.id = reservation.bound_test_id
-				  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
+				  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
 			  ))
-		)`, cutoff.UTC()); err != nil {
+		)`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...); err != nil {
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
@@ -654,8 +654,8 @@ func (s *SQLiteStore) DeleteRejectedCapacityReservationsBefore(cutoff time.Time)
 		  AND (TRIM(COALESCE(bound_test_id, '')) = '' OR NOT EXISTS (
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = capacity_reservations.bound_test_id
-			  AND UPPER(TRIM(COALESCE(bound_test.status, ''))) NOT IN ('COMPLETE', 'FAILED', 'ABORTED', 'STOPPED', 'CANCELLED')
-		  ))`, cutoff.UTC())
+			  AND COALESCE(bound_test.status, '') NOT IN `+capacityReleasingRunStatusIn+`
+		  ))`, joinArgs([]any{cutoff.UTC()}, capacityReleasingRunStatusArgs)...)
 	if err != nil {
 		return 0, err
 	}

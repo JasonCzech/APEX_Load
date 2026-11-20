@@ -91,8 +91,8 @@ func (s *SQLiteStore) ListDynatraceOperations(project, collector string, limit i
 	if err := s.EnsureDynatraceOperationSchema(); err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + dynatraceOperationColumns + ` FROM dynatrace_operations WHERE collector_id=? AND state IN ('pending','running') AND expires_at>?`
-	args := []any{collector, time.Now().UTC()}
+	query := `SELECT ` + dynatraceOperationColumns + ` FROM dynatrace_operations WHERE collector_id=? AND state IN ` + inspectionOpenIn + ` AND expires_at>?`
+	args := joinArgs([]any{collector}, inspectionOpenArgs, []any{time.Now().UTC()})
 	if project != "" {
 		query += ` AND project_id=?`
 		args = append(args, project)

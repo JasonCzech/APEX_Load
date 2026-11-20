@@ -79,7 +79,8 @@ func (s *SQLiteStore) ListElasticSecretConsumers(project, name string) ([]Elasti
 	// queries could observe no jobs before the handoff, then exclude the consumed
 	// preparation after jobs were inserted. The SQL statement's snapshot avoids
 	// that gap on both SQLite and PostgreSQL.
-	rows, err := s.db.Query(`SELECT 'run_monitor_job',payload,state FROM run_monitor_jobs WHERE project_id=? AND state IN ('collecting','reconciling','stopped','incomplete') UNION ALL SELECT 'preparation',p.payload,p.state FROM preparations p JOIN tests t ON t.id=p.test_id AND t.project_id=p.project_id WHERE p.project_id=? AND (p.state IN ('preparing','ready') OR (p.state='consumed' AND t.status IN ('INITIALIZING','RUNNING','PAUSED','STOPPING') AND NOT EXISTS (SELECT 1 FROM run_monitor_jobs j WHERE j.project_id=p.project_id AND j.test_id=p.test_id)))`, project, project)
+	rows, err := s.db.Query(`SELECT 'run_monitor_job',payload,state FROM run_monitor_jobs WHERE project_id=? AND state IN `+monitorJobReferenceHoldingIn+` UNION ALL SELECT 'preparation',p.payload,p.state FROM preparations p JOIN tests t ON t.id=p.test_id AND t.project_id=p.project_id WHERE p.project_id=? AND (p.state IN `+preparationOpenIn+` OR (p.state='consumed' AND t.status IN `+monitorReferenceRunStatusIn+` AND NOT EXISTS (SELECT 1 FROM run_monitor_jobs j WHERE j.project_id=p.project_id AND j.test_id=p.test_id)))`,
+		joinArgs([]any{project}, monitorJobReferenceHoldingArgs, []any{project}, preparationOpenArgs, monitorReferenceRunStatusArgs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +195,7 @@ func (s *SQLiteStore) InvalidateElasticSecretPreparations(project, name string, 
 		}
 	}
 
-	rows, err = tx.Query(`SELECT payload,owner_fence FROM preparations WHERE project_id=? AND state IN ('preparing','ready')`, project)
+	rows, err = tx.Query(`SELECT payload,owner_fence FROM preparations WHERE project_id=? AND state IN `+preparationOpenIn, joinArgs([]any{project}, preparationOpenArgs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +230,7 @@ func (s *SQLiteStore) InvalidateElasticSecretPreparations(project, name string, 
 		if marshalErr != nil {
 			return nil, marshalErr
 		}
-		if _, err = tx.Exec(`UPDATE preparations SET state='cancelled',revision=?,payload=? WHERE id=? AND project_id=? AND state IN ('preparing','ready')`, preparation.Revision, string(body), preparation.ID, project); err != nil {
+		if _, err = tx.Exec(`UPDATE preparations SET state='cancelled',revision=?,payload=? WHERE id=? AND project_id=? AND state IN `+preparationOpenIn, joinArgs([]any{preparation.Revision, string(body), preparation.ID, project}, preparationOpenArgs)...); err != nil {
 			return nil, err
 		}
 	}
