@@ -86,10 +86,27 @@ func validateRotationBoundValues(name string, req rotateProjectSecretRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	if err := boundValueRepeatsSecretValue(req.Value, bound); err != nil {
+		return nil, err
+	}
 	if bound == nil {
 		bound = []secretstore.BoundValue{}
 	}
 	return &bound, nil
+}
+
+// boundValueRepeatsSecretValue refuses, at create and rotate, a bound value
+// equal to the secret value written in the same request: bound values are
+// listed in clear and written unmasked to evidence, so the pasted secret would
+// leak through its "plain" field. The editor-only bound values PUT carries no
+// value and is not checked. The message never echoes the value.
+func boundValueRepeatsSecretValue(value string, bound []secretstore.BoundValue) error {
+	for _, item := range bound {
+		if value != "" && item.Value == value {
+			return fmt.Errorf("bound value %q is the same as the secret value; bound values are shown in clear, so the secret value cannot be stored as one", item.Name)
+		}
+	}
+	return nil
 }
 
 type cloneScriptDraftRequest struct {
@@ -1485,6 +1502,9 @@ func validateProjectSecretInputs(raw []projectSecretInput) ([]projectSecretInput
 		}
 		bound, err := canonicalSecretBoundValues(name, input.BoundValues)
 		if err != nil {
+			return nil, err
+		}
+		if err := boundValueRepeatsSecretValue(input.Value, bound); err != nil {
 			return nil, err
 		}
 		if total > projectSecretMaxBatchBytes-len(input.Value) {

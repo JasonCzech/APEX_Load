@@ -88,7 +88,7 @@ var legacyRouteCatalogAuthRules = []apiRouteAuthRule{
 
 	routeAuth(http.MethodPost, "/api/v1/tests/preflight", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveTestCreateProjectID}),
 	routeAuth(http.MethodPost, "/api/v1/scenarios/validate-load-model", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveScenarioCreateProjectID}),
-	routeAuth(http.MethodPost, "/api/v1/scenarios/effective-inputs", viewerProjectAccessWithBodyLimit(resolveEffectiveInputsProjectID, 1<<20)),
+	routeAuth(http.MethodPost, "/api/v1/scenarios/effective-inputs", withServiceAccountScope(viewerProjectAccessWithBodyLimit(resolveEffectiveInputsProjectID, 1<<20), "results:read")),
 	routeAuth(http.MethodPost, "/api/v1/scenarios/size-from-goal", accessRequirement{GlobalRoles: []string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin}, ProjectRoles: []string{RoleEditor, RoleProjectAdmin}, ProjectLookup: resolveGoalSizingBaselineProjectID}),
 	routeAuth(http.MethodGet, "/api/v1/scenarios/traffic-profile/sources", viewerGlobalAccess()),
 	routeAuth(http.MethodPost, "/api/v1/scenarios/traffic-profile/analyze", withDomainFeature(editorImportAccess(resolveImportProjectIDFromJSONOrForm, trafficProfileUploadMaxBytes), workloadShapeFeatureID(productionReplayShapeID))),

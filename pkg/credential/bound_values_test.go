@@ -1,6 +1,10 @@
 package credential
 
 import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -90,6 +94,48 @@ func TestCheckBoundValueName(t *testing.T) {
 	for raw, want := range refused {
 		if _, err := CheckBoundValueName(raw); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("CheckBoundValueName(%q) error = %v; want it to mention %q", raw, err, want)
+		}
+	}
+}
+
+// TestCheckBoundValueNameParityTable classifies every name in the parity table
+// the dashboard's secretBoundValues.test.ts reads too, so the client policy
+// (boundValueNameIssue) and the controller's cannot drift apart.
+func TestCheckBoundValueNameParityTable(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("testdata", "bound_value_names.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Accepted   []string `json:"accepted"`
+		Reserved   []string `json:"reserved"`
+		Credential []string `json:"credential"`
+		Grammar    []string `json:"grammar"`
+	}
+	if err := json.Unmarshal(source, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Accepted) == 0 || len(table.Reserved) == 0 || len(table.Credential) == 0 || len(table.Grammar) == 0 {
+		t.Fatalf("parity table has an empty class: %+v", table)
+	}
+	for _, name := range table.Accepted {
+		if got, err := CheckBoundValueName(name); err != nil || got != strings.ToLower(name) {
+			t.Errorf("CheckBoundValueName(%q) = %q, %v; want accepted", name, got, err)
+		}
+	}
+	for class, names := range map[string][]string{
+		"reserved":                table.Reserved,
+		"looks like a credential": table.Credential,
+	} {
+		for _, name := range names {
+			if _, err := CheckBoundValueName(name); err == nil || !strings.Contains(err.Error(), class) {
+				t.Errorf("CheckBoundValueName(%q) = %v; want an error containing %q", name, err, class)
+			}
+		}
+	}
+	for _, name := range table.Grammar {
+		if _, err := CheckBoundValueName(name); !errors.Is(err, ErrBoundValueNameGrammar) {
+			t.Errorf("CheckBoundValueName(%q) = %v; want ErrBoundValueNameGrammar", name, err)
 		}
 	}
 }

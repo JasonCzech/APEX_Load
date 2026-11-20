@@ -75,6 +75,11 @@ func TestPostgresAuthoringReceiptTombstoneRestore(t *testing.T) {
 	exerciseAuthoringReceiptTombstoneRestore(t, store)
 }
 
+func TestPostgresAbandonCompletedAuthoringReceipt(t *testing.T) {
+	store, _ := newPostgresScenarioRevisionFixture(t)
+	exerciseAbandonCompletedAuthoringReceipt(t, store)
+}
+
 func TestPostgresAuthoringReceiptTombstoneRenewal(t *testing.T) {
 	store, _ := newPostgresScenarioRevisionFixture(t)
 	exerciseAuthoringReceiptTombstoneRenewal(t, store)

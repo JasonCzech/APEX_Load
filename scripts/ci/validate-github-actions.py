@@ -49,6 +49,7 @@ GHES_ARTIFACT_WRAPPERS = {
 }
 CI_PR_SAME_REPO_JOB_IDS = (
     "workflow-policy",
+    "pr-scope",
     "go-tests",
     "containers",
     "codeql",
@@ -71,7 +72,20 @@ CI_FULL_PR_GUARD = (
     "(github.event.pull_request.head.repo.id == github.event.repository.id && "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
-CI_NON_PR_GUARD = "if: github.event_name != 'pull_request'"
+# Locally verified lanes skip pull requests unless pr-scope selects the full
+# lanes (bot-authored pull requests and go.mod/go.sum/package-lock.json
+# changes, whose authors' pre-push hook never vouched for them). pr-scope
+# itself is skipped on fork pull requests, which skips these lanes too.
+CI_PR_SCOPE_NEEDS = "needs: pr-scope"
+CI_LOCAL_COVERED_GUARD = "if: needs.pr-scope.outputs.full-ci == 'true'"
+CI_PR_SCOPE_MARKERS = (
+    "full-ci: ${{ steps.scope.outputs.full-ci }}",
+    "PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}",
+    'if [[ "${PR_AUTHOR_TYPE}" == "Bot" ]]; then',
+    "go.mod|go.sum|package-lock.json|*/package-lock.json)",
+    'git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}"',
+    "printf 'full-ci=%s\\n' \"${full_ci}\" >> \"${GITHUB_OUTPUT}\"",
+)
 CI_DEPENDENCY_REVIEW_GUARD = (
     "if: github.event_name == 'pull_request' && "
     "github.event.pull_request.head.repo.id == github.event.repository.id && "
@@ -341,7 +355,34 @@ def check_authoritative_ci_fork_policy(
     for job_id in CI_PR_SAME_REPO_JOB_IDS:
         require_line(job_id, CI_FULL_PR_GUARD, "skip fork pull requests")
     for job_id in CI_LOCAL_COVERED_JOB_IDS:
-        require_line(job_id, CI_NON_PR_GUARD, "skip pull requests (including fork pull requests) for locally verified lanes")
+        require_line(job_id, CI_PR_SCOPE_NEEDS, "depend on the pr-scope lane selection")
+        require_line(
+            job_id,
+            CI_LOCAL_COVERED_GUARD,
+            "skip pull requests (including fork pull requests) for locally verified lanes unless pr-scope selects full CI",
+        )
+    require_line("go-tests", CI_PR_SCOPE_NEEDS, "depend on the pr-scope lane selection")
+    go_tests = require_job("go-tests")
+    if go_tests is not None:
+        start, block = go_tests
+        go_tests_text = "\n".join(block)
+        if "fromJSON(needs.pr-scope.outputs.full-ci != 'true' && '[{\"lane\":\"race\"}]' ||" not in go_tests_text:
+            errors.append(
+                f".github/workflows/ci.yml:{start + 1}: go-tests must select the slim race-only matrix only when pr-scope keeps the pull request slim"
+            )
+        if "github.event_name != 'pull_request'" in go_tests_text.replace(CI_FULL_PR_GUARD, ""):
+            errors.append(
+                f".github/workflows/ci.yml:{start + 1}: go-tests steps must gate full-lane work on needs.pr-scope.outputs.full-ci, not the event name"
+            )
+    pr_scope = require_job("pr-scope")
+    if pr_scope is not None:
+        start, block = pr_scope
+        pr_scope_text = "\n".join(block)
+        for marker in CI_PR_SCOPE_MARKERS:
+            if marker not in pr_scope_text:
+                errors.append(
+                    f".github/workflows/ci.yml:{start + 1}: pr-scope is missing full-lane selection marker {marker!r}"
+                )
     for job_id in CI_FULL_JOB_IDS:
         require_line(
             job_id,
@@ -407,7 +448,10 @@ def check_authoritative_ci_fork_policy(
         for marker in (
             "- fork-static",
             "- ghes-fork-block",
+            "- pr-scope",
             "IS_UNTRUSTED_PR:",
+            "PR_FULL_CI: ${{ needs.pr-scope.outputs.full-ci }}",
+            'expected_success=("${full_ci_jobs[@]}" dependency-review)',
             "expected_success=()",
             "expected_skipped=()",
             "ghes-fork-block",

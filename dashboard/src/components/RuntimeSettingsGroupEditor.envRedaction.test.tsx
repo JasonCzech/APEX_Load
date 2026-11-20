@@ -325,3 +325,70 @@ describe('environment variables and redaction rules on the rail and in the summa
     expect(editor.querySelector('[role="alert"]')).toBeNull()
   })
 })
+
+// A stored v1 row (no override_fields) or a partial row listing `env` whole
+// overlays its own names on the scenario's. Editing one name splits the whole
+// env into one path per name first, so Remove removes that name alone.
+describe('environment variables on a row that lists env whole', () => {
+  const SCENARIO_ENV = { env: { A: 'y', B: 'z' }, override_fields: ['env.A', 'env.B'] } as RuntimeSettingsOverride
+  const valueInput = (key: string) => container.querySelector<HTMLInputElement>(`input[aria-label="Environment variables ${key} value"]`)
+  const removeButton = (key: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="Remove Environment variables ${key}"]`)!
+
+  function mountWhole(row: RuntimeSettingsOverride, scenarioDefault: RuntimeSettingsOverride = SCENARIO_ENV) {
+    mount({ scenarioDefault, initial: runtimeDraftFromOverride(row) })
+    openRuntimeView(container, 'target_identity')
+  }
+
+  it('removes the only own name for this layer and keeps the inherited ones', () => {
+    mountWhole({ env: { A: 'x' } } as RuntimeSettingsOverride)
+    expect(valueInput('A')?.value).toBe('x')
+    expect(valueInput('B')?.value).toBe('z')
+    act(() => removeButton('A').click())
+    expect(valueInput('B')?.value).toBe('z')
+    // A removed name runs empty for this layer.
+    expect(valueInput('A')?.value).toBe('')
+    expect(payload()).toEqual({ env: { A: '' }, override_fields: ['env.A'] })
+  })
+
+  it('removes one of several own names instead of returning it to the inherited value', () => {
+    mountWhole({ env: { A: 'x', C: 'w' } } as RuntimeSettingsOverride)
+    act(() => removeButton('A').click())
+    expect(valueInput('A')?.value).toBe('')
+    expect(valueInput('C')?.value).toBe('w')
+    expect(payload()).toEqual({ env: { A: '', C: 'w' }, override_fields: ['env.A', 'env.C'] })
+  })
+
+  it('removes a name only the scenario sets', () => {
+    mountWhole({ env: { A: 'x' } } as RuntimeSettingsOverride)
+    act(() => removeButton('B').click())
+    expect(valueInput('B')?.value).toBe('')
+    expect(valueInput('A')?.value).toBe('x')
+    expect(payload()).toEqual({ env: { A: 'x', B: '' }, override_fields: ['env.A', 'env.B'] })
+  })
+
+  it('offers no Reset for an inherited name the row does not carry', () => {
+    mountWhole({ env: { A: 'x' } } as RuntimeSettingsOverride)
+    expect(container.querySelector('button[aria-label="Reset Environment variables A to inherited"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Reset Environment variables B to inherited"]')).toBeNull()
+  })
+
+  it('returns an inherited masked value to inheriting when typing over it is erased', () => {
+    mountWhole({ env: { A: 'x' } } as RuntimeSettingsOverride, { env: { A: 'y', API_TOKEN: '[REDACTED]' }, override_fields: ['env.A', 'env.API_TOKEN'] } as RuntimeSettingsOverride)
+    type(valueInput('API_TOKEN')!, 'q')
+    type(valueInput('API_TOKEN')!, '')
+    expect(payload()).toEqual({ env: { A: 'x' }, override_fields: ['env.A'] })
+  })
+
+  it('keeps the inherited names cleared when a name is added to an env that clears them', () => {
+    mountWhole({ env: {}, override_fields: ['env'] } as RuntimeSettingsOverride)
+    type(input('New Environment variables key'), 'C')
+    type(input('New Environment variables value'), 'v')
+    act(() => button('Add Environment variables entry').click())
+    const out = payload()
+    expect(out?.env).toEqual({ A: '', B: '', C: 'v' })
+    expect([...(out?.override_fields ?? [])].sort()).toEqual(['env.A', 'env.B', 'env.C'])
+    expect(valueInput('A')?.value).toBe('')
+    expect(valueInput('B')?.value).toBe('')
+    expect(valueInput('C')?.value).toBe('v')
+  })
+})

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition, ScriptActionDefinition } from '../types/scripts'
 import type { ParameterCandidate } from './scriptEditorState'
@@ -15,6 +15,7 @@ import {
   findParameterReferencesInJson,
   formatScriptJson,
   formatScriptJsonDraft,
+  formatScriptJsonOnce,
   formatParameterCandidateOccurrence,
   jsonPathForActionStepPath,
   offsetForLine,
@@ -110,6 +111,29 @@ describe('Script JSON draft model', () => {
       currentScript: { name: 'structured' },
       parseResult: { ok: true, script: { name: 'structured' } },
     })
+  })
+})
+
+describe('formatScriptJsonOnce', () => {
+  it('serializes a script object once, however often it is compared', () => {
+    const script = { name: 'Large import', actions: [], metadata: { blob: 'x'.repeat(1000) } } as unknown as ScriptDefinition
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      const first = formatScriptJsonOnce(script)
+      const second = formatScriptJsonOnce(script)
+      expect(first).toBe(formatScriptJson(script))
+      expect(second).toBe(first)
+      // The first call, plus the expectation's own formatScriptJson.
+      expect(stringify).toHaveBeenCalledTimes(2)
+      // Text the caller already has is adopted without serializing.
+      const other = { ...script } as ScriptDefinition
+      stringify.mockClear()
+      expect(formatScriptJsonOnce(other, 'known text')).toBe('known text')
+      expect(formatScriptJsonOnce(other)).toBe('known text')
+      expect(stringify).not.toHaveBeenCalled()
+    } finally {
+      stringify.mockRestore()
+    }
   })
 })
 

@@ -53,6 +53,28 @@ function canonicalProjectSecretName(value: string): string {
   return value.trim().toUpperCase().replace(/[.-]/g, '_')
 }
 
+/**
+ * The project secret a required key names: a `{{secret.NAME:field}}` bound
+ * value key (`NAME:field`, as a server preflight lists it) is read from the
+ * secret NAME. The project secret status endpoint takes base names only.
+ */
+export function projectSecretBaseName(value: string): string {
+  const separator = value.indexOf(':')
+  return (separator < 0 ? value : value.slice(0, separator)).trim()
+}
+
+/** The distinct project secrets a list of required keys reads, sorted. */
+export function projectSecretBaseNames(values: readonly string[]): string[] {
+  return Array.from(new Set(values.map(projectSecretBaseName).filter(Boolean))).sort()
+}
+
+// A bound value key as canonical as the server compares it: the secret part
+// canonical, the field as written.
+function canonicalBoundValueKey(value: string): string {
+  const separator = value.indexOf(':')
+  return `${canonicalProjectSecretName(value.slice(0, separator))}:${value.slice(separator + 1).trim()}`
+}
+
 export function replayPreflightStatusLabel(preflight?: ReplayPreflight | null) {
   if (!preflight) return 'Not checked'
   if (!preflight.valid) return 'Needs attention'
@@ -323,11 +345,24 @@ export function reconcileReplayPreflightSecretStatus(
   // is not in use references is not required, even where an older
   // controller's preflight lists it.
   script?: ScriptDefinition | null,
+  // NAME:field keys a script secret status reports unbound
+  // (missing_bound_values). When given, it answers for bound values in place
+  // of the preflight's missing_secrets: the editor refreshes it once a
+  // binding changes, while a stored preflight stays as it ran.
+  missingBoundValues?: readonly string[],
 ): ReplayPreflight {
+  // Statuses answer for project secrets, by base name: a NAME:field key the
+  // server preflight lists requires NAME, and whether NAME binds the field is
+  // the server's answer (missing_secrets / missing_bound_values).
   const required = withoutInactiveProxySecretNames(
-    Array.from(new Set((preflight.required_secrets || []).map(canonicalProjectSecretName).filter(Boolean))).sort(),
+    Array.from(new Set(projectSecretBaseNames(preflight.required_secrets || []).map(canonicalProjectSecretName).filter(Boolean))).sort(),
     script,
   )
+  const requiredSet = new Set(required)
+  const unboundValueKeys = Array.from(new Set((missingBoundValues ?? preflight.missing_secrets ?? [])
+    .filter(name => name.includes(':'))
+    .map(canonicalBoundValueKey)
+    .filter(key => requiredSet.has(projectSecretBaseName(key)) && !key.endsWith(':')))).sort()
   if (!statusKnown) {
     return {
       ...preflight,
@@ -350,7 +385,10 @@ export function reconcileReplayPreflightSecretStatus(
   }
 
   const configured = new Set(statuses.filter(status => status.configured).map(status => canonicalProjectSecretName(status.name)))
-  const missing = required.filter(name => !configured.has(name))
+  const missingSecrets = required.filter(name => !configured.has(name))
+  // A missing secret already stands for every field read from it.
+  const missingBound = unboundValueKeys.filter(key => configured.has(projectSecretBaseName(key)))
+  const missing = [...missingSecrets, ...missingBound]
   const checks = (preflight.checks || []).map(check => {
     if (check.id !== 'secrets') return check
     if (required.length === 0) {
@@ -366,13 +404,17 @@ export function reconcileReplayPreflightSecretStatus(
     // A secret only an in-use proxy credential references is worded as the
     // proxy's problem, with both ways out.
     const proxyRefs = activeProxyOnlySecretRefs(script)
-    const generic = missing.filter(name => !proxyRefs.has(name))
+    const generic = missingSecrets.filter(name => !proxyRefs.has(name))
     return {
       ...check,
       status: 'fail' as const,
       detail: withInactiveProxySecretsDetail([
         generic.length > 0 ? `Configure missing project secret${generic.length === 1 ? '' : 's'}: ${generic.map(name => secretLabels.get(name) || name).join(', ')}.` : '',
-        ...missing.filter(name => proxyRefs.has(name)).map(name => proxyCredentialBlockerText(name, proxyRefs.get(name) || []).description),
+        ...missingSecrets.filter(name => proxyRefs.has(name)).map(name => proxyCredentialBlockerText(name, proxyRefs.get(name) || []).description),
+        missingBound.length > 0 ? `Add the missing bound value${missingBound.length === 1 ? '' : 's'}: ${missingBound.map(key => {
+          const base = projectSecretBaseName(key)
+          return `${secretLabels.get(base) || base}:${key.slice(base.length + 1)}`
+        }).join(', ')}.` : '',
       ].filter(Boolean).join(' '), script),
     }
   })

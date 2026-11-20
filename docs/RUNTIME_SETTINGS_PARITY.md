@@ -150,6 +150,10 @@ Rules:
 
 - A listed path the row gives no value clears what a lower layer sets there,
   so `{"override_fields": ["http.proxy"]}` runs without the script's proxy.
+  One exception: a listed `websocket.reconnect` with no value turns
+  reconnect off rather than clearing it to the default. Reconnect was once a
+  plain boolean that dropped `false`, so rows stored then keep the path
+  without a value to mean Disabled; send `true` or `false` to choose.
 - A listed `env.KEY` needs an `env` entry for `KEY` (the lookup is exact, so
   `env.Region` does not answer `env.REGION`). Every write refuses a row
   without one with 400, naming where the row is: scenario and group rows,

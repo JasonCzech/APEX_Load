@@ -2138,7 +2138,24 @@ function warnRejectedOverridePath(path: string) {
   }
 }
 
-function setStateField(state: PartialRuntimeState, path: string, value: unknown) {
+/**
+ * Splits an env the row lists whole into one path per name before one name is
+ * set or cleared, so the edit changes that name alone. A whole env with names
+ * overlays them on the layers below: it splits into the row's own names. A
+ * whole env with none clears every inherited name: it splits into the names
+ * the layers below supply (lowerMapKeys), each listed with no value, so they
+ * stay cleared. Without lowerMapKeys that row is left whole.
+ */
+function splitWholeEnv(state: PartialRuntimeState, path: string, lowerMapKeys?: LowerMapKeys) {
+  if (!path.startsWith('env.') || !state.fields.includes('env')) return
+  const own = Object.keys(state.wire.env ?? {})
+  if (own.length === 0 && !lowerMapKeys) return
+  const names = own.length > 0 ? own : [...(lowerMapKeys?.('env') ?? [])]
+  state.fields = [...state.fields.filter(field => field !== 'env'), ...names.map(name => `env.${name}`)]
+}
+
+function setStateField(state: PartialRuntimeState, path: string, value: unknown, lowerMapKeys?: LowerMapKeys) {
+  splitWholeEnv(state, path, lowerMapKeys)
   writeOverridePath(state.wire, path, value)
   if (!fieldsCoverPath(state.fields, path)) {
     state.fields = [...state.fields.filter(field => !pathCoveredBy(field, path)), path]
@@ -2165,19 +2182,27 @@ function resetStateField(state: PartialRuntimeState, path: string, lowerMapKeys?
  * setOverrideField overrides one path with an explicit value (including
  * false, 0 and ""); `undefined` overrides it to empty, which the backend
  * applies as the zero value (a pointer leaf: not set). Under a row that lists
- * java_vuser or env whole, which overlay their set leaves, `undefined` is not
- * a supported value for a leaf (the lower layer's value would show through):
- * use resetOverrideField. A v1 draft is converted first. A path the API would
- * reject leaves the draft unchanged.
+ * java_vuser whole, which overlays its set leaves, `undefined` is not a
+ * supported value for a leaf (the lower layer's value would show through):
+ * use resetOverrideField. An env listed whole is split into one path per name
+ * first (splitWholeEnv; `lowerMapKeys` names the env names the layers below
+ * supply), so `undefined` at env.NAME removes that name for this layer. A v1
+ * draft is converted first. A path the API would reject leaves the draft
+ * unchanged.
  */
-export function setOverrideField(draft: ScenarioRuntimeSettingsDraft | undefined, path: string, value: unknown): ScenarioRuntimeSettingsDraft {
+export function setOverrideField(
+  draft: ScenarioRuntimeSettingsDraft | undefined,
+  path: string,
+  value: unknown,
+  options?: { lowerMapKeys?: LowerMapKeys },
+): ScenarioRuntimeSettingsDraft {
   const canonical = normalizeRuntimeOverrideFieldPath(path)
   if (!canonical) {
     warnRejectedOverridePath(path)
     return draft ?? { ...EMPTY_RUNTIME_DRAFT }
   }
   const state = partialRuntimeState(draft)
-  setStateField(state, canonical, value)
+  setStateField(state, canonical, value, options?.lowerMapKeys)
   return draftFromPartialState(state)
 }
 
@@ -2363,6 +2388,68 @@ export function applyRuntimeOverrideDiff(
     else setStateField(state, canonical, next)
   }
   return changed ? draftFromPartialState(state) : (draft ?? { ...EMPTY_RUNTIME_DRAFT })
+}
+
+/** The leaf paths a row's value at `path` holds: struct and java_vuser fields and
+ * map (env) keys, descended; `path` itself when it holds none. */
+function overrideLeafPaths(path: string, value: unknown, out: Set<string>) {
+  const kind = overridePathShape(path)?.kind
+  const descend = isPlainObject(value) && Object.keys(value).length > 0
+    && (kind === 'struct' || kind === 'java_vuser' || kind === 'map' || kind === 'env')
+  if (!descend) {
+    out.add(path)
+    return
+  }
+  for (const [key, child] of Object.entries(value)) overrideLeafPaths(`${path}.${key}`, child, out)
+}
+
+/** An empty listed value: the zero value the backend applies to a listed leaf
+ * with no value ("", 0, an empty list or map). false is kept apart: a pointer
+ * flag listed false is not the same as one listed unset. */
+function emptyListedLeafValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === 0) return true
+  if (Array.isArray(value)) return value.length === 0
+  return isPlainObject(value) && Object.keys(value).length === 0
+}
+
+/** Two values a row lists at one leaf apply alike (an unset leaf of a section
+ * listed whole and the same leaf listed alone with its zero value included). */
+function sameListedLeafValue(left: unknown, right: unknown): boolean {
+  return sameRuntimeValue(left, right) || (emptyListedLeafValue(left) && emptyListedLeafValue(right))
+}
+
+/**
+ * runtimeOverrideLeafEdits lists what `edited` changed against `baseline`
+ * (the row it was opened on), leaf by leaf: a leaf the edit supplies with a
+ * new value is set, a leaf only the baseline supplied is reset. A section or
+ * map listed whole is compared by its leaves and keys, so writing the edits
+ * onto a newer row never replaces that row's untouched sibling leaves.
+ */
+export function runtimeOverrideLeafEdits(
+  baseline: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
+  edited: ScenarioRuntimeSettingsDraft | PartialRuntimeSettingsOverride | undefined,
+): { set: Array<[string, unknown]>; reset: string[] } {
+  const before = partialRuntimeState(baseline)
+  const after = partialRuntimeState(edited)
+  const nothingBelow = () => undefined
+  const candidates = new Set<string>()
+  for (const state of [before, after]) {
+    for (const field of state.fields) overrideLeafPaths(field, layerPathValue(state, field, nothingBelow).value, candidates)
+  }
+  // The finest paths only: a whole section on one side is compared through the other side's leaves.
+  const leaves = [...candidates].filter(path => ![...candidates].some(other => other !== path && pathCoveredBy(other, path)))
+  const set: Array<[string, unknown]> = []
+  const reset: string[] = []
+  for (const path of leaves.sort()) {
+    const from = layerPathValue(before, path, nothingBelow)
+    const to = layerPathValue(after, path, nothingBelow)
+    if (to.supplies) {
+      if (!from.supplies || !sameListedLeafValue(from.value, to.value)) set.push([path, cloneRuntimeValue(to.value)])
+    } else if (from.supplies) {
+      reset.push(path)
+    }
+  }
+  return { set, reset }
 }
 
 /**

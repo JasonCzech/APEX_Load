@@ -1,7 +1,7 @@
 import DebugCompletionSummary, { DebugSummaryRecordingDiff, type DebugSummaryTabRequest } from './DebugCompletionSummary'
 import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import type { DataGridPaste } from './ux/DataRowGrid'
-import { hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
+import { applyInlineDataCellEdits, hasHeaderRow, isDelimitedDataSource, withInlineDataRows } from './inlineDataCodec'
 import { replayFrameForEvent, type ReplaySourceFrame } from './waterfall/replaySourceFrame'
 import { appliedReplayExtractions } from './replayExtractionValues'
 import { captureDebugTransactionDefinitions } from './debugTransactionModel'
@@ -136,7 +136,7 @@ import type { ProjectSecretStatus, ScriptSecretStatus } from '../types/secrets'
 import PageViewToggle from './PageViewToggle'
 import ReplayPreflightCard from './ReplayPreflightCard'
 import ScriptSecretBindingsDialog from './ScriptSecretBindingsDialog'
-import { buildLocalReplayPreflight, reconcileReplayPreflightSecretStatus, replayPreflightStatusLabel, replayReviewGateIssues, templateVariableNames, withRefusedReviewGates } from './replayPreflightUtils'
+import { buildLocalReplayPreflight, projectSecretBaseNames, reconcileReplayPreflightSecretStatus, replayPreflightStatusLabel, replayReviewGateIssues, templateVariableNames, withRefusedReviewGates } from './replayPreflightUtils'
 import { draftImportFindings } from './importReviewIssues'
 import { blockedStepBadgeTitle, dependencyCodeValue, headerIssueText, openingEditorFocus, parseReviewGateIssue, replayReadinessIssues, replayRefusalSummary, type ProtectedBodySource, type ReadinessFacts } from './replayReadinessIssues'
 import { coveredByAuthoring, isPromotionOnlyValidationIssue, promotionFoldCoveredByGate, promotionReviewText, replayBlockers, replayGateAction, replayStartBlockedReason, replayStartGate, storedGateProblemCount, type ReplayStartGate } from './replayStartGate'
@@ -257,6 +257,7 @@ import {
   findCandidateLiteralRangeInJson,
   formatParameterCandidateOccurrence,
   formatScriptJson,
+  formatScriptJsonOnce,
   jsonPathForActionStepPath,
   normalizeOccurrenceIndex,
   parseScriptJsonDraft,
@@ -873,33 +874,15 @@ function parameterDataCellEditKey(edit: Omit<ParameterDataCellDraftChange, 'valu
   return `${edit.sourceIndex}:${edit.rowIndex}:${edit.columnIndex}`
 }
 
+// Staged grid cell edits applied to the script, each checked as the grid's
+// own commit checks it: an edit the dataset refuses (one that would drop a
+// column a parameter or step reads) is left out and returned in `refused`,
+// never written by a save, download or resolved draft.
 function applyPendingParameterDataCellEdits(
   currentScript: ScriptData,
   edits: PendingParameterDataCellEdit[],
-): ScriptData {
-  if (edits.length === 0) return currentScript
-  const dataSources = [...(currentScript.data_sources || [])]
-  const editsBySource = new Map<number, PendingParameterDataCellEdit[]>()
-  edits.forEach((edit) => {
-    editsBySource.set(edit.sourceIndex, [...(editsBySource.get(edit.sourceIndex) || []), edit])
-  })
-
-  editsBySource.forEach((sourceEdits, sourceIndex) => {
-    const source = dataSources[sourceIndex]
-    if (!source) return
-    const { columns, rows } = parseInlineData(source)
-    const nextRows = rows.map(row => [...row])
-    sourceEdits.forEach((edit) => {
-      while (nextRows.length <= edit.rowIndex) nextRows.push(Array(columns.length).fill(''))
-      while (nextRows[edit.rowIndex].length < columns.length) nextRows[edit.rowIndex].push('')
-      nextRows[edit.rowIndex][edit.columnIndex] = edit.value
-    })
-    dataSources[sourceIndex] = {
-      ...source,
-      inline_data: stringifyInlineData(source, columns, nextRows),
-    }
-  })
-  return { ...currentScript, data_sources: dataSources }
+): { script: ScriptData; refused: PendingParameterDataCellEdit[] } {
+  return applyInlineDataCellEdits(currentScript, edits, validateDatasetReplacement)
 }
 
 
@@ -983,6 +966,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   } | null>(null)
   const projectSecretProbeRequestRef = useRef(0)
   const [projectSecretProbeRetryGeneration, setProjectSecretProbeRetryGeneration] = useState(0)
+  // Bumped when the Secret bindings dialog configures or rebinds, so the
+  // reference picker's catalog lists a field just added.
+  const [secretCatalogRefresh, setSecretCatalogRefresh] = useState(0)
   // The debug start gate and its handlers as the latest render computed them,
   // so every start entry point, a handler created earlier included, reads the
   // same answer the Debug button shows.
@@ -2041,8 +2027,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // The document a guided repair saved and the editor adopted, with the
   // apply's check and notice: the page's echo of that save keeps both.
   const repairAdoptedEchoRef = useRef<{ documentKey: string } | null>(null)
+  // Serialized once per initialScript object, not again on every edit.
   const initialScriptDocumentKey = useMemo(
-    () => (initialScript ? (initialScript === script ? formattedScriptJson : formatScriptJson(initialScript)) : null),
+    () => (initialScript ? formatScriptJsonOnce(initialScript, initialScript === script ? formattedScriptJson : undefined) : null),
     [formattedScriptJson, initialScript, script],
   )
   const editorOwnsSavedEcho = Boolean(ownSavedEditorEchoRef.current && scriptId === ownSavedEditorEchoRef.current.id
@@ -4015,8 +4002,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const editGeneration = parameterDataEditGenerationRef.current
     if (edits.length === 0 && resolvedCatalogScript === baseScript) return { script: baseScript, editGeneration }
 
-    const nextScript = applyPendingParameterDataCellEdits(resolvedCatalogScript, edits)
-    const affectedSourceIndexes = Array.from(new Set(edits.map(edit => edit.sourceIndex)))
+    const { script: nextScript, refused } = applyPendingParameterDataCellEdits(resolvedCatalogScript, edits)
+    // A refused edit stays staged (the grid still shows it as not saved) and
+    // is never written.
+    const refusedKeys = new Set(refused.map(parameterDataCellEditKey))
+    const appliedEdits = edits.filter(edit => !refusedKeys.has(parameterDataCellEditKey(edit)))
+    if (appliedEdits.length === 0 && resolvedCatalogScript === baseScript) return { script: baseScript, editGeneration }
+    const affectedSourceIndexes = Array.from(new Set(appliedEdits.map(edit => edit.sourceIndex)))
     setDataSourceHistory(history => {
       const nextHistory = { ...history }
       affectedSourceIndexes.forEach((sourceIndex) => {
@@ -4030,7 +4022,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       })
       return nextHistory
     })
-    clearPendingParameterDataCellEdits()
+    if (refusedKeys.size === 0) clearPendingParameterDataCellEdits()
+    else {
+      const staged = pendingParameterDataCellEditsRef.current
+      for (const key of [...staged.keys()]) if (!refusedKeys.has(key)) staged.delete(key)
+      setPendingParameterDataCellEditCount(staged.size)
+    }
     clearCatalogFieldDrafts()
     commitJsonDraft(nextScript)
     return { script: nextScript, editGeneration }
@@ -4171,7 +4168,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       const hasLaterDraft = validationDocumentKeyRef.current !== expectedCurrentDocumentKey || parameterDataEditGenerationRef.current !== parameterDataEditGenerationAtSave
       result.laterEdits = hasLaterDraft
       const source = currentAuthoringSourceRef.current
-      const lateDraft = hasLaterDraft ? applyPendingParameterDataCellEdits(source.script, Array.from(pendingParameterDataCellEditsRef.current.values())) : !savedBaseline ? currentScript : undefined
+      const lateDraft = hasLaterDraft ? applyPendingParameterDataCellEdits(source.script, Array.from(pendingParameterDataCellEditsRef.current.values())).script : !savedBaseline ? currentScript : undefined
       const retainedDraft = lateDraft && savedBaseline ? reapplyScriptDraft(lateDraft, savedBaseline, editorSubmittedBase) : lateDraft
       const retainedJsonText = hasLaterDraft && source.jsonDirty ? source.jsonText : undefined
       const retainedCreatedSecretNames = pendingCreatedSecretNamesRef.current.length ? [...pendingCreatedSecretNamesRef.current] : undefined
@@ -5252,13 +5249,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return withLinkedDataPoolChecks(gated, stored && !refused?.preflight ? (sessionPreflight ? 'session' : 'validation') : null)
   }, [appliedReplayRefusal?.refusal, browserReplaySession?.preflight, currentDocumentFingerprint, currentDraftScript, currentReplayVariablesKey, jsonDirty, replayConfiguredVariables, replayDocumentFingerprint, replayLinkedDataPools, replayRunVariablesKey, validationPreflightFromRun, validationReplayPreflight, withLinkedDataPoolChecks])
   // A secret only a proxy credential that is not in use references is not
-  // required, even where an older controller's status lists it.
-  const requiredProjectSecretNames = withoutInactiveProxySecretNames(Array.from(new Set([
+  // required, even where an older controller's status lists it. A server
+  // preflight lists a {{secret.NAME:field}} read as NAME:field: the project
+  // secret probed is NAME (the status endpoint refuses ':'), and whether NAME
+  // binds the field is the server's answer (missing_secrets and the script
+  // status's missing_bound_values).
+  const requiredProjectSecretNames = withoutInactiveProxySecretNames(projectSecretBaseNames([
     ...(unreconciledReplayPreflight.required_secrets || []),
     ...(!jsonDirty && scriptSecretStatus
       ? scriptSecretStatus.required || []
       : []),
-  ])).sort(), currentDraftScript)
+  ]), currentDraftScript)
   const requiredProjectSecretNamesKey = requiredProjectSecretNames.join('\u0000')
 	const secretScopeProjectId = currentDraftScript.project_id || projectId
   const preflightWithAllRequiredSecrets: ReplayPreflight = {
@@ -5338,6 +5339,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     projectProbeIsUnavailable,
     secretLabels,
     currentDraftScript,
+    !jsonDirty && scriptSecretStatus && scriptSecretStatus.project_id === secretScopeProjectId && scriptSecretStatus.required_bound_values
+      ? scriptSecretStatus.missing_bound_values || []
+      : undefined,
   )
   // Validation issues only promotion enforces (import fidelity blockers) do
   // not make the draft's replay readiness fail.
@@ -6707,7 +6711,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     while (nextRows.length <= rowIdx) nextRows.push(Array(columns.length).fill(''))
     while (nextRows[rowIdx].length < columns.length) nextRows[rowIdx].push('')
     nextRows[rowIdx][colIdx] = value
-    return mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(current, columns, nextRows) }))
+    return mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
   }
 
   const updateDataColumnName = (sourceIdx: number, colIdx: number, value: string): boolean | string => {
@@ -6729,7 +6733,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!source) return
     const { columns, rows } = parseInlineData(source)
     const nextRows = [...rows, Array(columns.length).fill('')]
-    mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(source, columns, nextRows) }))
+    mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
   }
 
   const removeDataRow = (sourceIdx: number, rowIdx: number) => {
@@ -6737,7 +6741,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!source) return
     const { columns, rows } = parseInlineData(source)
     const nextRows = rows.filter((_, idx) => idx !== rowIdx)
-    mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(source, columns, nextRows) }))
+    mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
   }
 
   const pasteDataCells = (sourceIdx: number, paste: DataGridPaste): boolean => {
@@ -6758,7 +6762,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     for (const addedRow of paste.added) {
       nextRows.push(columns.map((_, colIdx) => addedRow[String(colIdx)] ?? ''))
     }
-    return mutateDataSource(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(current, columns, nextRows) }))
+    return mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
   }
 
   const addDataColumn = (sourceIdx: number) => {
@@ -8368,7 +8372,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } }, scenarioBindings.byAlias)
     : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioBindings.byAlias, script])
   // Stored secrets and their bound values, so the picker offers {{secret.NAME:field}}.
-  const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope))
+  const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope), secretCatalogRefresh)
   // What the selected step can reference (slice: references you pick, not type).
   const referenceScope = useMemo(() => {
     if (!activeInspectorScope) return null
@@ -10736,10 +10740,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           scriptName={currentDraftScript.name || 'Script'}
           onClose={() => setSecretBindingsOpen(false)}
           onConfigured={async () => {
+            setSecretCatalogRefresh(generation => generation + 1)
             await refreshScriptSecretStatus()
             setProjectSecretProbeRetryGeneration(generation => generation + 1)
           }}
           onRebound={(rebound, changedLocations, outcome) => {
+            setSecretCatalogRefresh(generation => generation + 1)
             commitJsonDraft(rebound)
             if (outcome?.createdSecretName) {
               pendingCreatedSecretNamesRef.current = Array.from(new Set([

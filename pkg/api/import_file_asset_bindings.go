@@ -181,13 +181,31 @@ func (s *Server) prepareImportDraftFileAssetAttestation(
 	return candidate, bound, nil
 }
 
+// applyBoundImportFileDataSources puts each bound file data source in place
+// of the target's data source of the same name. bound is keyed by the
+// baseline's index, but a target may list its data sources in the submitted
+// order, where the reviewer can have removed or reordered some: the name
+// (unique among the baseline's placeholders, and once in the submission) is
+// what identifies the source. A name the target does not hold exactly once
+// is left alone.
 func applyBoundImportFileDataSources(target *dsl.Script, bound map[int]dsl.DataSource) {
 	if target == nil || len(bound) == 0 {
 		return
 	}
-	for i, ds := range bound {
-		if i >= 0 && i < len(target.DataSources) {
-			target.DataSources[i] = ds
+	for _, ds := range bound {
+		key := strings.ToLower(strings.TrimSpace(ds.Name))
+		if key == "" {
+			continue
+		}
+		at, matches := -1, 0
+		for i := range target.DataSources {
+			if strings.ToLower(strings.TrimSpace(target.DataSources[i].Name)) == key {
+				at = i
+				matches++
+			}
+		}
+		if matches == 1 {
+			target.DataSources[at] = ds
 		}
 	}
 }

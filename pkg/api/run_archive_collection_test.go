@@ -305,7 +305,7 @@ func TestArchiveCollectionPersistenceFailureLeavesUnassignedEvacuationCandidateU
 	script := &dsl.Script{ID: "evac-script", Name: "evacuation", Protocol: "http"}
 	group := TestGroup{Name: "group", ScriptID: script.ID, ScriptName: script.Name, Protocol: "http", VUsers: 1, script: script}
 	_, _, touched, _, err := b.applyEvacuationShardAdjustments(context.Background(), context.Background(), tr, run, run.ID, 0, false, time.Minute, 0, false,
-		map[string]TestGroup{"group": group}, map[string]generatorClient{"new": client}, nil,
+		map[string]TestGroup{"group": group}, []TestGroup{group}, map[string]generatorClient{"new": client}, nil,
 		map[string][]GeneratorShardSummary{"group": {{Group: "group", Target: "lost", VUsers: 1}}},
 		map[string][]GeneratorShardSummary{"group": {{Group: "group", Target: "new", VUsers: 1}}}, "lost", bytes.Repeat([]byte{1}, 32))
 	if err == nil || !rejected.called.Load() || client.calls.Load() != 0 || client.stops.Load() != 0 || len(touched) != 0 {

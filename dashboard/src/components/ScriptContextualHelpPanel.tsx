@@ -5,7 +5,7 @@ import {
   runtimeConfigFieldDisplayLabel,
   type RuntimeConfigFieldMeta,
 } from '../types/generated/runtimeConfigCatalog'
-import { isSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import { readConfigValueAtPath, readOwnPropertyPath, readOwnSegments } from './scriptFieldPath'
 import {
   dslProtocolFamily,
@@ -458,10 +458,14 @@ function renderConfigHelpFromMeta(
   onAskAgent: (promptText: string) => void,
   scalarValueOverride?: string | number | boolean | null,
 ): ReactNode {
-  const sensitive = isSensitiveCatalogField(field)
-  const rawValue = scalarValueOverride !== undefined
+  // A conditionally sealed field (a Base URL, a proxy URL) shows the script's
+  // value with only its credential-shaped parts hidden.
+  // (formatFieldPreview masks a whole-value sensitive one itself.)
+  const sensitive = isWholeValueSensitiveCatalogField(field)
+  const scriptValue = scalarValueOverride !== undefined
     ? scalarValueOverride
     : (script.config ? readConfigValueAtPath(script.config, field.path) : undefined)
+  const rawValue = sensitive ? scriptValue : catalogFieldDisplayValue(field, scriptValue)
   const richHelp = lookupConfigRichHelp(helpCatalog, field.path)
   const title = runtimeConfigFieldDisplayLabel(field.path) ?? field.label
   const currentValueDisplay = formatFieldPreview(rawValue, sensitive)

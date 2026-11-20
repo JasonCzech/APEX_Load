@@ -561,6 +561,47 @@ func cliJSONStructField(t reflect.Type, key string) (reflect.StructField, bool) 
 // field is cleared, so it is reported, not refused, except a listed env key,
 // which parseRuntimeOverridesJSON refuses. A listed whole env with no env
 // entries applies nothing and is not listed.
+// runEvidenceRedaction reports the config.log.redact_run_evidence the
+// overrides give the run, and whether they set it at all, as the controller
+// applies the row: a listed log.redact_run_evidence copies exactly what the
+// row holds (no value clears it), while a whole log section (a v1 row's, or
+// a listed log) keeps the script's value unless the section sets one.
+func (o *cliRuntimeOverrides) runEvidenceRedaction() (*bool, bool) {
+	if o == nil {
+		return nil, false
+	}
+	row := o.parsed
+	var given *bool
+	if row.Log != nil && row.Log.RedactRunEvidence != nil {
+		value := *row.Log.RedactRunEvidence
+		given = &value
+	}
+	if len(row.OverrideFields) == 0 {
+		return given, given != nil
+	}
+	wholeSection := false
+	for _, raw := range row.OverrideFields {
+		switch cliCanonicalOverrideField(raw) {
+		case "log.redact_run_evidence":
+			return given, true
+		case "log":
+			wholeSection = true
+		}
+	}
+	return given, wholeSection && given != nil
+}
+
+// unvaluedOverrideFieldWarning is runTest's warning for a listed field the
+// overrides give no value. The run clears such a field, except
+// websocket.reconnect, which the controller reads as reconnect turned off
+// (rows stored when it was a plain boolean mean Disabled that way).
+func unvaluedOverrideFieldWarning(field string) string {
+	if field == "websocket.reconnect" {
+		return "warning: override_fields lists websocket.reconnect, which the runtime overrides give no value; the run turns WebSocket reconnect off instead of keeping the script's value (give true or false to choose)"
+	}
+	return fmt.Sprintf("warning: override_fields lists %s, which the runtime overrides give no value; the run clears it instead of keeping the script's value", field)
+}
+
 func cliUnvaluedOverrideFields(o *cliRuntimeSettingsOverride, document map[string]any) []string {
 	if o == nil || len(o.OverrideFields) == 0 {
 		return nil

@@ -302,8 +302,8 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
   retention: makeDestinationHelp(
     'retention',
     destinationTitle('retention'),
-    'Enable automated archive retention policies, default and HAR retention windows, and browser HAR artifact storage path, plus dry-run or apply pruning.',
-    'Save pending retention edits before running Plan Retention or Apply Retention; applied pruning permanently removes expired archives.',
+    'Set archive retention policies, default and HAR retention windows, and the browser HAR artifact storage path, then dry-run or apply pruning on demand.',
+    'Pruning is not scheduled: expired archives are removed only when someone runs Apply Retention. Save pending retention edits before running Plan Retention or Apply Retention; applied pruning permanently removes expired archives.',
     true,
     destinationDocsHref('retention'),
   ),
@@ -668,8 +668,8 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     label: 'Retention Enabled',
     destinationId: 'retention',
     scopeLabel: 'Entire deployment',
-    whatItDoes: 'Enables automated archive expiration planning and pruning using the retention windows below.',
-    implications: 'Pending edits to retention must be saved before executing Plan Retention or Apply Retention.',
+    whatItDoes: 'Enables archive expiration planning and pruning using the retention windows below when Plan Retention or Apply Retention is run.',
+    implications: 'Pruning is not scheduled: expired archives stay until Apply Retention is run. Pending edits to retention must be saved before executing Plan Retention or Apply Retention.',
   },
   {
     key: 'archive_retention.default_retention_days',
@@ -677,8 +677,8 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     destinationId: 'retention',
     scopeLabel: 'Entire deployment',
     bounds: 'Integer >= 1 day',
-    whatItDoes: 'Sets the number of days run archives are retained before becoming eligible for automated pruning.',
-    implications: 'Lowering this value marks older completed archives as prune candidates during the next retention run.',
+    whatItDoes: 'Sets the number of days run archives are retained before becoming eligible for pruning.',
+    implications: 'Lowering this value marks older completed archives as prune candidates the next time Plan Retention or Apply Retention is run; nothing is pruned on a schedule.',
   },
   {
     key: 'archive_retention.har_retention_days',
@@ -687,7 +687,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     scopeLabel: 'Entire deployment',
     bounds: 'Integer >= 1 day',
     whatItDoes: 'Sets a dedicated retention window for captured browser HAR artifacts, which often include full HTTP bodies.',
-    implications: 'Shorter HAR windows reduce storage footprint and limit exposure of retained network captures.',
+    implications: 'Shorter HAR windows reduce storage footprint and limit exposure of retained network captures once Apply Retention is run; expired HAR artifacts are not pruned on a schedule.',
   },
   {
     key: 'archive_retention.har_artifact_dir',

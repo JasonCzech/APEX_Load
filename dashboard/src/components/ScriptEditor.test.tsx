@@ -11,7 +11,8 @@ import { flushSync } from 'react-dom'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import { parseInlineData } from './inlineDataCodec'
 import { ApiError } from '../hooks/apiClient'
 import { formatSnapshotRequestSection, formatSnapshotResponseSection } from '../utils/snapshotFormatUtils'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
@@ -10410,6 +10411,33 @@ describe('ScriptEditor', () => {
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(true)
   })
 
+  it.each([
+    ['committed with Enter', (cell: HTMLInputElement) => cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))],
+    ['still staged in the cell', () => undefined],
+  ])('keeps a tab-delimited auto dataset tab-parsed when a comma-bearing cell value is %s and saved', async (_label, settleCell) => {
+    const original = 'name\taddress\nalice\tx'
+    const pair = authoringFixture({
+      ...initialScript,
+      parameters: [{ name: 'addr', type: 'file', data_source: 'users', column: 'address' }],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'auto', first_row_header: true, inline_data: original }],
+    })
+    await act(async () => { root.render(<KeyboardShortcutProvider><ScriptEditor scriptId="script-1" initialScript={pair.projection.script} initialAuthoring={pair} initialFocusedDataSourceName="users" projectId="project-1" onSave={vi.fn()} /></KeyboardShortcutProvider>) })
+    const cell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, address for users"]')!
+    expect(cell).not.toBeNull()
+    await act(async () => { cell.focus(); changeInputValue(cell, '1 Main St, Apt 2, Springfield, IL') })
+    await act(async () => { settleCell(cell) })
+    await flushReact()
+    // The edit drops no column, so nothing refuses it.
+    expect(document.body.textContent || '').not.toContain('Remap these references')
+
+    await act(async () => { cell.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })) })
+    await flushReact()
+    expect(apiMock.updateScript).toHaveBeenCalledTimes(1)
+    const saved = apiMock.updateScript.mock.calls[0][1].data_sources[0] as ScriptDataSource
+    expect(saved.delimiter).toBe('tab')
+    expect(parseInlineData(saved)).toEqual({ columns: ['name', 'address'], rows: [['alice', '1 Main St, Apt 2, Springfield, IL']] })
+  })
+
   it('retains a focused cell typed during save through canonical parent echo and the next save', async () => {
     const pair = authoringFixture({ ...initialScript, parameters: [{ name: 'username', type: 'file', data_source: 'users', column: 'username' }], data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' }] })
     let complete!: (saved: ReturnType<typeof savedAuthoringFixture>) => void
@@ -15315,6 +15343,33 @@ describe('ScriptEditor', () => {
       // what refused the start; Debug stays available for a retry.
       expect(notice()?.textContent).toBe('Debug did not start: 1 problem blocks replay — Configure project secret: LOGIN_TOKEN.')
       expect(notice()?.querySelector('button')).toBeNull()
+      expect(topbarDebug().textContent).toBe('Debug')
+      expect(topbarDebug().disabled).toBe(false)
+    })
+
+    it('probes a {{secret.NAME:field}} read by its secret name after the server preflight lists NAME:field', async () => {
+      const script: ScriptDefinition = { ...initialScript, actions: [{ ...initialScript.actions[0], headers: { Authorization: 'Bearer {{secret.CRM_LOGIN}}', 'X-User': '{{secret.CRM_LOGIN:username}}' } }] }
+      // The status endpoint refuses ':' in a name (400), as the server does.
+      apiMock.getProjectSecretStatuses.mockImplementation(async (projectId: string, names: string[]) => {
+        if (names.some(name => name.includes(':'))) throw new ApiError('secret name must contain 1-249 letters, digits, underscores, dots, or hyphens', 400)
+        return {
+          project_id: projectId,
+          capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, source_secret_migration_policy_enabled: false },
+          secrets: names.map(name => ({ name, configured: true, bound_values: [{ name: 'username', value: 'svc_load' }] })),
+        }
+      })
+      // The start's preflight lists the bound value key (#394), refused for a
+      // secret value the controller could not resolve.
+      const refused = { ...buildLocalReplayPreflight(script), valid: false, required_secrets: ['CRM_LOGIN', 'CRM_LOGIN:username'], missing_secrets: ['CRM_LOGIN'] }
+      apiMock.startScriptDebugSession.mockRejectedValueOnce(new ApiError('script replay is not ready', 400, { error: 'script replay is not ready', preflight: refused }))
+      await act(async () => { root.render(withTopbar(<ScriptEditor scriptId="script-1" initialScript={script} projectId="project-1" />)) })
+      await flushReact()
+      await act(async () => { topbarDebug().click(); await Promise.resolve() })
+      await flushReact()
+      expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+      expect(apiMock.getProjectSecretStatuses.mock.calls.every(([, names]) => (names as string[]).every(name => !name.includes(':')))).toBe(true)
+      expect(apiMock.getProjectSecretStatuses).toHaveBeenLastCalledWith('project-1', ['CRM_LOGIN'])
+      expect(container.textContent).not.toContain('temporarily unavailable')
       expect(topbarDebug().textContent).toBe('Debug')
       expect(topbarDebug().disabled).toBe(false)
     })

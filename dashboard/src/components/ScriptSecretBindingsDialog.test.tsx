@@ -899,5 +899,54 @@ describe('ScriptSecretBindingsDialog', () => {
         bound_values: [{ name: 'username', value: 'svc_load' }],
       })])
     })
+
+    it('configures the exact reference with the bound values the script reads', async () => {
+      await act(async () => { root.render(<ScriptSecretBindingsDialog scriptId="script-1" script={boundScript} projectId="project-1" scriptName="Checkout Flow" onClose={vi.fn()} onRebound={vi.fn()} />) })
+      await flush()
+      const control = loginRow().querySelector<HTMLElement>('.script-secret-value-control')!
+      const boundInputs = control.querySelectorAll<HTMLInputElement>('.secret-bound-value-row input')
+      expect(boundInputs[0].value).toBe('username')
+      act(() => setInput(control.querySelector<HTMLInputElement>('input[type="password"]')!, 'token-value'))
+      const configure = () => Array.from(control.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === 'Configure exact reference')!
+      // The prefilled row needs its value before the secret is written.
+      expect(configure().disabled).toBe(true)
+      act(() => setInput(boundInputs[1], 'svc_load'))
+      expect(configure().disabled).toBe(false)
+      await act(async () => { configure().click() })
+      await flush()
+      expect(apiMock.createProjectSecrets).toHaveBeenCalledWith('project-1', [{
+        name: 'LOGIN_TOKEN',
+        value: 'token-value',
+        bound_values: [{ name: 'username', value: 'svc_load' }],
+        expected_usage: { usage_revision: 'revision-LOGIN_TOKEN', exclusive_script_id: 'script-1' },
+      }])
+    })
+
+    it('creates a dedicated value with the bound values the rebound references read', async () => {
+      apiMock.getProjectSecretUsage.mockImplementation(async (_projectId: string, name: string) => ({
+        project_id: 'project-1', name, usage_revision: `revision-${name}`,
+        consumer_count: name === 'LOGIN_TOKEN' ? 2 : 0,
+        reference_count: name === 'LOGIN_TOKEN' ? 2 : 0,
+        consumers: name === 'LOGIN_TOKEN'
+          ? [{ script_id: 'script-1', script_name: 'Checkout Flow', reference_count: 1 }, { script_id: 'script-2', script_name: 'Checkout Clone', reference_count: 1 }]
+          : [],
+        limit: 50, offset: 0, has_more: false,
+      }))
+      await act(async () => { root.render(<ScriptSecretBindingsDialog scriptId="script-1" script={boundScript} projectId="project-1" scriptName="Checkout Flow" onClose={vi.fn()} onRebound={vi.fn()} />) })
+      await flush()
+      const control = loginRow().querySelector<HTMLElement>('.script-secret-value-control')!
+      act(() => setInput(control.querySelector<HTMLInputElement>('input[type="password"]')!, 'dedicated-value'))
+      act(() => setInput(control.querySelectorAll<HTMLInputElement>('.secret-bound-value-row input')[1], 'svc_load'))
+      const dedicated = Array.from(control.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === 'Create dedicated value')!
+      expect(dedicated.disabled).toBe(false)
+      await act(async () => { dedicated.click() })
+      await flush()
+      expect(apiMock.createProjectSecrets).toHaveBeenCalledWith('project-1', [{
+        name: 'LOGIN_TOKEN_CHECKOUT_FLOW',
+        value: 'dedicated-value',
+        bound_values: [{ name: 'username', value: 'svc_load' }],
+        expected_usage: { usage_revision: 'revision-LOGIN_TOKEN_CHECKOUT_FLOW' },
+      }])
+    })
   })
 })

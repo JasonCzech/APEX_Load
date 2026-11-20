@@ -118,7 +118,7 @@ func runTest() {
 			fmt.Fprintf(os.Stderr, "warning: runtime overrides field %s is not one this apexctl knows; it is sent as given, and a controller that does not know it refuses the run (exit 2), or ignores it if it predates that check\n", scrubCLIText(field, cliRedaction))
 		}
 		for _, field := range overrides.unvaluedFields {
-			fmt.Fprintf(os.Stderr, "warning: override_fields lists %s, which the runtime overrides give no value; the run clears it instead of keeping the script's value\n", scrubCLIText(field, cliRedaction))
+			fmt.Fprintln(os.Stderr, unvaluedOverrideFieldWarning(scrubCLIText(field, cliRedaction)))
 		}
 	}
 	if warning := runtimeOverrideServiceAccountWarning(args); warning != "" {
@@ -645,7 +645,8 @@ Run Flags:
                                   a listed env.KEY needs its env value (an empty string clears it); a listed
                                   base_url or env.KEY with an empty value conflicts with a flag that sets
                                   it, and any other listed field with no value is warned about (the run
-                                  clears it). A field this apexctl does not know is refused, every
+                                  clears it; a listed websocket.reconnect with no value turns reconnect
+                                  off). A field this apexctl does not know is refused, every
                                   one listed; an empty value is refused ({} means no overrides). With
                                   override_fields the controller must advertise and confirm partial
                                   overrides, and without them every section given must come back in the run;

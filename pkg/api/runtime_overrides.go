@@ -840,6 +840,56 @@ func withoutInapplicableRuntimeProtocolSections(overrides *RuntimeSettingsOverri
 	return pruned
 }
 
+// withoutUnsupportedInheritedMessageDetail drops an inherited row's (a
+// scenario root or plan entry row's) sampled or adaptive
+// results.message_detail, value and listed paths, for a script protocol that
+// cannot capture exchanges (dsl.MessageDetailCaptureSupported). Such a row
+// applies to every group, and the HTTP groups still capture, as apply-to-groups
+// keeps a non-HTTP target's own capture setting. A group row that sets the
+// mode itself is not pruned and is still refused. overrides is returned
+// unchanged when nothing is dropped, and never modified.
+func withoutUnsupportedInheritedMessageDetail(overrides *RuntimeSettingsOverride, protocol string) *RuntimeSettingsOverride {
+	if overrides == nil || overrides.Results == nil || overrides.Results.MessageDetail == nil ||
+		strings.TrimSpace(protocol) == "" || dsl.MessageDetailCaptureSupported(protocol) {
+		return overrides
+	}
+	mode := strings.ToLower(strings.TrimSpace(overrides.Results.MessageDetail.Mode))
+	if mode != "sampled" && mode != "adaptive" {
+		return overrides
+	}
+	pruned := cloneRuntimeSettings(overrides)
+	results := *pruned.Results
+	results.MessageDetail = nil
+	if reflect.ValueOf(results).IsZero() {
+		pruned.Results = nil
+	} else {
+		pruned.Results = &results
+	}
+	if len(pruned.OverrideFields) == 0 {
+		return pruned
+	}
+	isDetailPath := func(raw string) bool {
+		path := raw
+		if canonical, err := normalizeOneRuntimeOverrideField(raw); err == nil {
+			path = canonical
+		}
+		return path == "results.message_detail" || strings.HasPrefix(path, "results.message_detail.")
+	}
+	kept := slices.DeleteFunc(slices.Clone(pruned.OverrideFields), isDetailPath)
+	if len(kept) == 0 {
+		// As in withoutInapplicableRuntimeProtocolSections: an empty list
+		// would read as a v1 row, so keep only what a partial row applies
+		// without listing it.
+		if implicit := appendImplicitCompactOverrideFields(nil, pruned); len(implicit) > 0 {
+			pruned.OverrideFields = implicit
+			return pruned
+		}
+		return &RuntimeSettingsOverride{Env: pruned.Env, RedactionRules: pruned.RedactionRules}
+	}
+	pruned.OverrideFields = kept
+	return pruned
+}
+
 // managedHARArtifactDirOverridePath is the browser leaf the controller owns:
 // runs always write HAR files to the system-configured directory.
 const managedHARArtifactDirOverridePath = "browser.har_artifact_dir"

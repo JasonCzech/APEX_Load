@@ -1113,6 +1113,12 @@ type TestGroup struct {
 	// unexported so runtime override credentials cannot enter API JSON, stored
 	// group snapshots, archives, script caches, or assignment fingerprints.
 	runtimeSecretValues map[string]string
+	// literalRuntimeIdentities records that the run's root runtime row was
+	// protected as an execution plan entry's row (plain usernames kept
+	// literal). It is stored with the group (storedTestGroup) so restore and
+	// Command Center edits apply the same rule to a run without a plan link,
+	// such as a revised copy of a plan entry run.
+	literalRuntimeIdentities bool
 }
 
 type GeneratorShardSummary struct {

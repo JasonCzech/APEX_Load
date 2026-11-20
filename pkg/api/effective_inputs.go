@@ -264,15 +264,19 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 		var script *dsl.Script
 		scriptName := strings.TrimSpace(grp.Name)
 		if id := strings.TrimSpace(grp.ScriptID); id != "" {
-			if stored, ok := tr.GetScript(id); ok && stored != nil && stored.Script != nil {
+			stored, ok := tr.GetScript(id)
+			if ok && stored != nil && stored.Script != nil && normalizeProjectID(stored.ProjectID) != projectID &&
+				(strings.TrimSpace(req.ProjectID) != "" || strings.TrimSpace(req.ScenarioID) != "") {
+				// A script of another project is answered as a missing one,
+				// so a viewer cannot learn which ids exist elsewhere.
+				ok = false
+			}
+			if ok && stored != nil && stored.Script != nil {
 				candidateProjectID := normalizeProjectID(stored.ProjectID)
 				if projectID == "" {
 					projectID = candidateProjectID
 				}
 				if candidateProjectID != projectID {
-					if strings.TrimSpace(req.ProjectID) != "" || strings.TrimSpace(req.ScenarioID) != "" {
-						return nil, fmt.Errorf("group script belongs to a different project")
-					}
 					return nil, fmt.Errorf("group scripts span multiple projects")
 				}
 				script = stored.Script
@@ -803,8 +807,11 @@ func evaluateBindingDataNeeds(
 		cols           []string
 		known          bool
 		projectInvalid bool
-		checkedExact   bool
-		sourceKind     string
+		// foreign: the data pool is another project's, which a request that
+		// checks pool references answers as a missing one.
+		foreign      bool
+		checkedExact bool
+		sourceKind   string
 	}
 	metaCache := make(map[string]*resolvedBindingMeta, len(bindingByLower))
 	resolveBinding := func(lower string) *resolvedBindingMeta {
@@ -853,6 +860,12 @@ func evaluateBindingDataNeeds(
 			return m
 		}
 		pool, err := poolStore.GetDataPool(b.PoolID)
+		if err == nil && pool != nil && validatePoolRefs && projectID != "" && normalizeProjectID(pool.ProjectID) != normalizeProjectID(projectID) {
+			// Answered exactly as a data pool that does not exist, so a
+			// viewer cannot learn which pool ids exist in another project.
+			m.foreign = true
+			pool = nil
+		}
 		if err != nil || pool == nil {
 			if !m.known {
 				if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
@@ -911,7 +924,7 @@ func evaluateBindingDataNeeds(
 		return columns
 	}
 	confirmExactForReadOnly := func(lower string, m *resolvedBindingMeta) {
-		if m == nil || m.projectInvalid || m.checkedExact || m.lb.binding.Scope == "project" || m.lb.binding.AccessMode == "live" {
+		if m == nil || m.projectInvalid || m.foreign || m.checkedExact || m.lb.binding.Scope == "project" || m.lb.binding.AccessMode == "live" {
 			return
 		}
 		m.checkedExact = true
@@ -972,7 +985,7 @@ func evaluateBindingDataNeeds(
 					}
 				}
 			} else if strings.TrimSpace(lb.binding.PoolID) != "" {
-				if pool, err := poolStore.GetDataPool(lb.binding.PoolID); err == nil && pool != nil {
+				if pool, err := poolStore.GetDataPool(lb.binding.PoolID); err == nil && pool != nil && !m.foreign {
 					if pool.ArchivedAt != nil && !allowMissingPool {
 						issues = append(issues, EffectiveInputsIssue{
 							Severity: effectiveInputsSeverityError,
@@ -1075,10 +1088,10 @@ func evaluateBindingDataNeeds(
 		if col == "" {
 			continue
 		}
-		if !m.known || !containsColumnFold(m.cols, col) {
+		if !m.known || !containsColumnExact(m.cols, col) {
 			confirmExactForReadOnly(lower, m)
 		}
-		if m.known && !containsColumnFold(m.cols, col) {
+		if m.known && !containsColumnExact(m.cols, col) {
 			issues = append(issues, EffectiveInputsIssue{
 				Severity:  effectiveInputsSeverityError,
 				Code:      effectiveInputsIssueMissCol,
@@ -1086,10 +1099,7 @@ func evaluateBindingDataNeeds(
 				Parameter: param.Name,
 				Alias:     alias,
 				Layer:     m.lb.layer,
-				Message: fmt.Sprintf(
-					"data binding %q has no column %q, which parameter %q reads (columns: %s)",
-					alias, param.Column, param.Name, strings.Join(m.cols, ", "),
-				),
+				Message:   boundColumnProblem(alias, param.Column, param.Name, m.cols),
 			})
 		}
 	}
@@ -1134,27 +1144,46 @@ func evaluateBindingDataNeeds(
 		if !m.known {
 			continue
 		}
-		for _, column := range ref.Columns {
-			if containsColumnFold(m.cols, column) {
+		// The engine reads a column exactly, so every spelling the script
+		// uses must be one the binding has.
+		for _, column := range ref.ColumnSpellings {
+			if containsColumnExact(m.cols, column) {
 				continue
 			}
 			confirmExactForReadOnly(lower, m)
-			if containsColumnFold(m.cols, column) {
+			if containsColumnExact(m.cols, column) {
 				continue
 			}
 			if replacedSource, isReplaced := replacedLower[lower]; isReplaced {
+				message := fmt.Sprintf(
+					"data binding %q replaces script data source %q but has no column %q, which the script reads as {{data.%s.%s}} (columns: %s)",
+					alias, replacedSource, column, ref.Alias, column, strings.Join(m.cols, ", "),
+				)
+				if have := columnSpelledOtherwise(m.cols, column); have != "" {
+					message = fmt.Sprintf(
+						"data binding %q replaces script data source %q; the script reads {{data.%s.%s}}, but the data pool spells it %q",
+						alias, replacedSource, ref.Alias, column, have,
+					)
+				}
 				issues = append(issues, EffectiveInputsIssue{
 					Severity: effectiveInputsSeverityError,
 					Code:     effectiveInputsIssueMissCol,
 					Group:    groupName,
 					Alias:    alias,
 					Layer:    m.lb.layer,
-					Message: fmt.Sprintf(
-						"data binding %q replaces script data source %q but has no column %q, which the script reads as {{data.%s.%s}} (columns: %s)",
-						alias, replacedSource, column, ref.Alias, column, strings.Join(m.cols, ", "),
-					),
+					Message:  message,
 				})
 				continue
+			}
+			message := fmt.Sprintf(
+				"%s has no column %q, which the script reads as {{data.%s.%s}}.",
+				alias, column, ref.Alias, column,
+			)
+			if have := columnSpelledOtherwise(m.cols, column); have != "" {
+				message = fmt.Sprintf(
+					"the script reads {{data.%s.%s}}, but the data pool bound as %s spells it %q.",
+					ref.Alias, column, alias, have,
+				)
 			}
 			issues = append(issues, EffectiveInputsIssue{
 				Severity: effectiveInputsSeverityWarning,
@@ -1162,10 +1191,7 @@ func evaluateBindingDataNeeds(
 				Group:    groupName,
 				Alias:    alias,
 				Layer:    m.lb.layer,
-				Message: fmt.Sprintf(
-					"%s has no column %q, which the script reads as {{data.%s.%s}}.",
-					alias, column, ref.Alias, column,
-				),
+				Message:  message,
 			})
 		}
 	}
@@ -1863,17 +1889,24 @@ func maskRunInputsSnapshot(snapshot *RunInputsSnapshot) *RunInputsSnapshot {
 	return boundRunInputsSnapshot(masked)
 }
 
+// maskEffectiveParameterValues masks a snapshot's parameter values by the
+// rule the editable projection (projectTestGroupParameters) applies before
+// the run: a script credential name, or a value shaped like a credential.
+// It is a second, fail-closed pass over values that projection already
+// produced, so a value it already projected (such as "Bearer ********") is
+// left as it is, and a name the runtime env-name rule alone calls
+// sensitive (database_url, LICENSE_KEY) does not hide a script value.
 func maskEffectiveParameterValues(param *dsl.Parameter) {
 	if param == nil || len(param.Values) == 0 {
 		return
 	}
-	sensitiveName := sensitiveEnvKey(param.Name)
+	sensitiveName := isSensitiveScriptKey(param.Name) || isSensitiveScriptKey(param.Column)
 	for i, val := range param.Values {
-		if val == "" || val == maskedScriptSecret || val == scrub.Redacted || isPortableTemplateBinding(val) {
+		if val == "" || val == scrub.Redacted || isPortableTemplateBinding(val) || strings.Contains(val, maskedScriptSecret) {
 			continue
 		}
-		if sensitiveName || sensitiveEnvValue(val) || strings.Contains(val, maskedScriptSecret) {
-			param.Values[i] = scrub.Redacted
+		if sensitiveName || sensitiveEnvValue(val) {
+			param.Values[i] = projectSensitiveScriptValue(val)
 		}
 	}
 }

@@ -14,7 +14,7 @@ export type InspectorRequestView = 'wire' | 'scripted'
 export type InspectorValueSourceKind =
   | 'literal' | 'default' | 'runtime' | 'jar' | 'variable' | 'unset'
   | 'parameter' | 'environment' | 'secret' | 'template' | 'added' | 'unknown'
-  | 'script-jar'
+  | 'script-jar' | 'bound-value'
 
 export interface InspectorValueSource {
   kind: InspectorValueSourceKind
@@ -204,25 +204,36 @@ export function inspectorKeyHeaderRows(rows: readonly InspectorHeaderRow[]): Ins
   return key.length === 0 || key.length === rows.length ? null : key
 }
 
-const TEMPLATE_REFERENCE = /\{\{\s*([A-Za-z_][\w-]*)\.([A-Za-z0-9_.-]+)[^{}]*\}\}/g
+// The optional third group is a bound value field ({{secret.NAME:field}}),
+// taken only when the reference ends right after it, as the engine reads it;
+// anything else under secret. stays a (masked) secret value reference.
+const TEMPLATE_REFERENCE = /\{\{\s*([A-Za-z_][\w-]*)\.([A-Za-z0-9_.-]+)(?::([A-Za-z][A-Za-z0-9_]{0,31})(?=\s*\}\}))?[^{}]*\}\}/g
 const ANY_TEMPLATE = /\{\{[^{}]*\}\}/
 
 /**
  * Where an authored value comes from. A value mixing references reports the
- * one that matters most: a secret, then a variable never set, then a variable,
- * a parameter and an environment value. Plain text is the fallback source.
+ * one that matters most: a secret, then a variable never set, then a secret's
+ * bound value, a variable, a parameter and an environment value. Plain text is
+ * the fallback source. A bound value ({{secret.NAME:field}}) is plain, stored
+ * and shown in clear, so it never masks the row; only a secret's value does.
  */
 export function authoredValueSource(
   value: string,
   unresolvedVariables: readonly string[] = [],
   plain: InspectorValueSource = { kind: 'literal', label: 'Literal' },
 ): InspectorValueSource {
-  const refs = [...value.matchAll(TEMPLATE_REFERENCE)].map(match => ({ namespace: match[1].toLowerCase(), name: match[2] }))
-  const first = (namespace: string | string[]) => refs.find(ref => (Array.isArray(namespace) ? namespace : [namespace]).includes(ref.namespace))
+  const refs = [...value.matchAll(TEMPLATE_REFERENCE)].map(match => {
+    const namespace = match[1].toLowerCase()
+    // Only secret. has bound values; elsewhere the suffix is ordinary text.
+    return { namespace, name: match[2], field: namespace === 'secret' && match[3] ? match[3].toLowerCase() : '' }
+  })
+  const first = (namespace: string | string[]) => refs.find(ref => !ref.field && (Array.isArray(namespace) ? namespace : [namespace]).includes(ref.namespace))
   const secret = first('secret')
   if (secret) return { kind: 'secret', label: 'Secret', detail: `{{secret.${secret.name}}}` }
   const unset = refs.find(ref => ref.namespace === 'var' && unresolvedVariables.includes(ref.name))
   if (unset) return { kind: 'unset', label: 'Never set', detail: `{{var.${unset.name}}} was never set this run` }
+  const bound = refs.find(ref => ref.field)
+  if (bound) return { kind: 'bound-value', label: 'Secret bound value', detail: `{{secret.${bound.name}:${bound.field}}}` }
   const variable = first('var')
   if (variable) return { kind: 'variable', label: `Variable ${variable.name}`, detail: `{{var.${variable.name}}}` }
   const parameter = first(['param', 'data'])

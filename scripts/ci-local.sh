@@ -14,7 +14,16 @@
 #   ./scripts/ci-local.sh --recording       # Include full Recording & Replay E2E suite
 #   ./scripts/ci-local.sh --rebuild-static  # Rebuild tracked pkg/api/static/ in place before Go builds
 #   ./scripts/ci-local.sh --offline         # Skip network-dependent checks (npm audit, remote CRD fetch if cached)
+#   ./scripts/ci-local.sh --plan-only       # Print the gates missing tools would skip and the changed-Go-test selection, then exit
 set -euo pipefail
+
+# Never inherit a caller's repository selection (a git hook exports GIT_DIR,
+# which in a linked worktree points at <repo>/.git/worktrees/<name>). Every git
+# command below, and every temp-directory repository the Go tests create, must
+# resolve its repository from its own working directory.
+while IFS= read -r git_local_var; do
+  [[ -n "${git_local_var}" ]] && unset "${git_local_var}"
+done < <(git rev-parse --local-env-vars)
 
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 repo_root="$(cd "$(dirname "${script_path}")/.." && pwd)"
@@ -28,6 +37,7 @@ rebuild_static=0
 pre_push=0
 offline=0
 check_static_only=0
+plan_only=0
 
 for arg in "$@"; do
   case "${arg}" in
@@ -45,8 +55,9 @@ for arg in "$@"; do
     --pre-push) pre_push=1 ;;
     --offline) offline=1 ;;
     --check-static-only) check_static_only=1 ;;
+    --plan-only) plan_only=1 ;;
     -h|--help)
-      sed -n '2,16p' "${script_path}" | sed 's/^# \{0,1\}//'
+      sed -n '2,17p' "${script_path}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -319,6 +330,230 @@ resolve_merge_base() {
   git merge-base "${base_ref}" HEAD 2>/dev/null || printf '%s' "${head_sha}"
 }
 
+# Files this branch and working tree change relative to the merge base
+# (committed, staged, unstaged and untracked), one repository path per entry.
+changed_files=()
+load_changed_files() {
+  changed_files=()
+  local changed_file
+  while IFS= read -r changed_file; do
+    [[ -n "${changed_file}" ]] && changed_files+=("${changed_file}")
+  done < <(
+    {
+      if [[ -n "${merge_base}" ]]; then
+        git diff --name-only "${merge_base}...HEAD"
+      fi
+      git diff --name-only
+      git diff --cached --name-only
+      git ls-files --others --exclude-standard
+    } | sort -u
+  )
+}
+
+# changes_touch <input>...: an input ending in / matches every path below it;
+# any other input matches that exact path.
+changes_touch() {
+  local changed_file input
+  if (( ${#changed_files[@]} == 0 )); then
+    return 1
+  fi
+  for changed_file in "${changed_files[@]}"; do
+    for input in "$@"; do
+      if [[ "${input}" == */ ]]; then
+        if [[ "${changed_file}" == "${input}"* ]]; then
+          return 0
+        fi
+      elif [[ "${changed_file}" == "${input}" ]]; then
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+# Tool-gated gates. A gate whose tool is missing does not run; it is listed
+# under SKIPPED so a passing run never hides it. Under --pre-push a missing
+# tool fails the push when the gate belongs to a lane the Required check
+# treats as locally covered on pull requests (build, deployment-artifacts) and
+# the push changes that gate's inputs, because no CI lane would run the gate
+# before merge. Gates CI runs on every pull request (workflow-policy) and
+# explicit --offline opt-outs are listed but never block: blocking a push on
+# an unrelated missing tool would only teach people to skip the hook.
+skipped_gates=()
+blocking_skips=()
+
+skip_gate() {
+  # skip_gate <gate> <reason> <locally-covered: 0|1> [input...]
+  local gate="$1" reason="$2" locally_covered="$3"
+  shift 3
+  skipped_gates+=("${gate}: ${reason}")
+  if [[ "${pre_push}" -eq 1 && "${locally_covered}" -eq 1 ]] && (( $# > 0 )) && changes_touch "$@"; then
+    blocking_skips+=("${gate}: ${reason}; this push changes its inputs ($*)")
+  fi
+}
+
+have_shellcheck=0
+have_actionlint=0
+have_zizmor=0
+have_java=0
+have_javap=0
+have_terraform=0
+have_k8s_tools=0
+have_docker=0
+
+plan_tool_gates() {
+  if command -v shellcheck >/dev/null 2>&1; then
+    have_shellcheck=1
+  else
+    skip_gate "ShellCheck of tracked shell scripts (workflow-policy, runs in PR CI)" "shellcheck not installed" 0
+  fi
+  if [[ "${have_shellcheck}" -eq 1 ]] && command -v actionlint >/dev/null 2>&1; then
+    have_actionlint=1
+  else
+    skip_gate "actionlint workflow syntax (workflow-policy, runs in PR CI)" "needs actionlint and shellcheck" 0
+  fi
+  if command -v zizmor >/dev/null 2>&1; then
+    have_zizmor=1
+  else
+    skip_gate "zizmor workflow audit (workflow-policy, runs in PR CI)" "zizmor not installed" 0
+  fi
+  if [[ "${offline}" -eq 1 ]]; then
+    skip_gate "npm audit (dashboard)" "--offline" 0
+    skip_gate "govulncheck (govulncheck)" "--offline" 0
+  fi
+  if javac -version >/dev/null 2>&1 && jar --version >/dev/null 2>&1; then
+    have_java=1
+    if command -v javap >/dev/null 2>&1; then
+      have_javap=1
+    else
+      skip_gate "javap Harness class check (build)" "javap not installed" 0
+    fi
+  else
+    skip_gate "Java VUser runner build (build)" "needs a JDK (javac and jar)" 1 \
+      runners/java_vuser/ cmd/apexload-java-vuser-runner/ Makefile
+  fi
+  if command -v terraform >/dev/null 2>&1; then
+    have_terraform=1
+  else
+    skip_gate "Terraform fmt/validate/test (deployment-artifacts)" "terraform not installed" 1 \
+      deployments/azure/terraform/ deployments/aws/terraform/
+  fi
+  if command -v kubectl >/dev/null 2>&1 && command -v helm >/dev/null 2>&1; then
+    have_k8s_tools=1
+    if [[ "${have_terraform}" -eq 0 ]]; then
+      skip_gate "AKS manifest render (deployment-artifacts)" "terraform not installed" 1 \
+        scripts/render-aks-manifests.sh deployments/k8s/ deployments/azure/terraform/
+    fi
+  else
+    skip_gate "Kustomize overlays, AKS render and Helm chart (deployment-artifacts)" "needs kubectl and helm" 1 \
+      deployments/k8s/ deployments/helm/ scripts/render-aks-manifests.sh
+  fi
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    have_docker=1
+  else
+    skip_gate "Compose config and promtool checks (deployment-artifacts)" "needs a running Docker daemon" 1 \
+      compose.yaml deployments/docker/
+  fi
+}
+
+enforce_pre_push_tool_gates() {
+  if (( ${#blocking_skips[@]} == 0 )); then
+    return 0
+  fi
+  printf 'ERROR: --pre-push cannot vouch for these gates; their tools are missing and no pull-request CI lane runs them:\n' >&2
+  printf '  - %s\n' "${blocking_skips[@]}" >&2
+  printf 'Install the tools and push again, or push with APEXLOAD_SKIP_PRE_PUSH=1 and say in the pull request which gates did not run.\n' >&2
+  exit 1
+}
+
+print_result_summary() {
+  local label="$1"
+  if (( ${#skipped_gates[@]} > 0 )); then
+    printf '\nSKIPPED (these gates did not run):\n'
+    printf '  - %s\n' "${skipped_gates[@]}"
+    printf '\n%s passed with %d SKIPPED gate(s) listed above.\n' "${label}" "${#skipped_gates[@]}"
+  else
+    printf '\n%s passed.\n' "${label}"
+  fi
+}
+
+# select_changed_go_tests maps changed files to the Go tests the fast gate
+# runs. A root go.mod/go.sum change can break any package, so it selects every
+# package (run_changed_go_module).
+changed_race_pkgs=()
+run_changed_api=0
+run_changed_storage=0
+run_changed_playwright_sdk=0
+run_changed_go_module=0
+select_changed_go_tests() {
+  changed_race_pkgs=()
+  run_changed_api=0
+  run_changed_storage=0
+  run_changed_playwright_sdk=0
+  run_changed_go_module=0
+  local changed_file changed_dir probe_dir
+  if (( ${#changed_files[@]} > 0 )); then
+    for changed_file in "${changed_files[@]}"; do
+      case "${changed_file}" in
+        go.mod|go.sum) run_changed_go_module=1 ;;
+      esac
+    done
+  fi
+  while IFS= read -r changed_dir; do
+    [[ -z "${changed_dir}" ]] && continue
+    case "${changed_dir}" in
+      _retired/*|dashboard/*|deployments/azure/*|deployments/aws/*|deployments/helm/*|deployments/docker/*|.github/*|mcp/*|pkg/api/static*)
+        continue
+        ;;
+      third_party/playwright-go|third_party/playwright-go/*)
+        run_changed_playwright_sdk=1
+        continue
+        ;;
+    esac
+    # Walk up to nearest Go package directory when an embedded/testdata/SQL file changed.
+    probe_dir="${changed_dir}"
+    while [[ "${probe_dir}" != "." && "${probe_dir}" != "/" ]]; do
+      if [[ -d "${probe_dir}" ]] && compgen -G "${probe_dir}/*.go" >/dev/null; then
+        if [[ "${probe_dir}" == "pkg/api" ]]; then
+          run_changed_api=1
+        elif [[ "${probe_dir}" == "pkg/storage" ]]; then
+          run_changed_storage=1
+        else
+          changed_race_pkgs+=("./${probe_dir}")
+        fi
+        break
+      fi
+      if [[ "${probe_dir}" != */* ]]; then
+        break
+      fi
+      probe_dir="${probe_dir%/*}"
+    done
+  done < <(
+    if (( ${#changed_files[@]} > 0 )); then
+      printf '%s\n' "${changed_files[@]}"
+    fi | awk 'NF > 0 { if ($0 ~ /\//) { sub(/\/[^\/]+$/, ""); if ($0 != ".") print } }' | sort -u
+  )
+}
+
+print_go_test_plan() {
+  if [[ "${run_all_go}" -eq 1 ]]; then
+    printf 'Go tests: full suite (--all-go)\n'
+    return 0
+  fi
+  select_changed_go_tests
+  printf 'Changed Go tests:\n'
+  if [[ "${run_changed_go_module}" -eq 1 ]]; then
+    printf '  every package (go.mod/go.sum changed)\n'
+  fi
+  if (( ${#changed_race_pkgs[@]} > 0 )); then
+    printf '  -race %s\n' "${changed_race_pkgs[@]}" | sort -u
+  fi
+  [[ "${run_changed_storage}" -eq 1 ]] && printf '  ./pkg/storage suite\n'
+  [[ "${run_changed_api}" -eq 1 ]] && printf '  ./pkg/api targeted checks\n'
+  [[ "${run_changed_playwright_sdk}" -eq 1 ]] && printf '  playwright-go SDK contract\n'
+  return 0
+}
+
 check_dashboard_static_sync() {
   local mb head_sha
   mb="$(resolve_merge_base)"
@@ -470,6 +705,16 @@ if [[ "${check_static_only}" -eq 1 ]]; then
   exit 0
 fi
 
+if [[ "${plan_only}" -eq 1 ]]; then
+  merge_base="$(resolve_merge_base)"
+  load_changed_files
+  plan_tool_gates
+  print_go_test_plan
+  enforce_pre_push_tool_gates
+  print_result_summary "Local CI plan"
+  exit 0
+fi
+
 ensure_pinned_node
 ensure_golangci_lint
 if [[ "${offline}" -eq 0 ]]; then
@@ -481,17 +726,21 @@ fi
 
 tmp_build_dir="$(mktemp -d "${TMPDIR:-/tmp}/apexload-local-build.XXXXXX")"
 merge_base="$(resolve_merge_base)"
+load_changed_files
+plan_tool_gates
+# Fail a push that needs a missing tool before spending time on other gates.
+enforce_pre_push_tool_gates
 
 # 1. Workflow & Shell Policy
 step "1/7 Workflow & shell policy"
 python3 scripts/ci/validate-github-actions.py
-if command -v actionlint >/dev/null 2>&1 && command -v shellcheck >/dev/null 2>&1; then
+if [[ "${have_actionlint}" -eq 1 ]]; then
   actionlint -color -shellcheck="$(command -v shellcheck)"
 fi
-if command -v zizmor >/dev/null 2>&1; then
+if [[ "${have_zizmor}" -eq 1 ]]; then
   zizmor --pedantic --min-severity high --min-confidence medium --no-online-audits .github
 fi
-if command -v shellcheck >/dev/null 2>&1; then
+if [[ "${have_shellcheck}" -eq 1 ]]; then
   shell_scripts=()
   while IFS= read -r -d '' script_file; do
     [[ -f "${script_file}" ]] && shell_scripts+=("${script_file}")
@@ -601,10 +850,10 @@ VERSION="0.0.0-local" COMMIT="$(git rev-parse HEAD)" BUILD_TIME="1970-01-01T00:0
 ./bin/apexload-record-agent --version >/dev/null
 ./bin/apexload-collector-agent --version >/dev/null
 
-if javac -version >/dev/null 2>&1 && jar --version >/dev/null 2>&1; then
+if [[ "${have_java}" -eq 1 ]]; then
   make java-vuser-runner
   jar --list --file bin/java_vuser/apexload-java-vuser-runner.jar | awk '$0 == "Harness.class" { found = 1 } END { exit !found }'
-  if command -v javap >/dev/null 2>&1; then
+  if [[ "${have_javap}" -eq 1 ]]; then
     javap -classpath bin/java_vuser/apexload-java-vuser-runner.jar Harness >/dev/null
   fi
 fi
@@ -640,49 +889,24 @@ if [[ "${run_all_go}" -eq 1 ]]; then
   go test -shuffle=on -count=1 -timeout=40m ./pkg/storage
   go test -shuffle=on -count=1 -timeout=40m ./pkg/api
 else
-  changed_race_pkgs=()
-  run_changed_api=0
-  run_changed_storage=0
-  run_changed_playwright_sdk=0
-  while IFS= read -r changed_dir; do
-    [[ -z "${changed_dir}" ]] && continue
-    case "${changed_dir}" in
-      _retired/*|dashboard/*|deployments/azure/*|deployments/aws/*|deployments/helm/*|deployments/docker/*|.github/*|mcp/*|pkg/api/static*)
-        continue
-        ;;
-      third_party/playwright-go|third_party/playwright-go/*)
-        run_changed_playwright_sdk=1
-        continue
-        ;;
-    esac
-    # Walk up to nearest Go package directory when an embedded/testdata/SQL file changed.
-    probe_dir="${changed_dir}"
-    while [[ "${probe_dir}" != "." && "${probe_dir}" != "/" ]]; do
-      if [[ -d "${probe_dir}" ]] && compgen -G "${probe_dir}/*.go" >/dev/null; then
-        if [[ "${probe_dir}" == "pkg/api" ]]; then
-          run_changed_api=1
-        elif [[ "${probe_dir}" == "pkg/storage" ]]; then
-          run_changed_storage=1
-        else
-          changed_race_pkgs+=("./${probe_dir}")
-        fi
-        break
+  select_changed_go_tests
+  if [[ "${run_changed_go_module}" -eq 1 ]]; then
+    # A dependency change can break any package: test every package as CI's
+    # race lane does (all but pkg/api and pkg/storage under -race), plus the
+    # pkg/storage suite, pkg/api's targeted checks (which still compile its
+    # whole test binary) and the playwright-go SDK contract. --all-go runs the
+    # full pkg/api suite; CI runs every full lane for go.mod/go.sum PRs.
+    printf 'go.mod/go.sum modified -> testing every package (./...)\n'
+    module_listing="$(go list ./...)"
+    while IFS= read -r pkg; do
+      if [[ -n "${pkg}" && "${pkg}" != "github.com/jasonczech/apexload/pkg/api" && "${pkg}" != "github.com/jasonczech/apexload/pkg/storage" ]]; then
+        changed_race_pkgs+=("${pkg}")
       fi
-      if [[ "${probe_dir}" != */* ]]; then
-        break
-      fi
-      probe_dir="${probe_dir%/*}"
-    done
-  done < <(
-    {
-      if [[ -n "${merge_base}" ]]; then
-        git diff --name-only "${merge_base}...HEAD"
-      fi
-      git diff --name-only
-      git diff --cached --name-only
-      git ls-files --others --exclude-standard
-    } | awk 'NF > 0 { if ($0 ~ /\//) { sub(/\/[^\/]+$/, ""); if ($0 != ".") print } }' | sort -u
-  )
+    done <<<"${module_listing}"
+    run_changed_api=1
+    run_changed_storage=1
+    run_changed_playwright_sdk=1
+  fi
   if [[ "${run_changed_playwright_sdk}" -eq 1 ]]; then
     go test -race -count=1 github.com/mxschmitt/playwright-go -run '^TestAPEX(OwnedHAR|LoadState|RequestTiming|NavigationCommit)'
   fi
@@ -715,7 +939,7 @@ step "6/7 Deployment artifact validation"
   npm test
 )
 
-if command -v terraform >/dev/null 2>&1; then
+if [[ "${have_terraform}" -eq 1 ]]; then
   for stack in deployments/azure/terraform deployments/aws/terraform; do
     terraform -chdir="${stack}" fmt -check -diff
     terraform -chdir="${stack}" init -backend=false -input=false -lockfile=readonly >/dev/null
@@ -724,7 +948,7 @@ if command -v terraform >/dev/null 2>&1; then
   done
 fi
 
-if command -v kubectl >/dev/null 2>&1 && command -v helm >/dev/null 2>&1; then
+if [[ "${have_k8s_tools}" -eq 1 ]]; then
   ensure_crd_schemas
   schema_loc="${tools_root}/crd-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
   while IFS= read -r overlay; do
@@ -736,7 +960,7 @@ if command -v kubectl >/dev/null 2>&1 && command -v helm >/dev/null 2>&1; then
     kubeconform -strict -cache "${tools_root}/kubeconform-cache" -schema-location default -schema-location "${schema_loc}" "${rendered}" >/dev/null
   done < <(find deployments/k8s -name kustomization.yaml -exec dirname {} \; | sort)
 
-  if command -v terraform >/dev/null 2>&1; then
+  if [[ "${have_terraform}" -eq 1 ]]; then
     APEXLOAD_ACR_LOGIN_SERVER=ci.azurecr.io \
     APEXLOAD_STORAGE_ACCOUNT_NAME=ciapexloadstorage \
     APEXLOAD_KEY_VAULT_URL=https://ci-apexload.vault.azure.net \
@@ -762,7 +986,7 @@ if command -v kubectl >/dev/null 2>&1 && command -v helm >/dev/null 2>&1; then
   go test -count=1 -run '^(TestRestartControlsRenderForEveryKubernetesBase|TestHelmRestartControlsDefaultAndOptOut|TestHelmRestartControlsReuseValuesUpgrade|TestHelmRestartControlsUpgradeRunbook)$' ./deployments/k8s
 fi
 
-if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+if [[ "${have_docker}" -eq 1 ]]; then
   APEXLOAD_LOCAL_POSTGRES_PASSWORD=compose-postgres-sentinel \
   APEXLOAD_LOCAL_REDIS_PASSWORD=compose-redis-sentinel \
     docker compose --file compose.yaml config --quiet
@@ -829,4 +1053,4 @@ if [[ "${run_recording}" -eq 1 ]]; then
   fi
 fi
 
-printf '\nLocal CI checks passed.\n'
+print_result_summary "Local CI checks"

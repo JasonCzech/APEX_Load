@@ -401,6 +401,37 @@ func (s *SQLiteStore) AbandonAuthoringMutationReceipt(id, ownerToken string) (bo
 	return rows == 1, err
 }
 
+// AuthoringReceiptUndoneCreateStore removes a receipt its create completed in
+// the create's own transaction when the controller then removed the created
+// resource itself (a scenario copy refused after commit), so the same key can
+// make the resource again instead of replaying an outcome whose resource is
+// gone.
+type AuthoringReceiptUndoneCreateStore interface {
+	AbandonCompletedAuthoringMutationReceipt(id string) (bool, error)
+}
+
+// AbandonCompletedAuthoringMutationReceipt deletes a completed receipt only
+// while its resource is absent and it is not tombstoned: a resource a user
+// deleted keeps its tombstone, and one that exists keeps its replay. As with
+// AbandonAuthoringMutationReceipt, a receipt whose key can no longer replay
+// (expired or scrubbed) is kept.
+func (s *SQLiteStore) AbandonCompletedAuthoringMutationReceipt(id string) (bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false, errors.New("authoring receipt abandonment requires id")
+	}
+	result, err := s.db.Exec(`DELETE FROM authoring_mutation_receipts WHERE id = ? AND state = ? AND tombstoned_at IS NULL
+		AND request_digest <> '' AND expires_at > ?
+		AND ((resource_type = 'scenario' AND NOT EXISTS (SELECT 1 FROM scenarios WHERE scenarios.id = authoring_mutation_receipts.resource_id))
+			OR (resource_type = 'script' AND NOT EXISTS (SELECT 1 FROM scripts WHERE scripts.id = authoring_mutation_receipts.resource_id)))`,
+		id, AuthoringReceiptComplete, time.Now().UTC())
+	if err != nil {
+		return false, fmt.Errorf("abandon completed authoring receipt: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	return rows == 1, err
+}
+
 // TombstoneAuthoringMutationReceipts records that a resource was deleted, so
 // a later retry of the request that created it can never recreate it. Callers
 // tombstone before deleting and withdraw the tombstone when the delete is

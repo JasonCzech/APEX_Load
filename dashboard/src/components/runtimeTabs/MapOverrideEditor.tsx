@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 
-import { isCredentialCapabilityKey, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
-import { isRuntimeSensitiveHeader } from '../runtime-settings/runtimeCredentialNames'
+import { isCredentialCapabilityKey, isSensitivePropertyName, isSensitiveSettingName } from '../runtime-settings/protocolCredentialLeaves'
+import { isRuntimeSensitiveHeader, isRuntimeSensitiveMetadataName } from '../runtime-settings/runtimeCredentialNames'
 import { REDACTED_SECRET } from '../runtime-settings/scenarioOverrideValues'
 import { useTypingRecord } from '../runtime-settings/useValueBeforeTyping'
 import { credentialShownAsText, referenceOnlyIssue, SECRET_REFERENCE_PLACEHOLDER, useCredentialReferencesOnly } from '../runtime-settings/credentialEntryMode'
@@ -48,9 +48,11 @@ function credentialKey(spec: ProtocolOverrideFieldSpec, key: string): boolean {
   const name = key.trim()
   if (!name) return false
   switch (spec.credentialKeys) {
-    case 'setting': return isSensitiveSettingName(name)
-    case 'header': return isRuntimeSensitiveHeader(name)
-    case 'capability': return isSensitiveSettingName(name) || isCredentialCapabilityKey(name)
+    // env names by the env-key rule; protocol properties by the narrowed
+    // property rule (a bare session or auth word is a setting there).
+    case 'setting': return spec.path === 'env' ? isSensitiveSettingName(name) : isSensitivePropertyName(name)
+    case 'header': return spec.path === 'grpc.metadata' ? isRuntimeSensitiveMetadataName(name) : isRuntimeSensitiveHeader(name)
+    case 'capability': return isSensitivePropertyName(name) || isCredentialCapabilityKey(name)
     default: return false
   }
 }
@@ -191,6 +193,13 @@ interface MapOverrideEditorProps {
   effective: Record<string, unknown>
   inherited: Record<string, unknown>
   overridden: (path: string) => boolean
+  /**
+   * Whether this layer's row carries the key's value (else it shows through
+   * from a layer below). Defaults to overridden(path). A row that lists env
+   * whole overlays its own names, so it overrides every name but carries
+   * only those.
+   */
+  owns?: (key: string) => boolean
   setPath: (path: string, value: unknown) => void
   resetPath: (path: string) => void
 }
@@ -203,7 +212,7 @@ interface MapOverrideEditorProps {
  * stored credential value comes back masked and is sent back unchanged until
  * replaced.
  */
-export default function MapOverrideEditor({ spec, effective, inherited, overridden, setPath, resetPath }: MapOverrideEditorProps) {
+export default function MapOverrideEditor({ spec, effective, inherited, overridden, owns, setPath, resetPath }: MapOverrideEditorProps) {
   const removeOnly = Boolean(spec.removeOnly)
   const [newKey, setNewKey] = useState('')
   const [newValue, setNewValue] = useState('')
@@ -211,6 +220,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
   const capability = spec.kind === 'capabilities'
   const entries = Object.entries(effective)
   const keyPath = (key: string) => `${spec.path}.${key}`
+  const owned = (key: string) => (owns ? owns(key) : overridden(keyPath(key)))
   const remove = (key: string) => {
     if (hasKey(inherited, key)) setPath(keyPath(key), undefined)
     else resetPath(keyPath(key))
@@ -226,7 +236,7 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
   const newValueErrorId = useId()
   const newKeyErrorId = useId()
   const newValueError = newParsed === NOT_PARSED && newValue.trim() !== '' ? capabilityParseError(newType) : ''
-  const newKeyError = newKeyIssue(spec, newKey.trim(), effective, key => overridden(keyPath(key)))
+  const newKeyError = newKeyIssue(spec, newKey.trim(), effective, owned)
   const caseVariants = caseVariantKeyGroups(entries.map(([key]) => key))
   const caseInsensitive = CASE_INSENSITIVE_MAP_PATHS.has(spec.path)
   const referencesOnly = useCredentialReferencesOnly()
@@ -257,11 +267,11 @@ export default function MapOverrideEditor({ spec, effective, inherited, overridd
             capability={capability}
             secret={credentialKey(spec, key)}
             readOnly={removeOnly}
-            owned={overridden(keyPath(key))}
+            owned={owned(key)}
             onValue={next => setPath(keyPath(key), next)}
             onInherit={() => resetPath(keyPath(key))}
           />
-          {overridden(keyPath(key)) && hasKey(inherited, key) && resetButton(key)}
+          {owned(key) && hasKey(inherited, key) && resetButton(key)}
           <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove ${spec.label} ${key}`} onClick={() => remove(key)}>
             Remove
           </button>

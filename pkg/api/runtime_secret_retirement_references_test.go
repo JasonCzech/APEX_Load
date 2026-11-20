@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -297,5 +298,69 @@ func TestScenarioCopyKeepsACredentialReferenceTheSourceAlreadyHeldWithoutAValue(
 	}
 	if names := storedScenarioRuntimeSecretNames(copied); len(names) == 0 {
 		t.Fatal("copy dropped the source's credential reference")
+	}
+}
+
+// fxRuntimeReceiptSaveHookStore is scenarioSaveHookStore for the keyed create
+// whose transaction also completes an original-outcome receipt.
+type fxRuntimeReceiptSaveHookStore struct {
+	*storage.SQLiteStore
+	beforeSave func()
+}
+
+func (s *fxRuntimeReceiptSaveHookStore) CreateScenarioAuthoringCompletingReceipt(scenario *storage.Scenario, scripts []storage.ScenarioScript, pools []storage.ScenarioDataPoolBinding, completion storage.AuthoringReceiptCompletion, outcome func(*storage.ScenarioAuthoringSnapshot) (string, error)) (*storage.ScenarioAuthoringMutationResult, error) {
+	if s.beforeSave != nil {
+		s.beforeSave()
+	}
+	return s.SQLiteStore.CreateScenarioAuthoringCompletingReceipt(scenario, scripts, pools, completion, outcome)
+}
+
+// A keyed (receipt version 2) copy refused after commit because its restored
+// credential was retired meanwhile completed its receipt in the create's
+// transaction. The refusal removes the copy and the receipt with it, so a
+// retry with the same Idempotency-Key makes the copy again (or is refused
+// again) instead of answering 410 for a scenario the client never received.
+func TestScenarioCopyRefusedAfterCommitReleasesItsIdempotencyReceipt(t *testing.T) {
+	server, records := newRuntimeOverrideTestServer(t)
+	server.runner.StoreScript(httpScript("script-a", "A"))
+	source, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name: "Source", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups: []CreateGroupEntry{{Name: "A", ScriptID: "script-a", VUsers: 1, RuntimeSettings: basicAuthRuntime("svc", "pw")}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario source: %v", err)
+	}
+	sqlite, ok := records.(*storage.SQLiteStore)
+	if !ok {
+		t.Fatalf("store is %T, want *storage.SQLiteStore", records)
+	}
+	secrets := server.runner.projectSecretStore.(*runtimeProjectionSecretStore)
+	hooked := &fxRuntimeReceiptSaveHookStore{SQLiteStore: sqlite}
+	hooked.beforeSave = func() {
+		hooked.beforeSave = nil
+		secrets.mu.Lock()
+		for key := range secrets.values {
+			delete(secrets.values, key)
+			delete(secrets.creators, key)
+		}
+		secrets.mu.Unlock()
+	}
+	server.runner.scenarioStore = hooked
+	body := CreateScenarioRequest{
+		Name: "Source (copy)", Duration: "1m", ScenarioMode: "vuser_driven",
+		Groups:           editorEchoGroups(t, server, source.ID),
+		SourceScenarioID: source.ID,
+	}
+	const key = "scenario-copy-retired-credential-0001"
+	first := receiptCreateRequest(t, server, "/api/v1/scenarios", body, key, "2")
+	if first.Code != http.StatusConflict {
+		t.Fatalf("keyed copy whose credential was retired while copying = %d %s, want the retryable 409", first.Code, first.Body.String())
+	}
+	retry := receiptCreateRequest(t, server, "/api/v1/scenarios", body, key, "2")
+	if retry.Code == http.StatusGone {
+		t.Fatalf("retry with the same Idempotency-Key = 410 %s, want the copy made again or refused again", retry.Body.String())
+	}
+	if retry.Code != http.StatusCreated && retry.Code != http.StatusConflict {
+		t.Fatalf("retry with the same Idempotency-Key = %d %s, want 201 or 409", retry.Code, retry.Body.String())
 	}
 }

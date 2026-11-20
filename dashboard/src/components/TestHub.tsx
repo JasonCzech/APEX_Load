@@ -30,7 +30,7 @@ import { scenarioScriptReadiness } from './scenarioScriptReadiness'
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import LoadPlanChart from './LoadPlanChart'
-import { ApplicationRepository, DashboardAuthEffectiveAccessResource, DraftCapacityEstimate, GeneratorAssignmentSettings, GoalConfig, LoadModelSupportEntry, LoadModelTemplate, LoadModelValidationReport, LoadStageDraft, RunArchiveReport, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioRuntimeSettingsDraft, ScenarioValidationContext, StoredScenario, StoredScript, SystemInventoryGenerator, TestSummary, TrafficProfileDeriveResponse } from '../types'
+import { ApplicationRepository, DashboardAuthEffectiveAccessResource, DraftCapacityEstimate, GeneratorAssignmentSettings, GoalConfig, LoadModelSupportEntry, LoadModelTemplate, LoadModelValidationReport, LoadStageDraft, Release, RunArchiveReport, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioRuntimeSettingsDraft, ScenarioValidationContext, StoredScenario, StoredScript, SystemInventoryGenerator, TestSummary, TrafficProfileDeriveResponse } from '../types'
 import { describeValidationContextChanges, scenarioValidationContextChanges, type ValidationStaleCause } from './scriptAuthoringSession'
 import { type ScriptConfig } from '../types/scripts'
 import { useApi } from '../hooks/useApi'
@@ -971,6 +971,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [scriptReleaseFilter, setScriptReleaseFilter] = useState('all')
   const applicationContext = useContext(ApplicationContext)
   const [scenarioReleaseId, setScenarioReleaseId] = useState('')
+  // The release the picker showed when the builder loaded this scenario. A save
+  // changes the scenario's release assignment only when the picker differs from it.
+  const scenarioReleaseLoadedRef = useRef('')
   const [newScenarioReleaseName, setNewScenarioReleaseName] = useState('')
   const [scenarioReleaseCreating, setScenarioReleaseCreating] = useState(false)
   const [scriptReadinessFilter, setScriptReadinessFilter] = useState('all')
@@ -1863,6 +1866,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const resetBuilderToBlank = useCallback(() => {
     setAutosaveSkipped('')
     setScenarioReleaseId('')
+    scenarioReleaseLoadedRef.current = ''
     setNewScenarioReleaseName('')
     setScriptReleaseFilter('all')
     // Leaving the builder's work leaves its project draft in the library.
@@ -2014,7 +2018,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // durable revision that scenario body describes.
   const openEditFrom = (scenario: StoredScenario, baseline: ScenarioAuthoringBaseline | null) => {
     resetBuilderToBlank()
-    setScenarioReleaseId(scenario.library_assignment?.releases[0]?.id || '')
+    const loadedRelease = scenario.library_assignment?.releases[0]?.id || ''
+    setScenarioReleaseId(loadedRelease)
+    scenarioReleaseLoadedRef.current = loadedRelease
     const fallbackScriptId = scripts[0]?.id || ''
     const nextForm = scenarioFormStateFromStoredScenario(scenario, fallbackScriptId)
     const storedClosed = nextForm.goal_config?.workload_shape_config?.closed_vuser
@@ -2148,6 +2154,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     openEditFrom(scenario, null)
     setEditingId(null)
+    // The copy is a new scenario with no release yet. It starts with the
+    // source's release only when that release belongs to the active application.
+    const activeApplicationId = applicationContext?.activeApplication?.id
+    const sourceRelease = scenario.library_assignment?.releases[0]
+    scenarioReleaseLoadedRef.current = ''
+    setScenarioReleaseId(sourceRelease && activeApplicationId && sourceRelease.application_id === activeApplicationId ? sourceRelease.id : '')
     editingBaselineFormRef.current = ''
     resumedBaselineTagRef.current = ''
     editingBaselineUpdatedAtRef.current = ''
@@ -2976,8 +2988,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const enableDefaultStages = () => {
     const strategy = shapeStageStrategyFor(selectedShapeId)
     const durationSeconds = parseDurationToSeconds(form.duration) || 300
+    const formSeed = scenarioSeedFromForm(form)
     const adapted = selectedShapeId
-      ? adaptScenarioShapeDefaults(selectedShapeId, scenarioSeedFromForm(form), {
+      ? adaptScenarioShapeDefaults(selectedShapeId, formSeed, {
         duration: form.duration,
         groups: form.groups,
         goalTps: form.goal_config?.target_average_tps,
@@ -3001,7 +3014,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ...prev,
       ...(adapted?.scenario_mode ? { scenario_mode: adapted.scenario_mode } : {}),
       goal_config: withAdaptedGoalBounds(prev.goal_config, adapted?.goal),
-      runtime_settings: adapted?.pacing ? seededScenarioRuntime(prev.runtime_settings, { pacing: adapted.pacing }) : prev.runtime_settings,
+      // Only a shape that changed the pacing (the open-arrival/goal TPS switch) reseeds it;
+      // an unchanged fragment would rewrite the row's pacing for nothing.
+      runtime_settings: adapted?.pacing && JSON.stringify(adapted.pacing) !== JSON.stringify(formSeed.pacing)
+        ? seededScenarioRuntime(prev.runtime_settings, { pacing: adapted.pacing })
+        : prev.runtime_settings,
       groups: ensureScenarioGroups(prev.groups.map((group, groupIndex) => groupIndex === stageGroupIndex ? {
         ...group,
         stages: nextStages,
@@ -3354,15 +3371,32 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         setError('The controller returned an incomplete save response. Check the scenario library before retrying.')
         return null
       }
-      const saved = persisted.saved
-      const chosenRelease = scenarioReleaseId && scenarioReleaseId !== '__new__' ? scenarioReleaseId : ''
-      const currentRelease = saved.library_assignment?.releases[0]?.id || ''
+      let saved = persisted.saved
+      // The release changes only when the author changed the picker from the
+      // release it showed for this scenario ("+ Add new release…" not yet added
+      // is no change). Only the shown release is replaced; the scenario's other
+      // releases stay, unless the new one is from another application.
+      const shownRelease = scenarioReleaseLoadedRef.current
+      const chosenRelease = scenarioReleaseId === '__new__' ? shownRelease : scenarioReleaseId
       const releaseApplicationId = applicationContext?.activeApplication?.id
-      if (releaseApplicationId && chosenRelease !== currentRelease && (chosenRelease || saved.library_assignment)) {
-        try {
-          await api.replaceLibraryAssignment('scenarios', saved.id, chosenRelease ? releaseApplicationId : saved.library_assignment?.application?.id || null, chosenRelease ? [chosenRelease] : [], saved.library_assignment?.revision || 0)
-        } catch (cause) {
-          setError(`Saved the scenario, but could not set its release: ${getErrorMessage(cause, 'assignment failed')}`)
+      if (releaseApplicationId && chosenRelease !== shownRelease) {
+        const assignment = saved.library_assignment
+        const currentIds = (assignment?.releases || []).map(release => release.id)
+        const movesApplication = Boolean(chosenRelease && assignment?.application && assignment.application.id !== releaseApplicationId)
+        const kept = movesApplication ? [] : currentIds.filter(id => id !== shownRelease && id !== chosenRelease)
+        const releaseIds = chosenRelease ? [chosenRelease, ...kept] : kept
+        const applicationId = chosenRelease ? releaseApplicationId : assignment?.application?.id || null
+        const unchanged = releaseIds.length === currentIds.length && releaseIds.every(id => currentIds.includes(id))
+          && (applicationId || null) === (assignment?.application?.id || null)
+        if (unchanged) scenarioReleaseLoadedRef.current = chosenRelease
+        else if (applicationId) {
+          try {
+            const next = await api.replaceLibraryAssignment('scenarios', saved.id, applicationId, releaseIds, assignment?.revision || 0)
+            scenarioReleaseLoadedRef.current = chosenRelease
+            if (next) saved = { ...saved, library_assignment: next }
+          } catch (cause) {
+            setError(`Saved the scenario, but could not set its release: ${getErrorMessage(cause, 'assignment failed')}`)
+          }
         }
       }
       setScenarioBaseline(persisted.baseline)
@@ -3678,6 +3712,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const recorded = Boolean(existing && draft.baselineTag && draft.baselineForm)
     const canResumeEdit = recorded || (existing && existing.updated_at === draft.editingUpdatedAt)
     setEditingId(canResumeEdit ? draft.editingId : null)
+    // A resumed edit shows the scenario's release again, so a save keeps it.
+    const resumedRelease = canResumeEdit ? existing?.library_assignment?.releases[0]?.id || '' : ''
+    setScenarioReleaseId(resumedRelease)
+    scenarioReleaseLoadedRef.current = resumedRelease
     editingBaselineFormRef.current = !canResumeEdit || !existing ? '' : JSON.stringify(recorded ? draft.baselineForm : scenarioFormStateFromStoredScenario(existing, '', false))
     originalShapeIdRef.current = !canResumeEdit || !existing ? '' : recorded ? draft.baselineShapeId || '' : scenarioShapeId(existing)
     resumedBaselineTagRef.current = recorded ? draft.baselineTag || '' : ''
@@ -4480,13 +4518,23 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // A name another saved scenario already uses: saving is still allowed, but
   // the library would show two rows the author cannot tell apart.
   const nameTakenBy = form.name.trim() ? allScenarios.find(scenario => !scenario.archived_at && scenario.id !== editingId && scenarioNameKey(scenario.name) === scenarioNameKey(form.name)) : undefined
+  // Creates the release for the active application without selecting it as the
+  // workspace release: that would leave the builder for the scenario library
+  // with no unsaved-changes guard. The picker selects it; the scenario gets it on save.
   const addScenarioRelease = async () => {
     const name = newScenarioReleaseName.trim()
-    if (!name || !applicationContext || scenarioReleaseCreating) return
+    const applicationId = applicationContext?.activeApplication?.id
+    if (!name || !applicationContext || !applicationId || !activeProjectId || scenarioReleaseCreating) return
+    const session = builderSessionRef.current
     setScenarioReleaseCreating(true)
     try {
-      const created = await applicationContext.createAndSelectRelease(name)
-      if (created) { setScenarioReleaseId(created.id); setNewScenarioReleaseName('') }
+      const family = await api.createProjectRelease(activeProjectId, { name, application_id: applicationId })
+      const releaseId = family.member_ids?.[applicationId] || family.application_release_id || family.id
+      const created: Release = { ...family, id: releaseId, group_id: family.group_id || family.id, application_id: applicationId, application_release_id: releaseId }
+      if (builderSessionRef.current !== session) return
+      setScenarioReleaseId(created.id)
+      setNewScenarioReleaseName('')
+      await applicationContext.refreshReleases(applicationId, { preserveRelease: created }).catch(() => undefined)
     } catch (cause) {
       setError(getErrorMessage(cause, 'Unable to create release'))
     } finally {

@@ -253,7 +253,12 @@ func conditionOperandContainsSensitiveReference(value string) bool {
 		}
 		switch namespace {
 		case "secret":
-			return true
+			// A bound value ({{secret.NAME:field}}) is plain and keeps its
+			// evaluated value; a secret's value (or a malformed reference,
+			// which fails toward masking) stays template text.
+			if isSecretValueExpression(expr) {
+				return true
+			}
 		case "var", "param", "data":
 			if scrub.SensitiveName(name) {
 				return true

@@ -109,6 +109,74 @@ describe('useScriptCompanionAgentSession', () => {
     expect(sessionRef!.turns).toHaveLength(2)
   })
 
+  it('keeps earlier turns in history after an assistant reply over 4000 bytes, sending its UTF-8-safe opening', async () => {
+    let sessionRef: ScriptCompanionAgentSession | null = null
+    // A 5 KB model reply (the server does not cap replies), ending in
+    // multi-byte characters straddling the 4000-byte limit.
+    const longReply = 'A'.repeat(3998) + 'é'.repeat(600)
+    mockAgentApi.sendAIAgentChat
+      .mockResolvedValueOnce({ reply: longReply, provider: 'openai_compatible', model: 'm' })
+      .mockResolvedValueOnce({ reply: 'second answer', provider: 'openai_compatible', model: 'm' })
+
+    function Harness() {
+      sessionRef = useScriptCompanionAgentSession('script-1', 'p1')
+      return null
+    }
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    act(() => {
+      sessionRef!.setComposerText('Explain the TLS settings and their trade-offs')
+    })
+    await act(async () => {
+      await sessionRef!.sendMessage({ script: sampleScript, scriptId: 'script-1', composerReady: true })
+    })
+    expect(sessionRef!.turns).toHaveLength(2)
+
+    act(() => {
+      sessionRef!.setComposerText('Which of those should I change for staging?')
+    })
+    await act(async () => {
+      await sessionRef!.sendMessage({ script: sampleScript, scriptId: 'script-1', composerReady: true })
+    })
+
+    expect(mockAgentApi.sendAIAgentChat).toHaveBeenCalledTimes(2)
+    const secondRequest = mockAgentApi.sendAIAgentChat.mock.calls[1][0] as {
+      history: Array<{ role: string; content: string }>
+    }
+    expect(secondRequest.history).toHaveLength(2)
+    expect(secondRequest.history[0]).toEqual({ role: 'user', content: 'Explain the TLS settings and their trade-offs' })
+    // 3998 one-byte characters and one two-byte character: 4000 bytes, no split character.
+    expect(secondRequest.history[1]).toEqual({ role: 'assistant', content: 'A'.repeat(3998) + 'é' })
+    expect(new TextEncoder().encode(secondRequest.history[1].content).length).toBe(4000)
+  })
+
+  it('refuses a message over 4000 bytes before sending, and keeps it out of the conversation', async () => {
+    let sessionRef: ScriptCompanionAgentSession | null = null
+    mockAgentApi.sendAIAgentChat.mockResolvedValue({ reply: 'ok', provider: 'openai_compatible', model: 'm' })
+    function Harness() {
+      sessionRef = useScriptCompanionAgentSession('script-1', 'p1')
+      return null
+    }
+    act(() => {
+      root.render(<Harness />)
+    })
+
+    // 2000 characters, 6000 bytes: within the composer's character limit.
+    const wide = '日'.repeat(2000)
+    act(() => {
+      sessionRef!.setComposerText(wide)
+    })
+    await act(async () => {
+      await sessionRef!.sendMessage({ script: sampleScript, scriptId: 'script-1', composerReady: true })
+    })
+    expect(mockAgentApi.sendAIAgentChat).not.toHaveBeenCalled()
+    expect(sessionRef!.turns).toHaveLength(0)
+    expect(sessionRef!.chatError).toContain('at most 4000 bytes')
+    expect(sessionRef!.getComposerText()).toBe(wide)
+  })
+
   it('notifies subscribeComposer listeners without re-rendering the parent hook host', () => {
     let sessionRef: ScriptCompanionAgentSession | null = null
     let renderCount = 0

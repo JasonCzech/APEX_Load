@@ -187,7 +187,8 @@ func sortedRawKeys(object map[string]json.RawMessage) []string {
 // must not fail. Each stored entry keeps one entry of the update for the same
 // scenario whose listed-without-value env keys are all among its own, so an
 // update can neither add such a key to a stored row nor add another entry
-// carrying one.
+// carrying one. Entries are paired by a full matching, not first fit, so a
+// reorder of the stored entries is accepted however their key sets nest.
 func executionPlanEntryListedEnvWithoutValue(plan, existing *storage.ExecutionPlan) string {
 	if plan == nil {
 		return ""
@@ -201,30 +202,66 @@ func executionPlanEntryListedEnvWithoutValue(plan, existing *storage.ExecutionPl
 			}
 		}
 	}
+	// owner[scenario][j] is the update entry index stored entry j keeps, or -1.
+	owner := map[string][]int{}
+	for scenarioID, held := range stored {
+		owner[scenarioID] = slices.Repeat([]int{-1}, len(held))
+	}
+	updateKeys := make([][]string, len(plan.Entries))
 	for index, entry := range plan.Entries {
-		keys := runtimeRowListedEnvKeysWithoutValue(entry.RuntimeOverrides)
+		updateKeys[index] = runtimeRowListedEnvKeysWithoutValue(entry.RuntimeOverrides)
+	}
+	covers := func(storedKeys, keys []string) bool {
+		for _, key := range keys {
+			if !slices.Contains(storedKeys, key) {
+				return false
+			}
+		}
+		return true
+	}
+	// assign finds stored entry j of the scenario for update entry u, moving
+	// an earlier update entry to another stored entry when that frees one
+	// (an augmenting path). It tries the closest fit first.
+	var assign func(scenarioID string, u int, visited []bool) bool
+	assign = func(scenarioID string, u int, visited []bool) bool {
+		held := stored[scenarioID]
+		candidates := make([]int, 0, len(held))
+		for j, storedKeys := range held {
+			if covers(storedKeys, updateKeys[u]) {
+				candidates = append(candidates, j)
+			}
+		}
+		slices.SortStableFunc(candidates, func(a, b int) int { return len(held[a]) - len(held[b]) })
+		for _, j := range candidates {
+			if visited[j] {
+				continue
+			}
+			visited[j] = true
+			if previous := owner[scenarioID][j]; previous < 0 || assign(scenarioID, previous, visited) {
+				owner[scenarioID][j] = u
+				return true
+			}
+		}
+		return false
+	}
+	for index, entry := range plan.Entries {
+		keys := updateKeys[index]
 		if len(keys) == 0 {
 			continue
 		}
 		scenarioID := strings.TrimSpace(entry.ScenarioID)
 		held := stored[scenarioID]
-		match := slices.IndexFunc(held, func(storedKeys []string) bool {
-			for _, key := range keys {
-				if !slices.Contains(storedKeys, key) {
-					return false
-				}
-			}
-			return true
-		})
-		if match >= 0 {
-			stored[scenarioID] = slices.Delete(held, match, match+1)
+		if assign(scenarioID, index, make([]bool, len(held))) {
 			continue
 		}
-		// Name a key no stored entry for the scenario holds when there is
-		// one; otherwise (another entry carrying a stored row's key) the
+		// Name a key no free stored entry for the scenario holds when there
+		// is one; otherwise (another entry carrying a stored row's key) the
 		// first key.
 		kept := map[string]bool{}
-		for _, storedKeys := range held {
+		for j, storedKeys := range held {
+			if owner[scenarioID][j] >= 0 {
+				continue
+			}
 			for _, key := range storedKeys {
 				kept[key] = true
 			}

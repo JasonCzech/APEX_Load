@@ -2664,7 +2664,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Database",
 		Label:       "Rollback uncommitted transactions on teardown",
-		Description: "Automatically roll back open SQL transactions when an iteration ends.",
+		Description: "Roll back an open SQL transaction when the VUser stops (teardown), not at the end of each iteration.",
 		Type:        ConfigFieldTypeBoolean,
 		Default:     false,
 		Protocols:   protoDatabase,

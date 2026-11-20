@@ -277,7 +277,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
   // the next open or create says so if it still cannot.
   const refreshAll = () => {
     setLiveUnservable(false)
-    void c.reload()
+    void c.reloadWithRows()
     void live.load()
     refreshUsage()
   }
@@ -416,7 +416,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
       {c.listStatus === 'loading' && <LoadingState what="data pools" inline />}
       {c.listError && <p className="settings-error-inline" role="alert">
         {c.listStatus === 'failed' ? `Data pools could not be loaded. ${c.listError}` : `The data pool list could not be reloaded. ${c.listError}`}
-        {' '}<button type="button" className="btn btn-ghost btn-sm" onClick={() => void c.reload()}>Retry</button>
+        {' '}<button type="button" className="btn btn-ghost btn-sm" onClick={() => void c.reloadWithRows()}>Retry</button>
       </p>}
       {live.list.status === 'loading' && <LoadingState what="live tables" inline />}
       {live.list.status === 'failed' && <p className="settings-error-inline" role="alert">

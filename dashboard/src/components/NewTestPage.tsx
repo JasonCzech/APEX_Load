@@ -2501,7 +2501,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       version: 1, projectId: activeProjectID, applicationId: activeApplication?.id || '',
       scenarioId: scenario?.id || '', scenarioUpdatedAt: scenario?.updated_at || '', pageMode,
       runName, releaseId, runDefaultOverrides: runDefaultOverridesRef.current,
-      groupRunOverrides: groupRunOverridesRef.current, scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, monitorRules, newReleaseName, showNewRelease,
+      groupRunOverrides: groupRunOverridesRef.current,
+      ...(runDataPoolsRef.current.length > 0 ? { runDataPools: runDataPoolsRef.current } : {}),
+      scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, monitorRules, newReleaseName, showNewRelease,
       scheduleDraft, editingScheduleId,
     })
   const savedDraftMatches = savedDraft && JSON.stringify({ ...savedDraft, pageMode: null }) === JSON.stringify({ ...buildCurrentDraft(), pageMode: null })
@@ -3352,10 +3354,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (restoreDraft.projectId !== activeProjectID || restoreDraft.applicationId !== activeApplication?.id) return
     runDefaultOverridesRef.current = restoreDraft.runDefaultOverrides
     groupRunOverridesRef.current = restoreDraft.groupRunOverrides
-    runDataPoolsRef.current = []
+    const restoredRunDataPools = restoreDraft.runDataPools ? structuredClone(restoreDraft.runDataPools) : []
+    runDataPoolsRef.current = restoredRunDataPools
     setRunDefaultOverrides(restoreDraft.runDefaultOverrides)
     setGroupRunOverrides(restoreDraft.groupRunOverrides)
-    setRunDataPools([])
+    setRunDataPools(restoredRunDataPools)
     setNewReleaseName(restoreDraft.newReleaseName)
     setShowNewRelease(restoreDraft.showNewRelease)
     runNameEditedRef.current = true

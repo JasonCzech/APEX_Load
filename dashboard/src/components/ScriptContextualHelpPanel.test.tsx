@@ -67,6 +67,53 @@ describe('ScriptContextualHelpPanel', () => {
     resetCachedDslHelpCatalogForTests()
   })
 
+  it('shows a conditionally sealed field\'s script value, hiding only URL userinfo', () => {
+    const configCursor = (path: string, key: string, value: string) => ({
+      jsonPath: ['script', ...path.split('.')],
+      propertyKey: key,
+      stringValue: value,
+      scalarValue: value,
+      templateToken: null,
+      scope: 'config' as const,
+      rootScope: 'script' as const,
+      configPath: path,
+      actionTypeHint: null,
+      actionFieldPath: null,
+      contextKey: `config|${key}|${path}||||`,
+    })
+    act(() => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="source"
+          script={sampleScript}
+          selectedAction={null}
+          dslCursorContext={configCursor('config.base_url', 'base_url', 'https://shop.internal')}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    const baseUrlText = container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent ?? ''
+    expect(baseUrlText).toContain('Base URL')
+    expect(baseUrlText).toContain('https://shop.internal')
+    expect(baseUrlText).not.toContain('Set (masked)')
+
+    act(() => {
+      root.render(
+        <ScriptContextualHelpPanel
+          surface="source"
+          script={sampleScript}
+          selectedAction={null}
+          dslCursorContext={configCursor('config.http.proxy.url', 'url', 'http://proxy-user:proxy-pass@proxy.example.test:8080')}
+          onAskAgent={vi.fn()}
+        />,
+      )
+    })
+    const proxyText = container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent ?? ''
+    expect(proxyText).toContain('@proxy.example.test:8080')
+    expect(proxyText).not.toContain('proxy-pass')
+    expect(proxyText).not.toContain('proxy-user')
+  })
+
   it('resolves catalog action help with HTTP method fallback and triggers Ask agent', () => {
     const onAskAgent = vi.fn()
     setCachedDslActionCatalog({

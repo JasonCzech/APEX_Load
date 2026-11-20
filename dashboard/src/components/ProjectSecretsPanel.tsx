@@ -6,6 +6,7 @@ import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { type ProjectSecretMetadata, type ProjectSecretUsage } from '../types/secrets'
+import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { isValidSecretBindingName } from './secretBindingUtils'
 import SecretBoundValuesEditor from './SecretBoundValuesEditor'
@@ -33,7 +34,11 @@ interface Props {
 }
 
 /** A secret's plain bound values, each with a button that copies its script reference. */
-function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetadata; onCopied: (reference: string) => void }) {
+function SecretBoundValueList({ secret, onCopied, onCopyFailed }: {
+  secret: ProjectSecretMetadata
+  onCopied: (reference: string) => void
+  onCopyFailed: (reference: string) => void
+}) {
   if (!secret.bound_values?.length) return null
   return <ul className="project-secret-bound-values" aria-label={`Bound values of ${secret.name}`}>{secret.bound_values.map(item => {
     const reference = secretBoundValueReference(secret.name, item.name)
@@ -45,7 +50,7 @@ function SecretBoundValueList({ secret, onCopied }: { secret: ProjectSecretMetad
         title={`Copy ${reference}`}
         aria-label={`Copy reference ${reference}`}
         onClick={() => {
-          void navigator.clipboard?.writeText(reference).then(() => onCopied(reference), () => undefined)
+          void copyTextToClipboard(reference).then(copied => (copied ? onCopied(reference) : onCopyFailed(reference)))
         }}
       >
         Copy reference
@@ -528,8 +533,22 @@ export default function ProjectSecretsPanel({
   draftDirtyRef.current = draftDirty
   const saveDraftRef = useRef<() => Promise<boolean>>(async () => false)
   saveDraftRef.current = async () => {
-    if ((newName.trim() || newValue) && !(await createSecret())) return false
-    if (rotateName && rotateValue && !(await rotateSecret(rotateName))) return false
+    // A dirty part that cannot be saved keeps the page, with the reason, so
+    // its edits are not dropped by a navigation reported as saved.
+    if (newName.trim() || newValue || toBoundValues(newBoundValues).length) {
+      if (!normalizedNewName || !newValue) {
+        setError(`Enter a name and a value for the new ${scopeLabel} secret before saving, or discard the draft. Bound values are stored only with a new secret.`)
+        return false
+      }
+      if (!(await createSecret())) return false
+    }
+    if (rotateName && (rotateValue || rotateBoundDirty)) {
+      if (!rotateValue) {
+        setError(`Enter a new value to rotate ${rotateName}, or discard the draft. Changed bound values are saved with a rotation; use Edit bound values to change them alone.`)
+        return false
+      }
+      if (!(await rotateSecret(rotateName))) return false
+    }
     if (editBoundDirty && !(await saveBoundValues(editBoundName))) return false
     return true
   }
@@ -625,7 +644,11 @@ export default function ProjectSecretsPanel({
                       : applicationId ? 'No assigned script references' : 'Unused vault entry'}
                   </span>
                   {secret.created_by && <span>Created by {secret.created_by}</span>}
-                  <SecretBoundValueList secret={secret} onCopied={reference => setMessage(`Copied ${reference}.`)} />
+                  <SecretBoundValueList
+                    secret={secret}
+                    onCopied={reference => { setError(''); setMessage(`Copied ${reference}.`) }}
+                    onCopyFailed={reference => { setMessage(''); setError(`Could not copy to the clipboard. Copy the reference by hand: ${reference}`) }}
+                  />
                   {(usageByName[secret.name]?.consumers.length || 0) > 0 && (
                     <details>
                       <summary>Consumers</summary>

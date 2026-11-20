@@ -207,7 +207,7 @@ func loadScriptForCLIExecution(path string, args runArgs) (*dsl.Script, *engine.
 	if err != nil {
 		return nil, attachCLIEnvSecrets(rc, script, args.env), err
 	}
-	return overridden, cliScriptExecutionRedactionConfig(overridden, args.env), nil
+	return overridden, cliScriptExecutionRedactionConfig(cliRunEvidenceScript(overridden, args.runtimeOverrides), args.env), nil
 }
 
 func loadScriptSnapshotForCLIExecution(path string, data []byte, args runArgs) (*dsl.Script, *engine.RedactionConfig, error) {
@@ -219,7 +219,21 @@ func loadScriptSnapshotForCLIExecution(path string, data []byte, args runArgs) (
 	if err != nil {
 		return nil, attachCLIEnvSecrets(rc, script, args.env), err
 	}
-	return overridden, cliScriptExecutionRedactionConfig(overridden, args.env), nil
+	return overridden, cliScriptExecutionRedactionConfig(cliRunEvidenceScript(overridden, args.runtimeOverrides), args.env), nil
+}
+
+// cliRunEvidenceScript is script with the config.log.redact_run_evidence the
+// run gets once the controller applies the --runtime-overrides row, so
+// apexctl's own console and JUnit text follows the run's setting. Only the
+// redaction reads the result; the script uploaded is unchanged.
+func cliRunEvidenceScript(script *dsl.Script, overrides *cliRuntimeOverrides) *dsl.Script {
+	redact, ok := overrides.runEvidenceRedaction()
+	if script == nil || !ok {
+		return script
+	}
+	effective := *script
+	effective.Config.Log.RedactRunEvidence = redact
+	return &effective
 }
 
 func cliScriptExecutionRedactionConfig(script *dsl.Script, env map[string]string) *engine.RedactionConfig {

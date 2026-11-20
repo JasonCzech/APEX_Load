@@ -11,6 +11,8 @@ import type { ScenarioFormGroup, ScenarioFormState } from '../types/scenarioAuth
 import { DEFAULT_GROUP_VUSERS, type ScenarioSeed } from './scenarioWizardUtils'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
 import {
+  applyRuntimeOverrideEdit,
+  effectiveRuntimeSection,
   isFieldOverridden,
   isPartialRuntimeDraft,
   overrideFieldValue,
@@ -118,8 +120,9 @@ export interface MergeCloneResult {
 /**
  * Copy from scenario with "Keep my scripts": the copy's groups keep the
  * author's script, name, initialization and role by position. A group's
- * runtime row comes from the source group with the same script and name, the
- * one the server restores its masked credentials from; with none, the row at
+ * runtime row comes from the source group the server restores its masked
+ * credentials from (same script and name, else the unambiguous same-script
+ * group: sourceGroupForRequested); with none, the row at
  * its position is used without its masked credentials, so a group never
  * carries one source group's settings with another's credentials. Parameter
  * overrides come from the same source group, or from the one at its position
@@ -127,16 +130,50 @@ export interface MergeCloneResult {
  * took are reported under the group the author kept at its position.
  */
 
+/**
+ * The source group the server restores a requested group's masked credentials from
+ * (pkg/api/runtime_mask.go existingGroupRef): the one with the same script and trimmed
+ * name, else the only source group on that script when exactly one requested group uses
+ * it and neither group's name is still present on the other side.
+ */
+function sourceGroupForRequested(
+  source: readonly ScenarioFormGroup[],
+  requested: ReadonlyArray<Pick<ScenarioFormGroup, 'script_id' | 'name'>>,
+  index: number,
+): ScenarioFormGroup | undefined {
+  const group = requested[index]
+  if (!group) return undefined
+  const groupName = (group.name ?? '').trim()
+  const exact = source.find(candidate => candidate.script_id === group.script_id && (candidate.name ?? '').trim() === groupName)
+  if (exact) return exact
+  if (requested.filter(candidate => candidate.script_id === group.script_id).length !== 1) return undefined
+  if (source.some(candidate => (candidate.name ?? '').trim() === groupName)) return undefined
+  const sameScript = source.filter(candidate => candidate.script_id === group.script_id)
+  if (sameScript.length !== 1) return undefined
+  const matchName = (sameScript[0].name ?? '').trim()
+  if (requested.some(candidate => (candidate.name ?? '').trim() === matchName)) return undefined
+  return sameScript[0]
+}
+
 export function mergeCloneWithScriptSelections(current: ScenarioFormState, cloned: ScenarioFormState): MergeCloneResult {
   const credentialsCleared: string[] = []
   const appliedOverrideSources = new Set<ScenarioFormGroup>()
+  // The groups the save will request, in order: the author's script and name where kept,
+  // the copy's group elsewhere, then the author's groups beyond the copy's.
+  const requested = [
+    ...cloned.groups.map((clonedGroup, index) => {
+      const authoredGroup = current.groups[index]
+      return authoredGroup?.script_id ? authoredGroup : clonedGroup
+    }),
+    ...current.groups.slice(cloned.groups.length).filter(group => group.script_id),
+  ]
   const groups = cloned.groups.map((clonedGroup, index) => {
     const authoredGroup = current.groups[index]
     if (!authoredGroup?.script_id) {
       appliedOverrideSources.add(clonedGroup)
       return clonedGroup
     }
-    const sameGroup = cloned.groups.find(group => group.script_id === authoredGroup.script_id && group.name === authoredGroup.name)
+    const sameGroup = sourceGroupForRequested(cloned.groups, requested, index)
     const overrideSource = sameGroup ?? (clonedGroup.script_id === authoredGroup.script_id ? clonedGroup : undefined)
     if (overrideSource) appliedOverrideSources.add(overrideSource)
     const parameterOverrides = overrideSource && hasParameterOverrides(overrideSource.parameterOverrides)
@@ -487,7 +524,9 @@ function withFlagOnlyErrorHandlingAsPaths(seed: ScenarioSeedRuntime): ScenarioSe
  * is converted without changing its meaning), the current row's authored
  * iterations, log level, auto transactions, error-handling flags and browser
  * settings carry over where the seed leaves them unset, and pacing and think
- * time fragments replace their whole section, as they do in a v1 row.
+ * time fragments of a different type replace their whole section, as they do in a v1 row
+ * (a pacing fragment of the row's own effective type is written leaf by leaf, so a row
+ * listing only pacing.type keeps inheriting the rest of the section).
  */
 function seededPartialScenarioRuntime(current: RuntimeSettingsOverride | undefined, seed: ScenarioSeedRuntime): RuntimeSettingsOverride | undefined {
   const currentDraft = runtimeDraftFromOverride(current)
@@ -505,9 +544,16 @@ function seededPartialScenarioRuntime(current: RuntimeSettingsOverride | undefin
     }
   }
   if (seed.pacing?.type) {
-    const pacing = overrideFieldValue(draft, 'pacing') as RuntimeSettingsOverride['pacing'] | undefined
-    const sameType = pacing?.type === seed.pacing.type
-    draft = setOverrideField(draft, 'pacing', { ...(sameType ? pacing : {}), ...seed.pacing, type: seed.pacing.type })
+    // The row's own effective pacing, whether it lists the section whole or only leaves in it.
+    const pacing = effectiveRuntimeSection<RuntimeSettingsOverride['pacing']>('pacing', [draft])
+    if (pacing?.type === seed.pacing.type) {
+      // Same type: write only the leaves the seed supplies, so a row that lists only
+      // pacing.type (and inherits the script's interval) is not widened to the whole section.
+      const leaves = Object.fromEntries(Object.entries(seed.pacing).filter(([, value]) => value !== undefined))
+      draft = applyRuntimeOverrideEdit(draft, 'pacing', leaves)
+    } else {
+      draft = setOverrideField(draft, 'pacing', { ...seed.pacing, type: seed.pacing.type })
+    }
   }
   const thinkTimeType = canonicalThinkTimeType(seed.think_time?.type)
   if (seed.think_time && thinkTimeType) {

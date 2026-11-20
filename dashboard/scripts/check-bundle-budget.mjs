@@ -327,13 +327,20 @@ const mib = (value) => value * 1024 * 1024
 // JS to 11.00 MiB raw / 3.22 MiB gzip and aggregate CSS to 1168 KiB raw /
 // 216 KiB gzip (~1.5-2% headroom), leaving every per-asset, route, and startup
 // guard unchanged.
+//
+// 2026-11-19 review-fix pass (fixes for the #353-#396 review findings): main
+// 0415b9ce4 measured JS 10.99 MiB raw / 3.20 MiB gzip; the fixes (bound-value
+// name policy port, credential-name narrowing parity, staged-edit validation,
+// re-plan in the retention confirmation, and similar) add ~20 KiB raw and land
+// at 11.01 MiB / 3.21 MiB. Move only the aggregate JS limits to 11.10 MiB raw /
+// 3.25 MiB gzip; every per-asset, route and startup guard stays unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.0),
-    maxTotalGzipBytes: mib(3.22),
+    maxTotalBytes: mib(11.1),
+    maxTotalGzipBytes: mib(3.25),
   }),
   '.css': Object.freeze({
     label: 'CSS',

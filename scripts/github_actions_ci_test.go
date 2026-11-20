@@ -293,9 +293,49 @@ func TestWorkflowPolicyRejectsForkRunnerRegressions(t *testing.T) {
 			wantMessage: "skip fork pull requests",
 		},
 		{
-			name:        "local-covered lane loses non-PR guard",
-			workflow:    strings.Replace(workflow, "    if: github.event_name != 'pull_request'\n", "", 1),
-			wantMessage: "skip pull requests (including fork pull requests) for locally verified lanes",
+			name:        "local-covered lane loses pr-scope guard",
+			workflow:    strings.Replace(workflow, "    if: needs.pr-scope.outputs.full-ci == 'true'\n", "", 1),
+			wantMessage: "skip pull requests (including fork pull requests) for locally verified lanes unless pr-scope selects full CI",
+		},
+		{
+			name:        "local-covered lane returns to the unconditional PR skip",
+			workflow:    strings.Replace(workflow, "    if: needs.pr-scope.outputs.full-ci == 'true'\n", "    if: github.event_name != 'pull_request'\n", 1),
+			wantMessage: "unless pr-scope selects full CI",
+		},
+		{
+			name:        "local-covered lane loses pr-scope dependency",
+			workflow:    strings.Replace(workflow, "  go-quality:\n    name: Go quality and generated artifacts\n    needs: pr-scope\n", "  go-quality:\n    name: Go quality and generated artifacts\n", 1),
+			wantMessage: "job 'go-quality' must depend on the pr-scope lane selection",
+		},
+		{
+			name:        "pr-scope loses the bot rule",
+			workflow:    strings.Replace(workflow, `if [[ "${PR_AUTHOR_TYPE}" == "Bot" ]]; then`, `if [[ "${PR_AUTHOR_TYPE}" == "Robot" ]]; then`, 1),
+			wantMessage: "pr-scope is missing full-lane selection marker",
+		},
+		{
+			name:        "pr-scope loses the dependency manifest rule",
+			workflow:    strings.Replace(workflow, "go.mod|go.sum|package-lock.json|*/package-lock.json)", "go.mod|go.sum)", 1),
+			wantMessage: "pr-scope is missing full-lane selection marker",
+		},
+		{
+			name:        "pr-scope runs for fork pull requests",
+			workflow:    strings.Replace(workflow, "    # expects them. Every non-pull-request event runs the full lanes.\n"+fullGuard, "    # expects them. Every non-pull-request event runs the full lanes.\n    if: always()\n", 1),
+			wantMessage: "job 'pr-scope' must skip fork pull requests",
+		},
+		{
+			name:        "go-tests matrix ignores pr-scope",
+			workflow:    strings.Replace(workflow, "fromJSON(needs.pr-scope.outputs.full-ci != 'true' && ", "fromJSON(github.event_name == 'pull_request' && ", 1),
+			wantMessage: "go-tests must select the slim race-only matrix only when pr-scope keeps the pull request slim",
+		},
+		{
+			name:        "go-tests step gates full work on the event name",
+			workflow:    strings.Replace(workflow, "        if: matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'\n", "        if: matrix.lane == 'race' && github.event_name != 'pull_request'\n", 1),
+			wantMessage: "go-tests steps must gate full-lane work on needs.pr-scope.outputs.full-ci",
+		},
+		{
+			name:        "required ignores the pr-scope selection",
+			workflow:    strings.Replace(workflow, "          PR_FULL_CI: ${{ needs.pr-scope.outputs.full-ci }}\n", "", 1),
+			wantMessage: "event-specific fork aggregation marker 'PR_FULL_CI",
 		},
 		{
 			name: "fork static loses changed-path boundary",
@@ -524,6 +564,8 @@ func runGit(t *testing.T, directory string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", args...)
 	command.Dir = directory
+	// Resolve the repository from directory, never from an inherited GIT_DIR.
+	command.Env = withoutGitRepositoryEnv(os.Environ())
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
@@ -567,14 +609,14 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 	script := strings.Join(scriptLines, "\n")
 
 	prEnvJobs := []string{
-		"workflow-policy", "go-tests", "containers", "dependency-review", "codeql",
+		"pr-scope", "workflow-policy", "go-tests", "containers", "dependency-review", "codeql",
 	}
 	prLocalJobs := []string{
 		"go-quality", "content-concurrency", "build", "protocol-tags",
 		"dashboard", "deployment-artifacts", "govulncheck",
 	}
 	fullJobs := []string{
-		"workflow-policy", "go-quality", "go-tests", "content-concurrency", "build", "protocol-tags",
+		"pr-scope", "workflow-policy", "go-quality", "go-tests", "content-concurrency", "build", "protocol-tags",
 		"dashboard", "deployment-artifacts", "containers", "govulncheck", "codeql",
 	}
 	results := func(defaultResult string) map[string]map[string]string {
@@ -608,14 +650,34 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 	forkRanFullLane := results("skipped")
 	forkRanFullLane["fork-static"]["result"] = "success"
 	forkRanFullLane["build"]["result"] = "success"
+	// A bot-authored or dependency-manifest pull request (pr-scope full-ci)
+	// runs every full lane plus dependency review.
+	fullCIPR := results("success")
+	fullCIPR["fork-static"]["result"] = "skipped"
+	fullCIPR["ghes-fork-block"]["result"] = "skipped"
+	fullCIPRSkippedLocalLane := results("success")
+	fullCIPRSkippedLocalLane["fork-static"]["result"] = "skipped"
+	fullCIPRSkippedLocalLane["ghes-fork-block"]["result"] = "skipped"
+	fullCIPRSkippedLocalLane["dashboard"]["result"] = "skipped"
+	failedScope := results("skipped")
+	for _, job := range prEnvJobs {
+		failedScope[job]["result"] = "success"
+	}
+	failedScope["pr-scope"]["result"] = "failure"
 
 	tests := []struct {
 		name        string
 		isPR        bool
 		isUntrusted bool
+		prFullCI    string
 		results     map[string]map[string]string
 		wantSuccess bool
 	}{
+		{name: "bot or dependency pull request runs every full lane", isPR: true, prFullCI: "true", results: fullCIPR, wantSuccess: true},
+		{name: "bot or dependency pull request cannot pass on the slim lanes", isPR: true, prFullCI: "true", results: sameRepoPR},
+		{name: "bot or dependency pull request cannot hide a skipped local-covered lane", isPR: true, prFullCI: "true", results: fullCIPRSkippedLocalLane},
+		{name: "slim pull request with explicit false scope", isPR: true, prFullCI: "false", results: sameRepoPR, wantSuccess: true},
+		{name: "pull request cannot pass when pr-scope failed", isPR: true, results: failedScope},
 		{name: "GitHub.com fork static only", isPR: true, isUntrusted: true, results: fork, wantSuccess: true},
 		{name: "same repository pull request environment-only CI", isPR: true, results: sameRepoPR, wantSuccess: true},
 		{name: "main push full CI", results: mainPush, wantSuccess: true},
@@ -635,6 +697,7 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 				os.Environ(),
 				"IS_PULL_REQUEST="+strconv.FormatBool(test.isPR),
 				"IS_UNTRUSTED_PR="+strconv.FormatBool(test.isUntrusted),
+				"PR_FULL_CI="+test.prFullCI,
 				"JOB_RESULTS="+string(encoded),
 			)
 			output, commandErr := command.CombinedOutput()
@@ -643,6 +706,107 @@ func TestRequiredAggregationEnforcesEventSpecificResults(t *testing.T) {
 			}
 			if !test.wantSuccess && commandErr == nil {
 				t.Fatalf("invalid aggregation passed:\n%s", output)
+			}
+		})
+	}
+}
+
+// Pull requests normally skip the host-portable lanes because the author's
+// pre-push hook ran them. Bot-authored pull requests (Dependabot) never run
+// that hook, and a go.mod, go.sum or package-lock.json change can break any
+// package, so pr-scope must select the full lanes for both.
+func TestPRScopeSelectsFullLanesForBotsAndDependencyManifests(t *testing.T) {
+	content, err := os.ReadFile("../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read CI workflow: %v", err)
+	}
+	script := workflowStepRunScript(t, string(content), "Select full or slim pull request lanes")
+
+	tests := []struct {
+		name       string
+		isPR       bool
+		authorType string
+		changed    []string
+		// mainChanged lands on main after the branch point; the PR does not
+		// change it, so it must not select the full lanes.
+		mainChanged []string
+		wantFullCI  string
+	}{
+		{name: "push or merge group", isPR: false, changed: []string{"pkg/example/a.go"}, wantFullCI: "true"},
+		{name: "developer source change", isPR: true, authorType: "User", changed: []string{"pkg/example/a.go", "dashboard/src/App.tsx"}, wantFullCI: "false"},
+		{name: "bot source change", isPR: true, authorType: "Bot", changed: []string{"pkg/example/a.go"}, wantFullCI: "true"},
+		{name: "bot workflow-only change", isPR: true, authorType: "Bot", changed: []string{".github/workflows/ci.yml"}, wantFullCI: "true"},
+		{name: "developer go.mod change", isPR: true, authorType: "User", changed: []string{"go.mod"}, wantFullCI: "true"},
+		{name: "developer go.sum change", isPR: true, authorType: "User", changed: []string{"go.sum"}, wantFullCI: "true"},
+		{name: "developer dashboard lockfile change", isPR: true, authorType: "User", changed: []string{"dashboard/package-lock.json"}, wantFullCI: "true"},
+		{name: "developer nested lockfile change", isPR: true, authorType: "User", changed: []string{"deployments/azure/appservice/package-lock.json"}, wantFullCI: "true"},
+		{name: "developer package.json without lockfile", isPR: true, authorType: "User", changed: []string{"dashboard/package.json"}, wantFullCI: "false"},
+		{name: "base branch dependency change is not the PR's", isPR: true, authorType: "User", changed: []string{"pkg/example/a.go"}, mainChanged: []string{"go.sum"}, wantFullCI: "false"},
+	}
+
+	write := func(t *testing.T, repository, rel, body string) {
+		t.Helper()
+		path := filepath.Join(repository, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repository := t.TempDir()
+			runGit(t, repository, "init", "-b", "main")
+			runGit(t, repository, "config", "user.email", "ci@example.invalid")
+			runGit(t, repository, "config", "user.name", "CI")
+			for _, rel := range []string{"README.md", "go.mod", "go.sum", "dashboard/package.json", "dashboard/package-lock.json", "pkg/example/a.go"} {
+				write(t, repository, rel, "base "+rel+"\n")
+			}
+			runGit(t, repository, "add", ".")
+			runGit(t, repository, "commit", "-m", "base")
+
+			runGit(t, repository, "checkout", "-b", "feature")
+			for _, rel := range test.changed {
+				write(t, repository, rel, "changed "+rel+"\n")
+			}
+			runGit(t, repository, "add", "-A")
+			runGit(t, repository, "commit", "-m", "change")
+			head := strings.TrimSpace(runGit(t, repository, "rev-parse", "HEAD"))
+
+			runGit(t, repository, "checkout", "main")
+			for _, rel := range test.mainChanged {
+				write(t, repository, rel, "main moved "+rel+"\n")
+			}
+			if len(test.mainChanged) > 0 {
+				runGit(t, repository, "add", "-A")
+				runGit(t, repository, "commit", "-m", "main moves on")
+			}
+			base := strings.TrimSpace(runGit(t, repository, "rev-parse", "HEAD"))
+
+			outputFile := filepath.Join(t.TempDir(), "github-output")
+			env := []string{
+				"IS_PULL_REQUEST=" + strconv.FormatBool(test.isPR),
+				"PR_AUTHOR_TYPE=" + test.authorType,
+				"GITHUB_OUTPUT=" + outputFile,
+			}
+			if test.isPR {
+				env = append(env, "BASE_SHA="+base, "HEAD_SHA="+head)
+			}
+			command := exec.Command("bash", "-c", script)
+			command.Dir = repository
+			command.Env = append(withoutGitRepositoryEnv(os.Environ()), env...)
+			output, commandErr := command.CombinedOutput()
+			if commandErr != nil {
+				t.Fatalf("pr-scope script failed: %v\n%s", commandErr, output)
+			}
+			recorded, err := os.ReadFile(outputFile)
+			if err != nil {
+				t.Fatalf("pr-scope wrote no step output: %v\n%s", err, output)
+			}
+			if got, want := strings.TrimSpace(string(recorded)), "full-ci="+test.wantFullCI; got != want {
+				t.Fatalf("pr-scope output = %q, want %q\n%s", got, want, output)
 			}
 		})
 	}

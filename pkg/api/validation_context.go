@@ -267,39 +267,52 @@ var errSecretResolutionInconsistent = errors.New("a managed secret store holds a
 // value: either way the secret is not known to be unconfigured. A Key Vault
 // fallback reports no errors to recheck, so its outage still reads as
 // unavailable.
+//
+// A bound value key (NAME:field) is re-read as the resolver reads it: the
+// first layer holding a usable NAME row answers, and that row lacking the
+// field is a genuine miss (not a failure), never a later layer's field.
 func (s *Server) secretProviderFailure(ctx context.Context, binding scriptSecretBinding, names []string) error {
 	tr := s.runner
 	if tr == nil || len(names) == 0 || binding.Refused {
 		return nil
 	}
-	type lookup func(context.Context, string) (string, error)
+	type lookup func(context.Context, string) (string, secretstore.Metadata, error)
 	lookups := make([]lookup, 0, 2)
 	if binding.ApplicationID != "" && tr.applicationSecretStore != nil {
 		scope := storage.ApplicationSecretScopeID(binding.ApplicationID)
-		lookups = append(lookups, func(ctx context.Context, name string) (string, error) {
-			value, _, err := tr.applicationSecretStore.Get(ctx, scope, name)
-			return value, err
+		lookups = append(lookups, func(ctx context.Context, name string) (string, secretstore.Metadata, error) {
+			return tr.applicationSecretStore.Get(ctx, scope, name)
 		})
 	}
 	if projectID := binding.ProjectID; tr.projectSecretStore != nil && strings.TrimSpace(projectID) != "" {
-		lookups = append(lookups, func(ctx context.Context, name string) (string, error) {
-			value, _, err := tr.projectSecretStore.Get(ctx, projectID, name)
-			return value, err
+		lookups = append(lookups, func(ctx context.Context, name string) (string, secretstore.Metadata, error) {
+			return tr.projectSecretStore.Get(ctx, projectID, name)
 		})
 	}
 	budget, cancel := engine.WithSecretResolutionBudget(ctx)
 	defer cancel()
 	for _, name := range names {
+		spelled, field, bound := strings.TrimSpace(name), "", false
+		if _, parsedField, isBound, err := engine.ParseSecretReferenceKey(spelled); err == nil && isBound {
+			// Stores are asked with the name as the script spells it, as the
+			// resolver asks them.
+			spelled, field, bound = strings.TrimSpace(spelled[:strings.LastIndex(spelled, ":")]), parsedField, true
+		}
 		for _, get := range lookups {
 			lookupCtx, lookupCancel := context.WithTimeout(budget, 5*time.Second)
-			value, err := get(lookupCtx, name)
+			value, metadata, err := get(lookupCtx, spelled)
 			lookupCancel()
-			switch {
-			case err == nil && engine.IsUsableResolvedSecretValue(value):
-				return errSecretResolutionInconsistent
-			case err != nil && !errors.Is(err, secretstore.ErrNotFound):
+			if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
 				return err
 			}
+			if err != nil || !engine.IsUsableResolvedSecretValue(value) {
+				continue
+			}
+			if !bound || metadata.HasBoundValue(field) {
+				return errSecretResolutionInconsistent
+			}
+			// The row that answers NAME lacks the field: a genuine miss.
+			break
 		}
 	}
 	return nil

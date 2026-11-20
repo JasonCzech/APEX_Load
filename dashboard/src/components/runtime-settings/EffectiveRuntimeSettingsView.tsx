@@ -2,7 +2,7 @@ import './EffectiveRuntimeSettingsView.css'
 import { createElement, useId, useState, type ReactNode } from 'react'
 import { formatScriptProtocolLabel } from '../runtimeProtocolCapabilities'
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigGroupLabel } from '../../types/generated/runtimeConfigCatalog'
-import { effectiveRuntimeValue } from '../runtimeSettingsModel'
+import { effectiveRuntimeValue, prepareRuntimeRows, resolveRuntimeRowsValue } from '../runtimeSettingsModel'
 import { CANONICAL_RUNTIME_GROUP_IDS, catalogProtocolName, type CanonicalRuntimeGroupId } from './canonicalRuntimeTaxonomy'
 import {
   effectiveRuntimeFieldLabel,
@@ -141,9 +141,25 @@ function GroupHeading({ group }: { group: EffectiveRuntimeGroupSource }) {
 
 const NO_OVERRIDES = "No group or scenario runtime overrides. This group runs with its script's runtime settings."
 
-/** The value a setting no override row lists runs with: the script's when the surface has it, else the catalog default. */
-function unlistedEntry(path: string, group: EffectiveRuntimeGroupSource): EffectiveRuntimeEntry {
+const ROW_PROVENANCE: readonly RuntimeValueProvenance[] = ['group_override', 'scenario_default']
+
+/**
+ * The value a setting the summary does not list runs with. A row that covers
+ * it (a section the group or run row replaces whole, leaving it unset) decides
+ * it first, so the script's value, which did not apply, is never shown; else
+ * the script's when the surface has it, else the catalog default.
+ */
+function unlistedEntry(path: string, group: EffectiveRuntimeGroupSource, scenarioRow?: StoredRuntimeRow): EffectiveRuntimeEntry {
   const label = effectiveRuntimeFieldLabel(path)
+  const fromRows = resolveRuntimeRowsValue(path, prepareRuntimeRows([group.row ?? undefined, scenarioRow ?? undefined]), group.scriptConfig)
+  if (fromRows.index >= 0) {
+    const provenance = ROW_PROVENANCE[fromRows.index]
+    if (fromRows.value !== undefined && fromRows.value !== null && fromRows.value !== '') {
+      return { path, label, kind: 'value', text: formatEffectiveRuntimeValue(path, fromRows.value), provenance }
+    }
+    const fallback = engineDefault(path)
+    return { path, label, kind: 'value', text: fallback === undefined ? 'Not set' : `Not set; engine default ${formatEffectiveRuntimeValue(path, fallback)}`, provenance }
+  }
   if (group.scriptConfig) {
     const script = effectiveRuntimeValue(path, { script: group.scriptConfig })
     if (script.value !== undefined && script.value !== null && script.value !== '') {
@@ -166,12 +182,17 @@ function engineDefault(path: string): unknown {
 const UNRECORDED_SCRIPT_NOTE = "This run recorded its overrides, not its script's values. A setting without an override ran with the script's value, or with the engine default when the script sets none."
 
 
-/** The summary with every setting of the group's protocol added, each under its canonical group with its source. */
-function withEverySetting(summary: EffectiveRuntimeSummary, group: EffectiveRuntimeGroupSource): EffectiveRuntimeCategory[] {
-  const listed = new Set(summary.categories.flatMap(category => category.entries.map(entry => entry.path)))
+/**
+ * The shown categories with every other setting of the group's protocol
+ * added, each under its canonical group with its source. `full` is the
+ * group's whole summary: a setting it lists that the block does not show
+ * (one the shared block or the surface shows) is not added again.
+ */
+function withEverySetting(shown: readonly EffectiveRuntimeCategory[], full: EffectiveRuntimeSummary, group: EffectiveRuntimeGroupSource, scenarioRow?: StoredRuntimeRow): EffectiveRuntimeCategory[] {
+  const listed = new Set(full.categories.flatMap(category => category.entries.map(entry => entry.path)))
   // Catalog rows name the protocol family (http/2, https and HTTP read http rows).
   const protocol = group.protocol?.trim() ? catalogProtocolName(group.protocol) : undefined
-  const categories = new Map<string, EffectiveRuntimeCategory>(summary.categories.map(category => [category.id, { ...category, entries: [...category.entries] }]))
+  const categories = new Map<string, EffectiveRuntimeCategory>(shown.map(category => [category.id, { ...category, entries: [...category.entries] }]))
   for (const field of RUNTIME_CONFIG_FIELDS) {
     if (!field.scopes.includes('scenario') || field.secret) continue
     if (protocol && !field.protocols.includes('*') && !field.protocols.includes(protocol)) continue
@@ -179,7 +200,7 @@ function withEverySetting(summary: EffectiveRuntimeSummary, group: EffectiveRunt
     if (listed.has(path)) continue
     const id = field.group as CanonicalRuntimeGroupId
     const category = categories.get(id) ?? { id, label: runtimeConfigGroupLabel(id), entries: [] }
-    category.entries.push(unlistedEntry(path, group))
+    category.entries.push(unlistedEntry(path, group, scenarioRow))
     categories.set(id, category)
   }
   const order = [...CANONICAL_RUNTIME_GROUP_IDS, 'other']
@@ -230,7 +251,7 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowL
       {groups.map((group, index) => {
         const summary = summaries[index]
         const listed = shared ? withoutShared(summary, shared.keys) : summary.categories
-        const categories = showAll ? withEverySetting({ ...summary, categories: listed }, group) : listed
+        const categories = showAll ? withEverySetting(listed, fullSummaries[index], group, scenarioRow) : listed
         const body = showAll ? (
           <Categories categories={categories} groupName={group.name || undefined} level={categoryLevel} scenarioRowLabel={scenarioRowLabel} />
         ) : (

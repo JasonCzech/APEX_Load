@@ -33,20 +33,55 @@ export interface AgentChatTurn {
 }
 
 export const AGENT_MAX_MESSAGE_CHARS = 4000
+// The server's limits count UTF-8 bytes: 4000 per message (history turns
+// included) and 32 KiB of history, which this stays under.
+export const AGENT_MAX_MESSAGE_BYTES = 4000
 const MAX_HISTORY_TURNS = 20
 const MAX_HISTORY_BYTES = 30_000
 
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null
+
+/** The UTF-8 length of a message, as the server measures it. */
+export function agentMessageByteLength(text: string): number {
+  if (utf8Encoder) return utf8Encoder.encode(text).length
+  let bytes = 0
+  for (const char of text) {
+    const code = char.codePointAt(0) || 0
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+  }
+  return bytes
+}
+
+// The longest prefix of `text` within `maxBytes` UTF-8 bytes, never cutting a
+// character (or a surrogate pair) in two.
+function utf8Prefix(text: string, maxBytes: number): string {
+  let bytes = 0
+  let end = 0
+  for (const char of text) {
+    const size = agentMessageByteLength(char)
+    if (bytes + size > maxBytes) break
+    bytes += size
+    end += char.length
+  }
+  return text.slice(0, end)
+}
+
 function boundAgentHistory(turns: AgentChatTurn[]): AIAgentChatHistoryMessage[] {
-  const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null
-  const byteLen = (s: string) => (encoder ? encoder.encode(s).length : s.length * 3)
   const kept: AIAgentChatHistoryMessage[] = []
   let totalBytes = 0
 
   for (let i = turns.length - 1; i >= 0 && kept.length < MAX_HISTORY_TURNS; i -= 1) {
-    const content = turns[i].content.trim()
+    let content = turns[i].content.trim()
     if (!content) continue
-    const size = byteLen(content)
-    if (size > AGENT_MAX_MESSAGE_CHARS || totalBytes + size > MAX_HISTORY_BYTES) {
+    let size = agentMessageByteLength(content)
+    // A long turn (a model reply over the limit is common) is sent as its
+    // opening, so it never costs the turns before it.
+    if (size > AGENT_MAX_MESSAGE_BYTES) {
+      content = utf8Prefix(content, AGENT_MAX_MESSAGE_BYTES).trim()
+      if (!content) continue
+      size = agentMessageByteLength(content)
+    }
+    if (totalBytes + size > MAX_HISTORY_BYTES) {
       break
     }
     totalBytes += size
@@ -211,6 +246,13 @@ export function useScriptCompanionAgentSession(resetKey: string, projectId?: str
   }: SendScriptCompanionMessageArgs) => {
     const trimmed = composerTextRef.current.trim()
     if (!trimmed || inFlightControllerRef.current || sending || !composerReady) return
+    // The server refuses a message over 4000 bytes; a non-ASCII message can
+    // be that long well under 4000 characters. It stays in the composer to
+    // be shortened, and never joins the conversation.
+    if (agentMessageByteLength(trimmed) > AGENT_MAX_MESSAGE_BYTES) {
+      setChatError(`The message is too long: at most ${AGENT_MAX_MESSAGE_BYTES} bytes (${agentMessageByteLength(trimmed)} now). Shorten it and send again.`)
+      return
+    }
 
     const requestGeneration = scopeGenerationRef.current
     const history = boundAgentHistory(turns)

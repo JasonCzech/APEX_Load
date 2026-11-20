@@ -115,6 +115,22 @@ export function formatScriptJson(script: ScriptDefinition): string {
   return JSON.stringify({ script }, null, 2)
 }
 
+const formattedScriptJsonByObject = new WeakMap<ScriptDefinition, string>()
+
+/**
+ * formatScriptJson(script), worked out once per script object: a caller that
+ * compares the same (possibly multi-MB) document on every render serializes
+ * it only the first time. `formatted` is that text when the caller has it.
+ */
+export function formatScriptJsonOnce(script: ScriptDefinition, formatted?: string): string {
+  let text = formattedScriptJsonByObject.get(script)
+  if (text === undefined) {
+    text = formatted ?? formatScriptJson(script)
+    formattedScriptJsonByObject.set(script, text)
+  }
+  return text
+}
+
 export function parseScriptJsonDraft(text: string): JsonDraftParseResult {
   if (!text.trim()) {
     return { ok: false, message: 'Script JSON is empty.' }

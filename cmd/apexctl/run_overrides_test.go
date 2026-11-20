@@ -940,6 +940,7 @@ func TestRunTestWarnsAboutUnknownAndUnvaluedOverrideFields(t *testing.T) {
 		{name: "unknown field refused before upload", flags: []string{"--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeUsageOrConfiguration, wantStderr: []string{"http.request_timeout, thinktime"}},
 		{name: "unknown fields allowed", flags: []string{"--allow-unknown-runtime-overrides", "--runtime-overrides", `{"thinktime":{"type":"none"},"http":{"request_timeout":5000}}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"field thinktime is not one this apexctl knows", "field http.request_timeout is not one this apexctl knows", "a controller that does not know it refuses the run (exit 2)"}},
 		{name: "listed field with no value", flags: []string{"--runtime-overrides", `{"override_fields":["think_time.type"]}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"override_fields lists think_time.type, which the runtime overrides give no value; the run clears it"}},
+		{name: "listed websocket.reconnect with no value", flags: []string{"--runtime-overrides", `{"override_fields":["config.websocket.reconnect"]}`}, wantCode: exitCodeControllerOrTransport, wantRequest: true, wantStderr: []string{"override_fields lists websocket.reconnect, which the runtime overrides give no value; the run turns WebSocket reconnect off"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1279,5 +1280,61 @@ func TestRuntimeOverrideRedactedMapKeyValuesAreRefusedBeforeUpload(t *testing.T)
 	}
 	if _, err := parseRuntimeOverridesJSON([]byte(`{"override_fields":["kafka.properties.Sasl.Jaas.Config"],"kafka":{"properties":{"Sasl.Jaas.Config":"[REDACTED]"}}}`)); err != nil {
 		t.Errorf("a bare [REDACTED] JAAS config: err = %v, want a plain value", err)
+	}
+}
+
+// TestRunTestReportsIgnoredRuntimeOverrideFields drives `apexctl run --api`
+// in a child process. The controller accepts the create (201) and names, in
+// ignored_runtime_fields, the value the partial row held at a path its
+// override_fields do not list (the docs/RUNTIME_SETTINGS_PARITY.md example).
+// apexctl warns about each path once and still starts the run.
+func TestRunTestReportsIgnoredRuntimeOverrideFields(t *testing.T) {
+	if raw := os.Getenv("APEXLOAD_TEST_RUN_IGNORED_RUNTIME_FIELDS_ARGS"); raw != "" {
+		var args []string
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatalf("child args: %v", err)
+		}
+		os.Args = append([]string{"apexctl", "run"}, args...)
+		runTest()
+		return
+	}
+	const ignored = "runtime_settings.http.request_timeout_ms"
+	creates, starts := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/dsl/config-catalog":
+			_, _ = w.Write([]byte(`{"capabilities":["runtime_overrides_partial"]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scripts":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"script-1"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tests":
+			creates++
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"t1","status":"pending","runtime_settings":{"override_fields":["think_time.type"],"think_time":{"type":"none"}},"ignored_runtime_fields":["` + ignored + `","` + ignored + `"]}`))
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/tests/t1"):
+			starts++
+			http.Error(w, "stop", http.StatusInternalServerError)
+		default:
+			http.Error(w, "stop", http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+
+	script := writeTempScript(t, `{"name":"overrides","protocol":"http","config":{"base_url":"https://example.com"},"actions":[{"name":"home","type":"request","method":"GET","target":"/"}]}`)
+	overrides := `{"override_fields":["think_time.type"],"think_time":{"type":"none"},"http":{"request_timeout_ms":5000}}`
+	args, _ := json.Marshal([]string{"--api", server.URL, "--script", script, "--vusers", "1", "--duration", "1s", "--format", "text", "--runtime-overrides", overrides})
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRunTestReportsIgnoredRuntimeOverrideFields$")
+	cmd.Env = append(os.Environ(), "APEXLOAD_TEST_RUN_IGNORED_RUNTIME_FIELDS_ARGS="+string(args), "APEXLOAD_API_KEY=", "APEXLOAD_BEARER_TOKEN=")
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	_ = cmd.Run()
+	if creates != 1 || starts == 0 {
+		t.Fatalf("creates = %d, start-stage requests = %d, want the created run started\nstdout: %s\nstderr: %s", creates, starts, stdout.String(), stderr.String())
+	}
+	want := "warning: the controller ignored the --runtime-overrides value at " + ignored
+	if got := strings.Count(stderr.String(), want); got != 1 {
+		t.Fatalf("stderr reports %q %d times, want once:\n%s", want, got, stderr.String())
 	}
 }
