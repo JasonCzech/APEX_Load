@@ -169,6 +169,9 @@ test('Settings search reveals and focuses each matching personal control', async
   }
   await page.goto(`/#/access?setting=authentication&${scopeQuery(workspace)}`)
   await expect(page.getByRole('heading', { name: 'Authentication', exact: true })).toBeVisible()
+  const expandAccess = page.getByRole('button', { name: 'Expand Access navigation' })
+  await expect(expandAccess).toBeVisible()
+  await expandAccess.click()
   await expect(page.getByRole('navigation', { name: 'Access administration' })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()

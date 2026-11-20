@@ -129,6 +129,8 @@ describe('FeatureAccessPanel', () => {
     const featureRows = () => Array.from(container.querySelectorAll('table.access-data-table tbody tr')).map(row => row.querySelector('.feature-access-name')?.textContent)
     expect(featureRows()).toEqual(['Postman'])
 
+    const searchForm = container.querySelector<HTMLFormElement>('form[role="search"]')
+    expect(searchForm?.getAttribute('aria-label')).toBe('Search and filter domain features')
     const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Filter domain features"]')
     await act(async () => {
       if (filter) {
@@ -145,6 +147,13 @@ describe('FeatureAccessPanel', () => {
       root.render(<FeatureAccessPanel domains={[{ id: 'domain-a', name: 'Domain A', created_at: '', updated_at: '' }]} />)
     })
     await flush()
+
+    const tableWrap = container.querySelector<HTMLElement>('.access-table-wrap')
+    expect(tableWrap?.getAttribute('tabindex')).toBe('0')
+    expect(tableWrap?.getAttribute('role')).toBe('region')
+    const captionId = tableWrap?.getAttribute('aria-labelledby')
+    expect(captionId).toBeTruthy()
+    expect(document.getElementById(captionId!)?.textContent).toBe('Domain features')
 
     const table = container.querySelector('.access-table-wrap > table.access-data-table')
     expect(table).not.toBeNull()

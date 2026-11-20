@@ -273,6 +273,34 @@ describe('KeyboardShortcutProvider', () => {
     expect(document.body.textContent).not.toContain('Keyboard Shortcuts')
   })
 
+  it('suppresses global shortcuts while a native open dialog element is active', async () => {
+    const onNavigate = vi.fn()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <Publisher shortcuts={[{ id: 'dashboard', label: 'Dashboard', keys: 'g d', onTrigger: onNavigate }]} />
+          <dialog open aria-label="Issued API key">
+            <button type="button">Copy key</button>
+          </dialog>
+        </KeyboardShortcutProvider>,
+      )
+    })
+
+    const copyButton = container.querySelector('button')!
+    copyButton.focus()
+
+    await act(async () => {
+      copyButton.dispatchEvent(keyboardEvent('g'))
+      copyButton.dispatchEvent(keyboardEvent('d'))
+      copyButton.dispatchEvent(keyboardEvent('?', { shiftKey: true }))
+      copyButton.dispatchEvent(keyboardEvent('k', { metaKey: true }))
+    })
+
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[aria-label="Command palette"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('Keyboard Shortcuts')
+  })
+
   it('still lets Cmd+K toggle the command palette closed when the palette itself is open', async () => {
     await act(async () => {
       root.render(

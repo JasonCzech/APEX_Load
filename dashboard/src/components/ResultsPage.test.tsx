@@ -1367,7 +1367,7 @@ describe('ResultsPage', () => {
       .find(button => button.textContent?.includes('Source'))
     const startedSortButton = Array.from(container.querySelectorAll<HTMLButtonElement>('.library-source-table thead th.sortable > button'))
       .find(button => button.textContent?.includes('Started'))
-    expect(sourceSortButton?.closest('th')?.getAttribute('aria-sort')).toBe('none')
+    expect(sourceSortButton?.closest('th')?.getAttribute('aria-sort')).toBeNull()
     expect(startedSortButton?.closest('th')?.getAttribute('aria-sort')).toBe('descending')
     await act(async () => {
       sourceSortButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

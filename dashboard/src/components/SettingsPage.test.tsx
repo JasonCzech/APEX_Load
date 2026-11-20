@@ -821,7 +821,7 @@ describe('SettingsPage', () => {
     expect(container.querySelector<HTMLElement>('#settings-section-feature-access')?.hidden).toBe(false)
     expect(container.querySelector<HTMLElement>('#settings-section-general')?.hidden).toBe(true)
     expect(container.textContent).toContain('Loading feature policy permissions')
-    expect(container.querySelector('nav[aria-label="Access administration"] a[aria-current="page"]')?.textContent).toBe('Domain feature policy')
+    expect(container.querySelector('nav[aria-label="Access administration"] a[aria-current="page"]')?.querySelector('span')?.textContent).toBe('Domain feature policy')
     await act(async () => resolve({enabled:true,authenticated:true,resources:[]}))
     await flushPromises()
     expect(container.querySelector<HTMLElement>('#settings-section-feature-access')?.hidden).toBe(false)

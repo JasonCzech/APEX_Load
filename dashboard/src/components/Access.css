@@ -282,14 +282,6 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger-border) 20%, transparent);
 }
 
-.access-form-grid label .access-field-error {
-  color: var(--danger-text);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
 .access-search-grid {
   grid-template-columns: 1fr;
 }
@@ -586,30 +578,41 @@
   justify-items: end;
 }
 
-.access-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--modal-backdrop);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 220;
-  padding: 24px;
-  backdrop-filter: blur(4px);
-}
-
 .access-issued-modal {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow-md);
-  display: grid;
-  gap: 18px;
-  max-height: calc(100vh - 48px);
-  max-width: 1080px;
+  box-sizing: border-box;
+  color: var(--text-primary);
+  height: fit-content;
+  inset: 0;
+  margin: auto;
+  max-height: calc((100vh - 48px) * var(--dashboard-zoom-inverse, 1));
+  max-height: calc((100dvh - 48px) * var(--dashboard-zoom-inverse, 1));
+  max-width: min(calc(1080px * var(--dashboard-zoom-inverse, 1)), calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
   overflow: auto;
   padding: 26px;
-  width: min(1080px, calc(100vw - 48px));
+  pointer-events: auto;
+  position: fixed;
+  width: min(1080px, calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
+  width: min(1080px, calc((100dvw - 48px) * var(--dashboard-zoom-inverse, 1)));
+}
+
+.access-issued-modal[open] {
+  display: grid;
+  gap: 18px;
+}
+
+.access-issued-modal:modal {
+  overscroll-behavior: contain;
+}
+
+.access-issued-modal::backdrop {
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .access-modal-header {
@@ -640,6 +643,11 @@
   grid-column: 3;
   justify-self: center;
   min-height: 16px;
+}
+
+.access-issued-key-box .access-copy-status.is-error {
+  color: var(--danger-text);
+  font-weight: 700;
 }
 
 .access-issued-key-box code,
@@ -786,6 +794,11 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-primary);
+}
+
+.access-table-wrap:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .access-pagination-toolbar {
@@ -1070,6 +1083,15 @@
 .access-page .ux-form-field { display: flex; flex-direction: column; gap: 8px; }
 .access-page .ux-form-field label { font-size: 12px; color: var(--text-secondary); }
 .access-page .ux-form-field input { min-height: 38px; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary); background: var(--bg-surface); font: inherit; }
+.access-form-grid .ux-form-field { margin-top: 0; gap: 6px; }
+.access-form-grid .ux-form-field > label { color: var(--text-secondary); font-size: 11px; font-weight: 700; letter-spacing: var(--label-tracking, 0.05em); text-transform: var(--label-case, uppercase); }
+.access-form-grid .ux-form-field > .setting-desc { margin: 0; font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+.access-form-grid .ux-form-field input[aria-invalid='true'] { border-color: var(--danger-border); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger-border) 20%, transparent); }
+.access-page .ux-form-field .settings-error-inline { margin: 0; color: var(--danger-text); font-size: 12px; font-weight: 600; }
+.access-page .ux-empty-state { border: 1px dashed var(--border); border-radius: 8px; padding: 18px; display: grid; gap: 5px; }
+.access-page .ux-empty-state.pp-empty-compact { padding: 14px; }
+.access-page .ux-empty-state p { margin: 0; color: var(--text-muted); font-size: 12px; }
+.access-page .ux-empty-state .ux-empty-title { color: var(--text-primary); font-size: 14px; font-weight: 700; }
 .access-chip:focus-visible, .access-page button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .access-chip[aria-pressed="true"]::before { content: '✓ '; }
 .access-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 12px 0; }

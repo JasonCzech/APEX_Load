@@ -260,7 +260,7 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
   }),
   makeAccessFieldHelp({
     key: 'access.users.bindings',
-    label: 'Role Bindings Matrix',
+    label: 'Role bindings matrix',
     destinationId: 'users',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Assigns one or more Global, Domain, Repository, or Project RBAC roles to this user.',
@@ -298,7 +298,7 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
   }),
   makeAccessFieldHelp({
     key: 'access.accounts.name',
-    label: 'Service Account Name',
+    label: 'Service account name',
     destinationId: 'create-account',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Descriptive identifier displayed in service-account tables, audit trails, and access review findings.',
@@ -322,7 +322,7 @@ export const ACCESS_FIELD_HELP: Readonly<Record<string, SettingsFieldHelp>> = Ob
   }),
   makeAccessFieldHelp({
     key: 'access.accounts.contact',
-    label: 'Owner Contact Email',
+    label: 'Owner contact email',
     destinationId: 'create-account',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Email address used during access reviews and rotation escalation for this service account.',

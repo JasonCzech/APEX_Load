@@ -164,4 +164,104 @@ describe('AccessNavigation', () => {
     expect(labels()).not.toContain('Audit & review')
     expect(labels()).toContain('Governance audit')
   })
+
+  it('renders scope pills on Security policy links via aria-labelledby/aria-describedby and manages mobile disclosure state', async () => {
+    const heading = document.createElement('h3')
+    heading.setAttribute('data-access-section-heading', 'accounts')
+    heading.tabIndex = -1
+    document.body.appendChild(heading)
+    try {
+      const onSelectView = vi.fn()
+      await act(async () => root.render(
+        <AccessNavigation
+          currentView="users"
+          onSelectView={onSelectView}
+        />,
+      ))
+
+      const authLink = entries().find(entry => entry.querySelector('span')?.textContent === 'Authentication')
+      expect(authLink?.getAttribute('aria-labelledby')).toBeTruthy()
+      const labelledEl = document.getElementById(authLink!.getAttribute('aria-labelledby')!)
+      expect(labelledEl?.textContent).toBe('Authentication')
+      const describedEl = document.getElementById(authLink!.getAttribute('aria-describedby')!)
+      expect(describedEl?.querySelector('.access-nav-scope')?.textContent).toBe('Deployment')
+
+      const featureLink = entries().find(entry => entry.querySelector('span')?.textContent === 'Domain feature policy')
+      expect(document.getElementById(featureLink!.getAttribute('aria-describedby')!)?.querySelector('.access-nav-scope')?.textContent).toBe('Domain')
+      const redactionLink = entries().find(entry => entry.querySelector('span')?.textContent === 'Project redaction rules')
+      expect(document.getElementById(redactionLink!.getAttribute('aria-describedby')!)?.querySelector('.access-nav-scope')?.textContent).toBe('Project')
+
+      const toggle = container.querySelector<HTMLButtonElement>('.access-browse-button')!
+      const nav = container.querySelector<HTMLElement>('#access-task-navigation')!
+      expect(toggle).toBeTruthy()
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      expect(toggle.getAttribute('aria-controls')).toBe('access-task-navigation')
+      expect(toggle.getAttribute('aria-label')).toBe('Expand Access navigation')
+      expect(nav.classList.contains('is-open')).toBe(false)
+
+      await act(async () => toggle.click())
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(toggle.getAttribute('aria-label')).toBe('Collapse Access navigation')
+      expect(nav.classList.contains('is-open')).toBe(true)
+
+      // Dirty guard canceling view change keeps currentView unchanged and keeps the disclosure drawer open.
+      const accountsBtn = entries().find(entry => entry.querySelector('span')?.textContent === 'Service accounts') as HTMLButtonElement
+      await act(async () => {
+        accountsBtn.focus()
+        accountsBtn.click()
+      })
+      expect(onSelectView).toHaveBeenCalledWith('accounts')
+      expect(nav.classList.contains('is-open')).toBe(true)
+
+      // Escape closes the disclosure drawer and returns focus to the toggle button.
+      await act(async () => {
+        accountsBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(nav.classList.contains('is-open')).toBe(false)
+      expect(document.activeElement).toBe(toggle)
+
+      // Opening and switching to a different view closes the drawer and focuses the destination heading.
+      await act(async () => toggle.click())
+      await act(async () => {
+        accountsBtn.focus()
+        root.render(<AccessNavigation currentView="accounts" onSelectView={onSelectView} />)
+      })
+      await act(async () => {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      })
+      expect(nav.classList.contains('is-open')).toBe(false)
+      expect(document.activeElement).toBe(heading)
+
+      // Clicking Users while on the "onboard" subview triggers navigation without closing prematurely before dirty guard check.
+      const subviewSelect = vi.fn()
+      await act(async () => root.render(<AccessNavigation currentView="onboard" onSelectView={subviewSelect} />))
+      await act(async () => toggle.click())
+      const usersBtn = entries().find(entry => entry.querySelector('span')?.textContent === 'Users') as HTMLButtonElement
+      expect(usersBtn.getAttribute('aria-current')).toBe('page')
+      await act(async () => {
+        usersBtn.focus()
+        usersBtn.click()
+      })
+      expect(subviewSelect).toHaveBeenCalledWith('users')
+      // Because currentView remained "onboard" (e.g., guard canceled), the drawer stays open and focused.
+      expect(nav.classList.contains('is-open')).toBe(true)
+
+      // Clicking the already-active view with no dirty guard collapses the drawer and focuses the section heading.
+      await act(async () => root.render(<AccessNavigation currentView="users" onSelectView={subviewSelect} />))
+      await act(async () => toggle.click())
+      expect(nav.classList.contains('is-open')).toBe(true)
+      const activeUsersBtn = entries().find(entry => entry.querySelector('span')?.textContent === 'Users') as HTMLButtonElement
+      await act(async () => {
+        activeUsersBtn.focus()
+        activeUsersBtn.click()
+      })
+      await act(async () => {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      })
+      expect(nav.classList.contains('is-open')).toBe(false)
+      expect(document.activeElement).toBe(heading)
+    } finally {
+      heading.remove()
+    }
+  })
 })

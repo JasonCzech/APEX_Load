@@ -56,7 +56,7 @@ export function KeyboardShortcutProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
-      if (document.querySelector('[aria-modal="true"]:not(.command-palette)')) {
+      if (document.querySelector('dialog[open]:not(.command-palette), [aria-modal="true"]:not(.command-palette)')) {
         clearPendingSequence()
         return
       }

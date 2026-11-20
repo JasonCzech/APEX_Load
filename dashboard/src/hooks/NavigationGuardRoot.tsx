@@ -24,6 +24,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0)
   const [pending, setPending] = useState<PendingNavigation | null>(null)
   const pendingRef = useRef<PendingNavigation | null>(null)
+  const pendingAfterSaveRef = useRef<(() => void)[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const bumpVersion = useCallback(() => setVersion(current => current + 1), [])
@@ -62,7 +63,21 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
     const guard = guardsRef.current.get(guardId)
     if (guard) guardsRef.current.set(guardId, { ...guard, dirty: false })
   }, [])
-  const runner = useMemo<NavigationGuardRunner>(() => ({ hasDirtyGuard, runGuarded, markClean }), [hasDirtyGuard, runGuarded, markClean])
+  const isPromptOpen = useCallback(() => Boolean(pendingRef.current), [])
+  const afterPromptClose = useCallback((callback: () => void) => {
+    if (!pendingRef.current) {
+      callback()
+      return
+    }
+    pendingAfterSaveRef.current.push(callback)
+  }, [])
+  const runner = useMemo<NavigationGuardRunner>(() => ({
+    hasDirtyGuard,
+    runGuarded,
+    markClean,
+    isPromptOpen,
+    afterPromptClose,
+  }), [afterPromptClose, hasDirtyGuard, isPromptOpen, markClean, runGuarded])
   // A native quit or reload in the desktop app goes through the same prompt.
   // It supersedes a leave already being asked about: that prompt stays open
   // and, once resolved, quits or reloads (checking every guard) instead of
@@ -85,7 +100,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
       setError(null)
     }
   }, [saving])
-  const continueAfterResolvedGuard = useCallback((answered: PendingNavigation) => {
+  const continueAfterResolvedGuard = useCallback((answered: PendingNavigation, options?: { holdNavigation?: boolean }) => {
     // A desktop quit or reload can take this prompt over while its save is in
     // flight; what follows is then that action, not the leave first asked about.
     const resolved = pendingRef.current?.guard.id === answered.guard.id ? pendingRef.current : answered
@@ -94,20 +109,25 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
     // on the next render, and leaving the stale registration in the map would
     // either prompt twice or let another dirty editor be skipped.
     guardsRef.current.delete(resolved.guard.id)
-    const nextGuard = firstDirtyGuard(guardsRef.current, resolved.retainedGuardIds)
-    if (nextGuard) {
-      const next = { guard: nextGuard, proceed: resolved.proceed, retainedGuardIds: resolved.retainedGuardIds }
-      pendingRef.current = next
-      setPending(next)
-      setError(null)
-      bumpVersion()
-      return
+    const holdNavigation = Boolean(options?.holdNavigation)
+    if (!holdNavigation) {
+      const nextGuard = firstDirtyGuard(guardsRef.current, resolved.retainedGuardIds)
+      if (nextGuard) {
+        const next = { guard: nextGuard, proceed: resolved.proceed, retainedGuardIds: resolved.retainedGuardIds }
+        pendingRef.current = next
+        setPending(next)
+        setError(null)
+        bumpVersion()
+        return
+      }
     }
     pendingRef.current = null
     setPending(null)
     setError(null)
     bumpVersion()
-    resolved.proceed()
+    if (!holdNavigation) {
+      resolved.proceed()
+    }
   }, [bumpVersion])
   const handleDiscard = useCallback(() => {
     if (!pending || saving) return
@@ -117,22 +137,51 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
   const handleSave = useCallback(async () => {
     if (!pending || saving) return
     // A save already in flight when the prompt opened may have landed, or
-    // the guarded editor closed, while the prompt was open: with nothing left
-    // to save, the navigation goes ahead without saving again.
-    const current = guardsRef.current.get(pending.guard.id)
-    if (!current || !(current.dirty || current.isDirty())) {
-      continueAfterResolvedGuard(pending)
-      return
+    // the guarded editor closed/cleaned while save() awaited settlement: with
+    // nothing left to save, navigation goes ahead without raising a false
+    // save error unless post-save state must remain on the current page.
+    const resolveIfClean = () => {
+      const current = guardsRef.current.get(pending.guard.id)
+      if (current && (current.dirty || current.isDirty())) return false
+      const resolved = pendingRef.current?.guard.id === pending.guard.id ? pendingRef.current : pending
+      const hasPendingPostSave = Boolean(resolved.guard.hasPendingPostSave?.())
+      if (hasPendingPostSave && resolved.guard.afterSave) {
+        pendingAfterSaveRef.current.push(resolved.guard.afterSave)
+      }
+      const holdNavigation = Boolean(
+        resolved.guard.postSaveGuardId
+        && hasPendingPostSave
+        && !resolved.retainedGuardIds?.includes(resolved.guard.postSaveGuardId),
+      )
+      continueAfterResolvedGuard(pending, { holdNavigation })
+      return true
     }
+    if (resolveIfClean()) return
     setSaving(true); setError(null)
     try {
-      const saved = await pending.guard.save()
-      if (!saved) { setError('Save did not complete. Fix validation errors, then try again.'); return }
-      continueAfterResolvedGuard(pending)
+      const outcome = await pending.guard.save()
+      if (!outcome) {
+        if (resolveIfClean()) return
+        setError('Save did not complete. Fix validation errors, then try again.')
+        return
+      }
+      const resolved = pendingRef.current?.guard.id === pending.guard.id ? pendingRef.current : pending
+      if (resolved.guard.afterSave) {
+        pendingAfterSaveRef.current.push(resolved.guard.afterSave)
+      }
+      const holdNavigation = Boolean(
+        resolved.guard.postSaveGuardId && !resolved.retainedGuardIds?.includes(resolved.guard.postSaveGuardId),
+      )
+      continueAfterResolvedGuard(pending, { holdNavigation })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to save changes.')
     } finally { setSaving(false) }
   }, [continueAfterResolvedGuard, pending, saving])
+  useEffect(() => {
+    if (pending || pendingAfterSaveRef.current.length === 0) return
+    const callbacks = pendingAfterSaveRef.current.splice(0)
+    callbacks.forEach(callback => callback())
+  }, [pending])
   return (
     <NestedNavigationGuardContext.Provider value>
       <NavigationGuardRegisterContext.Provider value={registerGuard}>

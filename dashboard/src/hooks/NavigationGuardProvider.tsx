@@ -6,6 +6,12 @@ export interface NavigationGuard {
   isDirty: () => boolean
   save: () => Promise<boolean> | boolean
   discard: () => void
+  /** Runs after the leave prompt itself unmounts (releasing focus and inert isolation) when save succeeded. */
+  afterSave?: () => void
+  /** Guard ID that stays active after save; navigations whose retainedGuardIds exclude it stay on the page instead of discarding post-save state. */
+  postSaveGuardId?: string
+  /** True when an async save completed out-of-band with pending post-save work waiting on afterSave. */
+  hasPendingPostSave?: () => boolean
   /** False when the work cannot be saved from the leave prompt (e.g. an import review awaiting decisions). */
   canSave?: boolean
   /** Replaces the prompt's sentence when the default wording would not say what leaving loses. */
@@ -28,6 +34,10 @@ export interface NavigationGuardRunner {
    * saved and then navigates in the same handler must clear it explicitly.
    */
   markClean: (guardId: string) => void
+  /** True while an UnsavedChangesModal confirmation prompt is open. */
+  isPromptOpen?: () => boolean
+  /** Runs a callback after any active UnsavedChangesModal unmounts (or immediately when closed). */
+  afterPromptClose?: (callback: () => void) => void
 }
 
 export interface PendingNavigation {

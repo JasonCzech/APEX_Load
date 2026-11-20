@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ProjectSecretsPanel from './ProjectSecretsPanel'
 import { ApiError } from '../hooks/apiClient'
-import { NavigationGuardRegisterContext, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { NavigationGuardRegisterContext, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -373,10 +374,8 @@ describe('ProjectSecretsPanel', () => {
     await flushPromises()
 
     let createInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create input')
-    act(() => {
-      setInput(createInputs[0], 'NEW_TOKEN')
-      setInput(createInputs[1], 'new-value')
-    })
+    expect(createInputs[0]?.disabled).toBe(true)
+    expect(createInputs[1]?.disabled).toBe(true)
     let createButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent === 'Create secret')
     let rotateButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
@@ -570,7 +569,7 @@ describe('ProjectSecretsPanel', () => {
     expect(container.querySelector('#rotate-secret-FIRST_TOKEN')).toBeNull()
   })
 
-  it('associates create-name validation with the input and announces it', async () => {
+  it('defers create-name validation until blur and clears immediately when fixed', async () => {
     await act(async () => {
       root.render(
         <ProjectSecretsPanel
@@ -584,14 +583,31 @@ describe('ProjectSecretsPanel', () => {
     await flushPromises()
 
     const nameInput = container.querySelector<HTMLInputElement>('.project-secret-create input')!
-    act(() => setInput(nameInput, 'INVALID/NAME'))
-    const errorId = nameInput.getAttribute('aria-describedby')
+    expect(nameInput.getAttribute('aria-invalid')).toBe('false')
+    expect(nameInput.getAttribute('aria-describedby')).toBeNull()
 
+    act(() => {
+      nameInput.focus()
+      setInput(nameInput, 'INVALID/NAME')
+    })
+    expect(nameInput.getAttribute('aria-invalid')).toBe('false')
+    expect(nameInput.getAttribute('aria-describedby')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    await act(async () => {
+      nameInput.blur()
+    })
+    const errorId = nameInput.getAttribute('aria-describedby')
     expect(nameInput.getAttribute('aria-invalid')).toBe('true')
     expect(errorId).toBeTruthy()
     const fieldError = document.getElementById(errorId!)
     expect(fieldError?.getAttribute('role')).toBe('alert')
     expect(fieldError?.textContent).toContain('Use 1–249 uppercase letters')
+
+    act(() => setInput(nameInput, 'VALID_SECRET_NAME'))
+    expect(nameInput.getAttribute('aria-invalid')).toBe('false')
+    expect(nameInput.getAttribute('aria-describedby')).toBeNull()
+    expect(document.getElementById(errorId!)).toBeNull()
   })
 
   it('shows timeout guidance when create secret request times out', async () => {
@@ -1057,5 +1073,198 @@ describe('ProjectSecretsPanel', () => {
     expect(boundInputs[0]?.value).toBe('username')
     expect(boundInputs[1]?.value).toBe('project-user')
     expect(container.textContent).toContain('The application secret replaces the project secret and its bound values.')
+  })
+
+  it('keeps Create secret enabled to validate and focus missing Secret name or Secret value on submit', async () => {
+    await act(async () => {
+      root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />)
+    })
+    await flushPromises()
+
+    const createButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Create secret')!
+    const nameInput = container.querySelectorAll<HTMLInputElement>('.project-secret-create input')[0]!
+    const valueInput = container.querySelectorAll<HTMLInputElement>('.project-secret-create input')[1]!
+    expect(createButton.disabled).toBe(false)
+
+    // Submitting with empty Secret name highlights & focuses Secret name.
+    await act(async () => {
+      createButton.click()
+    })
+    expect(apiMock.createProjectSecrets).not.toHaveBeenCalled()
+    expect(nameInput.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(nameInput)
+    expect(container.textContent).toContain('Secret name is required.')
+
+    // Providing Secret name clears its error and shifts focus to missing Secret value on submit.
+    await act(async () => {
+      setInput(nameInput, 'NEW_API_TOKEN')
+    })
+    expect(nameInput.getAttribute('aria-invalid')).toBe('false')
+    await act(async () => {
+      createButton.click()
+    })
+    expect(apiMock.createProjectSecrets).not.toHaveBeenCalled()
+    expect(valueInput.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(valueInput)
+    expect(container.textContent).toContain('Secret value is required.')
+
+    // Filling Secret value clears value error synchronously.
+    await act(async () => {
+      setInput(valueInput, 'top-secret')
+    })
+    expect(valueInput.getAttribute('aria-invalid')).toBe('false')
+    expect(valueInput.getAttribute('aria-describedby')).toBeNull()
+  })
+
+  it('blocks NavigationGuard Save changes rather than silently discarding bound-value-only create or rotate drafts', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        bound_values_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+      secrets: [{
+        name: 'CRM_LOGIN',
+        provider: 'encrypted_database',
+        writable: true,
+        bound_values: [{ name: 'username', value: 'old_user' }],
+      }],
+      count: 1,
+    })
+
+    const proceed = vi.fn()
+    function GuardHarness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      return (
+        <div>
+          <button type="button" onClick={() => runGuarded(proceed)}>Leave page</button>
+          <ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />
+        </div>
+      )
+    }
+
+    await act(async () => {
+      root.render(<NavigationGuardProvider><GuardHarness /></NavigationGuardProvider>)
+    })
+    await flushPromises()
+
+    // Case 1: Bound-value-only draft in Create secret (empty name/value).
+    const addBoundBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button'))
+      .find(button => button.textContent === 'Add bound value')!
+    await act(async () => addBoundBtn.click())
+    const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+    act(() => {
+      setInput(boundInputs[0], 'username')
+      setInput(boundInputs[1], 'load_user')
+    })
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Leave page')?.click()
+    })
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save changes')?.click()
+    })
+    await flushPromises()
+    expect(proceed).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Save did not complete')
+    expect(container.textContent).toContain('Secret name is required.')
+
+    // Discard create bound values, then open Rotate and change bound values without entering replacement value.
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Keep editing')?.click()
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Remove')?.click()
+    })
+    const rotateBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-row button'))
+      .find(button => button.textContent === 'Rotate')!
+    await act(async () => rotateBtn.click())
+    const changeBoundSummary = container.querySelector<HTMLElement>('.project-secret-rotate summary')!
+    await act(async () => changeBoundSummary.click())
+    const rotateBoundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-rotate .secret-bound-value-row input')
+    act(() => setInput(rotateBoundInputs[1], 'new_user'))
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Leave page')?.click()
+    })
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Save changes')?.click()
+    })
+    await flushPromises()
+    expect(proceed).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Enter a replacement value for CRM_LOGIN before rotating.')
+  })
+
+  it('disables create inputs and SecretBoundValuesEditor when canCreate is false or createSupported is false, and sets explicit create errors on form submit', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        bound_values_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+      secrets: [],
+      count: 0,
+    })
+
+    // Case 1: !canCreate disables create inputs and Add bound value, and form submit surfaces explicit permission error.
+    await act(async () => {
+      root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate={false} canRotate />)
+    })
+    await flushPromises()
+    const createForm = container.querySelector<HTMLFormElement>('.project-secret-create')!
+    const inputsNoPerm = createForm.querySelectorAll<HTMLInputElement>('input')
+    expect(inputsNoPerm[0]?.disabled).toBe(true)
+    expect(inputsNoPerm[1]?.disabled).toBe(true)
+    const fieldsetNoPerm = createForm.querySelector<HTMLFieldSetElement>('fieldset.secret-bound-values-editor')
+    expect(fieldsetNoPerm?.disabled).toBe(true)
+    const addBoundNoPerm = Array.from(createForm.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Add bound value')
+    expect(addBoundNoPerm?.matches(':disabled')).toBe(true)
+
+    await act(async () => {
+      createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(container.textContent).toContain('Current session can view secret metadata but cannot create values.')
+
+    // Case 2: !createSupported with canCreate disables inputs & bound-value editor, and form submit surfaces explicit capability error.
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: {
+        provider: 'selective_provider',
+        writable: true,
+        create_supported: false,
+        replace_supported: true,
+        bound_values_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+      secrets: [],
+      count: 0,
+    })
+    await act(async () => {
+      root.render(<ProjectSecretsPanel key="unsupported" projectId="project-1" projectName="Checkout" canCreate canRotate />)
+    })
+    await flushPromises()
+    const createFormUnsupported = container.querySelector<HTMLFormElement>('.project-secret-create')!
+    const inputsUnsupported = createFormUnsupported.querySelectorAll<HTMLInputElement>('input')
+    expect(inputsUnsupported[0]?.disabled).toBe(true)
+    expect(inputsUnsupported[1]?.disabled).toBe(true)
+    const fieldsetUnsupported = createFormUnsupported.querySelector<HTMLFieldSetElement>('fieldset.secret-bound-values-editor')
+    expect(fieldsetUnsupported?.disabled).toBe(true)
+    const addBoundUnsupported = Array.from(createFormUnsupported.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Add bound value')
+    expect(addBoundUnsupported?.matches(':disabled')).toBe(true)
+
+    await act(async () => {
+      createFormUnsupported.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(container.textContent).toContain('The configured provider does not support creating secrets.')
   })
 })

@@ -137,6 +137,15 @@ function inputByPlaceholder(container: HTMLElement, placeholder: string): HTMLIn
   return container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)
 }
 
+function inputByLabelText(container: HTMLElement, text: string): HTMLInputElement | undefined {
+  const label = Array.from(container.querySelectorAll<HTMLLabelElement>('label')).find(item => item.textContent?.includes(text))
+  if (!label) return undefined
+  if (label.htmlFor) {
+    return container.querySelector<HTMLInputElement>(`#${CSS.escape(label.htmlFor)}`) ?? undefined
+  }
+  return (label.querySelector('input') ?? label.parentElement?.querySelector('input')) as HTMLInputElement | undefined
+}
+
 describe('AccessPage', () => {
   let container: HTMLDivElement
   let root: Root
@@ -503,7 +512,7 @@ describe('AccessPage', () => {
     await flushPromises()
 
     expect(container.textContent).toContain('Service accounts')
-    expect(container.textContent).toContain('Existing Accounts')
+    expect(container.textContent).toContain('Existing accounts')
     expect(container.textContent).toContain('Nightly CI')
 
     await clickButton(container, 'Create service account')
@@ -533,7 +542,7 @@ describe('AccessPage', () => {
       },
       rotation_interval_days: 90,
     }))
-    expect(container.textContent).toContain('API Key Created')
+    expect(container.textContent).toContain('API key created')
     expect(container.textContent).toContain('srk_created_key')
   })
 
@@ -583,7 +592,7 @@ describe('AccessPage', () => {
     expect(container.textContent).toContain('team-platform')
     await clickButton(container, 'Edit')
 
-    const nameInput = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Service Account Name'))?.querySelector('input') as HTMLInputElement | undefined
+    const nameInput = inputByLabelText(container, 'Service account name')
     expect(nameInput).toBeTruthy()
     if (!nameInput) return
     changeInput(nameInput, 'Nightly CI v2')
@@ -756,7 +765,7 @@ describe('AccessPage', () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull()
     await clickButton(container, 'Service accounts', true)
     await clickButton(container, 'Create service account')
-    const accountNameInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Service Account Name'))?.querySelector('input') as HTMLInputElement | undefined
+    const accountNameInput = inputByLabelText(container, 'Service account name')
     expect(accountNameInput).toBeTruthy()
     if (!accountNameInput) return
     changeInput(accountNameInput, 'Draft automation key')
@@ -780,7 +789,7 @@ describe('AccessPage', () => {
     function GuardedAccess() {
       const { runGuarded } = useNavigationGuardRunner()
       const [view, setView] = useState<AccessView>(initial)
-      return <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts accessView={view} onViewChange={next => runGuarded(() => setView(next))} />
+      return <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts accessView={view} onViewChange={next => runGuarded(() => setView(next), ['access-uncopied-issued-key'])} />
     }
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     await act(async () => {
@@ -793,7 +802,7 @@ describe('AccessPage', () => {
       if (!subjectInput) return
       changeInput(subjectInput, 'cara')
     } else {
-      const accountNameInput = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Service Account Name'))?.querySelector('input') as HTMLInputElement | undefined
+      const accountNameInput = inputByLabelText(container, 'Service account name')
       expect(accountNameInput).toBeTruthy()
       if (!accountNameInput) return
       changeInput(accountNameInput, 'Nightly automation')
@@ -802,8 +811,18 @@ describe('AccessPage', () => {
     await clickButton(container, submit)
     await flushPromises()
 
-    expect(Array.from(container.querySelectorAll('[role="dialog"], [role="alertdialog"]')).map(dialog => dialog.textContent).join(' ')).not.toContain('unsaved changes')
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(Array.from(document.body.querySelectorAll('[role="dialog"], [role="alertdialog"]')).map(dialog => dialog.textContent ?? '').join(' ').toLowerCase()).not.toContain('unsaved changes')
     expect(container.querySelector(`section[aria-label="${settled}"]`)).not.toBeNull()
+    if (kind === 'user') {
+      expect(findButton(container, 'Existing users')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('.access-users-table')).not.toBeNull()
+    } else {
+      expect(findButton(container, 'Existing accounts')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('.access-accounts-table')).not.toBeNull()
+      const issuedModal = container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')
+      expect(issuedModal?.hasAttribute('open')).toBe(true)
+    }
   })
 
   it('guards user and service-account edit drafts when switching rows', async () => {
@@ -1164,7 +1183,7 @@ describe('AccessPage', () => {
       accountButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const inspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
-    expect(inspector?.textContent).toContain('Account Details')
+    expect(inspector?.textContent).toContain('Account details')
     expect(inspector).toBeTruthy()
     if (!inspector) return
 
@@ -1295,7 +1314,7 @@ describe('AccessPage', () => {
     expect(emailInput).toBeTruthy()
     expect(nameInput).toBeTruthy()
     if (!subjectInput || !emailInput || !nameInput) return
-    expect(container.textContent).toContain('Initial Permissions')
+    expect(container.textContent).toContain('Initial permissions')
 
     await act(async () => {
       changeInput(subjectInput, 'cara')
@@ -1303,7 +1322,7 @@ describe('AccessPage', () => {
       changeInput(nameInput, 'Cara QA')
     })
     await clickButton(container, 'Add domain')
-    await clickButton(container, 'Add Project')
+    await clickButton(container, 'Add project')
     const onboardProjectRows = Array.from(container.querySelectorAll<HTMLElement>('.access-binding-draft-row')).filter(row => {
       const scopeSelect = row.querySelector('select') as HTMLSelectElement | null
       return scopeSelect?.value === 'project'
@@ -1338,7 +1357,7 @@ describe('AccessPage', () => {
       aliceButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const inspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
-    expect(inspector?.textContent).toContain('User Details')
+    expect(inspector?.textContent).toContain('User details')
     expect(document.activeElement).toBe(inspector?.querySelector('h3'))
     expect(aliceButton.closest('td')?.hasAttribute('aria-label')).toBe(false)
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Collapse right sidebar"]')?.click())
@@ -1351,14 +1370,14 @@ describe('AccessPage', () => {
     expect(reopened).not.toBe(inspector)
     expect(reopened.querySelectorAll('input, select').length).toBe(0)
     expect(reopened.textContent).not.toContain('Save changes')
-    expect(reopened.textContent).not.toContain('Add Project')
+    expect(reopened.textContent).not.toContain('Add project')
 
     expect(container.querySelector('#access-user-editor')).toBeNull()
     expect(reopened.textContent).toContain('Edit')
     await clickScopedButton(reopened, 'Edit')
     const editManagement = container.querySelector('#access-user-editor') as HTMLElement | null
-    expect(editManagement?.textContent).toContain('Edit User')
-    expect(editManagement?.textContent).toContain('Roles, Domains, and Projects')
+    expect(editManagement?.textContent).toContain('Edit user')
+    expect(editManagement?.textContent).toContain('Roles, domains, and projects')
     expect(document.activeElement).toBe(editManagement?.querySelector('h4'))
     expect(editManagement).toBeTruthy()
     if (!editManagement) return
@@ -1374,7 +1393,7 @@ describe('AccessPage', () => {
     expect(apiMock.disableAuthUser).toHaveBeenCalledWith('user-1')
 
     await clickScopedButton(editManagement, 'Add domain')
-    await clickScopedButton(editManagement, 'Add Project')
+    await clickScopedButton(editManagement, 'Add project')
     const editProjectRows = Array.from(editManagement.querySelectorAll<HTMLElement>('.access-binding-draft-row')).filter(row => {
       const scopeSelect = row.querySelector('select') as HTMLSelectElement | null
       return scopeSelect?.value === 'project'
@@ -1420,9 +1439,9 @@ describe('AccessPage', () => {
     await clickScopedButton(userInspector, 'Edit')
 
     const editManagement = container.querySelector('#access-user-editor') as HTMLElement | null
-    expect(editManagement?.textContent).toContain('Edit User')
-    expect(editManagement?.textContent).toContain('Roles, Domains, and Projects')
-    expect(editManagement?.textContent).not.toContain('Add Global Role')
+    expect(editManagement?.textContent).toContain('Edit user')
+    expect(editManagement?.textContent).toContain('Roles, domains, and projects')
+    expect(editManagement?.textContent).not.toContain('Add global role')
     expect(editManagement).toBeTruthy()
     if (!editManagement) return
 
@@ -1433,7 +1452,7 @@ describe('AccessPage', () => {
     const lifecycleButton = findButton(editManagement, 'Disable access')
     expect(lifecycleButton?.disabled).toBe(true)
 
-    await clickScopedButton(editManagement, 'Add Project')
+    await clickScopedButton(editManagement, 'Add project')
     const editProjectRows = Array.from(editManagement.querySelectorAll<HTMLElement>('.access-binding-draft-row')).filter(row => {
       const scopeSelect = row.querySelector('select') as HTMLSelectElement | null
       return scopeSelect?.value === 'project'
@@ -1488,7 +1507,7 @@ describe('AccessPage', () => {
       if (!editor) return
       const existingRemove = findButton(editor, 'Remove')
       if (existingRemove) await clickScopedButton(editor, 'Remove')
-      await clickScopedButton(editor, 'Add Project')
+      await clickScopedButton(editor, 'Add project')
       const projectRow = Array.from(editor.querySelectorAll<HTMLElement>('.access-binding-draft-row')).find(row => {
         const scopeSelect = row.querySelector('select') as HTMLSelectElement | null
         return scopeSelect?.value === 'project'
@@ -1650,7 +1669,7 @@ describe('AccessPage', () => {
 
     await clickButton(container, 'Service accounts', true)
     await clickButton(container, 'Create service account')
-    const accountNameCreate = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('Service Account Name'))?.querySelector('input') as HTMLInputElement
+    const accountNameCreate = inputByLabelText(container, 'Service account name')!
     changeInput(accountNameCreate, 'Topbar Created Account')
     await clickScopedButton(topbar, 'Save pending changes')
     await flushPromises()
@@ -1742,7 +1761,7 @@ describe('AccessPage', () => {
 
     const editor = container.querySelector('#access-account-editor') as HTMLElement | null
     expect(editor).toBeTruthy()
-    expect(editor?.textContent).toContain('Edit Account')
+    expect(editor?.textContent).toContain('Edit account')
     expect(document.activeElement).toBe(editor?.querySelector('h4'))
     expect(container.querySelector('aside[aria-label="Selected service account details"]')?.querySelectorAll('input, select').length).toBe(0)
 
@@ -1858,7 +1877,7 @@ describe('AccessPage', () => {
 
       const editor = container.querySelector<HTMLElement>('#access-user-editor')!
       await clickScopedButton(editor, 'Add domain')
-      await clickScopedButton(editor, 'Add Project')
+      await clickScopedButton(editor, 'Add project')
       const projectRows = Array.from(editor.querySelectorAll<HTMLElement>('.access-binding-draft-row')).filter(
         row => (row.querySelector('select') as HTMLSelectElement | null)?.value === 'project',
       )
@@ -2313,7 +2332,7 @@ describe('AccessPage', () => {
     await act(async () => { configuredTab.click() })
     expect(rail.textContent).not.toContain('Unsaved')
 
-    await clickButton(container, 'Existing Accounts')
+    await clickButton(container, 'Existing accounts')
     expect(container.querySelector('[role="dialog"]')).toBeNull()
 
     await act(async () => {
@@ -2502,5 +2521,1173 @@ describe('AccessPage', () => {
     expect(apiMock.getAuthUserActivity).not.toHaveBeenCalled()
     expect(apiMock.listAuthUsers).not.toHaveBeenCalled()
     expect(apiMock.listAuthServiceAccounts).not.toHaveBeenCalled()
+  })
+
+  it('validates Access forms after blur or submit, focuses first invalid input on failed submit, and adds table region/row-action a11y', async () => {
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          activeDomain={domains[0]}
+          activeProject={projects[0]}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts
+        />,
+      )
+    })
+    await flushPromises()
+
+    // Scrollable region & scope="col" headers on Users table.
+    const usersRegion = container.querySelector<HTMLElement>('.access-table-wrap')!
+    expect(usersRegion.getAttribute('tabindex')).toBe('0')
+    expect(usersRegion.getAttribute('role')).toBe('region')
+    const usersCaptionId = usersRegion.getAttribute('aria-labelledby')!
+    expect(document.getElementById(usersCaptionId)?.textContent).toBe('Users')
+    expect(usersRegion.querySelectorAll('thead th[scope="col"]')).toHaveLength(10)
+
+    // Disambiguated Service accounts row actions.
+    await clickButton(container, 'Service accounts', true)
+    expect(container.querySelector('button[aria-label="Rotate key for Nightly CI"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Delete Nightly CI"]')).not.toBeNull()
+    const accountsRegion = container.querySelector<HTMLElement>('.access-table-wrap')!
+    expect(accountsRegion.getAttribute('tabindex')).toBe('0')
+    expect(accountsRegion.getAttribute('role')).toBe('region')
+    expect(document.getElementById(accountsRegion.getAttribute('aria-labelledby')!)?.textContent).toBe('Service accounts')
+
+    // Onboard users: no premature errors mid-typing, error appears on blur, clears immediately when valid,
+    // and Create user stays enabled to highlight & focus missing required Subject on failed submit.
+    await clickButton(container, 'Users', true)
+    await clickButton(container, 'Onboard users')
+
+    const subjectInput = inputByLabelText(container, 'Subject')!
+    const emailInput = inputByLabelText(container, 'Email')!
+    expect(subjectInput.getAttribute('aria-invalid')).toBe('false')
+    expect(emailInput.getAttribute('aria-invalid')).toBe('false')
+    expect(emailInput.getAttribute('type')).toBe('email')
+    expect(emailInput.getAttribute('autocomplete')).toBe('email')
+
+    await act(async () => {
+      emailInput.focus()
+      changeInput(emailInput, 'not-an-email')
+    })
+    expect(emailInput.getAttribute('aria-invalid')).toBe('false')
+    expect(container.textContent).not.toContain('Enter a valid email address.')
+
+    await act(async () => {
+      emailInput.blur()
+    })
+    expect(emailInput.getAttribute('aria-invalid')).toBe('true')
+    const emailErrorId = emailInput.getAttribute('aria-describedby')!
+    expect(emailErrorId).toBeTruthy()
+    expect(document.getElementById(emailErrorId)?.textContent).toContain('Enter a valid email address.')
+
+    changeInput(emailInput, 'valid@example.com')
+    expect(emailInput.getAttribute('aria-invalid')).toBe('false')
+    expect(emailInput.getAttribute('aria-describedby')).toBeNull()
+
+    const createUserBtn = findButton(container, 'Create user')!
+    expect(createUserBtn.disabled).toBe(false)
+    await act(async () => {
+      createUserBtn.click()
+    })
+    expect(apiMock.onboardAuthUser).not.toHaveBeenCalled()
+    expect(subjectInput.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(subjectInput)
+
+    // Create service account: purpose preset exposes aria-pressed, and post-blur contact validation.
+    await clickButton(container, 'Service accounts', true)
+    await clickButton(container, 'Create service account')
+    const activePreset = container.querySelector<HTMLButtonElement>('.access-preset-card[aria-pressed="true"]')
+    expect(activePreset?.textContent).toContain('CI runner')
+
+    const contactInput = inputByLabelText(container, 'Contact email')!
+    await act(async () => {
+      contactInput.focus()
+      changeInput(contactInput, 'bad-contact')
+    })
+    expect(contactInput.getAttribute('aria-invalid')).toBe('false')
+    await act(async () => {
+      contactInput.blur()
+    })
+    expect(contactInput.getAttribute('aria-invalid')).toBe('true')
+
+    const createAccountBtn = findButton(container, 'Create account')!
+    expect(createAccountBtn.disabled).toBe(false)
+    await act(async () => {
+      createAccountBtn.click()
+    })
+    expect(apiMock.createAuthServiceAccount).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(contactInput)
+    const statusBanner = container.querySelector('.access-alert.error')
+    expect(statusBanner?.getAttribute('role')).toBe('alert')
+  })
+
+  it('defers AccessIssuedKeyModal until UnsavedChangesModal unmounts, transitions create-account to accounts on guarded cross-page save, and joins in-flight creation', async () => {
+    const proceedCrossPage = vi.fn()
+    function CrossPageHarness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      const [accessView, setAccessView] = useState<AccessView>('create-account')
+      return (
+        <div>
+          <button type="button" onClick={() => runGuarded(proceedCrossPage)}>Go to Settings</button>
+          <AccessPage
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity
+            canManageServiceAccounts
+            accessView={accessView}
+            onViewChange={next => runGuarded(() => setAccessView(next), ['access-uncopied-issued-key'])}
+          />
+        </div>
+      )
+    }
+
+    await act(async () => {
+      root.render(<NavigationGuardProvider><CrossPageHarness /></NavigationGuardProvider>)
+    })
+    await flushPromises()
+    const accountNameInput = inputByLabelText(container, 'Service account name')!
+    changeInput(accountNameInput, 'Cross-page key')
+
+    const slowAccountsRefresh = deferred<{ service_accounts: Array<Record<string, unknown>> }>()
+    apiMock.listAuthServiceAccounts.mockImplementationOnce(() => slowAccountsRefresh.promise)
+
+    await clickButton(container, 'Go to Settings')
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await clickButton(container, 'Save changes')
+
+    // While accounts reload is in flight inside UnsavedChangesModal, AccessIssuedKeyModal must NOT mount prematurely.
+    expect(container.querySelector('dialog.access-issued-modal')).toBeNull()
+
+    await act(async () => {
+      slowAccountsRefresh.resolve({
+        service_accounts: [{ id: 'svc-created', name: 'Cross-page key', active: true, global_roles: ['viewer'], scopes: ['results:read'] }],
+      })
+    })
+    await flushPromises()
+
+    // Navigation was held on Access (never discarded the one-time key), subview transitioned from create-account -> accounts, and AccessIssuedKeyModal opens cleanly.
+    expect(proceedCrossPage).not.toHaveBeenCalled()
+    expect(container.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('.access-accounts-table')).not.toBeNull()
+    expect(findButton(container, 'Existing accounts')?.getAttribute('aria-selected')).toBe('true')
+    const issuedDialog = container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')
+    expect(issuedDialog).not.toBeNull()
+    expect(issuedDialog?.open).toBe(true)
+    expect(document.activeElement?.textContent).toBe('Copy key')
+
+    // Copy and close modal cleanly.
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+    try {
+      await act(async () => {
+        findButton(issuedDialog!, 'Copy key')?.click()
+      })
+      await act(async () => {
+        findButton(issuedDialog!, 'Close')?.click()
+      })
+      expect(container.querySelector('dialog.access-issued-modal')).toBeNull()
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard)
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    }
+
+    // Now test in-flight creation awaited when Save changes is clicked mid-request.
+    await clickButton(container, 'Create service account')
+    const secondNameInput = inputByLabelText(container, 'Service account name')!
+    changeInput(secondNameInput, 'In-flight key')
+    const slowCreate = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => slowCreate.promise)
+    const callsBefore = apiMock.createAuthServiceAccount.mock.calls.length
+
+    await act(async () => {
+      findButton(container, 'Create account')?.click()
+    })
+    await clickButton(container, 'Go to Settings')
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await clickButton(container, 'Save changes')
+    expect(container.textContent).not.toContain('Save did not complete')
+
+    await act(async () => {
+      slowCreate.resolve({
+        service_account: { id: 'svc-2', name: 'In-flight key', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_in_flight_secret',
+      })
+    })
+    await flushPromises()
+    expect(apiMock.createAuthServiceAccount).toHaveBeenCalledTimes(callsBefore + 1)
+    expect(container.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('.access-accounts-table')).not.toBeNull()
+    expect(container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')?.open).toBe(true)
+  })
+
+  it('handles mid-prompt resolution before Save/Keep editing, Discard mid-flight without yanking tabs, and blocks navigation during slow loadAccounts', async () => {
+    const proceedCrossPage = vi.fn()
+    function RaceHarness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      const [accessView, setAccessView] = useState<AccessView>('create-account')
+      return (
+        <div>
+          <button type="button" onClick={() => runGuarded(proceedCrossPage)}>Leave for Settings</button>
+          <AccessPage
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity
+            canManageServiceAccounts
+            accessView={accessView}
+            onViewChange={next => runGuarded(() => setAccessView(next), ['access-uncopied-issued-key'])}
+          />
+        </div>
+      )
+    }
+
+    await act(async () => {
+      root.render(<NavigationGuardProvider><RaceHarness /></NavigationGuardProvider>)
+    })
+    await flushPromises()
+
+    // 1) Request resolves while UnsavedChangesModal is already open BEFORE Save changes is clicked:
+    const name1 = inputByLabelText(container, 'Service account name')!
+    changeInput(name1, 'Settled under prompt')
+    const createBeforeSave = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => createBeforeSave.promise)
+    await act(async () => { findButton(container, 'Create account')?.click() })
+    await clickButton(container, 'Leave for Settings')
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await act(async () => {
+      createBeforeSave.resolve({
+        service_account: { id: 'svc-settled', name: 'Settled under prompt', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_settled_key',
+      })
+    })
+    await flushPromises()
+    // Now click Save changes -> NavigationGuard holds off-page navigation, switches to Existing accounts, and opens AccessIssuedKeyModal.
+    await clickButton(container, 'Save changes')
+    await flushPromises()
+    expect(proceedCrossPage).not.toHaveBeenCalled()
+    expect(container.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('.access-accounts-table')).not.toBeNull()
+    expect(container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')?.open).toBe(true)
+
+    // Copy/close key modal cleanly before next scenario.
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    try {
+      const dialog = container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')!
+      await act(async () => { findButton(dialog, 'Copy key')?.click() })
+      await act(async () => { findButton(dialog, 'Close')?.click() })
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+
+    // 2) Discard changes mid-flight cancels post-resolve tab switch / key modal yanking.
+    await clickButton(container, 'Create service account')
+    const name2 = inputByLabelText(container, 'Service account name')!
+    changeInput(name2, 'Discarded mid-flight')
+    const discardInFlight = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => discardInFlight.promise)
+    await act(async () => { findButton(container, 'Create account')?.click() })
+    await clickButton(container, 'Users', true)
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await clickButton(container, 'Discard changes')
+    expect(container.querySelector('section[aria-label="Users access workspace"]')).not.toBeNull()
+
+    await act(async () => {
+      discardInFlight.resolve({
+        service_account: { id: 'svc-discarded', name: 'Discarded mid-flight', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_discarded_key',
+      })
+    })
+    await flushPromises()
+    expect(container.querySelector('section[aria-label="Users access workspace"]')).not.toBeNull()
+    expect(container.querySelector('dialog.access-issued-modal')).toBeNull()
+
+    // 3) Cross-page navigation during slow loadAccounts after direct creation is blocked by Issued API key guard.
+    await clickButton(container, 'Service accounts', true)
+    await clickButton(container, 'Create service account')
+    const name3 = inputByLabelText(container, 'Service account name')!
+    changeInput(name3, 'Slow reload key')
+    const slowReload = deferred<{ service_accounts: Array<Record<string, unknown>> }>()
+    apiMock.listAuthServiceAccounts.mockImplementationOnce(() => slowReload.promise)
+    await act(async () => { findButton(container, 'Create account')?.click() })
+    await flushPromises()
+    expect(container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')?.open).toBe(true)
+    await clickButton(container, 'Leave for Settings')
+    expect(proceedCrossPage).not.toHaveBeenCalled()
+    expect(container.querySelector('.unsaved-changes-modal')?.textContent).toContain('This one-time API key has not been copied yet')
+    await clickButton(container, 'Keep editing')
+    await act(async () => { slowReload.resolve({ service_accounts: [] }) })
+    await flushPromises()
+  })
+
+  it('handles settled-under-prompt Discard cleanly, settled Keep editing, Discard -> re-open -> Save awaiting prior request, and Right Rail cross-page jump from create-account', async () => {
+    const proceedCrossPage = vi.fn()
+    const onDestinationChange = vi.fn()
+    function FullRaceHarness() {
+      const { runGuarded } = useNavigationGuardRunner()
+      const [accessView, setAccessView] = useState<AccessView>('create-account')
+      return (
+        <div>
+          <button type="button" onClick={() => runGuarded(proceedCrossPage)}>Leave for Settings</button>
+          <AccessPage
+            projects={projects}
+            domains={domains}
+            activeDomain={domains[0]}
+            activeProject={projects[0]}
+            canManageUserLifecycle
+            canManageUserBindings
+            canViewUserActivity
+            canManageServiceAccounts
+            canManageSystem
+            accessView={accessView}
+            onViewChange={next => runGuarded(() => setAccessView(next), ['access-uncopied-issued-key'])}
+            onDestinationChange={onDestinationChange}
+          />
+        </div>
+      )
+    }
+
+    await act(async () => {
+      root.render(<NavigationGuardProvider><FullRaceHarness /></NavigationGuardProvider>)
+    })
+    await flushPromises()
+
+    const copyAndClose = async () => {
+      const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } })
+      try {
+        const dialog = container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')!
+        await act(async () => { findButton(dialog, 'Copy key')?.click() })
+        await act(async () => { findButton(dialog, 'Close')?.click() })
+      } finally {
+        if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+        else Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    }
+
+    // 1) Direct create settles under open cross-page prompt -> Keep editing transitions to accounts & reveals key cleanly.
+    changeInput(inputByLabelText(container, 'Service account name')!, 'Keep editing settle')
+    const settleKeep = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => settleKeep.promise)
+    await act(async () => { findButton(container, 'Create account')?.click() })
+    await clickButton(container, 'Leave for Settings')
+    await act(async () => {
+      settleKeep.resolve({
+        service_account: { id: 'svc-keep', name: 'Keep editing settle', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_keep_key',
+      })
+    })
+    await flushPromises()
+    await clickButton(container, 'Keep editing')
+    await flushPromises()
+    expect(container.querySelector('.access-accounts-table')).not.toBeNull()
+    expect(container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')?.open).toBe(true)
+    await copyAndClose()
+
+    // 2) Direct create settles under open cross-page prompt -> Discard changes proceeds immediately without phantom Issued API key prompt.
+    await clickButton(container, 'Create service account')
+    changeInput(inputByLabelText(container, 'Service account name')!, 'Settled then discard')
+    const settleDiscard = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => settleDiscard.promise)
+    await act(async () => { findButton(container, 'Create account')?.click() })
+    await clickButton(container, 'Leave for Settings')
+    await act(async () => {
+      settleDiscard.resolve({
+        service_account: { id: 'svc-sd', name: 'Settled then discard', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_sd_key',
+      })
+    })
+    await flushPromises()
+    await clickButton(container, 'Discard changes')
+    await flushPromises()
+    expect(container.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('dialog.access-issued-modal')).toBeNull()
+    expect(proceedCrossPage).toHaveBeenCalledTimes(1)
+
+    // 3) Discard while request #1 is in flight -> re-open Create service account -> Save changes while #1 still in flight:
+    //    must wait cleanly for #1 and save draft #2 without joining the discarded tracker or throwing a false validation error.
+    changeInput(inputByLabelText(container, 'Service account name')!, 'First discarded wire')
+    const firstSlow = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => firstSlow.promise)
+    await act(async () => { findButton(container, 'Create account')?.click() })
+    await clickButton(container, 'Users', true)
+    await clickButton(container, 'Discard changes')
+    expect(container.querySelector('section[aria-label="Users access workspace"]')).not.toBeNull()
+
+    await clickButton(container, 'Service accounts', true)
+    await clickButton(container, 'Create service account')
+    changeInput(inputByLabelText(container, 'Service account name')!, 'Second awaited draft')
+    const secondDeferred = deferred<Record<string, unknown>>()
+    apiMock.createAuthServiceAccount.mockImplementationOnce(() => secondDeferred.promise)
+
+    await clickButton(container, 'Leave for Settings')
+    await clickButton(container, 'Save changes')
+    expect(container.textContent).not.toContain('Save did not complete')
+
+    await act(async () => {
+      firstSlow.resolve({
+        service_account: { id: 'svc-1w', name: 'First discarded wire', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_first_key',
+      })
+    })
+    await flushPromises()
+
+    await act(async () => {
+      secondDeferred.resolve({
+        service_account: { id: 'svc-2w', name: 'Second awaited draft', active: true, global_roles: ['viewer'], scopes: ['results:read'] },
+        api_key: 'apex_second_key',
+      })
+    })
+    await flushPromises()
+    const modalText = container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')?.textContent || ''
+    expect(modalText).toContain('apex_second_key')
+    await copyAndClose()
+
+    // 4) Cross-page jump from Right Rail Configured tab (auth.mode) on dirty create-account holds navigation & opens modal cleanly.
+    await clickButton(container, 'Create service account')
+    changeInput(inputByLabelText(container, 'Service account name')!, 'Configured jump key')
+    const rail = container.querySelector<HTMLElement>('[data-testid="access-right-rail"]')!
+    const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(t => t.textContent?.includes('Configured'))!
+    await act(async () => { configuredTab.click() })
+    const authJump = rail.querySelector<HTMLButtonElement>('[data-setting-entry="auth.mode"] button.settings-configured-jump')!
+    await act(async () => { authJump.click() })
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+    await clickButton(container, 'Save changes')
+    await flushPromises()
+    expect(onDestinationChange).not.toHaveBeenCalled()
+    expect(apiMock.createAuthServiceAccount).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Configured jump key' }))
+    expect(container.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('.access-accounts-table')).not.toBeNull()
+    expect(container.querySelector<HTMLDialogElement>('dialog.access-issued-modal')?.textContent).toContain('srk_created_key')
+  })
+
+  it('suppresses create errors when an in-flight user or service-account save is discarded', async () => {
+    const createDeferred = <T,>() => {
+      let reject!: (error: Error) => void
+      const promise = new Promise<T>((_resolve, rej) => { reject = rej })
+      return { promise, reject }
+    }
+
+    function GuardedAccess({ initial }: { initial: AccessView }) {
+      const { runGuarded } = useNavigationGuardRunner()
+      const [view, setView] = useState<AccessView>(initial)
+      return (
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          activeDomain={domains[0]}
+          activeProject={projects[0]}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity
+          canManageServiceAccounts
+          accessView={view}
+          onViewChange={next => runGuarded(() => setView(next), ['access-uncopied-issued-key'])}
+        />
+      )
+    }
+
+    const userCreate = createDeferred<Awaited<ReturnType<typeof apiMock.onboardAuthUser>>>()
+    apiMock.onboardAuthUser.mockReturnValueOnce(userCreate.promise)
+
+    await act(async () => {
+      root.render(<NavigationGuardProvider><GuardedAccess initial="onboard" /></NavigationGuardProvider>)
+    })
+    await flushPromises()
+
+    const subjectInput = inputByPlaceholder(container, 'oidc-subject-or-upstream-user')
+    expect(subjectInput).toBeTruthy()
+    if (!subjectInput) return
+    changeInput(subjectInput, 'cara')
+    await clickButton(container, 'Create user')
+
+    await clickButton(container, 'Existing users')
+    const userModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(userModal).toBeTruthy()
+    if (!userModal) return
+    await clickScopedButton(userModal, 'Discard changes')
+    await flushPromises()
+
+    await act(async () => {
+      userCreate.reject(new Error('late create user failure'))
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.textContent).not.toContain('late create user failure')
+    expect(container.textContent).not.toContain('Unable to create user')
+
+    const accountCreate = createDeferred<Awaited<ReturnType<typeof apiMock.createAuthServiceAccount>>>()
+    apiMock.createAuthServiceAccount.mockReturnValueOnce(accountCreate.promise)
+
+    await act(async () => {
+      root.render(<NavigationGuardProvider><GuardedAccess key="create-account" initial="create-account" /></NavigationGuardProvider>)
+    })
+    await flushPromises()
+
+    const accountNameInput = inputByLabelText(container, 'Service account name')
+    expect(accountNameInput).toBeTruthy()
+    if (!accountNameInput) return
+    changeInput(accountNameInput, 'Discardable runner')
+    await clickButton(container, 'Create account')
+
+    await clickButton(container, 'Existing accounts')
+    const accountModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(accountModal).toBeTruthy()
+    if (!accountModal) return
+    await clickScopedButton(accountModal, 'Discard changes')
+    await flushPromises()
+
+    await act(async () => {
+      accountCreate.reject(new Error('late create account failure'))
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.textContent).not.toContain('late create account failure')
+    expect(container.textContent).not.toContain('Unable to create service account')
+  })
+
+  it('joins an in-flight user edit mutation on NavigationGuard Save changes and suppresses superseded discards', async () => {
+    const createDeferred = <T,>() => {
+      let resolve!: (value: T) => void
+      let reject!: (error: Error) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    // 1. In-flight user edit joined by NavigationGuard "Save changes"
+    const joinDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthUser>>>()
+    apiMock.updateAuthUser.mockReturnValueOnce(joinDeferred.promise)
+
+    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(userInspector).toBeTruthy()
+    if (!userInspector) return
+    await clickScopedButton(userInspector, 'Edit')
+    const editor = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(editor).toBeTruthy()
+    if (!editor) return
+    const displayNameInput = editor.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2]
+    changeInput(displayNameInput, 'Alice Updated')
+    await clickScopedButton(editor, 'Save changes')
+
+    await clickButton(container, 'Bob Viewer')
+    const saveModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(saveModal).toBeTruthy()
+    if (!saveModal) return
+    await clickScopedButton(saveModal, 'Save changes')
+    expect(document.body.textContent).not.toContain('Save did not complete')
+
+    await act(async () => {
+      joinDeferred.resolve({
+        id: 'user-1',
+        subject: 'alice',
+        email: 'alice@example.com',
+        display_name: 'Alice Updated',
+        active: true,
+        bindings: [{ id: 'binding-1', user_id: 'user-1', scope_type: 'global', role: 'admin', created_at: '2026-05-16T00:00:00Z', updated_at: '2026-05-16T00:00:00Z' }],
+        created_at: '2026-05-16T00:00:00Z',
+        updated_at: '2026-05-18T00:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+
+    // 2. Superseded mid-flight discard suppressing late rejection banner
+    const rejectDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthUser>>>()
+    apiMock.updateAuthUser.mockReturnValueOnce(rejectDeferred.promise)
+
+    const bobInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(bobInspector).toBeTruthy()
+    if (!bobInspector) return
+    await clickScopedButton(bobInspector, 'Edit')
+    const bobEditor = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(bobEditor).toBeTruthy()
+    if (!bobEditor) return
+    changeInput(bobEditor.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2], 'Bob Midflight')
+    await clickScopedButton(bobEditor, 'Save changes')
+
+    await clickButton(container, 'Alice Updated')
+    const discardModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(discardModal).toBeTruthy()
+    if (!discardModal) return
+    await clickScopedButton(discardModal, 'Discard changes')
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Alice Updated')
+
+    await act(async () => {
+      rejectDeferred.reject(new Error('late update user failure'))
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Alice Updated')
+    expect(container.textContent).not.toContain('late update user failure')
+    expect(container.textContent).not.toContain('Unable to update user')
+
+    // 3. Superseded mid-flight discard suppressing late success selection yank
+    const resolveDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthUser>>>()
+    apiMock.updateAuthUser.mockReturnValueOnce(resolveDeferred.promise)
+
+    const aliceInspectorAgain = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(aliceInspectorAgain).toBeTruthy()
+    if (!aliceInspectorAgain) return
+    await clickScopedButton(aliceInspectorAgain, 'Edit')
+    const aliceEditorAgain = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(aliceEditorAgain).toBeTruthy()
+    if (!aliceEditorAgain) return
+    changeInput(aliceEditorAgain.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2], 'Alice Superseded')
+    await clickScopedButton(aliceEditorAgain, 'Save changes')
+
+    await clickButton(container, 'Bob Viewer')
+    const secondDiscardModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(secondDiscardModal).toBeTruthy()
+    if (!secondDiscardModal) return
+    await clickScopedButton(secondDiscardModal, 'Discard changes')
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+
+    await act(async () => {
+      resolveDeferred.resolve({
+        id: 'user-1',
+        subject: 'alice',
+        email: 'alice@example.com',
+        display_name: 'Alice Superseded',
+        active: true,
+        bindings: [{ id: 'binding-1', user_id: 'user-1', scope_type: 'global', role: 'admin', created_at: '2026-05-16T00:00:00Z', updated_at: '2026-05-16T00:00:00Z' }],
+        created_at: '2026-05-16T00:00:00Z',
+        updated_at: '2026-05-18T00:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(container.textContent).not.toContain('Updated Alice Superseded')
+  })
+
+  it('joins an in-flight service-account edit mutation on NavigationGuard Save changes and suppresses superseded discards', async () => {
+    const createDeferred = <T,>() => {
+      let resolve!: (value: T) => void
+      let reject!: (error: Error) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts accessView="accounts" />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    // 1. In-flight service-account edit joined by NavigationGuard "Save changes"
+    const joinDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthServiceAccount>>>()
+    apiMock.updateAuthServiceAccount.mockReturnValueOnce(joinDeferred.promise)
+
+    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    expect(accountInspector).toBeTruthy()
+    if (!accountInspector) return
+    await clickScopedButton(accountInspector, 'Edit')
+    const accountEditor = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(accountEditor).toBeTruthy()
+    if (!accountEditor) return
+    const nameInput = accountEditor.querySelector('input') as HTMLInputElement | null
+    expect(nameInput).toBeTruthy()
+    if (!nameInput) return
+    changeInput(nameInput, 'Nightly CI Updated')
+    await clickScopedButton(accountEditor, 'Save changes')
+
+    await clickButton(container, 'API Reporter')
+    const saveModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(saveModal).toBeTruthy()
+    if (!saveModal) return
+    await clickScopedButton(saveModal, 'Save changes')
+    expect(document.body.textContent).not.toContain('Save did not complete')
+
+    await act(async () => {
+      joinDeferred.resolve({
+        id: 'svc-1',
+        name: 'Nightly CI Updated',
+        description: 'Runs nightly smoke coverage',
+        owner_id: 'team-platform',
+        contact_email: 'oncall@example.com',
+        active: true,
+        global_roles: ['viewer'],
+        project_roles: { 'project-1': ['editor'] },
+        scopes: ['tests:run', 'results:read'],
+        created_at: '2026-05-16T00:00:00Z',
+        updated_at: '2026-05-19T00:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+
+    // 2. Superseded mid-flight discard suppressing late rejection banner
+    const rejectDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthServiceAccount>>>()
+    apiMock.updateAuthServiceAccount.mockReturnValueOnce(rejectDeferred.promise)
+
+    const reporterInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    expect(reporterInspector).toBeTruthy()
+    if (!reporterInspector) return
+    await clickScopedButton(reporterInspector, 'Edit')
+    const reporterEditor = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(reporterEditor).toBeTruthy()
+    if (!reporterEditor) return
+    const reporterInput = reporterEditor.querySelector('input') as HTMLInputElement | null
+    expect(reporterInput).toBeTruthy()
+    if (!reporterInput) return
+    changeInput(reporterInput, 'API Reporter Midflight')
+    await clickScopedButton(reporterEditor, 'Save changes')
+
+    await clickButton(container, 'Nightly CI Updated')
+    const discardModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(discardModal).toBeTruthy()
+    if (!discardModal) return
+    await clickScopedButton(discardModal, 'Discard changes')
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('Nightly CI Updated')
+
+    await act(async () => {
+      rejectDeferred.reject(new Error('late update account failure'))
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('Nightly CI Updated')
+    expect(container.textContent).not.toContain('late update account failure')
+    expect(container.textContent).not.toContain('Unable to update service account')
+
+    // 3. Superseded mid-flight discard suppressing late success selection yank
+    const resolveDeferred = createDeferred<Awaited<ReturnType<typeof apiMock.updateAuthServiceAccount>>>()
+    apiMock.updateAuthServiceAccount.mockReturnValueOnce(resolveDeferred.promise)
+
+    const nightlyInspectorAgain = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    expect(nightlyInspectorAgain).toBeTruthy()
+    if (!nightlyInspectorAgain) return
+    await clickScopedButton(nightlyInspectorAgain, 'Edit')
+    const nightlyEditorAgain = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(nightlyEditorAgain).toBeTruthy()
+    if (!nightlyEditorAgain) return
+    const nightlyInputAgain = nightlyEditorAgain.querySelector('input') as HTMLInputElement | null
+    expect(nightlyInputAgain).toBeTruthy()
+    if (!nightlyInputAgain) return
+    changeInput(nightlyInputAgain, 'Nightly CI Superseded')
+    await clickScopedButton(nightlyEditorAgain, 'Save changes')
+
+    await clickButton(container, 'API Reporter')
+    const secondDiscardModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(secondDiscardModal).toBeTruthy()
+    if (!secondDiscardModal) return
+    await clickScopedButton(secondDiscardModal, 'Discard changes')
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+
+    await act(async () => {
+      resolveDeferred.resolve({
+        id: 'svc-1',
+        name: 'Nightly CI Superseded',
+        description: 'Runs nightly smoke coverage',
+        owner_id: 'team-platform',
+        contact_email: 'oncall@example.com',
+        active: true,
+        global_roles: ['viewer'],
+        project_roles: { 'project-1': ['editor'] },
+        scopes: ['tests:run', 'results:read'],
+        created_at: '2026-05-16T00:00:00Z',
+        updated_at: '2026-05-19T00:00:00Z',
+      })
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+    expect(container.textContent).not.toContain('Updated Nightly CI Superseded')
+  })
+
+  it('keeps user editor open on partial-commit failure and completes remaining edits on NavigationGuard retry', async () => {
+    let rejectFirstDelete!: (error: Error) => void
+    const firstDeletePromise = new Promise<{ deleted: string }>((_resolve, reject) => {
+      rejectFirstDelete = reject
+    })
+    const createdBinding = {
+      id: 'binding-replacement',
+      user_id: 'user-1',
+      scope_type: 'project' as const,
+      scope_id: 'project-2',
+      role: 'viewer' as const,
+      created_at: '2026-05-19T00:00:00Z',
+      updated_at: '2026-05-19T00:00:00Z',
+    }
+    apiMock.createAuthUserBinding.mockResolvedValueOnce(createdBinding)
+    apiMock.deleteAuthUserBinding
+      .mockReturnValueOnce(firstDeletePromise)
+      .mockResolvedValueOnce({ deleted: 'binding-1' })
+    apiMock.updateAuthUser.mockResolvedValueOnce({
+      id: 'user-1',
+      subject: 'alice',
+      email: 'alice@example.com',
+      display_name: 'Alice Partial',
+      active: true,
+      bindings: [createdBinding],
+      created_at: '2026-05-16T00:00:00Z',
+      updated_at: '2026-05-19T00:00:00Z',
+    })
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(userInspector).toBeTruthy()
+    if (!userInspector) return
+    await clickScopedButton(userInspector, 'Edit')
+    const editor = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(editor).toBeTruthy()
+    if (!editor) return
+
+    changeInput(editor.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2], 'Alice Partial')
+    const existingRemove = findButton(editor, 'Remove')
+    expect(existingRemove).toBeTruthy()
+    if (!existingRemove) return
+    await clickScopedButton(editor, 'Remove')
+    await clickScopedButton(editor, 'Add project')
+    const projectRow = Array.from(editor.querySelectorAll<HTMLElement>('.access-binding-draft-row')).find(row => (
+      (row.querySelector('select') as HTMLSelectElement | null)?.value === 'project'
+    ))
+    const projectSelect = projectRow?.querySelectorAll<HTMLSelectElement>('select')[1]
+    expect(projectSelect).toBeTruthy()
+    if (!projectSelect) return
+    changeSelect(projectSelect, 'project-2')
+
+    await clickScopedButton(editor, 'Save changes')
+    await act(async () => { await Promise.resolve() })
+
+    await clickButton(container, 'Bob Viewer')
+    const saveModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(saveModal).toBeTruthy()
+    if (!saveModal) return
+    await clickScopedButton(saveModal, 'Save changes')
+
+    await act(async () => {
+      rejectFirstDelete(new Error('downstream delete failed'))
+      await Promise.resolve()
+    })
+    await flushPromises()
+
+    expect(container.textContent).toContain('Some changes were already applied; current access was reconciled before retrying.')
+    const keptOpenEditor = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(keptOpenEditor).toBeTruthy()
+    expect(keptOpenEditor?.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2]?.value).toBe('Alice Partial')
+    const retryModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(retryModal).toBeTruthy()
+    if (!retryModal) return
+
+    await clickScopedButton(retryModal, 'Save changes')
+    await flushPromises()
+
+    expect(apiMock.createAuthUserBinding).toHaveBeenCalledTimes(1)
+    expect(apiMock.deleteAuthUserBinding).toHaveBeenCalledTimes(2)
+    expect(apiMock.updateAuthUser).toHaveBeenCalledWith('user-1', expect.objectContaining({ display_name: 'Alice Partial' }))
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+  })
+
+  it('never writes user updates to a deleted user or the next selected user when NavigationGuard Save changes awaits an in-flight delete', async () => {
+    let resolveDelete!: (value: { deleted: string }) => void
+    const deleteDeferred = new Promise<{ deleted: string }>(resolve => {
+      resolveDelete = resolve
+    })
+    apiMock.deleteAuthUser.mockReturnValueOnce(deleteDeferred)
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const userInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(userInspector).toBeTruthy()
+    if (!userInspector) return
+    await clickScopedButton(userInspector, 'Edit')
+    const editor = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(editor).toBeTruthy()
+    if (!editor) return
+    changeInput(editor.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2], 'Alice Before Delete')
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    await clickScopedButton(editor, 'Delete user')
+    confirmSpy.mockRestore()
+    expect(apiMock.deleteAuthUser).toHaveBeenCalledWith('user-1')
+
+    await clickButton(container, 'Bob Viewer')
+    const saveModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(saveModal).toBeTruthy()
+    if (!saveModal) return
+    await clickScopedButton(saveModal, 'Save changes')
+
+    await act(async () => {
+      resolveDelete({ deleted: 'user-1' })
+      await Promise.resolve()
+    })
+    await flushPromises()
+
+    expect(apiMock.deleteAuthUser).toHaveBeenCalledWith('user-1')
+    expect(apiMock.updateAuthUser).not.toHaveBeenCalled()
+    expect(apiMock.createAuthUserBinding).not.toHaveBeenCalled()
+    expect(apiMock.deleteAuthUserBinding).not.toHaveBeenCalled()
+
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(document.body.textContent).not.toContain('Save did not complete')
+    expect(container.querySelector('#access-user-editor')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Bob Viewer')
+    expect(apiMock.updateAuthUser).not.toHaveBeenCalled()
+  })
+
+  it('never writes service-account updates to a deleted account or the next selected account when NavigationGuard Save changes awaits an in-flight delete', async () => {
+    let resolveDelete!: (value: { deleted: string }) => void
+    const deleteDeferred = new Promise<{ deleted: string }>(resolve => {
+      resolveDelete = resolve
+    })
+    apiMock.deleteAuthServiceAccount.mockReturnValueOnce(deleteDeferred)
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts accessView="accounts" />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    expect(accountInspector).toBeTruthy()
+    if (!accountInspector) return
+    await clickScopedButton(accountInspector, 'Edit')
+    const accountEditor = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(accountEditor).toBeTruthy()
+    if (!accountEditor) return
+    const nameInput = accountEditor.querySelector('input') as HTMLInputElement | null
+    expect(nameInput).toBeTruthy()
+    if (!nameInput) return
+    changeInput(nameInput, 'Nightly Before Delete')
+
+    const rowDeleteButton = container.querySelector('button[aria-label="Delete Nightly CI"]') as HTMLButtonElement | null
+    expect(rowDeleteButton).toBeTruthy()
+    if (!rowDeleteButton) return
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    await act(async () => {
+      rowDeleteButton.click()
+    })
+    confirmSpy.mockRestore()
+    expect(apiMock.deleteAuthServiceAccount).toHaveBeenCalledWith('svc-1')
+
+    await clickButton(container, 'API Reporter')
+    const saveModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(saveModal).toBeTruthy()
+    if (!saveModal) return
+    await clickScopedButton(saveModal, 'Save changes')
+
+    await act(async () => {
+      resolveDelete({ deleted: 'svc-1' })
+      await Promise.resolve()
+    })
+    await flushPromises()
+
+    expect(apiMock.updateAuthServiceAccount).not.toHaveBeenCalled()
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(document.body.textContent).not.toContain('Save did not complete')
+    expect(container.querySelector('#access-account-editor')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+  })
+
+  it('preserves a switched user selection when an in-flight delete for an earlier user settles after Discard changes', async () => {
+    const aliceUser = {
+      id: 'user-1',
+      subject: 'alice',
+      email: 'alice@example.com',
+      display_name: 'Alice Admin',
+      active: true,
+      bindings: [{ id: 'binding-1', user_id: 'user-1', scope_type: 'global' as const, role: 'admin' as const, created_at: '2026-05-16T00:00:00Z', updated_at: '2026-05-16T00:00:00Z' }],
+      created_at: '2026-05-16T00:00:00Z',
+      updated_at: '2026-05-16T00:00:00Z',
+    }
+    const bobUser = {
+      id: 'user-2',
+      subject: 'bob',
+      email: 'bob@example.com',
+      display_name: 'Bob Viewer',
+      active: false,
+      bindings: [{ id: 'binding-2', user_id: 'user-2', scope_type: 'domain' as const, scope_id: 'domain-1', role: 'viewer' as const, created_at: '2026-05-15T00:00:00Z', updated_at: '2026-05-15T00:00:00Z' }],
+      created_at: '2026-05-15T00:00:00Z',
+      updated_at: '2026-05-15T00:00:00Z',
+    }
+    const charlieUser = {
+      id: 'user-3',
+      subject: 'charlie',
+      email: 'charlie@example.com',
+      display_name: 'Charlie Ops',
+      active: true,
+      bindings: [{ id: 'binding-3', user_id: 'user-3', scope_type: 'project' as const, scope_id: 'project-1', role: 'editor' as const, created_at: '2026-05-17T00:00:00Z', updated_at: '2026-05-17T00:00:00Z' }],
+      created_at: '2026-05-17T00:00:00Z',
+      updated_at: '2026-05-17T00:00:00Z',
+    }
+    apiMock.listAuthUsers.mockResolvedValueOnce({ users: [aliceUser, bobUser, charlieUser], count: 3, total: 3 })
+
+    let resolveDelete!: (value: { deleted: string }) => void
+    const deleteDeferred = new Promise<{ deleted: string }>(resolve => {
+      resolveDelete = resolve
+    })
+    apiMock.deleteAuthUser.mockReturnValueOnce(deleteDeferred)
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    await clickButton(container, 'Bob Viewer')
+    const bobInspector = container.querySelector('aside[aria-label="Selected user details"]') as HTMLElement | null
+    expect(bobInspector).toBeTruthy()
+    if (!bobInspector) return
+    await clickScopedButton(bobInspector, 'Edit')
+    const bobEditor = container.querySelector('#access-user-editor') as HTMLElement | null
+    expect(bobEditor).toBeTruthy()
+    if (!bobEditor) return
+    changeInput(bobEditor.querySelectorAll<HTMLInputElement>('.access-form-grid input')[2], 'Bob Before Delete')
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    await clickScopedButton(bobEditor, 'Delete user')
+    confirmSpy.mockRestore()
+    expect(apiMock.deleteAuthUser).toHaveBeenCalledWith('user-2')
+
+    await clickButton(container, 'Charlie Ops')
+    const discardModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(discardModal).toBeTruthy()
+    if (!discardModal) return
+    await clickScopedButton(discardModal, 'Discard changes')
+    await flushPromises()
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Charlie Ops')
+
+    apiMock.listAuthUsers.mockResolvedValueOnce({ users: [aliceUser, charlieUser], count: 2, total: 2 })
+    await act(async () => {
+      resolveDelete({ deleted: 'user-2' })
+      await Promise.resolve()
+    })
+    await flushPromises()
+
+    expect(container.querySelector('aside[aria-label="Selected user details"]')?.textContent).toContain('Charlie Ops')
+  })
+
+  it('resolves NavigationGuard cleanly without Save did not complete when an out-of-band account reload drops the edited account', async () => {
+    let resolveReload!: (value: { service_accounts: Array<Record<string, unknown>>; count: number }) => void
+    const reloadDeferred = new Promise<{ service_accounts: Array<Record<string, unknown>>; count: number }>(resolve => {
+      resolveReload = resolve
+    })
+    const remainingReporter = {
+      id: 'svc-2',
+      name: 'API Reporter',
+      description: 'Read-only exports',
+      active: true,
+      global_roles: ['viewer'],
+      scopes: ['results:read', 'system:read'],
+      created_at: '2026-05-14T00:00:00Z',
+      updated_at: '2026-05-19T00:00:00Z',
+    }
+    apiMock.updateAuthServiceAccount.mockResolvedValueOnce(remainingReporter)
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <AccessPage projects={projects} domains={domains} activeDomain={domains[0]} activeProject={projects[0]} canManageUserLifecycle canManageUserBindings canViewUserActivity canManageServiceAccounts accessView="accounts" />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+
+    const accountInspector = container.querySelector('aside[aria-label="Selected service account details"]') as HTMLElement | null
+    expect(accountInspector).toBeTruthy()
+    if (!accountInspector) return
+    await clickScopedButton(accountInspector, 'Edit')
+    const accountEditor = container.querySelector('#access-account-editor') as HTMLElement | null
+    expect(accountEditor).toBeTruthy()
+    if (!accountEditor) return
+    const nameInput = accountEditor.querySelector('input') as HTMLInputElement | null
+    expect(nameInput).toBeTruthy()
+    if (!nameInput) return
+    changeInput(nameInput, 'Nightly Reload Drop')
+
+    apiMock.listAuthServiceAccounts.mockReturnValueOnce(reloadDeferred)
+    const rowEnableButton = container.querySelector('button[aria-label="Enable access for API Reporter"]') as HTMLButtonElement | null
+    expect(rowEnableButton).toBeTruthy()
+    if (!rowEnableButton) return
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    await act(async () => {
+      rowEnableButton.click()
+    })
+    confirmSpy.mockRestore()
+
+    await clickButton(container, 'API Reporter')
+    const saveModal = document.body.querySelector('.unsaved-changes-modal') as HTMLElement | null
+    expect(saveModal).toBeTruthy()
+    if (!saveModal) return
+    await clickScopedButton(saveModal, 'Save changes')
+
+    await act(async () => {
+      resolveReload({ service_accounts: [remainingReporter], count: 1 })
+      await Promise.resolve()
+    })
+    await flushPromises()
+
+    expect(apiMock.updateAuthServiceAccount).toHaveBeenCalledTimes(1)
+    expect(apiMock.updateAuthServiceAccount).toHaveBeenCalledWith('svc-2', { active: true })
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(document.body.textContent).not.toContain('Save did not complete')
+    expect(container.querySelector('#access-account-editor')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
   })
 })

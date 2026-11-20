@@ -401,6 +401,191 @@ describe('NavigationGuardProvider', () => {
     }
   })
 
+  it('holds navigation when postSaveGuardId is not retained and invokes afterSave only after the leave prompt unmounts', async () => {
+    const order: string[] = []
+    const proceed = vi.fn(() => { order.push('proceed') })
+    const afterSave = vi.fn(() => {
+      const promptStillOpen = Boolean(document.body.querySelector('.unsaved-changes-modal'))
+      order.push(`afterSave:${promptStillOpen}`)
+    })
+    const guard: NavigationGuard = {
+      id: 'account-create',
+      label: 'Service-account creation form',
+      postSaveGuardId: 'access-uncopied-issued-key',
+      isDirty: () => true,
+      save: async () => {
+        order.push('save')
+        return true
+      },
+      afterSave,
+      discard: vi.fn(),
+    }
+
+    // Cross-page navigation (retainedGuardIds omitted): holds on page instead of proceeding, then runs afterSave after prompt closes.
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <Runner proceed={proceed} />
+        <Publisher guard={guard} dirty />
+      </NavigationGuardProvider>,
+    ))
+    await click('Navigate')
+    await click('Save changes')
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.body.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(order).toEqual(['save', 'afterSave:false'])
+
+    // Intra-page navigation retaining postSaveGuardId: proceeds cleanly, closes prompt, then runs afterSave.
+    order.length = 0
+    await act(async () => root.render(
+      <NavigationGuardProvider key="intra">
+        <Runner proceed={proceed} retainedGuardIds={['access-uncopied-issued-key']} />
+        <Publisher guard={guard} dirty />
+      </NavigationGuardProvider>,
+    ))
+    await click('Navigate')
+    await click('Save changes')
+    expect(proceed).toHaveBeenCalledOnce()
+    expect(order).toEqual(['save', 'proceed', 'afterSave:false'])
+  })
+
+  it('honors hasPendingPostSave on clean fast-path, reports isPromptOpen, and flushes afterPromptClose on close/Keep editing', async () => {
+    const events: string[] = []
+    const proceed = vi.fn(() => { events.push('proceed') })
+    let runnerApi!: ReturnType<typeof useNavigationGuardRunner>
+    let pendingPostSave = true
+    const dirtyState = { value: true }
+
+    const fastPathGuard: NavigationGuard = {
+      id: 'fast-path-guard',
+      label: 'Fast path form',
+      postSaveGuardId: 'retained-post-guard',
+      hasPendingPostSave: () => pendingPostSave,
+      isDirty: () => dirtyState.value,
+      save: vi.fn().mockResolvedValue(true),
+      afterSave: () => {
+        pendingPostSave = false
+        events.push(`afterSave:open=${runnerApi.isPromptOpen?.()}`)
+      },
+      discard: vi.fn(),
+    }
+
+    function RunnerProbe() {
+      runnerApi = useNavigationGuardRunner()
+      return <Runner proceed={proceed} />
+    }
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <RunnerProbe />
+        <Publisher guard={fastPathGuard} dirty={dirtyState.value} />
+      </NavigationGuardProvider>,
+    ))
+
+    // Immediate afterPromptClose when closed runs synchronously.
+    runnerApi.afterPromptClose?.(() => { events.push('sync-closed') })
+    expect(events).toEqual(['sync-closed'])
+    events.length = 0
+
+    // Open prompt while dirty; verify isPromptOpen -> true; simulate guard cleaning externally before Save changes.
+    await click('Navigate')
+    expect(runnerApi.isPromptOpen?.()).toBe(true)
+    dirtyState.value = false
+    runnerApi.markClean('fast-path-guard')
+    runnerApi.afterPromptClose?.(() => { events.push(`queued:open=${runnerApi.isPromptOpen?.()}`) })
+
+    await click('Save changes')
+    expect(fastPathGuard.save).not.toHaveBeenCalled()
+    expect(proceed).not.toHaveBeenCalled()
+    expect(runnerApi.isPromptOpen?.()).toBe(false)
+    expect(events).toEqual(['queued:open=false', 'afterSave:open=false'])
+
+    // Verify clean fast-path with retained postSaveGuardId still runs afterSave and proceeds.
+    events.length = 0
+    pendingPostSave = true
+    dirtyState.value = true
+    function RetainedRunnerProbe() {
+      runnerApi = useNavigationGuardRunner()
+      return <Runner proceed={proceed} retainedGuardIds={['retained-post-guard']} />
+    }
+    await act(async () => root.render(
+      <NavigationGuardProvider key="retained-fast-path">
+        <RetainedRunnerProbe />
+        <Publisher guard={fastPathGuard} dirty />
+      </NavigationGuardProvider>,
+    ))
+    await click('Navigate')
+    expect(runnerApi.isPromptOpen?.()).toBe(true)
+    dirtyState.value = false
+    runnerApi.markClean('fast-path-guard')
+    await click('Save changes')
+    expect(fastPathGuard.save).not.toHaveBeenCalled()
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect(runnerApi.isPromptOpen?.()).toBe(false)
+    expect(events).toEqual(['proceed', 'afterSave:open=false'])
+
+    // Verify afterPromptClose also flushes on Keep editing.
+    events.length = 0
+    dirtyState.value = true
+    await act(async () => root.render(
+      <NavigationGuardProvider key="keep-editing">
+        <RunnerProbe />
+        <Publisher guard={fastPathGuard} dirty />
+      </NavigationGuardProvider>,
+    ))
+    await click('Navigate')
+    expect(runnerApi.isPromptOpen?.()).toBe(true)
+    runnerApi.afterPromptClose?.(() => { events.push(`kept:open=${runnerApi.isPromptOpen?.()}`) })
+    await click('Keep editing')
+    expect(runnerApi.isPromptOpen?.()).toBe(false)
+    expect(events).toEqual(['kept:open=false'])
+  })
+
+  it('closes without a save error when a guard becomes clean while save() is in flight and returns false', async () => {
+    let runnerApi!: ReturnType<typeof useNavigationGuardRunner>
+    const proceed = vi.fn()
+    const dirtyState = { value: true }
+    let resolveSave!: (outcome: boolean) => void
+    const savePromise = new Promise<boolean>(resolve => { resolveSave = resolve })
+
+    const guard: NavigationGuard = {
+      id: 'in-flight-clean-guard',
+      label: 'In-flight Guard',
+      isDirty: () => dirtyState.value,
+      save: vi.fn(() => savePromise),
+      discard: vi.fn(),
+    }
+
+    function RunnerProbe() {
+      runnerApi = useNavigationGuardRunner()
+      return <Runner proceed={proceed} />
+    }
+
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <RunnerProbe />
+        <Publisher guard={guard} dirty />
+      </NavigationGuardProvider>,
+    ))
+
+    await click('Navigate')
+    expect(container.querySelector('.unsaved-changes-modal')).not.toBeNull()
+
+    await click('Save changes')
+    expect(guard.save).toHaveBeenCalledTimes(1)
+
+    dirtyState.value = false
+    runnerApi.markClean('in-flight-clean-guard')
+    await act(async () => {
+      resolveSave(false)
+      await Promise.resolve()
+    })
+    await act(async () => { await Promise.resolve() })
+
+    expect(container.querySelector('.unsaved-changes-modal')).toBeNull()
+    expect(container.textContent).not.toContain('Save did not complete')
+    expect(proceed).toHaveBeenCalledTimes(1)
+  })
+
   function installDesktopShell() {
     const listeners = new Map<string, (...data: unknown[]) => void>()
     const confirmClose = vi.fn().mockResolvedValue(undefined)

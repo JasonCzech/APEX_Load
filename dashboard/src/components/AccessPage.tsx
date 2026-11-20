@@ -4,12 +4,14 @@ import { useAccessWorkspace } from './useAccessWorkspace'
 import AccessNavigation, { type AccessNavigationCounts } from './AccessNavigation'
 import { csvBlob, reviewPriority } from './accessReporting'
 import AccessUsagePanel from './AccessUsagePanel'
+import EmptyState from './ux/EmptyState'
 import FormField from './ux/FormField'
+import LoadingState from './ux/LoadingState'
 import TabList from './ux/TabList'
 import { confirmAction } from './ux/confirmAction'
 import { handleTabKey } from './tabKeyboard'
 import AuditTrailWorkspace from './AuditTrailWorkspace'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { useApi } from '../hooks/useApi'
 import {
@@ -201,6 +203,18 @@ function additionalScopedRoleEntries(
   return entries
 }
 
+/** Advance an editor session generation and cancel any tracked in-flight save. */
+function invalidateEditSession(
+  sessionGenRef: { current: number },
+  inFlightRef: { current: { cancelledByDiscard: boolean } | null },
+) {
+  sessionGenRef.current += 1
+  if (inFlightRef.current) {
+    inFlightRef.current.cancelledByDiscard = true
+    inFlightRef.current = null
+  }
+}
+
 const EMPTY_USER_FORM: UserForm = { subject: '', email: '', displayName: '' }
 
 const initialBindingScopeTier = (
@@ -256,7 +270,7 @@ export default function AccessPage({
   const onDestinationChangeRef = useRef(onDestinationChange)
   onDestinationChangeRef.current = onDestinationChange
   const settingsHrefForAuth = settingsHref('authentication', currentHash)
-  const { runGuarded: runNavigationGuarded, markClean: markGuardClean } = useNavigationGuardRunner()
+  const { runGuarded: runNavigationGuarded, markClean: markGuardClean, isPromptOpen, afterPromptClose } = useNavigationGuardRunner()
   const runGuarded = useCallback(
     (proceed: () => void) => runNavigationGuarded(proceed, [UNCOPIED_ISSUED_KEY_GUARD_ID]),
     [runNavigationGuarded],
@@ -381,9 +395,48 @@ export default function AccessPage({
   const [userSort, setUserSort] = useState<SortState<UserSortField>>({ field: 'user', direction: 'asc' })
   const [accountSort, setAccountSort] = useState<SortState<AccountSortField>>({ field: 'updated', direction: 'desc' })
 
+  const idBase = useId().replace(/:/g, '')
+  const usersCaptionId = `${idBase}-users-caption`
+  const accountsCaptionId = `${idBase}-accounts-caption`
+  const reviewUsersCaptionId = `${idBase}-review-users-caption`
+  const reviewAccountsCaptionId = `${idBase}-review-accounts-caption`
+  const newUserSubjectId = `${idBase}-new-user-subject`
+  const newUserEmailId = `${idBase}-new-user-email`
+  const newUserDisplayNameId = `${idBase}-new-user-displayName`
+  const editUserSubjectId = `${idBase}-edit-user-subject`
+  const editUserEmailId = `${idBase}-edit-user-email`
+  const editUserDisplayNameId = `${idBase}-edit-user-displayName`
+  const createAccountIds = {
+    name: `${idBase}-create-account-name`,
+    description: `${idBase}-create-account-description`,
+    owner: `${idBase}-create-account-owner`,
+    contact: `${idBase}-create-account-contact`,
+    expiresAt: `${idBase}-create-account-expiresAt`,
+    rotationDays: `${idBase}-create-account-rotationDays`,
+  }
+  const editAccountIds = {
+    name: `${idBase}-edit-account-name`,
+    description: `${idBase}-edit-account-description`,
+    owner: `${idBase}-edit-account-owner`,
+    contact: `${idBase}-edit-account-contact`,
+    expiresAt: `${idBase}-edit-account-expiresAt`,
+    rotationDays: `${idBase}-edit-account-rotationDays`,
+  }
   const onboardScopeTier = initialBindingScopeTier(projects, domains, activeProject, activeDomain, applicationRepository)
   const [userForm, setUserForm] = useState<UserForm>(EMPTY_USER_FORM)
   const [editUserForm, setEditUserForm] = useState<UserForm>(EMPTY_USER_FORM)
+  const [onboardDirty, setOnboardDirty] = useState({ subject: false, email: false })
+  const [onboardTouched, setOnboardTouched] = useState({ subject: false, email: false })
+  const [onboardSubmitAttempted, setOnboardSubmitAttempted] = useState(false)
+  const [editUserDirty, setEditUserDirty] = useState({ subject: false, email: false })
+  const [editUserTouched, setEditUserTouched] = useState({ subject: false, email: false })
+  const [editUserSubmitAttempted, setEditUserSubmitAttempted] = useState(false)
+  const [createAccountDirty, setCreateAccountDirty] = useState({ name: false, contact: false, rotationDays: false })
+  const [createAccountTouched, setCreateAccountTouched] = useState({ name: false, contact: false, rotationDays: false })
+  const [createAccountSubmitAttempted, setCreateAccountSubmitAttempted] = useState(false)
+  const [editAccountDirty, setEditAccountDirty] = useState({ name: false, contact: false, rotationDays: false })
+  const [editAccountTouched, setEditAccountTouched] = useState({ name: false, contact: false, rotationDays: false })
+  const [editAccountSubmitAttempted, setEditAccountSubmitAttempted] = useState(false)
   const [onboardBindingDrafts, setOnboardBindingDrafts] = useState<UserBindingForm[]>(() => initialUserBindingDrafts(projects, domains, activeProject, activeDomain, applicationRepository))
   // Compare against the highest scope tier seeded before user input.
   const [onboardBaselineSignature, setOnboardBaselineSignature] = useState(() => userDraftSignature(EMPTY_USER_FORM, onboardBindingDrafts))
@@ -446,18 +499,39 @@ export default function AccessPage({
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
 
   const selectedUser = useMemo(() => users.find(user => user.id === selectedUserID) || null, [selectedUserID, users])
+  const selectedUserRef = useRef(selectedUser)
+  selectedUserRef.current = selectedUser
+  const selectedUserDraftDirtyRef = useRef(false)
   const selectedAccount = useMemo(() => accounts.find(account => account.id === selectedAccountID) || null, [accounts, selectedAccountID])
+  const selectedAccountRef = useRef(selectedAccount)
+  selectedAccountRef.current = selectedAccount
+  const selectedAccountDraftDirtyRef = useRef(false)
   const userBuckets = useMemo(() => activityUsage?.by_user || [], [activityUsage?.by_user])
   const accessWorkspaceAvailable = canUseUsers || canManageServiceAccounts || canViewUserActivity
   const userPageCount = Math.max(1, Math.ceil(usersTotal / userPageSize))
   const userRangeStart = usersTotal === 0 ? 0 : userPage * userPageSize + 1
   const userRangeEnd = Math.min(userPage * userPageSize + users.length, usersTotal)
+  const onboardSubjectInvalid = !userForm.subject.trim()
   const onboardEmailInvalid = !isValidOptionalEmail(userForm.email)
+  const editUserSubjectInvalid = !editUserForm.subject.trim()
   const editUserEmailInvalid = !isValidOptionalEmail(editUserForm.email)
+  const accountNameInvalid = !form.name.trim()
   const accountContactInvalid = !isValidOptionalEmail(form.contact)
+  const editAccountNameInvalid = !editAccountForm.name.trim()
   const editAccountContactInvalid = !isValidOptionalEmail(editAccountForm.contact)
   const accountRotationError = rotationDaysError(form.rotationDays)
   const editAccountRotationError = rotationDaysError(editAccountForm.rotationDays, { allowZero: true })
+
+  const showOnboardSubjectError = (onboardTouched.subject || onboardSubmitAttempted) && onboardSubjectInvalid
+  const showOnboardEmailError = (onboardTouched.email || onboardSubmitAttempted) && onboardEmailInvalid
+  const showEditUserSubjectError = canManageUserLifecycle && (editUserTouched.subject || editUserSubmitAttempted) && editUserSubjectInvalid
+  const showEditUserEmailError = canManageUserLifecycle && (editUserTouched.email || editUserSubmitAttempted) && editUserEmailInvalid
+  const showCreateAccountNameError = (createAccountTouched.name || createAccountSubmitAttempted) && accountNameInvalid
+  const showCreateAccountContactError = (createAccountTouched.contact || createAccountSubmitAttempted) && accountContactInvalid
+  const showCreateAccountRotationError = Boolean(accountRotationError) && (createAccountTouched.rotationDays || createAccountSubmitAttempted)
+  const showEditAccountNameError = (editAccountTouched.name || editAccountSubmitAttempted) && editAccountNameInvalid
+  const showEditAccountContactError = (editAccountTouched.contact || editAccountSubmitAttempted) && editAccountContactInvalid
+  const showEditAccountRotationError = Boolean(editAccountRotationError) && (editAccountTouched.rotationDays || editAccountSubmitAttempted)
   const userListScopeKey = dataSignature({
     page: userPage,
     pageSize: userPageSize,
@@ -806,6 +880,46 @@ export default function AccessPage({
     }
   }, [loadAccounts])
 
+  const mountedRef = useRef(true)
+  const pendingPostGuardIssuedKeyRef = useRef<IssuedKeyState | null>(null)
+  const needsAccountPostSaveFlushRef = useRef(false)
+  const inFlightCreateUserRef = useRef<{ promise: Promise<boolean>; fromGuard: boolean; cancelledByDiscard: boolean } | null>(null)
+  const inFlightUpdateUserRef = useRef<{ promise: Promise<boolean>; userID: string; cancelledByDiscard: boolean } | null>(null)
+  const inFlightCreateAccountRef = useRef<{ promise: Promise<boolean>; deferIssuedKey: boolean; cancelledByDiscard: boolean } | null>(null)
+  const inFlightUpdateAccountRef = useRef<{ promise: Promise<boolean>; accountID: string; cancelledByDiscard: boolean } | null>(null)
+  const activeAccessMutationPromiseRef = useRef<Promise<unknown> | null>(null)
+  const guardDiscardGenRef = useRef(0)
+  const editUserSessionGenRef = useRef(0)
+  const editAccountSessionGenRef = useRef(0)
+  const currentAccessViewRef = useRef(currentAccessView)
+  currentAccessViewRef.current = currentAccessView
+  const setUserSubTabRef = useRef(setUserSubTab)
+  setUserSubTabRef.current = setUserSubTab
+  const setServiceAccountSubTabRef = useRef(setServiceAccountSubTab)
+  setServiceAccountSubTabRef.current = setServiceAccountSubTab
+  const flushDeferredAccountPostSave = useCallback(() => {
+    if (!needsAccountPostSaveFlushRef.current) return
+    needsAccountPostSaveFlushRef.current = false
+    if (!mountedRef.current) return
+    if (currentAccessViewRef.current === 'create-account') {
+      setServiceAccountSubTabRef.current('existing')
+    }
+    const pendingKey = pendingPostGuardIssuedKeyRef.current
+    pendingPostGuardIssuedKeyRef.current = null
+    if (pendingKey) {
+      setCopyMessage('')
+      setIssuedKey(pendingKey)
+    }
+  }, [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      needsAccountPostSaveFlushRef.current = false
+      pendingPostGuardIssuedKeyRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     void loadUsers()
     return () => {
@@ -835,18 +949,24 @@ export default function AccessPage({
 
   useEffect(() => {
     if (!selectedUserEditMode || !editingUserIDRef.current || editingUserIDRef.current === selectedUserID) return
+    invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
     editingUserIDRef.current = ''
     editingUserSnapshotRef.current = null
+    selectedUserDraftDirtyRef.current = false
+    markGuardClean('access-selected-user-edit-draft')
     setSelectedUserEditMode(false)
-  }, [selectedUserEditMode, selectedUserID])
+  }, [markGuardClean, selectedUserEditMode, selectedUserID])
 
   // Leave edit mode whenever a different account is selected (mirroring Users), so
   // refreshing the same edited account preserves the active form without losing edits.
   useEffect(() => {
     if (!accountEditMode || !editingAccountIDRef.current || editingAccountIDRef.current === selectedAccountID) return
+    invalidateEditSession(editAccountSessionGenRef, inFlightUpdateAccountRef)
     editingAccountIDRef.current = ''
+    selectedAccountDraftDirtyRef.current = false
+    markGuardClean('access-selected-service-account-edit-draft')
     setAccountEditMode(false)
-  }, [accountEditMode, selectedAccountID])
+  }, [accountEditMode, markGuardClean, selectedAccountID])
 
   useEffect(() => {
     if (userEditorFocusRequest && selectedUserEditMode) {
@@ -863,6 +983,9 @@ export default function AccessPage({
   }, [accountEditMode, accountEditorFocusRequest])
 
   const seedEditUserForm = useCallback((user: DashboardUser | null) => {
+    setEditUserDirty({ subject: false, email: false })
+    setEditUserTouched({ subject: false, email: false })
+    setEditUserSubmitAttempted(false)
     if (!user) {
       setEditUserForm({ subject: '', email: '', displayName: '' })
       setEditBindingDrafts([])
@@ -960,23 +1083,48 @@ export default function AccessPage({
     if (accessMutationInFlightRef.current) return false
     accessMutationInFlightRef.current = true
     setAccessMutationBusy(true)
+    const pendingOperation = operation()
+    activeAccessMutationPromiseRef.current = pendingOperation
     try {
-      await operation()
+      await pendingOperation
       return true
     } finally {
+      if (activeAccessMutationPromiseRef.current === pendingOperation) {
+        activeAccessMutationPromiseRef.current = null
+      }
       accessMutationInFlightRef.current = false
       setAccessMutationBusy(false)
     }
   }
 
+  const awaitSettlingMutation = async (sessionGenRef: { current: number }): Promise<boolean> => {
+    const waitGen = sessionGenRef.current
+    while (accessMutationInFlightRef.current && activeAccessMutationPromiseRef.current) {
+      await activeAccessMutationPromiseRef.current
+      if (!mountedRef.current || sessionGenRef.current !== waitGen) return false
+    }
+    return mountedRef.current && sessionGenRef.current === waitGen
+  }
+
   const applyPreset = (preset: PurposePreset) => {
     setForm(buildPresetForm(preset, activeProject?.id))
+    setCreateAccountDirty({ name: false, contact: false, rotationDays: false })
+    setCreateAccountTouched({ name: false, contact: false, rotationDays: false })
+    setCreateAccountSubmitAttempted(false)
     setActionError('')
     setActionMessage('')
   }
 
-  const createUser = async (): Promise<boolean> => {
+  const createUser = async (options?: { fromGuard?: boolean }): Promise<boolean> => {
+    if (options?.fromGuard && inFlightCreateUserRef.current && !inFlightCreateUserRef.current.cancelledByDiscard) {
+      inFlightCreateUserRef.current.fromGuard = true
+      return inFlightCreateUserRef.current.promise
+    }
+    if (options?.fromGuard && accessMutationInFlightRef.current) {
+      if (!(await awaitSettlingMutation(guardDiscardGenRef))) return false
+    }
     if (accessMutationInFlightRef.current) return false
+    setOnboardSubmitAttempted(true)
     if (!canManageUserLifecycle) {
       setUserActionError('Current session cannot manage users.')
       setUserActionMessage('')
@@ -985,11 +1133,13 @@ export default function AccessPage({
     if (!userForm.subject.trim()) {
       setUserActionError('Subject is required.')
       setUserActionMessage('')
+      document.getElementById(newUserSubjectId)?.focus()
       return false
     }
     if (onboardEmailInvalid) {
       setUserActionError('Enter a valid email address before creating the user.')
       setUserActionMessage('')
+      document.getElementById(newUserEmailId)?.focus()
       return false
     }
     const initialBindings = normalizedUserBindingDrafts(onboardBindingDrafts)
@@ -998,56 +1148,113 @@ export default function AccessPage({
       setUserActionMessage('')
       return false
     }
-    let succeeded = false
-    await runAccessMutation(async () => {
+    const tracker = {
+      promise: Promise.resolve(false),
+      fromGuard: Boolean(options?.fromGuard),
+      cancelledByDiscard: false,
+    }
+    tracker.promise = (async () => {
+      let succeeded = false
       try {
-        const user = await api.onboardAuthUser({
-          subject: userForm.subject.trim(),
-          email: userForm.email.trim() || undefined,
-          display_name: userForm.displayName.trim() || undefined,
-          bindings: initialBindings.map(binding => ({
-            scope_type: binding.scopeType,
-            scope_id: binding.scopeType === 'global' ? undefined : binding.scopeID,
-            role: binding.role,
-          })),
+        await runAccessMutation(async () => {
+          try {
+            const user = await api.onboardAuthUser({
+              subject: userForm.subject.trim(),
+              email: userForm.email.trim() || undefined,
+              display_name: userForm.displayName.trim() || undefined,
+              bindings: initialBindings.map(binding => ({
+                scope_type: binding.scopeType,
+                scope_id: binding.scopeType === 'global' ? undefined : binding.scopeID,
+                role: binding.role,
+              })),
+            })
+            publishAuthoritativeUser(user)
+            if (userMatchesCurrentServerFilters(user)) setUsersTotal(total => total + 1)
+            setAllUsersTotal(total => total !== undefined ? total + 1 : undefined)
+            if (tracker.cancelledByDiscard) {
+              await loadCurrentUsers()
+              return
+            }
+            setSelectedUserID(user.id)
+            openRightRailDetails()
+            // The draft is saved: clear it before switching tabs. The tab switch is a
+            // guarded route change that reads the dirty flag synchronously, before
+            // React re-renders, so a stale flag would raise "Unsaved changes" right
+            // after a successful create (and offer to create the user again).
+            resetOnboardDrafts()
+            onboardDraftDirtyRef.current = false
+            markGuardClean(ONBOARD_DRAFT_GUARD_ID)
+            const shouldDeferSubTab = tracker.fromGuard || Boolean(isPromptOpen?.())
+            if (shouldDeferSubTab) {
+              if (!tracker.fromGuard) {
+                const capturedDiscardGen = guardDiscardGenRef.current
+                afterPromptClose?.(() => {
+                  if (!tracker.cancelledByDiscard && capturedDiscardGen === guardDiscardGenRef.current && mountedRef.current && currentAccessViewRef.current === 'onboard') {
+                    setUserSubTabRef.current('existing')
+                  }
+                })
+              }
+            } else {
+              setUserSubTab('existing')
+            }
+            setSelectedUserEditMode(false)
+            setUserActionMessage(`Onboarded ${user.display_name || user.email || user.subject} with ${initialBindings.length} role ${initialBindings.length === 1 ? 'binding' : 'bindings'}.`)
+            setUserActionError('')
+            succeeded = true
+            await loadCurrentUsers()
+          } catch (error: unknown) {
+            if (!tracker.cancelledByDiscard && mountedRef.current) {
+              setUserActionError(getErrorMessage(error, 'Unable to create user'))
+              setUserActionMessage('')
+            }
+          }
         })
-        publishAuthoritativeUser(user)
-        if (userMatchesCurrentServerFilters(user)) setUsersTotal(total => total + 1)
-        setAllUsersTotal(total => total !== undefined ? total + 1 : undefined)
-        setSelectedUserID(user.id)
-        openRightRailDetails()
-        // The draft is saved: clear it before switching tabs. The tab switch is a
-        // guarded route change that reads the dirty flag synchronously, before
-        // React re-renders, so a stale flag would raise "Unsaved changes" right
-        // after a successful create (and offer to create the user again).
-        resetOnboardDrafts()
-        onboardDraftDirtyRef.current = false
-        markGuardClean(ONBOARD_DRAFT_GUARD_ID)
-        setUserSubTab('existing')
-        setSelectedUserEditMode(false)
-        setUserActionMessage(`Onboarded ${user.display_name || user.email || user.subject} with ${initialBindings.length} role ${initialBindings.length === 1 ? 'binding' : 'bindings'}.`)
-        setUserActionError('')
-        succeeded = true
-        await loadCurrentUsers()
-      } catch (error: unknown) {
-        setUserActionError(getErrorMessage(error, 'Unable to create user'))
-        setUserActionMessage('')
+      } finally {
+        if (inFlightCreateUserRef.current === tracker) {
+          inFlightCreateUserRef.current = null
+        }
       }
-    })
-    return succeeded
+      return succeeded
+    })()
+    inFlightCreateUserRef.current = tracker
+    return tracker.promise
   }
 
-  const updateSelectedUser = async (): Promise<boolean> => {
-    if (accessMutationInFlightRef.current) return false
-    if (!selectedUser || !canManageUserBindings) return false
+  const updateSelectedUser = async (options?: { fromGuard?: boolean }): Promise<boolean> => {
+    const initialUser = selectedUserRef.current ?? selectedUser
+    if (
+      options?.fromGuard
+      && inFlightUpdateUserRef.current
+      && !inFlightUpdateUserRef.current.cancelledByDiscard
+      && initialUser
+      && inFlightUpdateUserRef.current.userID === initialUser.id
+    ) {
+      return inFlightUpdateUserRef.current.promise
+    }
+    if (options?.fromGuard && accessMutationInFlightRef.current) {
+      if (!(await awaitSettlingMutation(editUserSessionGenRef))) return false
+    }
+    const targetUser = options?.fromGuard ? selectedUserRef.current : (selectedUserRef.current ?? selectedUser)
+    if (
+      accessMutationInFlightRef.current
+      || !targetUser
+      || !canManageUserBindings
+      || editingUserIDRef.current !== targetUser.id
+      || deletedUserIDsRef.current.has(targetUser.id)
+    ) {
+      return false
+    }
+    setEditUserSubmitAttempted(true)
     if (canManageUserLifecycle && !editUserForm.subject.trim()) {
       setUserActionError('Subject is required.')
       setUserActionMessage('')
+      document.getElementById(editUserSubjectId)?.focus()
       return false
     }
     if (canManageUserLifecycle && editUserEmailInvalid) {
       setUserActionError('Enter a valid email address before saving the user.')
       setUserActionMessage('')
+      document.getElementById(editUserEmailId)?.focus()
       return false
     }
     const desiredBindings = normalizedUserBindingDrafts(editBindingDrafts)
@@ -1056,97 +1263,128 @@ export default function AccessPage({
       setUserActionMessage('')
       return false
     }
-    let succeeded = false
-    await runAccessMutation(async () => {
-      let reconciledUser = selectedUser
-      let reconciledBindings = [...(selectedUser.bindings || [])]
-      let committedAnyChange = false
-      const publishReconciledUser = () => {
-        const snapshot: DashboardUser = { ...selectedUser, ...reconciledUser, bindings: reconciledBindings }
-        publishAuthoritativeUser(snapshot)
-        return snapshot
-      }
+    const capturedSessionGen = editUserSessionGenRef.current
+    const tracker = {
+      promise: Promise.resolve(false),
+      userID: targetUser.id,
+      cancelledByDiscard: false,
+    }
+    tracker.promise = (async () => {
+      let succeeded = false
+      const isSuperseded = () => (
+        tracker.cancelledByDiscard || !mountedRef.current || editUserSessionGenRef.current !== capturedSessionGen
+      )
       try {
-        const desiredSignatures = new Set(desiredBindings.map(draftSignature))
-        const existingSignatures = new Set(reconciledBindings.map(bindingSignature))
-        // Add replacement grants before removing old ones. A failed grant must
-        // never strand the user with zero access or a partially deleted role.
-        for (const binding of desiredBindings) {
-          const signature = draftSignature(binding)
-          if (!existingSignatures.has(signature)) {
-            const request = {
-              scope_type: binding.scopeType,
-              scope_id: binding.scopeType === 'global' ? undefined : binding.scopeID,
-              role: binding.role,
-            }
-            const response = await api.createAuthUserBinding(selectedUser.id, request) as DashboardUserRoleBinding
-            // Preserve the requested identity even when an older controller
-            // returns an acknowledgement-only response.
-            const created: DashboardUserRoleBinding = {
-              ...response,
-              user_id: response.user_id || selectedUser.id,
-              scope_type: response.scope_type || binding.scopeType,
-              scope_id: response.scope_id ?? (binding.scopeType === 'global' ? '' : binding.scopeID),
-              role: response.role || binding.role,
-            }
-            reconciledBindings = [...reconciledBindings, created]
-            existingSignatures.add(signature)
-            committedAnyChange = true
+        await runAccessMutation(async () => {
+          let reconciledUser = targetUser
+          let reconciledBindings = [...(targetUser.bindings || [])]
+          let committedAnyChange = false
+          const publishReconciledUser = () => {
+            const snapshot: DashboardUser = { ...targetUser, ...reconciledUser, bindings: reconciledBindings }
+            publishAuthoritativeUser(snapshot)
+            return snapshot
           }
-        }
-        for (const binding of [...reconciledBindings]) {
-          const signature = bindingSignature(binding)
-          if (!desiredSignatures.has(signature)) {
-            let bindingID = binding.id
-            if (!bindingID) {
-              const fresh = await api.getAuthUser(selectedUser.id)
-              bindingID = fresh?.bindings?.find(candidate => bindingSignature(candidate) === signature)?.id || ''
+          try {
+            const desiredSignatures = new Set(desiredBindings.map(draftSignature))
+            const existingSignatures = new Set(reconciledBindings.map(bindingSignature))
+            // Add replacement grants before removing old ones. A failed grant must
+            // never strand the user with zero access or a partially deleted role.
+            for (const binding of desiredBindings) {
+              const signature = draftSignature(binding)
+              if (!existingSignatures.has(signature)) {
+                const request = {
+                  scope_type: binding.scopeType,
+                  scope_id: binding.scopeType === 'global' ? undefined : binding.scopeID,
+                  role: binding.role,
+                }
+                const response = await api.createAuthUserBinding(targetUser.id, request) as DashboardUserRoleBinding
+                // Preserve the requested identity even when an older controller
+                // returns an acknowledgement-only response.
+                const created: DashboardUserRoleBinding = {
+                  ...response,
+                  user_id: response.user_id || targetUser.id,
+                  scope_type: response.scope_type || binding.scopeType,
+                  scope_id: response.scope_id ?? (binding.scopeType === 'global' ? '' : binding.scopeID),
+                  role: response.role || binding.role,
+                }
+                reconciledBindings = [...reconciledBindings, created]
+                existingSignatures.add(signature)
+                committedAnyChange = true
+              }
             }
-            if (bindingID) {
-              await api.deleteAuthUserBinding(selectedUser.id, bindingID)
+            for (const binding of [...reconciledBindings]) {
+              const signature = bindingSignature(binding)
+              if (!desiredSignatures.has(signature)) {
+                let bindingID = binding.id
+                if (!bindingID) {
+                  const fresh = await api.getAuthUser(targetUser.id)
+                  bindingID = fresh?.bindings?.find(candidate => bindingSignature(candidate) === signature)?.id || ''
+                }
+                if (bindingID) {
+                  await api.deleteAuthUserBinding(targetUser.id, bindingID)
+                }
+                reconciledBindings = reconciledBindings.filter(candidate =>
+                  bindingID ? candidate.id !== bindingID : bindingSignature(candidate) !== signature,
+                )
+                existingSignatures.delete(signature)
+                committedAnyChange = true
+              }
             }
-            reconciledBindings = reconciledBindings.filter(candidate =>
-              bindingID ? candidate.id !== bindingID : bindingSignature(candidate) !== signature,
-            )
-            existingSignatures.delete(signature)
-            committedAnyChange = true
+            // Commit profile edits only after access reconciliation succeeds, so a
+            // binding failure cannot also leave an unrelated partial profile edit.
+            if (canManageUserLifecycle) {
+              reconciledUser = await api.updateAuthUser(targetUser.id, {
+                subject: editUserForm.subject.trim(),
+                email: editUserForm.email.trim() || undefined,
+                display_name: editUserForm.displayName.trim() || undefined,
+              })
+              committedAnyChange = true
+            }
+            const user = publishReconciledUser()
+            if (isSuperseded()) {
+              await loadCurrentUsers()
+              return
+            }
+            setSelectedUserID(user.id)
+            editingUserIDRef.current = ''
+            editingUserSnapshotRef.current = null
+            selectedUserDraftDirtyRef.current = false
+            markGuardClean('access-selected-user-edit-draft')
+            setSelectedUserEditMode(false)
+            setUserActionMessage(`${canManageUserLifecycle ? 'Updated' : 'Updated access for'} ${user.display_name || user.email || user.subject}.`)
+            setUserActionError('')
+            succeeded = true
+            await loadCurrentUsers()
+          } catch (error: unknown) {
+            const message = getErrorMessage(error, 'Unable to update user')
+            if (committedAnyChange) {
+              const reconciled = publishReconciledUser()
+              if (!isSuperseded()) {
+                editingUserSnapshotRef.current = reconciled
+                await loadCurrentUsers()
+                if (!isSuperseded()) {
+                  setUserActionError(`${message} Some changes were already applied; current access was reconciled before retrying.`)
+                }
+              } else {
+                await loadCurrentUsers()
+              }
+            } else if (!isSuperseded()) {
+              setUserActionError(message)
+            }
+            if (!isSuperseded()) {
+              setUserActionMessage('')
+            }
           }
+        })
+      } finally {
+        if (inFlightUpdateUserRef.current === tracker) {
+          inFlightUpdateUserRef.current = null
         }
-        // Commit profile edits only after access reconciliation succeeds, so a
-        // binding failure cannot also leave an unrelated partial profile edit.
-        if (canManageUserLifecycle) {
-          reconciledUser = await api.updateAuthUser(selectedUser.id, {
-            subject: editUserForm.subject.trim(),
-            email: editUserForm.email.trim() || undefined,
-            display_name: editUserForm.displayName.trim() || undefined,
-          })
-          committedAnyChange = true
-        }
-        const user = publishReconciledUser()
-        setSelectedUserID(user.id)
-        editingUserIDRef.current = ''
-        editingUserSnapshotRef.current = null
-        setSelectedUserEditMode(false)
-        setUserActionMessage(`${canManageUserLifecycle ? 'Updated' : 'Updated access for'} ${user.display_name || user.email || user.subject}.`)
-        setUserActionError('')
-        succeeded = true
-        await loadCurrentUsers()
-      } catch (error: unknown) {
-        const message = getErrorMessage(error, 'Unable to update user')
-        if (committedAnyChange) {
-          publishReconciledUser()
-          editingUserIDRef.current = ''
-          editingUserSnapshotRef.current = null
-          setSelectedUserEditMode(false)
-          await loadCurrentUsers()
-          setUserActionError(`${message} Some changes were already applied; current access was reconciled before retrying.`)
-        } else {
-          setUserActionError(message)
-        }
-        setUserActionMessage('')
       }
-    })
-    return succeeded
+      return succeeded
+    })()
+    inFlightUpdateUserRef.current = tracker
+    return tracker.promise
   }
 
   const setUserActive = async (user: DashboardUser, active: boolean) => {
@@ -1196,11 +1434,21 @@ export default function AccessPage({
       try {
         await api.deleteAuthUser(user.id)
         publishDeletedUser(user.id)
+        if (editingUserIDRef.current === user.id || selectedUserRef.current?.id === user.id) {
+          invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
+          editingUserIDRef.current = ''
+          editingUserSnapshotRef.current = null
+          selectedUserDraftDirtyRef.current = false
+          markGuardClean('access-selected-user-edit-draft')
+          setSelectedUserEditMode(false)
+        }
         if (userMatchesCurrentServerFilters(user)) setUsersTotal(total => Math.max(0, total - 1))
         setAllUsersTotal(total => total !== undefined ? Math.max(0, total - 1) : undefined)
         setUserActionMessage(`Deleted ${user.display_name || user.subject}.`)
         setUserActionError('')
-        setSelectedUserID('')
+        if (selectedUserRef.current?.id === user.id) {
+          setSelectedUserID('')
+        }
         await loadCurrentUsers()
       } catch (error: unknown) {
         setUserActionError(getErrorMessage(error, 'Unable to delete user'))
@@ -1209,8 +1457,16 @@ export default function AccessPage({
     })
   }
 
-  const createAccount = async (): Promise<boolean> => {
+  const createAccount = async (options?: { deferIssuedKey?: boolean }): Promise<boolean> => {
+    if (options?.deferIssuedKey && inFlightCreateAccountRef.current && !inFlightCreateAccountRef.current.cancelledByDiscard) {
+      inFlightCreateAccountRef.current.deferIssuedKey = true
+      return inFlightCreateAccountRef.current.promise
+    }
+    if (options?.deferIssuedKey && accessMutationInFlightRef.current) {
+      if (!(await awaitSettlingMutation(guardDiscardGenRef))) return false
+    }
     if (accessMutationInFlightRef.current) return false
+    setCreateAccountSubmitAttempted(true)
     if (!canManageServiceAccounts) {
       setActionError('Current session cannot manage service-account API keys.')
       setActionMessage('')
@@ -1219,6 +1475,19 @@ export default function AccessPage({
     if (!form.name.trim()) {
       setActionError('Service account name is required.')
       setActionMessage('')
+      document.getElementById(createAccountIds.name)?.focus()
+      return false
+    }
+    if (accountContactInvalid) {
+      setActionError('Enter a valid contact email before creating the service account.')
+      setActionMessage('')
+      document.getElementById(createAccountIds.contact)?.focus()
+      return false
+    }
+    if (accountRotationError) {
+      setActionError(accountRotationError)
+      setActionMessage('')
+      document.getElementById(createAccountIds.rotationDays)?.focus()
       return false
     }
     if (form.globalRoles.length === 0) {
@@ -1231,59 +1500,104 @@ export default function AccessPage({
       setActionMessage('')
       return false
     }
-    if (accountContactInvalid) {
-      setActionError('Enter a valid contact email before creating the service account.')
-      setActionMessage('')
-      return false
-    }
-    if (accountRotationError) {
-      setActionError(accountRotationError)
-      setActionMessage('')
-      return false
-    }
+    const preConfirmDiscardGen = guardDiscardGenRef.current
     if (!(await confirmBroadAutomationScope(form.scopes, 'This service account'))) {
       return false
     }
-
-    let succeeded = false
-    await runAccessMutation(async () => {
+    if (!mountedRef.current || guardDiscardGenRef.current !== preConfirmDiscardGen || accessMutationInFlightRef.current) {
+      return false
+    }
+    const tracker = {
+      promise: Promise.resolve(false),
+      deferIssuedKey: Boolean(options?.deferIssuedKey),
+      cancelledByDiscard: false,
+    }
+    tracker.promise = (async () => {
+      let succeeded = false
       try {
-        const response = await api.createAuthServiceAccount({
-          name: form.name.trim(),
-          description: form.description.trim() || undefined,
-          owner_id: form.owner.trim() || undefined,
-          contact_email: form.contact.trim() || undefined,
-          global_roles: form.globalRoles,
-          project_roles: toProjectRolesPayload(form.projectRoles),
-          domain_roles: toProjectRolesPayload(form.domainRoles),
-          application_repository_roles: toProjectRolesPayload(form.applicationRepositoryRoles),
-          scopes: form.scopes,
-          expires_at: parseOptionalDateTime(form.expiresAt),
-          rotation_interval_days: rotationDaysValue(form.rotationDays),
+        await runAccessMutation(async () => {
+          try {
+            const response = await api.createAuthServiceAccount({
+              name: form.name.trim(),
+              description: form.description.trim() || undefined,
+              owner_id: form.owner.trim() || undefined,
+              contact_email: form.contact.trim() || undefined,
+              global_roles: form.globalRoles,
+              project_roles: toProjectRolesPayload(form.projectRoles),
+              domain_roles: toProjectRolesPayload(form.domainRoles),
+              application_repository_roles: toProjectRolesPayload(form.applicationRepositoryRoles),
+              scopes: form.scopes,
+              expires_at: parseOptionalDateTime(form.expiresAt),
+              rotation_interval_days: rotationDaysValue(form.rotationDays),
+            })
+            publishAuthoritativeAccount(response.service_account)
+            if (tracker.cancelledByDiscard) {
+              await loadAccounts()
+              return
+            }
+            const nextIssuedKey: IssuedKeyState = {
+              key: response.api_key,
+              accountName: response.service_account.name,
+              mode: 'created',
+            }
+            const shouldDeferReveal = tracker.deferIssuedKey || Boolean(isPromptOpen?.())
+            // Register the uncopied-key guard before clearing the creation draft or
+            // awaiting loadAccounts(), eliminating any gap where navigation can drop the key.
+            uncopiedIssuedKeyDirtyRef.current = true
+            if (shouldDeferReveal) {
+              pendingPostGuardIssuedKeyRef.current = nextIssuedKey
+              needsAccountPostSaveFlushRef.current = true
+            } else {
+              needsAccountPostSaveFlushRef.current = false
+              setCopyMessage('')
+              if (mountedRef.current) {
+                setIssuedKey(nextIssuedKey)
+              }
+            }
+            setSelectedAccountID(response.service_account.id)
+            openRightRailDetails()
+            // Clear the saved draft before the guarded tab switch (see createUser);
+            // otherwise the guard dialog stacks over the one-time API-key dialog.
+            const nextBaseline = buildPresetForm(presetByID('ci'), activeProject?.id)
+            setAccountCreationBaseline(nextBaseline)
+            setForm(nextBaseline)
+            setCreateAccountDirty({ name: false, contact: false, rotationDays: false })
+            setCreateAccountTouched({ name: false, contact: false, rotationDays: false })
+            setCreateAccountSubmitAttempted(false)
+            accountCreationDraftDirtyRef.current = false
+            markGuardClean(ACCOUNT_CREATION_DRAFT_GUARD_ID)
+            if (shouldDeferReveal) {
+              if (!tracker.deferIssuedKey) {
+                const capturedDiscardGen = guardDiscardGenRef.current
+                afterPromptClose?.(() => {
+                  if (!tracker.cancelledByDiscard && capturedDiscardGen === guardDiscardGenRef.current) {
+                    flushDeferredAccountPostSave()
+                  }
+                })
+              }
+            } else {
+              setServiceAccountSubTab('existing')
+            }
+            setActionMessage(`Created ${response.service_account.name}. Copy the issued key before closing the dialog.`)
+            setActionError('')
+            succeeded = true
+            await loadAccounts()
+          } catch (error: unknown) {
+            if (!tracker.cancelledByDiscard && mountedRef.current) {
+              setActionError(getErrorMessage(error, 'Unable to create service account'))
+              setActionMessage('')
+            }
+          }
         })
-        publishAuthoritativeAccount(response.service_account)
-        setCopyMessage('')
-        setIssuedKey({ key: response.api_key, accountName: response.service_account.name, mode: 'created' })
-        setSelectedAccountID(response.service_account.id)
-        openRightRailDetails()
-        // Clear the saved draft before the guarded tab switch (see createUser);
-        // otherwise the guard dialog stacks over the one-time API-key dialog.
-        const nextBaseline = buildPresetForm(presetByID('ci'), activeProject?.id)
-        setAccountCreationBaseline(nextBaseline)
-        setForm(nextBaseline)
-        accountCreationDraftDirtyRef.current = false
-        markGuardClean(ACCOUNT_CREATION_DRAFT_GUARD_ID)
-        setServiceAccountSubTab('existing')
-        setActionMessage(`Created ${response.service_account.name}. Copy the issued key before closing the dialog.`)
-        setActionError('')
-        succeeded = true
-        await loadAccounts()
-      } catch (error: unknown) {
-        setActionError(getErrorMessage(error, 'Unable to create service account'))
-        setActionMessage('')
+      } finally {
+        if (inFlightCreateAccountRef.current === tracker) {
+          inFlightCreateAccountRef.current = null
+        }
       }
-    })
-    return succeeded
+      return succeeded
+    })()
+    inFlightCreateAccountRef.current = tracker
+    return tracker.promise
   }
 
   const rotateAccount = async (account: DashboardServiceAccount) => {
@@ -1337,6 +1651,13 @@ export default function AccessPage({
       try {
         await api.deleteAuthServiceAccount(account.id)
         publishDeletedAccount(account.id)
+        if (editingAccountIDRef.current === account.id || selectedAccountRef.current?.id === account.id) {
+          invalidateEditSession(editAccountSessionGenRef, inFlightUpdateAccountRef)
+          editingAccountIDRef.current = ''
+          selectedAccountDraftDirtyRef.current = false
+          markGuardClean('access-selected-service-account-edit-draft')
+          setAccountEditMode(false)
+        }
         setActionMessage(`Deleted ${account.name}.`)
         setActionError('')
         await loadAccounts()
@@ -1354,9 +1675,13 @@ export default function AccessPage({
       return
     }
     runGuarded(() => {
+      invalidateEditSession(editAccountSessionGenRef, inFlightUpdateAccountRef)
       editingAccountIDRef.current = account.id
       setSelectedAccountID(account.id)
       setEditAccountForm(formFromServiceAccount(account))
+      setEditAccountDirty({ name: false, contact: false, rotationDays: false })
+      setEditAccountTouched({ name: false, contact: false, rotationDays: false })
+      setEditAccountSubmitAttempted(false)
       setAccountEditMode(true)
       setAccountEditorFocusRequest(value => value + 1)
       setActionError('')
@@ -1365,15 +1690,52 @@ export default function AccessPage({
   }
 
   const cancelEditAccount = () => {
+    invalidateEditSession(editAccountSessionGenRef, inFlightUpdateAccountRef)
     editingAccountIDRef.current = ''
+    selectedAccountDraftDirtyRef.current = false
     setAccountEditMode(false)
+    setEditAccountDirty({ name: false, contact: false, rotationDays: false })
+    setEditAccountTouched({ name: false, contact: false, rotationDays: false })
+    setEditAccountSubmitAttempted(false)
     setActionError('')
   }
 
-  const updateAccount = async (account: DashboardServiceAccount): Promise<boolean> => {
-    if (!canManageServiceAccounts || accessMutationInFlightRef.current) return false
+  const updateAccount = async (account: DashboardServiceAccount, options?: { fromGuard?: boolean }): Promise<boolean> => {
+    if (
+      options?.fromGuard
+      && inFlightUpdateAccountRef.current
+      && !inFlightUpdateAccountRef.current.cancelledByDiscard
+      && inFlightUpdateAccountRef.current.accountID === account.id
+    ) {
+      return inFlightUpdateAccountRef.current.promise
+    }
+    if (options?.fromGuard && accessMutationInFlightRef.current) {
+      if (!(await awaitSettlingMutation(editAccountSessionGenRef))) return false
+    }
+    const targetAccount = options?.fromGuard ? selectedAccountRef.current : account
+    if (
+      !targetAccount
+      || !canManageServiceAccounts
+      || accessMutationInFlightRef.current
+      || editingAccountIDRef.current !== targetAccount.id
+      || deletedAccountIDsRef.current.has(targetAccount.id)
+    ) {
+      return false
+    }
+    setEditAccountSubmitAttempted(true)
     if (!editAccountForm.name.trim()) {
       setActionError('Service account name is required.')
+      document.getElementById(editAccountIds.name)?.focus()
+      return false
+    }
+    if (editAccountContactInvalid) {
+      setActionError('Enter a valid contact email before saving the service account.')
+      document.getElementById(editAccountIds.contact)?.focus()
+      return false
+    }
+    if (editAccountRotationError) {
+      setActionError(editAccountRotationError)
+      document.getElementById(editAccountIds.rotationDays)?.focus()
       return false
     }
     // The backend rejects empty role/scope sets on a PATCH (disable a key with the
@@ -1386,46 +1748,76 @@ export default function AccessPage({
       setActionError('Keep at least one token scope (use Disable access to deactivate the key).')
       return false
     }
-    if (editAccountContactInvalid) {
-      setActionError('Enter a valid contact email before saving the service account.')
+    const preConfirmSessionGen = editAccountSessionGenRef.current
+    if (!(await confirmBroadAutomationScope(editAccountForm.scopes, targetAccount.name))) {
       return false
     }
-    if (editAccountRotationError) {
-      setActionError(editAccountRotationError)
+    if (
+      !mountedRef.current
+      || editAccountSessionGenRef.current !== preConfirmSessionGen
+      || editingAccountIDRef.current !== targetAccount.id
+      || accessMutationInFlightRef.current
+    ) {
       return false
     }
-    if (!(await confirmBroadAutomationScope(editAccountForm.scopes, account.name))) {
-      return false
+    const tracker = {
+      promise: Promise.resolve(false),
+      accountID: targetAccount.id,
+      cancelledByDiscard: false,
     }
-    let succeeded = false
-    await runAccessMutation(async () => {
+    tracker.promise = (async () => {
+      let succeeded = false
+      const isSuperseded = () => (
+        tracker.cancelledByDiscard || !mountedRef.current || editAccountSessionGenRef.current !== preConfirmSessionGen
+      )
       try {
-        const updated = await api.updateAuthServiceAccount(account.id, {
-          name: editAccountForm.name.trim(),
-          description: editAccountForm.description.trim(),
-          owner_id: editAccountForm.owner.trim(),
-          contact_email: editAccountForm.contact.trim(),
-          global_roles: editAccountForm.globalRoles,
-          project_roles: mergeScopedRolesPayload(editAccountForm.projectRoles, account.project_roles),
-          domain_roles: mergeScopedRolesPayload(editAccountForm.domainRoles, account.domain_roles),
-          application_repository_roles: mergeScopedRolesPayload(editAccountForm.applicationRepositoryRoles, account.application_repository_roles),
-          scopes: editAccountForm.scopes,
-          expires_at: parseOptionalDateTime(editAccountForm.expiresAt) ?? '',
-          rotation_interval_days: rotationDaysValue(editAccountForm.rotationDays, { allowZero: true }),
-        }) as DashboardServiceAccount
-        publishAuthoritativeAccount(updated)
-        editingAccountIDRef.current = ''
-        setAccountEditMode(false)
-        setActionMessage(`Updated ${editAccountForm.name.trim()}.`)
-        setActionError('')
-        succeeded = true
-        await loadAccounts()
-      } catch (error: unknown) {
-        setActionError(getErrorMessage(error, 'Unable to update service account'))
-        setActionMessage('')
+        await runAccessMutation(async () => {
+          try {
+            const updated = await api.updateAuthServiceAccount(targetAccount.id, {
+              name: editAccountForm.name.trim(),
+              description: editAccountForm.description.trim(),
+              owner_id: editAccountForm.owner.trim(),
+              contact_email: editAccountForm.contact.trim(),
+              global_roles: editAccountForm.globalRoles,
+              project_roles: mergeScopedRolesPayload(editAccountForm.projectRoles, targetAccount.project_roles),
+              domain_roles: mergeScopedRolesPayload(editAccountForm.domainRoles, targetAccount.domain_roles),
+              application_repository_roles: mergeScopedRolesPayload(editAccountForm.applicationRepositoryRoles, targetAccount.application_repository_roles),
+              scopes: editAccountForm.scopes,
+              expires_at: parseOptionalDateTime(editAccountForm.expiresAt) ?? '',
+              rotation_interval_days: rotationDaysValue(editAccountForm.rotationDays, { allowZero: true }),
+            }) as DashboardServiceAccount
+            publishAuthoritativeAccount(updated)
+            if (isSuperseded()) {
+              await loadAccounts()
+              return
+            }
+            editingAccountIDRef.current = ''
+            selectedAccountDraftDirtyRef.current = false
+            markGuardClean('access-selected-service-account-edit-draft')
+            setAccountEditMode(false)
+            setEditAccountDirty({ name: false, contact: false, rotationDays: false })
+            setEditAccountTouched({ name: false, contact: false, rotationDays: false })
+            setEditAccountSubmitAttempted(false)
+            setActionMessage(`Updated ${editAccountForm.name.trim()}.`)
+            setActionError('')
+            succeeded = true
+            await loadAccounts()
+          } catch (error: unknown) {
+            if (!isSuperseded()) {
+              setActionError(getErrorMessage(error, 'Unable to update service account'))
+              setActionMessage('')
+            }
+          }
+        })
+      } finally {
+        if (inFlightUpdateAccountRef.current === tracker) {
+          inFlightUpdateAccountRef.current = null
+        }
       }
-    })
-    return succeeded
+      return succeeded
+    })()
+    inFlightUpdateAccountRef.current = tracker
+    return tracker.promise
   }
 
   const addBindingDraft = (setter: Dispatch<SetStateAction<UserBindingForm[]>>, scopeType: DashboardUserRoleScopeType) => {
@@ -1462,9 +1854,15 @@ export default function AccessPage({
   }
 
   const cancelSelectedUserEdit = () => {
+    invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
     resetSelectedUserEditDrafts()
+    setEditUserDirty({ subject: false, email: false })
+    setEditUserTouched({ subject: false, email: false })
+    setEditUserSubmitAttempted(false)
+    setUserActionError('')
     editingUserIDRef.current = ''
     editingUserSnapshotRef.current = null
+    selectedUserDraftDirtyRef.current = false
     setSelectedUserEditMode(false)
   }
 
@@ -1473,6 +1871,9 @@ export default function AccessPage({
     onboardSeededTierRef.current = onboardScopeTier
     setOnboardBaselineSignature(userDraftSignature(EMPTY_USER_FORM, bindings))
     setUserForm(EMPTY_USER_FORM)
+    setOnboardDirty({ subject: false, email: false })
+    setOnboardTouched({ subject: false, email: false })
+    setOnboardSubmitAttempted(false)
     setOnboardBindingDrafts(bindings)
     setUserActionError('')
   }
@@ -1481,11 +1882,15 @@ export default function AccessPage({
     const nextBaseline = buildPresetForm(presetByID('ci'), activeProject?.id)
     setAccountCreationBaseline(nextBaseline)
     setForm(nextBaseline)
+    setCreateAccountDirty({ name: false, contact: false, rotationDays: false })
+    setCreateAccountTouched({ name: false, contact: false, rotationDays: false })
+    setCreateAccountSubmitAttempted(false)
     setActionError('')
   }
 
   const selectUser = (user: DashboardUser) => {
     runGuarded(() => {
+      invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
       setUserInspectorFocusRequest(value => value + 1)
       editingUserIDRef.current = ''
       editingUserSnapshotRef.current = null
@@ -1502,6 +1907,7 @@ export default function AccessPage({
       return
     }
     runGuarded(() => {
+      invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
       setUserEditorFocusRequest(value => value + 1)
       editingUserIDRef.current = user.id
       editingUserSnapshotRef.current = user
@@ -1520,6 +1926,7 @@ export default function AccessPage({
       return
     }
     runGuarded(() => {
+      invalidateEditSession(editAccountSessionGenRef, inFlightUpdateAccountRef)
       editingAccountIDRef.current = ''
       setSelectedAccountID(account.id)
       openRightRailDetails()
@@ -1559,12 +1966,23 @@ export default function AccessPage({
     id: ONBOARD_DRAFT_GUARD_ID,
     label: 'User onboarding form',
     isDirty: () => onboardDraftDirtyRef.current,
-    save: () => createUserRef.current(),
-    discard: () => resetOnboardDraftsRef.current(),
+    save: () => createUserRef.current({ fromGuard: true }),
+    afterSave: () => {
+      if (mountedRef.current && currentAccessViewRef.current === 'onboard') {
+        setUserSubTabRef.current('existing')
+      }
+    },
+    discard: () => {
+      guardDiscardGenRef.current += 1
+      if (inFlightCreateUserRef.current) {
+        inFlightCreateUserRef.current.cancelledByDiscard = true
+        inFlightCreateUserRef.current = null
+      }
+      resetOnboardDraftsRef.current()
+    },
   }), [])
   useNavigationGuard(canManageUserLifecycle ? onboardNavigationGuard : null, onboardDraftDirty)
 
-  const selectedUserDraftDirtyRef = useRef(selectedUserDraftDirty)
   selectedUserDraftDirtyRef.current = selectedUserDraftDirty
   const updateSelectedUserRef = useRef(updateSelectedUser)
   updateSelectedUserRef.current = updateSelectedUser
@@ -1573,8 +1991,8 @@ export default function AccessPage({
   const selectedUserNavigationGuard = useMemo<NavigationGuard>(() => ({
     id: 'access-selected-user-edit-draft',
     label: 'User editor',
-    isDirty: () => selectedUserDraftDirtyRef.current,
-    save: () => updateSelectedUserRef.current(),
+    isDirty: () => Boolean(editingUserIDRef.current) && selectedUserDraftDirtyRef.current,
+    save: () => updateSelectedUserRef.current({ fromGuard: true }),
     discard: () => discardSelectedUserDraftRef.current(),
   }), [])
   useNavigationGuard(selectedUser ? selectedUserNavigationGuard : null, selectedUserDraftDirty)
@@ -1588,16 +2006,27 @@ export default function AccessPage({
   const accountCreationNavigationGuard = useMemo<NavigationGuard>(() => ({
     id: ACCOUNT_CREATION_DRAFT_GUARD_ID,
     label: 'Service-account creation form',
+    postSaveGuardId: UNCOPIED_ISSUED_KEY_GUARD_ID,
+    hasPendingPostSave: () => Boolean(pendingPostGuardIssuedKeyRef.current),
     isDirty: () => accountCreationDraftDirtyRef.current,
-    save: () => createAccountRef.current(),
-    discard: () => resetAccountCreationDraftRef.current(),
-  }), [])
+    save: () => createAccountRef.current({ deferIssuedKey: true }),
+    afterSave: flushDeferredAccountPostSave,
+    discard: () => {
+      guardDiscardGenRef.current += 1
+      if (inFlightCreateAccountRef.current) {
+        inFlightCreateAccountRef.current.cancelledByDiscard = true
+        inFlightCreateAccountRef.current = null
+      }
+      needsAccountPostSaveFlushRef.current = false
+      pendingPostGuardIssuedKeyRef.current = null
+      uncopiedIssuedKeyDirtyRef.current = false
+      markGuardClean(UNCOPIED_ISSUED_KEY_GUARD_ID)
+      resetAccountCreationDraftRef.current()
+    },
+  }), [flushDeferredAccountPostSave, markGuardClean])
   useNavigationGuard(canManageServiceAccounts ? accountCreationNavigationGuard : null, accountCreationDraftDirty)
 
-  const selectedAccountDraftDirtyRef = useRef(selectedAccountDraftDirty)
   selectedAccountDraftDirtyRef.current = selectedAccountDraftDirty
-  const selectedAccountRef = useRef(selectedAccount)
-  selectedAccountRef.current = selectedAccount
   const updateAccountRef = useRef(updateAccount)
   updateAccountRef.current = updateAccount
   const discardSelectedAccountDraftRef = useRef<() => void>(() => undefined)
@@ -1605,16 +2034,16 @@ export default function AccessPage({
   const selectedAccountNavigationGuard = useMemo<NavigationGuard>(() => ({
     id: 'access-selected-service-account-edit-draft',
     label: 'Service-account editor',
-    isDirty: () => selectedAccountDraftDirtyRef.current,
+    isDirty: () => Boolean(editingAccountIDRef.current) && selectedAccountDraftDirtyRef.current,
     save: () => {
       const account = selectedAccountRef.current
-      return account ? updateAccountRef.current(account) : false
+      return account ? updateAccountRef.current(account, { fromGuard: true }) : false
     },
     discard: () => discardSelectedAccountDraftRef.current(),
   }), [])
   useNavigationGuard(selectedAccount ? selectedAccountNavigationGuard : null, selectedAccountDraftDirty)
 
-  const uncopiedIssuedKeyDirty = Boolean(issuedKey && copyMessage !== 'Copied')
+  const uncopiedIssuedKeyDirty = Boolean((issuedKey && copyMessage !== 'Copied') || pendingPostGuardIssuedKeyRef.current)
   const uncopiedIssuedKeyDirtyRef = useRef(uncopiedIssuedKeyDirty)
   uncopiedIssuedKeyDirtyRef.current = uncopiedIssuedKeyDirty
   const uncopiedIssuedKeyNavigationGuard = useMemo<NavigationGuard>(() => ({
@@ -1625,10 +2054,14 @@ export default function AccessPage({
     isDirty: () => uncopiedIssuedKeyDirtyRef.current,
     save: () => false,
     discard: () => {
+      needsAccountPostSaveFlushRef.current = false
+      pendingPostGuardIssuedKeyRef.current = null
+      uncopiedIssuedKeyDirtyRef.current = false
+      markGuardClean(UNCOPIED_ISSUED_KEY_GUARD_ID)
       setIssuedKey(null)
       setCopyMessage('')
     },
-  }), [])
+  }), [markGuardClean])
   useNavigationGuard(uncopiedIssuedKeyNavigationGuard, uncopiedIssuedKeyDirty)
 
   const effectiveAccessCounts = useMemo<AccessNavigationCounts>(() => ({
@@ -1656,28 +2089,28 @@ export default function AccessPage({
   const activeDirtyDraft = useMemo(() => {
     if (activeTab === 'users' && userSubTab === 'onboard' && canManageUserLifecycle && onboardDraftDirty) {
       return {
-        canSave: !accessMutationBusy && Boolean(userForm.subject.trim()) && !onboardEmailInvalid,
+        canSave: !accessMutationBusy,
         save: () => { void createUserRef.current() },
         discard: () => { resetOnboardDraftsRef.current() },
       }
     }
     if (activeTab === 'users' && userSubTab === 'existing' && selectedUserEditMode && selectedUser && selectedUserDraftDirty) {
       return {
-        canSave: !accessMutationBusy && canManageUserBindings && !(canManageUserLifecycle && editUserEmailInvalid),
+        canSave: !accessMutationBusy && canManageUserBindings,
         save: () => { void updateSelectedUserRef.current() },
         discard: () => { discardSelectedUserDraftRef.current() },
       }
     }
     if (activeTab === 'service_accounts' && serviceAccountSubTab === 'generate' && canManageServiceAccounts && accountCreationDraftDirty) {
       return {
-        canSave: !accessMutationBusy && Boolean(form.name.trim()) && !accountContactInvalid && !accountRotationError,
+        canSave: !accessMutationBusy,
         save: () => { void createAccountRef.current() },
         discard: () => { resetAccountCreationDraftRef.current() },
       }
     }
     if (activeTab === 'service_accounts' && serviceAccountSubTab === 'existing' && accountEditMode && selectedAccount && selectedAccountDraftDirty) {
       return {
-        canSave: !accessMutationBusy && canManageServiceAccounts && !editAccountContactInvalid && !editAccountRotationError,
+        canSave: !accessMutationBusy && canManageServiceAccounts,
         save: () => {
           const account = selectedAccountRef.current
           if (account) void updateAccountRef.current(account)
@@ -1688,27 +2121,19 @@ export default function AccessPage({
     return null
   }, [
     accessMutationBusy,
-    accountContactInvalid,
     accountCreationDraftDirty,
     accountEditMode,
-    accountRotationError,
     activeTab,
     canManageServiceAccounts,
     canManageUserBindings,
     canManageUserLifecycle,
-    editAccountContactInvalid,
-    editAccountRotationError,
-    editUserEmailInvalid,
-    form.name,
     onboardDraftDirty,
-    onboardEmailInvalid,
     selectedAccount,
     selectedAccountDraftDirty,
     selectedUser,
     selectedUserDraftDirty,
     selectedUserEditMode,
     serviceAccountSubTab,
-    userForm.subject,
     userSubTab,
   ])
 
@@ -1793,11 +2218,11 @@ export default function AccessPage({
       return
     }
     if (onDestinationChangeRef.current) {
-      runGuarded(() => {
+      runNavigationGuarded(() => {
         onDestinationChangeRef.current?.(entry.destinationId, `field-jump:${entry.key}`)
       })
     }
-  }, [accessMainRef, currentAccessView, runGuarded, setAccessView])
+  }, [accessMainRef, currentAccessView, runGuarded, runNavigationGuarded, setAccessView])
 
   const hasDetailsTab = currentAccessView === 'users' || currentAccessView === 'accounts' || currentAccessView === 'events'
   const accessPersistenceText = (
@@ -1988,19 +2413,16 @@ export default function AccessPage({
             </div>
           </div>
         )) : (
-          <div className="access-empty-state compact">
-            <strong>No role bindings selected</strong>
-            <span>Add a global, domain, or project binding before saving.</span>
-          </div>
+          <EmptyState compact title="No role bindings selected." hint="Add a global, domain, or project binding before saving." />
         )}
       </div>
       <div className="access-form-actions access-binding-add-actions">
         {canManageUserLifecycle && (
-          <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'global')}>Add Global Role</button>
+          <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'global')}>Add global role</button>
         )}
         <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'domain')} disabled={domains.length === 0 && !activeDomain}>Add domain</button>
-        <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'project')} disabled={projects.length === 0}>Add Project</button>
-        <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'application_repository')} disabled={!applicationRepository}>Add Repository</button>
+        <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'project')} disabled={projects.length === 0}>Add project</button>
+        <button className="btn btn-secondary btn-sm" type="button" onClick={() => addBindingDraft(setter, 'application_repository')} disabled={!applicationRepository}>Add repository</button>
       </div>
     </div>
   )
@@ -2011,10 +2433,10 @@ export default function AccessPage({
         {user.active ? 'Disable access' : 'Enable access'}
       </button>
       <button className="btn btn-secondary btn-sm" type="button" onClick={() => revokeSessions(user)} disabled={accessMutationBusy || !canManageUserLifecycle} title="Sign the user out of all active sessions without disabling the account">
-        Revoke Sessions
+        Revoke sessions
       </button>
       <button className="btn btn-danger btn-sm" type="button" onClick={() => deleteUser(user)} disabled={accessMutationBusy || !canManageUserLifecycle} title="Permanently delete the user and their role bindings (prefer Disable access to keep the audit trail)">
-        Delete User
+        Delete user
       </button>
     </>
   )
@@ -2022,36 +2444,86 @@ export default function AccessPage({
   const renderUserManagementPanel = () => {
     if (!selectedUser || !selectedUserEditMode) return null
     return (
-      <div className="access-user-management access-control-editor" id="access-user-editor">
+      <form
+        className="access-user-management access-control-editor"
+        id="access-user-editor"
+        noValidate
+        onSubmit={event => {
+          event.preventDefault()
+          void updateSelectedUser()
+        }}
+      >
         <div className="access-control-section">
           <div className="access-section-heading">
             <div>
-              <h4 ref={userEditorHeadingRef} tabIndex={-1}>Edit User</h4>
+              <h4 ref={userEditorHeadingRef} tabIndex={-1}>Edit user</h4>
               <p>Profile updates and access changes apply to {selectedUser.display_name || selectedUser.email || selectedUser.subject}.</p>
             </div>
             <span className={`access-status-badge ${userStatusBadge(selectedUser).tone}`}>{userStatusBadge(selectedUser).label}</span>
           </div>
           <div className="access-form-grid">
-            <label data-setting-field="access.users.subject">
-              <span>Subject</span>
-              <input value={editUserForm.subject} onChange={event => setEditUserForm(prev => ({ ...prev, subject: event.target.value }))} disabled={!canManageUserLifecycle} />
-            </label>
-            <FormField label="Email" htmlFor="edit-user-email" error={editUserEmailInvalid ? 'Enter a valid email address.' : undefined}><input data-setting-field="access.users.email" value={editUserForm.email} onChange={event => setEditUserForm(prev => ({ ...prev, email: event.target.value }))} disabled={!canManageUserLifecycle} aria-invalid={editUserEmailInvalid || undefined} /></FormField>
-            <FormField label="Display name" htmlFor="edit-user-displayName"><input data-setting-field="access.users.display_name" value={editUserForm.displayName} onChange={event => setEditUserForm(prev => ({ ...prev, displayName: event.target.value }))} disabled={!canManageUserLifecycle} /></FormField>
+            <FormField label="Subject" htmlFor={editUserSubjectId} dataSettingField="access.users.subject" error={showEditUserSubjectError ? 'Subject is required.' : undefined}>
+              <input
+                value={editUserForm.subject}
+                onChange={event => {
+                  setEditUserDirty(prev => ({ ...prev, subject: true }))
+                  setEditUserForm(prev => ({ ...prev, subject: event.target.value }))
+                }}
+                onBlur={event => {
+                  if (editUserDirty.subject || event.currentTarget.value.trim()) {
+                    setEditUserTouched(prev => ({ ...prev, subject: true }))
+                  }
+                }}
+                disabled={!canManageUserLifecycle}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={showEditUserSubjectError ? 'true' : 'false'}
+              />
+            </FormField>
+            <FormField label="Email" htmlFor={editUserEmailId} dataSettingField="access.users.email" error={showEditUserEmailError ? 'Enter a valid email address.' : undefined}>
+              <input
+                type="email"
+                autoComplete="email"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={editUserForm.email}
+                onChange={event => {
+                  setEditUserDirty(prev => ({ ...prev, email: true }))
+                  setEditUserForm(prev => ({ ...prev, email: event.target.value }))
+                }}
+                onBlur={event => {
+                  if (editUserDirty.email || event.currentTarget.value.trim()) {
+                    setEditUserTouched(prev => ({ ...prev, email: true }))
+                  }
+                }}
+                disabled={!canManageUserLifecycle}
+                aria-invalid={showEditUserEmailError ? 'true' : 'false'}
+              />
+            </FormField>
+            <FormField label="Display name" htmlFor={editUserDisplayNameId} dataSettingField="access.users.display_name">
+              <input
+                autoComplete="name"
+                value={editUserForm.displayName}
+                onChange={event => setEditUserForm(prev => ({ ...prev, displayName: event.target.value }))}
+                disabled={!canManageUserLifecycle}
+              />
+            </FormField>
           </div>
           <div className="access-account-actions">
-            <button className="btn btn-primary btn-sm" type="button" onClick={updateSelectedUser} disabled={accessMutationBusy || !canManageUserBindings || (canManageUserLifecycle && editUserEmailInvalid)}>Save changes</button>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={accessMutationBusy || !canManageUserBindings}>Save changes</button>
             <button className="btn btn-secondary btn-sm" type="button" onClick={cancelSelectedUserEdit} disabled={accessMutationBusy}>Cancel</button>
             {renderUserLifecycleButtons(selectedUser)}
           </div>
         </div>
 
         <div className="access-control-section">
-          <h4>Roles, Domains, and Projects</h4>
+          <h4>Roles, domains, and projects</h4>
           <p>Assign as many global, domain, and project bindings as this user needs.</p>
           {renderUserBindingDraftEditor(editBindingDrafts, setEditBindingDrafts)}
         </div>
-      </div>
+      </form>
     )
   }
 
@@ -2062,7 +2534,7 @@ export default function AccessPage({
       <aside className="access-inspector access-panel" id="access-user-details" aria-label="Selected user details">
         <div className="access-panel-header">
           <div>
-            <h3 ref={userInspectorHeadingRef} tabIndex={-1}>User Details: {selectedUser.display_name || selectedUser.email || selectedUser.subject}</h3>
+            <h3 ref={userInspectorHeadingRef} tabIndex={-1}>User details: {selectedUser.display_name || selectedUser.email || selectedUser.subject}</h3>
             <p>{selectedUser.display_name || selectedUser.email || selectedUser.subject}</p>
           </div>
         </div>
@@ -2079,7 +2551,7 @@ export default function AccessPage({
         </dl>
 
         <div className="access-control-section access-readonly-section">
-          <h4>Role Bindings</h4>
+          <h4>Role bindings</h4>
           <div className="access-binding-list readonly">
             {(selectedUser.bindings || []).length > 0 ? selectedUser.bindings?.map(binding => (
               <div className="access-binding-row" key={binding.id || bindingSignature(binding)}>
@@ -2185,7 +2657,7 @@ export default function AccessPage({
 
       <div className="access-control-section" data-setting-field="access.accounts.scopes">
         <div>
-          <h4>Token Scopes</h4>
+          <h4>Token scopes</h4>
           <p>Scopes are enforced in addition to RBAC roles.</p>
         </div>
         <div className="access-chip-row">
@@ -2209,15 +2681,15 @@ export default function AccessPage({
         )}
       </div>
 
-      {renderScopedRoleList('Project Roles', 'Project-scoped role assignments.', projects.map(project => ({ id: project.id, name: project.name })), 'Create or select a project to assign project-scoped roles.', 'projectRoles', projectDefaultRole, current, setter)}
-      {renderScopedRoleList('Domain Roles', 'Domain-scoped role assignments.', (domains || []).map(domain => ({ id: domain.id, name: domain.name })), 'No domains available to assign domain-scoped roles.', 'domainRoles', 'viewer', current, setter)}
-      {applicationRepository ? renderScopedRoleList('Repository Roles', 'Application-repository-scoped role assignments.', [{ id: applicationRepository.id, name: applicationRepository.name }], '', 'applicationRepositoryRoles', 'viewer', current, setter) : null}
+      {renderScopedRoleList('Project roles', 'Project-scoped role assignments.', projects.map(project => ({ id: project.id, name: project.name })), 'Create or select a project to assign project-scoped roles.', 'projectRoles', projectDefaultRole, current, setter)}
+      {renderScopedRoleList('Domain roles', 'Domain-scoped role assignments.', (domains || []).map(domain => ({ id: domain.id, name: domain.name })), 'No domains available to assign domain-scoped roles.', 'domainRoles', 'viewer', current, setter)}
+      {applicationRepository ? renderScopedRoleList('Repository roles', 'Application-repository-scoped role assignments.', [{ id: applicationRepository.id, name: applicationRepository.name }], '', 'applicationRepositoryRoles', 'viewer', current, setter) : null}
     </>
   )
 
   const renderServiceAccountStatusAlert = () =>
     (actionError || actionMessage) ? (
-      <div className={`access-alert ${actionError ? 'error' : 'success'}`}>
+      <div className={`access-alert ${actionError ? 'error' : 'success'}`} role={actionError ? 'alert' : 'status'}>
         {actionError || actionMessage}
         {accountsLoadFailed && (
           <button className="btn btn-secondary btn-sm" type="button" onClick={() => { void loadAccounts() }} disabled={loading || accessMutationBusy}>
@@ -2230,37 +2702,81 @@ export default function AccessPage({
   const renderAccountMetadataFields = (
     current: ServiceAccountForm,
     setter: Dispatch<SetStateAction<ServiceAccountForm>>,
-    contactInvalid: boolean,
-    rotationError: string,
+    nameErrorMessage: string | undefined,
+    contactErrorMessage: string | undefined,
+    rotationErrorMessage: string | undefined,
+    ids: typeof createAccountIds,
+    dirtyState: { name: boolean; contact: boolean; rotationDays: boolean },
+    setDirtyState: Dispatch<SetStateAction<{ name: boolean; contact: boolean; rotationDays: boolean }>>,
+    setTouchedState: Dispatch<SetStateAction<{ name: boolean; contact: boolean; rotationDays: boolean }>>,
     mode: 'create' | 'edit',
   ) => (
     <div className="access-form-grid">
-      <label data-setting-field="access.accounts.name">
-        <span>Service Account Name</span>
-        <input value={current.name} onChange={event => setter(prev => ({ ...prev, name: event.target.value }))} placeholder={mode === 'create' ? 'Nightly CI' : undefined} />
-      </label>
-      <label data-setting-field="access.accounts.description">
-        <span>Description</span>
+      <FormField label="Service account name" htmlFor={ids.name} dataSettingField="access.accounts.name" error={nameErrorMessage}>
+        <input
+          value={current.name}
+          onChange={event => {
+            setDirtyState(prev => ({ ...prev, name: true }))
+            setter(prev => ({ ...prev, name: event.target.value }))
+          }}
+          onBlur={event => {
+            if (dirtyState.name || event.currentTarget.value.trim()) {
+              setTouchedState(prev => ({ ...prev, name: true }))
+            }
+          }}
+          placeholder={mode === 'create' ? 'Nightly CI' : undefined}
+          aria-invalid={nameErrorMessage ? 'true' : 'false'}
+        />
+      </FormField>
+      <FormField label="Description" htmlFor={ids.description} dataSettingField="access.accounts.description">
         <input value={current.description} onChange={event => setter(prev => ({ ...prev, description: event.target.value }))} placeholder={mode === 'create' ? 'Runs nightly smoke coverage' : undefined} />
-      </label>
-      <label data-setting-field="access.accounts.owner">
-        <span>Owner</span>
+      </FormField>
+      <FormField label="Owner" htmlFor={ids.owner} dataSettingField="access.accounts.owner">
         <input value={current.owner} onChange={event => setter(prev => ({ ...prev, owner: event.target.value }))} placeholder="team or person responsible" />
-      </label>
-      <label data-setting-field="access.accounts.contact">
-        <span>Contact Email</span>
-        <input value={current.contact} onChange={event => setter(prev => ({ ...prev, contact: event.target.value }))} placeholder="oncall@example.com" aria-invalid={contactInvalid || undefined} />
-        {contactInvalid && <span className="access-field-error">Enter a valid email address.</span>}
-      </label>
-      <label data-setting-field="access.accounts.expires_at">
-        <span>Expires At</span>
+      </FormField>
+      <FormField label="Contact email" htmlFor={ids.contact} dataSettingField="access.accounts.contact" error={contactErrorMessage}>
+        <input
+          type="email"
+          autoComplete="email"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={current.contact}
+          onChange={event => {
+            setDirtyState(prev => ({ ...prev, contact: true }))
+            setter(prev => ({ ...prev, contact: event.target.value }))
+          }}
+          onBlur={event => {
+            if (dirtyState.contact || event.currentTarget.value.trim()) {
+              setTouchedState(prev => ({ ...prev, contact: true }))
+            }
+          }}
+          placeholder="oncall@example.com"
+          aria-invalid={contactErrorMessage ? 'true' : 'false'}
+        />
+      </FormField>
+      <FormField label="Expires at" htmlFor={ids.expiresAt} dataSettingField="access.accounts.expires_at">
         <input type="datetime-local" value={current.expiresAt} onChange={event => setter(prev => ({ ...prev, expiresAt: event.target.value }))} />
-      </label>
-      <label data-setting-field="access.accounts.rotation_days">
-        <span>Rotation interval (days)</span>
-        <input type="number" min={mode === 'create' ? 1 : 0} step={1} value={current.rotationDays} onChange={event => setter(prev => ({ ...prev, rotationDays: event.target.value }))} placeholder={mode === 'create' ? '90' : undefined} aria-invalid={Boolean(rotationError) || undefined} />
-        {rotationError && <span className="access-field-error">{rotationError}</span>}
-      </label>
+      </FormField>
+      <FormField label="Rotation interval (days)" htmlFor={ids.rotationDays} dataSettingField="access.accounts.rotation_days" error={rotationErrorMessage}>
+        <input
+          type="number"
+          min={mode === 'create' ? 1 : 0}
+          step={1}
+          value={current.rotationDays}
+          onChange={event => {
+            setDirtyState(prev => ({ ...prev, rotationDays: true }))
+            setter(prev => ({ ...prev, rotationDays: event.target.value }))
+          }}
+          onBlur={event => {
+            if (dirtyState.rotationDays || event.currentTarget.value.trim()) {
+              setTouchedState(prev => ({ ...prev, rotationDays: true }))
+            }
+          }}
+          placeholder={mode === 'create' ? '90' : undefined}
+          aria-invalid={rotationErrorMessage ? 'true' : 'false'}
+        />
+      </FormField>
     </div>
   )
 
@@ -2269,19 +2785,38 @@ export default function AccessPage({
     const additionalEntries = additionalScopedRoleEntries(selectedAccount, projects, domains, applicationRepository)
     const primaryBadge = accountBadges(selectedAccount)[0]
     return (
-      <div className="access-account-management access-control-editor" id="access-account-editor">
+      <form
+        className="access-account-management access-control-editor"
+        id="access-account-editor"
+        noValidate
+        onSubmit={event => {
+          event.preventDefault()
+          void updateAccount(selectedAccount)
+        }}
+      >
         <div className="access-control-section">
           <div className="access-section-heading">
             <div>
-              <h4 ref={accountEditorHeadingRef} tabIndex={-1}>Edit Account</h4>
+              <h4 ref={accountEditorHeadingRef} tabIndex={-1}>Edit account</h4>
               <p>Profile updates, rotation policy, and access changes apply to {selectedAccount.name}.</p>
             </div>
             {primaryBadge && <span className={`access-status-badge ${primaryBadge.tone}`}>{primaryBadge.label}</span>}
           </div>
-          {renderAccountMetadataFields(editAccountForm, setEditAccountForm, editAccountContactInvalid, editAccountRotationError, 'edit')}
+          {renderAccountMetadataFields(
+            editAccountForm,
+            setEditAccountForm,
+            showEditAccountNameError ? 'Service account name is required.' : undefined,
+            showEditAccountContactError ? 'Enter a valid email address.' : undefined,
+            showEditAccountRotationError ? editAccountRotationError : undefined,
+            editAccountIds,
+            editAccountDirty,
+            setEditAccountDirty,
+            setEditAccountTouched,
+            'edit',
+          )}
           {renderServiceAccountStatusAlert()}
           <div className="access-account-actions">
-            <button className="btn btn-primary btn-sm" type="button" onClick={() => updateAccount(selectedAccount)} disabled={accessMutationBusy || !canManageServiceAccounts || editAccountContactInvalid || Boolean(editAccountRotationError)}>Save changes</button>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={accessMutationBusy || !canManageServiceAccounts}>Save changes</button>
             <button className="btn btn-secondary btn-sm" type="button" onClick={cancelEditAccount} disabled={accessMutationBusy}>Cancel</button>
           </div>
         </div>
@@ -2289,7 +2824,7 @@ export default function AccessPage({
           {renderServiceAccountRoleControls(editAccountForm, setEditAccountForm)}
           {additionalEntries.length > 0 && (
             <div className="access-control-section access-readonly-section">
-              <h4>Additional Roles</h4>
+              <h4>Additional roles</h4>
               <p>These roles are retained unless that scope is removed or replaced.</p>
               <div className="access-binding-list readonly">
                 {additionalEntries.map(entry => (
@@ -2304,7 +2839,7 @@ export default function AccessPage({
             </div>
           )}
         </div>
-      </div>
+      </form>
     )
   }
 
@@ -2316,7 +2851,7 @@ export default function AccessPage({
       <aside className="access-inspector access-panel" id="access-account-details" aria-label="Selected service account details">
         <div className="access-panel-header">
           <div>
-            <h3>Account Details</h3>
+            <h3>Account details</h3>
             <p>{selectedAccount.name}</p>
           </div>
         </div>
@@ -2332,9 +2867,9 @@ export default function AccessPage({
           <div><dt>Roles</dt><dd>{formatRoleList(roles)}</dd></div>
           <div><dt>Scopes</dt><dd>{(selectedAccount.scopes || ['automation:*']).join(', ')}</dd></div>
           <div><dt>Access</dt><dd>{accessLabels.join(' | ') || 'Global only'}</dd></div>
-          <div><dt>Last Used</dt><dd>{formatTimestamp(selectedAccount.last_used_at)}</dd></div>
+          <div><dt>Last used</dt><dd>{formatTimestamp(selectedAccount.last_used_at)}</dd></div>
           <div><dt>Rotated</dt><dd>{formatTimestamp(selectedAccount.key_rotated_at)}</dd></div>
-          <div><dt>Rotation Due</dt><dd>{formatTimestamp(selectedAccount.rotation_due_at)}</dd></div>
+          <div><dt>Rotation due</dt><dd>{formatTimestamp(selectedAccount.rotation_due_at)}</dd></div>
           <div><dt>Expires</dt><dd>{selectedAccount.expires_at ? formatTimestamp(selectedAccount.expires_at) : 'No expiration'}</dd></div>
           <div><dt>Created</dt><dd>{formatTimestamp(selectedAccount.created_at)}</dd></div>
           <div><dt>Updated</dt><dd>{formatTimestamp(selectedAccount.updated_at)}</dd></div>
@@ -2367,6 +2902,7 @@ export default function AccessPage({
       if (!user) throw new Error('User is no longer available. Refresh the review.')
       usersLoadGenerationRef.current += 1
       authoritativeUsersRef.current.set(user.id, { entity: user, listScope: dataSignature({ page: 0, pageSize: userPageSize, domainID: '', projectID: '', query: subject.trim(), role: '', status: '' }), isSatisfiedBy: (serverUser, authoritativeUser) => userMutationStateSignature(serverUser) === userMutationStateSignature(authoritativeUser) })
+      invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
       editingUserIDRef.current = ''
       editingUserSnapshotRef.current = null
       setSelectedUserEditMode(false)
@@ -2381,6 +2917,7 @@ export default function AccessPage({
       if (!refreshed.some(account => account.id === id)) throw new Error('Account is no longer available. Refresh the review.')
       accountsLoadGenerationRef.current += 1
       setAccounts(refreshed)
+      invalidateEditSession(editAccountSessionGenRef, inFlightUpdateAccountRef)
       editingAccountIDRef.current = ''
       setAccountEditMode(false)
       setAccountFilters({ query: '', status: '', role: '', scope: '', domainID: '', projectID: '' })
@@ -2389,14 +2926,14 @@ export default function AccessPage({
   }
 
   const renderAccessReview = () => {
-    if (accessReviewLoading) return <div className="access-empty">Loading access review…</div>
-    if (accessReviewError) return <div className="access-error" role="alert">{accessReviewError} <button onClick={() => void loadAccessReview()}>Retry access review</button></div>
-    if (!accessReview) return <div className="access-empty">No access review data.</div>
+    if (accessReviewLoading) return <LoadingState inline what="access review" />
+    if (accessReviewError) return <div className="access-error" role="alert">{accessReviewError} <button type="button" onClick={() => void loadAccessReview()}>Retry access review</button></div>
+    if (!accessReview) return <EmptyState compact title="No access review data." />
     const { users: reviewUsers, service_accounts: reviewAccounts, stale_after_days } = accessReview
     return (
       <div className="access-review" data-setting-field="access.review.queue">
         {reviewUsers.length === 0 && reviewAccounts.length === 0 && <p role="status">Nothing to review — no stale, unbound, over-privileged, or expiring principals.</p>}
-        <button className="btn btn-secondary" data-setting-field="access.review.queue" onClick={() => void exportReview()}>Export access review CSV</button>
+        <button className="btn btn-secondary" type="button" data-setting-field="access.review.queue" onClick={() => void exportReview()}>Export access review CSV</button>
         {reviewExportMessage && <p role="status">{reviewExportMessage}</p>}
         <p>Deployment-wide findings as of {formatTimestamp(accessReview.generated_at)}. Informational findings include disabled identities. Use Inspect to change access or rotate keys, then refresh to verify the finding is resolved.</p>
         <p className="setting-desc">
@@ -2407,39 +2944,48 @@ export default function AccessPage({
         {reviewUsers.length > 0 && (
           <section>
             <h4>Users ({reviewUsers.length})</h4>
-            <table className="access-data-table access-review-table">
-              <thead><tr><th>User</th><th>Global roles</th><th>Last seen</th><th>Priority / reasons</th><th>Action</th></tr></thead>
-              <tbody>
-                {reviewUsers.map(u => (
-                  <tr key={u.id}>
-                    <td><button className="access-row-primary" onClick={() => void inspectReviewUser(u.id, u.subject)}>{u.display_name || u.subject}</button></td>
-                    <td className="cell-mono">{(u.global_roles || []).join(', ') || '—'}</td>
-                    <td>{u.last_seen_at ? new Date(u.last_seen_at).toLocaleDateString() : 'never'}</td>
-                    <td><strong className="access-review-priority">{reviewPriority(u.flags)}</strong>{u.flags.map(f => <span key={f} className="access-flag-badge">{f.replace(/_/g, ' ')}</span>)}</td>
-                    <td><button className="btn btn-secondary btn-sm" onClick={() => void inspectReviewUser(u.id, u.subject)}>Inspect user</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={reviewUsersCaptionId}>
+              <table className="access-data-table access-review-table">
+                <caption id={reviewUsersCaptionId} className="sr-only">Flagged users</caption>
+                <thead><tr><th scope="col">User</th><th scope="col">Global roles</th><th scope="col">Last seen</th><th scope="col">Priority / reasons</th><th scope="col">Action</th></tr></thead>
+                <tbody>
+                  {reviewUsers.map(u => {
+                    const displayLabel = u.display_name || u.subject
+                    return (
+                      <tr key={u.id}>
+                        <td><button type="button" className="access-row-primary" onClick={() => void inspectReviewUser(u.id, u.subject)}>{displayLabel}</button></td>
+                        <td className="cell-mono">{(u.global_roles || []).join(', ') || '—'}</td>
+                        <td>{u.last_seen_at ? new Date(u.last_seen_at).toLocaleDateString() : 'never'}</td>
+                        <td><strong className="access-review-priority">{reviewPriority(u.flags)}</strong>{u.flags.map(f => <span key={f} className="access-flag-badge">{f.replace(/_/g, ' ')}</span>)}</td>
+                        <td><button type="button" className="btn btn-secondary btn-sm" aria-label={`Inspect user ${displayLabel}`} onClick={() => void inspectReviewUser(u.id, u.subject)}>Inspect user</button></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
         {reviewAccounts.length > 0 && (
           <section>
-            <h4>Service Accounts ({reviewAccounts.length})</h4>
-            <table className="access-data-table access-review-table">
-              <thead><tr><th>Account</th><th>Scopes</th><th>Last used</th><th>Priority / reasons</th><th>Action</th></tr></thead>
-              <tbody>
-                {reviewAccounts.map(a => (
-                  <tr key={a.id}>
-                    <td><button className="access-row-primary" onClick={() => void inspectReviewAccount(a.id)}>{a.name}</button><span className="access-row-meta">Owner: {accounts.find(item => item.id === a.id)?.owner_id || 'Unassigned'}</span></td>
-                    <td className="cell-mono">{(a.scopes || []).join(', ') || '—'}</td>
-                    <td>{a.last_used_at ? new Date(a.last_used_at).toLocaleDateString() : 'never'}</td>
-                    <td><strong className="access-review-priority">{reviewPriority(a.flags)}</strong>{a.flags.map(f => <span key={f} className="access-flag-badge">{f.replace(/_/g, ' ')}</span>)}</td>
-                    <td><button className="btn btn-secondary btn-sm" onClick={() => void inspectReviewAccount(a.id)}>Inspect account</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <h4>Service accounts ({reviewAccounts.length})</h4>
+            <div className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={reviewAccountsCaptionId}>
+              <table className="access-data-table access-review-table">
+                <caption id={reviewAccountsCaptionId} className="sr-only">Flagged service accounts</caption>
+                <thead><tr><th scope="col">Account</th><th scope="col">Scopes</th><th scope="col">Last used</th><th scope="col">Priority / reasons</th><th scope="col">Action</th></tr></thead>
+                <tbody>
+                  {reviewAccounts.map(a => (
+                    <tr key={a.id}>
+                      <td><button type="button" className="access-row-primary" onClick={() => void inspectReviewAccount(a.id)}>{a.name}</button><span className="access-row-meta">Owner: {accounts.find(item => item.id === a.id)?.owner_id || 'Unassigned'}</span></td>
+                      <td className="cell-mono">{(a.scopes || []).join(', ') || '—'}</td>
+                      <td>{a.last_used_at ? new Date(a.last_used_at).toLocaleDateString() : 'never'}</td>
+                      <td><strong className="access-review-priority">{reviewPriority(a.flags)}</strong>{a.flags.map(f => <span key={f} className="access-flag-badge">{f.replace(/_/g, ' ')}</span>)}</td>
+                      <td><button type="button" className="btn btn-secondary btn-sm" aria-label={`Inspect account ${a.name}`} onClick={() => void inspectReviewAccount(a.id)}>Inspect account</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
       </div>
@@ -2452,7 +2998,7 @@ export default function AccessPage({
       <aside className="access-inspector access-panel" id="access-activity-details" aria-label="Selected activity event details">
         <div className="access-panel-header">
           <div>
-            <h3>Event Details</h3>
+            <h3>Event details</h3>
             <p>{selectedActivity.action}</p>
           </div>
         </div>
@@ -2509,7 +3055,7 @@ export default function AccessPage({
       </div>
 
       {effectiveAccessLoading && (
-        <p role="status">Loading Access permissions…</p>
+        <LoadingState inline what="Access permissions" />
       )}
 
       {activeTab === 'users' && canUseUsers && (
@@ -2536,10 +3082,25 @@ export default function AccessPage({
 
             {userSubTab === 'existing' && (
               <>
-                <div className="access-table-toolbar" data-setting-field="access.users.filters">
+                <form
+                  className="access-table-toolbar"
+                  role="search"
+                  aria-label="Filter users"
+                  data-setting-field="access.users.filters"
+                  onSubmit={event => event.preventDefault()}
+                >
                   <label>
                     <span>Search</span>
-                    <input value={userFilters.query} onChange={event => setUserFilters(prev => ({ ...prev, query: event.target.value }))} placeholder="name, email, role, scope" />
+                    <input
+                      type="search"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={userFilters.query}
+                      onChange={event => setUserFilters(prev => ({ ...prev, query: event.target.value }))}
+                      placeholder="name, email, role, scope"
+                    />
                   </label>
                   <label>
                     <span>Status</span>
@@ -2570,10 +3131,10 @@ export default function AccessPage({
                       {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
                     </select>
                   </label>
-                </div>
+                </form>
 
                 {(userActionError || userActionMessage) && (
-                  <div className={`access-alert ${userActionError ? 'error' : 'success'}`}>
+                  <div className={`access-alert ${userActionError ? 'error' : 'success'}`} role={userActionError ? 'alert' : 'status'}>
                     {userActionError || userActionMessage}
                     {usersLoadFailed && (
                       <button className="btn btn-secondary btn-sm" type="button" onClick={() => { void loadUsers() }} disabled={usersLoading || accessMutationBusy}>
@@ -2584,20 +3145,21 @@ export default function AccessPage({
                 )}
 
                 <label className="access-column-choice" data-setting-field="access.users.columns"><input type="checkbox" checked={showUserMetadata} onChange={event => setShowUserMetadata(event.target.checked)} /> Show email, dates and usage columns</label>
-                <div className="access-table-wrap">
+                <div className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={usersCaptionId}>
                   <table className={`access-data-table access-users-table ${showUserMetadata ? '' : 'access-columns-compact'}`} data-table-pagination="off">
+                    <caption id={usersCaptionId} className="sr-only">Users</caption>
                     <thead>
                       <tr>
                         <SortHeader label="User" field="user" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Status" field="status" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Email" field="email" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Roles" field="roles" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
-                        <SortHeader label="Domains / Projects" field="access" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
+                        <SortHeader label="Domains / projects" field="access" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Last seen" field="last_seen" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Created" field="created" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Updated" field="updated" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} />
                         <SortHeader label="Usage" field="usage" sort={userSort} onSort={field => setUserSort(prev => nextSort(prev, field, userSortDefaults))} numeric />
-                        <th>Actions</th>
+                        <th scope="col">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2644,10 +3206,14 @@ export default function AccessPage({
                     </tbody>
                   </table>
                   {filteredUsers.length === 0 && (
-                    <div className="access-empty-state">
-                      <strong>{Object.values(userFilters).some(Boolean) ? 'No users match these filters' : 'No users in this scope'}</strong>
-                      <span>{Object.values(userFilters).some(Boolean) ? 'Clear search or filters to see other users.' : canManageUserLifecycle ? 'Open Onboard users to create the first account.' : 'Only users in your permitted scope are shown. Ask an identity administrator to create an account.'}</span>
-                    </div>
+                    <EmptyState
+                      title={Object.values(userFilters).some(Boolean) ? 'No users match these filters.' : 'No users in this scope.'}
+                      hint={Object.values(userFilters).some(Boolean)
+                        ? 'Clear search or filters to see other users.'
+                        : canManageUserLifecycle
+                          ? 'Open Onboard users to create the first account.'
+                          : 'Only users in your permitted scope are shown. Ask an identity administrator to create an account.'}
+                    />
                   )}
                 </div>
                 <div className="access-pagination-toolbar" aria-label="User pagination">
@@ -2669,24 +3235,77 @@ export default function AccessPage({
             )}
 
             {userSubTab === 'onboard' && canManageUserLifecycle && (
-              <>
+              <form
+                noValidate
+                onSubmit={event => {
+                  event.preventDefault()
+                  void createUser()
+                }}
+              >
                 <p className="access-onboarding-help">This creates an access record, not an identity-provider account. No invitation or password is sent. {resolvedAuthMode === 'dev' || resolvedAuthMode === 'disabled' ? 'Development bypass is active; roles take effect when an identity-based authentication mode is enabled.' : resolvedAuthMode === 'local' ? 'Local Test Login uses the configured test personas; this form does not create a new local login.' : 'Create the identity in your configured provider first, copy its stable subject here, and have the user sign in through the deployment’s normal login flow.'} <a href={settingsHrefForAuth}>Review authentication setup</a></p>
                 <div className="access-form-grid">
-                  <label data-setting-field="access.users.subject">
-                    <span>Subject</span>
-                    <input value={userForm.subject} onChange={event => setUserForm(prev => ({ ...prev, subject: event.target.value }))} placeholder="oidc-subject-or-upstream-user" aria-describedby="identity-subject-help" />
-                    <small id="identity-subject-help">The stable user identifier supplied by your identity provider, not the display name. Ask your identity administrator for this value.</small>
-                  </label>
-                  <FormField label="Email" htmlFor="new-user-email" error={onboardEmailInvalid ? 'Enter a valid email address.' : undefined}><input data-setting-field="access.users.email" value={userForm.email} onChange={event => setUserForm(prev => ({ ...prev, email: event.target.value }))} placeholder="person@example.com" aria-invalid={onboardEmailInvalid || undefined} /></FormField>
-                  <FormField label="Display name" htmlFor="new-user-displayName"><input data-setting-field="access.users.display_name" value={userForm.displayName} onChange={event => setUserForm(prev => ({ ...prev, displayName: event.target.value }))} placeholder="Jordan Lee" /></FormField>
+                  <FormField
+                    label="Subject"
+                    htmlFor={newUserSubjectId}
+                    dataSettingField="access.users.subject"
+                    hint="The stable user identifier supplied by your identity provider, not the display name. Ask your identity administrator for this value."
+                    error={showOnboardSubjectError ? 'Subject is required.' : undefined}
+                  >
+                    <input
+                      value={userForm.subject}
+                      onChange={event => {
+                        setOnboardDirty(prev => ({ ...prev, subject: true }))
+                        setUserForm(prev => ({ ...prev, subject: event.target.value }))
+                      }}
+                      onBlur={event => {
+                        if (onboardDirty.subject || event.currentTarget.value.trim()) {
+                          setOnboardTouched(prev => ({ ...prev, subject: true }))
+                        }
+                      }}
+                      placeholder="oidc-subject-or-upstream-user"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      aria-invalid={showOnboardSubjectError ? 'true' : 'false'}
+                    />
+                  </FormField>
+                  <FormField label="Email" htmlFor={newUserEmailId} dataSettingField="access.users.email" error={showOnboardEmailError ? 'Enter a valid email address.' : undefined}>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={userForm.email}
+                      onChange={event => {
+                        setOnboardDirty(prev => ({ ...prev, email: true }))
+                        setUserForm(prev => ({ ...prev, email: event.target.value }))
+                      }}
+                      onBlur={event => {
+                        if (onboardDirty.email || event.currentTarget.value.trim()) {
+                          setOnboardTouched(prev => ({ ...prev, email: true }))
+                        }
+                      }}
+                      placeholder="person@example.com"
+                      aria-invalid={showOnboardEmailError ? 'true' : 'false'}
+                    />
+                  </FormField>
+                  <FormField label="Display name" htmlFor={newUserDisplayNameId} dataSettingField="access.users.display_name">
+                    <input
+                      autoComplete="name"
+                      value={userForm.displayName}
+                      onChange={event => setUserForm(prev => ({ ...prev, displayName: event.target.value }))}
+                      placeholder="Jordan Lee"
+                    />
+                  </FormField>
                 </div>
                 <div className="access-control-section">
-                  <h4>Initial Permissions</h4><p>Viewer can inspect results. Editor can author and run tests. Project Admin additionally manages project access and settings.</p>
+                  <h4>Initial permissions</h4><p>Viewer can inspect results. Editor can author and run tests. Project Admin additionally manages project access and settings.</p>
                   <p>Assign the user's starting global, domain, and project roles before the account is created.</p>
                   {renderUserBindingDraftEditor(onboardBindingDrafts, setOnboardBindingDrafts)}
                 </div>
                 {(userActionError || userActionMessage) && (
-                  <div className={`access-alert ${userActionError ? 'error' : 'success'}`}>
+                  <div className={`access-alert ${userActionError ? 'error' : 'success'}`} role={userActionError ? 'alert' : 'status'}>
                     {userActionError || userActionMessage}
                     {usersLoadFailed && (
                       <button className="btn btn-secondary btn-sm" type="button" onClick={() => { void loadUsers() }} disabled={usersLoading || accessMutationBusy}>
@@ -2696,11 +3315,11 @@ export default function AccessPage({
                   </div>
                 )}
                 <div className="access-form-actions">
-                  <button className="btn btn-primary" type="button" onClick={createUser} disabled={accessMutationBusy || !canManageUserLifecycle || !userForm.subject.trim() || onboardEmailInvalid}>
+                  <button className="btn btn-primary" type="submit" disabled={accessMutationBusy || !canManageUserLifecycle}>
                     Create user
                   </button>
                 </div>
-              </>
+              </form>
             )}
           </article>
         </section>
@@ -2729,16 +3348,31 @@ export default function AccessPage({
               </div>
             )}
             <TabList className="access-subtab-row" role="tablist" aria-label="Service account workspace views" onKeyDown={handleTabKey}>
-              <button type="button" role="tab" aria-selected={serviceAccountSubTab === 'existing'} className={`access-subtab ${serviceAccountSubTab === 'existing' ? 'active' : ''}`} onClick={() => runGuarded(() => setServiceAccountSubTab('existing'))} tabIndex={(serviceAccountSubTab === 'existing') ? 0 : -1}>Existing Accounts</button>
+              <button type="button" role="tab" aria-selected={serviceAccountSubTab === 'existing'} className={`access-subtab ${serviceAccountSubTab === 'existing' ? 'active' : ''}`} onClick={() => runGuarded(() => setServiceAccountSubTab('existing'))} tabIndex={(serviceAccountSubTab === 'existing') ? 0 : -1}>Existing accounts</button>
               <button type="button" role="tab" aria-selected={serviceAccountSubTab === 'generate'} className={`access-subtab ${serviceAccountSubTab === 'generate' ? 'active' : ''}`} onClick={() => runGuarded(() => setServiceAccountSubTab('generate'))} tabIndex={(serviceAccountSubTab === 'generate') ? 0 : -1} disabled={!canManageServiceAccounts}>Create service account</button>
             </TabList>
 
             {serviceAccountSubTab === 'existing' && (
               <>
-                <div className="access-table-toolbar" data-setting-field="access.accounts.filters">
+                <form
+                  className="access-table-toolbar"
+                  role="search"
+                  aria-label="Filter service accounts"
+                  data-setting-field="access.accounts.filters"
+                  onSubmit={event => event.preventDefault()}
+                >
                   <label>
                     <span>Search</span>
-                    <input value={accountFilters.query} onChange={event => setAccountFilters(prev => ({ ...prev, query: event.target.value }))} placeholder="account, scope, role" />
+                    <input
+                      type="search"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={accountFilters.query}
+                      onChange={event => setAccountFilters(prev => ({ ...prev, query: event.target.value }))}
+                      placeholder="account, scope, role"
+                    />
                   </label>
                   <label>
                     <span>Status</span>
@@ -2779,25 +3413,26 @@ export default function AccessPage({
                       {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
                     </select>
                   </label>
-                </div>
+                </form>
 
                 {!(selectedAccount && accountEditMode) && renderServiceAccountStatusAlert()}
 
                 <label className="access-column-choice"><input type="checkbox" checked={showAccountMetadata} onChange={event => setShowAccountMetadata(event.target.checked)} /> Show last use, rotation, expiry and update columns</label>
-                <div className="access-table-wrap">
+                <div className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={accountsCaptionId}>
                   <table className={`access-data-table access-accounts-table ${showAccountMetadata ? '' : 'access-columns-compact'}`}>
+                    <caption id={accountsCaptionId} className="sr-only">Service accounts</caption>
                     <thead>
                       <tr>
                         <SortHeader label="Account" field="account" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
                         <SortHeader label="Status" field="status" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
                         <SortHeader label="Roles" field="roles" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
-                        <SortHeader label="Domains / Projects" field="access" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
+                        <SortHeader label="Domains / projects" field="access" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
                         <SortHeader label="Scopes" field="scopes" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
-                        <SortHeader label="Last Used" field="last_used" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
-                        <SortHeader label="Rotation Due" field="rotation_due" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
+                        <SortHeader label="Last used" field="last_used" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
+                        <SortHeader label="Rotation due" field="rotation_due" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
                         <SortHeader label="Expires" field="expires" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
                         <SortHeader label="Updated" field="updated" sort={accountSort} onSort={field => setAccountSort(prev => nextSort(prev, field, accountSortDefaults))} />
-                        <th>Actions</th>
+                        <th scope="col">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2831,11 +3466,11 @@ export default function AccessPage({
                               <div className="access-table-actions">
                                 <button className="btn btn-secondary btn-sm" type="button" aria-label={`Inspect ${account.name}`} onClick={event => { event.stopPropagation(); selectAccount(account) }}>Inspect</button>
                                 <button className="btn btn-secondary btn-sm" type="button" aria-label={`Edit ${account.name}`} onClick={event => { event.stopPropagation(); editAccount(account) }} disabled={accessMutationBusy || !canManageServiceAccounts}>Edit</button>
-                                <button className="btn btn-secondary btn-sm" type="button" onClick={event => { event.stopPropagation(); rotateAccount(account) }} disabled={accessMutationBusy || !canManageServiceAccounts}>Rotate key</button>
+                                <button className="btn btn-secondary btn-sm" type="button" aria-label={`Rotate key for ${account.name}`} onClick={event => { event.stopPropagation(); rotateAccount(account) }} disabled={accessMutationBusy || !canManageServiceAccounts}>Rotate key</button>
                                 <button className="btn btn-ghost btn-sm" type="button" aria-label={`${account.active ? 'Disable' : 'Enable'} access for ${account.name}`} onClick={event => { event.stopPropagation(); setAccountActive(account, !account.active) }} disabled={accessMutationBusy || !canManageServiceAccounts}>
                                   {account.active ? 'Disable access' : 'Enable access'}
                                 </button>
-                                <button className="btn btn-ghost btn-sm access-danger-action" type="button" onClick={event => { event.stopPropagation(); deleteAccount(account) }} disabled={accessMutationBusy || !canManageServiceAccounts}>Delete</button>
+                                <button className="btn btn-ghost btn-sm access-danger-action" type="button" aria-label={`Delete ${account.name}`} onClick={event => { event.stopPropagation(); deleteAccount(account) }} disabled={accessMutationBusy || !canManageServiceAccounts}>Delete</button>
                               </div>
                             </td>
                           </tr>
@@ -2844,10 +3479,10 @@ export default function AccessPage({
                     </tbody>
                   </table>
                   {filteredAccounts.length === 0 && (
-                    <div className="access-empty-state">
-                      <strong>No service accounts found</strong>
-                      <span>Adjust search or filters.</span>
-                    </div>
+                    <EmptyState
+                      title={Object.values(accountFilters).some(Boolean) ? 'No service accounts match these filters.' : 'No service accounts yet.'}
+                      hint={Object.values(accountFilters).some(Boolean) ? 'Adjust search or filters.' : 'Open Create service account to provision an automation key.'}
+                    />
                   )}
                 </div>
                 {renderAccountManagementPanel()}
@@ -2855,13 +3490,20 @@ export default function AccessPage({
             )}
 
             {serviceAccountSubTab === 'generate' && canManageServiceAccounts && (
-              <>
+              <form
+                noValidate
+                onSubmit={event => {
+                  event.preventDefault()
+                  void createAccount()
+                }}
+              >
                 <div className="access-preset-grid" data-setting-field="access.accounts.preset">
                   {PURPOSE_PRESETS.map(preset => (
                     <button
                       key={preset.id}
                       type="button"
                       data-setting-field="access.accounts.preset"
+                      aria-pressed={form.purpose === preset.id}
                       className={`access-preset-card ${form.purpose === preset.id ? 'active' : ''}`}
                       onClick={() => applyPreset(preset)}
                     >
@@ -2871,18 +3513,29 @@ export default function AccessPage({
                   ))}
                 </div>
 
-                {renderAccountMetadataFields(form, setForm, accountContactInvalid, accountRotationError, 'create')}
+                {renderAccountMetadataFields(
+                  form,
+                  setForm,
+                  showCreateAccountNameError ? 'Service account name is required.' : undefined,
+                  showCreateAccountContactError ? 'Enter a valid email address.' : undefined,
+                  showCreateAccountRotationError ? accountRotationError : undefined,
+                  createAccountIds,
+                  createAccountDirty,
+                  setCreateAccountDirty,
+                  setCreateAccountTouched,
+                  'create',
+                )}
 
                 {renderServiceAccountRoleControls(form, setForm, presetByID(form.purpose).projectRole || 'viewer')}
 
                 {renderServiceAccountStatusAlert()}
 
                 <div className="access-form-actions">
-                  <button className="btn btn-primary" type="button" onClick={createAccount} disabled={accessMutationBusy || !canManageServiceAccounts || !form.name.trim() || accountContactInvalid || Boolean(accountRotationError)}>
+                  <button className="btn btn-primary" type="submit" disabled={accessMutationBusy || !canManageServiceAccounts}>
                     Create account
                   </button>
                 </div>
-              </>
+              </form>
             )}
           </article>
         </section>

@@ -1,5 +1,5 @@
 import './Access.css'
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useState } from 'react'
 
 import type { Domain } from '../types'
 import type { DomainFeaturePolicy, DomainFeatureState } from '../types/domainFeatures'
@@ -8,6 +8,8 @@ import { getErrorMessage } from '../utils/errorUtils'
 import type { DomainFeaturesSummary } from './accessHelpCatalog'
 import { destinationTitle } from './settingsNavigation'
 import { confirmAction } from './ux/confirmAction'
+import EmptyState from './ux/EmptyState'
+import LoadingState from './ux/LoadingState'
 
 export type { DomainFeaturesSummary }
 
@@ -51,6 +53,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
   const [error, setError] = useState('')
   const [failedDomainId, setFailedDomainId] = useState('')
   const [notice, setNotice] = useState('')
+  const featuresCaptionId = `${useId().replace(/:/g, '')}-domain-features-caption`
 
   const dirty = policy !== null && JSON.stringify([...disabledIds].sort()) !== JSON.stringify([...(policy?.disabled_feature_ids || [])].sort())
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
@@ -206,7 +209,12 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
           </div>
           <strong>{enabledCount} / {totalCount}</strong>
         </div>
-        <div className="access-table-toolbar">
+        <form
+          className="access-table-toolbar"
+          role="search"
+          aria-label="Search and filter domain features"
+          onSubmit={event => event.preventDefault()}
+        >
           <label data-setting-field="features.domain">
             <span>Domain</span>
             <select aria-label="Feature policy domain" value={domainId} onChange={event => { void handleDomainSelect(event.target.value) }} disabled={loadingEffective || saving}>
@@ -215,7 +223,17 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
           </label>
           <label>
             <span>Search</span>
-            <input type="search" autoComplete="off" aria-label="Search domain features" value={query} onChange={event => setQuery(event.target.value)} placeholder="name, key, description" />
+            <input
+              type="search"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-label="Search domain features"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder="name, key, description"
+            />
           </label>
           <label>
             <span>Category</span>
@@ -232,14 +250,14 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
               <option value="disabled">Disabled</option>
             </select>
           </label>
-        </div>
-        {loading && <p className="new-test-inline-note" role="status">Loading feature policy…</p>}
+        </form>
+        {loading && <LoadingState inline what="feature policy" className="new-test-inline-note" />}
         {error && <div className="settings-inline-actions" role="alert"><span className="settings-error-inline">{error}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>Reload</button></div>}
         {notice && <p className="settings-success-inline" role="status">{notice}</p>}
         {policy && (
-          <div className="access-table-wrap feature-access-table-wrap" data-table-pagination="off" data-setting-field="features.toggle">
+          <div className="access-table-wrap feature-access-table-wrap" data-table-pagination="off" data-setting-field="features.toggle" tabIndex={0} role="region" aria-labelledby={featuresCaptionId}>
             <table className="access-data-table feature-access-table">
-              <caption className="sr-only">Domain features</caption>
+              <caption id={featuresCaptionId} className="sr-only">Domain features</caption>
               <thead><tr>{['Feature', 'Category', 'Key', 'Depends on', 'Status', 'Allow'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
               <tbody>{rows.map(feature => {
                 const enabled = effective(feature)
@@ -260,7 +278,7 @@ const FeatureAccessPanel = forwardRef<FeatureAccessController, Props>(function F
                 )
               })}</tbody>
             </table>
-            {!rows.length && <div className="access-empty-state"><strong>No features match these filters</strong><span>Clear the search or choose a broader category or status.</span></div>}
+            {!rows.length && <EmptyState compact title="No features match these filters." hint="Clear the search or choose a broader category or status." />}
           </div>
         )}
       </div>
