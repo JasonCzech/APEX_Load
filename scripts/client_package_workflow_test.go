@@ -225,6 +225,63 @@ func TestClientPackageWorkflowValidatesOnPullRequests(t *testing.T) {
 	}
 }
 
+// desktop.yml is the only workflow that compiles and runs Windows (and native
+// macOS) tests, so its pull_request path list must trigger on every
+// Windows-only source and on every package its legs test. pkg/api is the one
+// deliberate exception: it would trigger on nearly every pull request, Linux
+// CI covers it, and its Windows-only files still match the *_windows* glob.
+func TestClientPackageWorkflowPullRequestPathsCoverTestedPackages(t *testing.T) {
+	content, err := os.ReadFile("../.github/workflows/desktop.yml")
+	if err != nil {
+		t.Fatalf("read desktop workflow: %v", err)
+	}
+	var workflow struct {
+		On struct {
+			PullRequest struct {
+				Paths []string `yaml:"paths"`
+			} `yaml:"pull_request"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(content, &workflow); err != nil {
+		t.Fatalf("parse desktop workflow: %v", err)
+	}
+	paths := workflow.On.PullRequest.Paths
+	if !slices.Contains(paths, "**/*_windows*.go") {
+		t.Errorf("pull_request paths %v must include '**/*_windows*.go' so Windows-only sources trigger the Windows legs", paths)
+	}
+
+	covered := func(dir string) bool {
+		for _, pattern := range paths {
+			prefix, ok := strings.CutSuffix(pattern, "/**")
+			if ok && (dir == prefix || strings.HasPrefix(dir, prefix+"/")) {
+				return true
+			}
+		}
+		return false
+	}
+	packagePattern := regexp.MustCompile(`(?:^|\s)\./((?:pkg|cmd|internal)/[A-Za-z0-9_./-]+)`)
+	tested := map[string]bool{}
+	for _, line := range strings.Split(string(content), "\n") {
+		if !strings.Contains(line, "go test ") {
+			continue
+		}
+		for _, match := range packagePattern.FindAllStringSubmatch(line, -1) {
+			tested[strings.TrimSuffix(match[1], "/...")] = true
+		}
+	}
+	if len(tested) == 0 {
+		t.Fatal("found no go test packages in desktop.yml")
+	}
+	for dir := range tested {
+		if dir == "pkg/api" {
+			continue
+		}
+		if !covered(dir) {
+			t.Errorf("desktop.yml tests ./%s but no pull_request path triggers on it; add '%s/**'", dir, dir)
+		}
+	}
+}
+
 func TestDesktopWailsVersionMatchesGoModule(t *testing.T) {
 	pinnedRaw, err := os.ReadFile("../desktop/.wails-version")
 	if err != nil {

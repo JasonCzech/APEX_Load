@@ -1,7 +1,7 @@
 import type { ReplayPreflight, ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import { actionAwaitsRuntimeSupport, AWAITING_RUNTIME_SUPPORT_TEXT, configReferenceText, issueTitle, repairImpactText } from './importReviewIssues'
 import { canonicalSecretName, proxyCredentialBlockerText } from './proxyCredentialSecrets'
-import { replayBlockingKinds } from './replayPreflightUtils'
+import { replayBlockingKinds, splitMissingBoundValues } from './replayPreflightUtils'
 import { activeProxyOnlySecretRefs, inactiveProxyOnlySecretNames } from './scriptSecretReferenceModel'
 import { phaseActionsForScript, stepPathForJsonSubPath } from './scriptEditorJsonModel'
 import type { ScriptActionPhase } from './scriptEditorWorkbench'
@@ -453,7 +453,22 @@ export function replayReadinessIssues(
   // references is the proxy's problem, worded with both ways out.
   const inactiveProxySecrets = inactiveProxyOnlySecretNames(proxySource ?? script)
   const activeProxySecrets = activeProxyOnlySecretRefs(proxySource ?? script)
+  const { boundValues: missingBoundValues } = splitMissingBoundValues(preflight.missing_secrets || [])
+  for (const key of missingBoundValues) {
+    // A bound value the secret lacks ({{secret.NAME:field}}), worded apart
+    // from a missing secret; one of a secret that is itself missing folds
+    // into that secret's issue.
+    const [secret, field] = key.split(':')
+    issues.push({
+      id: `readiness:secret:${key}`,
+      severity: 'blocker',
+      title: `Set bound value: ${key}`,
+      description: `Replay stays blocked until the secret ${secret} has the bound value ${field}: add it to the secret, or create the secret.`,
+      secret: key,
+    })
+  }
   for (const name of preflight.missing_secrets || []) {
+    if (name.includes(':')) continue
     if (inactiveProxySecrets.has(canonicalSecretName(name))) continue
     const proxyRefs = activeProxySecrets.get(canonicalSecretName(name))
     if (proxyRefs) {

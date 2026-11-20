@@ -22,6 +22,15 @@ describe('New Test draft storage and presentation', () => {
     window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', value)
     expect(readNewTestDraft('project', 'app')).toBeNull()
   })
+  it('round-trips the run data bindings and refuses malformed ones', () => {
+    const draft: NewTestDraft = { ...draftFixture(), runDataPools: [{ alias: 'users', pool_id: 'pool-b', access_mode: 'read_only', selection_strategy: 'sequential' }] }
+    saveNewTestDraft(draft)
+    expect(readNewTestDraft('project', 'app')?.runDataPools).toEqual(draft.runDataPools)
+    for (const runDataPools of [{}, [{ alias: 'users' }], [{ alias: 'users', pool_id: 7 }], [{ alias: 'users', pool_id: 'p', live_options: 'x' }]]) {
+      window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', JSON.stringify({ ...draftFixture(), runDataPools }))
+      expect(readNewTestDraft('project', 'app'), JSON.stringify(runDataPools)).toBeNull()
+    }
+  })
   it('refuses typed credentials in run overrides and keeps references and masked values', () => {
     const typed = { ...draftFixture(), groupRunOverrides: { one: { vusers: 20, runtime_settings: { kafka: { sasl_mechanism: 'plain', sasl_username: 'u', sasl_password: 'hunter2' } } } } } as NewTestDraft
     expect(() => saveNewTestDraft(typed)).toThrow(NewTestDraftCredentialError)

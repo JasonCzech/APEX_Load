@@ -219,6 +219,64 @@ export function stringifyInlineData(source: DataSourceConfig, columns: string[],
   return stringifyInlineRecords(hasHeaderRow(source) ? [columns, ...body] : body, resolveInlineDataDelimiter(source))
 }
 
+/**
+ * The source with `rows` written back as its inline data. An auto (or unset)
+ * delimiter sniffs the text again on every read, and a value full of commas
+ * in a tab-delimited dataset (or tabs in a comma one) can tip it: when the
+ * written text would read with another delimiter, the delimiter it was read
+ * with is pinned, so an edit never changes how the dataset parses.
+ */
+export function withInlineDataRows(source: DataSourceConfig, columns: string[], rows: string[][]): DataSourceConfig {
+  const delimiter = resolveInlineDataDelimiter(source)
+  const next = { ...source, inline_data: stringifyInlineData(source, columns, rows) }
+  if (resolveInlineDataDelimiter(next) === delimiter) return next
+  return { ...next, delimiter: delimiter === '\t' ? 'tab' : delimiter === ',' ? 'comma' : delimiter }
+}
+
+/** One grid cell edit: the value for a cell of a dataset's parsed rows. */
+export interface InlineDataCellEdit {
+  sourceIndex: number
+  rowIndex: number
+  columnIndex: number
+  value: string
+}
+
+/**
+ * Applies grid cell edits to a script's datasets, in order, each through
+ * `validate` (it throws to refuse one, as the grid's own commit does). A
+ * refused edit is left out and returned in `refused`; the others are written
+ * with withInlineDataRows, so none can change how a dataset parses.
+ */
+export function applyInlineDataCellEdits<S extends { data_sources?: DataSourceConfig[] }, E extends InlineDataCellEdit>(
+  script: S,
+  edits: readonly E[],
+  validate: (script: S, sourceIndex: number, proposed: DataSourceConfig) => void,
+): { script: S; refused: E[] } {
+  if (edits.length === 0) return { script, refused: [] }
+  const dataSources = [...(script.data_sources || [])]
+  const refused: E[] = []
+  let changed = false
+  for (const edit of edits) {
+    const source = dataSources[edit.sourceIndex]
+    if (!source) continue
+    const { columns, rows } = parseInlineData(source)
+    const nextRows = rows.map(row => [...row])
+    while (nextRows.length <= edit.rowIndex) nextRows.push(Array(columns.length).fill(''))
+    while (nextRows[edit.rowIndex].length < columns.length) nextRows[edit.rowIndex].push('')
+    nextRows[edit.rowIndex][edit.columnIndex] = edit.value
+    const proposed = withInlineDataRows(source, columns, nextRows)
+    try {
+      validate({ ...script, data_sources: dataSources }, edit.sourceIndex, proposed)
+    } catch {
+      refused.push(edit)
+      continue
+    }
+    dataSources[edit.sourceIndex] = proposed
+    changed = true
+  }
+  return { script: changed ? { ...script, data_sources: dataSources } : script, refused }
+}
+
 export function summarizeInlineData(source: DataSourceConfig): { rows: number; columns: number } {
   if (!isDelimitedDataSource(source)) {
     if ((source.type || '').trim().toLowerCase() !== 'jsonl') return { rows: 0, columns: 0 }

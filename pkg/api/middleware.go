@@ -716,7 +716,9 @@ func scopedLookupFailureResponse(status int, msg string) (int, string) {
 // passed, enforcing that any service-account token scope permits the operation.
 // It writes a 403 and returns false when the scope disallows the request.
 func grantIfScopeAllows(w http.ResponseWriter, r *http.Request, store storage.Store, resolution authResolution, requirement accessRequirement) bool {
-	if !serviceAccountAllowsScopes(resolution.ServiceAccount, scopesForRequirement(r, requirement)) {
+	// Only a service account carries token scopes. Computing them for a person
+	// costs route resolutions and, for library imports, extra bundle decodes.
+	if resolution.ServiceAccount != nil && !serviceAccountAllowsScopes(resolution.ServiceAccount, scopesForRequirement(r, requirement)) {
 		writeError(w, http.StatusForbidden, "service account token scope does not allow this operation")
 		return false
 	}

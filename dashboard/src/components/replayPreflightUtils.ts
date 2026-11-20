@@ -16,7 +16,8 @@ type ScriptWithPhases = ScriptDefinition & {
   teardown?: ScriptActionDefinition[]
 }
 
-const REPLAY_TEMPLATE_REF_PATTERN = /\{\{\s*(var|env|data|param|secret)\.([a-zA-Z0-9_.-]+)/g
+// Group 3 is the bound value name of a {{secret.NAME:field}} reference.
+const REPLAY_TEMPLATE_REF_PATTERN = /\{\{\s*(var|env|data|param|secret)\.([a-zA-Z0-9_.-]+)(?::([A-Za-z][A-Za-z0-9_]{0,31}))?/g
 
 /** The variables text uses as template values (`{{var.x}}`, `{{data.x}}` and the like; not secrets). */
 export function templateVariableNames(text: string): Set<string> {
@@ -49,8 +50,56 @@ const NON_EXECUTABLE_SCRIPT_ROOT_FIELDS = new Set([
   'updated_at',
 ])
 
+// A secret name as the controller compares it (upper case, `.`/`-` as `_`).
+// A bound value key keeps its field lower case: CRM_LOGIN:username.
 function canonicalProjectSecretName(value: string): string {
-  return value.trim().toUpperCase().replace(/[.-]/g, '_')
+  const [name, field] = value.trim().split(':', 2)
+  const canonical = name.trim().toUpperCase().replace(/[.-]/g, '_')
+  return field === undefined ? canonical : `${canonical}:${field.trim().toLowerCase()}`
+}
+
+// The secrets and bound value keys a set of statuses shows as configured. A
+// configured secret's status carries its bound values, so a required
+// NAME:field key is configured when its secret is and the row holds the field;
+// a status the controller answered for the key itself counts too.
+/**
+ * Splits missing secret names into secrets and bound value keys (NAME:field).
+ * A bound value of a secret that is itself missing folds into that secret:
+ * configuring the secret comes first.
+ */
+export function splitMissingBoundValues(missing: readonly string[]): { secrets: string[]; boundValues: string[] } {
+  const secrets = missing.filter(name => !name.includes(':'))
+  const missingSecrets = new Set(secrets.map(canonicalProjectSecretName))
+  const boundValues = missing.filter(name => name.includes(':') && !missingSecrets.has(canonicalProjectSecretName(name.split(':')[0])))
+  return { secrets, boundValues }
+}
+
+/** The controller's wording for bound values a run reads but no secret holds. */
+export function missingBoundValuesText(boundValues: readonly string[]): string {
+  if (boundValues.length === 0) return ''
+  return `Bound value${boundValues.length === 1 ? '' : 's'} not set: ${boundValues.join(', ')} (add ${boundValues.length === 1 ? 'it' : 'them'} to the secret, or create the secret).`
+}
+
+// "2 project secrets configured.", counting a required bound value apart.
+function configuredSecretsDetail(required: readonly string[]): string {
+  const secrets = required.filter(name => !name.includes(':')).length
+  const boundValues = required.length - secrets
+  const parts = [
+    secrets > 0 ? `${secrets} project secret${secrets === 1 ? '' : 's'}` : '',
+    boundValues > 0 ? `${boundValues} bound value${boundValues === 1 ? '' : 's'}` : '',
+  ].filter(Boolean)
+  return `${parts.join(' and ')} configured.`
+}
+
+function configuredSecretKeys(statuses: readonly ProjectSecretStatus[]): Set<string> {
+  const configured = new Set<string>()
+  for (const status of statuses) {
+    if (!status.configured) continue
+    const name = canonicalProjectSecretName(status.name)
+    configured.add(name)
+    for (const bound of status.bound_values || []) configured.add(`${name}:${bound.name.toLowerCase()}`)
+  }
+  return configured
 }
 
 export function replayPreflightStatusLabel(preflight?: ReplayPreflight | null) {
@@ -264,7 +313,9 @@ function collectTemplateRefs(value: unknown, kind: string): string[] {
   let match = REPLAY_TEMPLATE_REF_PATTERN.exec(payload)
   while (match) {
     if (match[1] === kind && match[2]) {
-      refs.add(kind === 'secret' ? canonicalProjectSecretName(match[2]) : match[2])
+      // A bound value reference needs the bound value (NAME:field), as the
+      // controller's preflight lists it, not the secret's value.
+      refs.add(kind === 'secret' ? canonicalProjectSecretName(match[3] ? `${match[2]}:${match[3]}` : match[2]) : match[2])
     }
     match = REPLAY_TEMPLATE_REF_PATTERN.exec(payload)
   }
@@ -349,7 +400,7 @@ export function reconcileReplayPreflightSecretStatus(
     }
   }
 
-  const configured = new Set(statuses.filter(status => status.configured).map(status => canonicalProjectSecretName(status.name)))
+  const configured = configuredSecretKeys(statuses)
   const missing = required.filter(name => !configured.has(name))
   const checks = (preflight.checks || []).map(check => {
     if (check.id !== 'secrets') return check
@@ -360,19 +411,23 @@ export function reconcileReplayPreflightSecretStatus(
       return {
         ...check,
         status: 'pass' as const,
-        detail: withInactiveProxySecretsDetail(`${required.length} project secret${required.length === 1 ? '' : 's'} configured.`, script),
+        detail: withInactiveProxySecretsDetail(configuredSecretsDetail(required), script),
       }
     }
     // A secret only an in-use proxy credential references is worded as the
     // proxy's problem, with both ways out.
     const proxyRefs = activeProxyOnlySecretRefs(script)
-    const generic = missing.filter(name => !proxyRefs.has(name))
+    // A missing NAME:field is a bound value the secret lacks (or a secret that
+    // is missing altogether, which the secret's own line already names).
+    const { secrets: missingSecrets, boundValues } = splitMissingBoundValues(missing)
+    const generic = missingSecrets.filter(name => !proxyRefs.has(name))
     return {
       ...check,
       status: 'fail' as const,
       detail: withInactiveProxySecretsDetail([
         generic.length > 0 ? `Configure missing project secret${generic.length === 1 ? '' : 's'}: ${generic.map(name => secretLabels.get(name) || name).join(', ')}.` : '',
-        ...missing.filter(name => proxyRefs.has(name)).map(name => proxyCredentialBlockerText(name, proxyRefs.get(name) || []).description),
+        missingBoundValuesText(boundValues),
+        ...missingSecrets.filter(name => proxyRefs.has(name)).map(name => proxyCredentialBlockerText(name, proxyRefs.get(name) || []).description),
       ].filter(Boolean).join(' '), script),
     }
   })

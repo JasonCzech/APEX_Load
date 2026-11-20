@@ -22,6 +22,15 @@ describe('isSensitiveCredentialPreviewName', () => {
     ['token_type', false],
     ['auth.mode', false],
     ['flags', false],
+    // A unit after the property word keeps it the property word
+    // (pkg/credential credentialPropertyUnits).
+    ['session_timeout_ms', false],
+    ['SESSION_TIMEOUT_MS', false],
+    ['token_ttl_seconds', false],
+    ['session.timeout.ms', false],
+    // A unit alone, or after a credential noun, is not a property word.
+    ['session_ms', true],
+    ['session_token_ms', true],
   ])('%s → %s', (name, sensitive) => {
     expect(isSensitiveCredentialPreviewName(name)).toBe(sensitive)
   })

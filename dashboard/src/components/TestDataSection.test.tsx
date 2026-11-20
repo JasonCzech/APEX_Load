@@ -253,6 +253,32 @@ it('words each kind of create refusal, and looks before a retry after an uncerta
   expect(container.textContent).not.toContain('This controller cannot open, change or create live tables right now.')
 })
 
+it('reloads the open pool\'s rows on Refresh and on the list\'s Retry, not only the list', async () => {
+  serve({ pools: [pool('p-1', 'Customers', { row_count: 1 })] })
+  const row = (id: string, value: string) => ({ id, pool_id: 'p-1', data: { id: value }, version: 1, status: 'active', created_at: '', updated_at: '' })
+  let served = [row('r1', 'first-row')]
+  api.getDataPool.mockImplementation((id: string) => Promise.resolve({ data_pool: pools.find(candidate => candidate.id === id), rows: served, total: served.length }))
+  const cells = () => [...container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')].map(element => element.value)
+  await render()
+  expect(cells()).toContain('first-row')
+  // Another writer (or a change whose row reload failed) leaves stale rows on screen.
+  served = [row('r1', 'first-row'), row('r2', 'second-row')]
+  const readsBefore = api.getDataPool.mock.calls.filter(call => call[0] === 'p-1').length
+  await click(button('Refresh'))
+  await act(async () => { await Promise.resolve() })
+  expect(api.getDataPool.mock.calls.filter(call => call[0] === 'p-1').length).toBeGreaterThan(readsBefore)
+  expect(cells()).toContain('second-row')
+  // A failed list reload offers Retry; Retry reads the open pool's rows again too.
+  api.listDataPools.mockRejectedValueOnce(new ApiError('internal server error', 503, { error: 'internal server error', ref: 'req-2' }))
+  await click(button('Refresh'))
+  await act(async () => { await Promise.resolve() })
+  expect(container.textContent).toContain('The data pool list could not be reloaded.')
+  served = [row('r1', 'first-row'), row('r2', 'second-row'), row('r3', 'third-row')]
+  await click([...container.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find(element => element.textContent === 'Retry'))
+  await act(async () => { await Promise.resolve() })
+  expect(cells()).toContain('third-row')
+})
+
 it('opens a linked pool once a failed list answers on Retry', async () => {
   api.listDataPools.mockRejectedValueOnce(new ApiError('internal server error', 503, { error: 'internal server error', ref: 'req-1' }))
   serve({ tables: [] })

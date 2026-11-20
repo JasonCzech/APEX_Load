@@ -1126,3 +1126,89 @@ func TestDeleteDataPoolPreconditions(t *testing.T) {
 		}
 	}
 }
+
+// fxInputsReplaceBetweenPagesStore is a real SQLite store that replaces the
+// data pool's rows right after the first active-row page is read, as a
+// concurrent editor's replace import would; replaces says how many times.
+type fxInputsReplaceBetweenPagesStore struct {
+	*storage.SQLiteStore
+	t        *testing.T
+	poolID   string
+	calls    int
+	replaces int
+	replaced bool
+	newRows  func(round int) []*storage.SharedDataPoolRow
+}
+
+// ListActiveDataPoolRowsPageAfter replaces the rows once per read, before
+// its second page.
+func (s *fxInputsReplaceBetweenPagesStore) ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID string, limit int) (storage.ActiveDataPoolRowsPage, error) {
+	s.calls++
+	if afterKey == "" && afterID == "" {
+		s.replaced = false
+	} else if !s.replaced && s.replaces > 0 {
+		s.replaced = true
+		s.replaces--
+		if err := s.SQLiteStore.BulkReplaceDataPoolRows(s.poolID, s.newRows(s.replaces), true); err != nil {
+			s.t.Fatalf("replace: %v", err)
+		}
+	}
+	return s.SQLiteStore.ListActiveDataPoolRowsPageAfter(poolID, afterKey, afterID, limit)
+}
+
+func fxInputsPoolRows(poolID, prefix, column string, n int) []*storage.SharedDataPoolRow {
+	now := time.Now().UTC()
+	rows := make([]*storage.SharedDataPoolRow, n)
+	for i := range rows {
+		rows[i] = &storage.SharedDataPoolRow{ID: prefix + strconv.Itoa(100000+i), PoolID: poolID, Data: map[string]string{column: prefix + strconv.Itoa(i)}, Status: "active", CreatedAt: now, UpdatedAt: now}
+	}
+	return rows
+}
+
+func fxInputsReplacingStore(t *testing.T, replaces int) *fxInputsReplaceBetweenPagesStore {
+	t.Helper()
+	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	now := time.Now().UTC()
+	if err := store.SaveDataPool(&storage.SharedDataPool{ID: "pool-versions", Name: "Customers", ProjectID: storage.DefaultProjectID, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BulkReplaceDataPoolRows("pool-versions", fxInputsPoolRows("pool-versions", "old-", "old_col", 1200), true); err != nil {
+		t.Fatal(err)
+	}
+	return &fxInputsReplaceBetweenPagesStore{SQLiteStore: store, t: t, poolID: "pool-versions", replaces: replaces, newRows: func(round int) []*storage.SharedDataPoolRow {
+		return fxInputsPoolRows("pool-versions", fmt.Sprintf("new%d-", round), fmt.Sprintf("new%d_col", round), 1200)
+	}}
+}
+
+// A replay's sample of a data pool comes from one version of its rows: a
+// replace landing between two page reads is not sampled as old rows followed
+// by new ones (a CSV header that is the union of both versions); the sample
+// is read again from the new version.
+func TestReplayPoolSampleReadsOneVersionOfThePool(t *testing.T) {
+	store := fxInputsReplacingStore(t, 1)
+	sample := readReplayPoolSample(store, "pool-versions", storage.DefaultProjectID, replayLinkedByteBudget)
+	if store.replaces != 0 {
+		t.Fatalf("the replace never ran between pages (pager calls = %d)", store.calls)
+	}
+	if sample.failure != nil {
+		t.Fatalf("replay sample failure = %v, want the new version read", sample.failure)
+	}
+	if strings.Contains(sample.inlineData, "old-") || !strings.Contains(sample.inlineData, "new0-") {
+		header := strings.SplitN(sample.inlineData, "\n", 2)[0]
+		t.Fatalf("replay sample is not the new version alone: columns=%v header=%q rows=%d", sample.columns, header, sample.rows)
+	}
+}
+
+// Rows that keep changing on every read are refused rather than sampled
+// across versions.
+func TestReplayPoolSampleRefusesRowsThatKeepChanging(t *testing.T) {
+	store := fxInputsReplacingStore(t, replayDataPoolSampleAttempts)
+	sample := readReplayPoolSample(store, "pool-versions", storage.DefaultProjectID, replayLinkedByteBudget)
+	if !errors.Is(sample.failure, errDataPoolRowsUnreadable) {
+		t.Fatalf("replay sample failure = %v (columns %v), want %v", sample.failure, sample.columns, errDataPoolRowsUnreadable)
+	}
+}

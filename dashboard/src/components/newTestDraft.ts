@@ -1,5 +1,6 @@
 import { runPolicySelectionProblem, type RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import type { MonitorBinding, MonitorRule } from '../types/runMonitoring'
+import type { ScenarioDataPoolBinding } from '../types/dataPools'
 import type { GroupRunOverride, RunDefaultOverrides } from './newTestRunModel'
 import type { RunTraceContextSettings } from './runTraceContext'
 import { draftTypedCredentialPaths, type DraftRuntimeRow } from './draftCredentialGuard'
@@ -40,6 +41,8 @@ export interface NewTestDraft {
   releaseId: string
   runDefaultOverrides: RunDefaultOverrides
   groupRunOverrides: Record<string, GroupRunOverride>
+  /** The run's data bindings (the Inputs editor's rows); absent when there are none. */
+  runDataPools?: ScenarioDataPoolBinding[]
   scheduledStartLocal: string
   selectedTimeslotId: string
   elkConnectionId?: string
@@ -67,6 +70,10 @@ function validDraft(value: unknown): value is NewTestDraft {
     || (value.traceContext.transaction_marker !== undefined && typeof value.traceContext.transaction_marker !== 'boolean')
     || (value.traceContext.origins !== undefined && (!Array.isArray(value.traceContext.origins) || value.traceContext.origins.length > 64 || !value.traceContext.origins.every(origin => typeof origin === 'string'))))) return false
   if (value.monitorRules !== undefined && (!Array.isArray(value.monitorRules) || value.monitorRules.length > 32 || !value.monitorRules.every(rule => record(rule) && typeof rule.source_id === 'string' && typeof rule.metric === 'string' && typeof rule.threshold === 'number'))) return false
+  if (value.runDataPools !== undefined && (!Array.isArray(value.runDataPools) || value.runDataPools.length > 256 || !value.runDataPools.every(binding => record(binding)
+    && typeof binding.alias === 'string' && typeof binding.pool_id === 'string'
+    && ['access_mode', 'selection_strategy', 'scope', 'project_table_id', 'pool_name'].every(field => binding[field] === undefined || typeof binding[field] === 'string')
+    && (binding.live_options === undefined || record(binding.live_options))))) return false
   if (typeof value.showNewRelease !== 'boolean') return false
   if (!['launch', 'schedules'].includes(String(value.pageMode))) return false
   if (value.editingScheduleId !== null && typeof value.editingScheduleId !== 'string') return false

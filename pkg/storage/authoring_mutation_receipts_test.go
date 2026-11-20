@@ -283,3 +283,54 @@ func exerciseScriptDeleteRefusedWhileInUse(t *testing.T, store *SQLiteStore) {
 func TestScriptDeleteRefusedWhileInUse(t *testing.T) {
 	exerciseScriptDeleteRefusedWhileInUse(t, newAuthoringReceiptTestStore(t))
 }
+
+// exerciseAbandonCompletedAuthoringReceipt: a completed receipt is removed
+// only while its resource is absent and it is not tombstoned, so a create the
+// controller undid can be made again with the same key, while a resource that
+// exists keeps its replay and a deleted one keeps its tombstone.
+func exerciseAbandonCompletedAuthoringReceipt(t *testing.T, store *SQLiteStore) {
+	now := time.Now().UTC()
+	claimCompleted := func(input AuthoringMutationReceiptClaimInput) *AuthoringMutationReceipt {
+		t.Helper()
+		claim, err := store.ClaimAuthoringMutationReceipt(input, now, time.Minute)
+		if err != nil || !claim.Created {
+			t.Fatalf("claim: %#v %v", claim, err)
+		}
+		if done, err := store.CompleteAuthoringMutationReceipt(claim.Receipt.ID, input.OwnerToken, "rev-1", now); err != nil || !done {
+			t.Fatalf("complete: %v %v", done, err)
+		}
+		return claim.Receipt
+	}
+	existing := authoringReceiptInput("owner-1")
+	existing.KeyHash, existing.ResourceID = "hmac-sha256:existing", "existing-script"
+	if err := store.SaveScript(&dsl.Script{ID: "existing-script", Name: "Existing", Version: "1.0.0", Protocol: "http", Config: dsl.ScriptConfig{BaseURL: "https://example.test"}, Actions: []dsl.Action{{Name: "request", Type: "request", Method: "GET", Target: "/"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := store.AbandonCompletedAuthoringMutationReceipt(claimCompleted(existing).ID); err != nil || gone {
+		t.Fatalf("abandon with the resource present = %v %v, want it kept", gone, err)
+	}
+
+	deleted := authoringReceiptInput("owner-1")
+	deleted.KeyHash, deleted.ResourceID = "hmac-sha256:deleted", "deleted-script"
+	deletedReceipt := claimCompleted(deleted)
+	if err := store.TombstoneAuthoringMutationReceipts("script", "deleted-script", "deleted", now); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := store.AbandonCompletedAuthoringMutationReceipt(deletedReceipt.ID); err != nil || gone {
+		t.Fatalf("abandon of a tombstoned receipt = %v %v, want it kept", gone, err)
+	}
+
+	undone := authoringReceiptInput("owner-1")
+	undone.KeyHash, undone.ResourceID = "hmac-sha256:undone", "undone-script"
+	if gone, err := store.AbandonCompletedAuthoringMutationReceipt(claimCompleted(undone).ID); err != nil || !gone {
+		t.Fatalf("abandon with the resource absent = %v %v, want it removed", gone, err)
+	}
+	undone.OwnerToken = "owner-2"
+	if fresh, err := store.ClaimAuthoringMutationReceipt(undone, now, time.Minute); err != nil || !fresh.Created {
+		t.Fatalf("key after the undone create: %#v %v", fresh, err)
+	}
+}
+
+func TestAbandonCompletedAuthoringReceipt(t *testing.T) {
+	exerciseAbandonCompletedAuthoringReceipt(t, newAuthoringReceiptTestStore(t))
+}

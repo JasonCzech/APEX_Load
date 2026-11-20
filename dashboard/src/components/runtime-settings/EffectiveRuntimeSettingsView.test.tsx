@@ -224,4 +224,70 @@ describe('EffectiveRuntimeSettingsView', () => {
     expect(container.querySelector('.effective-runtime-group-name')).toBeNull()
     expect(container.textContent).toContain("No group or scenario runtime overrides. This group runs with its script's runtime settings.")
   })
+
+  // A run-level row every group shares reads once, in the shared block; the
+  // full list must not re-add it in each group with the script's value.
+  const RUN_ROW = { http: { request_timeout_ms: 45000 }, override_fields: ['http.request_timeout_ms'] }
+  const showAll = async () => act(async () => container.querySelector<HTMLInputElement>('[data-testid="effective-runtime-show-all"]')!.click())
+
+  it('does not list a shared run-level override again with the script value when showing all settings', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[
+          { name: 'Orders', protocol: 'http', scriptConfig: { http: { request_timeout_ms: 30000 } } as ScriptConfig },
+          { name: 'Browse', protocol: 'http', scriptConfig: { http: { request_timeout_ms: 30000 } } as ScriptConfig },
+        ]}
+        scenarioRow={RUN_ROW}
+        scenarioRowLabel="Run default"
+        showAllToggle
+      />,
+    )
+    const shared = container.querySelector('[data-testid="effective-runtime-shared"] [data-runtime-path="http.request_timeout_ms"]')
+    expect(shared?.textContent).toContain('45000')
+    await showAll()
+    for (const group of ['Orders', 'Browse']) {
+      expect(entry(group, 'http.request_timeout_ms'), group).toBeNull()
+      // Other settings are still listed with the script's or the engine's value.
+      expect(entry(group, 'http.connect_timeout_ms'), group).not.toBeNull()
+    }
+    expect(container.querySelectorAll('[data-runtime-path="http.request_timeout_ms"]')).toHaveLength(1)
+  })
+
+  it('does not say a shared run-level override was not recorded when showing every setting', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{ name: 'Orders', protocol: 'http' }, { name: 'Browse', protocol: 'http' }]}
+        scenarioRow={RUN_ROW}
+        scenarioRowLabel="Run default"
+        showAllToggle
+      />,
+    )
+    await showAll()
+    for (const group of ['Orders', 'Browse']) {
+      expect(entry(group, 'http.request_timeout_ms'), group).toBeNull()
+    }
+    expect(container.querySelector('[data-testid="effective-runtime-shared"] [data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('45000')
+  })
+
+  it('shows a setting a row leaves unset in a section it replaces whole as that row\'s, not the script\'s', async () => {
+    await render(
+      <EffectiveRuntimeSettingsView
+        groups={[{
+          name: 'Orders',
+          protocol: 'http',
+          // A stored v1 row: its http section replaces the script's whole.
+          row: { http: { request_timeout_ms: 45000 } },
+          scriptConfig: { http: { request_timeout_ms: 30000, idle_timeout_ms: 7000 } } as ScriptConfig,
+        }]}
+        showGroupNames={false}
+        showAllToggle
+      />,
+    )
+    await showAll()
+    const idle = container.querySelector('[data-runtime-path="http.idle_timeout_ms"]')
+    expect(idle?.getAttribute('data-provenance')).toBe('group_override')
+    expect(idle?.textContent).not.toContain('7000')
+    expect(idle?.textContent).toContain('Not set; engine default 90000')
+    expect(container.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('45000')
+  })
 })

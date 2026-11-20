@@ -18,7 +18,7 @@ import {
   seededScenarioRuntime,
   withScenarioErrorHandlingFlag,
 } from './scenarioFormModel'
-import { resolveRuntimeRowsValue, setOverrideField } from './runtimeSettingsModel'
+import { effectiveRuntimeSection, resolveRuntimeRowsValue, runtimeOverrideFieldPaths, setOverrideField } from './runtimeSettingsModel'
 import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
@@ -283,6 +283,23 @@ describe('partial runtime overrides in the scenario form', () => {
       run_logic: { iterations: 4 },
       override_fields: ['http.request_timeout_ms', 'pacing', 'run_logic.iterations'],
     })
+  })
+
+  it('keeps a leaf-level pacing.type override leaf-level when a same-type pacing fragment is seeded (Enable stages)', () => {
+    // The scenario defaults pin only the pacing type; the script's interval_ms keeps applying.
+    const scriptPacing = { type: 'fixed_interval', interval_ms: 10000 }
+    const row = { pacing: { type: 'fixed_interval' }, override_fields: ['pacing.type'] } as never
+    const after = seededScenarioRuntime(row, { pacing: { type: 'fixed_interval' } as never })
+    expect(runtimeOverrideFieldPaths(after)).toEqual(['pacing.type'])
+    expect(effectiveRuntimeSection('pacing', [after], scriptPacing)).toEqual(scriptPacing)
+    // A same-type fragment with a value writes that leaf only.
+    const tps = seededScenarioRuntime({ pacing: { type: 'tps' }, override_fields: ['pacing.type'] } as never, { pacing: { type: 'tps', tps: 25 } as never })
+    expect(runtimeOverrideFieldPaths(tps)).toEqual(['pacing.type', 'pacing.tps'])
+    expect(effectiveRuntimeSection('pacing', [tps], { type: 'tps', tps: 50, arrival_process: 'poisson' })).toEqual({ type: 'tps', tps: 25, arrival_process: 'poisson' })
+    // A different type still replaces the whole section.
+    const switched = seededScenarioRuntime(row, { pacing: { type: 'tps', tps: 25 } as never })
+    expect(runtimeOverrideFieldPaths(switched)).toEqual(['pacing'])
+    expect(switched?.pacing).toEqual({ type: 'tps', tps: 25 })
   })
 
   it('seeds a starter template whose v1 error_handling holds only the two flags as flag paths', () => {
@@ -552,6 +569,27 @@ describe('Copy from scenario keeping my scripts', () => {
     expect(renamed.form.groups[0].parameterOverrides).toBeUndefined()
     expect(renamed.form.groups[1].parameterOverrides).toEqual({ term: { values: ['search-term'] } })
     expect(renamed.droppedOverrideGroups).toEqual(['Checkout'])
+  })
+
+  it('keeps the masked credentials of a renamed group on the only source group with its script, as the server restores them', () => {
+    // Source {script-l, "Login"}, draft {script-l, "Checkout"}: the server's existingGroupRef
+    // matches by script alone, so the masked password is kept, not cleared.
+    const renamed = mergeCloneWithScriptSelections(authored([{ name: 'Checkout', script_id: 'script-l' }]), cloned())
+    expect(renamed.form.groups[0].name).toBe('Checkout')
+    expect(row(renamed.form, 0)?.base_url).toBe('https://login.example.test')
+    expect(row(renamed.form, 0)?.http?.auth?.password).toBe('[REDACTED]')
+    expect(renamed.credentialsCleared).toEqual([])
+    // The name match trims, like the server's.
+    const padded = mergeCloneWithScriptSelections(authored([{ name: ' Search ', script_id: 'script-r' }, { name: 'Login', script_id: 'script-l' }]), cloned())
+    expect(row(padded.form, 0)?.http?.auth).toEqual({ type: 'bearer', token: '[REDACTED]' })
+    expect(padded.credentialsCleared).toEqual([])
+    // A name another source group still has is that group's identity: no fallback.
+    const collides = mergeCloneWithScriptSelections(authored([{ name: 'Search', script_id: 'script-l' }]), cloned())
+    expect(row(collides.form, 0)?.http?.auth?.password).toBeUndefined()
+    expect(collides.credentialsCleared).toEqual(['Search'])
+    // Two requested groups on the script: ambiguous, no fallback.
+    const twice = mergeCloneWithScriptSelections(authored([{ name: 'Checkout', script_id: 'script-l' }, { name: 'Checkout 2', script_id: 'script-l' }]), cloned())
+    expect(twice.credentialsCleared).toEqual(['Checkout', 'Checkout 2'])
   })
 
   it('keeps a source group the author left without a script as it was', () => {

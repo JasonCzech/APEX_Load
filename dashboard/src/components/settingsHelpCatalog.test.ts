@@ -46,6 +46,20 @@ describe('settingsHelpCatalog', () => {
     }
   })
 
+  it('does not promise scheduled archive pruning: retention runs only on Plan/Apply', () => {
+    const texts = [
+      SETTINGS_DESTINATION_HELP.retention.summary,
+      SETTINGS_DESTINATION_HELP.retention.implications,
+      ...['archive_retention.enabled', 'archive_retention.default_retention_days', 'archive_retention.har_retention_days']
+        .flatMap(key => [SETTINGS_FIELD_HELP[key].whatItDoes, SETTINGS_FIELD_HELP[key].implications ?? '']),
+    ]
+    for (const text of texts) {
+      expect(text).not.toMatch(/\bautomat(ed|ic|ically)\b/i)
+      expect(text).not.toMatch(/next retention run/i)
+    }
+    expect(SETTINGS_DESTINATION_HELP.retention.implications).toMatch(/only when someone runs Apply Retention/)
+  })
+
   it('falls back cleanly for unknown destination IDs', () => {
     const fallback = getDestinationHelp('unknown-panel-id')
     expect(fallback.id).toBe('unknown-panel-id')

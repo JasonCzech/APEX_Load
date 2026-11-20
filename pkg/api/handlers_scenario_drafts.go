@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -274,8 +275,9 @@ func (s *Server) handleDeleteScenarioDraft(w http.ResponseWriter, r *http.Reques
 
 var (
 	scenarioDraftCredentialField = regexp.MustCompile(`(?i)^(env|headers|extra_http_headers|cookies|storage_state|additional_vm_parameters|password|token|authorization|client_secret|private_key)$`)
-	// A reference may carry the spacing the runtime accepts ({{ secret.NAME }}).
-	scenarioDraftSecretReference = regexp.MustCompile(`^\s*\{\{\s*secret\.[\w.-]+\s*\}\}\s*$`)
+	// A reference may carry the spacing the runtime accepts ({{ secret.NAME }}),
+	// and may read one of the secret's bound values ({{secret.NAME:field}}).
+	scenarioDraftSecretReference = regexp.MustCompile(`^\s*\{\{\s*secret\.[\w.-]+` + engine.SecretBoundValueSuffixPattern + `\s*\}\}\s*$`)
 )
 
 // scenarioDraftInlineCredential mirrors the builder's own refusal

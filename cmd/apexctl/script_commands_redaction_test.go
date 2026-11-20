@@ -476,3 +476,49 @@ func TestCLIConsoleTextFollowsRunEvidenceSetting(t *testing.T) {
 		assertCLINeverLeaks(t, "unparseable script bytes", scrubCLIText("request failed for "+highEntropyToken, cliScriptBytesExecutionRedactionConfig([]byte("not json"), nil)), highEntropyToken)
 	})
 }
+
+// apexctl's console and JUnit text follows the run's effective
+// config.log.redact_run_evidence, which a --runtime-overrides row sets over
+// the script's: the override turning it on scrubs an --env credential, and
+// the override turning it off leaves the text as the run shows it.
+func TestConsoleTextFollowsARuntimeOverrideOfRunEvidenceRedaction(t *testing.T) {
+	const envToken = "synth-cli-envtoken-7781"
+	cases := []struct {
+		name      string
+		scriptLog string
+		overrides string
+		wantScrub bool
+	}{
+		{"script unset, listed leaf on", ``, `{"override_fields":["log.redact_run_evidence"],"log":{"redact_run_evidence":true}}`, true},
+		{"script on, listed leaf off", `"log": {"redact_run_evidence": true}, `, `{"override_fields":["log.redact_run_evidence"],"log":{"redact_run_evidence":false}}`, false},
+		{"script on, listed leaf with no value", `"log": {"redact_run_evidence": true}, `, `{"override_fields":["log.redact_run_evidence"]}`, false},
+		{"script on, whole log section without it", `"log": {"redact_run_evidence": true}, `, `{"log":{"level":"debug"}}`, true},
+		{"script unset, v1 log section on", ``, `{"log":{"redact_run_evidence":true}}`, true},
+		{"script on, unrelated listed field", `"log": {"redact_run_evidence": true}, `, `{"override_fields":["think_time.type"],"think_time":{"type":"none"}}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"name": "cli-console-override", "protocol": "http", "config": {` + tc.scriptLog + `"base_url": "https://api.example.test"}, "actions": [{"name": "home", "type": "request", "method": "GET", "target": "/"}]}`
+			path := writeTempScript(t, raw)
+			args := parseRunArgs([]string{"--api", "http://127.0.0.1:8080", "--script", path, "--env", "API_TOKEN=" + envToken, "--runtime-overrides", tc.overrides})
+			if args.err != nil {
+				t.Fatalf("parseRunArgs: %v", args.err)
+			}
+			script, rc, err := loadScriptForCLIExecution(args.script, args)
+			if err != nil {
+				t.Fatalf("loadScriptForCLIExecution: %v", err)
+			}
+			rc, err = withRuntimeOverrideCredentialRedaction(rc, args.runtimeOverrides)
+			if err != nil {
+				t.Fatalf("withRuntimeOverrideCredentialRedaction: %v", err)
+			}
+			out := scrubCLIText("request failed for "+envToken, rc)
+			if scrubbed := !strings.Contains(out, envToken); scrubbed != tc.wantScrub {
+				t.Fatalf("console text %q: scrubbed = %v, want %v", out, scrubbed, tc.wantScrub)
+			}
+			if wantScript := tc.scriptLog != ""; (script.Config.Log.RedactRunEvidence != nil) != wantScript {
+				t.Fatalf("loaded script log.redact_run_evidence = %v, want the uploaded script unchanged", script.Config.Log.RedactRunEvidence)
+			}
+		})
+	}
+}

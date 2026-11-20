@@ -388,6 +388,23 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
     }
   }
 
+  // Refresh and the list's Retry: the list, then the open pool's rows. A
+  // change whose row reload failed tells the user to refresh to verify it,
+  // so reloading the list alone would leave those stale rows on screen.
+  const reloadDataPoolsAndRows = async (): Promise<boolean> => {
+    const listed = await loadDataPools()
+    const poolId = selectedDataPoolIdRef.current
+    if (!poolId) return listed
+    try {
+      return (await refreshDataPoolRows(poolId)) && listed
+    } catch (error: unknown) {
+      if (selectedDataPoolIdRef.current === poolId) {
+        setDataPoolActionError(getErrorMessage(error, 'Unable to load data pool rows'))
+      }
+      return false
+    }
+  }
+
   // One cell is one row update carrying the version the row was loaded at.
   // Saves are queued so a second edit to the same row sends the version the
   // first one returned instead of conflicting with it.
@@ -730,6 +747,8 @@ export function useDataPoolsController({ activeProject, poolUses, poolScriptUses
     listStatus,
     listError,
     reload: loadDataPools,
+    /** Reloads the list and the open pool's rows (the page's Refresh and Retry). */
+    reloadWithRows: reloadDataPoolsAndRows,
     selectedId: selectedDataPoolId,
     selectedPool: selectedDataPool,
     selectPool,

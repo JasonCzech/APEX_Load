@@ -16,6 +16,13 @@ on:
       - 'pkg/internal/procidentity/**'
       - 'pkg/internal/localfs/**'
       - 'pkg/internal/diskspace/**'
+      # Only this workflow compiles and runs Windows (and native macOS) tests:
+      # every Windows-only source, and every package its legs test.
+      - '**/*_windows*.go'
+      - 'pkg/internal/archiveingest/**'
+      - 'pkg/importartifact/**'
+      - 'pkg/convert/**'
+      - 'pkg/distributed/generatorrpc/**'
       - 'scripts/ci/pkg-api-test-build-fits.sh'
       - 'scripts/test_native_worker_startup.py'
       - 'scripts/test_native_worker_startup_test.py'

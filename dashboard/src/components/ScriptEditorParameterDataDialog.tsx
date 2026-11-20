@@ -1395,6 +1395,9 @@ function ParameterInfoPanel({
   const parameterType = parameter.type || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
   const sameLineOptions = getSameLineParameterOptions(parameters, selectedParameterIdx)
+  const sameRowAs = parameter.same_line_as?.trim()
+    ? findParameterByName(parameters, parameter.same_line_as)?.name || parameter.same_line_as.trim()
+    : ''
 
   return (
     <div className="parameter-info-panel">
@@ -1416,11 +1419,13 @@ function ParameterInfoPanel({
               </div>
               <div>
                 <dt>Selection</dt>
-                <dd>{formatParameterChoiceLabel('selection', parameter.selection || selectedSource?.strategy || 'sequential')}</dd>
+                {/* As the run picks rows: a parameter's own selection, else
+                    sequential (never the data source's strategy). */}
+                <dd>{sameRowAs ? `Same row as ${sameRowAs}` : formatParameterChoiceLabel('selection', parameter.selection || 'sequential')}</dd>
               </div>
               <div>
                 <dt>Update cadence</dt>
-                <dd>{formatParameterChoiceLabel('update', parameter.update || 'each_iteration')}</dd>
+                <dd>{formatParameterChoiceLabel('update', effectiveParameterUpdate(parameter, parameters))}</dd>
               </div>
               <div>
                 <dt>Exhaustion</dt>
@@ -1542,6 +1547,32 @@ const SAME_ROW_SELECTION_OPTION: ParameterChoiceOption = {
   value: SAME_ROW_SELECTION_VALUE,
   label: 'Same row as parameter',
   description: 'Use the row selected by another parameter in this source file, keeping related random or unique values together.',
+}
+
+// A parameter by name, as the engine finds one: exact, else ignoring case.
+function findParameterByName(parameters: readonly ParameterConfig[], name: string): ParameterConfig | undefined {
+  const wanted = name.trim()
+  if (!wanted) return undefined
+  return parameters.find(candidate => candidate.name === wanted)
+    || parameters.find(candidate => candidate.name?.toLowerCase() === wanted.toLowerCase())
+}
+
+// The update cadence the run applies. A same-row parameter moves to a new row
+// each iteration when it, or any parameter it follows, updates each
+// iteration: the engine ignores a stale own "Once" there.
+function effectiveParameterUpdate(parameter: ParameterConfig, parameters: readonly ParameterConfig[]): string {
+  const own = parameter.update || 'each_iteration'
+  if (own === 'each_iteration' || !parameter.same_line_as?.trim()) return own
+  const seen = new Set<string>()
+  let current: ParameterConfig | undefined = parameter
+  while (current?.same_line_as?.trim()) {
+    const master = findParameterByName(parameters, current.same_line_as)
+    if (!master?.name || seen.has(master.name)) break
+    seen.add(master.name)
+    if ((master.update || 'each_iteration') === 'each_iteration') return 'each_iteration'
+    current = master
+  }
+  return own
 }
 
 function formatParameterChoiceLabel(field: ParameterChoiceField, value: string): string {

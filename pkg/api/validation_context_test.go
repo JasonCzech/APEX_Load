@@ -663,3 +663,133 @@ func TestScenarioValidationContextTracksConstituentScriptsPoliciesApprovalsAndSe
 		t.Fatal("expected proj-ops policy digest to differ from default project policy digest")
 	}
 }
+
+// fxSecretsBoundValueServer wires the real encrypted DatabaseStore (the
+// production managed store) as the project secret store; withSecret creates
+// CRM_LOGIN without a "username" bound value.
+func fxSecretsBoundValueServer(t *testing.T, withSecret bool) *Server {
+	t.Helper()
+	records, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "bound.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = records.Close() })
+	wrapper, err := importartifact.NewLocalAESKeyWrapper(importartifact.LocalKeyOptions{Key: bytes.Repeat([]byte{0x44}, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := &secretstore.DatabaseStore{Records: records, Wrapper: wrapper}
+	if withSecret {
+		if _, err := managed.Create(context.Background(), storage.DefaultProjectID, "CRM_LOGIN", "pw-one", "editor"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return NewServer(ServerConfig{Store: records, ProjectSecretStore: managed})
+}
+
+func fxSecretsBoundValueScript() *dsl.Script {
+	script := httpScript("", "Bound value script")
+	script.ProjectID = storage.DefaultProjectID
+	script.Actions[0].Target = "/login?user={{secret.CRM_LOGIN:username}}"
+	return script
+}
+
+func fxSecretsHasBoundFinding(findings []importreview.ValidationContextFinding) bool {
+	for _, finding := range findings {
+		if finding.Cause == "secret_unavailable" && strings.EqualFold(finding.Subject, "CRM_LOGIN:username") {
+			return true
+		}
+	}
+	return false
+}
+
+// An unset bound value ({{secret.NAME:field}}) is a genuine miss: the probe,
+// a normal validate and a scenario context-only validate all report it as
+// secret_unavailable instead of failing (503) or dropping the context.
+func TestValidationContextReportsAMissingBoundValueAsUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withSecret bool
+	}{
+		{"secret_without_field", true},
+		{"secret_missing", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := fxSecretsBoundValueServer(t, tc.withSecret)
+			script := fxSecretsBoundValueScript()
+
+			binding := scriptSecretBinding{ProjectID: storage.DefaultProjectID}
+			if err := server.secretProviderFailure(context.Background(), binding, []string{"CRM_LOGIN:username"}); err != nil {
+				t.Errorf("secretProviderFailure treats an unset bound value as a provider failure: %v", err)
+			}
+
+			vctx, code := probeValidationContext(t, server, map[string]any{"project_id": storage.DefaultProjectID, "script": script})
+			if code != http.StatusOK {
+				t.Fatalf("POST /api/v1/scripts/validation-context = %d; want 200", code)
+			}
+			if !fxSecretsHasBoundFinding(vctx.Findings) {
+				t.Errorf("probe context lacks the secret_unavailable finding: %+v", vctx.Findings)
+			}
+
+			validate := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scripts/validate",
+				map[string]any{"project_id": storage.DefaultProjectID, "script": script, "fingerprint": "sdf1-test"}, "")
+			if validate.Code != http.StatusOK {
+				t.Fatalf("validate: %d %s", validate.Code, validate.Body.String())
+			}
+			var body importreview.ScriptValidationResponse
+			if err := json.Unmarshal(validate.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.ValidationContext == nil {
+				t.Fatalf("POST /api/v1/scripts/validate silently omitted validation_context")
+			}
+			if !fxSecretsHasBoundFinding(body.ValidationContext.Findings) {
+				t.Errorf("validate context lacks the secret_unavailable finding: %+v", body.ValidationContext.Findings)
+			}
+		})
+	}
+
+	t.Run("scenario_context_only", func(t *testing.T) {
+		server := fxSecretsBoundValueServer(t, true)
+		draft := fxSecretsBoundValueScript()
+		draft.ID = "bound-value-scenario-script"
+		stored, err := server.runner.CreateScriptAuthoringDurable(draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := CreateScenarioRequest{
+			Name:     "Bound value scenario",
+			Duration: "30s",
+			Groups:   []CreateGroupEntry{{Name: "Main", ScriptID: stored.ID, VUsers: 1}},
+		}
+		report, code := validateScenarioWithContext(t, server, req, true)
+		if code != http.StatusOK {
+			t.Fatalf("POST /api/v1/scenarios/validate-load-model?context_only=true = %d; want 200", code)
+		}
+		if report.ValidationContext == nil || !fxSecretsHasBoundFinding(report.ValidationContext.Findings) {
+			t.Fatalf("scenario context lacks the secret_unavailable finding: %+v", report.ValidationContext)
+		}
+	})
+}
+
+// A bound value the resolver reported missing while the row that answers the
+// name holds the field is still an inconsistent (failed) read.
+func TestSecretProviderFailureFlagsABoundValueTheStoreHolds(t *testing.T) {
+	server := fxSecretsBoundValueServer(t, false)
+	chain := server.runner.projectSecretStore
+	bound, ok := chain.(secretstore.BoundValuesStore)
+	if !ok {
+		t.Skipf("project secret store %T does not store bound values", chain)
+	}
+	if _, err := bound.CreateWithBoundValues(context.Background(), storage.DefaultProjectID, "CRM_LOGIN", "pw-one",
+		[]secretstore.BoundValue{{Name: "username", Value: "svc_load"}}, "editor"); err != nil {
+		t.Fatal(err)
+	}
+	binding := scriptSecretBinding{ProjectID: storage.DefaultProjectID}
+	if err := server.secretProviderFailure(context.Background(), binding, []string{"CRM_LOGIN:username"}); !errors.Is(err, errSecretResolutionInconsistent) {
+		t.Fatalf("secretProviderFailure = %v; want errSecretResolutionInconsistent", err)
+	}
+	if err := server.secretProviderFailure(context.Background(), binding, []string{"CRM_LOGIN:region"}); err != nil {
+		t.Fatalf("secretProviderFailure for an unset field = %v; want nil", err)
+	}
+}

@@ -33,7 +33,7 @@ import { useProject } from '../hooks/useProject'
 import type { DeleteEntityResponse } from '../hooks/api/useProjectApi'
 import type { ProjectMutation } from '../hooks/projectContext'
 import { useApi } from '../hooks/useApi'
-import { Application, ApplicationRepository, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
+import { Application, ApplicationRepository, ArchiveRetentionPlanChangedResponse, ArchiveRetentionPlanResponse, CapacityReservation, DashboardAuditEvent, DashboardAuthAccessResource, DashboardAuthDiagnostics, DashboardAuthDiagnosticsCheck, DashboardAuthEffectiveAccessResource, DashboardAuthRoleDefinition, DashboardAuthStatus, DashboardScriptImportSettings, DashboardServiceAccount, DashboardSystemSettings, Domain, GitHubProjectPolicy, HealthResponse, Project, Release, UsageAccountingResponse, UsageAccountingSnapshot } from '../types'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { readStoredString, removeStoredItem, writeStoredJSON, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -113,6 +113,7 @@ import {
   validateProjectDraft,
   validateProjectQuotaField,
   validateSettingsDetailed,
+  type SettingsValidationIssue,
   type TelemetryBudgetKey,
 } from './settingsPageModel'
 import './CreateTestModal.css'
@@ -219,6 +220,30 @@ const ALWAYS_VISIBLE_ISSUE_FIELDS = new Set(['capacity_planning.reservations', '
 const isIssueAlwaysVisible = (field?: string) => (
   Boolean(field && (ALWAYS_VISIBLE_ISSUE_FIELDS.has(field) || /^capacity_planning\.reservations\.\d+\.pool_id$/.test(field)))
 )
+
+const settingsValueAtPath = (root: unknown, path: string): unknown => path.split('.').reduce<unknown>(
+  (value, key) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined),
+  root,
+)
+
+/**
+ * Whether an issue's field still holds its saved value: no pending number
+ * draft, and the same value as saved. A field that names no stored value (a
+ * composite such as schedule_defaults.blackout, or a newly added row) is
+ * judged by the nearest stored value above it.
+ */
+function issueFieldUnedited(field: string, settings: DashboardSystemSettings, saved: DashboardSystemSettings, drafts: Record<string, string>): boolean {
+  if (drafts[field] !== undefined) return false
+  let path = field
+  for (;;) {
+    const now = settingsValueAtPath(settings, path)
+    const was = settingsValueAtPath(saved, path)
+    if (now !== undefined || was !== undefined) return JSON.stringify(now) === JSON.stringify(was)
+    const cut = path.lastIndexOf('.')
+    if (cut < 0) return true
+    path = path.slice(0, cut)
+  }
+}
 
 function initialTouchedForSettings(settings: DashboardSystemSettings): Record<string, boolean> {
   return Object.fromEntries(
@@ -334,6 +359,23 @@ interface SettingsPageProps {
 type SettingsSubsectionDefinition<SubsectionId extends string> = {
   id: SubsectionId
   title: string
+}
+
+
+function normalizeArchiveRetentionPlan(plan: ArchiveRetentionPlanResponse): ArchiveRetentionPlanResponse {
+  return Array.isArray(plan.candidates) ? plan : { ...plan, candidates: [] }
+}
+
+/** The 409 retention_plan_changed body of a refused apply, if that is what failed. */
+function retentionPlanChangedPayload(error: unknown): ArchiveRetentionPlanChangedResponse | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'retention_plan_changed') return null
+  const payload = error.payload as Partial<ArchiveRetentionPlanChangedResponse> | undefined
+  if (!payload?.plan || !payload.plan.summary) return null
+  if (payload.plan.candidates !== null && payload.plan.candidates !== undefined && !Array.isArray(payload.plan.candidates)) return null
+  return {
+    ...(payload as ArchiveRetentionPlanChangedResponse),
+    plan: normalizeArchiveRetentionPlan(payload.plan),
+  }
 }
 
 export default function SettingsPage({
@@ -623,7 +665,25 @@ export default function SettingsPage({
     setProjectActionError('')
     setProjectActionMessage('')
   }, [setProjectActionError])
-  const [archiveRetentionPlan, setArchiveRetentionPlan] = useState<ArchiveRetentionPlanResponse | null>(null)
+  // A plan is only meaningful for the saved policy it was computed under: the
+  // server's apply re-plans from the current saved settings, so a plan whose
+  // policy key no longer matches is treated as cleared.
+  const [archiveRetentionPlanEntry, setArchiveRetentionPlanEntry] = useState<{ plan: ArchiveRetentionPlanResponse; policyKey: string } | null>(null)
+  const savedArchiveRetentionPolicyKey = useMemo(
+    () => JSON.stringify(savedSettings.archive_retention ?? null),
+    [savedSettings.archive_retention],
+  )
+  const archiveRetentionPlanStale = archiveRetentionPlanEntry !== null && archiveRetentionPlanEntry.policyKey !== savedArchiveRetentionPolicyKey
+  const archiveRetentionPlan = archiveRetentionPlanEntry && !archiveRetentionPlanStale ? archiveRetentionPlanEntry.plan : null
+  // The Apply confirmation re-plans so the count it shows is the one the
+  // server is about to act on, not an earlier preview.
+  const [applyRetentionCheck, setApplyRetentionCheck] = useState<
+    | { status: 'loading' }
+    | { status: 'ready'; plan: ArchiveRetentionPlanResponse; policyKey: string; previousCount: number | null }
+    | { status: 'error'; message: string }
+    | null
+  >(null)
+  const applyRetentionCheckSeqRef = useRef(0)
   const [archiveRetentionActionError, setArchiveRetentionActionError] = useState('')
   const [archiveRetentionActionMessage, setArchiveRetentionActionMessage] = useState('')
   const [usageAccounting, setUsageAccounting] = useState<UsageAccountingResponse | null>(null)
@@ -1799,14 +1859,43 @@ export default function SettingsPage({
       setArchiveRetentionActionMessage('')
       return
     }
+    const policyKey = savedArchiveRetentionPolicyKey
     try {
-      const plan = await api.planArchiveRetention()
-      setArchiveRetentionPlan(plan)
+      const plan = normalizeArchiveRetentionPlan(await api.planArchiveRetention())
+      setArchiveRetentionPlanEntry({ plan, policyKey })
       setArchiveRetentionActionMessage(`Retention plan found ${plan.summary.candidate_count} prune candidate${plan.summary.candidate_count === 1 ? '' : 's'}.`)
       setArchiveRetentionActionError('')
     } catch (error: unknown) {
       setArchiveRetentionActionError(getErrorMessage(error, 'Unable to plan archive retention'))
       setArchiveRetentionActionMessage('')
+    }
+  }
+
+  const closeApplyRetentionConfirm = () => {
+    applyRetentionCheckSeqRef.current += 1
+    setConfirmApplyRetention(false)
+    setApplyRetentionCheck(null)
+  }
+
+  const openApplyRetentionConfirm = async () => {
+    if (!canManageSystem) {
+      setArchiveRetentionActionError('Current session cannot manage archive retention.')
+      setArchiveRetentionActionMessage('')
+      return
+    }
+    const seq = ++applyRetentionCheckSeqRef.current
+    const policyKey = savedArchiveRetentionPolicyKey
+    const previousCount = archiveRetentionPlan ? archiveRetentionPlan.summary.candidate_count : null
+    setConfirmApplyRetention(true)
+    setApplyRetentionCheck({ status: 'loading' })
+    try {
+      const plan = normalizeArchiveRetentionPlan(await api.planArchiveRetention())
+      if (seq !== applyRetentionCheckSeqRef.current) return
+      setArchiveRetentionPlanEntry({ plan, policyKey })
+      setApplyRetentionCheck({ status: 'ready', plan, policyKey, previousCount })
+    } catch (error: unknown) {
+      if (seq !== applyRetentionCheckSeqRef.current) return
+      setApplyRetentionCheck({ status: 'error', message: getErrorMessage(error, 'Unable to re-check the retention plan') })
     }
   }
 
@@ -1816,13 +1905,30 @@ export default function SettingsPage({
       setArchiveRetentionActionMessage('')
       return
     }
-    setConfirmApplyRetention(false)
+    const check = applyRetentionCheck
+    if (
+      check?.status !== 'ready'
+      || check.policyKey !== savedArchiveRetentionPolicyKey
+      || retentionDirty
+      || !check.plan.summary.candidate_count
+    ) return
+    const policyKey = savedArchiveRetentionPolicyKey
+    closeApplyRetentionConfirm()
     try {
-      const plan = await api.applyArchiveRetention()
-      setArchiveRetentionPlan(plan)
+      const plan = normalizeArchiveRetentionPlan(await api.applyArchiveRetention(check.plan.plan_fingerprint))
+      setArchiveRetentionPlanEntry({ plan, policyKey })
       setArchiveRetentionActionMessage(`Retention apply pruned ${plan.summary.pruned_count} archive${plan.summary.pruned_count === 1 ? '' : 's'}${plan.summary.failed_count ? ` with ${plan.summary.failed_count} failure${plan.summary.failed_count === 1 ? '' : 's'}` : ''}.`)
       setArchiveRetentionActionError('')
     } catch (error: unknown) {
+      const changed = retentionPlanChangedPayload(error)
+      if (changed) {
+        // The controller pruned nothing: show the plan it would run now and let
+        // the admin review it and apply again.
+        setArchiveRetentionPlanEntry({ plan: changed.plan, policyKey })
+        setArchiveRetentionActionError(`The retention plan changed since you confirmed it; nothing was pruned. It now matches ${changed.plan.summary.candidate_count} archive${changed.plan.summary.candidate_count === 1 ? '' : 's'}. Review it and apply again.`)
+        setArchiveRetentionActionMessage('')
+        return
+      }
       setArchiveRetentionActionError(getErrorMessage(error, 'Unable to apply archive retention'))
       setArchiveRetentionActionMessage('')
     }
@@ -3315,13 +3421,29 @@ export default function SettingsPage({
       : persistenceMode === 'panel'
         ? 'Changes here are managed and saved directly in the panel below.'
         : 'Save pending settings commits pending configuration and policy edits listed below. Panel actions with their own Save or Create controls save independently.'
-  const currentDestinationIssues = useMemo(
-    () => validationIssues.filter(issue => (
-      destinationForValidationIssue(issue).id === currentDestination.id
-      && (!issue.field || isIssueAlwaysVisible(issue.field) || touchedFields[issue.field] || saveAttempted)
-    )),
-    [currentDestination.id, saveAttempted, touchedFields, validationIssues],
+  // Pending edits with any validation issue disable both Save controls, so
+  // the reason must be visible. An issue on a field that still holds its saved
+  // value was raised by an edit elsewhere (switching Access Control Mode to
+  // OIDC, enabling an integration), not by typing in that field, so the banner
+  // names it at once. Issues on fields being edited stay deferred until blur;
+  // while Save is blocked by them the page still says how many there are.
+  const saveBlockedByValidation = hasUnsavedChanges && validationIssues.length > 0
+  const currentDestinationIssueVisible = useCallback((issue: SettingsValidationIssue) => (
+    !issue.field
+    || isIssueAlwaysVisible(issue.field)
+    || touchedFields[issue.field]
+    || saveAttempted
+    || (saveBlockedByValidation && issueFieldUnedited(issue.field, settings, savedSettings, capacityFieldDrafts))
+  ), [capacityFieldDrafts, saveAttempted, saveBlockedByValidation, savedSettings, settings, touchedFields])
+  const currentDestinationAllIssues = useMemo(
+    () => validationIssues.filter(issue => destinationForValidationIssue(issue).id === currentDestination.id),
+    [currentDestination.id, validationIssues],
   )
+  const currentDestinationIssues = useMemo(
+    () => currentDestinationAllIssues.filter(currentDestinationIssueVisible),
+    [currentDestinationAllIssues, currentDestinationIssueVisible],
+  )
+  const currentDestinationHiddenIssueCount = saveBlockedByValidation ? currentDestinationAllIssues.length - currentDestinationIssues.length : 0
   const otherDestinationIssueGroups = useMemo(() => {
     const grouped = new Map<string, { destinationId: string; title: string; count: number }>()
     validationIssues.forEach(issue => {
@@ -3574,6 +3696,12 @@ export default function SettingsPage({
                 Reload Settings
               </button>
             </div>
+          )}
+          {currentDestinationHiddenIssueCount > 0 && (
+            <p className="settings-inline-actions setting-desc" role="status">
+              Save is blocked by {currentDestinationHiddenIssueCount} {currentDestinationIssues.length > 0 ? 'more ' : ''}issue{currentDestinationHiddenIssueCount === 1 ? '' : 's'} on this page.
+              <button className="btn btn-ghost btn-sm" type="button" onClick={() => setSaveAttempted(true)}>Show issues</button>
+            </p>
           )}
           {(currentDestinationIssues.length > 0 || otherDestinationIssueGroups.length > 0) && (
             <div className="settings-errors" role="alert">
@@ -5217,7 +5345,7 @@ export default function SettingsPage({
                 <button className="btn btn-secondary" type="button" onClick={planArchiveRetention} disabled={!canManageSystem || retentionDirty}>
                   Plan Retention
                 </button>
-                <button className="btn btn-ghost" style={{ color: 'var(--danger-text)' }} type="button" onClick={() => setConfirmApplyRetention(true)} disabled={!canManageSystem || retentionDirty || !archiveRetentionPlan?.summary.candidate_count}>
+                <button className="btn btn-ghost" style={{ color: 'var(--danger-text)' }} type="button" onClick={() => { void openApplyRetentionConfirm() }} disabled={!canManageSystem || retentionDirty || !archiveRetentionPlan?.summary.candidate_count}>
                   Apply Retention
                 </button>
               </div>
@@ -5226,7 +5354,12 @@ export default function SettingsPage({
                   Save pending archive retention changes before previewing or applying a cleanup plan.
                 </p>
               )}
-              {archiveRetentionActionMessage && <p className="settings-notice" role="status" aria-live="polite">{archiveRetentionActionMessage}</p>}
+              {archiveRetentionPlanStale && !retentionDirty && (
+                <p className="setting-desc" role="status">
+                  The saved retention policy changed after the last plan. Plan Retention again to preview what it would remove.
+                </p>
+              )}
+              {archiveRetentionActionMessage && !archiveRetentionPlanStale && <p className="settings-notice" role="status" aria-live="polite">{archiveRetentionActionMessage}</p>}
               {archiveRetentionActionError && <p className="settings-error-inline" role="alert">{archiveRetentionActionError}</p>}
               {archiveRetentionPlan && (
                 <div className="settings-release-list">
@@ -6844,10 +6977,35 @@ export default function SettingsPage({
         open={confirmApplyRetention}
         title="Apply Archive Retention"
         confirmLabel="Apply Retention"
-        onCancel={() => setConfirmApplyRetention(false)}
-        onConfirm={applyArchiveRetention}
+        confirmDisabled={
+          applyRetentionCheck?.status !== 'ready'
+          || applyRetentionCheck.policyKey !== savedArchiveRetentionPolicyKey
+          || retentionDirty
+          || !applyRetentionCheck.plan.summary.candidate_count
+        }
+        onCancel={closeApplyRetentionConfirm}
+        onConfirm={() => { void applyArchiveRetention() }}
       >
-        <p>Apply archive retention pruning for the current plan? This will permanently remove {archiveRetentionPlan?.summary.candidate_count || 0} archive{(archiveRetentionPlan?.summary.candidate_count || 0) === 1 ? '' : 's'}.</p>
+        {applyRetentionCheck?.status === 'loading' && (
+          <p role="status">Re-checking which archives the saved retention policy would remove…</p>
+        )}
+        {applyRetentionCheck?.status === 'error' && (
+          <p className="settings-error-inline" role="alert">{applyRetentionCheck.message}. Close this dialog and plan again.</p>
+        )}
+        {applyRetentionCheck?.status === 'ready' && (() => {
+          const count = applyRetentionCheck.plan.summary.candidate_count
+          const changed = applyRetentionCheck.previousCount !== null && applyRetentionCheck.previousCount !== count
+          return (
+            <>
+              {changed && (
+                <p role="status">The plan changed since the last preview ({applyRetentionCheck.previousCount} before, {count} now).</p>
+              )}
+              {count > 0
+                ? <p>Apply archive retention pruning under the saved policy? This will permanently remove {count} archive{count === 1 ? '' : 's'}.</p>
+                : <p>The saved retention policy no longer matches any archives. Nothing will be removed.</p>}
+            </>
+          )
+        })()}
         <p style={{ color: 'var(--danger-text)', fontWeight: 600 }}>This action cannot be undone.</p>
       </SettingsConfirmDialog>
 

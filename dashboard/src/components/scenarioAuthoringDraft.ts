@@ -198,7 +198,8 @@ export function migrateScenarioDraftCheckpoint(value: Record<string, unknown>): 
 // settings. Project-secret references are safe to retain and resolve at launch.
 // A project-secret reference, with the spacing the runtime accepts
 // ({{ secret.NAME }}).
-const SECRET_REFERENCE = /^\s*\{\{\s*secret\.[\w.-]+\s*\}\}\s*$/
+// A bound value reference ({{secret.NAME:field}}) is a reference too.
+const SECRET_REFERENCE = /^\s*\{\{\s*secret\.[\w.-]+(?::[A-Za-z][A-Za-z0-9_]{0,31})?\s*\}\}\s*$/
 
 /**
  * Refuses a draft (a scenario form) that holds typed credentials. A draft of

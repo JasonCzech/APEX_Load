@@ -895,10 +895,11 @@ func TestEffectiveInputsFindsABoundParameterColumnWithoutListingRows(t *testing.
 	if available != "extra,id,later" {
 		t.Fatalf("available columns = %q, want the listed column later rows carry kept on offer", available)
 	}
-	// This check matches a column in any letter case, as it always did.
+	// The engine reads a column exactly, so one the data pool spells in
+	// another letter case is refused, naming its spelling.
 	got, _, counting = evaluate("script-undeclared-cased", "Extra")
-	if got != "" {
-		t.Fatalf("issues = %q", got)
+	if want := `parameter "value" reads the column "Extra" of data binding "bound", but the data pool spells it "extra"`; !strings.Contains(got, want) {
+		t.Fatalf("issues = %q, want %q", got, want)
 	}
 	if _, lists, _ := counting.counts("pool-undeclared"); lists != 0 {
 		t.Fatalf("the data pool was listed whole %d times", lists)

@@ -214,14 +214,18 @@ func TestNarrowVUserScaleWritePreservesDurableTerminalRuntime(t *testing.T) {
 // skips the defensive deep copy (it marshals while tr.mu is still held), and
 // this guards that the skipped copy is the only difference.
 func TestStoredGroupsForLockedMarshalMatchesEncodeStoredGroups(t *testing.T) {
+	sequential := "sequential"
 	groups := []TestGroup{
 		{
-			Name:              "buyers",
-			VUsers:            7,
-			script:            &dsl.Script{ID: "script-1", Name: "checkout", Protocol: "http"},
-			baseScript:        &dsl.Script{ID: "script-0", Name: "base", Protocol: "http"},
-			sharedDataSources: []dsl.DataSource{{Name: "users"}},
-			redactionRules:    []engine.RedactionRule{{Name: "token"}},
+			Name:               "buyers",
+			VUsers:             7,
+			script:             &dsl.Script{ID: "script-1", Name: "checkout", Protocol: "http"},
+			baseScript:         &dsl.Script{ID: "script-0", Name: "base", Protocol: "http"},
+			sharedDataSources:  []dsl.DataSource{{Name: "users"}},
+			redactionRules:     []engine.RedactionRule{{Name: "token"}},
+			ParameterOverrides: map[string]dsl.ParameterPatch{"user": {Selection: &sequential}},
+			// A revised plan entry run keeps its literal-identity rule.
+			literalRuntimeIdentities: true,
 			scriptRuntime: newGroupScriptRuntime(&dsl.Script{
 				ID: "script-1", Name: "checkout", Protocol: "http", Version: "3",
 				UpdatedAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
@@ -247,6 +251,17 @@ func TestStoredGroupsForLockedMarshalMatchesEncodeStoredGroups(t *testing.T) {
 	}
 	if !bytes.Contains(got, []byte(`"script_runtime":`)) {
 		t.Fatalf("narrow group payload dropped the recorded script runtime: %s", got)
+	}
+	var raw any
+	if err := json.Unmarshal(got, &raw); err != nil {
+		t.Fatalf("unmarshal narrow payload: %v", err)
+	}
+	restored := decodeStoredGroups(raw)
+	if len(restored) != 2 || restored[0].ParameterOverrides["user"].Selection == nil || *restored[0].ParameterOverrides["user"].Selection != sequential {
+		t.Fatalf("narrow VUser-scale payload lost the group's parameter_overrides on decode: %s", got)
+	}
+	if !restored[0].literalRuntimeIdentities || restored[1].literalRuntimeIdentities {
+		t.Fatalf("narrow VUser-scale payload literal-identity rule = %v/%v, want true/false: %s", restored[0].literalRuntimeIdentities, restored[1].literalRuntimeIdentities, got)
 	}
 
 	if empty, err := json.Marshal(storedGroupsForLockedMarshal(nil)); err != nil || string(empty) != "[]" {

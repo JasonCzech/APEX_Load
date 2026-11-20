@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -109,7 +111,69 @@ func newAIAgentHTTPClient(settings AIAgentSettings, timeout time.Duration) (*htt
 	if timeout <= 0 {
 		timeout = time.Duration(aiAgentDefaultTimeoutSeconds) * time.Second
 	}
-	return newHostAllowlistedHTTPClientWithTLS(settings.allowlistHosts(), tlsCfg, timeout), nil
+	return newAIAgentAllowlistedHTTPClient(settings.allowlistHosts(), tlsCfg, timeout), nil
+}
+
+// newAIAgentAllowlistedHTTPClient is newHostAllowlistedHTTPClientWithTLS with
+// one addition: every dial, including the operator-configured base_url host
+// that may resolve to a private address, re-checks the resolved IP and refuses
+// link-local and cloud metadata endpoints. The base_url check alone sees only
+// the literal host, so a DNS name that resolves to 169.254.169.254 (or rebinds
+// to it) would otherwise reach the metadata service.
+func newAIAgentAllowlistedHTTPClient(allowedHosts []string, tlsConfig *tls.Config, timeout time.Duration) *http.Client {
+	allow := make(map[string]struct{}, len(allowedHosts))
+	for _, h := range allowedHosts {
+		if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
+			allow[trimmed] = struct{}{}
+		}
+	}
+	allowedDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: aiAgentMetadataDialControl}
+	safeDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: func(network, address string, conn syscall.RawConn) error {
+		if err := aiAgentMetadataDialControl(network, address, conn); err != nil {
+			return err
+		}
+		return ssrfSafeDialControl(network, address, conn)
+	}}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				host = addr
+			}
+			if _, ok := allow[strings.ToLower(host)]; ok {
+				return allowedDialer.DialContext(ctx, network, addr)
+			}
+			return safeDialer.DialContext(ctx, network, addr)
+		},
+		TLSClientConfig:       tlsConfig,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          50,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: sameOriginRedirectPolicy}
+}
+
+// aiAgentMetadataDialControl runs at connect time on the resolved address. It
+// applies even when private outbound is allowed: the metadata block is
+// unconditional, like the base_url host check.
+func aiAgentMetadataDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+	if zone := strings.IndexByte(host, '%'); zone >= 0 {
+		host = host[:zone]
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("unresolved outbound host %q", host)
+	}
+	if isAIAgentBlockedMetadataIP(ip) {
+		return fmt.Errorf("outbound connection to link-local or metadata address %s blocked", ip)
+	}
+	return nil
 }
 
 func resolveAIAgentMaxTokens(req aiAgentCompletionRequest, settings AIAgentSettings) int {

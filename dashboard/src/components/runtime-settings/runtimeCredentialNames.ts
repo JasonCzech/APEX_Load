@@ -1,4 +1,4 @@
-import { isCredentialLocatorName, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
+import { isCredentialLocatorName, isSensitiveCredentialPreviewName, normalizeCredentialPreviewName } from '../credentialPreviewPolicy'
 
 // Client mirror of the controller's runtime-override name rules, which decide
 // which header, metadata, env and property names hold a credential when a
@@ -10,8 +10,14 @@ import { isCredentialLocatorName, isSensitiveCredentialPreviewName } from '../cr
 //     then SensitiveName). The broad import-time header heuristic
 //     (isSensitiveCredentialPreviewHeader) is deliberately not used: it
 //     flags Idempotency-Key or X-Auth-Mode, which the controller stores as typed.
-//   - isRuntimeSensitiveEnvKey: pkg/api sensitiveEnvKey (also native protocol
-//     property names, which the controller classifies by the env-key rule).
+//   - isRuntimeSensitiveEnvKey: pkg/api sensitiveEnvKey.
+//   - isRuntimeSensitivePropertyName: a native protocol property or Appium
+//     capability name (pkg/api runtimeSettingNameCarriesCredential over
+//     sensitiveEnvKey): bare session and auth words and credential locators
+//     are not credentials there (Solace_JMS_Authentication_Scheme).
+//   - isRuntimeSensitiveMetadataName: a gRPC metadata name (pkg/api
+//     runtimeMetadataNameCarriesCredential): the listed credential headers,
+//     then the header rule narrowed the same way (x-session-affinity).
 // pkg/api/testdata/runtime_credential_vectors.json pins both sides.
 
 const TERMINAL_CAMEL_CREDENTIAL_NOUNS = new Set([
@@ -160,4 +166,34 @@ export function isRuntimeSensitiveEnvKey(name: string): boolean {
   if (isRuntimeSensitiveName(name) || isReadableCredentialEnvName(name) || isRuntimeCredentialEnvName(name)) return true
   const normalized = name.trim().toLowerCase().replace(/[-. ]/g, '_')
   return DSN_KEY_MARKERS.some(marker => normalized === marker || normalized.endsWith(`_${marker}`))
+}
+
+/**
+ * pkg/api bareSessionAuthNameParts: words that, in a property key or metadata
+ * name, name a session or auth setting rather than credential material.
+ */
+const BARE_SESSION_AUTH_NAME_PARTS = new Set(['session', 'sessionid', 'sid', 'auth', 'authentication'])
+
+/**
+ * pkg/api runtimeSettingNameCarriesCredential: rule (a credential name rule)
+ * applied to a free-text property key or metadata name, narrowed for such
+ * names. A credential locator name is not one, and the bare session and auth
+ * words count only beside a credential noun (session_token still is one).
+ */
+export function runtimeSettingNameCarriesCredential(name: string, rule: (name: string) => boolean): boolean {
+  if (isCredentialLocatorName(name) || !rule(name)) return false
+  const parts = name.split(/[^\p{L}\p{Nd}]+/u).filter(Boolean)
+  const kept = parts.filter(part => !BARE_SESSION_AUTH_NAME_PARTS.has(normalizeCredentialPreviewName(part)))
+  if (kept.length === parts.length) return true
+  return kept.length > 0 && rule(kept.join('_'))
+}
+
+/** pkg/api runtimeCredentialRule.freeTextKey: a credential protocol property or capability name. */
+export function isRuntimeSensitivePropertyName(name: string): boolean {
+  return runtimeSettingNameCarriesCredential(name, isRuntimeSensitiveEnvKey)
+}
+
+/** pkg/api runtimeMetadataNameCarriesCredential: a credential gRPC metadata name, in any letter case. */
+export function isRuntimeSensitiveMetadataName(name: string): boolean {
+  return ALWAYS_SENSITIVE_HEADERS.has(name.trim().toLowerCase()) || runtimeSettingNameCarriesCredential(name, isRuntimeSensitiveHeader)
 }

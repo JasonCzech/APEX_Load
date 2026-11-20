@@ -344,17 +344,44 @@ func dataBindingAliases(bindings []storage.ScenarioDataPoolBinding) []string {
 	return aliases
 }
 
-func containsColumnFold(columns []string, target string) bool {
+// containsColumnExact reports whether columns has target spelled exactly:
+// the engine looks a column up exactly, so a column that differs only in
+// letter case cannot serve it.
+func containsColumnExact(columns []string, target string) bool {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
 		return false
 	}
 	for _, col := range columns {
-		if strings.EqualFold(strings.TrimSpace(col), trimmed) {
+		if strings.TrimSpace(col) == trimmed {
 			return true
 		}
 	}
 	return false
+}
+
+// columnSpelledOtherwise returns the column of columns that equals target
+// only without regard to letter case, or "" when none does.
+func columnSpelledOtherwise(columns []string, target string) string {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return ""
+	}
+	for _, col := range columns {
+		if col = strings.TrimSpace(col); col != trimmed && strings.EqualFold(col, trimmed) {
+			return col
+		}
+	}
+	return ""
+}
+
+// boundColumnProblem words a column a data binding's columns cannot serve:
+// one the data pool spells in another letter case, or one it lacks.
+func boundColumnProblem(alias, column, parameter string, columns []string) string {
+	if have := columnSpelledOtherwise(columns, column); have != "" {
+		return fmt.Sprintf("parameter %q reads the column %q of data binding %q, but the data pool spells it %q", parameter, column, alias, have)
+	}
+	return fmt.Sprintf("data binding %q has no column %q, which parameter %q reads (columns: %s)", alias, column, parameter, strings.Join(columns, ", "))
 }
 
 func appendUniqueColumns(dst []string, seen map[string]bool, cols ...string) []string {
@@ -493,11 +520,8 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 				param.Name, param.DataSource, canonicalType, alias, alias,
 			)
 		}
-		if inShared && len(sharedSource.Columns) > 0 && strings.TrimSpace(param.Column) != "" && !containsColumnFold(sharedSource.Columns, param.Column) {
-			return fmt.Errorf(
-				"data binding %q has no column %q, which parameter %q reads (columns: %s)",
-				alias, param.Column, param.Name, strings.Join(sharedSource.Columns, ", "),
-			)
+		if inShared && len(sharedSource.Columns) > 0 && strings.TrimSpace(param.Column) != "" && !containsColumnExact(sharedSource.Columns, param.Column) {
+			return errors.New(boundColumnProblem(alias, param.Column, param.Name, sharedSource.Columns))
 		}
 	}
 	return nil
@@ -507,9 +531,9 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 // their keys (the columns a run would get). known is false when the pool has
 // no active rows or cannot be read. It pages through the rows without
 // keeping them and may stop once every column in wanted (matched without
-// regard to letter case, as its callers match) has been seen: the columns
-// returned then answer for wanted exactly, and list what the rows read
-// carry. listed are the columns the caller knows the data pool to list; a
+// regard to letter case) has been seen: the columns returned then list
+// what the rows read carry, in the rows' own spelling, which its callers
+// match exactly, as the engine reads them. listed are the columns the caller knows the data pool to list; a
 // row that carries another keeps the read going (see scanDataPoolColumns,
 // whose scan is returned for a cache).
 func exactDataPoolColumns(poolStore dataPoolPersistence, poolID string, wanted, listed []string) ([]string, bool, *dataPoolColumnScan) {

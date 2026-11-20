@@ -421,13 +421,13 @@ var protocolConfigRichHelpEntries = []ConfigFieldRichHelp{
 	},
 	{
 		Path:         "config.database.rollback_on_teardown",
-		WhatItDoes:   "Automatically rolls back any still-open SQL transaction when an iteration ends.",
-		Implications: "Prevents lingering uncommitted transactions from holding row locks across test iterations.",
+		WhatItDoes:   "Rolls back any still-open SQL transaction when the VUser stops (teardown), not at the end of each iteration.",
+		Implications: "A transaction left open by a failed iteration stays open into the next iteration, where `db_begin` fails while it is active; commit or roll back (`db_commit` / `db_rollback`) within the same iteration.",
 	},
 	{
 		Path:         "config.network.from",
 		WhatItDoes:   "Default SMTP `MAIL FROM` sender address for network email steps.",
-		Implications: "May use `{{param.*}}` / `{{data.*}}` templating.",
+		Implications: "Config fields resolve only `{{secret.NAME}}` (and `{{env.KEY}}` from an environment override); for a per-VUser sender, set the step's `params.from`, which is template-expanded per action.",
 	},
 	{
 		Path:         "config.network.to",
@@ -771,7 +771,7 @@ var protocolConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.eventhubs.partition_key",
 		WhatItDoes:   "Default hash-routing partition key attached to outbound Event Hubs events when per-step keys are omitted.",
-		Implications: "Using one constant `partition_key` routes all VUsers to a single partition — vary with templates (`{{fn.uuid()}}`) to spread throughput.",
+		Implications: "One `partition_key` routes all VUsers to a single partition, and config fields do not expand per-VUser templates such as `{{fn.uuid()}}`. To spread throughput, set a templated `params.partition_key` on the step, or omit the key.",
 	},
 	{
 		Path:         "config.eventhubs.partition_id",

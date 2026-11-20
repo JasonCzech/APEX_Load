@@ -431,6 +431,33 @@ describe('ParameterDataDialog readOnly', () => {
     expect(onSectionChange).toHaveBeenCalledWith('datasets')
   })
 
+  it('shows the selection and cadence the run uses in the read-only policy strip', async () => {
+    const script: ScriptDefinition = {
+      name: 'demo',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      actions: [],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'random', first_row_header: true, inline_data: 'username,password\nalice,a1\nbob,b2\n' },
+      ],
+      parameters: [
+        // No selection of its own: the engine picks rows sequentially, whatever the dataset's strategy.
+        { name: 'user', type: 'file', data_source: 'users', column: 'username' },
+        // Follows user's row; its stale "Once" does not hold the row.
+        { name: 'pass', type: 'file', data_source: 'users', column: 'password', same_line_as: 'User', selection: 'random', update: 'once' },
+      ],
+    }
+    const strip = async (selectedParameterIdx: number) => {
+      await act(async () => root.render(<ParameterDataDialog {...dialogProps(script, { readOnly: true, selectedParameterIdx })} />))
+      return Object.fromEntries(Array.from(container.querySelectorAll('.parameter-debug-policy-strip > div'))
+        .map(row => [row.querySelector('dt')?.textContent, row.querySelector('dd')?.textContent]))
+    }
+
+    expect(await strip(0)).toMatchObject({ Selection: 'Sequential', 'Update cadence': 'Each iteration' })
+    expect(await strip(1)).toMatchObject({ Selection: 'Same row as user', 'Update cadence': 'Each iteration' })
+  })
+
   it('supports controlled rawDrafts and detailTab props across remounts', async () => {
     const script: ScriptDefinition = {
       name: 'demo',

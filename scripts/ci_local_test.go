@@ -383,3 +383,175 @@ func TestCILocalDashboardStaticSyncContract(t *testing.T) {
 		}
 	})
 }
+
+// A gate whose tool is missing must never hide behind "passed": ci-local lists
+// it under SKIPPED, and under --pre-push it fails the push when the gate
+// belongs to a lane Required treats as locally covered and the push changes
+// that gate's inputs. A root go.mod/go.sum change selects every Go package.
+func TestCILocalPlanReportsSkippedToolGatesAndBlocksPrePush(t *testing.T) {
+	ciBytes, err := os.ReadFile("./ci-local.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newBinDir := func(t *testing.T, extraTools ...string) string {
+		t.Helper()
+		binDir := t.TempDir()
+		for _, sysTool := range []string{"bash", "git", "mkdir", "dirname", "basename", "sort", "awk"} {
+			target, lookErr := exec.LookPath(sysTool)
+			if lookErr != nil {
+				t.Fatalf("locate %s: %v", sysTool, lookErr)
+			}
+			if symErr := os.Symlink(target, filepath.Join(binDir, sysTool)); symErr != nil {
+				t.Fatal(symErr)
+			}
+		}
+		for _, stubTool := range extraTools {
+			stub := "#!" + filepath.Join(binDir, "bash") + "\nexit 0\n"
+			if wrErr := os.WriteFile(filepath.Join(binDir, stubTool), []byte(stub), 0o755); wrErr != nil {
+				t.Fatal(wrErr)
+			}
+		}
+		return binDir
+	}
+
+	writeRepoFile := func(t *testing.T, repo, rel, content string) {
+		t.Helper()
+		full := filepath.Join(repo, filepath.FromSlash(rel))
+		if mkErr := os.MkdirAll(filepath.Dir(full), 0o755); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if wrErr := os.WriteFile(full, []byte(content), 0o644); wrErr != nil {
+			t.Fatal(wrErr)
+		}
+	}
+
+	// setupBranch commits a base on main, then commits the given files on a
+	// feature branch, so the merge base is main.
+	setupBranch := func(t *testing.T, committed ...string) string {
+		t.Helper()
+		repo := t.TempDir()
+		runGit(t, repo, "init", "-b", "main")
+		runGit(t, repo, "config", "user.email", "ci@example.invalid")
+		runGit(t, repo, "config", "user.name", "CI")
+		writeRepoFile(t, repo, ".gitignore", ".bin/\n")
+		writeRepoFile(t, repo, "scripts/ci-local.sh", string(ciBytes))
+		for _, rel := range []string{"README.md", "go.mod", "go.sum", "compose.yaml", "deployments/helm/apexload/values.yaml", "deployments/azure/terraform/main.tf", "pkg/example/a.go"} {
+			writeRepoFile(t, repo, rel, "base\n")
+		}
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "commit", "-m", "base")
+		runGit(t, repo, "checkout", "-b", "feature")
+		for _, rel := range committed {
+			writeRepoFile(t, repo, rel, "changed\n")
+		}
+		runGit(t, repo, "add", "-A")
+		runGit(t, repo, "commit", "--allow-empty", "-m", "change")
+		return repo
+	}
+
+	runPlan := func(t *testing.T, repo, binDir string, extraArgs ...string) (string, error) {
+		t.Helper()
+		args := append([]string{filepath.Join(repo, "scripts", "ci-local.sh"), "--plan-only"}, extraArgs...)
+		cmd := exec.Command(filepath.Join(binDir, "bash"), args...)
+		cmd.Dir = repo
+		cmd.Env = []string{"PATH=" + binDir, "HOME=" + repo, "TMPDIR=" + os.TempDir()}
+		out, runErr := cmd.CombinedOutput()
+		return string(out), runErr
+	}
+
+	t.Run("lists every skipped gate instead of a bare pass", func(t *testing.T) {
+		repo := setupBranch(t, "README.md")
+		out, runErr := runPlan(t, repo, newBinDir(t))
+		if runErr != nil {
+			t.Fatalf("plan failed: %v\n%s", runErr, out)
+		}
+		for _, want := range []string{
+			"SKIPPED (these gates did not run):",
+			"Terraform fmt/validate/test (deployment-artifacts): terraform not installed",
+			"Kustomize overlays, AKS render and Helm chart (deployment-artifacts): needs kubectl and helm",
+			"Compose config and promtool checks (deployment-artifacts): needs a running Docker daemon",
+			"Java VUser runner build (build): needs a JDK (javac and jar)",
+			"actionlint workflow syntax (workflow-policy, runs in PR CI)",
+			"Local CI plan passed with",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("plan output missing %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "Local CI plan passed.\n") {
+			t.Errorf("plan printed a bare pass while gates were skipped:\n%s", out)
+		}
+	})
+
+	t.Run("pre-push does not block on tools for inputs the push leaves alone", func(t *testing.T) {
+		repo := setupBranch(t, "README.md", "pkg/example/a.go")
+		if out, runErr := runPlan(t, repo, newBinDir(t), "--pre-push"); runErr != nil {
+			t.Fatalf("unrelated missing tools blocked the push: %v\n%s", runErr, out)
+		}
+	})
+
+	t.Run("pre-push blocks a committed Helm change without kubectl and helm", func(t *testing.T) {
+		repo := setupBranch(t, "deployments/helm/apexload/values.yaml")
+		binDir := newBinDir(t)
+		out, runErr := runPlan(t, repo, binDir, "--pre-push")
+		if runErr == nil {
+			t.Fatalf("pre-push passed a Helm change with no helm:\n%s", out)
+		}
+		for _, want := range []string{"ERROR: --pre-push cannot vouch", "Kustomize overlays, AKS render and Helm chart", "this push changes its inputs"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("pre-push failure missing %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "Terraform fmt/validate/test (deployment-artifacts): terraform not installed; this push") {
+			t.Errorf("pre-push blocked on Terraform although the push does not change it:\n%s", out)
+		}
+		if out, runErr := runPlan(t, repo, binDir); runErr != nil {
+			t.Fatalf("without --pre-push the skip must be reported, not fatal: %v\n%s", runErr, out)
+		}
+	})
+
+	t.Run("pre-push blocks an uncommitted compose change without docker", func(t *testing.T) {
+		repo := setupBranch(t)
+		writeRepoFile(t, repo, "compose.yaml", "changed in worktree\n")
+		out, runErr := runPlan(t, repo, newBinDir(t), "--pre-push")
+		if runErr == nil || !strings.Contains(out, "Compose config and promtool checks") {
+			t.Fatalf("pre-push passed a compose change with no docker: err=%v\n%s", runErr, out)
+		}
+	})
+
+	t.Run("an installed tool is neither skipped nor blocking", func(t *testing.T) {
+		repo := setupBranch(t, "deployments/azure/terraform/main.tf")
+		out, runErr := runPlan(t, repo, newBinDir(t, "terraform"), "--pre-push")
+		if runErr != nil {
+			t.Fatalf("terraform present but the Terraform change blocked: %v\n%s", runErr, out)
+		}
+		if strings.Contains(out, "Terraform fmt/validate/test") {
+			t.Errorf("installed terraform still listed as skipped:\n%s", out)
+		}
+	})
+
+	for _, rootFile := range []string{"go.mod", "go.sum"} {
+		t.Run("root "+rootFile+" change selects every package", func(t *testing.T) {
+			repo := setupBranch(t, rootFile)
+			out, runErr := runPlan(t, repo, newBinDir(t))
+			if runErr != nil {
+				t.Fatalf("plan failed: %v\n%s", runErr, out)
+			}
+			if !strings.Contains(out, "every package (go.mod/go.sum changed)") {
+				t.Fatalf("root %s change selected no Go tests:\n%s", rootFile, out)
+			}
+		})
+	}
+
+	t.Run("package change selects only that package", func(t *testing.T) {
+		repo := setupBranch(t, "pkg/example/a.go")
+		out, runErr := runPlan(t, repo, newBinDir(t))
+		if runErr != nil {
+			t.Fatalf("plan failed: %v\n%s", runErr, out)
+		}
+		if !strings.Contains(out, "-race ./pkg/example") || strings.Contains(out, "every package") {
+			t.Fatalf("package change selection wrong:\n%s", out)
+		}
+	})
+}

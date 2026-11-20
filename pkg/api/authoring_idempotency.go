@@ -309,6 +309,18 @@ func (attempt *authoringCreateAttempt) release() {
 			return
 		}
 	}
+	if attempt.attempted && attempt.originalOutcome() {
+		// The create may have completed the receipt in its own transaction
+		// and then removed what it created (a scenario copy whose restored
+		// credential was retired meanwhile). The resource is absent, so the
+		// key must be able to make it again rather than replay an outcome
+		// whose resource is gone (410).
+		if undone, ok := attempt.store.(storage.AuthoringReceiptUndoneCreateStore); ok {
+			if _, err := undone.AbandonCompletedAuthoringMutationReceipt(attempt.receipt.ID); err != nil {
+				slog.Warn("undone authoring create receipt not released", "purpose", attempt.receipt.Purpose, "error", err)
+			}
+		}
+	}
 	if _, err := attempt.store.AbandonAuthoringMutationReceipt(attempt.receipt.ID, attempt.ownerToken); err != nil {
 		slog.Warn("authoring create receipt not released", "purpose", attempt.receipt.Purpose, "error", err)
 	}

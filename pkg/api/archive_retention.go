@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +23,41 @@ type ArchiveRetentionPlanResponse struct {
 	HARCandidates []HARArtifactPruneCandidate  `json:"har_candidates,omitempty"`
 	HARResults    []HARArtifactRetentionResult `json:"har_results,omitempty"`
 	Summary       ArchiveRetentionRunSummary   `json:"summary"`
+	// PlanFingerprint identifies the candidate set (archives and HAR artifacts).
+	// A client that confirmed a plan sends it back as expected_plan_fingerprint
+	// so apply refuses, instead of pruning, when the plan changed in between.
+	PlanFingerprint string `json:"plan_fingerprint"`
+}
+
+// ArchiveRetentionApplyRequest is the optional body of POST /archives/retention/apply.
+type ArchiveRetentionApplyRequest struct {
+	// ExpectedPlanFingerprint, when set, must equal the plan_fingerprint of the
+	// plan apply computes; otherwise apply prunes nothing and answers 409
+	// retention_plan_changed with the current plan.
+	ExpectedPlanFingerprint string `json:"expected_plan_fingerprint,omitempty"`
+}
+
+// ArchiveRetentionPlanChangedResponse is the 409 body when the confirmed plan is stale.
+type ArchiveRetentionPlanChangedResponse struct {
+	Error string                       `json:"error"`
+	Code  string                       `json:"code"`
+	Plan  ArchiveRetentionPlanResponse `json:"plan"`
+}
+
+const archiveRetentionPlanChangedCode = "retention_plan_changed"
+
+// archiveRetentionPlanFingerprint hashes the identity of every candidate, order-independent.
+func archiveRetentionPlanFingerprint(candidates []ArchivePruneCandidate, harCandidates []HARArtifactPruneCandidate) string {
+	lines := make([]string, 0, len(candidates)+len(harCandidates))
+	for _, candidate := range candidates {
+		lines = append(lines, "archive\x00"+candidate.TestID+"\x00"+candidate.ArchivePath)
+	}
+	for _, candidate := range harCandidates {
+		lines = append(lines, "har\x00"+candidate.Path)
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])
 }
 
 type ArchiveRetentionResult struct {
@@ -57,7 +95,7 @@ type ArchivePruneCandidate struct {
 
 func planArchiveRetentionPrune(now time.Time, settings ArchiveRetentionSettings, tests []*ManagedTest) []ArchivePruneCandidate {
 	if !settings.Enabled || len(tests) == 0 {
-		return nil
+		return make([]ArchivePruneCandidate, 0)
 	}
 	settings.Policies = normalizeArchiveRetentionPolicies(settings.Policies)
 	if settings.DefaultRetentionDays <= 0 {
@@ -162,6 +200,7 @@ func (s *Server) handlePlanArchiveRetention(w http.ResponseWriter, r *http.Reque
 			CandidateCount:    len(candidates),
 			HARCandidateCount: len(harCandidates),
 		},
+		PlanFingerprint: archiveRetentionPlanFingerprint(candidates, harCandidates),
 	})
 }
 
@@ -169,10 +208,34 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 	if !s.requireExecutionLeader(w) {
 		return
 	}
+	var req ArchiveRetentionApplyRequest
+	if !decodeOptionalJSONBodyAllowingUnknownFields(w, r, &req) {
+		return
+	}
 	now := time.Now().UTC()
 	archives := s.archiveDomainService()
 	settings, tests := archives.RetentionInputs()
 	candidates := planArchiveRetentionPrune(now, settings, tests)
+	harCandidates := planHARArtifactRetention(now, settings)
+	fingerprint := archiveRetentionPlanFingerprint(candidates, harCandidates)
+	if expected := strings.TrimSpace(req.ExpectedPlanFingerprint); expected != "" && expected != fingerprint {
+		writeJSON(w, http.StatusConflict, ArchiveRetentionPlanChangedResponse{
+			Error: "the retention plan changed since it was confirmed; review the new plan and apply again",
+			Code:  archiveRetentionPlanChangedCode,
+			Plan: ArchiveRetentionPlanResponse{
+				GeneratedAt:   now,
+				DryRun:        true,
+				Candidates:    candidates,
+				HARCandidates: harCandidates,
+				Summary: ArchiveRetentionRunSummary{
+					CandidateCount:    len(candidates),
+					HARCandidateCount: len(harCandidates),
+				},
+				PlanFingerprint: fingerprint,
+			},
+		})
+		return
+	}
 	results := make([]ArchiveRetentionResult, 0, len(candidates))
 	summary := ArchiveRetentionRunSummary{CandidateCount: len(candidates)}
 	for _, candidate := range candidates {
@@ -206,7 +269,6 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 		results = append(results, result)
 	}
 
-	harCandidates := planHARArtifactRetention(now, settings)
 	harResults, harPruned, harFailed := applyHARArtifactRetention(harCandidates)
 	summary.HARCandidateCount = len(harCandidates)
 	summary.HARPrunedCount = harPruned
@@ -222,13 +284,14 @@ func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Requ
 	}
 
 	writeJSON(w, http.StatusOK, ArchiveRetentionPlanResponse{
-		GeneratedAt:   now,
-		DryRun:        false,
-		Candidates:    candidates,
-		Results:       results,
-		HARCandidates: harCandidates,
-		HARResults:    harResults,
-		Summary:       summary,
+		GeneratedAt:     now,
+		DryRun:          false,
+		Candidates:      candidates,
+		Results:         results,
+		HARCandidates:   harCandidates,
+		HARResults:      harResults,
+		Summary:         summary,
+		PlanFingerprint: fingerprint,
 	})
 }
 

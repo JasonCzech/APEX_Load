@@ -737,7 +737,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
 		// A plan entry run keeps its root row's plain usernames literal, as
 		// creation and restore compile it.
-		literalRuntimeIdentities: test.ExecutionPlan != nil,
+		literalRuntimeIdentities: managedTestLiteralRuntimeIdentities(test),
 	}
 	projectQuota, quotaOK := projectQuotaEvidence.quotaFor(test)
 	if !quotaOK && test.Status != "DRAFT" {

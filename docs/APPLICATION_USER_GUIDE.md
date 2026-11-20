@@ -707,7 +707,9 @@ application override that lacks a bound value does not fall back to the project'
 it to the override too (**Override in application** copies the project's bound values
 into the form). Bound values are plain text: they are listed in Shared assets and shown in
 run evidence and the debugger, so names that look like credentials (`password`, `token`,
-`api_key`) are refused; store those as secrets of their own. A run that reads a bound
+`api_key`) are refused; store those as secrets of their own. For the same reason,
+creating or rotating a secret refuses a bound value that is the same as the secret
+value. A run that reads a bound
 value the secret does not have is blocked before it starts and names it.
 Imports name each secret after its field or variable: a Bruno collection uses the
 name alone (`PASSWORD`, `X_API_KEY`), and other formats put the format or the request
@@ -1901,8 +1903,8 @@ live table lists the scenarios whose runs it affects.
 
 Where a script or scenario uses one of these, the asset opens in Shared assets over the
 page, which keeps its place: **Edit this data pool's rows** at the scenario Data step,
-**Open data pool** or **Open live table** beside a binding in the script editor's **Data
-this script uses**, **Manage saved blocks** in the Insert dialog, and **Open Secrets**
+**Open data pool** or **Open live table** beside a binding under **Data a scenario
+supplies** in the script editor's **Data and parameters** tab, **Manage saved blocks** in the Insert dialog, and **Open Secrets**
 in an import's credential review. **Done** closes it — asking first about unsaved work
 such as a typed data-pool draft, a live-table definition, a row edit, a lifecycle
 reason, or a pending command whose outcome is unknown — and the page underneath shows the

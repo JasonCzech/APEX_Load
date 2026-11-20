@@ -127,6 +127,36 @@ describe('useScriptPoolSessionLedger', () => {
     expect(props.onError).toHaveBeenCalledWith('The data pool Users was not deleted: the data pool is bound by a scenario')
   })
 
+  it('keeps the offer open, with Check again, when a delete gets no answer or a server failure', async () => {
+    await createdAndUndone()
+    expect(latest.offers[0].state).toBe('ready')
+
+    // A network drop: no status at all.
+    confirmMock.mockResolvedValueOnce(true)
+    apiMock.deleteDataPool.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await act(async () => { await latest.deletePool('pool-u') })
+    expect(latest.offers[0]).toMatchObject({ state: 'failed', problem: 'It could not be deleted: API controller is unreachable' })
+    expect(props.onError).toHaveBeenCalledWith('The data pool Users was not deleted: It could not be deleted: API controller is unreachable')
+    await act(async () => { latest.recheckPool('pool-u') })
+    await answered()
+    expect(latest.offers[0].state).toBe('ready')
+
+    // A 5xx: the server failed, it did not refuse.
+    confirmMock.mockResolvedValueOnce(true)
+    apiMock.deleteDataPool.mockRejectedValueOnce(Object.assign(new Error('service unavailable'), { status: 503 }))
+    await act(async () => { await latest.deletePool('pool-u') })
+    expect(latest.offers[0]).toMatchObject({ state: 'failed', problem: 'It could not be deleted: service unavailable' })
+    await act(async () => { latest.recheckPool('pool-u') })
+    await answered()
+    expect(latest.offers[0].state).toBe('ready')
+
+    // Deleting again once the controller answers succeeds.
+    confirmMock.mockResolvedValueOnce(true)
+    apiMock.deleteDataPool.mockResolvedValueOnce({})
+    await act(async () => { await latest.deletePool('pool-u') })
+    expect(latest.offers).toEqual([])
+  })
+
   it('does not delete a data pool the unsaved script links again, and warns when a redo links a deleted one', async () => {
     await createdAndUndone()
     let confirmNow: (value: boolean) => void = () => {}

@@ -1,7 +1,7 @@
 import type { RuntimeProtocolOverrideSections, RuntimeProtocolSectionKey } from '../../types/runtimeSettings'
 import { REDACTED_SECRET as REDACTED } from './scenarioOverrideValues'
 import { isCredentialLocatorName, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
-import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveName } from './runtimeCredentialNames'
+import { isRuntimeSensitiveEnvKey, isRuntimeSensitiveHeader, isRuntimeSensitiveMetadataName, isRuntimeSensitiveName, isRuntimeSensitivePropertyName } from './runtimeCredentialNames'
 
 // Client mirror of the native protocol credential leaves
 // (pkg/api/runtime_protocol_sections.go runtimeProtocolCredentialLeaves): which
@@ -124,6 +124,15 @@ export function isSchemedProjectSecretReference(value: string): boolean {
 /** sensitiveEnvKey: a credential name, a readable one (API_TKN), or a DSN/connection-string style name. */
 export function isSensitiveSettingName(name: string): boolean {
   return isRuntimeSensitiveEnvKey(name)
+}
+
+/**
+ * runtimeCredentialRule.freeTextKey: a protocol property or capability name
+ * holding a credential. The env-key rule, narrowed: a bare session or auth
+ * word (Solace_JMS_Authentication_Scheme) or a credential locator is not one.
+ */
+export function isSensitivePropertyName(name: string): boolean {
+  return isRuntimeSensitivePropertyName(name)
 }
 
 /** credentialCapabilityKey: an Appium capability whose final segment names a credential (browserstack.key). */
@@ -280,7 +289,7 @@ function nestedCredentialPair(text: string): boolean {
 export function freeTextSecretBearing(key: string, value: string, capability = false): boolean {
   const trimmed = value.trim()
   if (!trimmed) return false
-  const sensitiveKey = isSensitiveSettingName(key) || (capability && isCredentialCapabilityKey(key))
+  const sensitiveKey = isSensitivePropertyName(key) || (capability && isCredentialCapabilityKey(key))
   if (EXACT_REFERENCE.test(trimmed)) return sensitiveKey
   if (hasAnySecretReference(value)) return textCarriesCredential(value)
   return sensitiveKey || isCredentialShapedValue(value) || textCarriesCredential(value)
@@ -324,7 +333,8 @@ export function protocolLeafSecretBearing(leaf: ProtocolCredentialLeaf): boolean
     case 'free_text':
       return freeTextSecretBearing(leaf.key ?? '', value, leaf.capability)
     case 'header':
-      return isRuntimeSensitiveHeader(leaf.key ?? '') || isCredentialShapedValue(value)
+      // Header leaves are gRPC metadata: runtimeMetadataNameCarriesCredential.
+      return isRuntimeSensitiveMetadataName(leaf.key ?? '') || isCredentialShapedValue(value)
     default:
       return false
   }
@@ -539,7 +549,9 @@ export function protocolPlanTypedCredentialPaths(row: RuntimeProtocolOverrideSec
         typed = secretNameFieldIssue(value) !== undefined
         break
       case 'header':
-        typed = hasReservedSecretReference(value) || headerNeedsReference(leaf.key ?? '', value)
+        // The metadata name rule decides whether the value is a credential;
+        // the header rule then whether a reference stands in for it.
+        typed = hasReservedSecretReference(value) || (protocolLeafSecretBearing(leaf) && headerNeedsReference(leaf.key ?? '', value))
         break
       case 'free_text':
         typed = hasReservedSecretReference(value)

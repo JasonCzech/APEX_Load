@@ -313,3 +313,53 @@ func TestApplicationSecretBoundValuesAuthorizationAndScope(t *testing.T) {
 		t.Fatalf("service account edit = %d %s", serviceResponse.Code, serviceResponse.Body.String())
 	}
 }
+
+// Create and rotate refuse a bound value equal to the secret value written in
+// the same request (bound values are listed in clear); the editor-only bound
+// values PUT carries no value and is not checked.
+func TestProjectSecretBoundValuesRefuseTheSecretValueAtCreateAndRotate(t *testing.T) {
+	server, _, managed, projectID := newProjectSecretAPIServer(t)
+	base := "/api/v1/projects/" + projectID + "/secrets"
+
+	refused := secretAPIRequest(t, server, http.MethodPost, base, map[string]any{
+		"secrets": []map[string]any{{"name": "CRM_LOGIN", "value": "pw-one", "bound_values": []map[string]string{
+			{"name": "username", "value": "pw-one"}}}},
+	})
+	if refused.Code != http.StatusBadRequest || !strings.Contains(refused.Body.String(), `bound value \"username\" is the same as the secret value`) ||
+		strings.Contains(refused.Body.String(), "pw-one") {
+		t.Fatalf("create with the value as a bound value = %d %s; want 400 without the value", refused.Code, refused.Body.String())
+	}
+	if _, _, err := managed.Get(context.Background(), projectID, "CRM_LOGIN"); err == nil {
+		t.Fatal("refused create stored the secret")
+	}
+
+	create := secretAPIRequest(t, server, http.MethodPost, base, map[string]any{
+		"secrets": []map[string]any{{"name": "CRM_LOGIN", "value": "pw-one", "bound_values": []map[string]string{
+			{"name": "username", "value": "svc_load"}}}},
+	})
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", create.Code, create.Body.String())
+	}
+	created := decodeBoundValuesPayload(t, create).Secrets[0]
+
+	rotate := secretAPIRequest(t, server, http.MethodPut, base+"/CRM_LOGIN", map[string]any{"value": "pw-two",
+		"bound_values":                   []map[string]string{{"name": "username", "value": "pw-two"}},
+		"expected_bound_values_revision": created.BoundValuesRevision})
+	if rotate.Code != http.StatusBadRequest || !strings.Contains(rotate.Body.String(), "is the same as the secret value") ||
+		strings.Contains(rotate.Body.String(), "pw-two") {
+		t.Fatalf("rotate with the new value as a bound value = %d %s; want 400 without the value", rotate.Code, rotate.Body.String())
+	}
+	if value, _, _ := managed.Get(context.Background(), projectID, "CRM_LOGIN"); value != "pw-one" {
+		t.Fatalf("refused rotation changed the value to %q", value)
+	}
+
+	// The previous value as a bound value is not the value written by this
+	// request, and the editor-only PUT is not checked (decision).
+	edit := secretAPIRequest(t, server, http.MethodPut, base+"/CRM_LOGIN/bound-values", map[string]any{
+		"bound_values":                   []map[string]string{{"name": "username", "value": "pw-one"}},
+		"expected_bound_values_revision": created.BoundValuesRevision,
+	})
+	if edit.Code != http.StatusOK {
+		t.Fatalf("editor-only bound values PUT = %d %s; want 200", edit.Code, edit.Body.String())
+	}
+}

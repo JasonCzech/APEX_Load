@@ -987,6 +987,12 @@ export default function RuntimeSettingsGroupEditor({
     }
     return [...names].sort()
   })()
+  // A row that lists env whole overlays its own names on the layers below, so
+  // it carries only those: an inherited name (a masked credential included)
+  // still comes from below until this layer edits it.
+  const ownsEnvName = (name: string) => overridden(`env.${name}`)
+    && (!envPaths.includes('env') || Object.prototype.hasOwnProperty.call(groupOverride?.env ?? {}, name))
+  const envLowerMapKeys = (mapPath: string) => Object.keys(plainRecord(inheritedAt(mapPath)))
   const envSource: RuntimeFieldSource = envPaths.length === 0
     ? 'scenario'
     : envNames.some(name => !overridden(`env.${name}`)) ? 'mixed' : 'group'
@@ -1406,8 +1412,9 @@ export default function RuntimeSettingsGroupEditor({
               effective={plainRecord(effectiveAt('env'))}
               inherited={plainRecord(inheritedAt('env'))}
               overridden={overridden}
-              setPath={(path, value) => commit(setOverrideField(overrides[index], path, value))}
-              resetPath={path => commit(resetOverrideField(overrides[index], path, { lowerMapKeys: mapPath => Object.keys(plainRecord(inheritedAt(mapPath))) }))}
+              owns={ownsEnvName}
+              setPath={(path, value) => commit(setOverrideField(overrides[index], path, value, { lowerMapKeys: envLowerMapKeys }))}
+              resetPath={path => commit(resetOverrideField(overrides[index], path, { lowerMapKeys: envLowerMapKeys }))}
             />
             <small className="form-hint">Scripts read these as {'{{env.NAME}}'}. Names are case-sensitive. {credentialReferencesOnly
               ? 'A credential-named variable takes a {{secret.NAME}} reference to a project secret; a typed value is refused.'

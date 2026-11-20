@@ -727,6 +727,40 @@ describe('ProjectSecretsPanel', () => {
     expect(inputs[1].value).toBe('')
   })
 
+  it('does not report a leave-prompt save of bound values that cannot be saved', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+      secrets: [], count: 0,
+    })
+    let registration: { guard: NavigationGuard; dirty: boolean } | undefined
+    await act(async () => {
+      root.render(
+        <NavigationGuardRegisterContext.Provider value={(guard, dirty) => {
+          registration = { guard, dirty }
+          return () => undefined
+        }}>
+          <ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />
+        </NavigationGuardRegisterContext.Provider>,
+      )
+    })
+    await flushPromises()
+    const addBound = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button')).find(button => button.textContent === 'Add bound value')
+    await act(async () => addBound?.click())
+    const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+    act(() => {
+      setInput(boundInputs[0], 'username')
+      setInput(boundInputs[1], 'svc_load')
+    })
+    await flushPromises()
+    expect(registration?.dirty).toBe(true)
+    let saved: boolean | undefined
+    await act(async () => { saved = await registration?.guard.save() })
+    expect(saved).toBe(false)
+    expect(apiMock.createProjectSecrets).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Enter the secret name and value to create it with these bound values')
+  })
+
   it('clears write-only values and operation messages when the selected project changes', async () => {
     apiMock.listProjectSecrets.mockImplementation(async (projectId: string) => ({
       project_id: projectId,
@@ -1021,6 +1055,70 @@ describe('ProjectSecretsPanel', () => {
     }])
   })
 
+  describe('a bound value repeating the secret value', () => {
+    const repeated = 'Bound value "username" is the same as the secret value'
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === label)
+    beforeEach(() => {
+      apiMock.listProjectSecrets.mockResolvedValue({
+        project_id: 'project-1',
+        capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+        secrets: [{ name: 'CRM_LOGIN', provider: 'encrypted_database', writable: true, bound_values: [{ name: 'username', value: 'svc_load' }], bound_values_revision: 'rev-1' }],
+        count: 1,
+      })
+    })
+
+    it('blocks create', async () => {
+      await act(async () => {
+        root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate={false} />)
+      })
+      await flushPromises()
+      const createInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create > label input')
+      act(() => {
+        setInput(createInputs[0], 'erp login')
+        setInput(createInputs[1], 'erp-password')
+      })
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button')).find(item => item.textContent === 'Add bound value')?.click())
+      const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+      act(() => setInput(boundInputs[0], 'username'))
+      act(() => setInput(boundInputs[1], 'erp-password'))
+      expect(container.querySelector('.project-secret-create')?.textContent).toContain(repeated)
+      expect(button('Create secret')?.disabled).toBe(true)
+      act(() => setInput(boundInputs[1], 'erp_user'))
+      expect(container.querySelector('.project-secret-create')?.textContent).not.toContain(repeated)
+      expect(button('Create secret')?.disabled).toBe(false)
+    })
+
+    it('blocks a rotation to a kept or an edited bound value', async () => {
+      await act(async () => {
+        root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />)
+      })
+      await flushPromises()
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-row button')).find(item => item.textContent === 'Rotate')!.click())
+      const rotateValue = container.querySelector<HTMLInputElement>('#rotate-secret-CRM_LOGIN')!
+      const rotate = () => container.querySelector<HTMLButtonElement>('.project-secret-rotate .btn-primary')!
+      const rotateForm = () => container.querySelector('.project-secret-rotate')?.textContent || ''
+      act(() => setInput(rotateValue, 'svc_load'))
+      expect(rotateForm(), 'a kept bound value').toContain(repeated)
+      expect(rotate().disabled).toBe(true)
+      act(() => setInput(rotateValue, 'pw-new'))
+      expect(rotateForm()).not.toContain(repeated)
+      expect(rotate().disabled).toBe(false)
+
+      await act(async () => {
+        const details = container.querySelector<HTMLDetailsElement>('.project-secret-rotate details')!
+        details.open = true
+        details.dispatchEvent(new Event('toggle'))
+      })
+      const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-rotate .secret-bound-value-row input')
+      expect(boundInputs[1]?.value).toBe('svc_load')
+      act(() => setInput(boundInputs[1], 'pw-new'))
+      expect(rotateForm(), 'an edited bound value').toContain(repeated)
+      expect(rotate().disabled).toBe(true)
+      await act(async () => rotate().click())
+      expect(apiMock.rotateProjectSecret).not.toHaveBeenCalled()
+    })
+  })
+
   it('lets an editor change bound values with the current revision and reloads on a conflict', async () => {
     apiMock.listProjectSecrets.mockResolvedValue({
       project_id: 'project-1',
@@ -1198,7 +1296,7 @@ describe('ProjectSecretsPanel', () => {
     })
     await flushPromises()
     expect(proceed).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Enter a replacement value for CRM_LOGIN before rotating.')
+    expect(container.textContent).toContain('Enter a new value to rotate CRM_LOGIN with these bound values, or change them with Edit bound values instead.')
   })
 
   it('disables create inputs and SecretBoundValuesEditor when canCreate is false or createSupported is false, and sets explicit create errors on form submit', async () => {
@@ -1266,5 +1364,130 @@ describe('ProjectSecretsPanel', () => {
       createFormUnsupported.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
     expect(container.textContent).toContain('The configured provider does not support creating secrets.')
+  })
+
+  describe('bound-value drafts and copy', () => {
+    const boundList = {
+      project_id: 'project-1',
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true, bound_values_supported: true, source_secret_migration_policy_enabled: false },
+      secrets: [{ name: 'CRM_LOGIN', provider: 'encrypted_database', writable: true, bound_values: [{ name: 'username', value: 'svc_load' }], bound_values_revision: 'rev-1' }],
+      count: 1,
+    }
+    const renderGuarded = async () => {
+      let registration: { guard: NavigationGuard; dirty: boolean } | undefined
+      await act(async () => {
+        root.render(
+          <NavigationGuardRegisterContext.Provider value={(guard, dirty) => {
+            registration = { guard, dirty }
+            return () => undefined
+          }}>
+            <ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />
+          </NavigationGuardRegisterContext.Provider>,
+        )
+      })
+      await flushPromises()
+      return () => registration
+    }
+
+    it('refuses to report a bound-value-only create draft as saved', async () => {
+      apiMock.listProjectSecrets.mockResolvedValue(boundList)
+      const registration = await renderGuarded()
+      const addBound = Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-create button')).find(button => button.textContent === 'Add bound value')
+      await act(async () => addBound?.click())
+      const boundInputs = container.querySelectorAll<HTMLInputElement>('.project-secret-create .secret-bound-value-row input')
+      act(() => setInput(boundInputs[0], 'domain'))
+      act(() => setInput(boundInputs[1], 'CORP'))
+      await flushPromises()
+      expect(registration()?.dirty).toBe(true)
+      let saved: boolean | undefined
+      await act(async () => { saved = await registration()!.guard.save() })
+      expect(saved).toBe(false)
+      expect(apiMock.createProjectSecrets).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Enter the secret name and value to create it with these bound values, or discard the draft.')
+    })
+
+    it('refuses to report a rotation draft with only bound value edits as saved', async () => {
+      apiMock.listProjectSecrets.mockResolvedValue(boundList)
+      const registration = await renderGuarded()
+      await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.project-secret-row button')).find(button => button.textContent === 'Rotate')!.click())
+      const details = container.querySelector<HTMLDetailsElement>('.project-secret-rotate details')!
+      await act(async () => {
+        details.open = true
+        details.dispatchEvent(new Event('toggle'))
+      })
+      const valueInput = container.querySelectorAll<HTMLInputElement>('.project-secret-rotate .secret-bound-value-row input')[1]
+      act(() => setInput(valueInput, 'svc_two'))
+      await flushPromises()
+      expect(registration()?.dirty).toBe(true)
+      let saved: boolean | undefined
+      await act(async () => { saved = await registration()!.guard.save() })
+      expect(saved).toBe(false)
+      expect(apiMock.rotateProjectSecret).not.toHaveBeenCalled()
+      expect(apiMock.updateProjectSecretBoundValues).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Enter a new value to rotate CRM_LOGIN')
+    })
+
+    it('copies a reference without the async clipboard API and reports a failed copy', async () => {
+      apiMock.listProjectSecrets.mockResolvedValue(boundList)
+      const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+      const copy = vi.fn(() => true)
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: copy })
+      try {
+        await act(async () => { root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate={false} />) })
+        await flushPromises()
+        const button = container.querySelector<HTMLButtonElement>('[aria-label="Copy reference {{secret.CRM_LOGIN:username}}"]')!
+        await act(async () => button.click())
+        await flushPromises()
+        expect(copy).toHaveBeenCalledWith('copy')
+        expect(container.textContent).toContain('Copied {{secret.CRM_LOGIN:username}}.')
+
+        copy.mockReturnValue(false)
+        await act(async () => button.click())
+        await flushPromises()
+        expect(container.textContent).toContain('Could not copy to the clipboard')
+      } finally {
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+        else delete (navigator as { clipboard?: unknown }).clipboard
+        if (execCommand) Object.defineProperty(document, 'execCommand', execCommand)
+        else delete (document as { execCommand?: unknown }).execCommand
+      }
+    })
+  })
+
+  it('hides and disables the create form including bound values when the provider is read-only', async () => {
+    apiMock.listProjectSecrets.mockResolvedValue({
+      project_id: 'project-1',
+      capabilities: {
+        provider: 'environment',
+        writable: false,
+        create_supported: true,
+        replace_supported: false,
+        bound_values_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+      secrets: [],
+      count: 0,
+    })
+
+    await act(async () => {
+      root.render(<ProjectSecretsPanel projectId="project-1" projectName="Checkout" canCreate canRotate />)
+    })
+    await flushPromises()
+
+    const form = container.querySelector<HTMLFormElement>('.project-secret-create')!
+    expect(form.hidden).toBe(true)
+    const inputs = form.querySelectorAll<HTMLInputElement>('input')
+    expect(inputs[0].disabled).toBe(true)
+    expect(inputs[1].disabled).toBe(true)
+    expect(form.querySelector<HTMLFieldSetElement>('fieldset.secret-bound-values-editor')?.disabled).toBe(true)
+    expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
+
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const css = readFileSync(`${cwd}/src/components/ProjectSecretsPanel.css`, 'utf8') as string
+    expect(css).toMatch(/\.project-secret-create\[hidden\]\s*\{[^}]*display:\s*none/i)
   })
 })

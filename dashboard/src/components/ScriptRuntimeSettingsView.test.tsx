@@ -448,11 +448,21 @@ describe('ScriptRuntimeSettingsView Java Vuser settings', () => {
     expect(httpLog).toContain('extended')
 
     const browserProxy = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { server: 'http://proxy:3128' } } }, actions: [] } as ScriptDefinition, 'config.browser.proxy.server')
-    expect(browserProxy).toContain('Set')
-    expect(browserProxy).not.toContain('http://proxy:3128')
+    expect(browserProxy).toContain('http://proxy:3128')
+
+    const credentialedBrowserProxy = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { server: 'http://svc:proxy-pass-do-not-leak@proxy:3128' } } }, actions: [] } as ScriptDefinition, 'config.browser.proxy.server')
+    expect(credentialedBrowserProxy).toContain('proxy:3128')
+    expect(credentialedBrowserProxy).not.toContain('proxy-pass-do-not-leak')
 
     const unsetBrowserProxy = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '' }, actions: [] } as ScriptDefinition, 'config.browser.proxy.server')
-    expect(unsetBrowserProxy).toContain('Not set')
+    expect(unsetBrowserProxy).toContain('Unset (uses default)')
+
+    const setBrowserProxyPassword = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '', browser: { proxy: { password: 'proxy-pass-do-not-leak' } } }, actions: [] } as ScriptDefinition, 'config.browser.proxy.password')
+    expect(setBrowserProxyPassword).toContain('Set')
+    expect(setBrowserProxyPassword).not.toContain('proxy-pass-do-not-leak')
+
+    const unsetBrowserProxyPassword = await renderHelp({ name: 'Shop', version: '1', protocol: 'browser', config: { base_url: '' }, actions: [] } as ScriptDefinition, 'config.browser.proxy.password')
+    expect(unsetBrowserProxyPassword).toContain('Not set')
 
     const kafkaSecurity = await renderHelp({ name: 'Orders', version: '1', protocol: 'kafka', config: { base_url: '' }, actions: [] } as ScriptDefinition, undefined, 'security_proxy_auth')
     expect(kafkaSecurity).toContain('Security, proxy & auth')

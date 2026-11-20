@@ -75,6 +75,15 @@ describe('authoredValueSource', () => {
     expect(authoredValueSource('{{var.user}}:{{ secret.API_KEY }}', ['user'])).toMatchObject({ kind: 'secret', label: 'Secret' })
   })
 
+  it('names a secret bound value as a plain source, and a secret value beside it still wins', () => {
+    expect(authoredValueSource('{{secret.CRM_LOGIN:UserName}}')).toEqual({ kind: 'parameter', label: 'Bound value CRM_LOGIN:username', detail: '{{secret.CRM_LOGIN:username}}' })
+    expect(authoredValueSource('{{ secret.CRM_LOGIN:username }}')).toMatchObject({ kind: 'parameter', label: 'Bound value CRM_LOGIN:username' })
+    expect(authoredValueSource('{{secret.CRM_LOGIN:username}}:{{secret.CRM_LOGIN}}')).toMatchObject({ kind: 'secret' })
+    // A malformed bound reference fails toward masking, as the engine reads it as a value.
+    expect(authoredValueSource('{{secret.CRM_LOGIN:user-name}}')).toMatchObject({ kind: 'secret' })
+    expect(authoredValueSource('{{secret.CRM_LOGIN: username}}')).toMatchObject({ kind: 'secret' })
+  })
+
   it('falls back to the plain source, and to Template for other templates', () => {
     expect(authoredValueSource('application/json')).toEqual({ kind: 'literal', label: 'Literal' })
     expect(authoredValueSource('x', [], { kind: 'default', label: 'Script value' })).toEqual({ kind: 'default', label: 'Script value' })
@@ -119,6 +128,13 @@ describe('withRequestHeaderSources', () => {
       'X-Api-Key': 'Secret',
       'X-Csrf': 'Never set',
     })
+  })
+
+  it('shows a header authored as a secret bound value in clear', () => {
+    const rows = withRequestHeaderSources(inspectorHeaderRows({ 'X-User': 'svc_load' }, 'request'), context({
+      authored: { action: action({ headers: { 'X-User': '{{secret.CRM_LOGIN:username}}' } }) },
+    }))
+    expect(rows[0]).toMatchObject({ masked: false, value: 'svc_load', source: { kind: 'parameter', label: 'Bound value CRM_LOGIN:username' } })
   })
 
   it('masks a secret-sourced header and never hands its value on', () => {
@@ -236,6 +252,11 @@ describe('inspectorFormFieldRows', () => {
   it('masks a secret-sourced field whatever its name', () => {
     const rows = inspectorFormFieldRows('code=abc', true, { view: 'wire', authored: { action: action({ body: 'code={{secret.CODE}}' }) } })
     expect(rows?.[0]).toMatchObject({ masked: true, value: MASKED_VALUE, source: { kind: 'secret' } })
+  })
+
+  it('shows a field authored as a secret bound value in clear', () => {
+    const rows = inspectorFormFieldRows('user=svc_load', true, { view: 'wire', authored: { action: action({ body: 'user={{secret.CRM_LOGIN:username}}' }) } })
+    expect(rows?.[0]).toMatchObject({ masked: false, value: 'svc_load', source: { kind: 'parameter' } })
   })
 
   it('keeps plus as a space and a malformed escape as written', () => {
@@ -359,5 +380,15 @@ describe('headerRowsFromText, maskInspectorRows and maskedFieldNote', () => {
     expect(redactedRows.find(row => row.name === 'pw')?.serverRedacted).toBe(true)
     expect(maskedFieldNote(1, ['Copy as cURL'], redactedRows))
       .toBe('1 field is hidden here. Copy as cURL includes client-masked values; server-redacted values ([REDACTED]) remain redacted in exports (Copy as cURL / Download HAR).')
+  })
+})
+
+describe('bound value references', () => {
+  it('show a {{secret.NAME:field}} value as a plain bound value, not a masked secret', () => {
+    expect(authoredValueSource('{{secret.CRM_LOGIN:username}}')).toEqual({
+      kind: 'parameter', label: 'Bound value CRM_LOGIN:username', detail: '{{secret.CRM_LOGIN:username}}',
+    })
+    // The secret value itself in the same field still masks it.
+    expect(authoredValueSource('{{secret.CRM_LOGIN:username}}:{{secret.CRM_LOGIN}}').kind).toBe('secret')
   })
 })

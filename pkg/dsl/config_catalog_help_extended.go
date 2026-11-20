@@ -81,7 +81,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "Only PostgreSQL (`postgres`) and SQLite (`sqlite`/`sqlite3`) execute natively; legacy `mysql`, `oracle`, or `odbc` values from imports load for review but fail validation before running.",
 		OptionNotes: map[string]string{
 			"postgres": "Uses the native Go `pgx` PostgreSQL driver with parameterized bindings and connection pooling.",
-			"sqlite":   "Executes against local/embedded SQLite database files.",
+			"sqlite":   "Executes against an in-memory SQLite database only: the DSN must be `:memory:` or a `file:...mode=memory` URI; database file paths are refused.",
 			"sqlite3":  "Compatibility alias for `sqlite`.",
 		},
 	},
@@ -304,13 +304,13 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	},
 	{
 		Path:         "config.think_time.max_ms",
-		WhatItDoes:   "Maximum think-time delay ceiling in milliseconds inside random distributions.",
-		Implications: "Note the difference from `limit_ms`: `max_ms` shapes distribution tails while `limit_ms` caps any final scaled delay.",
+		WhatItDoes:   "Upper bound in milliseconds for `uniform` draws and the clamp for `gaussian`/`normal` draws; `exponential` draws are clamped at 4 × `max_ms`, not at `max_ms`.",
+		Implications: "Note the difference from `limit_ms`: `max_ms` shapes distribution tails before scaling, while `limit_ms` caps the final scaled delay. Set `limit_ms` when a pause must never exceed a value.",
 	},
 	{
 		Path:         "config.think_time.force",
-		WhatItDoes:   "Boolean flag that only applies when set on an individual `think_time` action (`params.force`).",
-		Implications: "When set on a `think_time` step, it forces that exact pause even when `ignore` or `multiplier` is active; setting it under top-level `config.think_time` has no runtime effect.",
+		WhatItDoes:   "Boolean flag that only applies when set on a step's own `think_time` (`think_time.force`).",
+		Implications: "On a step's `think_time` it forces that exact pause even when `ignore`, `multiplier`, or `limit_ms` is active (the pause still runs only with `think_time_after: true`); setting it under top-level `config.think_time` has no runtime effect.",
 	},
 
 	// --- run_logic_pacing ---
@@ -703,7 +703,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.http.auth.username",
 		WhatItDoes:   "Username used by Basic, Digest, NTLM, or Negotiate HTTP authentication.",
-		Implications: "Use `{{data.*}}` or `{{var.*}}` if each VUser needs a distinct account rather than sharing one service login.",
+		Implications: "Config fields resolve only `{{secret.NAME}}` (and `{{env.KEY}}` from a run or scenario environment override); `{{data.*}}`, `{{var.*}}`, `{{param.*}}` and `{{fn.*}}` stay literal here. For a distinct account per VUser, set a step's `auth` instead.",
 	},
 	{
 		Path:         "config.http.auth.password",
@@ -713,7 +713,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.http.auth.token",
 		WhatItDoes:   "Static or templated Bearer token injected into `Authorization: Bearer ...` headers.",
-		Implications: "For short-lived OAuth tokens, extract fresh tokens into a `{{var.*}}` per VUser rather than hardcoding an expiring token at script level.",
+		Implications: "Config fields resolve only `{{secret.NAME}}` (and `{{env.KEY}}` from a run or scenario environment override), so a `{{var.*}}` token stays literal here. For short-lived OAuth tokens, extract a fresh token per VUser and send it from a step's `auth` or headers.",
 	},
 	{
 		Path:         "config.http.auth.domain",

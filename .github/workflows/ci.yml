@@ -188,9 +188,65 @@ jobs:
             "${RUNNER_TEMP}/bin/shellcheck" --external-sources "${scripts[@]}"
           fi
 
+  pr-scope:
+    name: Pull request lane scope
+    # Pull requests normally run only the environment/platform-bound lanes:
+    # the host-portable lanes ran in the author's pre-push hook
+    # (scripts/ci-local.sh). Bot-authored pull requests (Dependabot) never run
+    # that hook, and a go.mod, go.sum or package-lock.json change can break
+    # any package, so those pull requests run every full lane and Required
+    # expects them. Every non-pull-request event runs the full lanes.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
+    timeout-minutes: 10
+    outputs:
+      full-ci: ${{ steps.scope.outputs.full-ci }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select full or slim pull request lanes
+        id: scope
+        env:
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          full_ci=true
+          reason="not a pull request"
+          if [[ "${IS_PULL_REQUEST}" == "true" ]]; then
+            full_ci=false
+            reason="developer pull request; portable lanes ran in the pre-push hook"
+            dependency_manifests=()
+            while IFS= read -r -d '' file; do
+              case "${file}" in
+                go.mod|go.sum|package-lock.json|*/package-lock.json)
+                  dependency_manifests+=("${file}")
+                  ;;
+              esac
+            done < <(git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}")
+            if [[ "${PR_AUTHOR_TYPE}" == "Bot" ]]; then
+              full_ci=true
+              reason="bot-authored pull request; no pre-push hook ran"
+            elif (( ${#dependency_manifests[@]} > 0 )); then
+              full_ci=true
+              reason="dependency manifest change: ${dependency_manifests[*]}"
+            fi
+          fi
+          printf 'full-ci=%s (%s)\n' "${full_ci}" "${reason}"
+          printf 'full-ci=%s\n' "${full_ci}" >> "${GITHUB_OUTPUT}"
+
   go-quality:
     name: Go quality and generated artifacts
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 30
     steps:
@@ -275,7 +331,8 @@ jobs:
 
   content-concurrency:
     name: Content and CLI concurrency
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 10
     steps:
@@ -307,19 +364,20 @@ jobs:
 
   go-tests:
     name: Go tests (${{ matrix.lane }})
+    needs: pr-scope
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 105
     # pkg/api (about 6,300 tests) and pkg/storage run on the pure-Go SQLite
     # driver, which the race detector slows past any single job: pkg/api alone
     # needs hours under -race. Every other package runs under -race in one
-    # leg; those two run without it in deterministic shards. On pull requests,
-    # pure-Go test lanes run locally before push and only the Linux browser/PSS
-    # admission lane runs here.
+    # leg; those two run without it in deterministic shards. On pull requests
+    # that pr-scope keeps slim, pure-Go test lanes run locally before push and
+    # only the Linux browser/PSS admission lane runs here.
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"lane":"race"}]' || '[{"lane":"race"},{"lane":"api 1 of 3","package":"./pkg/api","shard":0,"shards":3},{"lane":"api 2 of 3","package":"./pkg/api","shard":1,"shards":3},{"lane":"api 3 of 3","package":"./pkg/api","shard":2,"shards":3},{"lane":"storage","package":"./pkg/storage","shard":0,"shards":1}]') }}
+        include: ${{ fromJSON(needs.pr-scope.outputs.full-ci != 'true' && '[{"lane":"race"}]' || '[{"lane":"race"},{"lane":"api 1 of 3","package":"./pkg/api","shard":0,"shards":3},{"lane":"api 2 of 3","package":"./pkg/api","shard":1,"shards":3},{"lane":"api 3 of 3","package":"./pkg/api","shard":2,"shards":3},{"lane":"storage","package":"./pkg/storage","shard":0,"shards":1}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -335,20 +393,20 @@ jobs:
           cache: true
 
       - name: Setup JDK 21
-        if: matrix.lane != 'race' || github.event_name != 'pull_request'
+        if: matrix.lane != 'race' || needs.pr-scope.outputs.full-ci == 'true'
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Install desktop development headers for script tests
-        if: github.server_url == 'https://github.com' && matrix.lane == 'race' && github.event_name != 'pull_request'
+        if: github.server_url == 'https://github.com' && matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Install gotestsum
-        if: matrix.lane == 'race' && github.event_name != 'pull_request'
+        if: matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'
         run: go install gotest.tools/gotestsum@v1.13.0
 
       - name: Cache Playwright browser runtimes
@@ -409,7 +467,7 @@ jobs:
         run: go test -count=1 -timeout=2m ./pkg/engine -run '^TestParked(Group|Engine)?VUserStackShrinks$'
 
       - name: Run race tests
-        if: matrix.lane == 'race' && github.event_name != 'pull_request'
+        if: matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'
         run: |
           set -euo pipefail
           mkdir -p test-results
@@ -430,7 +488,7 @@ jobs:
         run: scripts/ci/go-test-shard.sh "${TEST_PACKAGE}" "${TEST_SHARD}" "${TEST_SHARDS}" -shuffle=on -count=1 -timeout=40m
 
       - name: Coverage ratchet
-        if: matrix.lane == 'race' && github.event_name != 'pull_request'
+        if: matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'
         # REPORTING ONLY FOR NOW — see the sequence below before removing
         # continue-on-error.
         #
@@ -477,7 +535,7 @@ jobs:
           fi
 
       - name: Upload Go test evidence
-        if: always() && matrix.lane == 'race' && github.event_name != 'pull_request'
+        if: always() && matrix.lane == 'race' && needs.pr-scope.outputs.full-ci == 'true'
         uses: ./.github/actions/upload-artifact
         with:
           name: go-test-evidence
@@ -487,7 +545,8 @@ jobs:
 
   build:
     name: Binary and Java runner build
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 35
     steps:
@@ -546,7 +605,8 @@ jobs:
 
   protocol-tags:
     name: Protocol profile (${{ matrix.profile }})
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 40
     strategy:
@@ -601,7 +661,8 @@ jobs:
 
   dashboard:
     name: Dashboard quality and browser smoke (${{ matrix.profile }})
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     # Each auth profile's workflow regressions run in their own leg; the
     # profile-independent checks run once, on the dev-admin leg. local-auth
@@ -730,7 +791,8 @@ jobs:
 
   deployment-artifacts:
     name: Deployment artifact validation
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     # Full PostgreSQL storage and API suites run sequentially, each with a
     # 35-minute deadline (the API suite alone takes about 20 minutes here), in
@@ -1241,7 +1303,8 @@ jobs:
 
   govulncheck:
     name: Go vulnerability reachability
-    if: github.event_name != 'pull_request'
+    needs: pr-scope
+    if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 30
     steps:
@@ -1349,6 +1412,7 @@ jobs:
     needs:
       - fork-static
       - workflow-policy
+      - pr-scope
       - go-quality
       - go-tests
       - content-concurrency
@@ -1368,16 +1432,17 @@ jobs:
         env:
           IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
           IS_UNTRUSTED_PR: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.id != github.event.repository.id || github.event.pull_request.head.repo.full_name != github.repository) }}
+          PR_FULL_CI: ${{ needs.pr-scope.outputs.full-ci }}
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
 
           full_ci_jobs=(
-            workflow-policy go-quality go-tests content-concurrency build protocol-tags dashboard
+            pr-scope workflow-policy go-quality go-tests content-concurrency build protocol-tags dashboard
             deployment-artifacts containers govulncheck codeql
           )
           pr_env_ci_jobs=(
-            workflow-policy go-tests containers dependency-review codeql
+            pr-scope workflow-policy go-tests containers dependency-review codeql
           )
           pr_local_covered_jobs=(
             go-quality content-concurrency build protocol-tags dashboard deployment-artifacts govulncheck
@@ -1388,6 +1453,11 @@ jobs:
           if [[ "${IS_UNTRUSTED_PR}" == "true" ]]; then
             expected_success=(fork-static)
             expected_skipped=("${full_ci_jobs[@]}" dependency-review ghes-fork-block)
+          elif [[ "${IS_PULL_REQUEST}" == "true" && "${PR_FULL_CI:-}" == "true" ]]; then
+            # Bot-authored or dependency-manifest pull requests: no pre-push
+            # hook vouches for the portable lanes, so every full lane must pass.
+            expected_success=("${full_ci_jobs[@]}" dependency-review)
+            expected_skipped=(fork-static ghes-fork-block)
           elif [[ "${IS_PULL_REQUEST}" == "true" ]]; then
             expected_success=("${pr_env_ci_jobs[@]}")
             expected_skipped=(fork-static ghes-fork-block "${pr_local_covered_jobs[@]}")

@@ -253,7 +253,11 @@ func conditionOperandContainsSensitiveReference(value string) bool {
 		}
 		switch namespace {
 		case "secret":
-			return true
+			// A secret's value is sensitive; one of its plain bound values
+			// ({{secret.NAME:field}}) is shown as evaluated.
+			if isSecretValueExpression(expr) {
+				return true
+			}
 		case "var", "param", "data":
 			if scrub.SensitiveName(name) {
 				return true
