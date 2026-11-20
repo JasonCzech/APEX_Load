@@ -4,7 +4,7 @@
 
 This reference describes the tables the APEX Load controller stores, how they relate, and which domain of the product each one belongs to. It is generated from schema version 92: 165 tables, 1766 columns, 152 foreign key constraints and 125 references the controller maintains without a constraint, where the referenced row may be missing.
 
-Use this page when you plan [backups](ENTERPRISE_PLATFORM_RUNBOOK.md#postgresql-backup-and-restore) and [migrations](ENTERPRISE_PLATFORM_RUNBOOK.md#sqlite-to-postgresql-migration-guide), write reporting queries, or trace a run's records. The API is the supported way to read and change data; change the database directly only when a runbook tells you to.
+Use this page when you plan [backups](ENTERPRISE_PLATFORM_RUNBOOK.md#postgresql-backup-and-restore) and [migrations](ENTERPRISE_PLATFORM_RUNBOOK.md#sqlite-to-postgresql-migration-guide), write reporting queries, or trace a run's records. The API is the supported way to read and change data; change the database directly only when a runbook tells you to. System administrators can read these tables, with secret values withheld, in the [database browser](ADMIN_USER_GUIDE.md#database-browser).
 
 SQLite and PostgreSQL deployments use the same tables and keys. Column types are shown as SQLite declares them. On PostgreSQL, DATETIME columns are TIMESTAMPTZ; the `enabled`, `active`, `shakeout_enabled`, `resource_baseline_enabled`, `baseline_pinned`, `base_missing` and `auto_promote_on_heal` flags are BOOLEAN; and every other INTEGER column, including the remaining 0/1 flags, is BIGINT.
 

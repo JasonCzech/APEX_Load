@@ -1,0 +1,1 @@
+import{t as e}from"./workspace-shared-BA119IN0.js";function t(){try{return e()}catch{return null}}export{t};
