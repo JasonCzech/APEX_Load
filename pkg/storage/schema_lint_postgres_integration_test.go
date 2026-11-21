@@ -11,8 +11,8 @@ import (
 )
 
 // openSchemaLintPostgresStore migrates a fresh PostgreSQL store in a schema of
-// its own, runs the request-path lazy DDL (see schemaLintRunLazySchemaDDL), and
-// skips when no integration database is configured. Run with:
+// its own (boot creates every table and index; there is no request-path DDL
+// since WP0.5) and skips when no integration database is configured. Run with:
 //
 //	APEXLOAD_TEST_POSTGRES_URL='postgres://...' go test -tags postgres_integration \
 //		./pkg/storage -run 'SchemaLint|SchemaCatalog'
@@ -27,7 +27,6 @@ func openSchemaLintPostgresStore(t *testing.T, label string) *PostgresStore {
 		t.Fatalf("open PostgreSQL store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	schemaLintRunLazySchemaDDL(t, store.SQLiteStore)
 	return store
 }
 
@@ -72,7 +71,6 @@ func TestSchemaCatalogPostgresReadsKeysIndexesAndTriggers(t *testing.T) {
 		t.Fatalf("open PostgreSQL store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	schemaLintRunLazySchemaDDL(t, store.SQLiteStore)
 
 	catalog, err := store.LoadSchemaCatalog(context.Background())
 	if err != nil {
