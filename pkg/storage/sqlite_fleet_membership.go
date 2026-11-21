@@ -25,12 +25,29 @@ import (
 //
 // Order matters. Promote first so a metadata-only binding is not lost when the
 // duplicate pass picks a winner, then dedupe, then realign the pointer.
+//
+// Promote and dedupe run once per database (init's step 28) and are skipped
+// only while the unique index on fleet_pool_members(generator_id) exists:
+// with it a duplicate cannot be written again, and no current write path
+// sets a generator_metadata pool pointer without a member row
+// (SaveGeneratorMetadata has no production caller; patchGeneratorMetadata
+// writes both). The realignment stays unconditional because
+// replaceFleetPoolMembersTx adds member rows without updating the pointer.
 func (s *SQLiteStore) consolidateFleetPoolMembership() error {
-	if err := s.promoteGeneratorMetadataMemberships(); err != nil {
+	indexed, err := s.bootHasIndex("idx_fleet_pool_members_generator")
+	if err != nil {
 		return err
 	}
-	if err := s.dedupeFleetPoolMembers(); err != nil {
-		return err
+	if !indexed || s.schemaBackfillPending(backfillFleetPoolMembership) {
+		if err := s.promoteGeneratorMetadataMemberships(); err != nil {
+			return err
+		}
+		if err := s.dedupeFleetPoolMembers(); err != nil {
+			return err
+		}
+		if err := s.recordSchemaBackfill(s.db, backfillFleetPoolMembership); err != nil {
+			return err
+		}
 	}
 	return s.alignGeneratorMetadataPoolPointers()
 }

@@ -716,6 +716,7 @@ func TestGitHubScriptSyncTargetTablesMigrateBackfillAndDeclareForeignKeys(t *tes
 			t.Fatalf("drop %s: %v", table, err)
 		}
 	}
+	asPreQuietBootDatabase(t, store)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -847,6 +848,7 @@ func TestGitHubScriptSyncTargetBackfillRepairsLegacyDuplicateLinksDeterministica
 			t.Fatalf("seed duplicate legacy link %s: %v", legacy.scriptID, err)
 		}
 	}
+	asPreQuietBootDatabase(t, store)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1043,6 +1045,7 @@ func TestGitHubCheckKindMigrationRecoversLegacyCIBacklog(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE github_check_links SET kind = NULL`); err != nil {
 		t.Fatal(err)
 	}
+	asPreQuietBootDatabase(t, store)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}

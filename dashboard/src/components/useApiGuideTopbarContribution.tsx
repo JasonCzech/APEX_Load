@@ -9,6 +9,7 @@ export function useApiGuideTopbarContribution(
   title: string,
   onContentPageChange?: (page: ApiGuideContentPageID) => void,
   includeAdminGuide = false,
+  documentTitle?: string,
 ) {
   const controls = useMemo(() => (
     <ApiGuideTopbarToggle active={active} onContentPageChange={onContentPageChange} includeAdminGuide={includeAdminGuide} />
@@ -17,9 +18,10 @@ export function useApiGuideTopbarContribution(
   const topbarContribution = useMemo(() => ({
     id: 'api-guide-navigation',
     title,
+    ...(documentTitle ? { documentTitle } : {}),
     controls,
     priority: 10,
-  }), [controls, title])
+  }), [controls, documentTitle, title])
 
   useTopbarContribution(topbarContribution)
   return controls

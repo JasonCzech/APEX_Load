@@ -1,11 +1,6 @@
 package storage
 
-import (
-	"database/sql"
-	"errors"
-	"fmt"
-	"strings"
-)
+import "strings"
 
 var scenarioAuthoredColumns = []string{"id", "ref_key", "name", "workload_shape_id", "duration", "start_delay", "scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "assignment_json", "goal_config_json", "runtime_settings_json", "traffic_profile_json", "joint_evidence_json", "telemetry_acceptance_policy_id", "telemetry_budget_policy_id", "created_at", "materialization_key"}
 var scenarioGroupAuthoredColumns = []string{"scenario_id", "sort_order", "name", "script_id", "vusers", "ramp_up", "ramp_down", "start_offset", "stages_json", "iterations", "initialization", "role", "runtime_settings_json", "assignment_json", "transaction_response_time_sla_ms", "parameter_overrides_json"}
@@ -166,112 +161,59 @@ END;`})
 
 // validatePersistedScenarioRevisions never replaces an invalid nonempty nonce.
 // Missing values may only be minted by the controlled initialization phase.
-func validatePersistedScenarioRevisions(tx *storeTx, allowMissing bool) error {
+// With allowMissing it reports whether any stored nonce is empty.
+func validatePersistedScenarioRevisions(tx revisionQuerier, allowMissing bool) (missing bool, err error) {
 	rows, err := tx.Query(`SELECT COALESCE(content_revision, '') FROM scenarios`)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var value string
 		if err := rows.Scan(&value); err != nil {
-			return err
+			return false, err
 		}
 		if allowMissing && value == "" {
+			missing = true
 			continue
 		}
 		if !ValidScenarioContentRevision(value) {
-			return ErrScenarioAuthoringUnavailable
+			return false, ErrScenarioAuthoringUnavailable
 		}
 	}
-	return rows.Err()
+	return missing, rows.Err()
 }
 
+// validateScenarioRevisionInitialization is one SELECT, which reads a
+// consistent snapshot on its own; it needs no transaction around it.
 func (s *SQLiteStore) validateScenarioRevisionInitialization() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := validatePersistedScenarioRevisions(tx, true); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := validatePersistedScenarioRevisions(s.db, true)
+	return err
 }
 
 // ensureScenarioContentRevisionTracking installs immediate per-resource tracking
 // in one transaction before release38 publication. It repairs the complete
 // repository-owned trigger/function shape, not just a same-name existence test.
 func (s *SQLiteStore) ensureScenarioContentRevisionTracking() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
+	tracking := contentRevisionTracking{
+		label:      "scenario",
+		lockSQL:    `SELECT pg_advisory_xact_lock(7241801551050296664)`,
+		reserveSQL: `UPDATE scenarios SET content_revision=content_revision WHERE 1=0`,
+		validate:   validatePersistedScenarioRevisions,
+		mintSQL:    `UPDATE scenarios SET content_revision=` + scenarioRevisionMintSQL(s.db.dialect) + ` WHERE content_revision IS NULL OR content_revision=''`,
 	}
-	defer tx.Rollback()
-	if tx.dialect == storeDialectPostgres {
-		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(7241801551050296664)`); err != nil {
-			return err
-		}
-		functions := postgresScenarioRevisionFunctions()
-		for _, function := range functions {
-			query := postgresScenarioRevisionFunctionSQL(function)
-			if _, err := tx.Exec(query); err != nil {
-				return fmt.Errorf("install scenario content function: %w", err)
-			}
-			var installed bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_proc WHERE oid=to_regprocedure(?) AND prosrc=? AND prorettype='trigger'::regtype AND prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql') AND pronargs=0 AND prokind='f' AND NOT proretset AND NOT prosecdef AND NOT proisstrict AND provolatile='v' AND proparallel='u' AND proconfig IS NULL)`, function.name+"()", function.body).Scan(&installed); err != nil {
-				return err
-			}
-			if !installed {
-				return fmt.Errorf("scenario content function shape unavailable")
-			}
-		}
-		triggers := postgresScenarioRevisionTriggers()
-		for _, trigger := range triggers {
-			var installed bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname=? AND NOT tgisinternal AND tgparentid=0 AND tgconstraint=0 AND tgfoid=to_regprocedure(?) AND tgtype=? AND tgenabled='O' AND NOT tgdeferrable AND NOT tginitdeferred AND tgnargs=0 AND tgattr=''::int2vector AND tgqual IS NULL AND tgoldtable IS NULL AND tgnewtable IS NULL)`, trigger.table, trigger.name, trigger.function+"()", trigger.kind).Scan(&installed); err != nil {
-				return err
-			}
-			if !installed {
-				if _, err := tx.Exec(`DROP TRIGGER IF EXISTS ` + trigger.name + ` ON ` + trigger.table); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(postgresScenarioRevisionTriggerSQL(trigger)); err != nil {
-					return err
-				}
-			}
-		}
-	} else {
-		if _, err := tx.Exec(`UPDATE scenarios SET content_revision=content_revision WHERE 1=0`); err != nil {
-			return err
-		}
-		for _, trigger := range sqliteScenarioRevisionTriggers() {
-			var query string
-			err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?`, trigger.name).Scan(&query)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if query == trigger.sql {
-				continue
-			}
-			if _, err := tx.Exec(`DROP TRIGGER IF EXISTS ` + trigger.name); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(trigger.sql); err != nil {
-				return fmt.Errorf("install scenario content trigger: %w", err)
-			}
-		}
+	for _, function := range postgresScenarioRevisionFunctions() {
+		tracking.functions = append(tracking.functions, contentRevisionFunction{name: function.name, body: function.body, sql: postgresScenarioRevisionFunctionSQL(function)})
 	}
-	if err := validatePersistedScenarioRevisions(tx, true); err != nil {
-		return err
+	for _, trigger := range postgresScenarioRevisionTriggers() {
+		tracking.postgresTriggers = append(tracking.postgresTriggers, contentRevisionPostgresTrigger{
+			name: trigger.name, table: trigger.table, function: trigger.function, kind: trigger.kind, sql: postgresScenarioRevisionTriggerSQL(trigger),
+		})
 	}
-	if _, err := tx.Exec(`UPDATE scenarios SET content_revision=` + scenarioRevisionMintSQL(tx.dialect) + ` WHERE content_revision IS NULL OR content_revision=''`); err != nil {
-		return err
+	for _, trigger := range sqliteScenarioRevisionTriggers() {
+		tracking.sqliteTriggers = append(tracking.sqliteTriggers, contentRevisionSQLiteTrigger{name: trigger.name, sql: trigger.sql})
 	}
-	if err := validatePersistedScenarioRevisions(tx, false); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.ensureContentRevisionTracking(tracking)
 }
 
 type postgresScenarioRevisionTrigger struct {

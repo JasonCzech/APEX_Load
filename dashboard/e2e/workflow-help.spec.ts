@@ -721,3 +721,83 @@ test('API reference examples match real handlers and remain usable at narrow wid
   await expect(listCard).toContainText('No request body is declared')
   await expect(listCard.locator('pre[aria-label="Example body"]')).toContainText('"scripts": []')
 })
+
+test('Help right rail, Swagger filters, sidebar scroll persistence, EntityDiagram pills, and parity drawer pass axe checks', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/#/docs?guide=user-guide&article=scenarios')
+  await expect(page.getByRole('heading', { name: 'Model load', exact: true })).toBeAttached()
+
+  // Single "On this page" landmark lives in the desktop right rail
+  await expect(page.locator('nav[aria-label="On this page"]')).toHaveCount(1)
+  const rail = page.getByTestId('help-right-rail')
+  await expect(rail.getByRole('navigation', { name: 'On this page' })).toBeVisible()
+  await rail.getByRole('tab', { name: 'Context & tools' }).click()
+  await expect(rail.getByRole('heading', { name: 'Article details' })).toBeVisible()
+
+  // Collapsing and restoring the companion panel keeps focus management and single TOC ownership
+  await rail.getByRole('button', { name: 'Collapse help companion panel' }).click()
+  await expect(page.locator('nav[aria-label="On this page"]')).toHaveCount(1)
+  const restoreBtn = page.getByRole('button', { name: 'Expand help companion panel' })
+  await expect(restoreBtn).toBeVisible()
+  await restoreBtn.click()
+  await expect(rail).toBeVisible()
+
+  // Narrow viewport stacks cleanly with zero horizontal overflow
+  await page.setViewportSize({ width: 800, height: 900 })
+  await expect(page.locator('nav[aria-label="On this page"]')).toHaveCount(1)
+  expect(await page.locator('.help-workspace').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+
+  // Sidebar preserves scroll offset across article switches on User Guide
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/#/docs?guide=user-guide&article=scenarios')
+  const sidebar = page.locator('.help-sidebar')
+  await expect(sidebar).toBeVisible()
+  await expect.poll(async () => sidebar.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await sidebar.evaluate(el => { el.scrollTop = 180 })
+  await sidebar.getByRole('link', { name: 'Runtime settings support', exact: true }).click()
+  await expect(page).toHaveURL(/article=runtime/)
+  expect(await sidebar.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+
+  // Swagger collapsed search disclosure, method pills, Clear filters, Expand visible, rail jump, and workflow guide link
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/#/swagger')
+  await expect(page.locator('#help-search')).toBeHidden()
+  const searchDisclosure = page.getByRole('button', { name: 'Search all help articles', exact: true })
+  await searchDisclosure.click()
+  await expect(page.locator('#help-search')).toBeVisible()
+  await page.getByRole('button', { name: 'Hide help search', exact: true }).click()
+  await expect(page.locator('#help-search')).toBeHidden()
+
+  const methodGroup = page.getByRole('group', { name: 'Filter by HTTP method' })
+  await methodGroup.getByRole('button', { name: 'POST', exact: true }).click()
+  await expect(page).toHaveURL(/method=POST/)
+  const swaggerRail = page.getByTestId('help-right-rail')
+  await swaggerRail.getByRole('tab', { name: /Categories/ }).click()
+  await swaggerRail.locator('.help-rail-category-btn', { hasText: 'Analytics & Root Cause' }).click()
+  await expect(page).toHaveURL(/category=Analytics/)
+  await page.getByRole('button', { name: 'Expand visible', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Collapse all', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await expect(page).toHaveURL(/#\/swagger$/)
+  await page.getByRole('link', { name: 'API workflow examples', exact: true }).click()
+  await expect(page).toHaveURL(/article=api-workflows/)
+
+  // EntityDiagram keyboard highlight pills + Escape clear on Data model
+  await page.goto('/#/docs?guide=admin-guide&article=data-model')
+  const firstFigure = page.locator('figure.entity-diagram').first()
+  const legend = firstFigure.getByRole('group', { name: 'Highlight entity relationships' })
+  const testsPill = legend.getByRole('button', { name: 'tests', exact: true })
+  await testsPill.click()
+  await expect(testsPill).toHaveAttribute('aria-pressed', 'true')
+  await expect(firstFigure.locator('.entity-diagram-edges path.is-active')).toHaveCount(9)
+  await testsPill.press('Escape')
+  await expect(testsPill).toHaveAttribute('aria-pressed', 'false')
+  await expect(firstFigure.locator('.entity-diagram-edges path.is-active')).toHaveCount(0)
+
+  // Administration embedded CloudTest parity drawer + WCAG AA axe audit
+  await page.goto('/#/docs?guide=admin-guide&article=administration')
+  await page.locator('details.help-embedded-reference > summary').click()
+  await expect(page.getByLabel('Find capability')).toBeVisible()
+  const adminViolations = await page.evaluate(async () => (await (window as typeof window & { axe: typeof axe }).axe.run('.help-workspace', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })).violations)
+  expect(adminViolations).toEqual([])
+})

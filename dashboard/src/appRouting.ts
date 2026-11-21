@@ -1,5 +1,5 @@
 import { isAccessView, type AccessView } from './components/accessDestinations'
-import { API_GUIDE_DEFAULT_PAGE, isApiGuideContentPageID, type ApiGuideContentPageID } from './apiGuideNavigation'
+import { API_GUIDE_DEFAULT_PAGE, isApiGuideContentPageID, type ApiGuideContentPageID } from './apiGuideRouteIds'
 import type { NavPage } from './components/Sidebar'
 import { isScriptImportLauncher, isScriptImportMode, LEGACY_IMPORT_ROUTE_LAUNCHER } from './scriptImportLaunchers'
 import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, sanitizeReturnToOrigin, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
@@ -30,7 +30,7 @@ export type AppView = AppWorkspaceScope & (
   // with its method) and an unsaved draft (draft, which a reload cannot
   // restore and so opens the builder).
   | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod }
-  | { page: 'swagger'; search?: string }
+  | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
 )
@@ -406,7 +406,17 @@ export function parseAppViewFromHash(hash: string): AppView {
   }
 
   if (page === 'swagger') {
-    return { page: 'swagger', ...(params.get('search') ? { search: params.get('search')!.slice(0, 240) } : {}), ...workspaceScope }
+    const search = params.get('search')?.slice(0, 240)
+    const category = params.get('category')?.slice(0, 80)
+    const method = params.get('method')?.toUpperCase()
+    return {
+      page: 'swagger',
+      ...(search ? { search } : {}),
+      ...(category && category !== 'all' ? { category } : {}),
+      ...(method && /^(GET|POST|PUT|PATCH|DELETE)$/.test(method) ? { method } : {}),
+      ...(params.get('access') === 'my' ? { access: 'my' as const } : {}),
+      ...workspaceScope,
+    }
   }
 
   // The former repository-sourced API guide: old bookmarks open its article
@@ -607,6 +617,9 @@ export function viewToLocationHash(view: AppView): string {
   if (view.page === 'swagger') {
     const params = new URLSearchParams()
     if (view.search) params.set('search', view.search)
+    if (view.category) params.set('category', view.category)
+    if (view.method) params.set('method', view.method)
+    if (view.access === 'my') params.set('access', 'my')
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/swagger?${query}` : '#/swagger'

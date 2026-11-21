@@ -31,56 +31,28 @@ func (s *SQLiteStore) ensureSchedulerContentRevisionTracking() error {
 	}
 	tables := schedulerContentRevisionTables()
 	if s.db.dialect == storeDialectPostgres {
-		// PostgreSQL constraint triggers are replaced in one DDL transaction so
-		// concurrent writers always observe either the old complete trigger set or
-		// the new one. In particular, never drop/create them in separate commits.
-		tx, err := s.db.Begin()
-		if err != nil {
-			return fmt.Errorf("begin scheduler content trigger migration: %w", err)
-		}
-		defer tx.Rollback()
-		// Serialize only this schema migration across HA replicas. Without the
-		// advisory lock, replicas that all observed the legacy trigger could each
-		// take ACCESS EXCLUSIVE table locks to repeat the same replacement.
-		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(7241801551050296661)`); err != nil {
-			return fmt.Errorf("lock scheduler content trigger migration: %w", err)
-		}
-		if _, err := tx.Exec(postgresSchedulerContentRevisionFunctionSQL()); err != nil {
-			return fmt.Errorf("create scheduler content revision function: %w", err)
-		}
-		for _, table := range tables {
-			trigger := "apexload_scheduler_content_" + table
-			installed, err := postgresSchedulerContentTriggerInstalled(tx, trigger, table)
-			if err != nil {
-				return fmt.Errorf("inspect scheduler content trigger for %s: %w", table, err)
-			}
-			if installed {
-				continue
-			}
-			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trigger + " ON " + table); err != nil {
-				return fmt.Errorf("replace scheduler content trigger for %s: %w", table, err)
-			}
-			if _, err := tx.Exec(postgresSchedulerContentTriggerSQL(trigger, table)); err != nil {
-				return fmt.Errorf("create scheduler content trigger for %s: %w", table, err)
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit scheduler content trigger migration: %w", err)
-		}
-		return nil
+		return s.ensurePostgresDeferredRevisionTracking(postgresDeferredRevisionTracking{
+			label:       "scheduler content",
+			lockSQL:     `SELECT pg_advisory_xact_lock(7241801551050296661)`,
+			function:    "apexload_bump_scheduler_content_revision()",
+			functionSQL: postgresSchedulerContentRevisionFunctionSQL(),
+			probeSQL:    postgresSchedulerContentTriggerProbeSQL(),
+			tables:      tables,
+			triggerName: func(table string) string { return "apexload_scheduler_content_" + table },
+			triggerSQL:  postgresSchedulerContentTriggerSQL,
+		})
 	}
 
+	triggers := make([]sqliteNamedTrigger, 0, len(tables)*3)
 	for _, table := range tables {
 		for _, operation := range []string{"INSERT", "UPDATE", "DELETE"} {
 			trigger := "apexload_scheduler_content_" + table + "_" + operation
 			query := "CREATE TRIGGER IF NOT EXISTS " + trigger + " AFTER " + operation + " ON " + table +
 				" BEGIN UPDATE scheduler_content_revision SET revision = revision + 1 WHERE id = 1; END"
-			if _, err := s.db.Exec(query); err != nil {
-				return fmt.Errorf("create scheduler content trigger for %s %s: %w", table, operation, err)
-			}
+			triggers = append(triggers, sqliteNamedTrigger{name: trigger, table: table, operation: operation, sql: query})
 		}
 	}
-	return nil
+	return s.ensureSQLiteRevisionTriggers("scheduler content", triggers)
 }
 
 func schedulerContentRevisionTables() []string {
@@ -88,15 +60,6 @@ func schedulerContentRevisionTables() []string {
 }
 
 const postgresSchedulerContentTriggerType = 1 | 4 | 8 | 16 // ROW | INSERT | DELETE | UPDATE
-
-func postgresSchedulerContentTriggerInstalled(tx *storeTx, trigger, table string) (bool, error) {
-	if tx == nil {
-		return false, nil
-	}
-	var installed bool
-	err := tx.QueryRow(postgresSchedulerContentTriggerProbeSQL(), table, trigger, postgresSchedulerContentTriggerType).Scan(&installed)
-	return installed, err
-}
 
 func postgresSchedulerContentTriggerProbeSQL() string {
 	// Validate the complete repository-owned shape. Merely finding a same-name
