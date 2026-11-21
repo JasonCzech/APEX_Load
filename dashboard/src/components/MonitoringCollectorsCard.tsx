@@ -89,7 +89,17 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
   const [metricsLoading, setMetricsLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [copiedTokenValue, setCopiedTokenValue] = useState<string | null>(null)
+  const [confirmCloseUncopied, setConfirmCloseUncopied] = useState(false)
   const [copyError, setCopyError] = useState<string | null>(null)
+  const [createNameDirty, setCreateNameDirty] = useState(false)
+  const [createNameTouched, setCreateNameTouched] = useState(false)
+  const [createSubmitAttempted, setCreateSubmitAttempted] = useState(false)
+  const [editNameDirty, setEditNameDirty] = useState(false)
+  const [editNameTouched, setEditNameTouched] = useState(false)
+  const [editSubmitAttempted, setEditSubmitAttempted] = useState(false)
+  const copiedTimerRef = useRef<number | null>(null)
+  const prevConfirmCloseUncopiedRef = useRef(false)
   const scopeRef = useRef({ projectId, generation: 0 })
   const loadGenerationRef = useRef(0)
   if (scopeRef.current.projectId !== projectId) {
@@ -99,10 +109,21 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
     scopeRef.current.projectId === scope.projectId && scopeRef.current.generation === scope.generation
   ), [])
   const createDialogRef = useRef<HTMLDivElement>(null)
+  const createNameInputRef = useRef<HTMLInputElement>(null)
   const editDialogRef = useRef<HTMLDivElement>(null)
+  const editNameInputRef = useRef<HTMLInputElement>(null)
   const tokenDialogRef = useRef<HTMLDivElement>(null)
+  const tokenCopyButtonRef = useRef<HTMLButtonElement>(null)
+  const tokenKeepOpenButtonRef = useRef<HTMLButtonElement>(null)
+  const tokenDoneButtonRef = useRef<HTMLButtonElement>(null)
   const metricsDialogRef = useRef<HTMLDivElement>(null)
-  const resetCreate = useCallback(() => setCreateForm({ name: '', description: '', packs: '' }), [])
+  const hasCopiedToken = Boolean(oneTimeToken && copiedTokenValue === oneTimeToken.token)
+  const resetCreate = useCallback(() => {
+    setCreateForm({ name: '', description: '', packs: '' })
+    setCreateNameDirty(false)
+    setCreateNameTouched(false)
+    setCreateSubmitAttempted(false)
+  }, [])
   const discardCreate = useCallback(() => {
     setShowCreate(false)
     resetCreate()
@@ -110,16 +131,31 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
   }, [resetCreate])
   const discardEdit = useCallback(() => {
     setEdit(null)
+    setEditNameDirty(false)
+    setEditNameTouched(false)
+    setEditSubmitAttempted(false)
     setError(null)
   }, [])
   const closeCreate = useCallback(() => runGuarded(discardCreate), [discardCreate, runGuarded])
   const closeEdit = useCallback(() => runGuarded(discardEdit), [discardEdit, runGuarded])
-  const closeToken = useCallback(() => setOneTimeToken(null), [])
+  const requestCloseToken = useCallback(() => {
+    if (!oneTimeToken) return
+    if (hasCopiedToken) {
+      setConfirmCloseUncopied(false)
+      setOneTimeToken(null)
+      return
+    }
+    setConfirmCloseUncopied(true)
+  }, [hasCopiedToken, oneTimeToken])
+  const forceCloseToken = useCallback(() => {
+    setConfirmCloseUncopied(false)
+    setOneTimeToken(null)
+  }, [])
   const closeMetrics = useCallback(() => { metricsGenerationRef.current += 1; setMetrics(null); setMetricsError(null); setMetricsLoading(false) }, [])
 
-  useModalDialog({ dialogRef: createDialogRef, enabled: showCreate, onClose: busy ? undefined : closeCreate })
-  useModalDialog({ dialogRef: editDialogRef, enabled: Boolean(edit), onClose: busy ? undefined : closeEdit })
-  useModalDialog({ dialogRef: tokenDialogRef, enabled: Boolean(oneTimeToken), onClose: closeToken })
+  useModalDialog({ dialogRef: createDialogRef, enabled: showCreate, initialFocusRef: createNameInputRef, onClose: busy ? undefined : closeCreate })
+  useModalDialog({ dialogRef: editDialogRef, enabled: Boolean(edit), initialFocusRef: editNameInputRef, onClose: busy ? undefined : closeEdit })
+  useModalDialog({ dialogRef: tokenDialogRef, enabled: Boolean(oneTimeToken), initialFocusRef: tokenCopyButtonRef, onClose: requestCloseToken })
   useModalDialog({ dialogRef: metricsDialogRef, enabled: Boolean(metrics), onClose: closeMetrics })
 
   useLayoutEffect(() => {
@@ -135,19 +171,53 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
     setError(null)
     setShowCreate(false)
     setCreateForm({ name: '', description: '', packs: '' })
+    setCreateNameDirty(false)
+    setCreateNameTouched(false)
+    setCreateSubmitAttempted(false)
     setEdit(null)
+    setEditNameDirty(false)
+    setEditNameTouched(false)
+    setEditSubmitAttempted(false)
     setDeleteTarget(null)
     setOneTimeToken(null)
     setMetrics(null)
     setBusy(false)
     setCopied(false)
+    setCopiedTokenValue(null)
+    setConfirmCloseUncopied(false)
     setCopyError(null)
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = null
+    }
   }, [projectId])
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+  }, [])
 
   useEffect(() => {
     setCopied(false)
+    setCopiedTokenValue(null)
+    prevConfirmCloseUncopiedRef.current = false
+    setConfirmCloseUncopied(false)
     setCopyError(null)
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = null
+    }
   }, [oneTimeToken?.token])
+
+  useEffect(() => {
+    const prev = prevConfirmCloseUncopiedRef.current
+    prevConfirmCloseUncopiedRef.current = confirmCloseUncopied
+    if (!oneTimeToken) return
+    if (!prev && confirmCloseUncopied) {
+      tokenKeepOpenButtonRef.current?.focus()
+    } else if (prev && !confirmCloseUncopied) {
+      tokenDoneButtonRef.current?.focus()
+    }
+  }, [confirmCloseUncopied, oneTimeToken])
 
   const load = useCallback(async () => {
     const scope = { ...scopeRef.current }
@@ -202,6 +272,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
   }, [collectorOffline, collectorOnline, collectorPending, collectorStale, collectorTotal, initialLoading, listError, noProject])
 
   const submitCreate = useCallback(async (): Promise<boolean> => {
+    setCreateSubmitAttempted(true)
     if (!projectId || !createForm.name.trim()) return false
     const scope = { ...scopeRef.current }
     setBusy(true)
@@ -230,12 +301,14 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
 
   const submitEdit = useCallback(async (): Promise<boolean> => {
     if (!edit) return false
+    setEditSubmitAttempted(true)
+    if (!edit.name.trim()) return false
     const scope = { ...scopeRef.current }
     setBusy(true)
     setError(null)
     try {
       const saved = await api.patchCollector(edit.id, {
-        name: edit.name.trim() || undefined,
+        name: edit.name.trim(),
         description: edit.description,
         health: edit.health,
         allowed_metric_packs: textToPacks(edit.packs),
@@ -243,6 +316,9 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
 			if (!isCurrentScope(scope)) return false
 			setCollectors(current => current.map(collector => collector.id === saved.id ? saved : collector))
       setEdit(null)
+      setEditNameDirty(false)
+      setEditNameTouched(false)
+      setEditSubmitAttempted(false)
       await load()
 			return true
     } catch (err) {
@@ -332,14 +408,21 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
     setCopyError(null)
     if (await copyTextToClipboard(oneTimeToken.token)) {
       setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
+      setCopiedTokenValue(oneTimeToken.token)
+      setConfirmCloseUncopied(false)
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null
+        setCopied(false)
+      }, 1500)
       return
     }
     setCopied(false)
     setCopyError('Copy unavailable. Select the token and copy it manually.')
   }, [oneTimeToken])
 
-  const createValid = useMemo(() => Boolean(projectId && createForm.name.trim()), [projectId, createForm.name])
+  const createNameError = (createNameTouched || createSubmitAttempted) && !createForm.name.trim() ? 'Collector name is required.' : ''
+  const editNameError = edit && (editNameTouched || editSubmitAttempted) && !edit.name.trim() ? 'Collector name is required.' : ''
 	const createDirty = showCreate && Boolean(createForm.name.trim() || createForm.description.trim() || createForm.packs.trim())
 	const editDirty = Boolean(edit && editSnapshot(edit) !== edit.baseline)
 	const draftDirty = createDirty || editDirty
@@ -434,6 +517,9 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
                           health: collector.health,
                           packs: packsToText(collector.allowed_metric_packs),
 										}
+										setEditNameDirty(false)
+										setEditNameTouched(false)
+										setEditSubmitAttempted(false)
 										setEdit({ ...fields, baseline: editSnapshot(fields) })
 									}}
                     >
@@ -455,65 +541,108 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
 
       {/* Register modal */}
       {showCreate && (
-        <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(closeCreate)}>
+        <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(() => { if (!busy) closeCreate() })}>
           <div ref={createDialogRef} className="pp-modal" role="dialog" aria-modal="true" aria-labelledby="collector-create-dialog-title">
             <div className="pp-modal-header">
               <h3 id="collector-create-dialog-title">Register Monitoring Collector</h3>
-								<button type="button" className="btn btn-ghost btn-sm" onClick={closeCreate} disabled={busy}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={closeCreate} disabled={busy}>
                 Close
               </button>
             </div>
-            <div className="pp-modal-form">
-              <label className="pp-field">
-                <span>Name</span>
-                <input
-                  value={createForm.name}
-                  onChange={e => setCreateForm(f => ({ ...f, name: e.target.value }))}
-                  placeholder="e.g. edge-eu-collector"
-                />
-              </label>
-              <label className="pp-field">
-                <span>Description</span>
-                <input
-                  value={createForm.description}
-                  onChange={e => setCreateForm(f => ({ ...f, description: e.target.value }))}
-                  placeholder="Optional"
-                />
-              </label>
-              <MetricPackPicker value={createForm.packs} onChange={packs => setCreateForm(form => ({ ...form, packs }))} />
-            </div>
-            <div className="pp-modal-actions">
-								<button type="button" className="btn btn-secondary" onClick={closeCreate} disabled={busy}>
-                Cancel
-              </button>
-              <button type="button" className="btn btn-primary" disabled={!createValid || busy} onClick={() => void submitCreate()}>
-                {busy ? 'Registering…' : 'Register'}
-              </button>
-            </div>
+            <form
+              noValidate
+              onSubmit={event => {
+                event.preventDefault()
+                setCreateSubmitAttempted(true)
+                if (!createForm.name.trim()) {
+                  createNameInputRef.current?.focus()
+                  return
+                }
+                if (!busy) void submitCreate()
+              }}
+            >
+              <div className="pp-modal-form">
+                <label className="pp-field">
+                  <span>Name</span>
+                  <input
+                    ref={createNameInputRef}
+                    value={createForm.name}
+                    aria-invalid={Boolean(createNameError) || undefined}
+                    aria-describedby={createNameError ? 'collector-create-name-error' : undefined}
+                    onBlur={() => { if (createNameDirty) setCreateNameTouched(true) }}
+                    onChange={e => {
+                      setCreateNameDirty(true)
+                      setCreateForm(f => ({ ...f, name: e.target.value }))
+                    }}
+                    placeholder="e.g. edge-eu-collector"
+                  />
+                  {createNameError && <span id="collector-create-name-error" className="pp-field-error" role="alert">{createNameError}</span>}
+                </label>
+                <label className="pp-field">
+                  <span>Description</span>
+                  <input
+                    value={createForm.description}
+                    onChange={e => setCreateForm(f => ({ ...f, description: e.target.value }))}
+                    placeholder="Optional"
+                  />
+                </label>
+                <MetricPackPicker value={createForm.packs} onChange={packs => setCreateForm(form => ({ ...form, packs }))} />
+              </div>
+              <div className="pp-modal-actions">
+                <button type="button" className="btn btn-secondary" onClick={closeCreate} disabled={busy}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  {busy ? 'Registering…' : 'Register'}
+                </button>
+              </div>
+            </form>
           </div>
         </div></DialogLayer>
       )}
 
       {/* Edit modal */}
       {edit && (
-        <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(closeEdit)}>
+        <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(() => { if (!busy) closeEdit() })}>
           <div ref={editDialogRef} className="pp-modal" role="dialog" aria-modal="true" aria-labelledby="collector-edit-dialog-title">
             <div className="pp-modal-header">
               <h3 id="collector-edit-dialog-title">Edit Collector</h3>
-								<button type="button" className="btn btn-ghost btn-sm" onClick={closeEdit} disabled={busy}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={closeEdit} disabled={busy}>
                 Close
               </button>
             </div>
-            <div className="pp-modal-form">
-              <label className="pp-field">
-                <span>Name</span>
-                <input value={edit.name} onChange={e => setEdit(s => (s ? { ...s, name: e.target.value } : s))} />
-              </label>
-              <label className="pp-field">
-                <span>Description</span>
-                <input value={edit.description} onChange={e => setEdit(s => (s ? { ...s, description: e.target.value } : s))} />
-              </label>
-              <div className="pp-field-row">
+            <form
+              noValidate
+              onSubmit={event => {
+                event.preventDefault()
+                setEditSubmitAttempted(true)
+                if (!edit.name.trim()) {
+                  editNameInputRef.current?.focus()
+                  return
+                }
+                if (!busy) void submitEdit()
+              }}
+            >
+              <div className="pp-modal-form">
+                <label className="pp-field">
+                  <span>Name</span>
+                  <input
+                    ref={editNameInputRef}
+                    value={edit.name}
+                    aria-invalid={Boolean(editNameError) || undefined}
+                    aria-describedby={editNameError ? 'collector-edit-name-error' : undefined}
+                    onBlur={() => { if (editNameDirty) setEditNameTouched(true) }}
+                    onChange={e => {
+                      setEditNameDirty(true)
+                      setEdit(s => (s ? { ...s, name: e.target.value } : s))
+                    }}
+                  />
+                  {editNameError && <span id="collector-edit-name-error" className="pp-field-error" role="alert">{editNameError}</span>}
+                </label>
+                <label className="pp-field">
+                  <span>Description</span>
+                  <input value={edit.description} onChange={e => setEdit(s => (s ? { ...s, description: e.target.value } : s))} />
+                </label>
                 <label className="pp-field">
                   <span>Manual status override</span>
                   <small>Normally set by the collector’s heartbeat. Override only to record a known outage.</small>
@@ -525,26 +654,26 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
                 </label>
                 <MetricPackPicker value={edit.packs} onChange={packs => setEdit(form => form ? { ...form, packs } : form)} />
               </div>
-            </div>
-            <div className="pp-modal-actions">
-								<button type="button" className="btn btn-secondary" onClick={closeEdit} disabled={busy}>
-                Cancel
-              </button>
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submitEdit()}>
-                {busy ? 'Saving…' : 'Save'}
-              </button>
-            </div>
+              <div className="pp-modal-actions">
+                <button type="button" className="btn btn-secondary" onClick={closeEdit} disabled={busy}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  {busy ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </form>
           </div>
         </div></DialogLayer>
       )}
 
       {/* One-time token reveal */}
       {oneTimeToken && (
-        <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(closeToken)}>
+        <DialogLayer><div className="pp-modal-overlay" {...dialogBackdropProps(requestCloseToken)}>
           <div ref={tokenDialogRef} className="pp-modal" role="dialog" aria-modal="true" aria-labelledby="collector-token-dialog-title">
             <div className="pp-modal-header">
               <h3 id="collector-token-dialog-title">Collector token for “{oneTimeToken.name}”</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={closeToken}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={requestCloseToken}>
                 Close
               </button>
             </div>
@@ -553,16 +682,32 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
               <p>Collector ID: <code>{oneTimeToken.id}</code></p>
               <div className="pp-token-value">
                 <code>{oneTimeToken.token}</code>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyToken()}>
+                <button ref={tokenCopyButtonRef} type="button" className="btn btn-secondary btn-sm" onClick={() => void copyToken()}>
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
               {copyError && <span className="setting-error" role="alert">{copyError}</span>}
+              {confirmCloseUncopied && (
+                <div className="pp-error" role="alert">
+                  You haven&apos;t copied this token yet. It cannot be retrieved after closing.
+                </div>
+              )}
             </div>
             <div className="pp-modal-actions">
-              <button type="button" className="btn btn-primary" onClick={closeToken}>
-                Done
-              </button>
+              {confirmCloseUncopied ? (
+                <>
+                  <button ref={tokenKeepOpenButtonRef} type="button" className="btn btn-secondary" onClick={() => setConfirmCloseUncopied(false)}>
+                    Keep open
+                  </button>
+                  <button type="button" className="btn btn-danger" onClick={forceCloseToken}>
+                    Close without copying
+                  </button>
+                </>
+              ) : (
+                <button ref={tokenDoneButtonRef} type="button" className="btn btn-primary" onClick={requestCloseToken}>
+                  Done
+                </button>
+              )}
             </div>
           </div>
         </div></DialogLayer>

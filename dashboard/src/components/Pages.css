@@ -4338,7 +4338,13 @@
 
 .telemetry-modal {
   max-width: 880px;
+  max-height: calc(100dvh - 40px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
+.ux-dialog-layer .telemetry-modal { overflow: hidden; }
+.telemetry-modal > :not(.telemetry-modal-body) { flex-shrink: 0; }
 
 .telemetry-modal-header {
   align-items: flex-start;
@@ -4352,7 +4358,8 @@
 }
 
 .telemetry-modal-body {
-  max-height: min(70vh, 720px);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
 }
 

@@ -393,4 +393,189 @@ describe('MonitoringCollectorsCard', () => {
 			vi.useRealTimers()
 		}
 	})
+
+	it('autofocuses Copy, guards uncopied dismissal, preserves focus transitions, and closes cleanly once copied', async () => {
+		collectorsApiMock.listCollectors.mockResolvedValue({ collectors: [collector({ name: 'edge-eu' })], count: 1 })
+		collectorsApiMock.rotateCollectorToken.mockResolvedValue({ token: 'secret-once-token' })
+		const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined)
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: { writeText },
+		})
+		Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => false) })
+
+		await act(async () => { root.render(<MonitoringCollectorsCard projectId="proj-a" canManage />) })
+		await flush()
+
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Rotate token')?.click()
+		})
+		await flush()
+		await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)) })
+
+		const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+		expect(dialog).not.toBeNull()
+		const copyBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Copy')
+		expect(document.activeElement).toBe(copyBtn)
+
+		// Failed copy still keeps uncopied dismissal guard active
+		await act(async () => { copyBtn?.click() })
+		await flush()
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain('Select the token and copy it manually')
+
+		// Header Close, backdrop click, and Escape all guard uncopied dismissal and move focus to Keep open
+		const backdrop = container.querySelector<HTMLElement>('.pp-modal-overlay')!
+		await act(async () => {
+			backdrop.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+			backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+		})
+		expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+		const keepOpenAfterBackdrop = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Keep open')
+		expect(keepOpenAfterBackdrop).toBeDefined()
+		expect(document.activeElement).toBe(keepOpenAfterBackdrop)
+		expect(container.textContent).toContain("You haven't copied this token yet. It cannot be retrieved after closing.")
+
+		// Keep open returns focus to Done (not document.body)
+		await act(async () => { keepOpenAfterBackdrop?.click() })
+		const doneBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Done')
+		expect(document.activeElement).toBe(doneBtn)
+
+		// Header Close also guards uncopied token -> Escape still blocked until Close without copying
+		const headerCloseBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-header button')).find(b => b.textContent === 'Close')
+		await act(async () => { headerCloseBtn?.click() })
+		await act(async () => {
+			document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+		})
+		expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+		const closeUncopiedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Close without copying')
+		await act(async () => { closeUncopiedBtn?.click() })
+		expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+		// Open again, copy succeeds, advance fake timer past 1500ms label reset, then Done closes cleanly
+		collectorsApiMock.rotateCollectorToken.mockResolvedValue({ token: 'secret-second-token' })
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Rotate token')?.click()
+		})
+		await flush()
+		vi.useFakeTimers()
+		try {
+			await act(async () => {
+				Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Copy')?.click()
+				await Promise.resolve()
+			})
+			expect(writeText).toHaveBeenLastCalledWith('secret-second-token')
+			await act(async () => {
+				vi.advanceTimersByTime(1550)
+			})
+			const doneAfterCopy = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Done')
+			expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Copy')).toBeDefined()
+			await act(async () => { doneAfterCopy?.click() })
+			expect(container.querySelector('[role="dialog"]')).toBeNull()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('validates Register and Edit collector forms only after interaction/submit, focuses invalid field, and gives Edit MetricPackPicker full width', async () => {
+		collectorsApiMock.listCollectors.mockResolvedValue({
+			collectors: [collector({ id: 'c1', name: 'edge-eu', allowed_metric_packs: ['linux-hosts'] })],
+			count: 1,
+		})
+		collectorsApiMock.createCollector.mockResolvedValue({ collector: collector({ id: 'c2', name: 'edge-us' }), token: 'new-tok' })
+		await act(async () => {
+			root.render(
+				<NavigationGuardProvider>
+					<MonitoringCollectorsCard projectId="proj-a" canManage />
+				</NavigationGuardProvider>,
+			)
+		})
+		await flush()
+
+		// Blurring autofocused untouched empty Name does not flash an error on Cancel
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Register Collector')?.click()
+		})
+		await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)) })
+		const createNameInput = container.querySelector<HTMLInputElement>('input[placeholder="e.g. edge-eu-collector"]')!
+		await act(async () => {
+			createNameInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+		})
+		expect(container.querySelector('#collector-create-name-error')).toBeNull()
+
+		// Dirtying then clearing Name and blurring shows inline validation
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(createNameInput, 'x')
+			createNameInput.dispatchEvent(new Event('input', { bubbles: true }))
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(createNameInput, '')
+			createNameInput.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+		await act(async () => {
+			createNameInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+		})
+		expect(container.querySelector('#collector-create-name-error')?.textContent).toBe('Collector name is required.')
+
+		// Cancel -> Re-open -> Click Register empty focuses Name input and skips API
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')?.click()
+		})
+		await act(async () => {
+			Array.from(document.querySelectorAll<HTMLButtonElement>('.unsaved-changes-modal button')).find(b => b.textContent === 'Discard changes')?.click()
+		})
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Register Collector')?.click()
+		})
+		const freshCreateInput = container.querySelector<HTMLInputElement>('input[placeholder="e.g. edge-eu-collector"]')!
+		const registerSubmitBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Register')!
+		expect(container.querySelector<HTMLFormElement>('[role="dialog"] form')?.noValidate).toBe(true)
+		await act(async () => { registerSubmitBtn.click() })
+		expect(container.querySelector('#collector-create-name-error')?.textContent).toBe('Collector name is required.')
+		expect(freshCreateInput.getAttribute('aria-invalid')).toBe('true')
+		expect(document.activeElement).toBe(freshCreateInput)
+		expect(collectorsApiMock.createCollector).not.toHaveBeenCalled()
+
+		// Entering valid name and submitting succeeds
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(freshCreateInput, 'edge-us')
+			freshCreateInput.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+		await act(async () => { registerSubmitBtn.click() })
+		await flush()
+		expect(collectorsApiMock.createCollector).toHaveBeenCalledTimes(1)
+		// Dismiss newly opened one-time token modal
+		const closeTokenFirst = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Done')
+		await act(async () => { closeTokenFirst?.click() })
+		const discardTok = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Close without copying')
+		await act(async () => { discardTok?.click() })
+
+		// Edit modal: MetricPackPicker sits outside .pp-field-row, clearing name + blur/Save shows validation
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Edit')?.click()
+		})
+		const editDialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+		const packPicker = editDialog.querySelector('.monitor-pack-picker')
+		expect(packPicker).not.toBeNull()
+		expect(packPicker?.closest('.pp-field-row')).toBeNull()
+
+		const editNameInput = editDialog.querySelector<HTMLInputElement>('.pp-modal-form input')!
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(editNameInput, '   ')
+			editNameInput.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+		await act(async () => {
+			editNameInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+		})
+		expect(container.querySelector('#collector-edit-name-error')?.textContent).toBe('Collector name is required.')
+		expect(editNameInput.getAttribute('aria-invalid')).toBe('true')
+		expect(collectorsApiMock.patchCollector).not.toHaveBeenCalled()
+
+		// NavigationGuard "Save changes" with blank edited name blocks PATCH and preserves validation
+		await act(async () => {
+			Array.from(editDialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')?.click()
+		})
+		await act(async () => {
+			Array.from(document.querySelectorAll<HTMLButtonElement>('.unsaved-changes-modal button')).find(b => b.textContent === 'Save changes')?.click()
+		})
+		expect(collectorsApiMock.patchCollector).not.toHaveBeenCalled()
+		expect(container.querySelector('#collector-edit-name-error')?.textContent).toBe('Collector name is required.')
+	})
 })
