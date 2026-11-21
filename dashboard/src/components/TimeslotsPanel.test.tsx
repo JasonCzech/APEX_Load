@@ -185,6 +185,12 @@ describe('TimeslotsPanel', () => {
     expect(container.querySelector('.pp-pill-warning')).toBeTruthy()
     expect(container.textContent).toContain('Approve')
     expect(container.textContent).toContain('Reject')
+    const approveBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Approve reservation "]')
+    const rejectBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Reject reservation "]')
+    const deleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Delete reservation "]')
+    expect(approveBtn?.textContent).toBe('Approve')
+    expect(rejectBtn?.textContent).toBe('Reject')
+    expect(deleteBtn?.textContent).toBe('Delete')
   })
 
   it('offers Bind test for an approved, unbound timeslot', async () => {
@@ -195,6 +201,7 @@ describe('TimeslotsPanel', () => {
     await flush()
     expect(container.querySelector('.pp-pill-success')).toBeTruthy()
     expect(container.textContent).toContain('Bind test')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Bind test to reservation "]')?.textContent).toBe('Bind test')
     expect(container.textContent).not.toContain('Approve')
   })
 
@@ -741,6 +748,35 @@ describe('TimeslotsPanel', () => {
 		expect(bindInput.getAttribute('aria-invalid')).toBe('true')
 		expect(document.activeElement).toBe(bindInput)
 		expect(capacityApiMock.bindTimeslot).not.toHaveBeenCalled()
+	})
+
+	it('qualifies duplicate reservation windows across pools and ids in row action aria-labels', async () => {
+		capacityApiMock.listTimeslots.mockResolvedValue({
+			timeslots: [
+				slot({ id: 'slot-a', approval_state: 'pending', requested_capacity: { pool_id: 'pool-1', generators: 2 } }),
+				slot({ id: 'slot-b', approval_state: 'pending', requested_capacity: { pool_id: 'pool-1', generators: 3 } }),
+				slot({ id: 'slot-c', approval_state: 'approved', requested_capacity: { pool_id: 'pool-2', generators: 1 } }),
+			],
+			count: 3,
+		})
+		await act(async () => { root.render(<TimeslotsPanel projectId="proj-a" canManage />) })
+		await flush()
+
+		const deleteLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+			.filter(b => b.textContent === 'Delete')
+			.map(b => b.getAttribute('aria-label') || '')
+		expect(deleteLabels).toHaveLength(3)
+		expect(new Set(deleteLabels).size).toBe(3)
+		expect(deleteLabels[0]).toContain('(East Pool) (slot-a)')
+		expect(deleteLabels[1]).toContain('(East Pool) (slot-b)')
+		expect(deleteLabels[2]).toContain('(pool-2)')
+
+		const approveLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+			.filter(b => b.textContent === 'Approve')
+			.map(b => b.getAttribute('aria-label') || '')
+		expect(new Set(approveLabels).size).toBe(2)
+		expect(approveLabels[0]).toContain('(slot-a)')
+		expect(approveLabels[1]).toContain('(slot-b)')
 	})
 })
 

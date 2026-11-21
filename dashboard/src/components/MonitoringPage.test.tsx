@@ -519,6 +519,8 @@ describe('MonitoringPage', () => {
 
     await clickMonitorTab('Fleet')
     await openGeneratorInventoryModal()
+    const restartBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Restart Pod'))
+    expect(restartBtn?.getAttribute('aria-label')).toBe('Restart pod apexload-generator-0')
     await clickButtonContaining('Restart Pod')
 
     expect(container.textContent).toContain('Restart Generator Pod')
@@ -1076,6 +1078,8 @@ describe('MonitoringPage', () => {
     expect(configured?.textContent).toContain('uxr cluster')
     expect(configured?.textContent).toContain('not tested yet')
     expect(configured?.textContent).toContain('uxr pool')
+    expect(configured?.querySelector('a[aria-label="Open cluster uxr cluster in Settings"]')?.textContent).toBe('Open')
+    expect(configured?.querySelector('a[aria-label="Open pool uxr pool in Settings"]')?.textContent).toBe('Open')
     expect(Array.from(container.querySelectorAll('a')).some(link => link.textContent === 'Configure distributed generator targets')).toBe(true)
   })
 
@@ -3298,5 +3302,71 @@ describe('MonitoringPage', () => {
     })
     expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).toContain('Open Telemetry to query')
     expect(container.querySelector('[data-monitoring-entry="tel-evidence"]')?.textContent).not.toContain('0 series')
+  })
+
+  it('disambiguates Restart Pod and configured pool/cluster aria-labels across duplicate names and shared pod names', async () => {
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'distributed',
+      controller: { id: 'controller-1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'distributed' },
+      generators: [
+        generatorInventoryFixture({ generator_id: 'dup-gen', pod_name: 'dup-gen', target: '10.0.0.11:9090' }),
+        generatorInventoryFixture({ generator_id: 'dup-gen', pod_name: 'dup-gen', target: '10.0.0.12:9090' }),
+        generatorInventoryFixture({ generator_id: 'gen-a', pod_name: 'worker-pod', target: '10.0.0.21:9090' }),
+        generatorInventoryFixture({ generator_id: 'gen-a', pod_name: 'worker-pod', target: '10.0.0.22:9090' }),
+      ],
+    })
+    clustersApiMock.listClusters.mockResolvedValue({
+      clusters: [
+        { id: 'c1', name: 'shared-cluster', kind: 'kubeconfig', last_check_status: '' },
+        { id: 'c2', name: 'shared-cluster', kind: 'aks', last_check_status: '' },
+      ],
+      total: 2,
+    })
+    fleetApiMock.listFleetPools.mockResolvedValue({
+      fleet_pools: [
+        { id: 'p1', name: 'default', cloud_provider: 'azure', region: 'us-east', status: 'active' },
+        { id: 'p2', name: 'default', cloud_provider: 'azure', region: 'us-west', status: 'active' },
+      ],
+      count: 2,
+    })
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" telemetryDiagnostics={[]} canManageSystem activeCategoryId="fleet" />)
+    })
+    await flushAsyncWork()
+    await openGeneratorInventoryModal()
+
+    const restartLabels = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .filter(b => b.textContent === 'Restart Pod')
+      .map(b => b.getAttribute('aria-label') || '')
+    expect(restartLabels).toEqual([
+      'Restart pod dup-gen (10.0.0.11:9090)',
+      'Restart pod dup-gen (10.0.0.12:9090)',
+      'Restart pod gen-a (worker-pod) (10.0.0.21:9090)',
+      'Restart pod gen-a (worker-pod) (10.0.0.22:9090)',
+    ])
+
+    // Re-mount in local mode (zero generators) to verify duplicate configured cluster/pool Open link labels
+    act(() => {
+      root.unmount()
+      root = createRoot(container)
+    })
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'local',
+      controller: { id: 'controller-1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'local' },
+      generators: [],
+    })
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" telemetryDiagnostics={[]} canManageSystem activeCategoryId="fleet" />)
+    })
+    await flushAsyncWork()
+    const configured = container.querySelector('[aria-label="Configured clusters and pools"]')
+    const linkLabels = Array.from(configured?.querySelectorAll('a') ?? []).map(a => a.getAttribute('aria-label') || '')
+    expect(linkLabels).toEqual([
+      'Open cluster shared-cluster (c1) in Settings',
+      'Open cluster shared-cluster (c2) in Settings',
+      'Open pool default (us-east) in Settings',
+      'Open pool default (us-west) in Settings',
+    ])
   })
 })

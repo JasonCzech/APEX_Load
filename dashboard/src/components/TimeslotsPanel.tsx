@@ -43,6 +43,40 @@ function fmt(value?: string, timezone?: string): string {
   return formatDisplayDateTime(value, { timeZone: timezone })
 }
 
+function buildSlotLabelMap(
+  slots: CapacityTimeslot[],
+  canManage: boolean,
+  getPoolName: (id: string) => string,
+): Map<string, { windowLabel: string; actionLabel: string }> {
+  const windows = slots.map(s => `${fmt(s.start_at, s.timezone)} → ${fmt(s.end_at, s.timezone)}`)
+  const windowCounts = new Map<string, number>()
+  for (const win of windows) {
+    windowCounts.set(win, (windowCounts.get(win) ?? 0) + 1)
+  }
+  const qualified = slots.map((s, index) => {
+    const windowLabel = windows[index]
+    const poolQualifier = s.requested_capacity?.pool_id
+      ? (canManage ? getPoolName(s.requested_capacity.pool_id) : 'fleet pool')
+      : ''
+    const contextQualifier = [poolQualifier, s.scenario_id || ''].filter(Boolean).join(' · ')
+    const needsQualifier = (windowCounts.get(windowLabel) ?? 0) > 1 || windowLabel === '— → —'
+    const baseLabel = needsQualifier && contextQualifier ? `${windowLabel} (${contextQualifier})` : windowLabel
+    return { id: s.id, windowLabel, baseLabel, needsQualifier }
+  })
+  const qualifiedCounts = new Map<string, number>()
+  for (const entry of qualified) {
+    qualifiedCounts.set(entry.baseLabel, (qualifiedCounts.get(entry.baseLabel) ?? 0) + 1)
+  }
+  return new Map(qualified.map(entry => {
+    const actionLabel =
+      ((qualifiedCounts.get(entry.baseLabel) ?? 0) > 1 || (entry.needsQualifier && entry.baseLabel === entry.windowLabel)) &&
+      entry.baseLabel !== entry.id
+        ? `${entry.baseLabel} (${entry.id})`
+        : entry.baseLabel
+    return [entry.id, { windowLabel: entry.windowLabel, actionLabel }]
+  }))
+}
+
 type Draft = {
   scenario_id: string
   start_local: string
@@ -447,6 +481,8 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
 	}), [discardEditor])
 	useNavigationGuard(editorGuard, editorDirty)
 
+  const slotLabels = buildSlotLabelMap(timeslots, canManage, poolName)
+
   return (
     <div className="pp-panel" data-monitor-help="monitoring.timeslots">
       <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling', currentHash)}>Schedule defaults</a> · <a href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a></nav>
@@ -475,11 +511,16 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
         <EmptyState title="No capacity reservations yet." hint="Reserve a future window of generator capacity for a planned run." />
       ) : (
         <div className="pp-list">
-          {timeslots.map(slot => (
+          {timeslots.map(slot => {
+            const labels = slotLabels.get(slot.id) ?? {
+              windowLabel: `${fmt(slot.start_at, slot.timezone)} → ${fmt(slot.end_at, slot.timezone)}`,
+              actionLabel: slot.id,
+            }
+            return (
             <div className="pp-row" key={slot.id}>
               <div className="pp-row-main">
                 <div className="pp-row-title">
-                  {fmt(slot.start_at, slot.timezone)} → {fmt(slot.end_at, slot.timezone)}
+                  {labels.windowLabel}
                   <span className={approvalPill(slot.approval_state)}>{slot.approval_state}</span>
                   {slot.bound_test_id ? <span className="pp-pill pp-pill-info">bound</span> : null}
                 </div>
@@ -498,10 +539,10 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
                 <div className="pp-row-actions">
                   {slot.approval_state === 'pending' && (
                     <>
-                      <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void approveSlot(slot)}>
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={busy} aria-label={`Approve reservation ${labels.actionLabel}`} onClick={() => void approveSlot(slot)}>
                         Approve
                       </button>
-												<button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act(
+												<button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Reject reservation ${labels.actionLabel}`} onClick={() => void act(
 													() => api.rejectTimeslot(slot.id),
 													'Failed to reject.',
 													result => applyCommittedTimeslot(result as CapacityTimeslot),
@@ -511,17 +552,18 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
                     </>
                   )}
                   {slot.approval_state === 'approved' && !slot.bound_test_id && (
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setBindFor({ slot, testId: '', dirty: false, touched: false, submitAttempted: false })}>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={busy} aria-label={`Bind test to reservation ${labels.actionLabel}`} onClick={() => setBindFor({ slot, testId: '', dirty: false, touched: false, submitAttempted: false })}>
                       Bind test
                     </button>
                   )}
-                  <button type="button" className="btn btn-danger btn-sm" disabled={busy} aria-label={`Delete reservation ${fmt(slot.start_at, slot.timezone)} → ${fmt(slot.end_at, slot.timezone)}`} onClick={() => void deleteReservation(slot)}>
+                  <button type="button" className="btn btn-danger btn-sm" disabled={busy} aria-label={`Delete reservation ${labels.actionLabel}`} onClick={() => void deleteReservation(slot)}>
                     Delete
                   </button>
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 

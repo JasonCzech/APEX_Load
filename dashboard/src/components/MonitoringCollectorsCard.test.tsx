@@ -135,6 +135,7 @@ describe('MonitoringCollectorsCard', () => {
     await flush()
     const metricsBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Metrics')
     expect(metricsBtn).toBeTruthy()
+    expect(metricsBtn?.getAttribute('aria-label')).toBe('Metrics for collector edge-eu')
     await act(async () => {
       ;(metricsBtn as HTMLElement).click()
     })
@@ -577,5 +578,47 @@ describe('MonitoringCollectorsCard', () => {
 		})
 		expect(collectorsApiMock.patchCollector).not.toHaveBeenCalled()
 		expect(container.querySelector('#collector-edit-name-error')?.textContent).toBe('Collector name is required.')
+	})
+
+	it('disambiguates row action button aria-labels per collector across multiple rows', async () => {
+		collectorsApiMock.listCollectors.mockResolvedValue({
+			collectors: [collector({ id: 'c1', name: 'edge-eu' }), collector({ id: 'c2', name: 'edge-us' })],
+			count: 2,
+		})
+		await act(async () => { root.render(<MonitoringCollectorsCard projectId="proj-a" canManage />) })
+		await flush()
+
+		for (const name of ['edge-eu', 'edge-us']) {
+			const metricsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.getAttribute('aria-label') === `Metrics for collector ${name}`)
+			const editBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.getAttribute('aria-label') === `Edit collector ${name}`)
+			const rotateBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.getAttribute('aria-label') === `Rotate token for collector ${name}`)
+			const deleteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.getAttribute('aria-label') === `Delete collector ${name}`)
+			expect(metricsBtn?.textContent).toBe('Metrics')
+			expect(editBtn?.textContent).toBe('Edit')
+			expect(rotateBtn?.textContent).toBe('Rotate token')
+			expect(deleteBtn?.textContent).toBe('Delete')
+		}
+	})
+
+	it('qualifies duplicate and blank collector names with collector ID in row action aria-labels', async () => {
+		collectorsApiMock.listCollectors.mockResolvedValue({
+			collectors: [
+				collector({ id: 'c1', name: 'shared-edge' }),
+				collector({ id: 'c2', name: 'shared-edge' }),
+				collector({ id: 'c3', name: '   ' }),
+				collector({ id: 'c4', name: 'constructor' }),
+				collector({ id: 'c5', name: 'constructor' }),
+			],
+			count: 5,
+		})
+		await act(async () => { root.render(<MonitoringCollectorsCard projectId="proj-a" canManage />) })
+		await flush()
+
+		for (const label of ['shared-edge (c1)', 'shared-edge (c2)', 'c3', 'constructor (c4)', 'constructor (c5)']) {
+			expect(container.querySelector(`button[aria-label="Metrics for collector ${label}"]`)).toBeTruthy()
+			expect(container.querySelector(`button[aria-label="Edit collector ${label}"]`)).toBeTruthy()
+			expect(container.querySelector(`button[aria-label="Rotate token for collector ${label}"]`)).toBeTruthy()
+			expect(container.querySelector(`button[aria-label="Delete collector ${label}"]`)).toBeTruthy()
+		}
 	})
 })

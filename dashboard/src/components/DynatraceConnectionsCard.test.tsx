@@ -52,6 +52,13 @@ it('drops completed discovery cursors when the connection or query scope changes
   expect(container.textContent).not.toContain('Next discovery page')
   await click('Discover')
   expect(api.createDynatraceOperation).toHaveBeenLastCalledWith('p', 'b', expect.objectContaining({ options: expect.objectContaining({ cursor: undefined }) }))
+  const region = container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"]')
+  expect(region?.getAttribute('tabindex')).toBe('0')
+  expect(region?.getAttribute('aria-label')).toBe('Dynatrace discovery results')
+  expect(region?.querySelector('caption.sr-only')?.textContent).toBe('Dynatrace discovery results')
+  const ths = Array.from(region?.querySelectorAll('thead th') ?? [])
+  expect(ths.length).toBe(3)
+  expect(ths.every(th => th.getAttribute('scope') === 'col')).toBe(true)
   await select('Discovery type', 'entities')
   expect(container.querySelector('[aria-label="Dynatrace operation"]')).toBeNull()
 })
@@ -94,4 +101,25 @@ it('reports noProject and loaded Dynatrace connection counts via onSummaryChange
     error: '',
     noProject: false,
   })
+})
+
+it('does not render an empty discovery table during verify checks and reports empty discovery completion', async () => {
+  api.createDynatraceOperation
+    .mockResolvedValueOnce({ id: 'op-verify', kind: 'verify', status: 'complete', result: { capabilities: { metrics: { status: 'ok' } } } })
+    .mockResolvedValueOnce({ id: 'op-discover-pending', kind: 'discover', status: 'running' })
+    .mockResolvedValueOnce({ id: 'op-discover-empty', kind: 'discover', status: 'complete', result: { items: [] } })
+
+  await render()
+  await click('Test saved connection')
+  expect(container.querySelector('[role="region"][aria-label="Dynatrace discovery results"]')).toBeNull()
+  expect(container.querySelector('table')).toBeNull()
+
+  await click('Discover metrics and entities')
+  await click('Discover')
+  expect(container.querySelector('[role="region"][aria-label="Dynatrace discovery results"]')).toBeNull()
+  expect(container.textContent).not.toContain('No discovery results returned.')
+
+  await click('Discover')
+  expect(container.querySelector('[role="region"][aria-label="Dynatrace discovery results"]')).toBeNull()
+  expect(container.textContent).toContain('No discovery results returned.')
 })

@@ -31,11 +31,32 @@ it('persists acknowledgement, preserves active severity and opens the test', asy
  await act(async()=>root.render(<Panel projectId="p" canManage onHealth={health} onSelectTest={open} />))
  expect(container.textContent).toContain('Auto-stop requested')
  const button=(name:string)=>Array.from(container.querySelectorAll('button')).find(b=>b.textContent===name)!
+ expect(button('Open test').getAttribute('aria-label')).toContain('Open test for Checkout ')
+ expect(button('Acknowledge').getAttribute('aria-label')).toContain('Acknowledge Checkout ')
  await act(async()=>button('Acknowledge').click())
  expect(request).toHaveBeenCalledWith('/monitoring/threshold-incidents/one/ack',expect.objectContaining({method:'PATCH',body:'{"acknowledged":true}'}))
  expect(container.textContent).toContain('Acknowledged by operator')
+ expect(button('Clear acknowledgement').getAttribute('aria-label')).toContain('Clear acknowledgement for Checkout ')
  expect(health).toHaveBeenLastCalledWith(expect.objectContaining({severity:'danger'}))
  await act(async()=>button('Open test').click());expect(open).toHaveBeenCalledWith('test')
+})
+it('disambiguates duplicate incident rows with incident IDs and falls back when metadata is empty', async () => {
+ vi.mocked(request).mockResolvedValue({
+  ...base,
+  incidents: [
+   incident,
+   { ...incident, id: 'two' },
+   { id: 'empty-id', project_id: 'p', test_id: '', test_name: '', key: 'k3', severity: 'warning', payload: { metric: '', value: 1, threshold: 0 }, active: true, first_seen_at: stamp, last_seen_at: stamp },
+  ],
+  active_count: 3,
+ })
+ await act(async () => root.render(<Panel projectId="p" canManage onHealth={vi.fn()} onSelectTest={vi.fn()} />))
+ const openLabels = Array.from(container.querySelectorAll('button')).filter(b => b.textContent === 'Open test').map(b => b.getAttribute('aria-label') || '')
+ expect(openLabels).toHaveLength(3)
+ expect(new Set(openLabels).size).toBe(3)
+ expect(openLabels[0]).toContain('(one)')
+ expect(openLabels[1]).toContain('(two)')
+ expect(openLabels[2]).toBe('Open test for empty-id')
 })
 it('ignores a delayed response from the previous project', async()=>{
  let resolve!:(value:IncidentResponse)=>void

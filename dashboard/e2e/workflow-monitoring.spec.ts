@@ -458,7 +458,7 @@ test('Collectors receive a heartbeat while Monitoring remains open', async ({ pa
   await expect(row).toBeVisible()
   await json(await request.post(`/api/v1/monitoring/collectors/${collector.id}/heartbeat`, { headers: { Authorization: `Bearer ${created.token}` }, data: { packs: [{ pack: 'linux-hosts', samples: { cpu_pct: 17 } }] } }))
   await expect(row).toContainText('healthy', { timeout: 15000 })
-  await row.getByRole('button', { name: 'Metrics', exact: true }).click()
+  await row.getByRole('button', { name: 'Metrics for collector Monitoring refresh acceptance', exact: true }).click()
   const metrics = page.getByRole('dialog', { name: /Latest captured metrics/ })
   await expect(metrics).toContainText('cpu_pct')
   await expect(metrics.getByRole('button', { name: 'Refresh metrics', exact: true })).toBeVisible()

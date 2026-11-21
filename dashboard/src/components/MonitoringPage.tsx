@@ -1835,19 +1835,23 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                   ? <a href={settingsHref('cloud', currentHash)}>Configure distributed generator targets</a>
                   : 'An administrator can configure distributed generator targets.')}
               </p>
-              {Boolean(fleetConfiguration && (fleetConfiguration.clusters.length || fleetConfiguration.pools.length)) && (
+              {Boolean(fleetConfiguration && (fleetConfiguration.clusters.length || fleetConfiguration.pools.length)) && (() => {
+                const clusterLabels = buildConfiguredClusterLabelMap(fleetConfiguration!.clusters)
+                const poolLabels = buildConfiguredPoolLabelMap(fleetConfiguration!.pools)
+                return (
                 <div className="fleet-configured-sources" aria-label="Configured clusters and pools">
                   <strong>Configured, not reporting generators yet</strong>
                   <ul>
                     {fleetConfiguration!.clusters.map(cluster => (
-                      <li key={`cluster-${cluster.id}`}>Cluster <strong>{cluster.name}</strong> · {cluster.kind} · {cluster.last_check_status ? `last test: ${cluster.last_check_status}` : 'not tested yet'} · <a href={settingsHref('clusters', currentHash)}>Open</a></li>
+                      <li key={`cluster-${cluster.id}`}>Cluster <strong>{cluster.name}</strong> · {cluster.kind} · {cluster.last_check_status ? `last test: ${cluster.last_check_status}` : 'not tested yet'} · <a href={settingsHref('clusters', currentHash)} aria-label={`Open cluster ${clusterLabels.get(cluster.id) ?? ((cluster.name || '').trim() || cluster.id)} in Settings`}>Open</a></li>
                     ))}
                     {fleetConfiguration!.pools.map(pool => (
-                      <li key={`pool-${pool.id}`}>Pool <strong>{pool.name}</strong> · {pool.cloud_provider}{pool.region ? ` · ${pool.region}` : ''} · {pool.status} · <a href={settingsHref('pools', currentHash)}>Open</a></li>
+                      <li key={`pool-${pool.id}`}>Pool <strong>{pool.name}</strong> · {pool.cloud_provider}{pool.region ? ` · ${pool.region}` : ''} · {pool.status} · <a href={settingsHref('pools', currentHash)} aria-label={`Open pool ${poolLabels.get(pool.id) ?? ((pool.name || '').trim() || pool.id)} in Settings`}>Open</a></li>
                     ))}
                   </ul>
                 </div>
-              )}
+                )
+              })()}
             </div>
           )}
         </div>
@@ -2616,6 +2620,46 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   )
 }
 
+function buildConfiguredClusterLabelMap(clusters: ClusterConnection[]): Map<string, string> {
+  const counts = new Map<string, number>()
+  for (const cluster of clusters) {
+    const base = (cluster.name || '').trim() || cluster.id
+    counts.set(base, (counts.get(base) ?? 0) + 1)
+  }
+  return new Map(clusters.map(cluster => {
+    const base = (cluster.name || '').trim() || cluster.id
+    const label = (counts.get(base) ?? 0) > 1 && base !== cluster.id ? `${base} (${cluster.id})` : base
+    return [cluster.id, label]
+  }))
+}
+
+function buildConfiguredPoolLabelMap(pools: FleetPool[]): Map<string, string> {
+  const baseCounts = new Map<string, number>()
+  for (const pool of pools) {
+    const base = (pool.name || '').trim() || pool.id
+    baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1)
+  }
+  const qualified = pools.map(pool => {
+    const base = (pool.name || '').trim() || pool.id
+    const qualifier = (pool.region || '').trim() || (pool.cloud_provider || '').trim()
+    const needsQualifier = (baseCounts.get(base) ?? 0) > 1
+    const candidate = needsQualifier && qualifier && qualifier !== base ? `${base} (${qualifier})` : base
+    return { id: pool.id, base, candidate, needsQualifier }
+  })
+  const qualifiedCounts = new Map<string, number>()
+  for (const entry of qualified) {
+    qualifiedCounts.set(entry.candidate, (qualifiedCounts.get(entry.candidate) ?? 0) + 1)
+  }
+  return new Map(qualified.map(entry => {
+    const label =
+      ((qualifiedCounts.get(entry.candidate) ?? 0) > 1 || (entry.needsQualifier && entry.candidate === entry.base)) &&
+      entry.candidate !== entry.id
+        ? `${entry.candidate} (${entry.id})`
+        : entry.candidate
+    return [entry.id, label]
+  }))
+}
+
 function GeneratorInventoryList({
   generators,
   canRestart,
@@ -2627,22 +2671,36 @@ function GeneratorInventoryList({
   restartDisabledReason?: string
   onRestartGenerator: (generator: SystemInventoryGenerator) => void
 }) {
-  const idCounts = generators.reduce<Record<string, number>>((counts, generator) => {
+  const idCounts = new Map<string, number>()
+  for (const generator of generators) {
     const label = generator.generator_id || generator.target
-    counts[label] = (counts[label] ?? 0) + 1
-    return counts
-  }, {})
+    idCounts.set(label, (idCounts.get(label) ?? 0) + 1)
+  }
+  const rows = generators.map(generator => {
+    const baseLabel = generator.generator_id || generator.target
+    const qualifier =
+      generator.pod_name && generator.pod_name !== baseLabel
+        ? generator.pod_name
+        : generator.target && generator.target !== baseLabel
+          ? generator.target
+          : ''
+    const showQualifier = (idCounts.get(baseLabel) ?? 0) > 1 && Boolean(qualifier)
+    const displayKey = showQualifier ? `${baseLabel} (${qualifier})` : baseLabel
+    return { generator, baseLabel, qualifier, showQualifier, displayKey }
+  })
+  const displayCounts = new Map<string, number>()
+  for (const row of rows) {
+    displayCounts.set(row.displayKey, (displayCounts.get(row.displayKey) ?? 0) + 1)
+  }
   return (
     <div className="monitor-inventory-list">
-      {generators.map((generator, index) => {
-        const baseLabel = generator.generator_id || generator.target
-        const qualifier =
-          generator.pod_name && generator.pod_name !== baseLabel
-            ? generator.pod_name
-            : generator.target && generator.target !== baseLabel
-              ? generator.target
-              : ''
-        const showQualifier = (idCounts[baseLabel] ?? 0) > 1 && Boolean(qualifier)
+      {rows.map(({ generator, baseLabel, qualifier, showQualifier, displayKey }, index) => {
+        const restartLabel =
+          (displayCounts.get(displayKey) ?? 0) > 1
+            ? generator.target && generator.target !== baseLabel && generator.target !== qualifier
+              ? `${displayKey} (${generator.target})`
+              : `${displayKey} (${index + 1})`
+            : displayKey
         return (
         <div key={`${generator.target || baseLabel}-${index}`} className={`monitor-inventory-item ${generator.status !== 'connected' ? 'is-warning' : ''}`}>
           <div className="monitor-row">
@@ -2702,6 +2760,7 @@ function GeneratorInventoryList({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              aria-label={`Restart pod ${restartLabel}`}
               onClick={() => onRestartGenerator(generator)}
               disabled={!canRestart || generator.restartable === false}
               title={generator.restartable === false ? generator.restart_blocked_reason : restartDisabledReason}

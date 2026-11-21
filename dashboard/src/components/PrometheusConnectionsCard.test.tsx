@@ -41,7 +41,14 @@ it('shows safe discovery series identities and metric metadata from the public e
   api.listPrometheusConnections.mockResolvedValue({connections:[saved]})
   api.inspectPrometheusConnection.mockResolvedValue({id:'op',status:'complete',result:{entities:[{name:'requests_total',type:'series',entity_ids:{job:'checkout',instance:'192.0.2.10:9100'}},{name:'requests_total',type:'metric_metadata',entity_ids:{type:'counter',unit:'requests'}}]}})
   await act(async()=>root.render(<PrometheusConnectionsCard projectId="p" canManage />));await click('Discover and preview queries');await click('Discover')
-  const table=container.querySelector('[aria-label="Prometheus inspection result"] table')!
+  const wrap=container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"]')!
+  expect(wrap.getAttribute('tabindex')).toBe('0')
+  expect(wrap.getAttribute('aria-label')).toBe('Prometheus discovery entities')
+  const table=wrap.querySelector('table')!
+  expect(table.querySelector('caption.sr-only')?.textContent).toBe('Prometheus discovery entities')
+  const ths=Array.from(table.querySelectorAll('thead th'))
+  expect(ths).toHaveLength(3)
+  expect(ths.every(th=>th.getAttribute('scope')==='col')).toBe(true)
   expect(table.textContent).toContain('Labels / metadata')
   expect(table.textContent).toContain('checkout')
   expect(table.textContent).toContain('192.0.2.10:9100')
@@ -97,4 +104,14 @@ it('reports noProject, initial loading state without transient 0/0 flash, and co
     error: '',
     noProject: false,
   })
+})
+
+it('omits the discovery table region when entities are empty or absent', async () => {
+  api.listPrometheusConnections.mockResolvedValue({ connections: [saved] })
+  api.inspectPrometheusConnection.mockResolvedValue({ id: 'op', status: 'complete', result: { entities: [] } })
+  await act(async () => root.render(<PrometheusConnectionsCard projectId="p" canManage />))
+  await click('Discover and preview queries')
+  await click('Discover')
+  expect(container.querySelector('[role="region"][aria-label="Prometheus discovery entities"]')).toBeNull()
+  expect(container.querySelector('table')).toBeNull()
 })

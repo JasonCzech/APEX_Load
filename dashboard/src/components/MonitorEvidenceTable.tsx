@@ -4,7 +4,7 @@ import { formatDateTime } from '../utils/dateTime'
 
 export default function MonitorEvidenceTable({ evidence, provider = 'AppDynamics' }: { evidence: MonitorEvidence[]; provider?: 'AppDynamics' | 'Dynatrace' | 'Monitoring' }) {
   if (!evidence.length) return <p>No retained matching {provider} evidence.</p>
-  return <div className="advanced-group-table-wrap"><table className="advanced-group-table"><thead><tr><th>Time</th><th>Source / type</th><th>Severity / status</th><th>Summary</th><th>Entity</th><th>Correlation</th><th>Provider</th></tr></thead><tbody>{evidence.map((record, index) => {
+  return <div className="advanced-group-table-wrap" tabIndex={0} role="region" aria-label={`Retained ${provider} evidence`}><table className="advanced-group-table"><caption className="sr-only">{`Retained ${provider} evidence`}</caption><thead><tr><th scope="col">Time</th><th scope="col">Source / type</th><th scope="col">Severity / status</th><th scope="col">Summary</th><th scope="col">Entity</th><th scope="col">Correlation</th><th scope="col">Provider</th></tr></thead><tbody>{evidence.map((record, index) => {
     const link = safeMonitorEvidenceLink(record.deep_link)
     const requestGuid = record.properties?.requestguid || record.properties?.request_guid
     const correlation = record.properties?.correlation || record.correlation_strength || record.correlation || 'unmatched'

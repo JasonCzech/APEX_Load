@@ -67,6 +67,19 @@ function editSnapshot(edit: Pick<EditState, 'name' | 'description' | 'health' | 
   })
 }
 
+function buildCollectorLabelMap(items: MonitoringCollector[]): Map<string, string> {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const base = item.name.trim() || item.id
+    counts.set(base, (counts.get(base) ?? 0) + 1)
+  }
+  return new Map(items.map(item => {
+    const base = item.name.trim() || item.id
+    const label = (counts.get(base) ?? 0) > 1 && base !== item.id ? `${base} (${item.id})` : base
+    return [item.id, label]
+  }))
+}
+
 export default function MonitoringCollectorsCard({ projectId, canManage = false, onSummaryChange }: Props) {
   const onSummaryChangeRef = useRef(onSummaryChange)
   onSummaryChangeRef.current = onSummaryChange
@@ -447,6 +460,8 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
 	}), [discardDraft])
 	useNavigationGuard(draftGuard, draftDirty)
 
+  const collectorLabels = buildCollectorLabelMap(collectors)
+
   return (
     <div className="monitor-body pp-panel">
       <div className="pp-toolbar">
@@ -482,7 +497,9 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
         <EmptyState title="No monitoring collectors yet." hint="Collectors are restricted-network agents that report scoped metric packs." />
       ) : (
         <div className="pp-list">
-          {collectors.map(collector => (
+          {collectors.map(collector => {
+            const collectorLabel = collectorLabels.get(collector.id) ?? (collector.name.trim() || collector.id)
+            return (
             <div className="pp-row" key={collector.id}>
               <div className="pp-row-main">
                 <div className="pp-row-title">
@@ -500,7 +517,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
                 </div>
               </div>
               <div className="pp-row-actions">
-                <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void viewMetrics(collector)}>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Metrics for collector ${collectorLabel}`} onClick={() => void viewMetrics(collector)}>
                   Metrics
                 </button>
                 {canManage && (
@@ -509,6 +526,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={busy}
+                      aria-label={`Edit collector ${collectorLabel}`}
 						onClick={() => {
 										const fields = {
                           id: collector.id,
@@ -525,17 +543,18 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
                     >
                       Edit
                     </button>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void rotate(collector)}>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={busy} aria-label={`Rotate token for collector ${collectorLabel}`} onClick={() => void rotate(collector)}>
                       Rotate token
                     </button>
-                    <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => setDeleteTarget(collector)}>
+                    <button type="button" className="btn btn-danger btn-sm" disabled={busy} aria-label={`Delete collector ${collectorLabel}`} onClick={() => setDeleteTarget(collector)}>
                       Delete
                     </button>
                   </>
                 )}
               </div>
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 
