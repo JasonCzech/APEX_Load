@@ -1,7 +1,7 @@
 import './ImportWorkflowGuide.css'
 
 interface Props {
-  stage: 'source' | 'review' | 'saved'
+  stage: 'source' | 'review' | 'save' | 'saved'
   reviewOnly?: boolean
 }
 
@@ -10,7 +10,7 @@ export default function ImportWorkflowGuide({ stage, reviewOnly = false }: Props
   const steps = reviewOnly
     ? ['Provide source', 'Review findings']
     : ['Provide source', 'Review and resolve', 'Save scripts', 'Debug one iteration']
-  const current = stage === 'source' ? 0 : stage === 'review' ? 1 : 3
+  const current = stage === 'source' ? 0 : stage === 'review' ? 1 : stage === 'save' ? 2 : 3
   return (
     <div className="import-workflow-guide">
       <ol aria-label={reviewOnly ? 'Source review workflow' : 'Import workflow'}>

@@ -154,6 +154,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     setCredentialActionInProgress(busy)
   }, [])
   const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
+  const fileAcceptSeqRef = useRef(0)
   const operationBusy = workingMode !== null || saving || parameterizationApplying || credentialActionInProgress || pendingAssetUploads > 0
   const sourceMutationLocked = settingsEditing || saving
   const sourceMutationLockedRef = useRef(sourceMutationLocked)
@@ -163,6 +164,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     return () => onOperationBusyChange?.(false)
   }, [onOperationBusyChange, operationBusy])
   const invalidateReview = useCallback(() => {
+    fileAcceptSeqRef.current += 1
     sourceSecretSessions.clear('review')
     advanceReviewGeneration()
     setWorkingMode(null)
@@ -184,6 +186,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     // Route transitions can unmount this importer without invoking Back.
     // Fence any completed persistence response from navigating over the next
     // authoring surface while still publishing it for a library refresh.
+    fileAcceptSeqRef.current += 1
     reviewGenerationRef.current += 1
   }, [reviewGenerationRef])
   const [options, setOptions] = useState({
@@ -269,22 +272,48 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     }
   }, [api])
 
-  const acceptFile = useCallback((nextFile?: File): boolean => {
-    if (sourceMutationLockedRef.current) return false
-    if (!nextFile) return false
-    const lowerName = nextFile.name.toLowerCase()
-    if (!lowerName.endsWith('.jmx') && !lowerName.endsWith('.zip') && !lowerName.endsWith('.usz')) {
-      setError('Please upload a JMeter .jmx test plan, a .zip archive containing JMX plans, or a LoadRunner Enterprise JMeter .usz.')
-      return false
-    }
+  const applyAcceptedJMeterFile = useCallback((nextFile: File) => {
     invalidateReview()
     repairEvidenceRef.current = null
     setOptions(prev => ({ ...prev, variable_bindings: {} }))
     setFile(nextFile)
     setError('')
     setNotice('')
-    return true
   }, [invalidateReview])
+
+  const acceptFile = useCallback((nextFile?: File, fromDrop = false): boolean => {
+    if (sourceMutationLockedRef.current) return false
+    if (!nextFile) return false
+    const seq = ++fileAcceptSeqRef.current
+    const lowerName = nextFile.name.toLowerCase()
+    if (lowerName.endsWith('.xml')) {
+      if (typeof nextFile.slice === 'function' && typeof nextFile.slice(0, 8192).text === 'function') {
+        void nextFile.slice(0, 8192).text().then(sample => {
+          if (fileAcceptSeqRef.current !== seq || sourceMutationLockedRef.current) return
+          if (/<jmeterTestPlan\b/i.test(sample)) {
+            applyAcceptedJMeterFile(nextFile)
+            if (fromDrop) succeedIngest(`Added ${nextFile.name}`)
+          } else {
+            if (fromDrop) failIngest()
+            setError('That XML file is not a JMeter <jmeterTestPlan> test plan.')
+          }
+        }).catch(() => {
+          if (fileAcceptSeqRef.current !== seq) return
+          if (fromDrop) failIngest()
+          setError('Unable to read XML test plan header.')
+        })
+        return true
+      }
+      applyAcceptedJMeterFile(nextFile)
+      return true
+    }
+    if (!lowerName.endsWith('.jmx') && !lowerName.endsWith('.zip') && !lowerName.endsWith('.usz')) {
+      setError('Please upload a JMeter .jmx / <jmeterTestPlan> .xml test plan, a .zip archive containing JMX plans, or a LoadRunner Enterprise JMeter .usz.')
+      return false
+    }
+    applyAcceptedJMeterFile(nextFile)
+    return true
+  }, [applyAcceptedJMeterFile, failIngest, succeedIngest])
 
   useEffect(() => {
     if (initialFile) {
@@ -292,27 +321,31 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     }
   }, [acceptFile, initialFile])
 
+  const acceptPickedWithFeedback = useCallback((picked?: File) => {
+    if (acceptFile(picked, true)) {
+      if (picked && !picked.name.toLowerCase().endsWith('.xml')) succeedIngest(`Added ${picked.name}`)
+    } else failIngest()
+  }, [acceptFile, failIngest, succeedIngest])
+
   const handleNativeJMeterPaths = useCallback((paths: string[]) => {
     beginIngest()
     void filesFromDroppedPaths(paths).then(files => {
       setDragOver(false)
-      const picked = files.find(next => /\.(?:jmx|zip|usz)$/i.test(next.name)) || files[0]
-      if (acceptFile(picked)) succeedIngest(`Added ${picked.name}`)
-      else failIngest()
+      acceptPickedWithFeedback(files.find(next => /\.(?:jmx|xml|zip|usz)$/i.test(next.name)) || files[0])
     }).catch(error => {
       setDragOver(false)
       failIngest()
       setError(nativeFileReadErrorMessage(error))
       if (shouldUseBrowserFileFallback(error)) setBrowserPickerFallback(true)
     })
-  }, [acceptFile, beginIngest, succeedIngest, failIngest])
+  }, [acceptPickedWithFeedback, beginIngest, failIngest])
   useDesktopFileDrop(dropzoneRef, handleNativeJMeterPaths, desktop)
 
   const handleBrowse = useCallback(() => {
     if (sourceMutationLockedRef.current) return
     if (nativeDialogs) {
       void pickFilesViaBridge('.jmx,.xml,.zip,.usz').then(files => {
-        acceptFile(files.find(next => /\.(?:jmx|zip|usz)$/i.test(next.name)) || files[0])
+        acceptFile(files.find(next => /\.(?:jmx|xml|zip|usz)$/i.test(next.name)) || files[0])
       }).catch(error => {
         setError(nativeFileReadErrorMessage(error))
         if (shouldUseBrowserFileFallback(error)) {
@@ -328,13 +361,11 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   const handleDrop = (event: React.DragEvent) => {
     event.preventDefault()
     setDragOver(false)
-    if (sourceMutationLocked) return
-    if (desktop) return
+    if (sourceMutationLocked || desktop) return
     const dropped = event.dataTransfer.files[0]
     if (!dropped) return
     beginIngest()
-    if (acceptFile(dropped)) succeedIngest(`Added ${dropped.name}`)
-    else failIngest()
+    acceptPickedWithFeedback(dropped)
   }
 
   const handleImport = async () => {
@@ -781,35 +812,39 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
         onDragOver={event => { event.preventDefault(); if (!sourceMutationLocked) setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        onClick={sourceMutationLocked ? undefined : handleBrowse}
-        role="button"
-        tabIndex={sourceMutationLocked ? -1 : 0}
-        aria-disabled={sourceMutationLocked}
-        aria-label={file ? `Selected JMeter plan ${file.name}. Choose another file` : 'Choose a JMeter test plan'}
-        onKeyDown={event => {
-          if (sourceMutationLocked || event.currentTarget !== event.target) return
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            handleBrowse()
-          }
-        }}
       >
         <DropIngestOverlay phase={ingestPhase} label={ingestLabel} />
         <input ref={fileRef} type="file" accept=".jmx,.xml,.zip,.usz,application/zip" disabled={sourceMutationLocked} onClick={event => event.stopPropagation()} onChange={event => { acceptFile(event.target.files?.[0]); event.target.value = '' }} hidden />
         {file ? (
           <div className="lr-file-info">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            <div>
-              <span className="lr-filename">{file.name}</span>
-              <span className="lr-filesize">{(file.size / 1024).toFixed(1)} KB</span>
-            </div>
-            <button className="btn btn-sm btn-ghost" disabled={sourceMutationLocked} onClick={event => { event.stopPropagation(); invalidateReview(); setFile(null); if (fileRef.current) fileRef.current.value = '' }}>Change</button>
+            <button
+              type="button"
+              className="lr-file-info-trigger"
+              disabled={sourceMutationLocked}
+              aria-label={`Selected JMeter plan ${file.name}. Choose another file`}
+              onClick={handleBrowse}
+            >
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <div>
+                <span className="lr-filename">{file.name}</span>
+                <span className="lr-filesize">{(file.size / 1024).toFixed(1)} KB</span>
+              </div>
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" disabled={sourceMutationLocked} onClick={() => { invalidateReview(); failIngest(); setError(''); setFile(null); if (fileRef.current) fileRef.current.value = '' }}>Change</button>
           </div>
         ) : (
           <div className="lr-drop-content">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="1.5" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <p>Drop a JMeter <code>.jmx</code> file, a multi-plan <code>.zip</code> archive, or a JMeter <code>.usz</code> here</p>
-            <span className="lr-drop-hint">or click to browse</span>
+            <button
+              type="button"
+              className="lr-dropzone-empty-trigger"
+              disabled={sourceMutationLocked}
+              aria-label="Choose a JMeter test plan"
+              onClick={handleBrowse}
+            >
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="1.5" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <p>Drop a JMeter <code>.jmx</code> file, a multi-plan <code>.zip</code> archive, or a JMeter <code>.usz</code> here</p>
+              <span className="lr-drop-hint">or click to browse</span>
+            </button>
           </div>
         )}
       </div>

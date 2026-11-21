@@ -3,6 +3,7 @@
 // unit-tested in scriptEditorWorkbench.test.ts.
 import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import type { ProtocolEvidence } from '../types'
+import { SCRIPT_EDITOR_TAB_IDS, normalizeScriptEditorTab, type ScriptEditorTabId } from '../scriptImportLaunchers'
 import { httpSequenceRequests } from './scriptActionHelpers'
 import { resolveNestedAction } from './scriptEditorJsonModel'
 
@@ -28,18 +29,7 @@ export type ScriptPhaseActionRow = {
 
 export type DebuggerResizeKind = 'rail' | 'vars' | 'bottom'
 
-export type CenterWorkbenchTabId =
-  | 'action-list'
-  | 'request-body'
-  | 'source'
-  | 'runtime-settings'
-  | 'imported-metadata'
-  | 'metadata-json'
-  | 'parameter-data'
-  | 'browser-replay'
-  | 'object-descriptors'
-  | 'http-conversion'
-  | 'debug-summary'
+export type CenterWorkbenchTabId = ScriptEditorTabId
 
 export interface CenterTabsState {
   tabs: CenterWorkbenchTabId[]
@@ -65,19 +55,7 @@ export const BROWSER_DEVICE_PROFILES: readonly BrowserDeviceProfileOption[] = [
 export const ACTION_LIST_TAB_ID: CenterWorkbenchTabId = 'action-list'
 export const SCRIPT_JSON_TAB_ID: CenterWorkbenchTabId = 'source'
 export const CENTER_TABS_STORAGE_PREFIX = 'scriptEditorCenterTabs'
-export const CENTER_WORKBENCH_TAB_IDS: readonly CenterWorkbenchTabId[] = [
-  'action-list',
-  'source',
-  'request-body',
-  'runtime-settings',
-  'imported-metadata',
-  'metadata-json',
-  'parameter-data',
-  'browser-replay',
-  'object-descriptors',
-  'http-conversion',
-  'debug-summary',
-]
+export const CENTER_WORKBENCH_TAB_IDS: readonly CenterWorkbenchTabId[] = SCRIPT_EDITOR_TAB_IDS
 
 export const DEBUGGER_LAYOUT_DEFAULTS: Record<DebuggerResizeKind, number> = {
   // The outline plus its breakpoint gutter, at the room Author's outline has.
@@ -98,10 +76,8 @@ export function isCenterWorkbenchTabId(value: unknown): value is CenterWorkbench
   return typeof value === 'string' && CENTER_WORKBENCH_TAB_IDS.includes(value as CenterWorkbenchTabId)
 }
 
-function normalizeCenterWorkbenchTabId(value: unknown): CenterWorkbenchTabId | null {
-  if (value === 'configuration') return 'runtime-settings'
-  if (value === 'script-json') return SCRIPT_JSON_TAB_ID
-  return isCenterWorkbenchTabId(value) ? value : null
+export function normalizeCenterWorkbenchTabId(value: unknown): CenterWorkbenchTabId | null {
+  return normalizeScriptEditorTab(value)
 }
 
 export function defaultCenterTabsState(): CenterTabsState {

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
+import { SelectedParameterDetails } from './ScriptEditorParameterFeatures'
 import {
   ParameterDataDialog,
   type ParameterDataDialogProps,
@@ -623,5 +624,26 @@ describe('ParameterDataDialog readOnly', () => {
       closeButton?.click()
     })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps SelectedParameterDetails heading order sequential and usage button accessible labels matching visible text (WCAG 2.5.3)', async () => {
+    await act(async () => {
+      root.render(
+        <SelectedParameterDetails
+          parameter={{ name: 'session_id', type: 'list', values: ['abc'] }}
+          referenceLines={[15]}
+          usages={[{ path: 'actions[0].target', label: 'Submit_Order · target', line: 15 }]}
+          dataInfo={null}
+          onJumpToLine={vi.fn()}
+          onEditInDataTab={vi.fn()}
+        />,
+      )
+    })
+
+    const headings = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(heading => heading.tagName.toLowerCase())
+    expect(headings).toEqual(['h2', 'h3'])
+    const refButton = container.querySelector<HTMLButtonElement>('.selected-parameter-ref')!
+    expect(refButton.textContent?.trim()).toBe('Submit_Order · target · line 15')
+    expect(refButton.getAttribute('aria-label')).toBe('Submit_Order · target · line 15 — open session_id usage')
   })
 })

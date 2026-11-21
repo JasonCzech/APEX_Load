@@ -31,9 +31,10 @@ type LibraryFederationControlsProps = {
   filterCount?: number
   onConfigureRemotes?: () => void
   summaryText?: string
+  headingLevel?: 'h2' | 'h3'
 }
 
-export default function LibraryFederationControls({ kind, federation, projectName, filtersActive, onResetFilters, searchControl, primaryAction, filterControls, filterCount, onConfigureRemotes, summaryText }: LibraryFederationControlsProps) {
+export default function LibraryFederationControls({ kind, federation, projectName, filtersActive, onResetFilters, searchControl, primaryAction, filterControls, filterCount, onConfigureRemotes, summaryText, headingLevel = 'h3' }: LibraryFederationControlsProps) {
   const {
     remotes,
     selectedRemoteId,
@@ -53,12 +54,13 @@ export default function LibraryFederationControls({ kind, federation, projectNam
     refreshCatalogs,
   } = federation
   const generalBlockedReason = sourceFilter === 'host' && selectedRemoteId ? actionBlockedReason : ''
+  const SectionHeading = headingLevel
 
   return (
     <div className="library-source-controls">
       <div className="library-source-header">
         <div>
-          <h3 className="section-title">{kind === 'result' ? 'Result runs' : kind === 'script' ? 'Script assets' : 'Saved scenarios'}</h3>
+          <SectionHeading className="section-title">{kind === 'result' ? 'Result runs' : kind === 'script' ? 'Script assets' : 'Saved scenarios'}</SectionHeading>
           <p className="library-toolbar-subtitle">{summaryText || sourceDescription(kind)}</p>
         </div>
         {sourceFilter === 'host' && selectedRemoteId && <div className="library-source-summary">

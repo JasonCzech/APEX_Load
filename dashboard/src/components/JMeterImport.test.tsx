@@ -407,19 +407,20 @@ describe('JMeterImport', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('opens the file picker from the keyboard-accessible dropzone', async () => {
+  it('opens the file picker from the button inside the dropzone without nested interactive controls', async () => {
     await act(async () => {
       root.render(<JMeterImport projectId="project-1" />)
     })
 
     const dropzone = container.querySelector<HTMLElement>('.lr-dropzone')
+    const trigger = container.querySelector<HTMLButtonElement>('.lr-dropzone-empty-trigger')
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')
-    expect(dropzone?.getAttribute('role')).toBe('button')
-    expect(dropzone?.tabIndex).toBe(0)
+    expect(dropzone?.getAttribute('role')).toBeNull()
+    expect(trigger?.getAttribute('aria-label')).toBe('Choose a JMeter test plan')
     const clickSpy = fileInput ? vi.spyOn(fileInput, 'click') : null
 
     await act(async () => {
-      dropzone?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      trigger?.click()
     })
 
     expect(clickSpy).toHaveBeenCalledTimes(1)
@@ -2283,8 +2284,8 @@ describe('JMeterImport runtime settings for each generated script', () => {
       expect(posted.map(body => body.script.name)).toEqual(['Browse'])
       await act(async () => button(/^Save \d+ drafts?/)!.click())
       await flushPromises()
-      const saved = apiMock.saveJMeterImport.mock.calls[0][0].scripts.map((s: { name: string; parameters: Array<{ max: number }> }) => `${s.name}:${s.parameters[0].max}`)
-      expect(saved).toEqual(['Browse:9', 'Search:5', 'Checkout:5'])
+    const saved = apiMock.saveJMeterImport.mock.calls[0][0].scripts.map((s: { name: string; parameters: Array<{ max: number }> }) => `${s.name}:${s.parameters[0].max}`)
+    expect(saved).toEqual(['Browse:9', 'Search:5', 'Checkout:5'])
     } finally {
       clientMocks.request.mockImplementation(original!)
     }
@@ -2295,5 +2296,74 @@ describe('JMeterImport runtime settings for each generated script', () => {
     await review({ batch: { id: 'batch-1', revision: 'rev-1' }, scripts })
     expect(container.textContent).toContain('A batch import keeps its generated scripts on the server, so runtime settings are not edited here.')
     expect(heading()).toBe('Runtime settings for script 1 of 2: Browse')
+  })
+
+  it('accepts a JMeter <jmeterTestPlan> .xml file and rejects non-JMeter .xml files', async () => {
+    await act(async () => {
+      root.render(<JMeterImport projectId="project-1" />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    expect(input.getAttribute('accept')).toContain('.xml')
+
+    const badXml = new File(['<configuration><appSettings /></configuration>'], 'config.xml', { type: 'application/xml' })
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [badXml] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('That XML file is not a JMeter <jmeterTestPlan> test plan.')
+
+    const jmeterXml = new File(['<?xml version="1.0" encoding="UTF-8"?>\n<jmeterTestPlan version="1.2"><hashTree /></jmeterTestPlan>'], 'testplan.xml', { type: 'application/xml' })
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [jmeterXml] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.textContent).toContain('testplan.xml')
+    expect(container.querySelector('.drop-ingest-accepted')).toBeNull()
+  })
+
+  it('cancels an in-flight .xml header read when Change clears the selection', async () => {
+    await act(async () => {
+      root.render(<JMeterImport projectId="project-1" />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const seedJmx = new File(['<jmeterTestPlan/>'], 'seed.jmx', { type: 'application/xml' })
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [seedJmx] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('seed.jmx')
+
+    const textDeferred: { resolve?: (v: string) => void } = {}
+    const slowXml = new File(['placeholder'], 'slow.xml', { type: 'application/xml' })
+    Object.defineProperty(slowXml, 'slice', {
+      value: () => ({
+        text: () => new Promise<string>(resolve => {
+          textDeferred.resolve = resolve
+        }),
+      }),
+    })
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [slowXml] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const changeBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Change')!
+    await act(async () => {
+      changeBtn.click()
+    })
+    expect(container.textContent).not.toContain('seed.jmx')
+
+    await act(async () => {
+      textDeferred.resolve?.('<jmeterTestPlan version="1.2"><hashTree /></jmeterTestPlan>')
+      await Promise.resolve()
+    })
+    await flushPromises()
+    expect(container.textContent).not.toContain('slow.xml')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 })
