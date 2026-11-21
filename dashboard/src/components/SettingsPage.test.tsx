@@ -269,6 +269,29 @@ function SettingsTopbarHarness() {
   )
 }
 
+// Settings and Access UI state persisted in localStorage; both hooks clear it so
+// no test inherits another's stored navigation.
+const SETTINGS_LOCAL_STORAGE_KEYS = [
+  'apexload.settings.section',
+  'apexload.settings.sectionOrder',
+  'apexload.settings.focusSection',
+  'apexload.settings.focusSubsection',
+  'apexload.settings.generalSubsection',
+  'apexload.settings.governanceSubsection',
+  'apexload.settings.capacitySubsection',
+  'apexload.settings.projectSubsection',
+  'apexload.settings.projectId',
+  'apexload.settings.integrationSubsection',
+  'apexload.settings.rightRailCollapsed',
+  'apexload.settings.rightRailTab',
+  'apexload.access.rightRailCollapsed',
+  'apexload.access.rightRailTab',
+]
+
+function clearSettingsLocalStorage() {
+  for (const key of SETTINGS_LOCAL_STORAGE_KEYS) window.localStorage.removeItem(key)
+}
+
 function renderWithSettingsTopbar(testRoot: Root, page: ReactElement) {
   testRoot.render(
     <TopbarContributionProvider>
@@ -288,17 +311,7 @@ describe('SettingsPage', () => {
     document.body.appendChild(container)
     root = createRoot(container)
     window.sessionStorage.clear()
-    window.localStorage.removeItem('apexload.settings.section')
-    window.localStorage.removeItem('apexload.settings.generalSubsection')
-    window.localStorage.removeItem('apexload.settings.governanceSubsection')
-    window.localStorage.removeItem('apexload.settings.capacitySubsection')
-    window.localStorage.removeItem('apexload.settings.projectSubsection')
-    window.localStorage.removeItem('apexload.settings.projectId')
-    window.localStorage.removeItem('apexload.settings.integrationSubsection')
-    window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.settings.rightRailTab')
-    window.localStorage.removeItem('apexload.access.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.access.rightRailTab')
+    clearSettingsLocalStorage()
     delete (window as BridgeWindow).go
     projectContextMock.activeProject = { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' }
     projectContextMock.setActiveProject.mockReset()
@@ -796,26 +809,22 @@ describe('SettingsPage', () => {
   })
 
   afterEach(async () => {
-    await act(async () => {
-      root.unmount()
-    })
-    container.remove()
-    vi.clearAllMocks()
-    downloadBlobMock.mockReset()
-    window.sessionStorage.clear()
-    window.localStorage.removeItem('apexload.settings.focusSection')
-    window.localStorage.removeItem('apexload.settings.section')
-    window.localStorage.removeItem('apexload.settings.generalSubsection')
-    window.localStorage.removeItem('apexload.settings.governanceSubsection')
-    window.localStorage.removeItem('apexload.settings.capacitySubsection')
-    window.localStorage.removeItem('apexload.settings.projectSubsection')
-    window.localStorage.removeItem('apexload.settings.projectId')
-    window.localStorage.removeItem('apexload.settings.integrationSubsection')
-    window.localStorage.removeItem('apexload.settings.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.settings.rightRailTab')
-    window.localStorage.removeItem('apexload.access.rightRailCollapsed')
-    window.localStorage.removeItem('apexload.access.rightRailTab')
-    delete (window as BridgeWindow).go
+    try {
+      await act(async () => {
+        root.unmount()
+      })
+    } finally {
+      container.remove()
+      // Reset, not just clear: mockClear keeps queued mock*Once responses and
+      // per-test implementations, so a test that fails or times out before
+      // consuming them would hand them to the next test. beforeEach reinstalls
+      // the defaults.
+      vi.resetAllMocks()
+      window.sessionStorage.clear()
+      clearSettingsLocalStorage()
+      if (window.location.hash) window.location.hash = ''
+      delete (window as BridgeWindow).go
+    }
   })
 
   it('keeps a feature destination visible while permissions load and after denial', async () => {
@@ -7517,276 +7526,309 @@ describe('SettingsPage', () => {
     expect(findSettingInput(container.querySelector('#settings-integrations-panel-prometheus')!, 'Timeout (seconds)')!.value).toBe('5')
   })
 
-  it('reveals post-blur errors on webhooks, schedule windows, OIDC scopes, Grafana token, Power BI, and cleans up shifted row state', async () => {
-    const clickNavDestination = async (title: string) => {
-      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
-        item => item.firstChild?.textContent === title,
-      )!
-      expect(btn).toBeTruthy()
-      await act(async () => {
-        btn.click()
-      })
-      await flushPromises()
-    }
-    const changeWithoutBlur = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
-      await act(async () => {
-        const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
-        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(element, value)
-        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
-        element.dispatchEvent(new Event('change', { bubbles: true }))
-      })
-    }
-    const blurField = async (element: HTMLElement) => {
-      await act(async () => {
-        element.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-      })
+  // Post-blur field-error and row-state cleanup scenarios. These used to run as
+  // one test that drove ~110 sequential full-page act() steps (~1.3 s alone)
+  // and crossed vitest's 5 s default timeout under full-suite load, so each
+  // scenario renders its own page now.
+  describe('post-blur field errors and row-state cleanup', () => {
+    // A timed-out test body is not stopped: vitest runs afterEach and the next
+    // test while it keeps awaiting. The harness captures this test's container
+    // and root (beforeEach reassigns the shared ones), looks buttons up only
+    // inside that container, and checks the test's abort signal before every
+    // interaction. Vitest aborts the signal in the timeout callback, before
+    // afterEach, so a leaked body throws at its next step instead of acting on
+    // the next test's page. The signal stays aborted on a retry of the same
+    // test, so enabling retries here would fail every retry after a timeout.
+    const renderPostBlurHarness = async (signal: AbortSignal) => {
+      const host = container
+      const testRoot = root
+      const findHostButton = (label: string) => Array.from(host.querySelectorAll('button')).find(button => (
+        button.textContent?.trim() === label || button.getAttribute('aria-label') === label
+      ))
+      const step = async (interaction: () => unknown) => {
+        signal.throwIfAborted()
+        await act(async () => {
+          await interaction()
+        })
+      }
+      const flush = async () => {
+        signal.throwIfAborted()
+        await flushPromises()
+      }
+      const clickElement = async (element: HTMLElement | null | undefined) => {
+        signal.throwIfAborted()
+        expect(element).toBeTruthy()
+        await step(() => element?.click())
+        await flush()
+      }
+      const clickButton = async (label: string) => {
+        await clickElement(findHostButton(label))
+      }
+      const clickNavDestination = async (title: string) => {
+        await clickElement(Array.from(host.querySelectorAll<HTMLButtonElement>('#settings-task-navigation button')).find(
+          item => item.firstChild?.textContent === title,
+        ))
+      }
+      const setValue = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+        signal.throwIfAborted()
+        await setFieldValue(element, value)
+      }
+      const changeWithoutBlur = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+        await step(() => {
+          const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+          Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(element, value)
+          element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+          element.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+      }
+      const blurField = async (element: HTMLElement) => {
+        await step(() => element.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+      }
+      const selectSubnav = async (section: Element, label: string) => {
+        signal.throwIfAborted()
+        await selectGeneralSubnav(section, label)
+      }
+
+      await step(() => renderWithSettingsTopbar(testRoot, <SettingsPage theme="dark" onThemeChange={vi.fn()} />))
+      await flush()
+      return { host, step, flush, findHostButton, clickButton, clickElement, clickNavDestination, setValue, changeWithoutBlur, blurField, selectSubnav }
     }
 
-    await act(async () => {
-      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    it('reveals webhook field errors after blur and keeps touched state aligned when rows are removed', async ({ signal }) => {
+      const { host, flush, clickButton, clickElement, clickNavDestination, setValue, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+      const webhookCardList = () => host.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
+
+      await clickNavDestination('Notification routes')
+      await clickButton('Add Webhook')
+      let webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(1)
+      await setValue(webhookCards[0].querySelector('select') as HTMLSelectElement, 'dynatrace')
+      await flush()
+
+      webhookCards = webhookCardList()
+      const urlInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="https://{environment}.live.dynatrace.com/api/v2/events/ingest"]')!
+      const tokenInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="dt0c01..."]')!
+      const timeoutInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="15"]')!
+      await changeWithoutBlur(urlInput, '')
+      expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+      expect(webhookCards[0].querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+      await blurField(urlInput)
+      expect(urlInput.getAttribute('aria-invalid')).toBe('true')
+      await blurField(tokenInput)
+      expect(tokenInput.getAttribute('aria-invalid')).toBe('true')
+      await changeWithoutBlur(timeoutInput, '500')
+      expect(timeoutInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(timeoutInput)
+      expect(timeoutInput.getAttribute('aria-invalid')).toBe('true')
+      expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
+
+      await clickButton('Add Webhook')
+      webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(2)
+      // Removing row 1 preserves row 0's touched errors.
+      await clickElement(Array.from(webhookCards[1].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove'))
+      webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(1)
+      expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
+
+      // Add row 1 with a touched URL error and remove row 0 -> surviving row 0 retains row 1's touched URL error.
+      await clickButton('Add Webhook')
+      webhookCards = webhookCardList()
+      const secondUrlInput = webhookCards[1].querySelector<HTMLInputElement>('input[placeholder^="https://"]')!
+      await blurField(secondUrlInput)
+      expect(secondUrlInput.getAttribute('aria-invalid')).toBe('true')
+      await clickElement(Array.from(webhookCards[0].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove'))
+      webhookCards = webhookCardList()
+      expect(webhookCards).toHaveLength(1)
+      expect(webhookCards[0].querySelector<HTMLInputElement>('input[placeholder^="https://"]')?.getAttribute('aria-invalid')).toBe('true')
+      expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(1)
     })
-    await flushPromises()
 
-    // 1. Webhooks post-blur errors + removeNotificationWebhook clears notifications.webhooks.* touched state
-    await clickNavDestination('Notification routes')
-    await act(async () => findButton('Add Webhook')?.click())
-    await flushPromises()
-    let webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(1)
-    await setFieldValue(webhookCards[0].querySelector('select') as HTMLSelectElement, 'dynatrace')
-    await flushPromises()
+    it('reveals the schedule blackout window error only after blur', async ({ signal }) => {
+      const { host, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
 
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    const urlInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="https://{environment}.live.dynatrace.com/api/v2/events/ingest"]')!
-    const tokenInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="dt0c01..."]')!
-    const timeoutInput = webhookCards[0].querySelector<HTMLInputElement>('input[placeholder="15"]')!
-    await changeWithoutBlur(urlInput, '')
-    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
-    expect(webhookCards[0].querySelectorAll('.settings-field-error')).toHaveLength(0)
-
-    await blurField(urlInput)
-    expect(urlInput.getAttribute('aria-invalid')).toBe('true')
-    await blurField(tokenInput)
-    expect(tokenInput.getAttribute('aria-invalid')).toBe('true')
-    await changeWithoutBlur(timeoutInput, '500')
-    expect(timeoutInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(timeoutInput)
-    expect(timeoutInput.getAttribute('aria-invalid')).toBe('true')
-    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
-
-    await act(async () => findButton('Add Webhook')?.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(2)
-    // Removing row 1 preserves row 0's touched errors.
-    const removeSecondWebhook = Array.from(webhookCards[1].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => removeSecondWebhook.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(1)
-    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(3)
-
-    // Add row 1 with a touched URL error and remove row 0 -> surviving row 0 retains row 1's touched URL error.
-    await act(async () => findButton('Add Webhook')?.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    const secondUrlInput = webhookCards[1].querySelector<HTMLInputElement>('input[placeholder^="https://"]')!
-    await blurField(secondUrlInput)
-    expect(secondUrlInput.getAttribute('aria-invalid')).toBe('true')
-    const removeFirstWebhook = Array.from(webhookCards[0].querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => removeFirstWebhook.click())
-    await flushPromises()
-    webhookCards = container.querySelectorAll('#settings-section-integrations .settings-notification-webhook-card')
-    expect(webhookCards).toHaveLength(1)
-    expect(webhookCards[0].querySelector<HTMLInputElement>('input[placeholder^="https://"]')?.getAttribute('aria-invalid')).toBe('true')
-    expect(webhookCards[0].querySelectorAll('.settings-field-error').length).toBeGreaterThanOrEqual(1)
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 2. Schedule defaults blackout window post-blur error
-    await clickNavDestination('Schedule defaults')
-    const blackoutStart = container.querySelector<HTMLInputElement>('#settings-section-general input[aria-label="Blackout window start time"]')!
-    await changeWithoutBlur(blackoutStart, '25:00')
-    expect(blackoutStart.getAttribute('aria-invalid')).toBeNull()
-    await blurField(blackoutStart)
-    expect(blackoutStart.getAttribute('aria-invalid')).toBe('true')
-    expect(container.querySelector('#settings-section-general .settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 3. OIDC scopes post-blur error
-    await selectGeneralSubnav(container.querySelector('#settings-section-general')!, 'Authentication')
-    const authSection = container.querySelector('#settings-section-general')!
-    await setFieldValue(findSettingSelect(authSection, 'Access Control Mode')!, 'oidc')
-    const scopesInput = findSettingInput(authSection, 'Scopes')!
-    await changeWithoutBlur(scopesInput, '')
-    expect(scopesInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(scopesInput)
-    expect(scopesInput.getAttribute('aria-invalid')).toBe('true')
-    expect(scopesInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 4. Grafana service-account token blur triggers cross-field grafana.base_url error
-    await clickNavDestination('Grafana')
-    const grafanaPanel = container.querySelector('#settings-integrations-panel-grafana')!
-    const grafanaToggle = findSettingInput(grafanaPanel, 'Enable Grafana proxy') as HTMLInputElement
-    await act(async () => { grafanaToggle.click() })
-    const grafanaUrl = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana server URL"]')!
-    const grafanaTokenEnv = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana service-account token environment variable"]')!
-    await changeWithoutBlur(grafanaUrl, 'https://grafana.example.com')
-    await changeWithoutBlur(grafanaTokenEnv, '')
-    expect(grafanaUrl.getAttribute('aria-invalid')).toBeNull()
-    await blurField(grafanaTokenEnv)
-    expect(grafanaUrl.getAttribute('aria-invalid')).toBe('true')
-    expect(grafanaUrl.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 5. Power BI credentials immediate subsection error + workspace ID post-blur error
-    await clickNavDestination('Power BI')
-    const powerbiPanel = container.querySelector('#settings-integrations-panel-powerbi')!
-    const powerbiToggle = powerbiPanel.querySelector<HTMLInputElement>('.settings-checkbox-label input[type="checkbox"]')!
-    await act(async () => { powerbiToggle.click() })
-    expect(powerbiPanel.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    const workspaceInput = powerbiPanel.querySelector<HTMLInputElement>('input[aria-label="Power BI workspace ID"]')!
-    await changeWithoutBlur(workspaceInput, 'bad-guid')
-    expect(workspaceInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(workspaceInput)
-    expect(workspaceInput.getAttribute('aria-invalid')).toBe('true')
-    expect(workspaceInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // 5b. AI agent suppresses pre-blur field errors when enabled or typing, then surfaces them on blur
-    await clickNavDestination('AI agent')
-    const aiAgentPanel = container.querySelector('#settings-integrations-panel-ai-agent')!
-    const aiEnableToggle = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="Enable AI agent"]')!
-    const aiModelInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent model"]')!
-    const aiBaseUrlInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent base URL"]')!
-    await act(async () => { aiEnableToggle.click() })
-    expect(aiModelInput.getAttribute('aria-invalid')).toBeNull()
-    expect(aiAgentPanel.querySelector('.settings-field-error')).toBeNull()
-    await changeWithoutBlur(aiBaseUrlInput, 'ftp://invalid.example.test')
-    expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBeNull()
-    await blurField(aiBaseUrlInput)
-    expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBe('true')
-    expect(aiBaseUrlInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('http or https')
-    await blurField(aiModelInput)
-    expect(aiModelInput.getAttribute('aria-invalid')).toBe('true')
-    expect(aiModelInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('Model name is required')
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-
-    // Switching AI agent provider to anthropic while temperature > 1 immediately surfaces the cross-field temperature error
-    const aiProviderSelect = aiAgentPanel.querySelector<HTMLSelectElement>('select[aria-label="AI agent provider"]')!
-    const aiTempInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent temperature"]')!
-    await changeWithoutBlur(aiTempInput, '1.5')
-    expect(aiTempInput.getAttribute('aria-invalid')).toBeNull()
-    const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
-    await act(async () => {
-      nativeSelectSetter?.call(aiProviderSelect, 'anthropic')
-      aiProviderSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      await clickNavDestination('Schedule defaults')
+      const blackoutStart = host.querySelector<HTMLInputElement>('#settings-section-general input[aria-label="Blackout window start time"]')!
+      await changeWithoutBlur(blackoutStart, '25:00')
+      expect(blackoutStart.getAttribute('aria-invalid')).toBeNull()
+      await blurField(blackoutStart)
+      expect(blackoutStart.getAttribute('aria-invalid')).toBe('true')
+      expect(host.querySelector('#settings-section-general .settings-field-error')?.textContent).toBeTruthy()
     })
-    expect(aiTempInput.getAttribute('aria-invalid')).toBe('true')
-    expect(aiTempInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('between 0 and 1')
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
 
-    // 6. Standing allocations preserve drafts on addReservation and clean up shifted row state on removeReservation
-    await clickNavDestination('Standing allocations')
-    await act(async () => findButton('Add standing allocation')?.click())
-    await flushPromises()
-    let reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(1)
-    await setFieldValue(reservedInputs[0], '')
-    expect(reservedInputs[0].value).toBe('')
-    await act(async () => findButton('Add standing allocation')?.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(2)
-    expect(reservedInputs[0].value).toBe('')
-    // Removing row 1 preserves row 0's blank draft and touched error.
-    const secondReservationRemove = Array.from(reservedInputs[1].closest('div')?.parentElement?.querySelectorAll('button') ?? [])
-      .find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => secondReservationRemove.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(1)
-    expect(reservedInputs[0].value).toBe('')
-    expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+    it('reveals the OIDC scopes error only after blur', async ({ signal }) => {
+      const { host, setValue, changeWithoutBlur, blurField, selectSubnav } = await renderPostBlurHarness(signal)
 
-    // Removing valid row 0 shifts row 1's blank draft + touched state down to row 0.
-    await act(async () => findButton('Add standing allocation')?.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    await setFieldValue(reservedInputs[0], '2')
-    await setFieldValue(reservedInputs[1], '')
-    const firstReservationRemove = Array.from(reservedInputs[0].closest('div')?.parentElement?.querySelectorAll('button') ?? [])
-      .find(btn => btn.textContent?.trim() === 'Remove')!
-    await act(async () => firstReservationRemove.click())
-    await flushPromises()
-    reservedInputs = container.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
-    expect(reservedInputs).toHaveLength(1)
-    expect(reservedInputs[0].value).toBe('')
-    expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
+      await selectSubnav(host.querySelector('#settings-section-general')!, 'Authentication')
+      const authSection = host.querySelector('#settings-section-general')!
+      await setValue(findSettingSelect(authSection, 'Access Control Mode')!, 'oidc')
+      const scopesInput = findSettingInput(authSection, 'Scopes')!
+      await changeWithoutBlur(scopesInput, '')
+      expect(scopesInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(scopesInput)
+      expect(scopesInput.getAttribute('aria-invalid')).toBe('true')
+      expect(scopesInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    })
 
-    // 7. Phase latency removes shift/preserve rule state and duplicate rules reveal on Percentile or Rule 1 blur
-    await clickNavDestination('Alert & stop policies')
-    await act(async () => findButton('Add phase rule')?.click())
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    const thresholdsSection = container.querySelector('#settings-section-thresholds')!
-    const phaseMaxInputs = () => Array.from(thresholdsSection.querySelectorAll<HTMLInputElement>('input[aria-label$=" max (ms)"]'))
-    expect(phaseMaxInputs()).toHaveLength(2)
-    await setFieldValue(phaseMaxInputs()[0], '-5')
-    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
-    // Removing row 1 preserves row 0's touched max_ms error.
-    await act(async () => thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 2"]')?.click())
-    await flushPromises()
-    expect(phaseMaxInputs()).toHaveLength(1)
-    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
-    // Removing invalid row 0 clears index 0 touched state so surviving valid row 1 -> row 0 starts clean.
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    await act(async () => thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 1"]')?.click())
-    await flushPromises()
-    expect(phaseMaxInputs()).toHaveLength(1)
-    await changeWithoutBlur(phaseMaxInputs()[0], '-2')
-    expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBeNull()
+    it('reveals the cross-field Grafana server URL error when the token field blurs', async ({ signal }) => {
+      const { host, step, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
 
-    // Duplicate collision revealed when blurring Rule 2's Percentile select
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-    await act(async () => findButton('Add phase rule')?.click())
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    const rule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
-    const rule2Percentile = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 percentile"]')!
-    await changeWithoutBlur(rule2Percentile, '99')
-    await changeWithoutBlur(rule2Phase, 'dns')
-    expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
-    await changeWithoutBlur(rule2Percentile, '95')
-    expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
-    await blurField(rule2Percentile)
-    expect(rule2Phase.getAttribute('aria-invalid')).toBe('true')
-    expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+      await clickNavDestination('Grafana')
+      const grafanaPanel = host.querySelector('#settings-integrations-panel-grafana')!
+      const grafanaToggle = findSettingInput(grafanaPanel, 'Enable Grafana proxy') as HTMLInputElement
+      await step(() => grafanaToggle.click())
+      const grafanaUrl = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana server URL"]')!
+      const grafanaTokenEnv = grafanaPanel.querySelector<HTMLInputElement>('input[aria-label="Grafana service-account token environment variable"]')!
+      await changeWithoutBlur(grafanaUrl, 'https://grafana.example.com')
+      await changeWithoutBlur(grafanaTokenEnv, '')
+      expect(grafanaUrl.getAttribute('aria-invalid')).toBeNull()
+      await blurField(grafanaTokenEnv)
+      expect(grafanaUrl.getAttribute('aria-invalid')).toBe('true')
+      expect(grafanaUrl.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    })
 
-    // Duplicate collision revealed when editing Rule 1's Phase select to match Rule 2
-    await act(async () => findButton('Discard Changes')?.click())
-    await flushPromises()
-    await act(async () => findButton('Add phase rule')?.click())
-    await act(async () => findButton('Add phase rule')?.click())
-    await flushPromises()
-    const rule1Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 1 phase"]')!
-    const nextRule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
-    await changeWithoutBlur(rule1Phase, 'connect')
-    expect(nextRule2Phase.getAttribute('aria-invalid')).toBeNull()
-    await blurField(rule1Phase)
-    expect(nextRule2Phase.getAttribute('aria-invalid')).toBe('true')
-    expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+    it('shows the Power BI credentials error immediately and the workspace ID error after blur', async ({ signal }) => {
+      const { host, step, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+
+      await clickNavDestination('Power BI')
+      const powerbiPanel = host.querySelector('#settings-integrations-panel-powerbi')!
+      const powerbiToggle = powerbiPanel.querySelector<HTMLInputElement>('.settings-checkbox-label input[type="checkbox"]')!
+      await step(() => powerbiToggle.click())
+      expect(powerbiPanel.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+      const workspaceInput = powerbiPanel.querySelector<HTMLInputElement>('input[aria-label="Power BI workspace ID"]')!
+      await changeWithoutBlur(workspaceInput, 'bad-guid')
+      expect(workspaceInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(workspaceInput)
+      expect(workspaceInput.getAttribute('aria-invalid')).toBe('true')
+      expect(workspaceInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toBeTruthy()
+    })
+
+    it('defers AI agent field errors until blur and flags temperature when the provider switches to Anthropic', async ({ signal }) => {
+      const { host, step, clickButton, clickNavDestination, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+
+      // Enabling the agent or typing suppresses field errors until the field blurs.
+      await clickNavDestination('AI agent')
+      const aiAgentPanel = host.querySelector('#settings-integrations-panel-ai-agent')!
+      const aiEnableToggle = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="Enable AI agent"]')!
+      const aiModelInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent model"]')!
+      const aiBaseUrlInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent base URL"]')!
+      await step(() => aiEnableToggle.click())
+      expect(aiModelInput.getAttribute('aria-invalid')).toBeNull()
+      expect(aiAgentPanel.querySelector('.settings-field-error')).toBeNull()
+      await changeWithoutBlur(aiBaseUrlInput, 'ftp://invalid.example.test')
+      expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBeNull()
+      await blurField(aiBaseUrlInput)
+      expect(aiBaseUrlInput.getAttribute('aria-invalid')).toBe('true')
+      expect(aiBaseUrlInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('http or https')
+      await blurField(aiModelInput)
+      expect(aiModelInput.getAttribute('aria-invalid')).toBe('true')
+      expect(aiModelInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('Model name is required')
+      await clickButton('Discard Changes')
+
+      // Switching the provider to anthropic while temperature > 1 immediately surfaces the cross-field temperature error.
+      const aiProviderSelect = aiAgentPanel.querySelector<HTMLSelectElement>('select[aria-label="AI agent provider"]')!
+      const aiTempInput = aiAgentPanel.querySelector<HTMLInputElement>('input[aria-label="AI agent temperature"]')!
+      await changeWithoutBlur(aiTempInput, '1.5')
+      expect(aiTempInput.getAttribute('aria-invalid')).toBeNull()
+      const nativeSelectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+      await step(() => {
+        nativeSelectSetter?.call(aiProviderSelect, 'anthropic')
+        aiProviderSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(aiTempInput.getAttribute('aria-invalid')).toBe('true')
+      expect(aiTempInput.closest('.setting-row')?.querySelector('.settings-field-error')?.textContent).toContain('between 0 and 1')
+    })
+
+    it('keeps standing allocation drafts and touched state aligned when rows are added and removed', async ({ signal }) => {
+      const { host, clickButton, clickElement, clickNavDestination, setValue } = await renderPostBlurHarness(signal)
+      const reservedInputList = () => host.querySelectorAll<HTMLInputElement>('#settings-section-capacity input[aria-label="Reserved generators"]')
+      const removeButtonFor = (input: HTMLInputElement) => Array.from(input.closest('div')?.parentElement?.querySelectorAll('button') ?? [])
+        .find(btn => btn.textContent?.trim() === 'Remove')
+
+      await clickNavDestination('Standing allocations')
+      await clickButton('Add standing allocation')
+      let reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(1)
+      await setValue(reservedInputs[0], '')
+      expect(reservedInputs[0].value).toBe('')
+      await clickButton('Add standing allocation')
+      reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(2)
+      expect(reservedInputs[0].value).toBe('')
+      // Removing row 1 preserves row 0's blank draft and touched error.
+      await clickElement(removeButtonFor(reservedInputs[1]))
+      reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(1)
+      expect(reservedInputs[0].value).toBe('')
+      expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+
+      // Removing valid row 0 shifts row 1's blank draft + touched state down to row 0.
+      await clickButton('Add standing allocation')
+      reservedInputs = reservedInputList()
+      await setValue(reservedInputs[0], '2')
+      await setValue(reservedInputs[1], '')
+      await clickElement(removeButtonFor(reservedInputs[0]))
+      reservedInputs = reservedInputList()
+      expect(reservedInputs).toHaveLength(1)
+      expect(reservedInputs[0].value).toBe('')
+      expect(reservedInputs[0].getAttribute('aria-invalid')).toBe('true')
+    })
+
+    it('keeps phase latency rule state aligned on removal and reveals duplicate rules on Percentile or Rule 1 blur', async ({ signal }) => {
+      const { host, step, findHostButton, clickButton, clickElement, clickNavDestination, setValue, changeWithoutBlur, blurField } = await renderPostBlurHarness(signal)
+      const addTwoPhaseRules = async () => {
+        await step(() => {
+          const addRule = findHostButton('Add phase rule')
+          expect(addRule).toBeTruthy()
+          addRule?.click()
+        })
+        await clickButton('Add phase rule')
+      }
+
+      await clickNavDestination('Alert & stop policies')
+      await addTwoPhaseRules()
+      const thresholdsSection = host.querySelector('#settings-section-thresholds')!
+      const phaseMaxInputs = () => Array.from(thresholdsSection.querySelectorAll<HTMLInputElement>('input[aria-label$=" max (ms)"]'))
+      expect(phaseMaxInputs()).toHaveLength(2)
+      await setValue(phaseMaxInputs()[0], '-5')
+      expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
+      // Removing row 1 preserves row 0's touched max_ms error.
+      await clickElement(thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 2"]'))
+      expect(phaseMaxInputs()).toHaveLength(1)
+      expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBe('true')
+      // Removing invalid row 0 clears index 0 touched state so surviving valid row 1 -> row 0 starts clean.
+      await clickButton('Add phase rule')
+      await clickElement(thresholdsSection.querySelector<HTMLButtonElement>('button[aria-label="Remove phase rule 1"]'))
+      expect(phaseMaxInputs()).toHaveLength(1)
+      await changeWithoutBlur(phaseMaxInputs()[0], '-2')
+      expect(phaseMaxInputs()[0].getAttribute('aria-invalid')).toBeNull()
+
+      // Duplicate collision revealed when blurring Rule 2's Percentile select
+      await clickButton('Discard Changes')
+      await addTwoPhaseRules()
+      const rule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
+      const rule2Percentile = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 percentile"]')!
+      await changeWithoutBlur(rule2Percentile, '99')
+      await changeWithoutBlur(rule2Phase, 'dns')
+      expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
+      await changeWithoutBlur(rule2Percentile, '95')
+      expect(rule2Phase.getAttribute('aria-invalid')).toBeNull()
+      await blurField(rule2Percentile)
+      expect(rule2Phase.getAttribute('aria-invalid')).toBe('true')
+      expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+
+      // Duplicate collision revealed when editing Rule 1's Phase select to match Rule 2
+      await clickButton('Discard Changes')
+      await addTwoPhaseRules()
+      const rule1Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 1 phase"]')!
+      const nextRule2Phase = thresholdsSection.querySelector<HTMLSelectElement>('select[aria-label="Phase rule 2 phase"]')!
+      await changeWithoutBlur(rule1Phase, 'connect')
+      expect(nextRule2Phase.getAttribute('aria-invalid')).toBeNull()
+      await blurField(rule1Phase)
+      expect(nextRule2Phase.getAttribute('aria-invalid')).toBe('true')
+      expect(thresholdsSection.textContent).toContain('Phase rule 2: another rule already judges this phase and percentile.')
+    })
   })
 
   it('preserves stored navigation section across Personal preferences and redirects Project Admins off stored domains', async () => {
