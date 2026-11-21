@@ -205,9 +205,9 @@ func TestAllSystemAPIRoutesUseModularCatalogs(t *testing.T) {
 	}
 	// 33 routes in the system-* catalogs (30 system routes and the 3 feature
 	// acceptance routes), the 8 cluster-registry routes (testing a draft
-	// connection included), 15 normalized compute routes and the 4 domain
-	// deployment-target routes.
-	if got, want := len(modular), 60; got != want {
+	// connection included), 15 normalized compute routes, the 4 domain
+	// deployment-target routes and the 4 database browser routes.
+	if got, want := len(modular), 64; got != want {
 		t.Fatalf("modular system route count = %d, want %d", got, want)
 	}
 
