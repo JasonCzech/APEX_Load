@@ -94,7 +94,9 @@ func (s *Server) summarizeReservationConflicts(projectID, excludeID string, star
 	if s.store == nil {
 		return nil, ""
 	}
-	overlaps, err := s.store.ListCapacityReservationsByTimeRange(projectID, start, end)
+	// A reservation without a project belongs to the default project (its
+	// update normalizes it there), so conflicts are counted in that project.
+	overlaps, err := s.store.ListCapacityReservationsByTimeRange(normalizeProjectID(projectID), start, end)
 	if err != nil {
 		slog.Warn("failed to check capacity reservation conflicts", "project_id", projectID, "err", err)
 		return nil, ""
@@ -123,6 +125,10 @@ func (s *Server) handleCreateCapacityReservation(w http.ResponseWriter, r *http.
 	}
 	if strings.TrimSpace(req.ProjectID) == "" {
 		writeError(w, http.StatusBadRequest, "project_id is required")
+		return
+	}
+	// capacity_reservations.project_id has no foreign key to projects.
+	if !s.requireStorableProjectID(w, req.ProjectID) {
 		return
 	}
 	req.ProjectID = normalizeProjectID(req.ProjectID)
@@ -176,7 +182,7 @@ func (s *Server) handleListCapacityReservations(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusOK, map[string]any{"timeslots": []*storage.CapacityReservation{}, "count": 0, "limit": limit, "offset": offset})
 		return
 	}
-	reservations, err := s.store.ListCapacityReservations(projectID, limit, offset)
+	reservations, err := s.store.ListCapacityReservations(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -577,7 +583,7 @@ func (s *Server) reservationOverbookingConflict(reservation *storage.CapacityRes
 		// run-time assignment path will still reject an unusable pool.
 		return ""
 	}
-	overlaps, err := s.store.ListCapacityReservationsByTimeRange("", reservation.StartAt, reservation.EndAt)
+	overlaps, err := s.store.ListCapacityReservationsByTimeRange(storage.AllProjects, reservation.StartAt, reservation.EndAt)
 	if err != nil {
 		return "reservation capacity state is temporarily unavailable; try again"
 	}
@@ -615,6 +621,10 @@ func (s *Server) handleCheckCapacityAvailability(w http.ResponseWriter, r *http.
 	}
 	if strings.TrimSpace(req.ProjectID) == "" {
 		writeError(w, http.StatusBadRequest, "project_id is required")
+		return
+	}
+	if isAllProjectsSentinel(req.ProjectID) {
+		writeError(w, http.StatusBadRequest, allProjectsSentinelRejection)
 		return
 	}
 	req.ProjectID = normalizeProjectID(req.ProjectID)

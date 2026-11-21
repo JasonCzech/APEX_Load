@@ -106,7 +106,7 @@ func (tr *TestRunner) loadStoredScripts() {
 	if tr.scriptStore == nil {
 		return
 	}
-	scripts, err := tr.scriptStore.ListScripts("", nil)
+	scripts, err := tr.scriptStore.ListScripts(storage.AllProjects, nil)
 	if err != nil {
 		return
 	}
@@ -145,7 +145,7 @@ func (tr *TestRunner) reloadStoredScriptsApplied() (bool, error) {
 	revision := tr.contentRevision
 	scriptObservation, scenarioObservation := tr.scriptMutationMu.Observe(), tr.scenarioMutationMu.Observe()
 	tr.mu.RUnlock()
-	scripts, err := tr.scriptStore.ListScripts("", nil)
+	scripts, err := tr.scriptStore.ListScripts(storage.AllProjects, nil)
 	if err != nil {
 		return false, err
 	}
@@ -643,7 +643,7 @@ func (tr *TestRunner) loadStoredTests() {
 	if tr.testStore == nil {
 		return
 	}
-	tests, err := tr.testStore.ListTests("", nil)
+	tests, err := tr.testStore.ListTests(storage.AllProjects, nil)
 	if err != nil {
 		return
 	}
@@ -789,7 +789,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 	} else if activeOnly {
 		return nil
 	} else {
-		records, err = tr.testStore.ListTests("", nil)
+		records, err = tr.testStore.ListTests(storage.AllProjects, nil)
 	}
 	if err != nil {
 		return err
@@ -3070,7 +3070,7 @@ func (tr *TestRunner) latestGlobalUsageSnapshotTime() (time.Time, error) {
 	if tr == nil || tr.usageStore == nil {
 		return time.Time{}, nil
 	}
-	// The storage API treats an empty project filter as all projects. Walk newest
+	// Read every project (storage.AllProjects). Walk newest
 	// pages until the first global cadence row is found. Bound the fallback scan:
 	// a compatibility store that ignores offset (or a database containing only a
 	// very large project history) must not trap leadership acquisition in an
@@ -3078,7 +3078,7 @@ func (tr *TestRunner) latestGlobalUsageSnapshotTime() (time.Time, error) {
 	// cadence safely treats it as absent and writes a fresh global marker.
 	for page := 0; page < maxUsageSnapshotLookupPages; page++ {
 		offset := page * usageSnapshotLookupPageSize
-		snapshots, err := tr.usageStore.ListUsageAccountingSnapshots("", usageSnapshotLookupPageSize, offset)
+		snapshots, err := tr.usageStore.ListUsageAccountingSnapshots(storage.AllProjects, usageSnapshotLookupPageSize, offset)
 		if err != nil {
 			return time.Time{}, err
 		}

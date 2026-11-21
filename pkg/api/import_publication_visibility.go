@@ -184,7 +184,7 @@ func (tr *TestRunner) filterPublishedLibraryAssets(scriptCandidates []*StoredScr
 	}
 	currentScriptVersions := make(map[string]time.Time, len(scriptCandidates))
 	if scriptCandidates != nil {
-		current, loadErr := store.ListScripts(projectID, folderID)
+		current, loadErr := store.ListScripts(storageListProjectScope(projectID), folderID)
 		if loadErr != nil {
 			slog.Warn("failed to revalidate direct-import script listing; hiding library assets", "error", loadErr)
 			return nil, nil

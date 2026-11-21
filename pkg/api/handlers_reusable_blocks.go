@@ -37,6 +37,9 @@ func (s *Server) handleCreateReusableBlock(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "project_id is required")
 		return
 	}
+	if !refuseAllProjectsSentinel(w, req.ProjectID) {
+		return
+	}
 
 	component := req.AuthoringComponent
 	component.ID = "block-" + uuid.New().String()

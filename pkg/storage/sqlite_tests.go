@@ -910,12 +910,16 @@ func scanTest(scanner rowScanner) (TestRecord, error) {
 }
 
 func (s *SQLiteStore) ListTests(projectID string, folderID *string) ([]*TestRecord, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	args := []any{}
 	query := testSelectColumns() + ` FROM tests`
 	var filters []string
-	if projectID != "" {
+	if !allProjects {
 		filters = append(filters, `project_id = ?`)
-		args = append(args, projectID)
+		args = append(args, projectFilter)
 	}
 	if folderID != nil {
 		if *folderID == "" {
@@ -950,13 +954,17 @@ func (s *SQLiteStore) ListTests(projectID string, folderID *string) ([]*TestReco
 // ListTestsMentioningRuntimeText query carries.
 const maxRuntimeTextNeedlesPerQuery = 50
 
-// ListTestsMentioningRuntimeText returns the runs of projectID ("" for every
-// project) whose stored runtime settings or groups contain any of needles as
+// ListTestsMentioningRuntimeText returns the runs of projectID (AllProjects
+// for every project) whose stored runtime settings or groups contain any of needles as
 // literal text, newest first. It reads only the rows that mention a needle,
 // so a caller checking whether a few names are still referenced does not load
 // every run of the project. The match is a prefilter (LIKE is
 // case-insensitive in SQLite): callers decode and check each row.
 func (s *SQLiteStore) ListTestsMentioningRuntimeText(projectID string, needles []string) ([]*TestRecord, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	var tests []*TestRecord
 	for start := 0; start < len(needles); start += maxRuntimeTextNeedlesPerQuery {
@@ -975,9 +983,9 @@ func (s *SQLiteStore) ListTestsMentioningRuntimeText(projectID string, needles [
 			continue
 		}
 		query := testSelectColumns() + ` FROM tests WHERE (` + strings.Join(terms, ` OR `) + `)`
-		if projectID != "" {
+		if !allProjects {
 			query += ` AND project_id = ?`
-			args = append(args, projectID)
+			args = append(args, projectFilter)
 		}
 		query += ` ORDER BY start_time DESC`
 		rows, err := s.db.Query(query, args...)

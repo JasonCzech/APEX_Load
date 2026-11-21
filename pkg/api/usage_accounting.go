@@ -82,7 +82,7 @@ func (s *Server) handleListUsageAccountingSnapshots(w http.ResponseWriter, r *ht
 	projectID = authorizedProjectOr(r, projectID)
 	limit := usageSnapshotQueryInt(r, "limit", 100, 500)
 	offset := usageSnapshotQueryInt(r, "offset", 0, 0)
-	snapshots, err := s.store.ListUsageAccountingSnapshots(projectID, limit, offset)
+	snapshots, err := s.store.ListUsageAccountingSnapshots(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage snapshots: "+err.Error())
 		return

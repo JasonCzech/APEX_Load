@@ -1710,14 +1710,18 @@ func (s *SQLiteStore) GetGitHubSyncJob(id string) (*GitHubSyncJob, error) {
 }
 
 func (s *SQLiteStore) ListGitHubSyncJobs(projectID string, limit int) ([]*GitHubSyncJob, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	query := `SELECT id, project_id, kind, status, owner, repo, branch, path, total, processed, created, updated, conflicts, errors, summary_json, started_by, created_at, updated_at, completed_at FROM github_sync_jobs`
 	args := []any{}
-	if strings.TrimSpace(projectID) != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, projectID)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at DESC LIMIT ?`
 	args = append(args, limit)

@@ -213,11 +213,15 @@ func (s *SQLiteStore) GetObjectRepository(id string) (*ObjectRepository, error) 
 }
 
 func (s *SQLiteStore) ListObjectRepositories(projectID string, limit int, offset int) ([]*ObjectRepository, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := objectRepositorySelect
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit > 0 {

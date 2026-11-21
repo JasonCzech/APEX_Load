@@ -113,10 +113,17 @@ func (s *SQLiteStore) ListConfluencePublications(testID string) ([]*ConfluencePu
 
 // ClaimConfluencePublication is an atomic claim across controllers. A stale
 // claim becomes eligible after five minutes. Automatic claims never republish
-// a completed page and stop after three failures.
+// a completed page and stop after three failures. The seed row and the claim
+// commit together: a claim that fails never leaves a queued row behind for
+// the pending-publication scan to pick up.
 func (s *SQLiteStore) ClaimConfluencePublication(testID, projectID, connectionID, actor string, automatic bool) (*ConfluencePublication, bool, error) {
 	now := time.Now().UTC()
-	_, err := s.db.Exec(`INSERT INTO confluence_publications (`+confluencePublicationColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(test_id,connection_id) DO NOTHING`, testID, projectID, connectionID, "", "", "queued", "", 0, automatic, actor, now, now)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO confluence_publications (`+confluencePublicationColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(test_id,connection_id) DO NOTHING`, testID, projectID, connectionID, "", "", "queued", "", 0, automatic, actor, now, now)
 	if err != nil {
 		return nil, false, err
 	}
@@ -126,7 +133,7 @@ func (s *SQLiteStore) ClaimConfluencePublication(testID, projectID, connectionID
 		condition += ` AND status!='complete' AND attempts<3 AND (status!='failed' OR updated_at<?)`
 		args = append(args, now.Add(-time.Minute))
 	}
-	r, err := s.db.Exec(`UPDATE confluence_publications SET status='publishing',error='',attempts=attempts+1,automatic=CASE WHEN automatic=TRUE THEN TRUE ELSE ? END,requested_by=?,updated_at=? WHERE test_id=? AND connection_id=? AND `+condition, args...)
+	r, err := tx.Exec(`UPDATE confluence_publications SET status='publishing',error='',attempts=attempts+1,automatic=CASE WHEN automatic=TRUE THEN TRUE ELSE ? END,requested_by=?,updated_at=? WHERE test_id=? AND connection_id=? AND `+condition, args...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -134,8 +141,14 @@ func (s *SQLiteStore) ClaimConfluencePublication(testID, projectID, connectionID
 	if err != nil {
 		return nil, false, err
 	}
-	p, err := s.GetConfluencePublication(testID, connectionID)
-	return p, n == 1, err
+	p, err := scanConfluencePublication(tx.QueryRow(`SELECT `+confluencePublicationColumns+` FROM confluence_publications WHERE test_id=? AND connection_id=?`, testID, connectionID))
+	if err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return p, n == 1, nil
 }
 
 func (s *SQLiteStore) FinishConfluencePublication(testID, connectionID, status, pageID, pageURL, message string) error {

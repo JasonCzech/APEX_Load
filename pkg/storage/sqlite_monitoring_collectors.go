@@ -105,11 +105,15 @@ func (s *SQLiteStore) GetMonitoringCollector(id string) (*MonitoringCollector, e
 }
 
 func (s *SQLiteStore) ListMonitoringCollectors(projectID string, limit int, offset int) ([]*MonitoringCollector, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := monitoringCollectorSelect
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit > 0 {

@@ -19,6 +19,9 @@ func lockProjectForOwnedMutation(tx *storeTx, projectID string) (string, error) 
 }
 
 func lockProjectForOwnedMutationContext(ctx context.Context, tx *storeTx, projectID string) (string, error) {
+	if err := rejectAllProjectsProjectID(projectID); err != nil {
+		return "", err
+	}
 	projectID = normalizeProjectID(projectID)
 	result, err := tx.ExecContext(ctx, `UPDATE projects SET updated_at = updated_at WHERE id = ?`, projectID)
 	if err != nil {
