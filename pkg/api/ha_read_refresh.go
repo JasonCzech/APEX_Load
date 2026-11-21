@@ -153,3 +153,62 @@ func (c *haRefreshCoalescer) expire() {
 	c.lastErr = nil
 	c.mu.Unlock()
 }
+
+// haContentToken remembers the database content token an HA read cache was
+// last rebuilt from, so a read can skip the full library reload while no
+// replica has written the tables that cache is built from.
+//
+// The token recorded is the one read BEFORE the reload began. A write that
+// commits while the reload runs may or may not be in the installed snapshot,
+// but it has advanced the database token past the recorded one, so the next
+// check reloads again instead of trusting a snapshot that might miss it.
+// Recording an older token than another goroutine already recorded is
+// therefore safe: it only costs one extra reload.
+//
+// forget invalidates the cache for callers that know it disagrees with the
+// database without a token change (a lost write acknowledgement, a failed
+// compare-and-swap). The generation counter keeps a reload that started before
+// forget from recording its token afterwards and silently undoing it.
+//
+// The zero value is ready to use and knows no token.
+type haContentToken struct {
+	mu         sync.Mutex
+	token      string
+	known      bool
+	generation uint64
+}
+
+// begin returns the generation a later record must match.
+func (t *haContentToken) begin() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.generation
+}
+
+// current reports whether token is the one the cache was last rebuilt from.
+func (t *haContentToken) current(token string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.known && t.token == token
+}
+
+// record stores token as applied unless forget ran since begin returned
+// generation.
+func (t *haContentToken) record(generation uint64, token string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if generation != t.generation {
+		return
+	}
+	t.token = token
+	t.known = true
+}
+
+// forget makes the next check reload regardless of the database token.
+func (t *haContentToken) forget() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.generation++
+	t.known = false
+	t.token = ""
+}

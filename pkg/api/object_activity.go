@@ -752,8 +752,60 @@ func filterArchivedScenarios(scenarios []*StoredScenario, state string) []*Store
 func (tr *TestRunner) refreshArchivedScenario(id string) (*StoredScenario, error) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	revision := tr.contentRevision
-	scriptObservation, scenarioObservation := tr.scriptMutationMu.Observe(), tr.scenarioMutationMu.Observe()
+	// A full scenario reload that installs during the detached reads may hold
+	// newer rows and have recorded the content token for them; publishing
+	// these possibly older parts would leave the cache stale with nothing left
+	// to reload it. Read again instead: a read that starts after the install is
+	// at least as new as the installed snapshot. Callers rely on this refresh
+	// to make the cache match an archive change, so it is not dropped. Once an
+	// attempt was interrupted that way the cache may hold the reload's older
+	// rows, so a local mutation fencing a later attempt does not end the
+	// refresh either: the next read starts after that mutation published. Only
+	// the first attempt keeps the plain "a local mutation won" return.
+	var scenario *StoredScenario
+	interrupted := false
+	for attempt := 1; ; attempt++ {
+		revision := tr.contentRevision
+		reloadInstalls := tr.scenarioReloadInstalls
+		scriptObservation, scenarioObservation := tr.scriptMutationMu.Observe(), tr.scenarioMutationMu.Observe()
+		read, err := tr.readStoredScenarioDetachedLocked(id)
+		if err != nil {
+			return nil, err
+		}
+		scenario = read
+		if tr.projectDeletionErrorLocked(scenario.ProjectID) != nil {
+			return tr.enrichScenarioSummaryLocked(scenario), nil
+		}
+		if tr.contentRevision != revision || !tr.scriptMutationMu.CanPublish(scriptObservation) || !tr.scenarioMutationMu.CanPublish(scenarioObservation) {
+			if interrupted && attempt < durableSingleRowPublishAttempts {
+				continue
+			}
+			return tr.enrichScenarioSummaryLocked(scenario), nil
+		}
+		if tr.scenarioReloadInstalls == reloadInstalls {
+			break
+		}
+		interrupted = true
+		if attempt >= durableSingleRowPublishAttempts {
+			return tr.enrichScenarioSummaryLocked(scenario), nil
+		}
+	}
+	if previous := tr.scenarios[id]; previous != nil {
+		tr.removeRefKeyLocked(previous.RefKey)
+	}
+	tr.scenarios[id] = scenario
+	tr.contentRevision++
+	tr.observeAndIndexRefKeyLocked(scenario.RefKey, scenario.ID)
+	now := time.Now().UTC()
+	tr.readinessScheduler = schedulerReadinessProjectionForScenarios(tr.scenarios, now)
+	tr.publishRuntimeReadinessLocked(now)
+	return tr.enrichScenarioSummaryLocked(scenario), nil
+}
+
+// readStoredScenarioDetachedLocked reads one scenario's rows with tr.mu
+// released for each store call and builds it under tr.mu, which the caller
+// holds on entry and on return.
+func (tr *TestRunner) readStoredScenarioDetachedLocked(id string) (*StoredScenario, error) {
 	type scenarioParts struct {
 		full   *storage.Scenario
 		groups []storage.ScenarioScript
@@ -779,18 +831,5 @@ func (tr *TestRunner) refreshArchivedScenario(id string) (*StoredScenario, error
 	for _, schedule := range schedules {
 		copiedSchedules = append(copiedSchedules, cloneScenarioSchedule(schedule))
 	}
-	scenario := tr.buildStoredScenarioFromPartsLocked(parts.full, parts.groups, bindings, copiedSchedules)
-	if tr.contentRevision != revision || !tr.scriptMutationMu.CanPublish(scriptObservation) || !tr.scenarioMutationMu.CanPublish(scenarioObservation) || tr.projectDeletionErrorLocked(scenario.ProjectID) != nil {
-		return tr.enrichScenarioSummaryLocked(scenario), nil
-	}
-	if previous := tr.scenarios[id]; previous != nil {
-		tr.removeRefKeyLocked(previous.RefKey)
-	}
-	tr.scenarios[id] = scenario
-	tr.contentRevision++
-	tr.observeAndIndexRefKeyLocked(scenario.RefKey, scenario.ID)
-	now := time.Now().UTC()
-	tr.readinessScheduler = schedulerReadinessProjectionForScenarios(tr.scenarios, now)
-	tr.publishRuntimeReadinessLocked(now)
-	return tr.enrichScenarioSummaryLocked(scenario), nil
+	return tr.buildStoredScenarioFromPartsLocked(parts.full, parts.groups, bindings, copiedSchedules), nil
 }

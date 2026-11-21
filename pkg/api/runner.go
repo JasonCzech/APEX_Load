@@ -261,15 +261,20 @@ type TestRunner struct {
 	podCapacityMutationMu    sync.Mutex
 	contentRevision          uint64
 	contentReloadMu          sync.Mutex
+	scriptReloadInstalls     uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
+	scenarioReloadInstalls   uint64 // full scenario snapshot installs, guarded by mu
 	haScriptRefresh          haRefreshCoalescer
+	haScriptContent          haContentToken
 	testReloadMu             sync.Mutex
 	haTestRefresh            haRefreshCoalescer
 	capacityBindingRefresh   haRefreshCoalescer
 	haScenarioRefreshMu      sync.Mutex
 	haScenarioRefreshAt      time.Time
+	haScenarioContent        haContentToken
 	schedulerContentMu       sync.Mutex
 	schedulerContentToken    string
 	schedulerContentKnown    bool
+	schedulerContentStale    atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
 	activeStopMu             sync.Mutex
 	runtimeAdjustmentMu      sync.Mutex
 	remoteControlMu          sync.Mutex
