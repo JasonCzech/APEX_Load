@@ -90,7 +90,7 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 		return nil, ErrPreparationConflict
 	}
 	var active int
-	if err = tx.QueryRow(`SELECT COUNT(*) FROM preparations WHERE test_id=? AND state IN ('preparing','ready')`, p.TestID).Scan(&active); err != nil {
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM preparations WHERE test_id=? AND state IN `+preparationOpenIn, joinArgs([]any{p.TestID}, preparationOpenArgs)...).Scan(&active); err != nil {
 		return nil, err
 	}
 	if active > 0 {
@@ -168,7 +168,7 @@ func (s *SQLiteStore) LatestPreparation(test string) (*Preparation, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(`UPDATE preparations SET state=?,revision=?,payload=? WHERE id=? AND revision=? AND state IN ('preparing','ready')`, p.State, p.Revision, string(body), p.ID, p.Revision-1); err != nil {
+	if _, err = tx.Exec(`UPDATE preparations SET state=?,revision=?,payload=? WHERE id=? AND revision=? AND state IN `+preparationOpenIn, joinArgs([]any{p.State, p.Revision, string(body), p.ID, p.Revision - 1}, preparationOpenArgs)...); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

@@ -15,7 +15,7 @@ func (s *SQLiteStore) PollDynatraceCancellationJobs(now time.Time, limit int) ([
 	if now.IsZero() || limit < 1 || limit > 100 {
 		return nil, errors.New("invalid Dynatrace cancellation poll")
 	}
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND (state IN ('stopped','incomplete') OR expires_at<=?) AND payload LIKE '%"pack":"dynatrace"%' AND payload LIKE '%"provider_cursor":%' ORDER BY expires_at,id LIMIT ?`, now.UTC(), limit)
+	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND (state IN `+monitorJobEndedIn+` OR expires_at<=?) AND payload LIKE '%"pack":"dynatrace"%' AND payload LIKE '%"provider_cursor":%' ORDER BY expires_at,id LIMIT ?`, joinArgs(monitorJobEndedArgs, []any{now.UTC(), limit})...)
 	if err != nil {
 		return nil, err
 	}

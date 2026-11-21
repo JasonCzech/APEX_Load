@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 // CapacityBindingResult describes the durable outcome of a create or bind
@@ -402,12 +404,7 @@ func capacityBindingAllowedTestStatus(status string) bool {
 }
 
 func capacityBindingTerminalTestStatus(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "COMPLETE", "FAILED", "ABORTED", "STOPPED", "CANCELLED":
-		return true
-	default:
-		return false
-	}
+	return runcontract.CapacityReleasingRunStatuses.Contains(status)
 }
 
 func capacityReservationForUpdate(tx *storeTx, dialect storeDialect, id string) (*CapacityReservation, error) {

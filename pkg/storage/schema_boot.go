@@ -285,6 +285,7 @@ const (
 	backfillIntervalAndArchiveSchemaVersion = "interval-and-archive-schema-version"
 	backfillDefaultProjectScopes            = "default-domain-project-application/project-scopes"
 	backfillLegacyProjectHierarchy          = "default-domain-project-application/legacy-hierarchy"
+	backfillCanonicalTestStatus             = "canonical-test-status"
 )
 
 // schemaBackfillNames lists every marker init() may write.
@@ -301,6 +302,7 @@ var schemaBackfillNames = []string{
 	backfillIntervalAndArchiveSchemaVersion,
 	backfillDefaultProjectScopes,
 	backfillLegacyProjectHierarchy,
+	backfillCanonicalTestStatus,
 }
 
 // loadSchemaBackfills reads the completed markers. It runs after the CREATE

@@ -2034,8 +2034,8 @@ func (s *SQLiteStore) ListIncompleteGitHubCheckLinks(limit int) ([]*GitHubCheckL
 		JOIN tests t ON t.id = l.test_id
 		WHERE (LOWER(l.status) != 'completed' OR TRIM(l.conclusion) = '')
 			AND LOWER(COALESCE(l.kind, '')) = 'ci'
-			AND UPPER(TRIM(t.status)) IN ('COMPLETE', 'FAILED', 'ABORTED')
-		ORDER BY l.updated_at ASC, l.published_at ASC LIMIT ?`, limit)
+			AND t.status IN `+terminalRunStatusIn+`
+		ORDER BY l.updated_at ASC, l.published_at ASC LIMIT ?`, joinArgs(terminalRunStatusArgs, []any{limit})...)
 	if err != nil {
 		return nil, err
 	}

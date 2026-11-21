@@ -99,7 +99,7 @@ func (s *SQLiteStore) RecordDynatraceRunTraceIDsFencedContext(ctx context.Contex
 	if !shakeoutTransitionTimeEqual(currentStartedAt, &startedAt, s.db.dialect) {
 		return false, errors.New("run trace attribution incarnation fence rejected")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT j.payload,j.state,j.next_sequence FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.project_id=? AND j.test_id=? AND j.state IN ('collecting','reconciling') ORDER BY j.id LIMIT ?`, project, run, MaxRunMonitorSources+1)
+	rows, err := tx.QueryContext(ctx, `SELECT j.payload,j.state,j.next_sequence FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.project_id=? AND j.test_id=? AND j.state IN `+monitorJobLiveIn+` ORDER BY j.id LIMIT ?`, joinArgs([]any{project, run}, monitorJobLiveArgs, []any{MaxRunMonitorSources + 1})...)
 	if err != nil {
 		return false, err
 	}
@@ -147,7 +147,7 @@ func (s *SQLiteStore) RecordDynatraceRunTraceIDsFencedContext(ctx context.Contex
 		if err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND test_id=? AND state IN ('collecting','reconciling')`, string(body), job.ID, project, run); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND test_id=? AND state IN `+monitorJobLiveIn, joinArgs([]any{string(body), job.ID, project, run}, monitorJobLiveArgs)...); err != nil {
 			return false, err
 		}
 	}

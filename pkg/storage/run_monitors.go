@@ -484,7 +484,7 @@ func startRunMonitorsTx(tx *storeTx, project, run, scenario string, started, exp
 			}
 			count, known := assigned[job.Source.CollectorID]
 			if !known {
-				if err = tx.QueryRow(`SELECT COUNT(*) FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.project_id=? AND j.collector_id=? AND j.management_config_key IS NOT NULL AND j.state='collecting' AND j.expires_at>? AND t.status NOT IN ('COMPLETE','FAILED','ABORTED')`, project, job.Source.CollectorID, assignmentTime).Scan(&count); err != nil {
+				if err = tx.QueryRow(`SELECT COUNT(*) FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id WHERE j.project_id=? AND j.collector_id=? AND j.management_config_key IS NOT NULL AND j.state='collecting' AND j.expires_at>? AND t.status NOT IN `+terminalRunStatusIn, joinArgs([]any{project, job.Source.CollectorID, assignmentTime}, terminalRunStatusArgs)...).Scan(&count); err != nil {
 					return nil, err
 				}
 			}

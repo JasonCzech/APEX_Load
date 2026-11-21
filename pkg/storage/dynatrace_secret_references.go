@@ -49,7 +49,8 @@ func (s *SQLiteStore) ListDynatraceSecretConsumers(project, name string) ([]Dyna
 			out = append(out, DynatraceSecretConsumer{"dynatrace_connection", c.ID, c.Name, n})
 		}
 	}
-	rows, err := s.db.Query(`SELECT 'run_monitor_job',payload FROM run_monitor_jobs WHERE project_id=? AND state IN ('collecting','reconciling') UNION ALL SELECT 'preparation',p.payload FROM preparations p JOIN tests t ON t.id=p.test_id AND t.project_id=p.project_id WHERE p.project_id=? AND (p.state IN ('preparing','ready') OR (p.state='consumed' AND t.status IN ('INITIALIZING','RUNNING','PAUSED','STOPPING') AND NOT EXISTS (SELECT 1 FROM run_monitor_jobs j WHERE j.project_id=p.project_id AND j.test_id=p.test_id)))`, project, project)
+	rows, err := s.db.Query(`SELECT 'run_monitor_job',payload FROM run_monitor_jobs WHERE project_id=? AND state IN `+monitorJobLiveIn+` UNION ALL SELECT 'preparation',p.payload FROM preparations p JOIN tests t ON t.id=p.test_id AND t.project_id=p.project_id WHERE p.project_id=? AND (p.state IN `+preparationOpenIn+` OR (p.state='consumed' AND t.status IN `+monitorReferenceRunStatusIn+` AND NOT EXISTS (SELECT 1 FROM run_monitor_jobs j WHERE j.project_id=p.project_id AND j.test_id=p.test_id)))`,
+		joinArgs([]any{project}, monitorJobLiveArgs, []any{project}, preparationOpenArgs, monitorReferenceRunStatusArgs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +134,7 @@ func (s *SQLiteStore) InvalidateDynatraceSecretPreparations(project, name string
 	return cancelled, nil
 }
 func cancelMonitorPreparationsTx(tx *storeTx, project string, affected func(*Preparation) bool) ([]Preparation, error) {
-	rows, err := tx.Query(`SELECT payload,owner_fence FROM preparations WHERE project_id=? AND state IN ('preparing','ready')`, project)
+	rows, err := tx.Query(`SELECT payload,owner_fence FROM preparations WHERE project_id=? AND state IN `+preparationOpenIn, joinArgs([]any{project}, preparationOpenArgs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +168,7 @@ func cancelMonitorPreparationsTx(tx *storeTx, project string, affected func(*Pre
 		if e != nil {
 			return nil, e
 		}
-		if _, err = tx.Exec(`UPDATE preparations SET state='cancelled',revision=?,payload=? WHERE id=? AND project_id=? AND state IN ('preparing','ready')`, p.Revision, string(body), p.ID, project); err != nil {
+		if _, err = tx.Exec(`UPDATE preparations SET state='cancelled',revision=?,payload=? WHERE id=? AND project_id=? AND state IN `+preparationOpenIn, joinArgs([]any{p.Revision, string(body), p.ID, project}, preparationOpenArgs)...); err != nil {
 			return nil, err
 		}
 	}

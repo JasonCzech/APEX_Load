@@ -670,7 +670,7 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	}
 	// A terminal run is never adopted again: drop its controller recovery
 	// payload with the archive commit instead of retaining it in the row.
-	if _, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND telemetry_checkpoint_json IS NOT NULL AND status IN ('COMPLETE', 'FAILED', 'ABORTED')`, testID); err != nil {
+	if _, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND telemetry_checkpoint_json IS NOT NULL AND status IN `+terminalRunStatusIn, joinArgs([]any{testID}, terminalRunStatusArgs)...); err != nil {
 		return false, err
 	}
 	// The archive now durably holds the evidence its accepted receipts

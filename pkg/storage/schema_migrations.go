@@ -125,6 +125,7 @@ var schemaReleases = []schemaRelease{
 	{Version: 93, Name: "boot-only-monitor-schema", Fingerprint: "181a72a9ce341bf80dab34b4f9fa3dbf29638749a13755706ba67880a6ad4648"},
 	// Quiet boot: one-time backfills record schema_backfills markers.
 	{Version: 94, Name: "quiet-boot-backfill-markers", Fingerprint: "f30dc33b70436ff737104d4979a2a844eebd375bc16fafd00515d6cf2298085b"},
+	{Version: 95, Name: canonicalTestStatusPhase, Fingerprint: "1b49df389e0625ea869b90327d950474898fb92a9875312cfbbdf16300d563be"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets
@@ -228,6 +229,9 @@ func schemaConvergenceFingerprint() string {
 		// links, which a pre-release controller would drop when it rewrites a
 		// script and would not count when deleting a data pool.
 		scriptDataPoolLinksPhase,
+		// Data step: tests.status is rewritten to canonical form, and storage
+		// compares it without UPPER(TRIM(...)) from this release on.
+		canonicalTestStatusPhase,
 	} {
 		write("phase", phase, "")
 	}

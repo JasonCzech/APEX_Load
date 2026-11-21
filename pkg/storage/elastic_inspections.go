@@ -91,8 +91,8 @@ func (s *SQLiteStore) ListElasticInspections(project, collector string, limit in
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + elasticInspectionColumns + ` FROM elastic_inspections WHERE collector_id=? AND state IN ('pending','running') AND expires_at>? AND cleanup_json IN ('','[]')`
-	args := []any{collector, time.Now().UTC()}
+	query := `SELECT ` + elasticInspectionColumns + ` FROM elastic_inspections WHERE collector_id=? AND state IN ` + inspectionOpenIn + ` AND expires_at>? AND cleanup_json IN ('','[]')`
+	args := joinArgs([]any{collector}, inspectionOpenArgs, []any{time.Now().UTC()})
 	if !allProjects {
 		query += ` AND project_id=?`
 		args = append(args, projectFilter)
@@ -170,7 +170,7 @@ func (s *SQLiteStore) ElasticCollectorPublicKey(project, collector, endpoint str
 }
 
 func (s *SQLiteStore) CancelElasticInspection(id, project, connection string, now time.Time) (bool, error) {
-	r, err := s.db.Exec(`UPDATE elastic_inspections SET state='cancelled',lease_expires_at=NULL WHERE id=? AND project_id=? AND connection_id=? AND state IN ('pending','running')`, id, project, connection)
+	r, err := s.db.Exec(`UPDATE elastic_inspections SET state='cancelled',lease_expires_at=NULL WHERE id=? AND project_id=? AND connection_id=? AND state IN `+inspectionOpenIn, joinArgs([]any{id, project, connection}, inspectionOpenArgs)...)
 	if err != nil {
 		return false, err
 	}

@@ -115,7 +115,7 @@ func (s *SQLiteStore) SetPreparationMonitorWarnings(project, test string, warnin
 		return err
 	}
 	var body string
-	err = tx.QueryRow(`SELECT payload FROM preparations WHERE project_id=? AND test_id=? AND state IN ('preparing','ready') ORDER BY created_at DESC,id DESC LIMIT 1`, project, test).Scan(&body)
+	err = tx.QueryRow(`SELECT payload FROM preparations WHERE project_id=? AND test_id=? AND state IN `+preparationOpenIn+` ORDER BY created_at DESC,id DESC LIMIT 1`, joinArgs([]any{project, test}, preparationOpenArgs)...).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return tx.Commit()
 	}

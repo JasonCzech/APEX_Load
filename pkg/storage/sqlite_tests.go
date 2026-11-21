@@ -261,6 +261,7 @@ func prepareTestSaveArgs(test *TestRecord) ([]any, error) {
 	if test.ID == "" {
 		return nil, errors.New("test id is required")
 	}
+	test.Status = canonicalTestStatus(test.Status)
 	test.ProjectID = normalizeProjectID(strings.TrimSpace(test.ProjectID))
 	test.ApplicationID = strings.TrimSpace(test.ApplicationID)
 	if test.ApplicationID == "" || (test.ApplicationID == LegacyApplicationID && test.ProjectID != DefaultProjectID) {
@@ -1078,6 +1079,7 @@ func (s *SQLiteStore) ListTestsByContext(applicationID string, releaseID string,
 }
 
 func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.Time, errStr string) error {
+	status = canonicalTestStatus(status)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1106,13 +1108,14 @@ func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.T
 }
 
 func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
-		WHERE id = ? AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`, status, endTime, errStr, id, status)
+		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr, id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1173,6 +1176,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 // predicate is part of the UPDATE, so an ID deleted/recreated between a prior
 // read and this write cannot be changed by stale recovery work.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, materializationKey, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	materializationKey = strings.TrimSpace(materializationKey)
 	if materializationKey == "" {
 		return TestStatusTransitionFenced, nil
@@ -1184,8 +1188,8 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
-		  AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`,
-		status, endTime, errStr, id, materializationKey, status)
+		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
+		joinArgs([]any{status, endTime, errStr, id, materializationKey, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1214,6 +1218,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 // transaction. Neither an ID reuse nor a superseded controller epoch can land
 // a stale execution-plan cleanup on a successor's test row.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(id, materializationKey, status string, endTime *time.Time, errStr, leaseName, leaseOwnerID string, leaseGeneration uint64) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	materializationKey = strings.TrimSpace(materializationKey)
 	leaseName = strings.TrimSpace(leaseName)
 	leaseOwnerID = strings.TrimSpace(leaseOwnerID)
@@ -1234,8 +1239,8 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	}
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
-		  AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`,
-		status, endTime, errStr, id, materializationKey, status)
+		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
+		joinArgs([]any{status, endTime, errStr, id, materializationKey, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1292,6 +1297,7 @@ func (s *SQLiteStore) classifyMaterializationStatusTransition(id, materializatio
 // callback from an older controller epoch cannot terminalize a successor's
 // active run.
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status string, endTime *time.Time, errStr, leaseName, leaseOwnerID string) (TestStatusTransitionResult, error) {
+	status = canonicalTestStatus(status)
 	leaseName = strings.TrimSpace(leaseName)
 	leaseOwnerID = strings.TrimSpace(leaseOwnerID)
 	if leaseName == "" || leaseOwnerID == "" {
@@ -1312,7 +1318,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 	}
 
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?
-		WHERE id = ? AND (status = ? OR status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING', 'RESERVED', 'PENDING', 'SCHEDULED', 'SHAKEOUT', 'SHAKEOUT_REVIEW', 'QUEUED'))`, status, endTime, errStr, id, status)
+		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr, id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1418,8 +1424,8 @@ func (s *SQLiteStore) AdvanceTestExecutionGenerationIfLeaseTermHeld(id, leaseNam
 		return false, errors.New("test id and a complete execution lease term are required")
 	}
 	return s.withLeaseTermTx(leaseName, leaseOwnerID, generation, func(tx *storeTx) (bool, error) {
-		result, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING') AND COALESCE(execution_generation, 0) <= ?`,
-			int64(generation), id, int64(generation))
+		result, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND status IN `+executingRunStatusIn+` AND COALESCE(execution_generation, 0) <= ?`,
+			joinArgs([]any{int64(generation), id}, executingRunStatusArgs, []any{int64(generation)})...)
 		if err != nil {
 			return false, err
 		}
@@ -1446,13 +1452,13 @@ func (s *SQLiteStore) updateTestContinuityCheckpointIfLeaseHeld(id string, expec
 	if !held {
 		return TestStatusTransitionFenced, nil
 	}
-	var value any
 	query := `UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ?`
+	args := []any{nil, id}
 	if strings.TrimSpace(checkpoint) != "" {
-		value = checkpoint
-		query += ` AND status IN ('INITIALIZING', 'STARTING', 'RUNNING', 'PAUSED', 'STOPPING')`
+		args[0] = checkpoint
+		query += ` AND status IN ` + executingRunStatusIn
+		args = append(args, executingRunStatusArgs...)
 	}
-	args := []any{value, id}
 	if expected != nil {
 		query += ` AND COALESCE(continuity_checkpoint_json, '') = ?`
 		args = append(args, *expected)

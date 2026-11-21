@@ -295,7 +295,7 @@ func deleteExecutionPlanGuardedWithExecutor(executor executionPlanDeleteExecutor
 	}
 	var activeRuns int
 	if err := executor.QueryRow(`SELECT COUNT(*) FROM execution_plan_runs
-		WHERE plan_id = ? AND LOWER(COALESCE(status, '')) NOT IN ('completed', 'halted', 'failed')`, id).Scan(&activeRuns); err != nil {
+		WHERE plan_id = ? AND LOWER(COALESCE(status, '')) NOT IN `+executionPlanRunFinishedIn, joinArgs([]any{id}, executionPlanRunFinishedArgs)...).Scan(&activeRuns); err != nil {
 		return "", err
 	}
 	if activeRuns > 0 {

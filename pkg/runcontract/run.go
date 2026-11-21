@@ -1,7 +1,6 @@
 package runcontract
 
 import (
-	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -75,11 +74,8 @@ type LiveMetrics struct {
 // calculated from these counts by clients rather than copied from findings.
 type HTTPVersionMix struct{ protocol.HTTPVersionMix }
 
+// IsTerminalTestStatus reports whether status is in TerminalRunStatuses,
+// compared case-insensitively.
 func IsTerminalTestStatus(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "COMPLETE", "FAILED", "ABORTED":
-		return true
-	default:
-		return false
-	}
+	return TerminalRunStatuses.Contains(status)
 }

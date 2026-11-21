@@ -490,6 +490,6 @@ func readDeploymentLeaseInTransaction(tx *storeTx, dialect storeDialect, name st
 
 func countExecutingTestsInTransaction(tx *storeTx) (int, error) {
 	var count int
-	err := tx.QueryRow(`SELECT COUNT(*) FROM tests WHERE UPPER(TRIM(COALESCE(status, ''))) IN ('INITIALIZING', 'STARTING', 'SHAKEOUT', 'RUNNING', 'PAUSED', 'STOPPING')`).Scan(&count)
+	err := tx.QueryRow(`SELECT COUNT(*) FROM tests WHERE status IN `+loadGeneratingRunStatusIn, loadGeneratingRunStatusArgs...).Scan(&count)
 	return count, err
 }

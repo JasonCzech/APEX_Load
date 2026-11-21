@@ -2620,6 +2620,14 @@ func (s *SQLiteStore) init() error {
 	}); err != nil {
 		return err
 	}
+	// Canonical run status (WP4.8). Every write path stores tests.status in
+	// canonical form (canonicalTestStatus), so the rewrite runs once; a bulk
+	// copy of rows into an initialized database needs APEXLOAD_SCHEMA_REPAIR=1.
+	if err := run("canonical test status", func() error {
+		return s.runSchemaBackfillOnce(backfillCanonicalTestStatus, s.canonicalizeTestStatuses)
+	}); err != nil {
+		return err
+	}
 	// Steps 15 and 16.
 	if err := run("scheduler content triggers", s.ensureSchedulerContentRevisionTracking); err != nil {
 		return err

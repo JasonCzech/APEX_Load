@@ -690,8 +690,8 @@ func (s *SQLiteStore) SaveAuthoringSession(session *AuthoringSession) error {
 			updated_at=excluded.updated_at,
 			last_accessed_at=excluded.last_accessed_at
 		WHERE COALESCE(NULLIF(authoring_sessions.project_id, ''), ?) = excluded.project_id
-			AND LOWER(TRIM(authoring_sessions.status)) NOT IN ('approving', 'approved')`,
-		session.ID, session.ProjectID, session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON), session.CreatedAt, session.UpdatedAt, session.LastAccessedAt, DefaultProjectID)
+			AND LOWER(TRIM(authoring_sessions.status)) NOT IN `+authoringSessionApprovalIn,
+		joinArgs([]any{session.ID, session.ProjectID, session.Source, session.Name, session.Status, string(draftJSON), string(reviewStateJSON), session.CreatedAt, session.UpdatedAt, session.LastAccessedAt, DefaultProjectID}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return err
 	}
@@ -872,7 +872,7 @@ func authoringSessionTimestamp(value time.Time) time.Time {
 // in-progress race may retry after approval is rolled back; approved sessions
 // remain retained for approval verification.
 func (s *SQLiteStore) DeleteAuthoringSessionUnlessApproving(id string) (bool, error) {
-	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN ('approving', 'approved')`, id)
+	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN `+authoringSessionApprovalIn, joinArgs([]any{id}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return false, err
 	}
@@ -984,7 +984,7 @@ func (s *SQLiteStore) DeleteAuthoringSession(id string) error {
 	// Final approval evidence is immutable even for direct storage callers.
 	// Project deletion remains the explicit administrative lifecycle boundary
 	// and removes dependent sessions through its transaction.
-	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN ('approving', 'approved')`, id)
+	result, err := s.db.Exec(`DELETE FROM authoring_sessions WHERE id = ? AND LOWER(TRIM(status)) NOT IN `+authoringSessionApprovalIn, joinArgs([]any{id}, authoringSessionApprovalArgs)...)
 	if err != nil {
 		return err
 	}

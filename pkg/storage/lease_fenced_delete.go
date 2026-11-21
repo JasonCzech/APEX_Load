@@ -3,6 +3,8 @@ package storage
 import (
 	"fmt"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 // LeaseFencedDeleteResult distinguishes a completed destructive mutation from
@@ -28,10 +30,5 @@ func validateLeaseFencedDelete(leaseName, leaseOwnerID string) (string, string, 
 }
 
 func activeTestStatusForDeletion(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "INITIALIZING", "STARTING", "RUNNING", "PAUSED", "STOPPING", "SHAKEOUT":
-		return true
-	default:
-		return false
-	}
+	return runcontract.LoadGeneratingRunStatuses.Contains(status)
 }

@@ -12,8 +12,7 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(name, owner string, g
 	name, owner = strings.TrimSpace(name), strings.TrimSpace(owner)
 	return s.withLeaseTermTx(name, owner, generation, func(tx *storeTx) (bool, error) {
 		var busy bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM tests WHERE status IS NULL OR status NOT IN
-			('DRAFT', 'PENDING', 'QUEUED', 'SHAKEOUT_REVIEW', 'COMPLETE', 'FAILED', 'ABORTED'))`).Scan(&busy); err != nil {
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM tests WHERE status IS NULL OR status NOT IN `+idleLeaseReleasableRunStatusIn+`)`, idleLeaseReleasableRunStatusArgs...).Scan(&busy); err != nil {
 			return false, err
 		}
 		if busy {
