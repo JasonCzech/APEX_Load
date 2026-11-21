@@ -12,7 +12,13 @@ import { dynatraceCanEnable, dynatraceScopeHelp } from './dynatraceConnectionMod
 import type { DynatraceDiscoveryOptions, DynatraceOperation } from '../types/dynatrace'
 import { monitorCapabilityHealth, type MonitorCapabilities } from '../types/runMonitoring'
 
-interface Props { projectId?: string; canManage?: boolean; summaryOnly?: boolean; currentHash?: string }
+interface Props {
+  projectId?: string
+  canManage?: boolean
+  summaryOnly?: boolean
+  currentHash?: string
+  onSummaryChange?: (summary: { total: number; enabled: number; loading: boolean; error: string; noProject?: boolean }) => void
+}
 
 const emptyDraft = (): DynatraceConnectionInput => ({
   name: '', description: '', enabled: false, environment_url: '', platform_url: '', metrics_enabled: false, problems_enabled: false, logs_enabled: false,
@@ -32,7 +38,9 @@ export default function DynatraceConnectionsCard(props: Props) {
   return <DynatraceConnectionEditor key={props.projectId || 'none'} {...props} />
 }
 
-function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly = false, currentHash }: Props) {
+function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly = false, currentHash, onSummaryChange }: Props) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
   const api = useDynatraceConnectionsApi()
   const [connections, setConnections] = useState<DynatraceConnection[]>([])
   const [editing, setEditing] = useState<DynatraceConnection | null>(null)
@@ -101,6 +109,12 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
     discard: () => resetRef.current(),
   }), [])
   useNavigationGuard(guard, dirty)
+  const dtTotal = connections.length
+  const dtEnabled = connections.filter(c => c.enabled).length
+  const dtNoProject = !projectId
+  useEffect(() => {
+    onSummaryChangeRef.current?.({ total: dtTotal, enabled: dtEnabled, loading: !dtNoProject && loading, error, noProject: dtNoProject })
+  }, [dtEnabled, dtNoProject, dtTotal, error, loading])
 
   if (!projectId) return <p>Select a project to configure Dynatrace capture.</p>
   return <div className="capture-connections" aria-label="Dynatrace connections">

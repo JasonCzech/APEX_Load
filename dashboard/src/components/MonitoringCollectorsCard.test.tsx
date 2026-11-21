@@ -273,4 +273,124 @@ describe('MonitoringCollectorsCard', () => {
 		expect(document.querySelector('.unsaved-changes-modal')).toBeFalsy()
 		expect(container.querySelector('input[placeholder="e.g. edge-eu-collector"]')).toBeNull()
 	})
+
+	it('reports noProject when no project is selected, awaiting-heartbeat collectors as pending, avoids loading flicker on reload, and reports errors via onSummaryChange', async () => {
+		vi.useFakeTimers()
+		try {
+			const onSummaryChange = vi.fn()
+			await act(async () => {
+				root.render(<MonitoringCollectorsCard canManage onSummaryChange={onSummaryChange} />)
+			})
+			expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({
+				loading: false,
+				noProject: true,
+			}))
+
+			onSummaryChange.mockClear()
+			let resolveCollectors!: (value: { collectors: ReturnType<typeof collector>[]; count: number }) => void
+			collectorsApiMock.listCollectors.mockReturnValueOnce(new Promise(resolve => { resolveCollectors = resolve }))
+			await act(async () => {
+				root.render(<MonitoringCollectorsCard projectId="proj-a" canManage onSummaryChange={onSummaryChange} />)
+			})
+			expect(onSummaryChange).toHaveBeenCalledTimes(1)
+			expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({
+				loading: true,
+				noProject: false,
+			}))
+
+			await act(async () => {
+				resolveCollectors({
+					collectors: [collector({ id: 'col-pending', name: 'pending-collector', health: 'unknown', last_seen_at: undefined })],
+					count: 1,
+				})
+			})
+			await flush()
+
+			expect(onSummaryChange).toHaveBeenLastCalledWith({
+				total: 1,
+				online: 0,
+				stale: 0,
+				offline: 0,
+				pending: 1,
+				loading: false,
+				error: '',
+				noProject: false,
+			})
+
+			// Action errors (e.g. getCollectorMetrics) show alert without altering listError / summary availability,
+			// and background polls do not wipe active action errors.
+			onSummaryChange.mockClear()
+			collectorsApiMock.getCollectorMetrics.mockRejectedValueOnce(new ApiError('metrics timeout', 504))
+			await act(async () => {
+				Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Metrics')?.click()
+			})
+			await flush()
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain('metrics timeout')
+			expect(container.querySelector('[role="alert"]')?.textContent).not.toContain('Previously loaded collector data may be stale.')
+			expect(onSummaryChange).not.toHaveBeenCalled()
+
+			collectorsApiMock.listCollectors.mockResolvedValueOnce({
+				collectors: [collector({ id: 'col-pending', name: 'pending-collector', health: 'unknown', last_seen_at: undefined })],
+				count: 1,
+			})
+			await act(async () => {
+				vi.advanceTimersByTime(5000)
+			})
+			await flush()
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain('metrics timeout')
+
+			// Clear action error before testing failed poll stale-data warning
+			await act(async () => {
+				Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Register Collector')?.click()
+			})
+			await act(async () => {
+				Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')?.click()
+			})
+
+			// Subsequent failed poll retains last count while reporting error & stale notice immediately
+			collectorsApiMock.listCollectors.mockRejectedValueOnce(new ApiError('collector poll failed', 503))
+			await act(async () => {
+				vi.advanceTimersByTime(5000)
+			})
+			await flush()
+			expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({
+				total: 1,
+				pending: 1,
+				loading: false,
+				error: 'collector poll failed',
+				noProject: false,
+			}))
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain('collector poll failed')
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain('Previously loaded collector data may be stale.')
+
+			// Opening & canceling Register modal does not wipe an underlying listError
+			onSummaryChange.mockClear()
+			await act(async () => {
+				Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Register Collector')?.click()
+			})
+			await act(async () => {
+				Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')?.click()
+			})
+			expect(onSummaryChange).not.toHaveBeenCalled()
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain('collector poll failed')
+
+			// Subsequent background retry polls preserve listError while in flight instead of flickering Attention off/on
+			let resolveRetry!: (val: { collectors: ReturnType<typeof collector>[]; count: number }) => void
+			collectorsApiMock.listCollectors.mockImplementationOnce(() => new Promise(resolve => { resolveRetry = resolve }))
+			onSummaryChange.mockClear()
+			await act(async () => {
+				vi.advanceTimersByTime(5000)
+			})
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain('collector poll failed')
+			expect(onSummaryChange).not.toHaveBeenCalledWith(expect.objectContaining({ error: '' }))
+
+			await act(async () => {
+				resolveRetry({ collectors: [collector({ id: 'col-pending', name: 'pending-collector', health: 'healthy', last_seen_at: '2026-11-20T00:00:00Z' })], count: 1 })
+			})
+			await flush()
+			expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ error: '', online: 1, total: 1 }))
+		} finally {
+			vi.useRealTimers()
+		}
+	})
 })

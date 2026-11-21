@@ -70,3 +70,31 @@ it('clears a hidden collector assignment when changing a saved connection to dir
   await click('Save connection')
   expect(api.updatePrometheusConnection).toHaveBeenCalledWith('p', 'c', expect.objectContaining({ collection_mode: 'direct', collector_agent_id: '', enabled: false }))
 })
+
+it('reports noProject, initial loading state without transient 0/0 flash, and connection counts via onSummaryChange', async () => {
+  const onSummaryChange = vi.fn()
+  await act(async () => root.render(<PrometheusConnectionsCard canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ noProject: true, loading: false }))
+
+  onSummaryChange.mockClear()
+  let resolveConnections!: (value: { connections: PrometheusConnection[] }) => void
+  api.listPrometheusConnections.mockReturnValueOnce(new Promise(resolve => { resolveConnections = resolve }))
+  await act(async () => root.render(<PrometheusConnectionsCard projectId="p" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenCalledTimes(1)
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    total: 0,
+    enabled: 0,
+    loading: true,
+    error: '',
+    noProject: false,
+  })
+
+  await act(async () => resolveConnections({ connections: [saved, { ...saved, id: 'd', enabled: true }] }))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    total: 2,
+    enabled: 1,
+    loading: false,
+    error: '',
+    noProject: false,
+  })
+})

@@ -23,6 +23,7 @@ interface Props {
   projectId?: string
   canManage?: boolean
   currentHash?: string
+  onSummaryChange?: (summary: { total: number; approved: number; pending: number; loading: boolean; error: string; noProject?: boolean }) => void
 }
 
 function approvalPill(state: string): string {
@@ -75,7 +76,9 @@ function emptyDraft(): Draft {
 	return withDraftBaseline({ scenario_id: '', start_local: '', end_local: '', timezone: tz, generators: '', vusers: '', pool_id: '' })
 }
 
-export default function TimeslotsPanel({ projectId, canManage = false, currentHash }: Props) {
+export default function TimeslotsPanel({ projectId, canManage = false, currentHash, onSummaryChange }: Props) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
   const api = useCapacityApi()
   const { listScenarios } = useScriptApi()
   const [scenarios, setScenarios] = useState<{ id: string; name: string }[]>([])
@@ -91,6 +94,8 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
   const [timeslots, setTimeslots] = useState<CapacityTimeslot[]>([])
   const [pools, setPools] = useState<FleetPool[]>([])
   const [loading, setLoading] = useState(false)
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
+  const [listError, setListError] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [availability, setAvailability] = useState<string | null>(null)
@@ -141,6 +146,8 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
     loadGenerationRef.current += 1
     setTimeslots([])
     setLoading(false)
+    setHasLoadedOnce(false)
+    setListError('')
     setError(null)
     setDraft(null)
     setAvailability(null)
@@ -153,26 +160,48 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
     const scope = { ...scopeRef.current }
     const requestGeneration = ++loadGenerationRef.current
     if (!projectId) {
-      if (isCurrentScope(scope)) setTimeslots([])
+      if (isCurrentScope(scope)) {
+        setTimeslots([])
+        setListError('')
+        setHasLoadedOnce(false)
+      }
       return
     }
     setLoading(true)
-    setError(null)
+    setListError('')
     try {
       const nextTimeslots = await listAllCapacityTimeslots(api.listTimeslots, projectId)
       if (!isCurrentScope(scope) || requestGeneration !== loadGenerationRef.current) return
       setTimeslots(nextTimeslots)
     } catch (err) {
       if (!isCurrentScope(scope) || requestGeneration !== loadGenerationRef.current) return
-      setError(err instanceof ApiError ? err.message : 'Failed to load timeslots.')
+      setListError(err instanceof ApiError ? err.message : 'Failed to load timeslots.')
     } finally {
-      if (isCurrentScope(scope) && requestGeneration === loadGenerationRef.current) setLoading(false)
+      if (isCurrentScope(scope) && requestGeneration === loadGenerationRef.current) {
+        setLoading(false)
+        setHasLoadedOnce(true)
+      }
     }
   }, [api, isCurrentScope, projectId])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  const timeslotTotal = timeslots.length
+  const timeslotApproved = timeslots.filter(s => s.approval_state === 'approved').length
+  const timeslotPending = timeslots.filter(s => s.approval_state === 'pending').length
+  const summaryLoading = Boolean(projectId) && !hasLoadedOnce && !listError
+  useEffect(() => {
+    onSummaryChangeRef.current?.({
+      total: timeslotTotal,
+      approved: timeslotApproved,
+      pending: timeslotPending,
+      loading: summaryLoading,
+      error: listError,
+      noProject: !projectId,
+    })
+  }, [listError, projectId, summaryLoading, timeslotApproved, timeslotPending, timeslotTotal])
 
   // Fleet pools power the optional pool-scoping selector (reserve within one pool's
   // capacity envelope instead of the global pool). Pools are an administrator's
@@ -379,7 +408,7 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
 	useNavigationGuard(editorGuard, editorDirty)
 
   return (
-    <div className="pp-panel">
+    <div className="pp-panel" data-monitor-help="monitoring.timeslots">
       <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling', currentHash)}>Schedule defaults</a> · <a href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a></nav>
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
@@ -396,7 +425,7 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
         </button>
       </div>
 
-      {error && <div className="pp-error" role="alert">{error}</div>}
+      {(error || listError) && <div className="pp-error" role="alert">{error || listError}</div>}
 
       {!projectId ? (
         <EmptyState title="No project selected." hint="Select a project to view its capacity reservations." />

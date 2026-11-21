@@ -2365,14 +2365,19 @@ function AppShell({
     },
     [setGuardedView],
   );
+  const suppressNextMonitorRouteFocusRef = useRef(false);
   const navigateToMonitorCategory = useCallback(
     (categoryId: MonitorCategoryId) => {
-      setGuardedView(viewForMonitorCategory(categoryId));
+      const categoryChanged = monitorCategoryForView(viewRef.current) !== categoryId;
+      setGuardedView(viewForMonitorCategory(categoryId), () => {
+        if (categoryChanged) suppressNextMonitorRouteFocusRef.current = true;
+      });
     },
     [setGuardedView],
   );
 
   const performNavigate = useCallback((page: NavPage) => {
+    suppressNextMonitorRouteFocusRef.current = false;
     if (page === "scripts") {
       setScriptsNavigationVersion((version) => version + 1);
       setScriptsTopbarState(null);
@@ -3392,6 +3397,14 @@ function AppShell({
           page: "settings",
           ...(view.projectId ? { projectId: view.projectId } : {}),
         }
+      : view.page === "monitoring" || view.page === "fleet" || view.page === "schedules"
+        ? {
+            // Monitoring, Fleet, and Schedules share one MonitoringPage instance; keep it
+            // mounted across category switches and Configured jumps so state, child
+            // summaries, and jump highlights survive category transitions.
+            page: "monitoring",
+            ...(view.projectId ? { projectId: view.projectId } : {}),
+          }
       : {
           ...view,
           // Scenario subviews share one editor instance. Re-keying on its own view
@@ -3432,7 +3445,10 @@ function AppShell({
   }, [effectiveTopbarTitle]);
 
   const hasMountedRouteFocusRef = useRef(false);
+  const monitoringCategoryView = view.page === "monitoring" ? view.category : undefined;
   useEffect(() => {
+    const suppressMonitorFocus = suppressNextMonitorRouteFocusRef.current;
+    suppressNextMonitorRouteFocusRef.current = false;
     const returnTarget = returningCommandCenter
       ? mainContentRef.current?.querySelector<HTMLElement>("[data-command-details]")
       : null;
@@ -3451,8 +3467,11 @@ function AppShell({
       });
       return () => cancelAnimationFrame(frame);
     }
+    if (suppressMonitorFocus && !returnTarget) {
+      return;
+    }
     (returnTarget || mainContentRef.current)?.focus({ preventScroll: true });
-  }, [routeBoundaryKey, view.page, returningCommandCenter]);
+  }, [routeBoundaryKey, view.page, monitoringCategoryView, returningCommandCenter]);
 
 
   // The recorder control panel renders chrome-less so it works as a compact

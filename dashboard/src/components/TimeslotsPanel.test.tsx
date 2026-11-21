@@ -500,6 +500,74 @@ describe('TimeslotsPanel', () => {
 		expect(document.querySelector('.unsaved-changes-modal')).toBeFalsy()
 		expect(container.querySelector('input[type="datetime-local"]')).toBeNull()
 	})
+
+	it('emits initial loading, settled counts, noProject, and list errors via onSummaryChange without refresh flicker', async () => {
+		const onSummaryChange = vi.fn()
+		await act(async () => {
+			root.render(<TimeslotsPanel canManage onSummaryChange={onSummaryChange} />)
+		})
+		expect(onSummaryChange).toHaveBeenLastCalledWith({
+			total: 0,
+			approved: 0,
+			pending: 0,
+			loading: false,
+			error: '',
+			noProject: true,
+		})
+
+		onSummaryChange.mockClear()
+		let resolveFirst!: (val: { timeslots: ReturnType<typeof slot>[]; count: number }) => void
+		capacityApiMock.listTimeslots.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve }))
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-a" canManage onSummaryChange={onSummaryChange} />)
+		})
+		expect(onSummaryChange).toHaveBeenCalledWith(expect.objectContaining({ loading: true, noProject: false }))
+
+		await act(async () => {
+			resolveFirst({
+				timeslots: [
+					slot({ id: 'slot-1', approval_state: 'approved' }),
+					slot({ id: 'slot-2', approval_state: 'pending' }),
+				],
+				count: 2,
+			})
+		})
+		await flush()
+		expect(onSummaryChange).toHaveBeenLastCalledWith({
+			total: 2,
+			approved: 1,
+			pending: 1,
+			loading: false,
+			error: '',
+			noProject: false,
+		})
+
+		// Error on subsequent failure surfaces error while staying non-loading
+		onSummaryChange.mockClear()
+		capacityApiMock.listTimeslots.mockRejectedValueOnce(new ApiError('timeslots backend unavailable', 503))
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-b" canManage onSummaryChange={onSummaryChange} />)
+		})
+		await flush()
+		expect(onSummaryChange).toHaveBeenLastCalledWith({
+			total: 0,
+			approved: 0,
+			pending: 0,
+			loading: false,
+			error: 'timeslots backend unavailable',
+			noProject: false,
+		})
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain('timeslots backend unavailable')
+
+		// Opening & canceling New booking does not erase the inline listTimeslots error banner
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'New booking')?.click()
+		})
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(b => b.textContent === 'Cancel')?.click()
+		})
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain('timeslots backend unavailable')
+	})
 })
 
 async function flushFocus() {

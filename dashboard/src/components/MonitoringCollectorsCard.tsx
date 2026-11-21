@@ -20,6 +20,7 @@ import { formatDateTime } from '../utils/dateTime'
 interface Props {
   projectId?: string
   canManage?: boolean
+  onSummaryChange?: (summary: { total: number; online: number; stale: number; offline: number; pending: number; loading: boolean; error: string; noProject?: boolean }) => void
 }
 
 function healthPillClass(health: string): string {
@@ -66,11 +67,14 @@ function editSnapshot(edit: Pick<EditState, 'name' | 'description' | 'health' | 
   })
 }
 
-export default function MonitoringCollectorsCard({ projectId, canManage = false }: Props) {
+export default function MonitoringCollectorsCard({ projectId, canManage = false, onSummaryChange }: Props) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
   const api = useMonitoringCollectorsApi()
   const { runGuarded } = useNavigationGuardRunner()
   const [collectors, setCollectors] = useState<MonitoringCollector[]>([])
   const [loading, setLoading] = useState(false)
+  const [listError, setListError] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [createForm, setCreateForm] = useState({ name: '', description: '', packs: '' })
@@ -127,6 +131,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false 
     setMetricsError(null)
     setMetricsLoading(false)
     setLoading(false)
+    setListError('')
     setError(null)
     setShowCreate(false)
     setCreateForm({ name: '', description: '', packs: '' })
@@ -148,20 +153,20 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false 
     const scope = { ...scopeRef.current }
     const requestGeneration = ++loadGenerationRef.current
     if (!projectId) {
-      if (isCurrentScope(scope)) setCollectors([])
+      if (isCurrentScope(scope)) { setCollectors([]); setListError('') }
       return
     }
     listPendingRef.current = true
     setLoading(true)
-    setError(null)
     try {
 			const nextCollectors = await listAllMonitoringCollectors(api.listCollectors, projectId)
       if (!isCurrentScope(scope) || requestGeneration !== loadGenerationRef.current) return
 			setCollectors(nextCollectors)
+      setListError('')
       setLastLoaded(new Date())
     } catch (err) {
       if (!isCurrentScope(scope) || requestGeneration !== loadGenerationRef.current) return
-      setError(err instanceof ApiError ? err.message : 'Failed to load monitoring collectors.')
+      setListError(err instanceof ApiError ? err.message : 'Failed to load monitoring collectors.')
     } finally {
       if (isCurrentScope(scope) && requestGeneration === loadGenerationRef.current) setLoading(false)
       if (requestGeneration === loadGenerationRef.current) listPendingRef.current = false
@@ -175,6 +180,26 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false 
     document.addEventListener('visibilitychange', poll)
     return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', poll); loadGenerationRef.current += 1 }
   }, [load])
+
+  const collectorTotal = collectors.length
+  const collectorOnline = collectors.filter(c => c.health === 'healthy' || c.health === 'online').length
+  const collectorStale = collectors.filter(c => c.health === 'degraded' || c.health === 'stale').length
+  const collectorPending = collectors.filter(c => c.health !== 'healthy' && c.health !== 'online' && c.health !== 'degraded' && c.health !== 'stale' && !c.last_seen_at).length
+  const collectorOffline = collectorTotal - collectorOnline - collectorStale - collectorPending
+  const noProject = !projectId
+  const initialLoading = !noProject && !lastLoaded && !listError
+  useEffect(() => {
+    onSummaryChangeRef.current?.({
+      total: collectorTotal,
+      online: collectorOnline,
+      stale: collectorStale,
+      offline: collectorOffline,
+      pending: collectorPending,
+      loading: initialLoading,
+      error: listError,
+      noProject,
+    })
+  }, [collectorOffline, collectorOnline, collectorPending, collectorStale, collectorTotal, initialLoading, listError, noProject])
 
   const submitCreate = useCallback(async (): Promise<boolean> => {
     if (!projectId || !createForm.name.trim()) return false
@@ -364,7 +389,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false 
 
       <div className="monitor-workflow-actions"><button type="button" className="btn btn-secondary btn-sm" disabled={loading || !projectId} onClick={() => void load()}>{loading ? 'Refreshing collectors…' : 'Refresh collectors'}</button><span className="monitor-status-note">{lastLoaded ? `Collectors checked ${lastLoaded.toLocaleTimeString()}. Refreshes every 5 seconds while visible.` : 'Collector status has not been retrieved.'}</span></div>
       <details><summary>Collector setup and verification</summary><ol><li>Register a collector and select the packs it may submit.</li><li>Install the apexload-collector-agent binary on the monitored host. Set APEXLOAD_CONTROLLER_URL, APEXLOAD_COLLECTOR_ID, APEXLOAD_COLLECTOR_TOKEN, and APEXLOAD_COLLECTOR_PACKS in its service environment. Use the collector ID shown below and the token shown once at registration.</li><li>Start the agent with a reachable HTTPS controller URL. Its default heartbeat interval is 15 seconds.</li><li>Check Last seen, then open Metrics to verify the expected pack and sample values. Registration alone does not confirm collection.</li></ol></details>
-      {error && <div className="pp-error" role="alert">{error} {lastLoaded ? 'Previously loaded collector data may be stale.' : ''}</div>}
+      {(error || listError) && <div className="pp-error" role="alert">{error || listError} {!error && listError && lastLoaded ? 'Previously loaded collector data may be stale.' : ''}</div>}
 
       {!projectId ? (
         <EmptyState title="No project selected." hint="Select a project to view its monitoring collectors." />

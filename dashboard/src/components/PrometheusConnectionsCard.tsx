@@ -8,16 +8,25 @@ import { emptyPrometheusQuery, emptyPrometheusSelection, prometheusCanEnable, pr
 import { monitorCapabilityHealth } from '../types/runMonitoring'
 import { getErrorMessage } from '../utils/errorUtils'
 
-interface Props { projectId?: string; canManage?: boolean; summaryOnly?: boolean; canApprovePrivateNetworks?: boolean; currentHash?: string }
+interface Props {
+  projectId?: string
+  canManage?: boolean
+  summaryOnly?: boolean
+  canApprovePrivateNetworks?: boolean
+  currentHash?: string
+  onSummaryChange?: (summary: { total: number; enabled: number; loading: boolean; error: string; noProject?: boolean }) => void
+}
 export default function PrometheusConnectionsCard(props: Props) { return <PrometheusEditor key={props.projectId || 'none'} {...props} /> }
-function PrometheusEditor({ projectId, canManage = false, summaryOnly = false, canApprovePrivateNetworks = false, currentHash }: Props) {
+function PrometheusEditor({ projectId, canManage = false, summaryOnly = false, canApprovePrivateNetworks = false, currentHash, onSummaryChange }: Props) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
   const api = usePrometheusConnectionsApi()
   const [connections, setConnections] = useState<PrometheusConnection[]>([])
   const [editing, setEditing] = useState<PrometheusConnection | null>(null)
   const [draft, setDraft] = useState(prometheusDraft)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => Boolean(projectId))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [deleting, setDeleting] = useState('')
@@ -26,7 +35,10 @@ function PrometheusEditor({ projectId, canManage = false, summaryOnly = false, c
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const load = useCallback(async () => {
-    if (!projectId) return
+    if (!projectId) {
+      if (mounted.current) setLoading(false)
+      return
+    }
     setLoading(true)
     try { const value = await api.listPrometheusConnections(projectId); if (mounted.current) { setConnections(value.connections || []); setError('') } }
     catch (err) { if (mounted.current) setError(getErrorMessage(err, 'Unable to load Prometheus connections')) }
@@ -70,6 +82,12 @@ function PrometheusEditor({ projectId, canManage = false, summaryOnly = false, c
     finally { if (mounted.current) setBusy(false) }
   }
   const config = (updates: Partial<PrometheusConnectionInput['config']>) => setDraft({ ...draft, enabled: false, config: { ...draft.config, ...updates } })
+  const promTotal = connections.length
+  const promEnabled = connections.filter(c => c.enabled).length
+  const promNoProject = !projectId
+  useEffect(() => {
+    onSummaryChangeRef.current?.({ total: promTotal, enabled: promEnabled, loading: !promNoProject && loading, error, noProject: promNoProject })
+  }, [error, loading, promEnabled, promNoProject, promTotal])
   if (!projectId) return <p>Select a project to configure Prometheus test monitoring.</p>
   return <div className="capture-connections" aria-label="Prometheus test monitoring connections">
     <p>Read target-system metrics from an approved Prometheus HTTP API. Collection runs directly from the controller or through the assigned collector. Tests opt in through monitor sources.</p>

@@ -80,3 +80,18 @@ it('renders secret-reference inputs as non-password text fields without masking 
   expect(envRef?.type).toBe('text')
   expect(envRef?.value).toBe('')
 })
+
+it('reports noProject and loaded Dynatrace connection counts via onSummaryChange', async () => {
+  const onSummaryChange = vi.fn()
+  await act(async () => root.render(<DynatraceConnectionsCard canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ noProject: true, loading: false }))
+
+  await act(async () => root.render(<DynatraceConnectionsCard projectId="p" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    total: 2,
+    enabled: 0,
+    loading: false,
+    error: '',
+    noProject: false,
+  })
+})

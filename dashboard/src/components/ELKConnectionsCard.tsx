@@ -16,7 +16,15 @@ import { request } from '../hooks/apiClient'
 
 // canView says the session may list the project's connections (its editors
 // and administrators); others are not asked for a list the controller refuses.
-interface Props { projectId?: string; canManage?: boolean; canView?: boolean; summaryOnly?: boolean; canApprovePrivateNetworks?: boolean; currentHash?: string }
+interface Props {
+  projectId?: string
+  canManage?: boolean
+  canView?: boolean
+  summaryOnly?: boolean
+  canApprovePrivateNetworks?: boolean
+  currentHash?: string
+  onSummaryChange?: (summary: { total: number; enabled: number; loading: boolean; error: string; restricted?: boolean; noProject?: boolean }) => void
+}
 
 const emptyDraft = (): ELKConnectionInput => ({
   name: '', description: '', enabled: false, endpoint: '', index_pattern: '', timestamp_field: '@timestamp',
@@ -45,7 +53,9 @@ export default function ELKConnectionsCard(props: Props) {
   return <ELKConnectionEditor key={props.projectId || 'none'} {...props} />
 }
 
-function ELKConnectionEditor({ projectId, canManage = false, canView = true, summaryOnly = false, canApprovePrivateNetworks = false, currentHash }: Props) {
+function ELKConnectionEditor({ projectId, canManage = false, canView = true, summaryOnly = false, canApprovePrivateNetworks = false, currentHash, onSummaryChange }: Props) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
   const api = useELKConnectionsApi()
   const [connections, setConnections] = useState<ELKConnection[]>([])
   const [editing, setEditing] = useState<ELKConnection | null>(null)
@@ -67,7 +77,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
   const resetDraft = () => { setEditing(null); setDraft(emptyDraft()); setEditorOpen(false) }
 
   const load = useCallback(async () => {
-    if (!projectId || !canView) { setConnections([]); setLoading(false); return }
+    if (!projectId || !canView) { setConnections([]); setError(''); setLoading(false); return }
     setLoading(true)
     try {
       const result = await api.listELKConnections(projectId)
@@ -85,6 +95,20 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
     return () => controller.abort()
   }, [projectId, canManage, summaryOnly])
   useEffect(() => { if (inspection.operation && !['pending', 'queued', 'running'].includes(inspection.operation.status)) void load() }, [inspection.operation, load])
+  const elkTotal = connections.length
+  const elkEnabled = connections.filter(c => c.enabled).length
+  const elkNoProject = !projectId
+  const elkRestricted = Boolean(projectId && !canView)
+  useEffect(() => {
+    onSummaryChangeRef.current?.({
+      total: elkTotal,
+      enabled: elkEnabled,
+      loading: !elkNoProject && !elkRestricted && loading,
+      error,
+      restricted: elkRestricted,
+      noProject: elkNoProject,
+    })
+  }, [elkEnabled, elkNoProject, elkRestricted, elkTotal, error, loading])
 
   const save = async () => {
     if (!projectId || busy || !draft.name.trim() || (draft.enabled && (missing.length > 0 || !canEnable))) return false

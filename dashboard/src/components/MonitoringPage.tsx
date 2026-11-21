@@ -27,7 +27,7 @@ import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useHasTopbarContributionProvider, useTopbarContribution, type TopbarMetaTone } from '../hooks/TopbarContributionProvider'
 import { APMIntegrationProfilesResponse, DashboardAuditEvent, FleetAlert, FleetCapacityResponse, HealthResponse, InfrastructureMonitorPacksResponse, ProvisionerInfo, RunCalendarCapacityDay, RunCalendarEvent, RunCalendarResponse, ScenarioScheduleHealth, SystemInventoryGenerator, SystemInventoryResponse, SystemReadinessResponse, SystemRestartCapabilities, SystemRestartRequest, SystemServicesResponse, TelemetryDiagnosticEntry } from '../types'
-import { readStoredStringArray, writeStoredJSON } from '../utils/browserStorage'
+import { readStoredString, readStoredStringArray, writeStoredJSON, writeStoredString } from '../utils/browserStorage'
 import { formatTelemetryDiagnosticTime, telemetryDiagnosticSeverityClass } from './monitoringTelemetryDiagnostics'
 import { type ThresholdAlertEntry } from '../thresholdAlerts'
 import ConfirmDestructiveModal, { type DestructiveConfirmation } from './ConfirmDestructiveModal'
@@ -36,6 +36,11 @@ import ELKConnectionsCard from './ELKConnectionsCard'
 import DynatraceConnectionsCard from './DynatraceConnectionsCard'
 import PrometheusConnectionsCard from './PrometheusConnectionsCard'
 import TimeslotsPanel from './TimeslotsPanel'
+import MonitoringRightRail, { MONITORING_RIGHT_RAIL_COLLAPSED_KEY } from './MonitoringRightRail'
+import { evaluateScheduleHealth, type ChildPanelSummaries, type MonitoringConfiguredEntry, type MonitoringConfiguredSummaryInput } from './monitoringConfiguredSummaryModel'
+import { MONITOR_CATEGORIES, resolveMonitoringFieldFromEventTarget } from './monitoringHelpCatalog'
+import { type SelectedSettingTarget } from './settingsHelpCatalog'
+import { useSettingFieldSelection } from './useSettingFieldSelection'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { frontendBuildMetadata, type FrontendBuildComponentInfo } from '../buildMetadata'
 import { fleetCapacitySummary } from '../utils/fleetCapacitySummary'
@@ -66,18 +71,6 @@ interface Props {
 const EMPTY_GENERATORS: SystemInventoryResponse['generators'] = []
 const EMPTY_SERVICES: SystemServicesResponse['services'] = []
 const EMPTY_FLEET_ALERTS: FleetAlert[] = []
-
-const MONITOR_CATEGORIES = [
-  // The Parquet analysis workspace sits on Overview, shown only where it is enabled
-  // (a separate Analysis tab duplicated Overview for every other project).
-  { id: 'overview', label: 'Overview', cardIds: ['production-readiness', 'threshold-alerts', 'system-health', 'parquet-analysis'] },
-  // Cloud connections and execution targets are the normalized path; the
-  // cluster registry remains available unchanged for Kubernetes deployments.
-  { id: 'fleet', label: 'Fleet', cardIds: ['capacity', 'generators', 'fleet-alerts', 'fleet-audit'] },
-  { id: 'telemetry', label: 'Telemetry', cardIds: ['run-monitor-sources', 'telemetry-diagnostics', 'apm-integrations', 'monitor-packs', 'collectors', 'elk-connections', 'dynatrace-connections', 'prometheus-test-connections'] },
-  { id: 'alerts', label: 'Alerts', cardIds: ['production-readiness', 'threshold-alerts', 'fleet-alerts', 'telemetry-diagnostics'] },
-  { id: 'schedules', label: 'Schedules', cardIds: ['run-calendar'] },
-] as const
 
 export type MonitorCategoryId = typeof MONITOR_CATEGORIES[number]['id']
 
@@ -315,75 +308,6 @@ function groupedMonitorHeaderLabel(severity: MonitorSeverity): string {
   }
 }
 
-const SCHEDULE_SWEEP_STALE_MS = 2 * 60 * 1000
-
-function scheduleHealthPresentation(health: ScenarioScheduleHealth | null, now = Date.now(), forbidden = false): {
-  severity: MonitorSeverity
-  label: string
-  summary: string
-} {
-  if (!health && forbidden) {
-    return { severity: 'unknown', label: 'not shown', summary: 'Scheduler health is shown to workspace-wide viewers and administrators.' }
-  }
-  if (!health) {
-    return { severity: 'unknown', label: 'checking', summary: 'Schedule health is unavailable.' }
-  }
-
-  const sweeps = Object.entries(health.sweeps || {})
-  const domainSweeps = sweeps.filter(([name]) => name !== 'scheduler')
-  const failedDomainSweeps = domainSweeps.filter(([, sweep]) => Boolean(sweep.last_error?.trim()))
-  const schedulerFailure = sweeps.filter(([name, sweep]) => name === 'scheduler' && Boolean(sweep.last_error?.trim()))
-  const failedSweeps = failedDomainSweeps.length > 0 ? failedDomainSweeps : schedulerFailure
-  const freshnessSweeps = domainSweeps.length > 0 ? domainSweeps : sweeps
-  const staleSweeps = freshnessSweeps.filter(([, sweep]) => {
-    if (!sweep.last_sweep_at) return true
-    const lastSweepAt = Date.parse(sweep.last_sweep_at)
-    return Number.isNaN(lastSweepAt) || now - lastSweepAt > SCHEDULE_SWEEP_STALE_MS
-  })
-  const scenarioConfigured = health.total
-  const planConfigured = health.execution_plan_total || 0
-  const oneTimeConfigured = health.one_time_scheduled || 0
-  const configured = scenarioConfigured + planConfigured + oneTimeConfigured
-  const due = health.due + (health.execution_plan_due || 0) + (health.one_time_due || 0)
-  const sweepNames = new Set(sweeps.map(([name]) => name))
-  const missingSweeps = [
-    scenarioConfigured > 0 && !sweepNames.has('scenario') ? 'scenario' : '',
-    planConfigured > 0 && !sweepNames.has('execution_plan') ? 'execution_plan' : '',
-    oneTimeConfigured > 0 && !sweepNames.has('one_time') ? 'one_time' : '',
-  ].filter(Boolean)
-
-  const details = [
-    scenarioConfigured > 0 ? `${health.enabled}/${scenarioConfigured} scenario schedules enabled` : '',
-    planConfigured > 0 ? `${health.execution_plan_enabled || 0}/${planConfigured} execution-plan schedules enabled` : '',
-    oneTimeConfigured > 0 ? `${oneTimeConfigured} one-time runs scheduled` : '',
-    due > 0 ? `${due} due across all schedule domains` : '',
-    health.failed > 0 ? `${health.failed} scenario occurrences failed` : '',
-    health.blocked > 0 ? `${health.blocked} scenario occurrences blocked` : '',
-    (health.execution_plan_blocked || 0) > 0 ? `${health.execution_plan_blocked} execution-plan schedules blocked` : '',
-    (health.execution_plan_awaiting_approval || 0) > 0 ? `${health.execution_plan_awaiting_approval} execution-plan run${health.execution_plan_awaiting_approval === 1 ? ' is' : 's are'} waiting for approval (Scenarios › Execution plans)` : '',
-    (health.execution_plan_waiting_previous_run || 0) > 0 ? `${health.execution_plan_waiting_previous_run} execution-plan run${health.execution_plan_waiting_previous_run === 1 ? ' is' : 's are'} queued behind the plan's previous run` : '',
-    health.pending_approval > 0 ? `${health.pending_approval} pending approval` : '',
-    health.storage_error ? `Storage: ${health.storage_error}` : '',
-    failedSweeps.length > 0 ? `Failed sweeps: ${failedSweeps.map(([name]) => name).join(', ')}` : '',
-    missingSweeps.length > 0 ? `Missing sweep evidence: ${missingSweeps.join(', ')}` : '',
-    staleSweeps.length > 0 ? `Stale sweeps: ${staleSweeps.map(([name]) => name).join(', ')}` : '',
-  ].filter(Boolean).join('. ')
-
-  if (health.storage_error) return { severity: 'danger', label: 'storage error', summary: details }
-  if (health.is_leader === false) return { severity: 'danger', label: 'standby response', summary: `Schedule health was served by a non-leader controller. ${details}`.trim() }
-  if (failedSweeps.length > 0) return { severity: 'danger', label: `${failedSweeps.length} sweep failed`, summary: details }
-  if (health.failed > 0) return { severity: 'danger', label: `${health.failed} failed`, summary: details }
-  if (health.blocked > 0) return { severity: 'danger', label: `${health.blocked} blocked`, summary: details }
-  if ((health.execution_plan_blocked || 0) > 0) return { severity: 'danger', label: `${health.execution_plan_blocked} plan blocked`, summary: details }
-  if (missingSweeps.length > 0) return { severity: 'warning', label: `${missingSweeps.length} sweep pending`, summary: details }
-  if (staleSweeps.length > 0) return { severity: 'warning', label: `${staleSweeps.length} sweep stale`, summary: details }
-  if (health.pending_approval > 0) return { severity: 'warning', label: `${health.pending_approval} approval`, summary: details }
-  if ((health.execution_plan_awaiting_approval || 0) > 0) return { severity: 'warning', label: `${health.execution_plan_awaiting_approval} plan approval`, summary: details }
-  if (due > 0) return { severity: 'warning', label: `${due} due`, summary: details }
-  if (configured > 0) return { severity: 'healthy', label: `${configured} configured`, summary: details }
-  return { severity: 'unknown', label: 'no schedules', summary: 'No schedules configured.' }
-}
-
 type ApiCallResult<T> =
   | { ok: true; value: T }
   | { ok: false; forbidden?: boolean }
@@ -581,6 +505,132 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   const readinessLiveAnnouncementRef = useRef('')
   const telemetryDialogRef = useRef<HTMLDivElement>(null)
   const generatorsDialogRef = useRef<HTMLDivElement>(null)
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => readStoredString(MONITORING_RIGHT_RAIL_COLLAPSED_KEY) === 'true')
+  const [selectedHelpTarget, setSelectedHelpTarget] = useState<SelectedSettingTarget | null>(null)
+  const [helpFocusTrigger, setHelpFocusTrigger] = useState(0)
+  const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0)
+  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+  const pendingJumpCardRef = useRef<{ cardId: string; categoryId: MonitorCategoryId } | null>(null)
+  const [childSummaries, setChildSummaries] = useState<ChildPanelSummaries>({})
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+  }, [])
+
+  const toggleRightRailCollapsed = useCallback(() => {
+    setRightRailCollapsed(prev => {
+      const next = !prev
+      writeStoredString(MONITORING_RIGHT_RAIL_COLLAPSED_KEY, next ? 'true' : 'false')
+      return next
+    })
+  }, [])
+
+  const handleSelectHelpTarget = useCallback((resolved: SelectedSettingTarget) => {
+    setSelectedHelpTarget(prev => (
+      prev?.key === resolved.key && prev?.rowIndex === resolved.rowIndex ? prev : resolved
+    ))
+  }, [])
+
+  const openCardHelp = useCallback((cardKey: string) => {
+    setSelectedHelpTarget({ key: cardKey })
+    setRightRailCollapsed(false)
+    writeStoredString(MONITORING_RIGHT_RAIL_COLLAPSED_KEY, 'false')
+    setHelpFocusTrigger(count => count + 1)
+  }, [])
+
+  const { callbackRef: monitoringMainCallbackRef, elementRef: monitoringMainRef } = useSettingFieldSelection(
+    handleSelectHelpTarget,
+    '',
+    resolveMonitoringFieldFromEventTarget,
+  )
+
+  const handleRunMonitorSourcesSummary = useCallback((summary: NonNullable<ChildPanelSummaries['runMonitorSources']>) => {
+    setChildSummaries(prev => (
+      prev.runMonitorSources?.status === summary.status
+      && prev.runMonitorSources?.sourceCount === summary.sourceCount
+      && prev.runMonitorSources?.collectorCount === summary.collectorCount
+      && prev.runMonitorSources?.error === summary.error
+        ? prev
+        : { ...prev, runMonitorSources: summary }
+    ))
+  }, [])
+
+  const handleCollectorsSummary = useCallback((summary: NonNullable<ChildPanelSummaries['collectors']>) => {
+    setChildSummaries(prev => (
+      prev.collectors?.total === summary.total
+      && prev.collectors?.online === summary.online
+      && prev.collectors?.stale === summary.stale
+      && prev.collectors?.offline === summary.offline
+      && prev.collectors?.pending === summary.pending
+      && prev.collectors?.loading === summary.loading
+      && prev.collectors?.error === summary.error
+      && prev.collectors?.noProject === summary.noProject
+        ? prev
+        : { ...prev, collectors: summary }
+    ))
+  }, [])
+
+  const handleELKSummary = useCallback((summary: NonNullable<ChildPanelSummaries['elkConnections']>) => {
+    setChildSummaries(prev => (
+      prev.elkConnections?.total === summary.total
+      && prev.elkConnections?.enabled === summary.enabled
+      && prev.elkConnections?.loading === summary.loading
+      && prev.elkConnections?.error === summary.error
+      && prev.elkConnections?.restricted === summary.restricted
+      && prev.elkConnections?.noProject === summary.noProject
+        ? prev
+        : { ...prev, elkConnections: summary }
+    ))
+  }, [])
+
+  const handleDynatraceSummary = useCallback((summary: NonNullable<ChildPanelSummaries['dynatraceConnections']>) => {
+    setChildSummaries(prev => (
+      prev.dynatraceConnections?.total === summary.total
+      && prev.dynatraceConnections?.enabled === summary.enabled
+      && prev.dynatraceConnections?.loading === summary.loading
+      && prev.dynatraceConnections?.error === summary.error
+      && prev.dynatraceConnections?.noProject === summary.noProject
+        ? prev
+        : { ...prev, dynatraceConnections: summary }
+    ))
+  }, [])
+
+  const handlePrometheusSummary = useCallback((summary: NonNullable<ChildPanelSummaries['prometheusConnections']>) => {
+    setChildSummaries(prev => (
+      prev.prometheusConnections?.total === summary.total
+      && prev.prometheusConnections?.enabled === summary.enabled
+      && prev.prometheusConnections?.loading === summary.loading
+      && prev.prometheusConnections?.error === summary.error
+      && prev.prometheusConnections?.noProject === summary.noProject
+        ? prev
+        : { ...prev, prometheusConnections: summary }
+    ))
+  }, [])
+
+  const handleTimeslotsSummary = useCallback((summary: NonNullable<ChildPanelSummaries['timeslots']>) => {
+    setChildSummaries(prev => (
+      prev.timeslots?.total === summary.total
+      && prev.timeslots?.approved === summary.approved
+      && prev.timeslots?.pending === summary.pending
+      && prev.timeslots?.loading === summary.loading
+      && prev.timeslots?.error === summary.error
+      && prev.timeslots?.noProject === summary.noProject
+        ? prev
+        : { ...prev, timeslots: summary }
+    ))
+  }, [])
+
+  const handlePlatformEvidenceSummary = useCallback((summary: NonNullable<ChildPanelSummaries['platformEvidence']>) => {
+    setChildSummaries(prev => (
+      prev.platformEvidence?.loaded === summary.loaded
+      && prev.platformEvidence?.seriesCount === summary.seriesCount
+      && prev.platformEvidence?.error === summary.error
+      && prev.platformEvidence?.access === summary.access
+        ? prev
+        : { ...prev, platformEvidence: summary }
+    ))
+  }, [])
 
   useModalDialog({
     dialogRef: telemetryDialogRef,
@@ -641,6 +691,8 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
     return request
   }, [])
 
+  const [incidentStatus, setIncidentStatus] = useState<IncidentHealth>({ severity: 'unknown', label: 'Checking coverage', summary: 'Waiting for policy and evaluation data.' })
+
   useLayoutEffect(() => {
     if (renderedProjectScopeRef.current === activeProjectId) return
     renderedProjectScopeRef.current = activeProjectId
@@ -658,10 +710,15 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
     setFleetAuditEvents([])
     setFleetCapacity(null)
     setProvisioner(null)
+    setIncidentStatus({ severity: 'unknown', label: 'Checking coverage', summary: 'Waiting for policy and evaluation data.' })
     setLastRefreshed(null)
     setStaleCardIds([])
     queuedRefreshRef.current = null
     categoryRefreshedAtRef.current = {}
+    setChildSummaries(prev => (prev.platformEvidence ? { platformEvidence: prev.platformEvidence } : {}))
+    setSelectedHelpTarget(null)
+    setHighlightedCardId(null)
+    pendingJumpCardRef.current = null
   }, [activeProjectId])
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
   const apiHealthSeverity = statusMonitorSeverity(health?.status)
@@ -726,14 +783,13 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   const fleetAlertHeaderLabel = fleetAlertList.length > 0
     ? `${fleetAlertList.length} alert${fleetAlertList.length === 1 ? '' : 's'}`
     : fleetAlertsUnknown ? 'checking' : generators.length > 0 ? 'clear' : 'no inventory'
-  const [incidentStatus, setIncidentStatus] = useState<IncidentHealth>({ severity: 'unknown', label: 'Checking coverage', summary: 'Waiting for policy and evaluation data.' })
   const thresholdAlertHeaderSeverity = incidentStatus.severity
   const thresholdAlertHeaderLabel = incidentStatus.label
   const fleetAuditHeaderSeverity: MonitorSeverity = !canManageSystem ? 'unknown' : fleetAuditEvents.length > 0 ? 'healthy' : 'unknown'
   const fleetAuditHeaderLabel = canManageSystem
     ? fleetAuditEvents.length > 0 ? `${fleetAuditEvents.length} event${fleetAuditEvents.length === 1 ? '' : 's'}` : 'quiet'
     : 'admin only'
-  const schedulePresentation = scheduleHealthPresentation(scheduleHealth, Date.now(), scheduleHealthForbidden)
+  const schedulePresentation = evaluateScheduleHealth(scheduleHealth, Date.now(), scheduleHealthForbidden)
   const scheduleHeaderSeverity = schedulePresentation.severity
   const readinessReadyCount = systemReadiness?.checks.filter(check => check.status === 'ready').length ?? 0
   const readinessDegradedCount = systemReadiness?.checks.filter(check => check.status === 'degraded').length ?? 0
@@ -1107,7 +1163,11 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   }, [activeCategoryId, refresh])
 
   useEffect(() => {
-    if (activeCategoryId !== 'fleet' || !canManageSystem) return undefined
+    if (!canManageSystem) {
+      setFleetConfiguration(null)
+      return undefined
+    }
+    if (activeCategoryId !== 'fleet') return undefined
     let cancelled = false
     void Promise.allSettled([listClusters(), listFleetPools({ limit: 50 })]).then(([clusters, pools]) => {
       if (cancelled) return
@@ -1197,6 +1257,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
 
   const selectCalendarEvent = useCallback((event: RunCalendarEvent) => {
     setSelectedCalendarEventId(event.id)
+    setDetailsFocusTrigger(count => count + 1)
   }, [])
 
   const openSelectedTest = useCallback(() => {
@@ -1295,7 +1356,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
         </svg>
       ),
-      content: <RunMonitorSources key={activeProjectId} projectId={activeProjectId} canManage={canManageProjects} showEnableHint={canManageSystem} />,
+      content: <RunMonitorSources key={activeProjectId} projectId={activeProjectId} canManage={canManageProjects} showEnableHint={canManageSystem} onSummaryChange={handleRunMonitorSourcesSummary} />,
     },
     // A line icon like the other Overview cards' (a dataset over a chart), not
     // a text abbreviation.
@@ -1914,8 +1975,9 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           showQueued={showQueuedRuns}
           onShowQueuedChange={setShowQueuedRuns}
           onShowDay={date => { setCalendarAnchor(date); setCalendarView('day'); setSelectedCalendarEventId(null) }}
-          capacityReservations={<TimeslotsPanel projectId={activeProject?.id} canManage={canManageSystem} currentHash={currentHash} />}
+          capacityReservations={<TimeslotsPanel projectId={activeProject?.id} canManage={canManageSystem} currentHash={currentHash} onSummaryChange={handleTimeslotsSummary} />}
           selectedEvent={selectedCalendarEvent}
+          showInlineDetails={rightRailCollapsed}
           canOpenSelectedTest={Boolean(selectedCalendarEvent?.test_id && onSelectTest)}
           onPrevious={() => shiftCalendar(-1)}
           onNext={() => shiftCalendar(1)}
@@ -1939,7 +2001,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <circle cx="5" cy="19" r="1" />
         </svg>
       ),
-      content: <MonitoringCollectorsCard projectId={activeProject?.id} canManage={canManageSystem} />,
+      content: <MonitoringCollectorsCard projectId={activeProject?.id} canManage={canManageSystem} onSummaryChange={handleCollectorsSummary} />,
     },
     {
       id: 'elk-connections',
@@ -1951,7 +2013,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <path d="M3 12a9 3 0 0 0 18 0" />
         </svg>
       ),
-      content: <ELKConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} canView={canManageTests || canManageProjects || canManageSystem} currentHash={currentHash} />,
+      content: <ELKConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} canView={canManageTests || canManageProjects || canManageSystem} currentHash={currentHash} onSummaryChange={handleELKSummary} />,
     },
     {
       id: 'dynatrace-connections',
@@ -1962,7 +2024,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83" />
         </svg>
       ),
-      content: <DynatraceConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} currentHash={currentHash} />,
+      content: <DynatraceConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} currentHash={currentHash} onSummaryChange={handleDynatraceSummary} />,
     },
     {
       id: 'prometheus-test-connections',
@@ -1973,10 +2035,10 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <path d="m7 15 4-4 3 3 5-6" />
         </svg>
       ),
-      content: <PrometheusConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} currentHash={currentHash} />,
+      content: <PrometheusConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} currentHash={currentHash} onSummaryChange={handlePrometheusSummary} />,
     },
 
-  ], [capacitySummary, activeProjectId, activeProject?.id, allConfiguredReadinessChecksPassing, apiHealthSeverity, apmHeaderLabel, apmHeaderSeverity, apmProfiles, backendServices, calendarAnchor, calendarEvents, calendarFilter, calendarHeaderLabel, calendarHeaderSeverity, calendarModel, calendarView, showQueuedRuns, canManageTests, canManageProjects, canManageSystem, canRestart, componentBuildRows, controlPlaneHeaderLabel, controlPlaneHeaderSeverity, controllerGeneratorInventoryLabel, currentHash, fleetAlertActionBusy, fleetAlertActionError, fleetAlertHeaderLabel, fleetAlertHeaderSeverity, fleetAlertList, fleetAlertsUnknown, fleetAlertFilter.query, fleetAlertFilter.severity, fleetAlertFilter.status, filteredFleetAlerts, visibleFleetAlerts, fleetConfiguration, fleetAuditEvents, fleetAuditHeaderLabel, fleetAuditHeaderSeverity, fleetCapacity, frontendServices, generatorActiveVUsers, generatorAvailableCapacity, generatorConnectedCount, generatorHeaderLabel, generatorHeaderSeverity, generatorIssueCount, generators.length, hasAllRequiredInfrastructureChecks, health, inventory, monitorPackContractCount, monitorPackCount, monitorPackHeaderLabel, monitorPackHeaderSeverity, monitorPackPreviewCount, monitorPackSupportedCount, monitorPacks, onScheduleForDate, onSelectTest, openControllerRestart, openSelectedTest, provisioner, readinessBlockedCount, readinessDegradedCount, readinessDisplayedCheckCount, readinessFailureChecks, readinessFetchState, readinessReadyCount, readinessServicesHeaderLabel, readinessServicesHeaderSeverity, restartCapabilities?.supports.controller_workload, runCalendar, selectCalendarEvent, selectedCalendarEvent, servicesHeaderLabel, servicesHeaderSeverity, shiftCalendar, systemReadiness, systemServices, telemetryDangerCount, telemetryHeaderLabel, telemetryHeaderSeverity, telemetryFocusEntry, telemetryFocusLabel, telemetryDiagnostics, telemetryWarningCount, thresholdAlertHeaderLabel, thresholdAlertHeaderSeverity, toggleFleetAlertAck, websocketLabel, websocketValueClass])
+  ], [capacitySummary, activeProjectId, activeProject?.id, allConfiguredReadinessChecksPassing, apiHealthSeverity, apmHeaderLabel, apmHeaderSeverity, apmProfiles, backendServices, calendarAnchor, calendarEvents, calendarFilter, calendarHeaderLabel, calendarHeaderSeverity, calendarModel, calendarView, showQueuedRuns, canManageTests, canManageProjects, canManageSystem, canRestart, componentBuildRows, controlPlaneHeaderLabel, controlPlaneHeaderSeverity, controllerGeneratorInventoryLabel, currentHash, fleetAlertActionBusy, fleetAlertActionError, fleetAlertHeaderLabel, fleetAlertHeaderSeverity, fleetAlertList, fleetAlertsUnknown, fleetAlertFilter.query, fleetAlertFilter.severity, fleetAlertFilter.status, filteredFleetAlerts, visibleFleetAlerts, fleetConfiguration, fleetAuditEvents, fleetAuditHeaderLabel, fleetAuditHeaderSeverity, fleetCapacity, frontendServices, generatorActiveVUsers, generatorAvailableCapacity, generatorConnectedCount, generatorHeaderLabel, generatorHeaderSeverity, generatorIssueCount, generators.length, handleCollectorsSummary, handleDynatraceSummary, handleELKSummary, handlePrometheusSummary, handleRunMonitorSourcesSummary, handleTimeslotsSummary, hasAllRequiredInfrastructureChecks, health, inventory, monitorPackContractCount, monitorPackCount, monitorPackHeaderLabel, monitorPackHeaderSeverity, monitorPackPreviewCount, monitorPackSupportedCount, monitorPacks, onScheduleForDate, onSelectTest, openControllerRestart, openSelectedTest, provisioner, readinessBlockedCount, readinessDegradedCount, readinessDisplayedCheckCount, readinessFailureChecks, readinessFetchState, readinessReadyCount, readinessServicesHeaderLabel, readinessServicesHeaderSeverity, restartCapabilities?.supports.controller_workload, rightRailCollapsed, runCalendar, selectCalendarEvent, selectedCalendarEvent, servicesHeaderLabel, servicesHeaderSeverity, shiftCalendar, systemReadiness, systemServices, telemetryDangerCount, telemetryHeaderLabel, telemetryHeaderSeverity, telemetryFocusEntry, telemetryFocusLabel, telemetryDiagnostics, telemetryWarningCount, thresholdAlertHeaderLabel, thresholdAlertHeaderSeverity, toggleFleetAlertAck, websocketLabel, websocketValueClass])
 
   useEffect(() => {
     setCardOrder(prev => {
@@ -2003,9 +2065,10 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   const cardRank = (card: MonitorCard) => card.id === 'production-readiness' ? -1 : card.id === 'parquet-analysis' && !nativeAnalysisAvailable ? 1 : 0
   const activeVisibleCards = orderedCards.filter(card => activeCategoryCardIds.has(card.id)).sort((a, b) => cardRank(a) - cardRank(b))
 
-  const selectCategory = useCallback((id: MonitorCategoryId) => {
+  const selectCategory = useCallback((id: MonitorCategoryId, options?: { onProceed?: () => void; focusTab?: boolean }) => {
     runGuarded(() => {
-      if (onCategoryChange && id !== activeCategoryId) requestMonitoringTabFocus(id)
+      options?.onProceed?.()
+      if ((options?.focusTab ?? true) && onCategoryChange && id !== activeCategoryId) requestMonitoringTabFocus(id)
       if (controlledCategoryId === undefined) {
         setInternalCategoryId(id)
       }
@@ -2144,6 +2207,171 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
 
   useTopbarContribution(monitoringTopbarContribution)
 
+  const jumpToCardElement = useCallback((cardId: string) => {
+    const target = monitoringMainRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`)
+    if (target) {
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    }
+    setHighlightedCardId(cardId)
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedCardId(current => (current === cardId ? null : current))
+      highlightTimerRef.current = null
+    }, 1800)
+  }, [monitoringMainRef])
+
+  useEffect(() => {
+    setChildSummaries(prev => {
+      let changed = false
+      const next: ChildPanelSummaries = { ...prev }
+      if (activeCategoryId !== 'telemetry') {
+        if (next.runMonitorSources?.status === 'checking') { delete next.runMonitorSources; changed = true }
+        if (next.collectors?.loading) { delete next.collectors; changed = true }
+        if (next.elkConnections?.loading) { delete next.elkConnections; changed = true }
+        if (next.dynatraceConnections?.loading) { delete next.dynatraceConnections; changed = true }
+        if (next.prometheusConnections?.loading) { delete next.prometheusConnections; changed = true }
+        if (next.platformEvidence?.access === 'loading') { delete next.platformEvidence; changed = true }
+      }
+      if (activeCategoryId !== 'schedules' && next.timeslots?.loading) {
+        delete next.timeslots
+        changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [activeCategoryId])
+
+  useEffect(() => {
+    const pending = pendingJumpCardRef.current
+    if (pending) {
+      if (pending.categoryId === activeCategoryId) {
+        pendingJumpCardRef.current = null
+        jumpToCardElement(pending.cardId)
+      }
+      return
+    }
+    setSelectedHelpTarget(null)
+  }, [activeCategoryId, jumpToCardElement])
+
+  const handleJumpToEntry = useCallback((entry: MonitoringConfiguredEntry) => {
+    if (entry.categoryId !== activeCategoryId) {
+      selectCategory(entry.categoryId, {
+        focusTab: false,
+        onProceed: () => {
+          pendingJumpCardRef.current = { cardId: entry.cardId, categoryId: entry.categoryId }
+          setSelectedHelpTarget({ key: entry.key })
+        },
+      })
+      return
+    }
+    setSelectedHelpTarget({ key: entry.key })
+    jumpToCardElement(entry.cardId)
+  }, [activeCategoryId, jumpToCardElement, selectCategory])
+
+  useEffect(() => {
+    if (globalObservers !== 'denied') return
+    setChildSummaries(prev => {
+      if (!prev.platformEvidence) return prev
+      const next = { ...prev }
+      delete next.platformEvidence
+      return next
+    })
+  }, [globalObservers])
+
+  const railSummaryInput = useMemo<MonitoringConfiguredSummaryInput>(() => ({
+    projectId: activeProject?.id,
+    projectName: activeProject?.name,
+    canManageSystem,
+    canManageProjects,
+    globalObservers,
+    connectionState,
+    health,
+    inventory,
+    readiness: systemReadiness,
+    readinessFetchState,
+    servicesCount: activeServices.length,
+    runningServicesCount: activeServiceCount,
+    nativeAnalysisAvailable,
+    fleetCapacity,
+    fleetAlerts,
+    fleetAuditEvents,
+    fleetConfiguration,
+    restartEnabled: Boolean(restartCapabilities?.enabled),
+    apmProfiles,
+    monitorPacks,
+    telemetryDiagnostics,
+    incidentHealth: incidentStatus,
+    scheduleHealth,
+    scheduleHealthForbidden,
+    runCalendar,
+    calendarView,
+    calendarFilter,
+    overallLabel,
+    overallAttention: overallSeverity === 'danger' || overallSeverity === 'warning',
+    childSummaries,
+  }), [
+    activeProject?.id,
+    activeProject?.name,
+    activeServiceCount,
+    activeServices.length,
+    apmProfiles,
+    calendarFilter,
+    calendarView,
+    canManageProjects,
+    canManageSystem,
+    childSummaries,
+    connectionState,
+    fleetAlerts,
+    fleetAuditEvents,
+    fleetCapacity,
+    fleetConfiguration,
+    globalObservers,
+    health,
+    incidentStatus,
+    inventory,
+    monitorPacks,
+    nativeAnalysisAvailable,
+    overallLabel,
+    overallSeverity,
+    readinessFetchState,
+    restartCapabilities?.enabled,
+    runCalendar,
+    scheduleHealth,
+    scheduleHealthForbidden,
+    systemReadiness,
+    telemetryDiagnostics,
+  ])
+
+  const calendarDetailsSlot = selectedCalendarEvent ? (
+    <div className="settings-companion-card" data-testid="monitoring-calendar-event-details">
+      <div className="settings-companion-card-header">
+        <div className="settings-companion-card-heading">
+          <h3 className="settings-companion-eyebrow">{runCalendarSourceLabel(selectedCalendarEvent)}</h3>
+          <strong>{selectedCalendarEvent.title}</strong>
+        </div>
+        <span className="settings-companion-chip">{formatRunCalendarStatus(selectedCalendarEvent.status, selectedCalendarEvent.reason_code)}</span>
+      </div>
+      <dl className="settings-help-kv">
+        {runCalendarEventMetadataRows(selectedCalendarEvent).slice(1).map(row => (
+          <div key={row.label}>
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <RunCalendarTopologySection event={selectedCalendarEvent} />
+      <div className="monitoring-details-actions">
+        {selectedCalendarEvent.test_id && onSelectTest && (
+          <button type="button" className="btn btn-primary btn-sm" onClick={openSelectedTest}>
+            Open test
+          </button>
+        )}
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedCalendarEventId(null)}>
+          Clear selection
+        </button>
+      </div>
+    </div>
+  ) : undefined
+
   return (
     <div className="page">
       <div
@@ -2171,76 +2399,106 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
 
       {!hasTopbarContributionProvider && monitorCategoryControls}
 
-      <div className="monitor-context-actions settings-inline-actions">
-        <span>{activeCategoryId === 'fleet' ? 'Distributed fleet status. Local execution is separate from generator inventory.' : `Project: ${activeProject?.name || 'No project selected'} · Control-plane health is deployment-wide.`}</span>
-        {canManageSystem && (activeCategoryId === 'fleet' ? [['pools', 'Configure pools'], ['clusters', 'Connect cluster'], ['cloud', 'Connections & targets'], ['capacity', 'Capacity source'], ['allocations', 'Standing allocations']] : activeCategoryId === 'alerts' ? [['thresholds', 'Alert & stop policies'], ['notifications', 'Notification routes']] : activeCategoryId === 'telemetry' ? [['prometheus', 'APEX platform graphs'], ['grafana', 'Grafana'], ['dashboards', 'Import dashboards']] : activeCategoryId === 'schedules' ? [['scheduling', 'Schedule defaults'], ['allocations', 'Standing allocations']] : [['platform', 'Controller settings'], ['authentication', 'Authentication']]).map(([id, label]) => <a className="related-link" key={id} href={settingsHref(id, currentHash)}>{label}</a>)}
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm monitor-refresh-btn"
-          disabled={manualRefreshing}
-          onClick={() => void handleManualRefresh()}
-        >
-          {manualRefreshing ? 'Refreshing…' : 'Refresh'}
-        </button>
-      </div>
-      {activeCategoryId === 'telemetry' && <p className="monitor-context-actions">APM profiles describe outbound events and trace delivery. Test capture reads external data into an opted-in run. {(canManageSystem || canManageProjects) && <><a className="related-link" href={settingsHref('elk-capture', currentHash)}>Elastic capture settings</a> · <a className="related-link" href={settingsHref('dynatrace-capture', currentHash)}>Dynatrace capture settings</a> · <a className="related-link" href={settingsHref('prometheus-capture', currentHash)}>Prometheus test monitoring settings</a></>}</p>}
-      {activeCategoryId === 'telemetry' && <MonitoringEvidenceCard canManage={canManageSystem} access={globalObservers} currentHash={currentHash} />}
-      {activeCategoryId === 'alerts' && <section className="monitor-advisories" aria-label="System advisories">
-        <h2>System advisories</h2>
-        {statusSummaryEntries.length === 0 ? <p>No deployment advisories reported.</p> : statusSummaryEntries.map(entry => <div key={entry.label}>
-          <strong>{entry.label}</strong><span>{entry.summary}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => selectCategory(entry.label === 'Generators' || entry.label === 'Fleet' ? 'fleet' : entry.label === 'Telemetry' ? 'telemetry' : entry.label === 'Schedules' ? 'schedules' : 'overview')}>Inspect {entry.label}</button>
-        </div>)}
-      </section>}
-      <div className="monitor-tab-panel" role="tabpanel" aria-label={`${activeCategory.label} monitors`}>
-        <div className="monitoring-grid" data-active-category={activeCategory.id}>
-        {activeVisibleCards.length === 0 ? (
-          <div className="monitor-empty-category">
-            No {activeCategory.label} monitors are visible.
+      <div className={`monitoring-tabbed-layout has-monitoring-right-rail${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
+        <div ref={monitoringMainCallbackRef} className="monitoring-main">
+          <div className="monitor-context-actions settings-inline-actions">
+            <span>{activeCategoryId === 'fleet' ? 'Distributed fleet status. Local execution is separate from generator inventory.' : `Project: ${activeProject?.name || 'No project selected'} · Control-plane health is deployment-wide.`}</span>
+            {canManageSystem && (activeCategoryId === 'fleet' ? [['pools', 'Configure pools'], ['clusters', 'Connect cluster'], ['cloud', 'Connections & targets'], ['capacity', 'Capacity source'], ['allocations', 'Standing allocations']] : activeCategoryId === 'alerts' ? [['thresholds', 'Alert & stop policies'], ['notifications', 'Notification routes']] : activeCategoryId === 'telemetry' ? [['prometheus', 'APEX platform graphs'], ['grafana', 'Grafana'], ['dashboards', 'Import dashboards']] : activeCategoryId === 'schedules' ? [['scheduling', 'Schedule defaults'], ['allocations', 'Standing allocations']] : [['platform', 'Controller settings'], ['authentication', 'Authentication']]).map(([id, label]) => <a className="related-link" key={id} href={settingsHref(id, currentHash)}>{label}</a>)}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm monitor-refresh-btn"
+              data-monitor-help="monitoring.refresh"
+              disabled={manualRefreshing}
+              onClick={() => void handleManualRefresh()}
+            >
+              {manualRefreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
           </div>
-        ) : activeVisibleCards.map(card => {
-          const isFullWidthCard =
-            card.id === 'run-monitor-sources'
-            || card.id === 'monitor-packs'
-            || card.id === 'collectors'
-            || card.id === 'prometheus-test-connections'
-            || card.id === 'fleet-audit'
-            || card.id === 'run-calendar'
-            || (card.id === 'parquet-analysis' && nativeAnalysisAvailable)
-          return (
-          <div
-            key={card.id}
-            data-card-id={card.id}
-            className={`monitor-card${isFullWidthCard ? ' monitor-card-full' : ''}${staleCardIds.includes(card.id) ? ' stale' : ''}`}
-          >
-            <div className="monitor-header">
-              {card.icon}
-              <span>{card.title}</span>
-              {staleCardIds.includes(card.id)
-                ? <span className="monitor-header-badge warning" title="The latest refresh for this card failed; previously loaded values may be stale.">Stale</span>
-                : card.headerBadge}
+          {activeCategoryId === 'telemetry' && <p className="monitor-context-actions">APM profiles describe outbound events and trace delivery. Test capture reads external data into an opted-in run. {(canManageSystem || canManageProjects) && <><a className="related-link" href={settingsHref('elk-capture', currentHash)}>Elastic capture settings</a> · <a className="related-link" href={settingsHref('dynatrace-capture', currentHash)}>Dynatrace capture settings</a> · <a className="related-link" href={settingsHref('prometheus-capture', currentHash)}>Prometheus test monitoring settings</a></>}</p>}
+          {activeCategoryId === 'telemetry' && <MonitoringEvidenceCard canManage={canManageSystem} access={globalObservers} currentHash={currentHash} highlighted={highlightedCardId === 'target-evidence'} onSummaryChange={handlePlatformEvidenceSummary} onOpenHelp={() => openCardHelp('target-evidence')} />}
+          {activeCategoryId === 'alerts' && <section className={`monitor-advisories${highlightedCardId === 'monitoring.advisories' ? ' monitor-card-highlighted' : ''}`} data-card-id="monitoring.advisories" aria-label="System advisories" data-monitor-help="monitoring.advisories">
+            <h2>System advisories</h2>
+            {statusSummaryEntries.length === 0 ? <p>No deployment advisories reported.</p> : statusSummaryEntries.map(entry => <div key={entry.label}>
+              <strong>{entry.label}</strong><span>{entry.summary}</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => selectCategory(entry.label === 'Generators' || entry.label === 'Fleet' ? 'fleet' : entry.label === 'Telemetry' ? 'telemetry' : entry.label === 'Schedules' ? 'schedules' : 'overview')}>Inspect {entry.label}</button>
+            </div>)}
+          </section>}
+          <div className="monitor-tab-panel" role="tabpanel" aria-label={`${activeCategory.label} monitors`}>
+            <div className="monitoring-grid" data-active-category={activeCategory.id}>
+            {activeVisibleCards.length === 0 ? (
+              <div className="monitor-empty-category">
+                No {activeCategory.label} monitors are visible.
+              </div>
+            ) : activeVisibleCards.map(card => {
+              const isFullWidthCard =
+                card.id === 'run-monitor-sources'
+                || card.id === 'monitor-packs'
+                || card.id === 'collectors'
+                || card.id === 'prometheus-test-connections'
+                || card.id === 'fleet-audit'
+                || card.id === 'run-calendar'
+                || (card.id === 'parquet-analysis' && nativeAnalysisAvailable)
+              return (
+              <div
+                key={card.id}
+                data-card-id={card.id}
+                className={`monitor-card${isFullWidthCard ? ' monitor-card-full' : ''}${staleCardIds.includes(card.id) ? ' stale' : ''}${highlightedCardId === card.id ? ' monitor-card-highlighted' : ''}`}
+              >
+                <div className="monitor-header">
+                  {card.icon}
+                  <span>{card.title}</span>
+                  <div className="monitor-header-actions">
+                    {staleCardIds.includes(card.id)
+                      ? <span className="monitor-header-badge warning" title="The latest refresh for this card failed; previously loaded values may be stale.">Stale</span>
+                      : card.headerBadge}
+                    <button
+                      type="button"
+                      className="monitor-card-help-btn"
+                      aria-label={`Explain ${card.title}`}
+                      data-monitor-help={card.id}
+                      onClick={() => openCardHelp(card.id)}
+                    >
+                      ?
+                    </button>
+                  </div>
+                </div>
+                {card.content}
+              </div>
+              )
+            })}
             </div>
-            {card.content}
           </div>
-          )
-        })}
+
+          {lastRefreshed && (
+            <div className="monitor-update-footer" role="status">
+              <span className="monitor-last-refreshed">
+                Updated available data {lastRefreshed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+                {staleCardIds.length > 0 ? ` · ${staleCardIds.length} stale card${staleCardIds.length === 1 ? '' : 's'}` : ''}
+              </span>
+            </div>
+          )}
+
+          {restartMessage && (
+            <div className="monitor-restart-banner" role="status">
+              {restartMessage}
+            </div>
+          )}
         </div>
+        <MonitoringRightRail
+          activeCategoryId={activeCategoryId}
+          currentHash={currentHash}
+          hasDetailsTab={activeCategoryId === 'schedules'}
+          detailsSlot={calendarDetailsSlot}
+          detailsFocusTrigger={detailsFocusTrigger}
+          helpFocusTrigger={helpFocusTrigger}
+          selectedHelpTarget={selectedHelpTarget}
+          onClearSelection={() => setSelectedHelpTarget(null)}
+          onJumpToEntry={handleJumpToEntry}
+          collapsed={rightRailCollapsed}
+          onToggleCollapsed={toggleRightRailCollapsed}
+          summaryInput={railSummaryInput}
+        />
       </div>
-
-      {lastRefreshed && (
-        <div className="monitor-update-footer" role="status">
-          <span className="monitor-last-refreshed">
-            Updated available data {lastRefreshed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-            {staleCardIds.length > 0 ? ` · ${staleCardIds.length} stale card${staleCardIds.length === 1 ? '' : 's'}` : ''}
-          </span>
-        </div>
-      )}
-
-      {restartMessage && (
-        <div className="monitor-restart-banner" role="status">
-          {restartMessage}
-        </div>
-      )}
 
       {isTelemetryModalOpen && telemetryDiagnostics.length > 0 && (
         <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(() => setIsTelemetryModalOpen(false))}>
@@ -2623,6 +2881,7 @@ function RunCalendarPanel({
   onShowQueuedChange,
   onShowDay,
   selectedEvent,
+  showInlineDetails = true,
   canOpenSelectedTest,
   onPrevious,
   onNext,
@@ -2645,6 +2904,7 @@ function RunCalendarPanel({
   onShowDay: (date: Date) => void
   capacityReservations?: ReactNode
   selectedEvent: RunCalendarEvent | null
+  showInlineDetails?: boolean
   canOpenSelectedTest: boolean
   onPrevious: () => void
   onNext: () => void
@@ -2751,7 +3011,7 @@ function RunCalendarPanel({
 
       {rangeNotice && <div className="run-calendar-notice">{rangeNotice}</div>}
 
-      <div className={`run-calendar-workspace ${selectedEvent ? 'has-detail' : ''} ${detailCollapsed ? 'detail-collapsed' : ''}`}>
+      <div className={`run-calendar-workspace ${showInlineDetails && selectedEvent ? `has-detail ${detailCollapsed ? 'detail-collapsed' : ''}` : ''}`}>
         <div className="run-calendar-main">
           {view === 'day' ? (
             <div className="run-calendar-agenda" aria-label={`Runs for ${formatCalendarDate(anchor)}`}>
@@ -2817,7 +3077,7 @@ function RunCalendarPanel({
           )}
         </div>
 
-        {selectedEvent && (
+        {showInlineDetails && selectedEvent && (
           <aside id="calendar-run-details" className={`run-calendar-detail-panel ${detailCollapsed ? 'collapsed' : ''}`} aria-label="Run details">
             {detailCollapsed ? (
               <PanelToggle className="ux-panel-rail" side="end" expanded={false} panelName="run details" collapsedLabel="Run details" controls="calendar-run-details" onToggle={() => setDetailCollapsed(false)} />
@@ -2839,65 +3099,11 @@ function RunCalendarPanel({
                   </div>
                 </div>
                 <div className="run-calendar-detail-grid">
-                  <RunCalendarDetailRow label="Status" value={formatRunCalendarStatus(selectedEvent.status, selectedEvent.reason_code)} />
-                  <RunCalendarDetailRow label="When" value={`${formatCalendarDateTime(selectedEvent.start_at, selectedEvent.timezone)} - ${selectedEvent.end_at ? formatCalendarDateTime(selectedEvent.end_at, selectedEvent.timezone) : 'open'}`} />
-                  <RunCalendarDetailRow label="User" value={runCalendarUserLabel(selectedEvent)} />
-                  <RunCalendarDetailRow label="Workload" value={`${(selectedEvent.workload?.total_vusers ?? 0).toLocaleString()} VUsers / ${selectedEvent.workload?.duration || 'duration pending'}`} />
-                  {(selectedEvent.scenario_name || selectedEvent.scenario_id) && (
-                    <RunCalendarDetailRow label="Scenario" value={selectedEvent.scenario_name || selectedEvent.scenario_id || '-'} />
-                  )}
-                  {selectedEvent.plan_id && <RunCalendarDetailRow label="Plan" value={selectedEvent.plan_name || selectedEvent.plan_id} />}
-                  <RunCalendarDetailRow label="Schedule" value={selectedEvent.schedule_name || selectedEvent.cron_expr || (selectedEvent.source === 'ad_hoc' ? 'Ad-hoc' : '-')} />
-                  {selectedEvent.cron_expr && <RunCalendarDetailRow label="Cron" value={`${selectedEvent.cron_expr}${selectedEvent.timezone ? ` / ${selectedEvent.timezone}` : ''}`} />}
-                  {selectedEvent.test_ref_key || selectedEvent.test_id ? <RunCalendarDetailRow label="Test" value={selectedEvent.test_ref_key || selectedEvent.test_id || '-'} /> : null}
-                  {selectedEvent.reason_code && <RunCalendarDetailRow label="Reason" value={formatRunCalendarStatus(selectedEvent.reason_code)} />}
-                  {selectedEvent.conflict_summary && <RunCalendarDetailRow label="Conflict" value={selectedEvent.conflict_summary} />}
+                  {runCalendarEventMetadataRows(selectedEvent).map(row => (
+                    <RunCalendarDetailRow key={row.label} label={row.label} value={row.value} />
+                  ))}
                 </div>
-                <div className="run-calendar-topology">
-                  <div className="run-calendar-section-heading">
-                    <span>Controller & Hosts</span>
-                    <span>{selectedEvent.topology.source || 'unknown'}</span>
-                  </div>
-                  {selectedEvent.topology.controller ? (
-                    <div className="run-calendar-detail-grid compact">
-                      <RunCalendarDetailRow label="Controller" value={selectedEvent.topology.controller.id || selectedEvent.topology.controller.status} />
-                      <RunCalendarDetailRow label="Address" value={selectedEvent.topology.controller.address || '-'} />
-                    </div>
-                  ) : (
-                    <p className="monitor-hint">{selectedEvent.topology.summary || 'Controller topology is not captured for this run.'}</p>
-                  )}
-                  {selectedEvent.topology.generator_shards?.length ? (
-                    <div className="run-calendar-chip-list">
-                      {selectedEvent.topology.generator_shards.map((shard, index) => (
-                        <span key={`${shard.group}-${shard.target}-${index}`} className="run-calendar-chip">
-                          {shard.group || 'group'} / {shard.target || 'auto'} / {shard.vusers.toLocaleString()} VUsers
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                  {selectedEvent.topology.generator_inventory?.length ? (() => {
-                    const hostIdCounts = selectedEvent.topology.generator_inventory.reduce<Record<string, number>>((counts, host) => {
-                      const label = host.generator_id || host.target
-                      counts[label] = (counts[label] ?? 0) + 1
-                      return counts
-                    }, {})
-                    return (
-                      <div className="run-calendar-host-list">
-                        {selectedEvent.topology.generator_inventory.slice(0, 4).map((host, index) => {
-                          const baseLabel = host.generator_id || host.target
-                          const displayLabel = (hostIdCounts[baseLabel] ?? 0) > 1 && host.target && host.target !== baseLabel
-                            ? `${baseLabel} (${host.target})`
-                            : baseLabel
-                          return (
-                            <span key={`${host.target || baseLabel}-${index}`} className="run-calendar-host">
-                              {displayLabel} / {host.status} / {(host.active_vusers ?? 0).toLocaleString()} active
-                            </span>
-                          )
-                        })}
-                      </div>
-                    )
-                  })() : null}
-                </div>
+                <RunCalendarTopologySection event={selectedEvent} />
                 <div className="run-calendar-detail-actions">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={onCloseDetails}>Close</button>
                   {canOpenSelectedTest && (
@@ -2909,6 +3115,85 @@ function RunCalendarPanel({
           </aside>
         )}
       </div>
+    </div>
+  )
+}
+
+function runCalendarEventMetadataRows(event: RunCalendarEvent): Array<{ label: string; value: string }> {
+  const rows: Array<{ label: string; value: string }> = [
+    { label: 'Status', value: formatRunCalendarStatus(event.status, event.reason_code) },
+    { label: 'When', value: `${formatCalendarDateTime(event.start_at, event.timezone)} - ${event.end_at ? formatCalendarDateTime(event.end_at, event.timezone) : 'open'}` },
+    { label: 'User', value: runCalendarUserLabel(event) },
+    { label: 'Workload', value: `${(event.workload?.total_vusers ?? 0).toLocaleString()} VUsers / ${event.workload?.duration || 'duration pending'}` },
+  ]
+  if (event.scenario_name || event.scenario_id) {
+    rows.push({ label: 'Scenario', value: event.scenario_name || event.scenario_id || '-' })
+  }
+  if (event.plan_id) {
+    rows.push({ label: 'Plan', value: event.plan_name || event.plan_id })
+  }
+  rows.push({ label: 'Schedule', value: event.schedule_name || event.cron_expr || (event.source === 'ad_hoc' ? 'Ad-hoc' : '-') })
+  if (event.cron_expr) {
+    rows.push({ label: 'Cron', value: `${event.cron_expr}${event.timezone ? ` / ${event.timezone}` : ''}` })
+  }
+  if (event.test_ref_key || event.test_id) {
+    rows.push({ label: 'Test', value: event.test_ref_key || event.test_id || '-' })
+  }
+  if (event.reason_code) {
+    rows.push({ label: 'Reason', value: formatRunCalendarStatus(event.reason_code) })
+  }
+  if (event.conflict_summary) {
+    rows.push({ label: 'Conflict', value: event.conflict_summary })
+  }
+  return rows
+}
+
+function RunCalendarTopologySection({ event }: { event: RunCalendarEvent }) {
+  const topology = event.topology ?? { source: 'unknown', generator_inventory: [], generator_shards: [] }
+  const hosts = topology.generator_inventory ?? []
+  const hostIdCounts = hosts.reduce<Record<string, number>>((counts, host) => {
+    const label = host.generator_id || host.target
+    counts[label] = (counts[label] ?? 0) + 1
+    return counts
+  }, {})
+  return (
+    <div className="run-calendar-topology">
+      <div className="run-calendar-section-heading">
+        <span>Controller & Hosts</span>
+        <span>{topology.source || 'unknown'}</span>
+      </div>
+      {topology.controller ? (
+        <div className="run-calendar-detail-grid compact">
+          <RunCalendarDetailRow label="Controller" value={topology.controller.id || topology.controller.status} />
+          <RunCalendarDetailRow label="Address" value={topology.controller.address || '-'} />
+        </div>
+      ) : (
+        <p className="monitor-hint">{topology.summary || 'Controller topology is not captured for this run.'}</p>
+      )}
+      {topology.generator_shards?.length ? (
+        <div className="run-calendar-chip-list">
+          {topology.generator_shards.map((shard, index) => (
+            <span key={`${shard.group}-${shard.target}-${index}`} className="run-calendar-chip">
+              {shard.group || 'group'} / {shard.target || 'auto'} / {shard.vusers.toLocaleString()} VUsers
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {hosts.length ? (
+        <div className="run-calendar-host-list">
+          {hosts.slice(0, 4).map((host, index) => {
+            const baseLabel = host.generator_id || host.target
+            const displayLabel = (hostIdCounts[baseLabel] ?? 0) > 1 && host.target && host.target !== baseLabel
+              ? `${baseLabel} (${host.target})`
+              : baseLabel
+            return (
+              <span key={`${host.target || baseLabel}-${index}`} className="run-calendar-host">
+                {displayLabel} / {host.status} / {(host.active_vusers ?? 0).toLocaleString()} active
+              </span>
+            )
+          })}
+        </div>
+      ) : null}
     </div>
   )
 }
