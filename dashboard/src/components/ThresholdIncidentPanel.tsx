@@ -6,7 +6,21 @@ import { thresholdAlertMetricLabel } from '../thresholdAlerts'
 import { incidentHealth, type Incident, type IncidentResponse, type IncidentHealth } from './thresholdIncidentModel'
 import { formatDateTime } from '../utils/dateTime'
 
-export default function ThresholdIncidentPanel({ projectId, canManage, onSelectTest, onHealth }: { projectId?: string; canManage: boolean; onSelectTest?: (id: string) => void; onHealth: (health: IncidentHealth) => void }) {
+function buildIncidentLabelMap(incidents: Incident[]): Map<string, string> {
+  const counts = new Map<string, number>()
+  const bases = incidents.map(item => {
+    const rawBase = `${item.test_name || item.test_id || ''} ${thresholdAlertMetricLabel(item.payload.metric || '')}`.trim()
+    const base = rawBase || item.id || 'incident'
+    counts.set(base, (counts.get(base) ?? 0) + 1)
+    return { id: item.id, base }
+  })
+  return new Map(bases.map(({ id, base }) => [
+    id,
+    (counts.get(base) ?? 0) > 1 && base !== id ? `${base} (${id})` : base,
+  ]))
+}
+
+export default function ThresholdIncidentPanel({ projectId, canManage, onSelectTest, onHealth, currentHash }: { projectId?: string; canManage: boolean; onSelectTest?: (id: string) => void; onHealth: (health: IncidentHealth) => void; currentHash?: string }) {
  const [data, setData] = useState<IncidentResponse | null>(null)
  const [error, setError] = useState<string | null>(null)
  const [busy, setBusy] = useState(false)
@@ -47,6 +61,7 @@ export default function ThresholdIncidentPanel({ projectId, canManage, onSelectT
  useEffect(() => { const timer = window.setTimeout(() => { setOffset(0); setQuery(search.trim()) }, 300); return () => window.clearTimeout(timer) }, [search])
  useEffect(() => { onHealth(incidentHealth(data, error)) }, [data, error, onHealth])
  const health = incidentHealth(data, error)
+ const incidentLabels = buildIncidentLabelMap(data?.incidents ?? [])
  const acknowledge = async (incident: Incident) => {
   let current = generation.current; setAckBusy(incident.id); setAckError(null)
   try {
@@ -65,7 +80,7 @@ export default function ThresholdIncidentPanel({ projectId, canManage, onSelectT
   {error && <p role="alert">{error} Previously loaded incidents may be stale.</p>}
   {ackError && <p role="alert">{ackError}</p>}
   <div className="monitor-workflow-actions">
-   {canManage && <a className="btn btn-secondary btn-sm" href={settingsHref('thresholds')}>Configure policies</a>}
+   {canManage && <a className="btn btn-secondary btn-sm" href={settingsHref('thresholds', currentHash)}>Configure policies</a>}
    <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !projectId} onClick={() => void load()}>{busy ? 'Refreshing history…' : 'Refresh history'}</button>
   </div>
   <section className="monitor-incident-history" aria-labelledby="shared-sla-incident-history">
@@ -76,13 +91,16 @@ export default function ThresholdIncidentPanel({ projectId, canManage, onSelectT
     <label>Severity<select value={severity} onChange={event => { setOffset(0); setSeverity(event.target.value) }}><option value="">All severities</option><option value="danger">Danger</option><option value="warning">Warning</option></select></label>
     <label>Incident timeframe<select value={sinceHours} onChange={event => { setOffset(0); setSinceHours(event.target.value) }}><option value="">All history</option><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select></label>
    </div>
-   <div className="monitor-alert-history">{data?.incidents.map(incident => <article key={incident.id}>
+   <div className="monitor-alert-history">{data?.incidents.map(incident => {
+    const incidentLabel = incidentLabels.get(incident.id) || incident.id || 'incident'
+    return <article key={incident.id}>
     <strong>{incident.test_name || incident.test_id} · {thresholdAlertMetricLabel(incident.payload.metric || '')}</strong>
     <p>{incident.severity} · {incident.active ? 'Active breach' : 'Resolved'}{incident.payload.action === 'stop_requested' ? ' · Auto-stop requested' : ''} · {incident.payload.value} / threshold {incident.payload.threshold}{incident.payload.transaction ? ` · ${incident.payload.transaction}` : ''}</p>
     <p className="monitor-status-note">First observed {formatDateTime(incident.first_seen_at, { seconds: true })} · Last observed {formatDateTime(incident.last_seen_at, { seconds: true })}</p>
     {incident.acknowledged_at && <p className="monitor-status-note">Acknowledged by {incident.acknowledged_by} at {formatDateTime(incident.acknowledged_at, { seconds: true })}</p>}
-    <div className="monitor-workflow-actions">{onSelectTest && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSelectTest(incident.test_id)}>Open test</button>}{canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={!!ackBusy} onClick={() => void acknowledge(incident)}>{ackBusy === incident.id ? 'Saving…' : incident.acknowledged_at ? 'Clear acknowledgement' : 'Acknowledge'}</button>}</div>
-   </article>)}</div>
+    <div className="monitor-workflow-actions">{onSelectTest && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Open test for ${incidentLabel}`} onClick={() => onSelectTest(incident.test_id)}>Open test</button>}{canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={!!ackBusy} aria-label={`${incident.acknowledged_at ? 'Clear acknowledgement for' : 'Acknowledge'} ${incidentLabel}`} onClick={() => void acknowledge(incident)}>{ackBusy === incident.id ? 'Saving…' : incident.acknowledged_at ? 'Clear acknowledgement' : 'Acknowledge'}</button>}</div>
+   </article>
+   })}</div>
    {data?.incidents.length === 0 && <p>No persisted incidents match these filters.</p>}
    <div className="monitor-workflow-actions"><button type="button" className="btn btn-secondary btn-sm" disabled={busy || offset === 0} onClick={() => setOffset(value => Math.max(0, value - 50))}>Newer incidents</button><span>Page {offset / 50 + 1}</span><button type="button" className="btn btn-secondary btn-sm" disabled={busy || !data || data.incidents.length < 50} onClick={() => setOffset(value => value + 50)}>Older incidents</button></div>
   </section>

@@ -3783,7 +3783,7 @@ export interface APMIntegrationProfilesResponse {
 export interface InfrastructureMonitorPack {
   id: string
   name: string
-  status: 'supported' | 'integration_contract' | string
+  status: 'supported' | 'integration_contract' | 'preview' | string
   source: string
   resource_type: string
   signals: string[]

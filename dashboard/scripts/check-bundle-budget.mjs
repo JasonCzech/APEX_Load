@@ -341,6 +341,15 @@ const mib = (value) => value * 1024 * 1024
 // gzip); keep per-asset, route, and Initial shell (<= 208 KiB) limits unchanged,
 // while holding aggregate totals at 11.22 MiB raw / 3.28 MiB gzip JS and
 // 1182 KiB raw / 218 KiB gzip CSS (~0.8-1.4% headroom).
+//
+// 2026-11-20 Monitoring UX (feat/monitoring-ux merged with origin/main e3531ef6e,
+// PR #407 DatabaseBrowserPage): combining deferred MonitoringRightRail / table
+// accessibility CSS (~0.93 KiB gzip) with lazy DatabaseBrowserPage CSS (~1.2 KiB
+// gzip) puts aggregate CSS at 1.15 MiB raw / 218.46 KiB gzip while JS (11.17 MiB
+// raw / 3.26 MiB gzip), per-asset CSS/JS, Scripts route (197.49 KiB), Test
+// execution route (486.35 KiB), and Initial shell (207.66 KiB <= 208.00 KiB)
+// stay inside their existing guards. Recalibrate only the aggregate CSS ceiling
+// to 1190 KiB raw / 221 KiB gzip (~1.16% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
@@ -353,8 +362,8 @@ export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1182),
-    maxTotalGzipBytes: kib(218),
+    maxTotalBytes: kib(1190),
+    maxTotalGzipBytes: kib(221),
   }),
 })
 

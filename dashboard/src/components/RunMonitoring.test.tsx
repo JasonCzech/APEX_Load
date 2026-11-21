@@ -255,3 +255,115 @@ it('keeps exact management evidence available when generic run monitoring is dis
   expect(container.textContent).toContain('Read management evidence')
   expect(request.mock.calls.some(([path]) => path.endsWith('/monitors'))).toBe(false)
 })
+
+it('reports no-project, checking, disabled, and enabled states via onSummaryChange on RunMonitorSources', async () => {
+  const onSummaryChange = vi.fn()
+  await act(async () => root.render(<RunMonitorSources canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'no-project', sourceCount: 0, collectorCount: 0 })
+
+  onSummaryChange.mockClear()
+  let resolveCaps!: (val: { monitoring_enabled: boolean }) => void
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return new Promise(resolve => { resolveCaps = resolve })
+    if (path.includes('collectors?')) return { collectors: [] }
+    return []
+  })
+  await act(async () => root.render(<RunMonitorSources projectId="p1" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'checking', sourceCount: 0, collectorCount: 0 })
+
+  await act(async () => resolveCaps({ monitoring_enabled: false }))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'disabled', sourceCount: 0, collectorCount: 0 })
+
+  let resolveSources!: (val: unknown[]) => void
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: true }
+    if (path.includes('collectors?')) return { collectors: [{ id: 'c1', name: 'C1', health: 'healthy' }] }
+    return new Promise<unknown[]>(resolve => { resolveSources = resolve })
+  })
+  await act(async () => root.render(<RunMonitorSources projectId="p2" canManage onSummaryChange={onSummaryChange} />))
+  // Capabilities enabled, but /monitor-sources is still in flight -> stays checking instead of emitting 0 configured
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'checking', sourceCount: 0, collectorCount: 0 })
+
+  await act(async () => resolveSources([{ id: 's1', project_id: 'p2', name: 'Hosts', revision: 1, collector_id: 'c1', pack: 'linux-hosts', interval_seconds: 15, enabled: true }]))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'enabled', sourceCount: 1, collectorCount: 1 })
+
+  // A failed save() shows form alert without turning Configured's Run monitor sources into Unavailable
+  onSummaryChange.mockClear()
+  request.mockImplementation(async (path: string, opts?: { method?: string }) => {
+    if (opts?.method === 'POST') throw new Error('save rejected')
+    if (path.includes('capabilities')) return { monitoring_enabled: true }
+    if (path.includes('collectors?')) return { collectors: [{ id: 'c1', name: 'C1', health: 'healthy' }] }
+    return []
+  })
+  const nameInput = container.querySelector('input') as HTMLInputElement
+  const collectorSelect = container.querySelector('select') as HTMLSelectElement
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(nameInput, 'Bad source')
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    collectorSelect.value = 'c1'
+    collectorSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Save monitor source')
+  await act(async () => saveBtn?.click())
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('save rejected')
+  expect(onSummaryChange).not.toHaveBeenCalledWith(expect.objectContaining({ error: expect.anything() }))
+
+  // A read fetch failure settles out of 'checking' and emits fetchError via onSummaryChange, then reload clears it
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: true }
+    if (path.includes('collectors?')) return { collectors: [] }
+    throw new Error('sources fetch failed')
+  })
+  await act(async () => root.render(<RunMonitorSources projectId="p3" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    status: 'enabled',
+    sourceCount: 0,
+    collectorCount: 0,
+    error: 'Error: sources fetch failed',
+  })
+
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: true }
+    if (path.includes('collectors?')) return { collectors: [{ id: 'c2', name: 'C2', health: 'healthy' }] }
+    return [{ id: 's2', project_id: 'p4', name: 'Recovered', revision: 1, collector_id: 'c2', pack: 'linux-hosts', interval_seconds: 15, enabled: true }]
+  })
+  await act(async () => root.render(<RunMonitorSources projectId="p4" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'enabled', sourceCount: 1, collectorCount: 1 })
+
+  // A capabilities failure reports error + Retry instead of getting stuck on 'checking'
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) throw new Error('capabilities down')
+    return []
+  })
+  await act(async () => root.render(<RunMonitorSources projectId="p5" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    status: 'error',
+    sourceCount: 0,
+    collectorCount: 0,
+    error: 'capabilities down',
+  })
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('capabilities down')
+
+  // An empty-message Error falls back to a non-empty error so it never leaves status stuck on 'checking'
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) throw new Error('')
+    return []
+  })
+  await act(async () => root.render(<RunMonitorSources projectId="p6" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    status: 'error',
+    sourceCount: 0,
+    collectorCount: 0,
+    error: 'Failed to load monitoring capabilities.',
+  })
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Failed to load monitoring capabilities.')
+
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: true }
+    if (path.includes('collectors?')) return { collectors: [{ id: 'c3', name: 'C3', health: 'healthy' }] }
+    return []
+  })
+  const retryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Retry')
+  await act(async () => retryBtn?.click())
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'enabled', sourceCount: 0, collectorCount: 1 })
+})

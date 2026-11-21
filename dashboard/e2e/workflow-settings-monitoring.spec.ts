@@ -41,7 +41,7 @@ for (const width of [1024, 1280, 1440]) {
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.goto(`/#/monitoring?category=alerts&${scopeQuery(workspace)}`)
     await expect(page.getByRole('tab', { name: /Alerts/ })).toHaveAttribute('aria-selected', 'true')
-    await page.getByRole('link', { name: 'Notification routes', exact: true }).click()
+    await page.locator('.monitoring-main').getByRole('link', { name: 'Notification routes', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Notification routes', exact: true })).toBeVisible()
     await page.getByRole('link', { name: 'Return to originating workflow', exact: true }).click()
     await expect(page.getByRole('tab', { name: /Alerts/ })).toHaveAttribute('aria-selected', 'true')

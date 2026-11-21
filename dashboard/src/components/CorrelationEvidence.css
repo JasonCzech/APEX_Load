@@ -41,10 +41,17 @@
   overflow-wrap: anywhere;
 }
 
+.correlation-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  margin-top: 12px;
+}
+
 .correlation-evidence table {
   border-collapse: collapse;
-  margin-top: 12px;
+  width: 100%;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .correlation-evidence caption {

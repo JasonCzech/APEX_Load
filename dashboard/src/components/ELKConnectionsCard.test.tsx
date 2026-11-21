@@ -106,3 +106,30 @@ it('keeps safe viewer summaries readable while hiding credentials and mutations'
   expect(container.querySelector('input[type="password"]')).toBeNull()
   expect(container.querySelectorAll('button')).toHaveLength(0)
 })
+
+it('reports restricted, noProject, and loaded ELK counts via onSummaryChange', async () => {
+  const onSummaryChange = vi.fn()
+  await act(async () => root.render(<ELKConnectionsCard summaryOnly canView={false} onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ noProject: true, restricted: false }))
+
+  await act(async () => root.render(<ELKConnectionsCard projectId="p" summaryOnly canView={false} onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ noProject: false, restricted: true, loading: false }))
+
+  api.listELKConnections.mockResolvedValue({ connections: [saved] })
+  await act(async () => root.render(<ELKConnectionsCard projectId="p" canManage onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({
+    total: 1,
+    enabled: 1,
+    loading: false,
+    error: '',
+    restricted: false,
+    noProject: false,
+  })
+
+  api.listELKConnections.mockRejectedValueOnce(new Error('elk timeout'))
+  await act(async () => root.render(<ELKConnectionsCard projectId="p2" canManage={false} onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ error: 'elk timeout', restricted: false }))
+
+  await act(async () => root.render(<ELKConnectionsCard projectId="p2" canView={false} canManage={false} onSummaryChange={onSummaryChange} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ error: '', restricted: true, loading: false }))
+})

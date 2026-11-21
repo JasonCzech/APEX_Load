@@ -4310,11 +4310,6 @@
   overflow-wrap: anywhere;
 }
 
-.advanced-group-table-wrap { overflow-x: auto; }
-.advanced-group-table { border-collapse: collapse; width: 100%; }
-.advanced-group-table th,
-.advanced-group-table td { border-bottom: 1px solid var(--border); padding: 10px; text-align: left; white-space: nowrap; }
-.advanced-group-table thead th { color: var(--text-muted); font-size: 11px; text-transform: var(--label-case, uppercase); }
 .advanced-inline-warning { color: var(--warning-text); margin: 0; }
 
 @media (max-width: 900px) {

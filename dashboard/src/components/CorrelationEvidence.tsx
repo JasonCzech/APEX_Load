@@ -130,20 +130,22 @@ export default function CorrelationEvidence({ scores, semantics, left, right }: 
           </ResponsiveContainer>
         </div>
       )}
-      <table aria-label="Lagged correlation">
-        <caption>Positive lag means the comparison series follows the dataset series by that many seconds.</caption>
-        <thead><tr><th>Lag (seconds)</th><th>Association</th><th>Pairs</th><th>Coverage</th></tr></thead>
-        <tbody>
-          {scores.map(score => (
-            <tr key={score.lag_seconds}>
-              <td>{score.lag_seconds}</td>
-              <td>{score.coefficient == null ? (UNAVAILABLE[score.unavailable || ''] || 'Insufficient variation or evidence') : score.coefficient.toFixed(3)}</td>
-              <td>{score.pairs} / {score.expected_buckets}</td>
-              <td>{formatPercentValue(100 * score.coverage)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="correlation-table-wrap" tabIndex={0} role="region" aria-label="Lagged correlation table">
+        <table aria-label="Lagged correlation">
+          <caption>Positive lag means the comparison series follows the dataset series by that many seconds.</caption>
+          <thead><tr><th scope="col">Lag (seconds)</th><th scope="col">Association</th><th scope="col">Pairs</th><th scope="col">Coverage</th></tr></thead>
+          <tbody>
+            {scores.map(score => (
+              <tr key={score.lag_seconds}>
+                <td>{score.lag_seconds}</td>
+                <td>{score.coefficient == null ? (UNAVAILABLE[score.unavailable || ''] || 'Insufficient variation or evidence') : score.coefficient.toFixed(3)}</td>
+                <td>{score.pairs} / {score.expected_buckets}</td>
+                <td>{formatPercentValue(100 * score.coverage)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

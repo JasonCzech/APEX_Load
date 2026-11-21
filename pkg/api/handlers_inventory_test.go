@@ -214,3 +214,86 @@ func TestHandleGetSystemServicesReturnsApexSurfaces(t *testing.T) {
 		t.Fatalf("generator role metadata = %#v, want generator", generator.Metadata["role"])
 	}
 }
+
+func TestHandleGetSystemServicesDisambiguatesSharedGeneratorIDs(t *testing.T) {
+	server := NewServer(ServerConfig{MaxConcurrent: 2, Addr: ":8080"})
+	server.runner.setExecutionBackend(stubInventoryBackend{entries: []GeneratorInventoryEntry{
+		{
+			Target:      "172.21.0.2:9090",
+			GeneratorID: "apexload-generator-local",
+			Status:      "connected",
+			Version:     "local",
+		},
+		{
+			Target:      "172.21.0.3:9090",
+			GeneratorID: "apexload-generator-local",
+			Status:      "connected",
+			Version:     "local",
+		},
+		{
+			Target:      "172.21.0.4:9090",
+			GeneratorID: "",
+			Status:      "connected",
+			Version:     "local",
+		},
+		{
+			Target:      "172.21.0.5:9090",
+			GeneratorID: "172.21.0.4:9090",
+			Status:      "connected",
+			Version:     "local",
+		},
+		{
+			Target:      "172.21.0.9:9090",
+			GeneratorID: "unique-generator",
+			Status:      "connected",
+			Version:     "local",
+		},
+	}})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/system/services", nil)
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d body=%s", resp.Code, http.StatusOK, resp.Body.String())
+	}
+
+	var payload SystemServicesResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+
+	services := map[string]SystemServiceEntry{}
+	for _, service := range payload.Services {
+		services[service.ID] = service
+	}
+
+	first, okFirst := services["generator:apexload-generator-local@172.21.0.2:9090"]
+	second, okSecond := services["generator:apexload-generator-local@172.21.0.3:9090"]
+	if !okFirst || !okSecond {
+		t.Fatalf("expected distinct disambiguated generator IDs, got services=%#v", payload.Services)
+	}
+	if first.Metadata["shared_generator_id"] != true || second.Metadata["shared_generator_id"] != true {
+		t.Fatalf("expected shared_generator_id metadata on both entries, got first=%#v second=%#v", first.Metadata, second.Metadata)
+	}
+
+	fallbackSelf, okSelf := services["generator:172.21.0.4:9090"]
+	fallbackPeer, okPeer := services["generator:172.21.0.4:9090@172.21.0.5:9090"]
+	if !okSelf || !okPeer {
+		t.Fatalf("expected fallback Target self entry and disambiguated peer, got services=%#v", payload.Services)
+	}
+	if _, flagged := fallbackSelf.Metadata["shared_generator_id"]; flagged {
+		t.Fatalf("did not expect shared_generator_id when Target equals resolved name, got %#v", fallbackSelf.Metadata)
+	}
+	if fallbackPeer.Metadata["shared_generator_id"] != true {
+		t.Fatalf("expected shared_generator_id on peer colliding with Target fallback, got %#v", fallbackPeer.Metadata)
+	}
+
+	unique, okUnique := services["generator:unique-generator"]
+	if !okUnique {
+		t.Fatalf("expected unique generator ID, got services=%#v", payload.Services)
+	}
+	if _, flagged := unique.Metadata["shared_generator_id"]; flagged {
+		t.Fatalf("did not expect shared_generator_id on unique generator, got %#v", unique.Metadata)
+	}
+}

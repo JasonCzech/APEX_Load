@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
+import MonitorEvidenceTable from './MonitorEvidenceTable'
 import MonitorRuleResults from './MonitorRuleResults'
 import { validateGoalConfig } from './goalConfigValidation'
 import { buildGoalConfigPayload } from './scenarioPayloadUtils'
@@ -24,6 +25,13 @@ it('shows measured zero and unevaluable evidence distinctly', () => {
   const container = document.createElement('div'); const root = createRoot(container)
   act(() => root.render(<MonitorRuleResults results={[{ rule, status: 'pass', observed: 0, coverage_pct: 100, eligible_buckets: 3, message: 'met' }, { rule, status: 'not_evaluated', coverage_pct: 40, eligible_buckets: 1, message: 'insufficient coverage' }]} />))
   expect(container.textContent).toContain('0 ms'); expect(container.textContent).toContain('Not evaluated'); expect(container.textContent).toContain('40.0%')
+  const wrap = container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"]')
+  expect(wrap?.getAttribute('tabindex')).toBe('0')
+  expect(wrap?.getAttribute('aria-label')).toBe('Monitoring performance criteria')
+  expect(wrap?.querySelector('caption.sr-only')?.textContent).toBe('Monitoring performance criteria')
+  const ths = Array.from(wrap?.querySelectorAll('thead th') ?? [])
+  expect(ths).toHaveLength(5)
+  expect(ths.every(th => th.getAttribute('scope') === 'col')).toBe(true)
   act(() => root.unmount())
 })
 
@@ -32,4 +40,17 @@ it('preserves Prometheus query mode and freshness requirements in run criteria',
   expect(validateGoalConfig({ monitor_rules: [selected] })).toBeNull()
   expect(buildGoalConfigPayload('vuser_driven', { monitor_rules: [selected] })).toEqual({ monitor_rules: [selected] })
   expect(validateGoalConfig({ monitor_rules: [{ ...selected, evaluation_mode: 'future' as never }] })).toContain('evaluation mode')
+})
+
+it('renders MonitorEvidenceTable inside an accessible horizontal scroll region with column scopes', () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  act(() => root.render(<MonitorEvidenceTable provider="Dynatrace" evidence={[{ id: 'ev-1', provider: 'dynatrace', source_id: 'dt-1', kind: 'problem', severity: 'error', summary: 'High CPU', timestamp_utc: '2026-10-05T00:00:00Z' }]} />))
+  const wrap = container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"]')
+  expect(wrap?.getAttribute('tabindex')).toBe('0')
+  expect(wrap?.getAttribute('aria-label')).toBe('Retained Dynatrace evidence')
+  expect(wrap?.querySelector('caption.sr-only')?.textContent).toBe('Retained Dynatrace evidence')
+  const ths = Array.from(wrap?.querySelectorAll('thead th') ?? [])
+  expect(ths).toHaveLength(7)
+  expect(ths.every(th => th.getAttribute('scope') === 'col')).toBe(true)
+  act(() => root.unmount())
 })
