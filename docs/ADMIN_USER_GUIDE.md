@@ -229,6 +229,22 @@ to related rows.
   the filter column but not the filter value. If the audit trail cannot be written,
   the rows are withheld.
 
+**Export CSV** saves the open table with its applied filter and order as
+`apexload-<table>-<UTC date>.csv`: a header row of column names, then the rows.
+Values are written in full up to 262,144 characters (256 Ki) per cell; a longer value
+ends in `…[cut at 262,144 characters of N B]`, where N is its stored size. Hidden cells are written as `[hidden · N B]` and binary
+cells as `[binary · N B]`, so the file holds no more than the page shows. NULL is an
+empty cell, so in the file it looks the same as an empty string. A cell that starts
+with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run it as a
+formula. An export holds at most 50,000 rows (10,000 for a table paged by position)
+and 15 MiB. It is read 200 rows at a time and stops after 45 seconds, or sooner if
+one 200-row read takes longer than 3 seconds. Past any of these limits nothing is saved
+and the page asks you to filter the table to narrow it. While an export runs it holds
+the browser's one query slot, so the rest of the page waits for it. Each export is recorded in the governance
+audit as `system.database.export`, with the table, filter column, order, row count,
+size and outcome, but not the filter value; if the audit trail cannot be written,
+nothing is exported.
+
 ### Governance
 
 Policy is grouped by task: [Schedule defaults](#/settings?setting=scheduling),

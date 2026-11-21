@@ -6,6 +6,8 @@ import DatabaseBrowserPage from './DatabaseBrowserPage'
 import {
   cellText,
   columnLabels,
+  databaseExportErrorMessage,
+  databaseExportFilename,
   groupTablesByDomain,
   parseJsonValue,
   referenceTarget,
@@ -15,8 +17,11 @@ import {
   type DatabaseTable,
 } from './databaseBrowserModel'
 
-const request = vi.hoisted(() => vi.fn())
-vi.mock('../hooks/apiClient', () => ({ request }))
+const { request, apiFetch, downloadBlob } = vi.hoisted(() => ({ request: vi.fn(), apiFetch: vi.fn(), downloadBlob: vi.fn() }))
+// The real ApiError and Content-Disposition parser, so messages and file
+// names are the ones users see; only the network and the save are faked.
+vi.mock('../hooks/apiClient', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/apiClient')>(), request, apiFetch }))
+vi.mock('../utils/fileUtils', async importOriginal => ({ ...await importOriginal<typeof import('../utils/fileUtils')>(), downloadBlob }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const tests: DatabaseTable = {
@@ -54,6 +59,19 @@ describe('databaseBrowserModel', () => {
     expect(columnLabels(tests)).toEqual({ continuity_checkpoint_json: 'continuity_checkpoint_json (hidden)' })
   })
 
+  it('names export files and explains failed exports', () => {
+    expect(databaseExportFilename('tests', new Date('2026-11-20T23:30:00Z'))).toBe('apexload-tests-2026-11-20.csv')
+    expect(databaseExportFilename('../"x', new Date('2026-11-20T00:00:00Z'))).toBe('apexload-x-2026-11-20.csv')
+    expect(databaseExportErrorMessage(413, 'the export has more than 50,000 rows; filter the table to narrow it'))
+      .toBe('Too large to export: the export has more than 50,000 rows; filter the table to narrow it.')
+    expect(databaseExportErrorMessage(413)).toBe('Too large to export: filter the table to narrow it.')
+    expect(databaseExportErrorMessage(429, 'busy')).toMatch(/^Another database browser query is running/)
+    expect(databaseExportErrorMessage(503, 'the audit trail is unavailable, so nothing was exported'))
+      .toBe('The export was stopped: the audit trail is unavailable, so nothing was exported.')
+    expect(databaseExportErrorMessage(503)).toMatch(/could not complete the export/)
+    expect(databaseExportErrorMessage(404, 'no such table')).toBe('The export failed: no such table.')
+  })
+
   it('groups and searches tables, parses JSON and resolves references', () => {
     expect(groupTablesByDomain(catalog.tables).map(group => group.domain)).toEqual(['Runs & results', 'Scenarios & test data'])
     expect(groupTablesByDomain(catalog.tables, 'scen').flatMap(group => group.tables.map(table => table.name))).toEqual(['scenarios'])
@@ -75,6 +93,8 @@ describe('DatabaseBrowserPage', () => {
     document.body.appendChild(container)
     root = createRoot(container)
     request.mockReset()
+    apiFetch.mockReset()
+    downloadBlob.mockReset()
   })
   afterEach(() => {
     act(() => root.unmount())
@@ -223,5 +243,97 @@ describe('DatabaseBrowserPage', () => {
     expect(container.textContent).not.toContain('LATE-ALPHA')
     expect(container.textContent).toContain('1 row loaded')
   })
-})
 
+  it('exports the applied view and reports what happened', async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === '/system/database/capabilities') return enabledCaps
+      if (path === '/system/database/tables') return alphaBeta
+      if (path.startsWith('/system/database/tables/alpha/rows')) return pageOf('alpha')
+      throw new Error(`unexpected ${path}`)
+    })
+    const pending = deferred<Response>()
+    apiFetch.mockReturnValueOnce(pending.promise)
+    downloadBlob.mockResolvedValue('browser_started')
+    await act(async () => root.render(<DatabaseBrowserPage canManage initialTable="alpha" />))
+    await act(async () => (container.querySelector('form input[type="checkbox"]') as HTMLInputElement).click())
+    // An unapplied filter draft is not exported; the view on screen is.
+    const select = container.querySelector('form select') as HTMLSelectElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'id')
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('Export CSV')!.click())
+    expect(apiFetch).toHaveBeenCalledWith('/system/database/tables/alpha/export.csv?order=desc', expect.objectContaining({ cache: 'no-store' }))
+    // The running button keeps focus: it is marked, not disabled.
+    expect(button('Exporting…')?.getAttribute('aria-disabled')).toBe('true')
+    expect(button('Exporting…')?.disabled).toBe(false)
+    await act(async () => pending.resolve(new Response('id,v\nalpha-id,ALPHA-VALUE\n', {
+      status: 200, headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="apexload-alpha-2026-11-20.csv"' },
+    })))
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'apexload-alpha-2026-11-20.csv')
+    expect(container.textContent).toContain('Export downloaded.')
+    expect(button('Export CSV')?.getAttribute('aria-disabled')).toBe('false')
+
+    apiFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'the export is larger than 15 MiB; filter the table to narrow it', code: 'database_export_too_large' }), {
+      status: 413, headers: { 'Content-Type': 'application/json' },
+    }))
+    await act(async () => button('Export CSV')!.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Too large to export: the export is larger than 15 MiB; filter the table to narrow it.')
+    expect(downloadBlob).toHaveBeenCalledTimes(1)
+    expect(container.textContent).not.toContain('Export downloaded.')
+  })
+
+  it('keeps the page from competing with its own export and reports every outcome', async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === '/system/database/capabilities') return enabledCaps
+      if (path === '/system/database/tables') return alphaBeta
+      if (path.startsWith('/system/database/tables/alpha/rows')) return pageOf('alpha')
+      if (path.startsWith('/system/database/tables/beta/rows')) return pageOf('beta')
+      throw new Error(`unexpected ${path}`)
+    })
+    const pending = deferred<Response>()
+    apiFetch.mockReturnValueOnce(pending.promise)
+    await act(async () => root.render(<DatabaseBrowserPage canManage initialTable="alpha" />))
+    await act(async () => button('Export CSV')!.click())
+    // The export holds the controller's browse slot: nothing else may ask for rows.
+    const tableButtons = [...container.querySelectorAll<HTMLButtonElement>('.database-browser-domain button')]
+    expect(tableButtons.every(item => item.disabled)).toBe(true)
+    expect(button('Apply')?.disabled).toBe(true)
+    expect((container.querySelector('button[aria-label="Show row 1"]') as HTMLButtonElement).disabled).toBe(true)
+    expect((container.querySelector('form input[type="checkbox"]') as HTMLInputElement).disabled).toBe(true)
+    expect(button('Exporting…')?.getAttribute('aria-busy')).toBe('true')
+    // Without a readable Content-Disposition the file is named like the controller names it.
+    downloadBlob.mockResolvedValueOnce('cancelled')
+    await act(async () => pending.resolve(new Response('id\n', { status: 200 })))
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), expect.stringMatching(/^apexload-alpha-\d{4}-\d{2}-\d{2}\.csv$/))
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('')
+    expect(tableButtons.every(item => !item.disabled)).toBe(true)
+    // An address change during an export waits until it ends.
+    const slow = deferred<Response>()
+    apiFetch.mockReturnValueOnce(slow.promise)
+    downloadBlob.mockResolvedValueOnce('browser_started')
+    await act(async () => button('Export CSV')!.click())
+    await act(async () => root.render(<DatabaseBrowserPage canManage initialTable="beta" />))
+    expect(request.mock.calls.some(([path]) => String(path).startsWith('/system/database/tables/beta/rows'))).toBe(false)
+    await act(async () => slow.resolve(new Response('id\n', { status: 200 })))
+    expect(request).toHaveBeenCalledWith('/system/database/tables/beta/rows?limit=50')
+    await clickTable('alpha')
+
+    // A failure that is not JSON still reads as a sentence, with the request's reference.
+    apiFetch.mockResolvedValueOnce(new Response('upstream gateway timeout', { status: 503, headers: { 'X-Request-ID': 'req-42' } }))
+    await act(async () => button('Export CSV')!.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('The controller could not complete the export. Try again in a moment. (ref req-42)')
+    apiFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'another database browser query is running; try again in a moment' }), { status: 429 }))
+    await act(async () => button('Export CSV')!.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Another database browser query is running. Try the export again in a moment.')
+    // A failed save is reported, and the result stays with its table.
+    apiFetch.mockResolvedValueOnce(new Response('id\n', { status: 200 }))
+    downloadBlob.mockRejectedValueOnce(new Error('The native save bridge is unavailable in the desktop application.'))
+    await act(async () => button('Export CSV')!.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('The native save bridge is unavailable in the desktop application.')
+    await clickTable('beta')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    await clickTable('alpha')
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('The native save bridge is unavailable in the desktop application.')
+  })
+})

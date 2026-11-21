@@ -656,7 +656,7 @@ func TestDataPoolExportPreflightEnforcesExactRestorableEnvelope(t *testing.T) {
 	}
 	columns := []string{"formula", "id"}
 	statusColumn := dataPoolExportStatusColumnBase
-	unbounded := &dataPoolCSVLimitWriter{max: 1 << 20}
+	unbounded := &csvByteLimitWriter{max: 1 << 20}
 	if err := writeDataPoolExportCSV(unbounded, columns, statusColumn, forEachRow); err != nil {
 		t.Fatalf("measure export: %v", err)
 	}
@@ -664,11 +664,11 @@ func TestDataPoolExportPreflightEnforcesExactRestorableEnvelope(t *testing.T) {
 	if exactBytes == 0 {
 		t.Fatal("measured export is empty")
 	}
-	if err := writeDataPoolExportCSV(&dataPoolCSVLimitWriter{max: exactBytes}, columns, statusColumn, forEachRow); err != nil {
+	if err := writeDataPoolExportCSV(&csvByteLimitWriter{max: exactBytes}, columns, statusColumn, forEachRow); err != nil {
 		t.Fatalf("exact envelope boundary rejected: %v", err)
 	}
-	err := writeDataPoolExportCSV(&dataPoolCSVLimitWriter{max: exactBytes - 1}, columns, statusColumn, forEachRow)
-	if !errors.Is(err, errDataPoolCSVByteLimit) {
+	err := writeDataPoolExportCSV(&csvByteLimitWriter{max: exactBytes - 1}, columns, statusColumn, forEachRow)
+	if !errors.Is(err, errCSVByteLimit) {
 		t.Fatalf("one-byte-oversized inactive/status export err = %v, want byte limit", err)
 	}
 }

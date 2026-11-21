@@ -66,6 +66,7 @@ func TestDatabaseBrowserRoutesAreSystemAdminOnly(t *testing.T) {
 		"/api/v1/system/database/tables",
 		"/api/v1/system/database/tables/tests/rows",
 		"/api/v1/system/database/tables/tests/rows/abc",
+		"/api/v1/system/database/tables/tests/export.csv",
 	} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		requirement, ok := accessRequirementForRequest(request)

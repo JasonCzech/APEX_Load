@@ -44,6 +44,9 @@ var databaseBrowserAPIRouteCatalog = apiRouteCatalog{
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables/{table}/rows/{key}", "handleGetDatabaseTableRow", systemAdminAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetDatabaseTableRow)
 		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables/{table}/export.csv", "handleExportDatabaseTableCSV", systemAdminAccess(), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleExportDatabaseTableCSV)
+		}),
 	},
 }
 
@@ -117,33 +120,56 @@ func (s *Server) handleGetDatabaseBrowserCapabilities(w http.ResponseWriter, r *
 }
 
 // beginDatabaseBrowse runs the checks every data route shares and admits the
-// request. The caller must call the returned release.
+// request with the browse deadline. The caller must call the returned release.
 func (s *Server) beginDatabaseBrowse(w http.ResponseWriter, r *http.Request) (storage.TableBrowser, context.Context, func(), bool) {
-	if _, ok := AuthenticatedServiceAccountFromContext(r.Context()); ok {
-		writeError(w, http.StatusForbidden, "service accounts cannot use the database browser")
-		return nil, nil, nil, false
-	}
-	browser, reason := s.databaseBrowser()
-	if browser == nil {
-		writeError(w, http.StatusNotFound, reason)
-		return nil, nil, nil, false
-	}
-	if !s.databaseBrowse.TryLock() {
-		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusTooManyRequests, "another database browser query is running; try again in a moment")
-		return nil, nil, nil, false
-	}
-	// The dev-mode key lookup is a store read, so it runs only once this
-	// request holds the browse slot.
-	if s.refuseDatabaseBrowseServiceAccount(w, r) {
-		s.databaseBrowse.Unlock()
+	browser, unlock, ok := s.admitDatabaseBrowse(w, r)
+	if !ok {
 		return nil, nil, nil, false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), databaseBrowseTimeout)
 	return browser, ctx, func() {
 		cancel()
-		s.databaseBrowse.Unlock()
+		unlock()
 	}, true
+}
+
+// admitDatabaseBrowse runs the checks every data route shares and takes the
+// browse slot, which the caller releases by calling the returned func.
+func (s *Server) admitDatabaseBrowse(w http.ResponseWriter, r *http.Request) (storage.TableBrowser, func(), bool) {
+	if _, ok := AuthenticatedServiceAccountFromContext(r.Context()); ok {
+		writeError(w, http.StatusForbidden, "service accounts cannot use the database browser")
+		return nil, nil, false
+	}
+	browser, reason := s.databaseBrowser()
+	if browser == nil {
+		writeError(w, http.StatusNotFound, reason)
+		return nil, nil, false
+	}
+	if !s.databaseBrowse.TryLock() {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "another database browser query is running; try again in a moment")
+		return nil, nil, false
+	}
+	// The dev-mode key lookup is a store read, so it runs only once this
+	// request holds the browse slot.
+	if s.refuseDatabaseBrowseServiceAccount(w, r) {
+		s.databaseBrowse.Unlock()
+		return nil, nil, false
+	}
+	return browser, s.databaseBrowse.Unlock, true
+}
+
+// parseDatabaseBrowseOrder reads the order parameter; false means it answered
+// with a 400.
+func parseDatabaseBrowseOrder(w http.ResponseWriter, raw string) (descending, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "asc":
+		return false, true
+	case "desc":
+		return true, true
+	}
+	writeError(w, http.StatusBadRequest, "order must be asc or desc")
+	return false, false
 }
 
 func (s *Server) handleListDatabaseTables(w http.ResponseWriter, r *http.Request) {
@@ -176,13 +202,8 @@ func (s *Server) handleListDatabaseTableRows(w http.ResponseWriter, r *http.Requ
 		}
 		limit = parsed
 	}
-	descending := false
-	switch strings.ToLower(strings.TrimSpace(query.Get("order"))) {
-	case "", "asc":
-	case "desc":
-		descending = true
-	default:
-		writeError(w, http.StatusBadRequest, "order must be asc or desc")
+	descending, ok := parseDatabaseBrowseOrder(w, query.Get("order"))
+	if !ok {
 		return
 	}
 	request := storage.BrowseRowsQuery{

@@ -61,6 +61,12 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
   const [rowsError, setRowsError] = useState('')
   const [detail, setDetail] = useState<{ view: AppliedView; detail: DatabaseRowDetail } | null>(null)
   const [detailError, setDetailError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  // Row-detail reads in flight; an export waits for them, as they share the slot.
+  const [detailLoading, setDetailLoading] = useState(false)
+  const detailsPending = useRef(0)
+  // Kept per table, so a result is still shown after the filter changes.
+  const [exportNote, setExportNote] = useState<{ table: string; text: string; error: boolean } | null>(null)
   const requestToken = useRef(0)
   const detailToken = useRef(0)
   const detailHeading = useRef<HTMLHeadingElement>(null)
@@ -95,13 +101,17 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
     setView(next)
   }, [])
 
-  // The address names the table to show; follow it when it changes.
+  // The address names the table to show; follow it when it changes. Each
+  // address is followed once, and while an export holds the browse slot the
+  // change waits for it to end.
   const viewTable = useRef<string | undefined>(undefined)
   viewTable.current = view?.table
+  const followedAddress = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!initialTable || viewTable.current === initialTable || !tables.some(table => table.name === initialTable)) return
-    showView({ table: initialTable, filterColumn: '', filterValue: '', descending: false })
-  }, [initialTable, tables, showView])
+    if (exporting || !initialTable || followedAddress.current === initialTable || !tables.some(table => table.name === initialTable)) return
+    followedAddress.current = initialTable
+    if (viewTable.current !== initialTable) showView({ table: initialTable, filterColumn: '', filterValue: '', descending: false })
+  }, [initialTable, tables, showView, exporting])
 
   const loadRows = useCallback(async (applied: AppliedView, cursor?: string) => {
     const token = ++requestToken.current
@@ -154,6 +164,8 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
   const openDetail = async (pageView: AppliedView, row: DatabaseRow) => {
     const token = ++detailToken.current
     setDetailError('')
+    detailsPending.current++
+    setDetailLoading(true)
     try {
       const loaded = await databaseBrowserApi.row(pageView.table, row.key)
       if (token === detailToken.current) setDetail({ view: pageView, detail: loaded })
@@ -161,6 +173,30 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
       if (token !== detailToken.current) return
       setDetail(null)
       setDetailError(errorText(error))
+    } finally {
+      detailsPending.current--
+      setDetailLoading(detailsPending.current > 0)
+    }
+  }
+
+  // An export holds the controller's one browse slot until the file is built,
+  // so the controls that read rows wait for it, and it waits for them.
+  const exportView = async () => {
+    if (!view || exporting || rowsLoading || detailLoading) return
+    const exported = view
+    setExporting(true)
+    setExportNote(null)
+    try {
+      const outcome = await databaseBrowserApi.exportCsv(exported.table, {
+        filterColumn: exported.filterColumn || undefined, filterValue: exported.filterValue, descending: exported.descending,
+      })
+      if (outcome !== 'cancelled') {
+        setExportNote({ table: exported.table, error: false, text: outcome === 'saved' ? 'Export saved.' : 'Export downloaded.' })
+      }
+    } catch (error) {
+      setExportNote({ table: exported.table, error: true, text: errorText(error) })
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -226,6 +262,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                     <button
                       type="button"
                       aria-current={view?.table === table.name ? 'page' : undefined}
+                      disabled={exporting}
                       onClick={() => openTable(table.name)}
                     >
                       {table.name}
@@ -263,16 +300,26 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                   Equals
                   <input className="settings-input" value={filterValueDraft} disabled={!filterColumnDraft} onChange={event => setFilterValueDraft(event.target.value)} />
                 </label>
-                <button className="btn btn-secondary" type="submit" disabled={rowsLoading}>Apply</button>
+                <button className="btn btn-secondary" type="submit" disabled={rowsLoading || exporting}>Apply</button>
                 <label className="database-browser-order">
                   <input
                     type="checkbox"
                     checked={view?.descending ?? false}
+                    disabled={exporting}
                     onChange={event => view && setView({ ...view, descending: event.target.checked })}
                   />
                   Reverse order
                 </label>
+                {/* aria-disabled, not disabled, so a keyboard user keeps focus on it while it runs. */}
+                <button className="btn btn-secondary" type="button" aria-disabled={exporting || rowsLoading || detailLoading} aria-busy={exporting} onClick={() => void exportView()}>
+                  {exporting ? 'Exporting…' : 'Export CSV'}
+                </button>
+                {/* Always mounted, so screen readers announce the text when it appears. */}
+                <span className="database-browser-hint" role="status" aria-live="polite">
+                  {exportNote && !exportNote.error && exportNote.table === view?.table ? exportNote.text : ''}
+                </span>
               </form>
+              {exportNote?.error && exportNote.table === view?.table && <p className="settings-error-inline" role="alert">{exportNote.text}</p>}
               {filterable.length === 0 && <p className="database-browser-hint">This table has no indexed text or number column to filter on.</p>}
               {rowsError && <p className="settings-error-inline" role="alert">{rowsError}</p>}
               <DataRowGrid
@@ -285,7 +332,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                 rowActions={(gridRow, rowNumber) => {
                   const row = rowByKey.get(gridRow.id)
                   return row && current ? (
-                    <button className="btn btn-sm btn-ghost" type="button" aria-label={`Show row ${rowNumber}`} onClick={() => void openDetail(current.view, row)}>
+                    <button className="btn btn-sm btn-ghost" type="button" aria-label={`Show row ${rowNumber}`} disabled={exporting} onClick={() => void openDetail(current.view, row)}>
                       Show
                     </button>
                   ) : null
@@ -294,7 +341,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
               <div className="database-browser-paging">
                 <span role="status" aria-live="polite">{rows.length.toLocaleString()} row{rows.length === 1 ? '' : 's'} loaded</span>
                 {nextCursor && current && (
-                  <button className="btn btn-secondary" type="button" disabled={rowsLoading} onClick={() => void loadRows(current.view, nextCursor)}>
+                  <button className="btn btn-secondary" type="button" disabled={rowsLoading || exporting} onClick={() => void loadRows(current.view, nextCursor)}>
                     {rowsLoading ? 'Loading…' : 'Load more'}
                   </button>
                 )}
@@ -321,7 +368,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                                 : <pre>{cellText(cell)}</pre>}
                             {cell?.truncated && <small>Cut short at {(cell.value ?? '').length.toLocaleString()} of {formatBytes(cell.bytes ?? 0)}.</small>}
                             {target && (
-                              <button className="btn btn-sm btn-secondary" type="button" onClick={() => openTable(target.table, target.filterColumn, target.filterValue)}>
+                              <button className="btn btn-sm btn-secondary" type="button" disabled={exporting} onClick={() => openTable(target.table, target.filterColumn, target.filterValue)}>
                                 Open in {target.table}
                               </button>
                             )}
