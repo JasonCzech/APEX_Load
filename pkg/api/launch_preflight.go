@@ -320,7 +320,7 @@ func (tr *TestRunner) loadLaunchWindowEvidence(window LaunchWindow) launchWindow
 		if windowStore, ok := store.(scenarioScheduleOccurrenceWindowStore); ok {
 			// Projection starts one minute before the candidate window so it can
 			// include the cron minute containing a non-minute-aligned start.
-			occurrences, err = windowStore.ListScenarioScheduleOccurrencesByTimeRange("", window.StartAt.Add(-time.Minute), window.EndAt)
+			occurrences, err = windowStore.ListScenarioScheduleOccurrencesByTimeRange(storage.AllProjects, window.StartAt.Add(-time.Minute), window.EndAt)
 		} else {
 			occurrences, err = store.ListAllScenarioScheduleOccurrences()
 		}
@@ -336,7 +336,7 @@ func (tr *TestRunner) loadLaunchWindowEvidence(window LaunchWindow) launchWindow
 		}
 	}
 	if store := tr.reservationStore; store != nil {
-		evidence.boundTimeslots, evidence.reservationErr = store.ListCapacityReservationsByTimeRange("", window.StartAt, window.EndAt)
+		evidence.boundTimeslots, evidence.reservationErr = store.ListCapacityReservationsByTimeRange(storage.AllProjects, window.StartAt, window.EndAt)
 		if evidence.reservationErr != nil {
 			slog.Warn("launch window: bound-timeslot lookup failed; failing closed", "error", evidence.reservationErr)
 		}

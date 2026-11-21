@@ -30,6 +30,9 @@ func (s *SQLiteStore) SaveCapacityReservation(reservation *CapacityReservation) 
 	if reservation == nil {
 		return fmt.Errorf("capacity reservation is required")
 	}
+	if err := rejectAllProjectsProjectID(reservation.ProjectID); err != nil {
+		return err
+	}
 	reservation.ProjectID = normalizeProjectID(reservation.ProjectID)
 	if reservation.ApprovalState == "" {
 		reservation.ApprovalState = "pending"
@@ -82,11 +85,15 @@ func (s *SQLiteStore) GetCapacityReservation(id string) (*CapacityReservation, e
 }
 
 func (s *SQLiteStore) ListCapacityReservations(projectID string, limit int, offset int) ([]*CapacityReservation, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	args := []any{}
 	query := capacityReservationSelect
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY start_at DESC`
 	if limit > 0 {
@@ -101,6 +108,10 @@ func (s *SQLiteStore) ListCapacityReservations(projectID string, limit int, offs
 }
 
 func (s *SQLiteStore) ListCapacityReservationsByTimeRange(projectID string, startAt, endAt time.Time) ([]*CapacityReservation, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	startAt = startAt.UTC()
 	endAt = endAt.UTC()
 	// Half-open overlap: an existing reservation [start_at, end_at) overlaps the
@@ -108,9 +119,9 @@ func (s *SQLiteStore) ListCapacityReservationsByTimeRange(projectID string, star
 	args := []any{}
 	query := capacityReservationSelect + ` WHERE start_at < ? AND end_at > ?`
 	args = append(args, endAt, startAt)
-	if projectID != "" {
+	if !allProjects {
 		query += ` AND project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY start_at ASC`
 	return s.queryCapacityReservations(query, args...)
@@ -119,6 +130,9 @@ func (s *SQLiteStore) ListCapacityReservationsByTimeRange(projectID string, star
 func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityReservation, resetApproval bool) error {
 	if reservation == nil {
 		return fmt.Errorf("capacity reservation is required")
+	}
+	if err := rejectAllProjectsProjectID(reservation.ProjectID); err != nil {
+		return err
 	}
 	reservation.ProjectID = normalizeProjectID(reservation.ProjectID)
 	reservation.StartAt = reservation.StartAt.UTC()

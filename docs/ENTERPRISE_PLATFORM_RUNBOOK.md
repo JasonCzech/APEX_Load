@@ -422,7 +422,7 @@ Rollback expectations:
 - Destructive migrations require an explicit backup and release note.
 - A database this release has opened (schema version 89 or later) refuses a pre-89 controller, because it may hold partial runtime override rows; roll back by restoring the pre-upgrade backup.
 - Schema version 92 adds the nullable `bound_values_json` column to the four project and application secret tables (secret bound values). A pre-92 controller refuses a database a 92+ controller has opened; roll back by restoring the pre-upgrade backup.
-- Schema version 94 rewrites `tests.status` to upper case without surrounding spaces at startup, and later writes store that form. Storage then compares the column without `UPPER(TRIM(...))`. Upgrade every replica: a pre-94 controller refuses a database a 94+ controller has opened.
+- Schema version 95 rewrites `tests.status` to upper case without surrounding spaces at startup, and later writes store that form. Storage then compares the column without `UPPER(TRIM(...))`. Upgrade every replica: a pre-95 controller refuses a database a 95+ controller has opened.
 
 ### Failure Modes And Recovery
 
@@ -466,6 +466,8 @@ APEX Load supports SQLite for local development and PostgreSQL for shared enterp
 
 ### Export
 
+First start the target build once against the SQLite file (`APEXLOAD_STORE=sqlite`, `APEXLOAD_DB` pointing at it) and stop it after startup succeeds. This converges the source: the one-time schema backfills repair legacy rows written by older releases before they are copied. Startup refuses a database written by a newer build, so use exactly the build you are migrating to.
+
 Create a consistent SQLite export:
 
 ```bash
@@ -500,6 +502,8 @@ APEXLOAD_DATABASE_URL=postgres://apexload:***@postgresql:5432/apexload?sslmode=r
 | 8 | service accounts, service-account roles, settings |
 
 5. Preserve IDs exactly. Existing scripts, scenarios, runs, archive metadata, RBAC grants, and dashboard links depend on stable IDs.
+6. Do not copy `schema_migrations` or `schema_backfills`; the target already holds its own rows.
+7. Start the first cutover controller once with `APEXLOAD_SCHEMA_REPAIR=1`, then stop it, unset the variable and start normally. Step 2 initialized an empty database, so it recorded every one-time schema backfill as done in `schema_backfills`; a later start skips them. Rows copied in afterwards were never seen by those backfills, and repair mode runs every backfill once more over the imported data. Run it even when the source was converged first: it also covers rows copied from a source opened only by an older build.
 
 ### Validation Counts
 

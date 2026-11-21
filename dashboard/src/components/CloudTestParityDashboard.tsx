@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 
 import { useSystemApi } from '../hooks/api/useSystemApi'
 import type { CloudTestCapability } from '../types/system'
@@ -18,6 +18,11 @@ function statusTone(status: CloudTestCapability['apex_status']) {
 }
 
 export default function CloudTestParityDashboard() {
+  const idPrefix = useId()
+  const statusId = `${idPrefix}-status`
+  const categoryId = `${idPrefix}-category`
+  const findId = `${idPrefix}-find`
+  const captionId = `${idPrefix}-caption`
   const { getParityStatus } = useSystemApi()
   const [capabilities, setCapabilities] = useState<CloudTestCapability[]>([])
   const [status, setStatus] = useState('all')
@@ -91,30 +96,37 @@ export default function CloudTestParityDashboard() {
           </div>
 
           <div className="cloudtest-parity-filters">
-            <label>
+            <label htmlFor={statusId}>
               <span>Status</span>
-              <select aria-label="CloudTest parity status" value={status} onChange={event => setStatus(event.target.value)}>
+              <select id={statusId} aria-label="CloudTest parity status" value={status} onChange={event => setStatus(event.target.value)}>
                 <option value="all">All statuses</option>
                 {STATUS_ORDER.map(value => <option key={value} value={value}>{label(value)}</option>)}
               </select>
             </label>
-            <label>
+            <label htmlFor={categoryId}>
               <span>Category</span>
-              <select aria-label="CloudTest parity category" value={category} onChange={event => setCategory(event.target.value)}>
+              <select id={categoryId} aria-label="CloudTest parity category" value={category} onChange={event => setCategory(event.target.value)}>
                 <option value="all">All categories</option>
                 {categories.map(value => <option key={value} value={value}>{label(value)}</option>)}
               </select>
             </label>
-            <label className="cloudtest-parity-search">
+            <label htmlFor={findId} className="cloudtest-parity-search">
               <span>Find capability</span>
-              <input aria-label="Find CloudTest capability" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name, ID, or workstream" />
+              <input id={findId} value={query} onChange={event => setQuery(event.target.value)} placeholder="Name, ID, or workstream" />
             </label>
           </div>
 
-          <div className="cloudtest-parity-table-wrap">
+          <div className="cloudtest-parity-table-wrap" tabIndex={0} role="region" aria-labelledby={captionId}>
             <table className="cloudtest-parity-table">
+              <caption id={captionId} className="sr-only">CloudTest outcome parity capability ledger</caption>
               <thead>
-                <tr><th>Capability</th><th>APEX status</th><th>Delivery</th><th>Evidence</th><th>Acceptance gate</th></tr>
+                <tr>
+                  <th scope="col">Capability</th>
+                  <th scope="col">APEX status</th>
+                  <th scope="col">Delivery</th>
+                  <th scope="col">Evidence</th>
+                  <th scope="col">Acceptance gate</th>
+                </tr>
               </thead>
               <tbody>
                 {filtered.map(capability => (

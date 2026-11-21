@@ -21,6 +21,9 @@ func (s *SQLiteStore) SaveScenarioSchedule(schedule *ScenarioSchedule) error {
 	if strings.TrimSpace(schedule.ScenarioID) == "" {
 		return errors.New("schedule scenario_id is required")
 	}
+	if err := rejectAllProjectsProjectID(schedule.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(schedule.Name) == "" {
 		return errors.New("schedule name is required")
 	}
@@ -741,6 +744,9 @@ func prepareScenarioScheduleOccurrence(occurrence *ScenarioScheduleOccurrence) e
 	if occurrence.PlannedAt.IsZero() {
 		return errors.New("schedule occurrence planned_at is required")
 	}
+	if err := rejectAllProjectsProjectID(occurrence.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(occurrence.Status) == "" {
 		return errors.New("schedule occurrence status is required")
 	}
@@ -1206,12 +1212,15 @@ func (s *SQLiteStore) CountScenarioScheduleOccurrencesByStatus() (map[string]int
 }
 
 func (s *SQLiteStore) ListScenarioScheduleOccurrencesByTimeRange(projectID string, from time.Time, to time.Time) ([]*ScenarioScheduleOccurrence, error) {
-	projectID = normalizeProjectID(projectID)
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + scenarioScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
-	if projectID != "" {
+	if !allProjects {
 		query += ` AND COALESCE(project_id, '') = ?`
-		args = append(args, projectID)
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`
 	rows, err := s.db.Query(query, args...)

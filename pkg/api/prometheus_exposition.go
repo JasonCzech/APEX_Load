@@ -206,7 +206,7 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	fmt.Fprintf(&body, "apexload_github_auth_configured{mode=%q} %d\n", "app", boolMetric(githubSettings.appConfigured()))
 	fmt.Fprintf(&body, "apexload_github_auth_configured{mode=%q} %d\n", "pat", boolMetric(githubSettings.patConfigured()))
 	if store, ok := s.githubEnterpriseStore(); ok {
-		if jobs, err := store.ListGitHubSyncJobs("", 100); err == nil {
+		if jobs, err := store.ListGitHubSyncJobs(storage.AllProjects, 100); err == nil {
 			counts := map[string]int{}
 			for _, job := range jobs {
 				counts[job.Status]++

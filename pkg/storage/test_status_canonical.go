@@ -15,11 +15,11 @@ const canonicalTestStatusPhase = "canonical-test-status"
 
 // canonicalizeTestStatuses rewrites any non-canonical tests.status. The
 // rewrite uses SQL UPPER(TRIM(...)), the expression the scans it replaces
-// used, so a row those scans matched is matched by the plain comparison. On a
-// database that is already canonical the existence probe finds no row, which
-// means it reads the whole tests table on every boot, and nothing is written.
-// That read is cheap at realistic row counts and also repairs rows copied in
-// after the first boot (for example by the SQLite-to-PostgreSQL copy guide).
+// used, so a row those scans matched is matched by the plain comparison. It is
+// a run-once schema backfill (backfillCanonicalTestStatus): every write path
+// stores the canonical form, so only rows written by an older build need it.
+// A bulk copy of rows into an initialized database needs
+// APEXLOAD_SCHEMA_REPAIR=1, like every other run-once backfill.
 func (s *SQLiteStore) canonicalizeTestStatuses() error {
 	var found int
 	err := s.db.QueryRow(`SELECT 1 FROM tests WHERE status <> UPPER(TRIM(status)) LIMIT 1`).Scan(&found)

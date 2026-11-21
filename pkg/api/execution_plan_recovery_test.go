@@ -178,7 +178,7 @@ func TestSequentialPlanRecoveryAdvancesPersistedTerminalTestExactlyOnce(t *testi
 	if duplicate, started := waitForStart(t, backend, 150*time.Millisecond); started {
 		t.Fatalf("repeat recovery launched duplicate test %s", duplicate)
 	}
-	tests, err := store.ListTests("", nil)
+	tests, err := store.ListTests(storage.AllProjects, nil)
 	if err != nil {
 		t.Fatalf("ListTests: %v", err)
 	}
@@ -311,7 +311,7 @@ func TestSequentialPlanPreassignedRunIDIsIdempotent(t *testing.T) {
 	if duplicate, started := waitForStart(t, backend, 150*time.Millisecond); started {
 		t.Fatalf("idempotent replay started duplicate %s", duplicate)
 	}
-	tests, err := store.ListTests("", nil)
+	tests, err := store.ListTests(storage.AllProjects, nil)
 	if err != nil {
 		t.Fatalf("ListTests: %v", err)
 	}

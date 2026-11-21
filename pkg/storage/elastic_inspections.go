@@ -87,11 +87,15 @@ func (s *SQLiteStore) ListElasticInspections(project, collector string, limit in
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid inspection list limit")
 	}
+	projectFilter, allProjects, err := resolveListProjectScope(project)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + elasticInspectionColumns + ` FROM elastic_inspections WHERE collector_id=? AND state IN ` + inspectionOpenIn + ` AND expires_at>? AND cleanup_json IN ('','[]')`
 	args := joinArgs([]any{collector}, inspectionOpenArgs, []any{time.Now().UTC()})
-	if project != "" {
+	if !allProjects {
 		query += ` AND project_id=?`
-		args = append(args, project)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at,id LIMIT ?`
 	args = append(args, limit)

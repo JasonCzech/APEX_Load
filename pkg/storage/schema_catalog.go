@@ -219,37 +219,23 @@ func collectRows(rows *sql.Rows, scan func(*sql.Rows) error) error {
 	return rows.Err()
 }
 
+// loadSQLiteSchemaCatalog joins sqlite_master's tables with SQLite's
+// table-valued pragma functions, so each catalog facet is one statement
+// however many tables and indexes there are: init() reads the catalog on
+// every start, where a statement per table and per index would cost several
+// hundred.
 func loadSQLiteSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaCatalog, error) {
 	catalog := &SchemaCatalog{Dialect: string(storeDialectSQLite), Tables: map[string]*CatalogTable{}}
-	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
-	if err != nil {
-		return nil, err
+	if err := loadSQLiteColumns(ctx, db, catalog); err != nil {
+		return nil, fmt.Errorf("columns: %w", err)
 	}
-	var names []string
-	if err := collectRows(rows, func(rows *sql.Rows) error {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return err
-		}
-		names = append(names, name)
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("list tables: %w", err)
+	if err := loadSQLiteForeignKeys(ctx, db, catalog); err != nil {
+		return nil, fmt.Errorf("foreign keys: %w", err)
 	}
-	for _, name := range names {
-		table := &CatalogTable{Name: name}
-		if err := loadSQLiteColumns(ctx, db, table); err != nil {
-			return nil, fmt.Errorf("columns of %s: %w", name, err)
-		}
-		if err := loadSQLiteForeignKeys(ctx, db, table); err != nil {
-			return nil, fmt.Errorf("foreign keys of %s: %w", name, err)
-		}
-		if err := loadSQLiteIndexes(ctx, db, table); err != nil {
-			return nil, fmt.Errorf("indexes of %s: %w", name, err)
-		}
-		catalog.Tables[name] = table
+	if err := loadSQLiteIndexes(ctx, db, catalog); err != nil {
+		return nil, fmt.Errorf("indexes: %w", err)
 	}
-	rows, err = db.QueryContext(ctx, `SELECT tbl_name, name FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name`)
+	rows, err := db.QueryContext(ctx, `SELECT tbl_name, name FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -268,8 +254,13 @@ func loadSQLiteSchemaCatalog(ctx context.Context, db catalogQuerier) (*SchemaCat
 	return catalog, nil
 }
 
-func loadSQLiteColumns(ctx context.Context, db catalogQuerier, table *CatalogTable) error {
-	rows, err := db.QueryContext(ctx, `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(?) ORDER BY cid`, table.Name)
+// loadSQLiteColumns lists every table with its columns. A table always has at
+// least one column, so the join also lists every table.
+func loadSQLiteColumns(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
+	rows, err := db.QueryContext(ctx, `SELECT m.name, p.name, p.type, p."notnull", p.dflt_value, p.pk
+		FROM sqlite_master AS m, pragma_table_info(m.name) AS p
+		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+		ORDER BY m.name, p.cid`)
 	if err != nil {
 		return err
 	}
@@ -277,51 +268,70 @@ func loadSQLiteColumns(ctx context.Context, db catalogQuerier, table *CatalogTab
 		name     string
 		position int
 	}
-	var keys []keyed
+	keys := map[string][]keyed{}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
 		var (
-			column  CatalogColumn
-			notNull int
-			value   sql.NullString
+			tableName string
+			column    CatalogColumn
+			notNull   int
+			value     sql.NullString
 		)
-		if err := rows.Scan(&column.Name, &column.Type, &notNull, &value, &column.PrimaryKeyPosition); err != nil {
+		if err := rows.Scan(&tableName, &column.Name, &column.Type, &notNull, &value, &column.PrimaryKeyPosition); err != nil {
 			return err
 		}
 		column.Nullable = notNull == 0
 		column.Default, column.HasDefault = value.String, value.Valid
+		table := catalog.Tables[tableName]
+		if table == nil {
+			table = &CatalogTable{Name: tableName}
+			catalog.Tables[tableName] = table
+		}
 		if column.PrimaryKeyPosition > 0 {
-			keys = append(keys, keyed{column.Name, column.PrimaryKeyPosition})
+			keys[tableName] = append(keys[tableName], keyed{column.Name, column.PrimaryKeyPosition})
 		}
 		table.Columns = append(table.Columns, column)
 		return nil
 	}); err != nil {
 		return err
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i].position < keys[j].position })
-	for _, key := range keys {
-		table.PrimaryKey = append(table.PrimaryKey, key.name)
+	for tableName, tableKeys := range keys {
+		sort.Slice(tableKeys, func(i, j int) bool { return tableKeys[i].position < tableKeys[j].position })
+		table := catalog.Tables[tableName]
+		for _, key := range tableKeys {
+			table.PrimaryKey = append(table.PrimaryKey, key.name)
+		}
 	}
 	return nil
 }
 
-func loadSQLiteForeignKeys(ctx context.Context, db catalogQuerier, table *CatalogTable) error {
-	rows, err := db.QueryContext(ctx, `SELECT id, "table", "from", COALESCE("to", ''), on_delete FROM pragma_foreign_key_list(?) ORDER BY id, seq`, table.Name)
+func loadSQLiteForeignKeys(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
+	rows, err := db.QueryContext(ctx, `SELECT m.name, f.id, f."table", f."from", COALESCE(f."to", ''), f.on_delete
+		FROM sqlite_master AS m, pragma_foreign_key_list(m.name) AS f
+		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+		ORDER BY m.name, f.id, f.seq`)
 	if err != nil {
 		return err
 	}
-	byID := map[int]int{}
+	byID := map[string]map[int]int{}
 	return collectRows(rows, func(rows *sql.Rows) error {
 		var (
-			id                                int
-			parent, column, parentCol, action string
+			tableName, parent, column, parentCol, action string
+			id                                           int
 		)
-		if err := rows.Scan(&id, &parent, &column, &parentCol, &action); err != nil {
+		if err := rows.Scan(&tableName, &id, &parent, &column, &parentCol, &action); err != nil {
 			return err
 		}
-		position, ok := byID[id]
+		table := catalog.Tables[tableName]
+		if table == nil {
+			return nil
+		}
+		if byID[tableName] == nil {
+			byID[tableName] = map[int]int{}
+		}
+		position, ok := byID[tableName][id]
 		if !ok {
 			position = len(table.ForeignKeys)
-			byID[id] = position
+			byID[tableName][id] = position
 			table.ForeignKeys = append(table.ForeignKeys, CatalogForeignKey{ParentTable: parent, OnDelete: normaliseForeignKeyAction(action)})
 		}
 		key := &table.ForeignKeys[position]
@@ -335,22 +345,34 @@ func loadSQLiteForeignKeys(ctx context.Context, db catalogQuerier, table *Catalo
 // SQLite keeps no parsed predicate, only the original statement text.
 var sqliteIndexPredicate = regexp.MustCompile(`(?is)\)\s*WHERE\s+(.+)$`)
 
-func loadSQLiteIndexes(ctx context.Context, db catalogQuerier, table *CatalogTable) error {
-	rows, err := db.QueryContext(ctx, `SELECT l.name, l."unique", l.origin, l.partial, COALESCE(m.sql, '')
-		FROM pragma_index_list(?) AS l LEFT JOIN sqlite_master AS m ON m.type = 'index' AND m.name = l.name
-		ORDER BY l.name`, table.Name)
+func loadSQLiteIndexes(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
+	rows, err := db.QueryContext(ctx, `SELECT m.name, l.name, l."unique", l.origin, l.partial, COALESCE(s.sql, '')
+		FROM sqlite_master AS m, pragma_index_list(m.name) AS l
+		LEFT JOIN sqlite_master AS s ON s.type = 'index' AND s.name = l.name
+		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+		ORDER BY m.name, l.name`)
 	if err != nil {
 		return err
 	}
-	var definitions []string
+	type located struct {
+		table *CatalogTable
+		index int
+		ddl   string
+	}
+	byName := map[string]located{}
 	if err := collectRows(rows, func(rows *sql.Rows) error {
 		var (
+			tableName       string
 			index           CatalogIndex
 			unique, partial int
 			origin, ddl     string
 		)
-		if err := rows.Scan(&index.Name, &unique, &origin, &partial, &ddl); err != nil {
+		if err := rows.Scan(&tableName, &index.Name, &unique, &origin, &partial, &ddl); err != nil {
 			return err
+		}
+		table := catalog.Tables[tableName]
+		if table == nil {
+			return nil
 		}
 		index.Unique, index.Partial = unique != 0, partial != 0
 		switch origin {
@@ -367,43 +389,52 @@ func loadSQLiteIndexes(ctx context.Context, db catalogQuerier, table *CatalogTab
 			}
 		}
 		table.Indexes = append(table.Indexes, index)
-		definitions = append(definitions, ddl)
+		byName[index.Name] = located{table: table, index: len(table.Indexes) - 1, ddl: ddl}
 		return nil
 	}); err != nil {
 		return err
 	}
-	for i := range table.Indexes {
-		index := &table.Indexes[i]
-		// key = 1 keeps the declared key columns and drops the trailing rowid;
-		// cid -2 marks an expression key.
-		columns, err := db.QueryContext(ctx, `SELECT cid, COALESCE(name, ''), "desc" FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.Name)
-		if err != nil {
+	// key = 1 keeps the declared key columns and drops the trailing rowid;
+	// cid -2 marks an expression key. Index names are unique per database.
+	columns, err := db.QueryContext(ctx, `SELECT l.name, x.cid, COALESCE(x.name, ''), x."desc"
+		FROM sqlite_master AS m, pragma_index_list(m.name) AS l, pragma_index_xinfo(l.name) AS x
+		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND x.key = 1
+		ORDER BY l.name, x.seqno`)
+	if err != nil {
+		return err
+	}
+	if err := collectRows(columns, func(rows *sql.Rows) error {
+		var (
+			indexName       string
+			cid, descending int
+			name            string
+		)
+		if err := rows.Scan(&indexName, &cid, &name, &descending); err != nil {
 			return err
 		}
-		if err := collectRows(columns, func(rows *sql.Rows) error {
-			var (
-				cid, descending int
-				name            string
-			)
-			if err := rows.Scan(&cid, &name, &descending); err != nil {
-				return err
-			}
-			if cid == -2 {
-				index.Expression = true
-				name = ""
-			}
-			index.Columns = append(index.Columns, name)
-			index.Descending = append(index.Descending, descending != 0)
+		at, ok := byName[indexName]
+		if !ok {
 			return nil
-		}); err != nil {
-			return fmt.Errorf("columns of index %s: %w", index.Name, err)
 		}
+		index := &at.table.Indexes[at.index]
+		if cid == -2 {
+			index.Expression = true
+			name = ""
+		}
+		index.Columns = append(index.Columns, name)
+		index.Descending = append(index.Descending, descending != 0)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("index columns: %w", err)
+	}
+	for _, at := range byName {
+		index := &at.table.Indexes[at.index]
 		index.Expressions = make([]string, len(index.Columns))
 		// SQLite keeps no parsed expression, only the statement text. The
 		// parsed texts are used only when they line up one-to-one with the
 		// keys SQLite reports; otherwise Expressions stays empty rather than
 		// attributing text to the wrong key.
-		if keys := sqliteIndexKeyTexts(definitions[i]); index.Expression && len(keys) == len(index.Columns) {
+		if keys := sqliteIndexKeyTexts(at.ddl); index.Expression && len(keys) == len(index.Columns) {
 			for k := range index.Columns {
 				if index.Columns[k] == "" {
 					index.Expressions[k] = keys[k]

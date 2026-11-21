@@ -123,7 +123,9 @@ var schemaReleases = []schemaRelease{
 	{Version: 91, Name: scriptDataPoolLinksPhase, Fingerprint: "456276fe88429449185383e48af1484ea5479b80ef2e33c210851500cc707ead"},
 	{Version: 92, Name: "secret-bound-values", Fingerprint: "a3e6301749ef224d92a97033a3a96f7b00bf6506b052d07b6fef4bf99239820a"},
 	{Version: 93, Name: "boot-only-monitor-schema", Fingerprint: "181a72a9ce341bf80dab34b4f9fa3dbf29638749a13755706ba67880a6ad4648"},
-	{Version: 94, Name: canonicalTestStatusPhase, Fingerprint: "341d486314d82a1b0f51fc5697b494723f5d0c9f3aa4d4ddf8e887872a05f81a"},
+	// Quiet boot: one-time backfills record schema_backfills markers.
+	{Version: 94, Name: "quiet-boot-backfill-markers", Fingerprint: "f30dc33b70436ff737104d4979a2a844eebd375bc16fafd00515d6cf2298085b"},
+	{Version: 95, Name: canonicalTestStatusPhase, Fingerprint: "1b49df389e0625ea869b90327d950474898fb92a9875312cfbbdf16300d563be"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets
@@ -259,7 +261,7 @@ func (s *SQLiteStore) ensureSchemaMigrationLedger() error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("storage is not initialized")
 	}
-	if _, err := s.db.Exec(schemaMigrationLedgerDDL); err != nil {
+	if err := s.execSchemaObjectIfMissing(schemaMigrationLedgerDDL); err != nil {
 		return fmt.Errorf("create schema migration ledger: %w", err)
 	}
 	status, err := s.SchemaStatus()
@@ -284,10 +286,18 @@ func (s *SQLiteStore) ensureSchemaMigrationLedger() error {
 			return fmt.Errorf("schema migration %d identity mismatch: found %q/%s, want %q/%s", applied.Version, applied.Name, applied.Fingerprint, expected.Name, expected.Fingerprint)
 		}
 	}
+	if s.boot != nil {
+		// Every applied row was just checked against the registry, so with
+		// none pending recordSchemaReleases has nothing to insert or check.
+		s.boot.ledgerCurrent = len(status.Pending) == 0
+	}
 	return nil
 }
 
 func (s *SQLiteStore) recordSchemaReleases() error {
+	if s.boot != nil && s.boot.ledgerCurrent {
+		return nil
+	}
 	for _, release := range schemaReleases {
 		if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, name, fingerprint, applied_at)
 			VALUES (?, ?, ?, ?) ON CONFLICT(version) DO NOTHING`, release.Version, release.Name, release.Fingerprint, time.Now().UTC()); err != nil {

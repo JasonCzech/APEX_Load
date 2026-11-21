@@ -30,6 +30,9 @@ func (s *SQLiteStore) SaveExecutionPlanSchedule(schedule *ExecutionPlanSchedule)
 	if strings.TrimSpace(schedule.PlanID) == "" {
 		return errors.New("execution plan schedule plan_id is required")
 	}
+	if err := rejectAllProjectsProjectID(schedule.ProjectID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(schedule.Name) == "" {
 		return errors.New("execution plan schedule name is required")
 	}
@@ -292,6 +295,9 @@ func prepareExecutionPlanSchedule(schedule *ExecutionPlanSchedule) error {
 	}
 	if strings.TrimSpace(schedule.PlanID) == "" {
 		return errors.New("execution plan schedule plan_id is required")
+	}
+	if err := rejectAllProjectsProjectID(schedule.ProjectID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(schedule.Name) == "" {
 		return errors.New("execution plan schedule name is required")
@@ -587,6 +593,9 @@ func prepareExecutionPlanScheduleOccurrence(occurrence *ExecutionPlanScheduleOcc
 	}
 	if occurrence.PlannedAt.IsZero() {
 		return errors.New("execution plan schedule occurrence planned_at is required")
+	}
+	if err := rejectAllProjectsProjectID(occurrence.ProjectID); err != nil {
+		return err
 	}
 	if strings.TrimSpace(occurrence.Status) == "" {
 		return errors.New("execution plan schedule occurrence status is required")
@@ -966,12 +975,15 @@ func (s *SQLiteStore) ListAllExecutionPlanScheduleOccurrences() ([]*ExecutionPla
 }
 
 func (s *SQLiteStore) ListExecutionPlanScheduleOccurrencesByTimeRange(projectID string, from time.Time, to time.Time) ([]*ExecutionPlanScheduleOccurrence, error) {
-	projectID = normalizeProjectID(projectID)
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + executionPlanScheduleOccurrenceColumns + ` WHERE planned_at >= ? AND planned_at < ?`
 	args := []any{from.UTC(), to.UTC()}
-	if projectID != "" {
+	if !allProjects {
 		query += ` AND COALESCE(project_id, '') = ?`
-		args = append(args, projectID)
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY planned_at DESC`
 	rows, err := s.db.Query(query, args...)

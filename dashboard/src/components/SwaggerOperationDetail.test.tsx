@@ -93,4 +93,29 @@ describe('API request and response explorer', () => {
     await render(referenceFixture.replace('      operationId: widgets', '      operationId: widgets\n      broken: [unclosed'))
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not be parsed')
   })
+
+  it('disambiguates Request vs Response example copy buttons and explicitly associates select labels', async () => {
+    await render()
+    const copyBodyButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).filter(button => button.textContent === 'Copy example body')
+    expect(copyBodyButtons).toHaveLength(2)
+    expect(copyBodyButtons.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Copy example body (request)',
+      'Copy example body (response)',
+    ])
+
+    const bodyPres = Array.from(container.querySelectorAll<HTMLElement>('pre[aria-label="Example body"]'))
+    expect(bodyPres).toHaveLength(2)
+    expect(bodyPres.map(pre => pre.getAttribute('aria-describedby'))).toEqual([
+      expect.stringContaining('-request'),
+      expect.stringContaining('-responses'),
+    ])
+
+    const labels = Array.from(container.querySelectorAll<HTMLLabelElement>('label.swagger-select-label'))
+    expect(labels.length).toBeGreaterThanOrEqual(4)
+    for (const label of labels) {
+      const selectEl = label.querySelector('select')!
+      expect(selectEl.id).toBeTruthy()
+      expect(label.htmlFor).toBe(selectEl.id)
+    }
+  })
 })

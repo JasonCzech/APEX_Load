@@ -1,11 +1,6 @@
 package storage
 
-import (
-	"database/sql"
-	"errors"
-	"fmt"
-	"strings"
-)
+import "strings"
 
 var scriptAuthoredColumns = []string{"id", "ref_key", "name", "protocol", "version", "project_id", "folder_id", "generated_by", "generated_from", "metadata_json", "goal_config_json", "config", "data_sources", "parameters", "init", "actions", "teardown", "created_at"}
 
@@ -112,112 +107,59 @@ END;`},
 
 // validatePersistedScriptRevisions never replaces an invalid nonempty nonce.
 // Missing values may only be minted by the controlled initialization phase.
-func validatePersistedScriptRevisions(tx *storeTx, allowMissing bool) error {
+// With allowMissing it reports whether any stored nonce is empty.
+func validatePersistedScriptRevisions(tx revisionQuerier, allowMissing bool) (missing bool, err error) {
 	rows, err := tx.Query(`SELECT COALESCE(content_revision, '') FROM scripts`)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var value string
 		if err := rows.Scan(&value); err != nil {
-			return err
+			return false, err
 		}
 		if allowMissing && value == "" {
+			missing = true
 			continue
 		}
 		if !ValidScriptContentRevision(value) {
-			return ErrScriptAuthoringUnavailable
+			return false, ErrScriptAuthoringUnavailable
 		}
 	}
-	return rows.Err()
+	return missing, rows.Err()
 }
 
+// validateScriptRevisionInitialization is one SELECT, which reads a
+// consistent snapshot on its own; it needs no transaction around it.
 func (s *SQLiteStore) validateScriptRevisionInitialization() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := validatePersistedScriptRevisions(tx, true); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := validatePersistedScriptRevisions(s.db, true)
+	return err
 }
 
 // ensureScriptContentRevisionTracking installs immediate per-resource tracking
 // in one transaction before release37 publication. It repairs the complete
 // repository-owned trigger/function shape, not just a same-name existence test.
 func (s *SQLiteStore) ensureScriptContentRevisionTracking() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
+	tracking := contentRevisionTracking{
+		label:      "script",
+		lockSQL:    `SELECT pg_advisory_xact_lock(7241801551050296663)`,
+		reserveSQL: `UPDATE scripts SET content_revision=content_revision WHERE 1=0`,
+		validate:   validatePersistedScriptRevisions,
+		mintSQL:    `UPDATE scripts SET content_revision=` + scriptRevisionMintSQL(s.db.dialect) + ` WHERE content_revision IS NULL OR content_revision=''`,
 	}
-	defer tx.Rollback()
-	if tx.dialect == storeDialectPostgres {
-		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(7241801551050296663)`); err != nil {
-			return err
-		}
-		functions := postgresScriptRevisionFunctions()
-		for _, function := range functions {
-			query := postgresScriptRevisionFunctionSQL(function)
-			if _, err := tx.Exec(query); err != nil {
-				return fmt.Errorf("install script content function: %w", err)
-			}
-			var installed bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_proc WHERE oid=to_regprocedure(?) AND prosrc=? AND prorettype='trigger'::regtype AND prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql') AND pronargs=0 AND prokind='f' AND NOT proretset AND NOT prosecdef AND NOT proisstrict AND provolatile='v' AND proparallel='u' AND proconfig IS NULL)`, function.name+"()", function.body).Scan(&installed); err != nil {
-				return err
-			}
-			if !installed {
-				return fmt.Errorf("script content function shape unavailable")
-			}
-		}
-		triggers := postgresScriptRevisionTriggers()
-		for _, trigger := range triggers {
-			var installed bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=?::regclass AND tgname=? AND NOT tgisinternal AND tgparentid=0 AND tgconstraint=0 AND tgfoid=to_regprocedure(?) AND tgtype=? AND tgenabled='O' AND NOT tgdeferrable AND NOT tginitdeferred AND tgnargs=0 AND tgattr=''::int2vector AND tgqual IS NULL AND tgoldtable IS NULL AND tgnewtable IS NULL)`, trigger.table, trigger.name, trigger.function+"()", trigger.kind).Scan(&installed); err != nil {
-				return err
-			}
-			if !installed {
-				if _, err := tx.Exec(`DROP TRIGGER IF EXISTS ` + trigger.name + ` ON ` + trigger.table); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(postgresScriptRevisionTriggerSQL(trigger)); err != nil {
-					return err
-				}
-			}
-		}
-	} else {
-		if _, err := tx.Exec(`UPDATE scripts SET content_revision=content_revision WHERE 1=0`); err != nil {
-			return err
-		}
-		for _, trigger := range sqliteScriptRevisionTriggers() {
-			var query string
-			err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?`, trigger.name).Scan(&query)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if query == trigger.sql {
-				continue
-			}
-			if _, err := tx.Exec(`DROP TRIGGER IF EXISTS ` + trigger.name); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(trigger.sql); err != nil {
-				return fmt.Errorf("install script content trigger: %w", err)
-			}
-		}
+	for _, function := range postgresScriptRevisionFunctions() {
+		tracking.functions = append(tracking.functions, contentRevisionFunction{name: function.name, body: function.body, sql: postgresScriptRevisionFunctionSQL(function)})
 	}
-	if err := validatePersistedScriptRevisions(tx, true); err != nil {
-		return err
+	for _, trigger := range postgresScriptRevisionTriggers() {
+		tracking.postgresTriggers = append(tracking.postgresTriggers, contentRevisionPostgresTrigger{
+			name: trigger.name, table: trigger.table, function: trigger.function, kind: trigger.kind, sql: postgresScriptRevisionTriggerSQL(trigger),
+		})
 	}
-	if _, err := tx.Exec(`UPDATE scripts SET content_revision=` + scriptRevisionMintSQL(tx.dialect) + ` WHERE content_revision IS NULL OR content_revision=''`); err != nil {
-		return err
+	for _, trigger := range sqliteScriptRevisionTriggers() {
+		tracking.sqliteTriggers = append(tracking.sqliteTriggers, contentRevisionSQLiteTrigger{name: trigger.name, sql: trigger.sql})
 	}
-	if err := validatePersistedScriptRevisions(tx, false); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.ensureContentRevisionTracking(tracking)
 }
 
 type postgresScriptRevisionTrigger struct {

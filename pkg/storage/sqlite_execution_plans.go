@@ -62,6 +62,9 @@ func prepareExecutionPlanForWrite(plan *ExecutionPlan) ([]byte, error) {
 	if strings.TrimSpace(plan.ID) == "" {
 		return nil, fmt.Errorf("execution plan id is required")
 	}
+	if err := rejectAllProjectsProjectID(plan.ProjectID); err != nil {
+		return nil, err
+	}
 	plan.ProjectID = normalizeProjectID(plan.ProjectID)
 	plan.ApplicationID = strings.TrimSpace(plan.ApplicationID)
 	plan.ReleaseID = strings.TrimSpace(plan.ReleaseID)
@@ -221,11 +224,15 @@ func (s *SQLiteStore) GetExecutionPlan(id string) (*ExecutionPlan, error) {
 }
 
 func (s *SQLiteStore) ListExecutionPlans(projectID string, limit int, offset int) ([]*ExecutionPlan, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := executionPlanSelect
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit > 0 {

@@ -93,12 +93,38 @@ func checkCanonicalTestStatuses(t *testing.T, open func() *SQLiteStore) {
 	if got := countLoadGeneratingTests(t, store); got != 1 {
 		t.Fatalf("load-generating count before canonicalisation = %d, want 1", got)
 	}
+	// The rewrite is a run-once backfill: make this a database the
+	// pre-canonical release last opened, so the next start runs it.
+	canonicalRelease := 0
+	for _, release := range schemaReleases {
+		if release.Name == canonicalTestStatusPhase {
+			canonicalRelease = release.Version
+		}
+	}
+	if canonicalRelease == 0 {
+		t.Fatalf("no schema release named %q", canonicalTestStatusPhase)
+	}
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`DELETE FROM schema_backfills WHERE name = ?`, []any{backfillCanonicalTestStatus}},
+		{`DELETE FROM schema_migrations WHERE version >= ?`, []any{canonicalRelease}},
+	} {
+		if _, err := store.db.Exec(statement.query, statement.args...); err != nil {
+			t.Fatalf("make a pre-canonical database: %s: %v", statement.query, err)
+		}
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	store = open()
 	defer store.Close()
+	var marker int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM schema_backfills WHERE name = ?`, backfillCanonicalTestStatus).Scan(&marker); err != nil || marker != 1 {
+		t.Fatalf("canonical-status marker after reopen = %d, %v; want 1", marker, err)
+	}
 	want := map[string]string{"saved": "QUEUED", "updated": "RUNNING", "guarded": "FAILED", "legacy-running": "RUNNING", "legacy-paused": "PAUSED", "legacy-complete": "COMPLETE"}
 	for id, status := range want {
 		if got := readTestStatus(t, store, id); got.String != status {
@@ -118,5 +144,52 @@ func checkCanonicalTestStatuses(t *testing.T, open func() *SQLiteStore) {
 	// Already canonical: the phase is a no-op.
 	if err := store.canonicalizeTestStatuses(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestCanonicalTestStatusRewriteRunsOnceAndOnRepair pins the run-once gating
+// of the canonical-status backfill: an up-to-date restart neither probes nor
+// rewrites tests.status (a non-canonical row written afterwards, as by a bulk
+// copy, stays as it is), and a repair-mode start rewrites it.
+func TestCanonicalTestStatusRewriteRunsOnceAndOnRepair(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "canonical-status-once.db")
+	open := func() *SQLiteStore {
+		t.Helper()
+		store, err := NewSQLiteStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	store := open()
+	if err := store.SaveTest(&TestRecord{ID: "copied", Name: "copied", Status: "RUNNING", ProjectID: DefaultProjectID, StartTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE tests SET status = ? WHERE id = ?`, " running", "copied"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []QueryEvent
+	previous := SetQueryObserver(func(event QueryEvent) { events = append(events, event) })
+	store = open()
+	SetQueryObserver(previous)
+	if got := readTestStatus(t, store, "copied"); got.String != " running" {
+		t.Fatalf("an up-to-date restart rewrote the status to %q; the marker should skip the backfill", got.String)
+	}
+	if n := statementsContaining(events, "status <> UPPER(TRIM(status))"); n != 0 {
+		t.Fatalf("an up-to-date restart issued %d canonical-status statements, want 0", n)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(schemaRepairEnv, "1")
+	store = open()
+	defer store.Close()
+	if got := readTestStatus(t, store, "copied"); got.String != "RUNNING" {
+		t.Fatalf("a repair-mode start left the status at %q, want RUNNING", got.String)
 	}
 }

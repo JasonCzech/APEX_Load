@@ -64,7 +64,7 @@ func checkObjectArchiveLifecycle(t *testing.T, s *SQLiteStore) {
 				if err := s.MoveScript(id, nil); !errors.Is(err, ErrObjectArchived) {
 					t.Fatalf("move = %v", err)
 				}
-				list, err := s.ListScripts("", nil)
+				list, err := s.ListScripts(AllProjects, nil)
 				if err != nil || list[0].ArchivedAt == nil {
 					t.Fatalf("archive list %v", err)
 				}

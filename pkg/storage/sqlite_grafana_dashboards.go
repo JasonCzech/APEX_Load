@@ -333,11 +333,15 @@ func (s *SQLiteStore) GetGrafanaDashboard(id string) (*GrafanaDashboard, error) 
 }
 
 func (s *SQLiteStore) ListGrafanaDashboards(projectID string, limit int, offset int) ([]*GrafanaDashboard, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := grafanaDashboardSelect
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit > 0 {

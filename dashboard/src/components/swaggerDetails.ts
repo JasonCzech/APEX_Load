@@ -1,5 +1,5 @@
 import { parse } from 'yaml'
-import type { SwaggerDocument, SwaggerOperation } from './swaggerDocsParser'
+import { getSwaggerOperationSource, type SwaggerDocument, type SwaggerOperation } from './swaggerDocsParser'
 
 export type Schema = {
   $ref?: string; type?: string; format?: string; description?: string
@@ -33,7 +33,7 @@ export function readDefinitions(document: SwaggerDocument): Definitions {
   return result!
 }
 export function readOperation(operation: SwaggerOperation): OperationDetails {
-  return parse(operation.source, { maxAliasCount: 0 }) || {}
+  return parse(getSwaggerOperationSource(operation), { maxAliasCount: 0 }) || {}
 }
 export function resolveSchema(schema: Schema, definitions: Definitions): Schema {
   if (!schema.$ref) return schema

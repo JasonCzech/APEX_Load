@@ -32,6 +32,12 @@ type sqlStore struct {
 	// browse caches the table structure the admin database browser reads
 	// (table_browser.go).
 	browse browseCatalogCache
+	// boot is what init() knows about the live schema while it runs, nil
+	// otherwise (schema_boot.go).
+	boot *schemaBootState
+	// initDeadline bounds PostgreSQL initialization: waiting for the
+	// initialization lock and retrying DDL that hit lock_timeout.
+	initDeadline time.Time
 }
 
 type SQLiteStore = sqlStore
@@ -347,7 +353,7 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 		TimescaleDBEnabled: timescaleDB,
 		DSN:                databaseURL,
 	})
-	if err := s.initializePostgres(); err != nil {
+	if err := s.initializePostgres(options.InitializationTimeout); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -365,6 +371,8 @@ type StoreConnectionOptions struct {
 	// StatementTimeout and LockTimeout set PostgreSQL's statement_timeout and
 	// lock_timeout on every session when positive and the DSN does not set
 	// them. They are opt-in: long deletes and project locks legitimately wait.
+	// Schema initialization clears both on its own session
+	// (withPostgresInitializationLock).
 	StatementTimeout time.Duration
 	LockTimeout      time.Duration
 	// DisableSessionDefaults stops the store adding application_name and
@@ -372,6 +380,11 @@ type StoreConnectionOptions struct {
 	// PgBouncer or RDS Proxy that reject unknown startup parameters. The
 	// opt-in timeouts above still apply when set.
 	DisableSessionDefaults bool
+	// InitializationTimeout bounds schema initialization at startup: waiting
+	// for another controller that holds the initialization lock, and retrying
+	// schema changes that time out waiting for a table lock. Zero means 10
+	// minutes (APEXLOAD_DATABASE_INIT_TIMEOUT).
+	InitializationTimeout time.Duration
 
 	// envErr records variables StoreConfigFromEnv could not parse.
 	// NewPostgresStore reports it, so a typo fails startup instead of

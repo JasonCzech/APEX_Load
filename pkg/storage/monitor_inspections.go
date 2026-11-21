@@ -70,14 +70,18 @@ func (s *SQLiteStore) listProviderInspections(project, collector, provider strin
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid inspection list limit")
 	}
+	projectFilter, allProjects, err := resolveListProjectScope(project)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := s.db.Exec(`UPDATE appdynamics_inspections SET state='error',error='Inspection deadline expired',owner_token='',lease_expires_at=NULL WHERE provider=? AND collector_id=? AND state IN `+inspectionOpenIn+` AND expires_at<=?`, joinArgs([]any{provider, collector}, inspectionOpenArgs, []any{time.Now().UTC()})...); err != nil {
 		return nil, err
 	}
 	query := `SELECT ` + monitorInspectionColumns + ` FROM appdynamics_inspections WHERE collector_id=? AND provider=? AND state IN ` + inspectionOpenIn + ` AND expires_at>?`
 	args := joinArgs([]any{collector, provider}, inspectionOpenArgs, []any{time.Now().UTC()})
-	if project != "" {
+	if !allProjects {
 		query += ` AND project_id=?`
-		args = append(args, project)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at,id LIMIT ?`
 	args = append(args, limit)

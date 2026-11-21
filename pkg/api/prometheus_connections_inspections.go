@@ -190,7 +190,7 @@ func (s *Server) resumePrometheusInspections(parent context.Context) {
 		parent,
 		s.prometheusInspectionSlotChan(),
 		func(limit int) ([]*storage.PrometheusInspection, error) {
-			return store.ListPrometheusInspections("", "", limit)
+			return store.ListPrometheusInspections(storage.AllProjects, "", limit)
 		},
 		nil,
 		func(op *storage.PrometheusInspection, owner string, now, leaseUntil time.Time) (bool, error) {
@@ -379,7 +379,7 @@ func (s *Server) pollPrometheusInspections(r *http.Request, c *storage.Monitorin
 	if !ok || capacity < 1 || !prometheusCollectorAllowed(c, c.ProjectID) {
 		return nil, nil
 	}
-	ops, err := store.ListPrometheusInspections(c.ProjectID, c.ID, capacity)
+	ops, err := store.ListPrometheusInspections(storageListProjectScope(c.ProjectID), c.ID, capacity)
 	if err != nil {
 		return nil, err
 	}

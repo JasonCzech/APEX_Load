@@ -257,7 +257,7 @@ func TestSQLiteStoreSaveScriptPreservesMetadata(t *testing.T) {
 	if len(roundTrip.DataSources) != 1 || !strings.Contains(roundTrip.DataSources[0].InlineData, "https://csi-gw-ext.att.com:443") {
 		t.Fatalf("expected data source to round-trip through sqlite, got %#v", roundTrip.DataSources)
 	}
-	listed, err := store.ListScripts("", nil)
+	listed, err := store.ListScripts(AllProjects, nil)
 	if err != nil {
 		t.Fatalf("ListScripts returned error: %v", err)
 	}
@@ -1882,7 +1882,7 @@ func TestSQLiteStoreUsageAccountingSnapshots(t *testing.T) {
 		t.Fatalf("project snapshots = %#v, want project-a snapshot", projectSnapshots)
 	}
 
-	allSnapshots, err := store.ListUsageAccountingSnapshots("", 10, 0)
+	allSnapshots, err := store.ListUsageAccountingSnapshots(AllProjects, 10, 0)
 	if err != nil {
 		t.Fatalf("ListUsageAccountingSnapshots all returned error: %v", err)
 	}

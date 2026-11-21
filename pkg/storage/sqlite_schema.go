@@ -4,6 +4,7 @@ package storage
 
 import (
 	"crypto/sha1"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,7 @@ func schemaCreateTableStatements() []string {
 func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 	return append([]string{
 		schemaMigrationLedgerDDL,
+		schemaBackfillsDDL,
 		`CREATE TABLE IF NOT EXISTS telemetry_notification_publications (
             test_id TEXT PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -2500,52 +2502,102 @@ var schemaIndexes = []schemaIndex{
 	{`CREATE INDEX IF NOT EXISTS idx_feature_acceptance_records_subject ON feature_acceptance_records(requirement_id, feature, recorded_at)`, "idx_feature_acceptance_records_subject"},
 }
 
+// init converges the database to this build's schema. The numbered steps
+// match the step table in docs/plans/data-model-remediation/reference.md
+// section 9.1.
+//
+// On a database this build already converged it issues no DDL (Phase 1, quiet
+// boot): DDL runs only for objects the live catalog lacks, and one-way legacy
+// repairs run once per database behind a schema_backfills marker. A step is
+// gated only when no current write path can re-create the state it repairs;
+// each gated call site names that write path. APEXLOAD_SCHEMA_REPAIR=1
+// ignores the markers for one start.
+//
+// No write path of this build re-creates a repaired state, but a bulk copy of
+// rows into an initialized database does: the markers were written before the
+// rows arrived, so legacy rows copied from a source an older build last opened
+// (the SQLite-to-PostgreSQL migration in
+// docs/ENTERPRISE_PLATFORM_RUNBOOK.md) are repaired only by a start in repair
+// mode.
 func (s *SQLiteStore) init() error {
-	if err := s.ensureSchemaMigrationLedger(); err != nil {
+	s.beginSchemaBoot()
+	defer s.endSchemaBoot()
+	// On PostgreSQL every step can wait on a lock a running controller holds;
+	// run retries a step that hit the initialization session's lock_timeout.
+	run := s.retrySchemaLockTimeout
+	// The catalog is read before any transaction opens: SQLite has one
+	// connection, and on PostgreSQL this runs on the pinned initialization
+	// session.
+	if err := run("schema catalog", func() error {
+		_, err := s.bootCatalog()
+		return err
+	}); err != nil {
+		return fmt.Errorf("read schema catalog: %w", err)
+	}
+	// Step 1.
+	if err := run("schema_migrations", s.ensureSchemaMigrationLedger); err != nil {
 		return err
 	}
-	// Import tables retain their original Bruno-era physical names. Restore a
-	// database opened by the short-lived format-neutral release before CREATE
-	// TABLE can silently create empty legacy tables beside its populated ones.
-	if err := s.ensureCompatibleImportPhysicalTableLayout(); err != nil {
+	// Step 2. Import tables retain their original Bruno-era physical names.
+	// Restore a database opened by the short-lived format-neutral release
+	// before CREATE TABLE can silently create empty legacy tables beside its
+	// populated ones.
+	if err := run("bruno_source_artifacts", s.ensureCompatibleImportPhysicalTableLayout); err != nil {
 		return err
 	}
+	// Step 3.
 	for _, q := range schemaCreateTableStatementsFor(s.db.dialect) {
-		if _, err := s.db.Exec(q); err != nil {
+		if err := s.execSchemaObjectIfMissing(q); err != nil {
 			return fmt.Errorf("failed to run migration query: %w", err)
 		}
 	}
-	if s.db.dialect == storeDialectPostgres {
-		if _, err := s.db.Exec(`ALTER TABLE bruno_source_artifacts ALTER COLUMN size_bytes TYPE BIGINT`); err != nil {
-			return fmt.Errorf("migrate import artifact size to BIGINT: %w", err)
-		}
+	if err := run("schema_backfills", s.loadSchemaBackfills); err != nil {
+		return err
 	}
-
+	// Step 4.
+	if err := s.ensurePostgresImportArtifactSizeBigint(); err != nil {
+		return err
+	}
+	// Step 5.
 	if err := s.applyOptionalSchemaMigrations(schemaColumnMigrations()); err != nil {
 		return err
 	}
-	if err := s.ensureLiveTableOptionalSeedBindings(); err != nil {
+	// Step 6.
+	if err := run("scenario_data_pool_bindings", s.ensureLiveTableOptionalSeedBindings); err != nil {
 		return err
 	}
-	if err := s.validateScriptRevisionInitialization(); err != nil {
+	// Steps 7 and 8 stay unconditional (content-revision validation scans).
+	if err := run("scripts", s.validateScriptRevisionInitialization); err != nil {
 		return fmt.Errorf("validate persisted script content revisions: %w", err)
 	}
-	if err := s.validateScenarioRevisionInitialization(); err != nil {
+	if err := run("scenarios", s.validateScenarioRevisionInitialization); err != nil {
 		return fmt.Errorf("validate persisted scenario content revisions: %w", err)
 	}
-	if err := s.ensurePostgresIntegerColumnsBigint(); err != nil {
+	// Step 9.
+	if err := run("owned tables", s.ensurePostgresIntegerColumnsBigint); err != nil {
 		return err
 	}
-	if err := s.backfillKubernetesExecutionTargets(); err != nil {
+	// Step 10 stays unconditional: creating a cluster connection, binding a
+	// pool to a cluster or setting a domain's default cluster at runtime does
+	// not project the execution target; this step is the only thing that does
+	// (CreateClusterConnection in sqlite_cluster_connections.go; the pool and
+	// domain-target handlers in pkg/api).
+	if err := run("execution_targets", s.backfillKubernetesExecutionTargets); err != nil {
 		return err
 	}
-	if err := s.backfillExecutionTargetEnrollmentExpiry(); err != nil {
+	// Step 11, gated: setExecutionTargetEnrollmentToken (execution_targets.go)
+	// refuses a zero expiry and writes hash and expiry together; the hash is
+	// never client-supplied.
+	if err := run("execution_targets", func() error {
+		return s.runSchemaBackfillOnce(backfillExecutionTargetEnrollmentExpiry, s.backfillExecutionTargetEnrollmentExpiry)
+	}); err != nil {
 		return err
 	}
-	if err := s.ensurePostgresSchedulerLeaseGenerationBigint(); err != nil {
+	// Steps 12 and 13.
+	if err := run("scheduler_leases", s.ensurePostgresSchedulerLeaseGenerationBigint); err != nil {
 		return err
 	}
-	if err := s.ensurePostgresMonitorTimestamptz(); err != nil {
+	if err := run("monitor connections and quotas", s.ensurePostgresMonitorTimestamptz); err != nil {
 		return err
 	}
 	// On PostgreSQL backfillObjectActivity reads audit history ordered by
@@ -2553,102 +2605,176 @@ func (s *SQLiteStore) init() error {
 	// object_activity_events.insert_seq in the order they are written, so add
 	// both columns before it runs.
 	for _, table := range []insertSeqTable{auditEventsTable, objectActivityTable} {
-		if err := s.ensurePostgresInsertSeq(table); err != nil {
+		if err := run(string(table), func() error { return s.ensurePostgresInsertSeq(table) }); err != nil {
 			return err
 		}
 	}
-	if _, err := s.db.Exec(`UPDATE releases SET group_id = id WHERE group_id IS NULL OR TRIM(group_id) = ''`); err != nil {
-		return fmt.Errorf("backfill release groups: %w", err)
-	}
-	if err := s.canonicalizeTestStatuses(); err != nil {
+	// Step 14 stays unconditional: ensureLegacyProjectHierarchyTx inserts the
+	// legacy release of every new project (and, on a fresh database, of the
+	// default project in step 34, after this step) without a group_id.
+	if err := run("releases", func() error {
+		if _, err := s.db.Exec(`UPDATE releases SET group_id = id WHERE group_id IS NULL OR TRIM(group_id) = ''`); err != nil {
+			return fmt.Errorf("backfill release groups: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	if err := s.ensureSchedulerContentRevisionTracking(); err != nil {
+	// Canonical run status (WP4.8). Every write path stores tests.status in
+	// canonical form (canonicalTestStatus), so the rewrite runs once; a bulk
+	// copy of rows into an initialized database needs APEXLOAD_SCHEMA_REPAIR=1.
+	if err := run("canonical test status", func() error {
+		return s.runSchemaBackfillOnce(backfillCanonicalTestStatus, s.canonicalizeTestStatuses)
+	}); err != nil {
 		return err
 	}
-	if err := s.ensureStartAdmissionRevisionTracking(); err != nil {
+	// Steps 15 and 16.
+	if err := run("scheduler content triggers", s.ensureSchedulerContentRevisionTracking); err != nil {
 		return err
 	}
-	// The legacy paging-state backfill counts and probes rows by pool. Create
-	// its covering index first so opening an existing installation remains
-	// linear in the row count rather than pools × rows.
-	if _, err := s.db.Exec(dataPoolRowsPageIndex.query); err != nil {
+	if err := run("start admission triggers", s.ensureStartAdmissionRevisionTracking); err != nil {
+		return err
+	}
+	// Step 17. The legacy paging-state backfill counts and probes rows by
+	// pool. Create its covering index first so opening an existing
+	// installation remains linear in the row count rather than pools × rows.
+	// It stays outside the step 18 gate: runtime paging reads it too.
+	if err := s.execSchemaObjectIfMissing(dataPoolRowsPageIndex.query); err != nil {
 		return fmt.Errorf("failed to create %s: %w", dataPoolRowsPageIndex.name, err)
 	}
-	if err := s.backfillDataPoolRowPagingState(); err != nil {
+	// Step 18, gated: every row insert (sqlite_datapools.go, live_table_seed.go)
+	// calls advanceDataPoolRowsPageState in the same transaction, which only
+	// ever increments rows_revision.
+	if err := run("shared_data_pools", func() error {
+		return s.runSchemaBackfillOnce(backfillDataPoolPagingState, s.backfillDataPoolRowPagingState)
+	}); err != nil {
 		return err
 	}
-	if err := s.repairLegacyImportForeignKeyTargets(); err != nil {
+	// Step 19 (SQLite only) reads the catalog's foreign keys.
+	if err := run("bruno_source_revisions", s.repairLegacyImportForeignKeyTargets); err != nil {
 		return err
 	}
-	if err := s.backfillSanitizedSourceAvailability(); err != nil {
+	// Step 20, gated: CommitBrunoImport always writes sanitized_available = 1
+	// and RetainImportSource writes 0 only with sanitized_artifact_id equal to
+	// raw_artifact_id (sqlite_bruno_imports.go, sqlite_import_source_retention.go).
+	if err := run("bruno_source_revisions", func() error {
+		return s.runSchemaBackfillOnce(backfillSanitizedSourceAvailability, s.backfillSanitizedSourceAvailability)
+	}); err != nil {
 		return err
 	}
-	if err := s.backfillGitHubCheckLinkKinds(); err != nil {
+	// Step 21, gated: saveGitHubCheckLink (sqlite_github.go), the only writer,
+	// defaults a blank kind to manual and rejects any other value.
+	if err := run("github_check_links", func() error {
+		return s.runSchemaBackfillOnce(backfillGitHubCheckLinkKind, s.backfillGitHubCheckLinkKinds)
+	}); err != nil {
 		return err
 	}
-	if err := s.backfillBlankScriptIDs(); err != nil {
+	// Step 22, gated inside its transaction: every INSERT INTO scripts rejects
+	// a blank id first (SaveScript, createScriptAuthoringIfAbsent,
+	// CommitBrunoImport, CommitGitHubScriptImport) and no UPDATE changes id.
+	if err := run("scripts", s.backfillBlankScriptIDs); err != nil {
 		return err
 	}
-	if err := s.RepairLegacyScriptRecordings(); err != nil {
+	// Step 23 stays unconditional: it is also re-run on every HA leadership
+	// acquisition for rows an older controller writes during a rolling
+	// upgrade, and EnsureScriptRefKey can change a script's incarnation under
+	// its recordings at runtime.
+	if err := run("script_recordings", s.RepairLegacyScriptRecordings); err != nil {
 		return err
 	}
-	if err := s.repairLegacyCorrelationRulesets(); err != nil {
+	// Step 24 stays unconditional: its contract (sqlite_correlation_rulesets.go)
+	// is to repair again the rows an older controller rewrites during a
+	// rolling upgrade, which current readers refuse.
+	if err := run("correlation_rulesets", s.repairLegacyCorrelationRulesets); err != nil {
 		return err
 	}
-	if err := s.backfillArchiveFinalizationIntentTokens(); err != nil {
+	// Step 25, gated: every insert and upsert of archive_finalization_jobs
+	// (sqlite_archive_finalization.go, sqlite_archive_refresh.go) writes a
+	// fresh intent_token.
+	if err := run("archive_finalization_jobs", func() error {
+		return s.runSchemaBackfillOnce(backfillArchiveFinalizationIntentToken, s.backfillArchiveFinalizationIntentTokens)
+	}); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`UPDATE github_script_links SET remote_blob_sha = last_commit_sha WHERE (remote_blob_sha IS NULL OR remote_blob_sha = '') AND last_commit_sha IS NOT NULL AND last_commit_sha != ''`); err != nil {
-		return fmt.Errorf("failed to backfill github_script_links.remote_blob_sha: %w", err)
-	}
-	if err := s.backfillGitHubScriptSyncTargetOwners(); err != nil {
+	// Step 26, gated: prepareGitHubScriptLink (sqlite_github.go) copies
+	// last_commit_sha into a blank remote_blob_sha before every link upsert.
+	if err := run("github_script_links", func() error {
+		return s.runSchemaBackfillOnce(backfillGitHubRemoteBlobSHA, func() error {
+			if _, err := s.db.Exec(`UPDATE github_script_links SET remote_blob_sha = last_commit_sha WHERE (remote_blob_sha IS NULL OR remote_blob_sha = '') AND last_commit_sha IS NOT NULL AND last_commit_sha != ''`); err != nil {
+				return fmt.Errorf("failed to backfill github_script_links.remote_blob_sha: %w", err)
+			}
+			return nil
+		})
+	}); err != nil {
 		return err
 	}
-	// Must run before schemaIndexes: it deduplicates fleet_pool_members so the
-	// unique index on generator_id can be created on an existing installation.
-	if err := s.consolidateFleetPoolMembership(); err != nil {
+	// Step 27, gated inside its transaction, and only when it deferred
+	// nothing: every link write persists its target owners in the same
+	// transaction (persistGitHubSyncTargetOwnersTx), but a collision whose
+	// loser holds an active claim is left for a later start.
+	if err := run("github_script_links", s.backfillGitHubScriptSyncTargetOwners); err != nil {
 		return err
 	}
-
+	// Step 28. Must run before schemaIndexes: it deduplicates
+	// fleet_pool_members so the unique index on generator_id can be created
+	// on an existing installation. Its pointer realignment stays
+	// unconditional (see consolidateFleetPoolMembership).
+	if err := run("fleet_pool_members", s.consolidateFleetPoolMembership); err != nil {
+		return err
+	}
+	// Step 29.
 	for _, idx := range schemaIndexes {
-		if _, err := s.db.Exec(idx.query); err != nil {
+		if err := s.execSchemaObjectIfMissing(idx.query); err != nil {
 			return fmt.Errorf("failed to create %s: %w", idx.name, err)
 		}
 	}
-
-	if _, err := s.db.Exec(`UPDATE test_interval_summaries SET schema_version = ? WHERE schema_version IS NULL OR TRIM(schema_version) = ''`, intervalSummarySchemaVersionV1); err != nil {
-		return fmt.Errorf("failed to backfill test_interval_summaries.schema_version: %w", err)
-	}
-	if _, err := s.db.Exec(`UPDATE run_archives SET schema_version = ? WHERE schema_version IS NULL OR TRIM(schema_version) = ''`, archiveRecordSchemaVersion); err != nil {
-		return fmt.Errorf("failed to backfill run_archives.schema_version: %w", err)
-	}
-
-	if err := s.ensureDefaultDomainHierarchy(); err != nil {
+	// Steps 30 and 31, gated: SaveHistory writes intervalSummarySchemaVersion
+	// (sqlite_tests.go) and both run_archives upserts normalize a blank
+	// schema_version (normalizeTelemetrySchemaVersion).
+	if err := run("test_interval_summaries", func() error {
+		return s.runSchemaBackfillOnce(backfillIntervalAndArchiveSchemaVersion, func() error {
+			if _, err := s.db.Exec(`UPDATE test_interval_summaries SET schema_version = ? WHERE schema_version IS NULL OR TRIM(schema_version) = ''`, intervalSummarySchemaVersionV1); err != nil {
+				return fmt.Errorf("failed to backfill test_interval_summaries.schema_version: %w", err)
+			}
+			if _, err := s.db.Exec(`UPDATE run_archives SET schema_version = ? WHERE schema_version IS NULL OR TRIM(schema_version) = ''`, archiveRecordSchemaVersion); err != nil {
+				return fmt.Errorf("failed to backfill run_archives.schema_version: %w", err)
+			}
+			return nil
+		})
+	}); err != nil {
 		return err
 	}
-	if err := s.ensureDefaultProject(); err != nil {
+	// Steps 32 to 34.
+	if err := run("domains", s.ensureDefaultDomainHierarchy); err != nil {
 		return err
 	}
-	if err := s.ensureLegacyApplication(); err != nil {
+	if err := run("projects", s.ensureDefaultProject); err != nil {
 		return err
 	}
+	if err := run("applications", s.ensureLegacyApplication); err != nil {
+		return err
+	}
+	// Step 35.
 	if err := s.ensurePostgresForeignKeys(); err != nil {
 		return err
 	}
-	if err := s.applyTimescaleDB(); err != nil {
+	// Steps 36 and 37.
+	if err := run("timescaledb", s.applyTimescaleDB); err != nil {
 		return err
 	}
-	if err := s.backfillObjectActivity(); err != nil {
+	if err := run("object_activity_events", s.backfillObjectActivity); err != nil {
 		return err
 	}
-	if err := s.ensureScriptContentRevisionTracking(); err != nil {
+	// Steps 38 and 39: the trigger and function installers compare before
+	// replacing; the validation scans stay unconditional.
+	if err := run("scripts", s.ensureScriptContentRevisionTracking); err != nil {
 		return fmt.Errorf("initialize script content revision tracking: %w", err)
 	}
-	if err := s.ensureScenarioContentRevisionTracking(); err != nil {
+	if err := run("scenarios", s.ensureScenarioContentRevisionTracking); err != nil {
 		return fmt.Errorf("initialize scenario content revision tracking: %w", err)
 	}
-	return s.recordSchemaReleases()
+	// Step 40.
+	return run("schema_migrations", s.recordSchemaReleases)
 }
 
 func (s *SQLiteStore) backfillExecutionTargetEnrollmentExpiry() error {
@@ -2695,14 +2821,25 @@ func (s *SQLiteStore) backfillKubernetesExecutionTargets() error {
 	}
 	rows.Close()
 
+	targetIDs := make([]string, len(clusters))
+	for i, cluster := range clusters {
+		targetIDs[i] = uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload:execution-target:kubernetes:"+cluster.id)).String()
+	}
+	pending, err := s.kubernetesExecutionTargetBackfillPending(targetIDs)
+	if err != nil {
+		return err
+	}
+	if !pending {
+		return nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	capabilities := marshalJSONOrDefault(TargetCapabilities{CanScale: true, CanReachDirectly: true}, "{}")
-	for _, cluster := range clusters {
-		targetID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload:execution-target:kubernetes:"+cluster.id)).String()
+	for i, cluster := range clusters {
+		targetID := targetIDs[i]
 		if _, err := tx.Exec(`INSERT INTO execution_targets (
 			id, name, description, kind, cluster_connection_id, region, connectivity_mode,
 			standing_owner, burst_owner, archive_mode, spec_json, runtime_profiles_json,
@@ -2730,6 +2867,36 @@ func (s *SQLiteStore) backfillKubernetesExecutionTargets() error {
 		return fmt.Errorf("backfill domain execution-target allowlists: %w", err)
 	}
 	return tx.Commit()
+}
+
+// kubernetesExecutionTargetBackfillPending reports, in one read, whether any
+// statement of backfillKubernetesExecutionTargets would change a row: a
+// cluster's projected target is missing, or a row matches the WHERE clause of
+// one of its three binding statements. When none does, the transaction is
+// skipped; the statements are unchanged when one does.
+func (s *SQLiteStore) kubernetesExecutionTargetBackfillPending(targetIDs []string) (bool, error) {
+	query := `SELECT EXISTS (SELECT 1 FROM fleet_pools
+			WHERE TRIM(COALESCE(execution_target_id, '')) = '' AND TRIM(COALESCE(cluster_id, '')) != '')
+		OR EXISTS (SELECT 1 FROM domain_deployment_targets
+			WHERE default_execution_target_id IS NULL AND default_cluster_id IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM domain_deployment_targets AS target
+			WHERE target.default_execution_target_id IS NOT NULL AND NOT EXISTS (
+				SELECT 1 FROM domain_execution_target_allowlist AS allowed
+				WHERE allowed.domain_id = target.domain_id AND allowed.execution_target_id = target.default_execution_target_id))`
+	args := make([]any, 0, len(targetIDs)+1)
+	if len(targetIDs) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(targetIDs)), ", ")
+		query += ` OR (SELECT COUNT(*) FROM execution_targets WHERE id IN (` + placeholders + `)) < ?`
+		for _, id := range targetIDs {
+			args = append(args, id)
+		}
+		args = append(args, len(targetIDs))
+	}
+	var pending bool
+	if err := s.db.QueryRow(query, args...).Scan(&pending); err != nil {
+		return false, fmt.Errorf("inspect execution-target backfill: %w", err)
+	}
+	return pending, nil
 }
 
 // backfillDataPoolRowPagingState initializes the O(1) cursor fence for
@@ -2837,8 +3004,65 @@ func timescaleSetupStatements(tables []timescaleHypertable) []string {
 	return statements
 }
 
+// timescaleSetupCurrent reports whether the extension is installed and every
+// configured table is already a hypertable in the current schema, in which
+// case CREATE EXTENSION IF NOT EXISTS and create_hypertable(...,
+// if_not_exists => TRUE) would both do nothing. It reads pg_extension, then,
+// only when the extension exists (its views do not exist otherwise),
+// timescaledb_information.hypertables. Unverified against a live TimescaleDB:
+// the integration database has no TimescaleDB, so only the decision
+// (timescaleSetupNeeded) is tested.
+func (s *SQLiteStore) timescaleSetupCurrent() (bool, error) {
+	var installed bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')`).Scan(&installed); err != nil {
+		return false, err
+	}
+	if !installed {
+		return false, nil
+	}
+	rows, err := s.db.Query(`SELECT hypertable_name FROM timescaledb_information.hypertables WHERE hypertable_schema = current_schema()`)
+	if err != nil {
+		return false, err
+	}
+	hypertables := map[string]bool{}
+	if err := collectRows(rows, func(rows *sql.Rows) error {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		hypertables[name] = true
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return !timescaleSetupNeeded(installed, hypertables, timescaleHypertables), nil
+}
+
+// timescaleSetupNeeded is the decision timescaleSetupCurrent makes: setup
+// runs unless the extension is installed and every configured table is a
+// hypertable. create_hypertable's if_not_exists tests the table alone, so a
+// table already listed needs nothing.
+func timescaleSetupNeeded(installed bool, hypertables map[string]bool, configured []timescaleHypertable) bool {
+	if !installed {
+		return true
+	}
+	for _, table := range configured {
+		if !hypertables[table.table] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *SQLiteStore) applyTimescaleDB() error {
 	if !s.timescaleDB || s.db == nil || s.db.dialect != storeDialectPostgres {
+		return nil
+	}
+	current, err := s.timescaleSetupCurrent()
+	if err != nil {
+		return fmt.Errorf("inspect TimescaleDB setup: %w", err)
+	}
+	if current {
 		return nil
 	}
 	for _, stmt := range timescaleSetupStatements(timescaleHypertables) {
@@ -2849,10 +3073,50 @@ func (s *SQLiteStore) applyTimescaleDB() error {
 	return nil
 }
 
+// ensurePostgresImportArtifactSizeBigint widens bruno_source_artifacts.size_bytes,
+// which releases before the BIGINT rewrite created as int4. The catalog guard
+// keeps a restart from taking an ACCESS EXCLUSIVE lock once it is BIGINT.
+func (s *SQLiteStore) ensurePostgresImportArtifactSizeBigint() error {
+	if s.db.dialect != storeDialectPostgres {
+		return nil
+	}
+	column, err := s.bootColumn("bruno_source_artifacts", "size_bytes")
+	if err != nil {
+		return fmt.Errorf("migrate import artifact size to BIGINT: %w", err)
+	}
+	if column != nil && column.Type == "bigint" {
+		return nil
+	}
+	if err := s.execSchemaDDL("bruno_source_artifacts", `ALTER TABLE bruno_source_artifacts ALTER COLUMN size_bytes TYPE BIGINT`); err != nil {
+		return fmt.Errorf("migrate import artifact size to BIGINT: %w", err)
+	}
+	s.schemaChanged()
+	return nil
+}
+
+// applyOptionalSchemaMigrations adds every column the catalog lacks. Each
+// migration's name is table.column (TestColumnMigrationNamesMatchTheirStatements).
+// The duplicate-column error is still tolerated, for a column another
+// replica added between the catalog read and the ALTER.
 func (s *SQLiteStore) applyOptionalSchemaMigrations(migrations []optionalSchemaMigration) error {
 	for _, migration := range migrations {
-		if _, err := s.db.Exec(migration.statement(s.db.dialect)); err != nil && !isDuplicateColumnErr(err) {
+		table, column, ok := strings.Cut(migration.name, ".")
+		if ok {
+			exists, err := s.bootHasColumn(table, column)
+			if err != nil {
+				return fmt.Errorf("failed to apply schema migration %s: %w", migration.name, err)
+			}
+			if exists {
+				continue
+			}
+		}
+		if err := s.execSchemaDDL(table, migration.statement(s.db.dialect)); err != nil && !isDuplicateColumnErr(err) {
 			return fmt.Errorf("failed to apply schema migration %s: %w", migration.name, err)
+		}
+		if ok {
+			s.noteColumnAdded(table, column)
+		} else {
+			s.schemaChanged()
 		}
 	}
 	return nil
@@ -2882,9 +3146,19 @@ func (s *SQLiteStore) ensurePostgresSchedulerLeaseGenerationBigint() error {
 	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
 		return nil
 	}
+	if s.boot != nil {
+		column, err := s.bootColumn("scheduler_leases", "generation")
+		if err != nil {
+			return fmt.Errorf("migrate scheduler lease generation to BIGINT: %w", err)
+		}
+		if column != nil && column.Type == "bigint" {
+			return nil
+		}
+	}
 	if _, err := s.db.Exec(postgresSchedulerLeaseGenerationBigintMigration); err != nil {
 		return fmt.Errorf("migrate scheduler lease generation to BIGINT: %w", err)
 	}
+	s.schemaChanged()
 	return nil
 }
 
@@ -2929,10 +3203,38 @@ func (s *SQLiteStore) ensurePostgresMonitorTimestamptz() error {
 	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
 		return nil
 	}
+	if s.boot != nil {
+		catalog, err := s.bootCatalogWithAttributes()
+		if err != nil {
+			return fmt.Errorf("migrate monitor connection and quota times to TIMESTAMPTZ: %w", err)
+		}
+		if !catalogHasColumnOfType(catalog, "timestamp without time zone",
+			"prometheus_connections", "appdynamics_quota_pools", "appdynamics_quota_leases") {
+			return nil
+		}
+	}
 	if _, err := s.db.Exec(postgresMonitorTimestamptzMigration); err != nil {
 		return fmt.Errorf("migrate monitor connection and quota times to TIMESTAMPTZ: %w", err)
 	}
+	s.schemaChanged()
 	return nil
+}
+
+// catalogHasColumnOfType reports whether any named table has a column whose
+// information_schema data_type is dataType.
+func catalogHasColumnOfType(catalog *SchemaCatalog, dataType string, tables ...string) bool {
+	for _, name := range tables {
+		table := catalog.Table(name)
+		if table == nil {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.Type == dataType {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isDuplicateColumnErr(err error) bool {
@@ -2941,6 +3243,24 @@ func isDuplicateColumnErr(err error) bool {
 }
 
 func (s *SQLiteStore) ensureDefaultDomainHierarchy() error {
+	// Each insert below is INSERT OR IGNORE by primary key; when all three
+	// rows and the default project exist, every one of them (and the default
+	// project's insert in ensureDefaultProject) is a no-op, so one read
+	// replaces the four writes.
+	var present bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM domains WHERE id = ?)
+		AND EXISTS (SELECT 1 FROM application_repositories WHERE id = ?)
+		AND EXISTS (SELECT 1 FROM repository_categories WHERE id = ?)
+		AND EXISTS (SELECT 1 FROM projects WHERE id = ?)`,
+		DefaultDomainID, DefaultApplicationRepositoryID, DefaultRepositoryCategoryID, DefaultProjectID).Scan(&present); err != nil {
+		return fmt.Errorf("inspect default domain hierarchy: %w", err)
+	}
+	if s.boot != nil {
+		s.boot.defaultHierarchyPresent = present
+	}
+	if present {
+		return nil
+	}
 	now := time.Now()
 	if _, err := s.db.Exec(`INSERT OR IGNORE INTO domains (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, DefaultDomainID, "Default Domain", "Default migrated APEX Load domain.", now, now); err != nil {
 		return fmt.Errorf("failed to create default domain: %w", err)
@@ -2955,10 +3275,22 @@ func (s *SQLiteStore) ensureDefaultDomainHierarchy() error {
 }
 
 func (s *SQLiteStore) ensureDefaultProject() error {
-	now := time.Now()
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO projects (id, domain_id, category_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, DefaultProjectID, DefaultDomainID, DefaultRepositoryCategoryID, "Unassigned", now, now); err != nil {
-		return fmt.Errorf("failed to create default project: %w", err)
+	if s.boot == nil || !s.boot.defaultHierarchyPresent {
+		now := time.Now()
+		if _, err := s.db.Exec(`INSERT OR IGNORE INTO projects (id, domain_id, category_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, DefaultProjectID, DefaultDomainID, DefaultRepositoryCategoryID, "Unassigned", now, now); err != nil {
+			return fmt.Errorf("failed to create default project: %w", err)
+		}
 	}
+	// The six scope backfills run once per database (init's step 33): every
+	// writer normalizes these columns before it stores them. saveProject and
+	// UpdateProjectIfUnchanged (sqlite_projects.go) normalize the domain and
+	// category; every scripts, applications, tests and shared_data_pools
+	// insert passes its project through normalizeProjectID (or rejects an
+	// empty one), and no UPDATE sets those project_id columns.
+	return s.runSchemaBackfillOnce(backfillDefaultProjectScopes, s.backfillDefaultProjectScopes)
+}
+
+func (s *SQLiteStore) backfillDefaultProjectScopes() error {
 	if _, err := s.db.Exec(`UPDATE projects SET domain_id = ? WHERE domain_id IS NULL OR domain_id = ''`, DefaultDomainID); err != nil {
 		return fmt.Errorf("failed to backfill project domain ids: %w", err)
 	}
@@ -3079,6 +3411,33 @@ func (s *SQLiteStore) ensureLegacyApplication() error {
 		}
 	}
 
+	// The per-project hierarchy, the test application/release repoint and
+	// the release project backfill run once per database (init's step 34):
+	// CreateProjectWithLegacyHierarchy provisions a new project's hierarchy
+	// in its own transaction, every test write ensures it and normalizes the
+	// application and release (prepareTestSaveArgs), the legacy application
+	// and release cannot be deleted or archived, and every release insert
+	// sets project_id. The legacy-scenario repair below stays unconditional:
+	// a scripts-only run is stored without a scenario, and renaming a
+	// legacy- scenario changes the identifier its runs must be re-keyed to.
+	hierarchyPending := s.schemaBackfillPending(backfillLegacyProjectHierarchy)
+	if hierarchyPending {
+		if err := s.ensureLegacyProjectHierarchiesTx(tx); err != nil {
+			return err
+		}
+	}
+	if err := s.ensureLegacyScenariosTx(tx); err != nil {
+		return err
+	}
+	if hierarchyPending {
+		if err := s.recordSchemaBackfill(tx, backfillLegacyProjectHierarchy); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *SQLiteStore) ensureLegacyProjectHierarchiesTx(tx *storeTx) error {
 	now := time.Now()
 	projectRows, err := tx.Query(`SELECT id FROM projects ORDER BY id`)
 	if err != nil {
@@ -3124,10 +3483,7 @@ func (s *SQLiteStore) ensureLegacyApplication() error {
 	if _, err := tx.Exec(`UPDATE releases SET project_id = COALESCE((SELECT project_id FROM applications WHERE applications.id = releases.application_id), ?) WHERE project_id IS NULL OR project_id = ''`, DefaultProjectID); err != nil {
 		return fmt.Errorf("failed to backfill release project ids: %w", err)
 	}
-	if err := s.ensureLegacyScenariosTx(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 type legacyScenarioCandidate struct {
