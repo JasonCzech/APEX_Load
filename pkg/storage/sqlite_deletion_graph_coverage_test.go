@@ -40,21 +40,9 @@ var manuallyDeletedProjectTables = stringSet(
 	"project_live_table_journal", "project_live_table_operator_receipts",
 )
 
-// Cleanup jobs and audit history intentionally outlive their owner. The former
-// finish physical archive deletion; the latter are immutable governance
-// evidence. A declaration here is therefore a reviewed retention decision, not
-// an omission from deleteProjectGraphTx.
-var retainedAfterProjectDeletionTables = stringSet(
-	"replay_artifact_receipts",  // Exact-generation cleanup and unknown writers outlive their project.
-	"analysis_upload_writers",   // Exact upload owners survive project deletion.
-	"analysis_attempt_journal",  // Exact writer/publication proof survives project deletion.
-	"object_activity_events",    // Safe activity history follows audit retention independently of project deletion.
-	"analysis_cleanup_jobs",     // Physical analytics cleanup must outlive project metadata.
-	"pod_capacity_reservations", // Only generator-confirmed drainage or incarnation fencing releases capacity.
-	"run_evidence_receipts",     // Tombstoned receipts outlive the run so a late evidence upload is refused.
-	"deleted_test_identities",   // Written by the delete itself so a deleted run's ID never moves to another project.
-	"archive_cleanup_jobs", "archive_version_cleanup_jobs", "audit_events", "capacity_instance_intents", "replay_session_leases",
-)
+// retainedAfterProjectDeletionTables and retainedAfterTestDeletionTables
+// live in orphan_audit_policy.go: the orphan audit (WP4.4) skips the same
+// tables, so the reviewed retention decisions have one declaration.
 
 // Test deletion either removes these rows or clears their test reference in
 // deleteTestGraphTx. app_settings is key-owned rather than column-owned and is
@@ -68,25 +56,9 @@ var manuallyHandledTestTables = stringSet(
 	"live_tables", "run_rendezvous",
 )
 
-var retainedAfterTestDeletionTables = stringSet(
-	"project_live_table_attachments", // Detached bounded retry tombstones are reconciled by the project service.
-	"pod_capacity_reservations",      // Reconciler also drains claims whose test record has been deleted.
-	"run_evidence_receipts",          // Tombstoned in deleteTestGraphTx; they outlive the run so a late upload is refused.
-	"deleted_test_identities",        // Written by deleteTestGraphTx so a deleted run's ID never moves to another project.
-	"archive_cleanup_jobs", "archive_version_cleanup_jobs", "capacity_instance_intents",
-)
-
 var detachedFromTestTables = stringSet(
 	"capacity_reservations", "scenario_schedule_occurrences", "scenario_schedules",
 )
-
-func stringSet(values ...string) map[string]struct{} {
-	set := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		set[value] = struct{}{}
-	}
-	return set
-}
 
 type deletionOwnership struct {
 	table    string

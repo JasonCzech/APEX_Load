@@ -438386,7 +438386,7 @@ paths:
   /api/v1/system/database/capabilities:
     get:
       summary: Get Database Browser Capabilities
-      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
       operationId: handleGetDatabaseBrowserCapabilities
       responses:
         "200":
@@ -438442,14 +438442,163 @@ paths:
                 error: Insufficient permissions for this operation.
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
       tags:
         - System
       x-handler: handleGetDatabaseBrowserCapabilities
+  /api/v1/system/database/orphans:
+    get:
+      summary: Get Database Orphan Audit
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
+      operationId: handleGetDatabaseOrphanAudit
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
+      tags:
+        - System
+      x-handler: handleGetDatabaseOrphanAudit
+  /api/v1/system/database/orphans/repair:
+    post:
+      summary: Repair Database Orphans
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
+      operationId: handleRepairDatabaseOrphans
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                batch_size:
+                  type: integer
+                  format: int64
+                dry_run:
+                  type: boolean
+                  nullable: true
+                reference:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
+      tags:
+        - System
+      x-handler: handleRepairDatabaseOrphans
   /api/v1/system/database/tables:
     get:
       summary: List Database Tables
-      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
       operationId: handleListDatabaseTables
       responses:
         "200":
@@ -438476,14 +438625,14 @@ paths:
                 error: Insufficient permissions for this operation.
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
       tags:
         - System
       x-handler: handleListDatabaseTables
   /api/v1/system/database/tables/{table}/rows:
     get:
       summary: List Database Table Rows
-      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
       operationId: handleListDatabaseTableRows
       responses:
         "200":
@@ -438516,7 +438665,7 @@ paths:
                 error: Insufficient permissions for this operation.
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
       parameters:
         - name: table
           in: path
@@ -438560,7 +438709,7 @@ paths:
   /api/v1/system/database/tables/{table}/rows/{key}:
     get:
       summary: Get Database Table Row
-      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service accounts refused'
       operationId: handleGetDatabaseTableRow
       responses:
         "200":
@@ -438587,7 +438736,7 @@ paths:
                 error: Insufficient permissions for this operation.
         default:
           description: Additional handler-defined response.
-      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service accounts refused'
       parameters:
         - name: table
           in: path

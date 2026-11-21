@@ -229,6 +229,48 @@ to related rows.
   the filter column but not the filter value. If the audit trail cannot be written,
   the rows are withheld.
 
+### Orphan audit
+
+Some references between the controller's tables are not enforced by the database. The
+orphan audit counts rows whose reference names a row that no longer exists, plus facts
+stored twice that must agree. It is read-only and reports each check's count and up to
+five sample row IDs. The facts stored twice (checks named `fact:...`, all report only):
+
+- A release's project and its application's project.
+- A run's capacity booking, from both sides: the run's timeslot is bound to that run,
+  and the booking's bound run points back at it.
+- A data pool's stored row count and its actual number of rows.
+- A scenario schedule occurrence's scenario and project, and those of its schedule.
+- An execution plan schedule occurrence's plan and project, and those of its schedule.
+- A run's Grafana panel snapshot's project, and the run's project.
+- A run's live table's project, and the run's project.
+
+A blank project is the default project on both sides of a comparison.
+
+- **At startup.** Two minutes after the controller starts, the execution leader runs
+  the audit once in the background and logs one warning per check that found rows.
+  It never delays or blocks startup. Set `APEXLOAD_ORPHAN_AUDIT_BOOT_DELAY` to another
+  duration, or to `off`.
+- **On demand.** System administrators read the findings with
+  `GET /api/v1/system/database/orphans`. Each read is recorded in the
+  [governance audit](#/access?setting=audit) as `system.database.orphan_audit`; if the
+  audit trail cannot be written, the findings are withheld. Service-account keys are
+  refused.
+- **What counts.** A blank `project_id` is the legacy spelling of the default project
+  and never counts. Some rows are expected to dangle and are not checked: rows kept
+  after their project or run is deleted, and released monitoring leases whose poll was
+  pruned.
+- **Repair.** `POST /api/v1/system/database/orphans/repair` with a check name
+  (`table.column`) applies that reference's recorded policy: delete the orphaned rows or
+  clear the reference. It is a dry run unless the body sets `"dry_run": false`, changes
+  at most one batch per call in one transaction, is recorded in the
+  [governance audit](#/access?setting=audit) as `system.database.orphan_repair`, and
+  refuses service-account keys. Deleting a live table also deletes its journal and
+  finalization; clearing a pointer also advances the row's revision. A generator's pool
+  pointer can be cleared only after its `fleet_pool_members.pool_id` rows are repaired,
+  because startup copies the member row back into the pointer. References whose rows hold user work, history or track
+  of external resources are report only; fix those by hand.
+
 ### Governance
 
 Policy is grouped by task: [Schedule defaults](#/settings?setting=scheduling),

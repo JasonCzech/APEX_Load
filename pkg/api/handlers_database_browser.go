@@ -32,19 +32,27 @@ const (
 var databaseBrowserAPIRouteCatalog = apiRouteCatalog{
 	Domain: "system-database-browser",
 	Routes: []apiRouteSpec{
-		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/capabilities", "handleGetDatabaseBrowserCapabilities", systemAdminAccess(), func(s *Server) http.Handler {
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/capabilities", "handleGetDatabaseBrowserCapabilities", databaseBrowserAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetDatabaseBrowserCapabilities)
 		}),
-		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables", "handleListDatabaseTables", systemAdminAccess(), func(s *Server) http.Handler {
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables", "handleListDatabaseTables", databaseBrowserAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleListDatabaseTables)
 		}),
-		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables/{table}/rows", "handleListDatabaseTableRows", systemAdminAccess(), func(s *Server) http.Handler {
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables/{table}/rows", "handleListDatabaseTableRows", databaseBrowserAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleListDatabaseTableRows)
 		}),
-		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables/{table}/rows/{key}", "handleGetDatabaseTableRow", systemAdminAccess(), func(s *Server) http.Handler {
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/database/tables/{table}/rows/{key}", "handleGetDatabaseTableRow", databaseBrowserAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetDatabaseTableRow)
 		}),
 	},
+}
+
+// databaseBrowserAccess admits system administrators and refuses every
+// service account at the middleware (the handlers refuse them too, and also
+// catch a dev-mode key): browsing is for a person, and the audit trail names
+// that person.
+func databaseBrowserAccess() accessRequirement {
+	return accessRequirement{GlobalRoles: []string{RoleSystemAdmin}, RefuseServiceAccounts: true}
 }
 
 // DatabaseBrowserCapabilities tells the dashboard whether the browser is on.
@@ -78,6 +86,12 @@ func (s *Server) databaseBrowser() (storage.TableBrowser, string) {
 // account is resolved into the context, so a presented key that belongs to a
 // service account is looked up the way the audit trail would name it.
 func (s *Server) refuseDatabaseBrowseServiceAccount(w http.ResponseWriter, r *http.Request) bool {
+	return s.refuseServiceAccountRequest(w, r, "service accounts cannot use the database browser")
+}
+
+// refuseServiceAccountRequest writes 403 with message when the request is
+// authenticated by a service account (see refuseDatabaseBrowseServiceAccount).
+func (s *Server) refuseServiceAccountRequest(w http.ResponseWriter, r *http.Request, message string) bool {
 	_, refused := AuthenticatedServiceAccountFromContext(r.Context())
 	// Outside the dev mode the auth middleware has already resolved any key.
 	if !refused && s.store != nil && isAuthBypassMode(s.authSettingsForRequest().Mode) {
@@ -87,7 +101,7 @@ func (s *Server) refuseDatabaseBrowseServiceAccount(w http.ResponseWriter, r *ht
 		}
 	}
 	if refused {
-		writeError(w, http.StatusForbidden, "service accounts cannot use the database browser")
+		writeError(w, http.StatusForbidden, message)
 	}
 	return refused
 }

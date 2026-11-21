@@ -1786,29 +1786,40 @@ func scanUser(scanner userScanner) (*User, error) {
 }
 
 func (s *SQLiteStore) SaveAuditEvent(event *AuditEvent) error {
-	if event == nil {
-		return fmt.Errorf("audit event is required")
-	}
-	detailsJSON, err := json.Marshal(event.Details)
+	query, args, err := auditEventInsert(event)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO audit_events (id, action, actor_type, actor_subject, actor_display_name, project_id, domain_id, resource_type, resource_id, status, details_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		event.ID,
-		event.Action,
-		event.ActorType,
-		event.ActorSubject,
-		event.ActorDisplayName,
-		event.ProjectID,
-		event.DomainID,
-		event.ResourceType,
-		event.ResourceID,
-		event.Status,
-		string(detailsJSON),
-		event.CreatedAt,
-	)
+	_, err = s.db.Exec(query, args...)
 	return err
+}
+
+// auditEventInsert is the statement and arguments that store one audit event,
+// shared by SaveAuditEvent and writers that record the event inside their own
+// transaction (RepairOrphans).
+func auditEventInsert(event *AuditEvent) (string, []any, error) {
+	if event == nil {
+		return "", nil, fmt.Errorf("audit event is required")
+	}
+	detailsJSON, err := json.Marshal(event.Details)
+	if err != nil {
+		return "", nil, err
+	}
+	return `INSERT INTO audit_events (id, action, actor_type, actor_subject, actor_display_name, project_id, domain_id, resource_type, resource_id, status, details_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, []any{
+			event.ID,
+			event.Action,
+			event.ActorType,
+			event.ActorSubject,
+			event.ActorDisplayName,
+			event.ProjectID,
+			event.DomainID,
+			event.ResourceType,
+			event.ResourceID,
+			event.Status,
+			string(detailsJSON),
+			event.CreatedAt,
+		}, nil
 }
 
 // DeleteAuditEventsBefore prunes the object activity timeline and the audit log

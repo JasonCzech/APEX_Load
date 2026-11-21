@@ -199,7 +199,6 @@ var LogicalRefs = map[ColumnRef]string{
 	{"run_monitor_batches", "management_poll_id"}:            "monitor_management_polls",
 	{"run_monitor_jobs", "collector_id"}:                     "monitoring_collectors",
 	{"run_monitor_jobs", "source_id"}:                        "monitor_sources",
-	{"runtime_secret_provisioning_attempts", "test_id"}:      "tests",
 	{"scenario_data_pool_bindings", "project_table_id"}:      "project_live_tables",
 	{"scenario_drafts", "scenario_id"}:                       "scenarios",
 	{"scenario_schedule_approvals", "scenario_id"}:           "scenarios",

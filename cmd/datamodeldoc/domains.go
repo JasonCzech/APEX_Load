@@ -65,6 +65,10 @@ var polymorphicRefs = map[columnRef]bool{
 	{"user_role_bindings", "scope_id"}:             true,
 	{"analysis_cleanup_jobs", "resource_id"}:       true,
 	{"feature_evaluation_jobs", "subject_id"}:      true,
+	// resource_type says what test_id holds: a run ID (test), a scenario ID
+	// (scenario) or a retirement token (scenario_retirement). The journal is
+	// written before the run exists.
+	{"runtime_secret_provisioning_attempts", "test_id"}: true,
 }
 
 // quietHubs are referenced from nearly every domain. Their edges are drawn only
