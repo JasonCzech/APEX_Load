@@ -39,6 +39,15 @@ var (
 		"start_time", "started_at", "end_time", "pending_since", "paused_at", "error",
 		"created_by_subject", "created_by_display_name", "started_by_subject", "started_by_display_name",
 		"stopped_by_subject", "stopped_by_display_name", "groups_json", "initial_provenance_json",
+		"application_id", "release_id",
+	}}
+	// applicationsTable and releasesTable hold each seeded project's legacy
+	// application and release (legacyHierarchy).
+	applicationsTable = table{"applications", []string{
+		"id", "project_id", "name", "created_at", "updated_at",
+	}}
+	releasesTable = table{"releases", []string{
+		"id", "application_id", "project_id", "group_id", "name", "created_at", "updated_at",
 	}}
 	intervalsTable = table{"test_interval_summaries", []string{
 		"test_id", "schema_version", "timestamp", "active_vusers", "tps", "avg_response_ms", "error_pct",

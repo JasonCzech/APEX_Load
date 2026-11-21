@@ -29,6 +29,12 @@ type sqlStore struct {
 	historyTrims historyTrimCounters
 	// historyFinishers runs the end-of-run trims; Close waits for them.
 	historyFinishers historyFinishers
+	// onlineSchema builds, after a PostgreSQL start, the index changes init()
+	// left to it; Close stops it (schema_online_indexes.go).
+	onlineSchema onlineSchemaBuilder
+	// connectionOptions are the PostgreSQL options the store was opened
+	// with; the online builder opens its own session with them.
+	connectionOptions StoreConnectionOptions
 	// browse caches the table structure the admin database browser reads
 	// (table_browser.go).
 	browse browseCatalogCache
@@ -353,10 +359,13 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 		TimescaleDBEnabled: timescaleDB,
 		DSN:                databaseURL,
 	})
+	s.connectionOptions = options
 	if err := s.initializePostgres(options.InitializationTimeout); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	// After initializePostgres returned: its session and lock are released.
+	s.startOnlineSchemaBuilder()
 	return &PostgresStore{SQLiteStore: s}, nil
 }
 
@@ -875,6 +884,7 @@ func sqlBool(value any) bool {
 }
 
 func (s *SQLiteStore) Close() error {
+	s.onlineSchema.close()
 	s.historyFinishers.close()
 	return s.db.Close()
 }

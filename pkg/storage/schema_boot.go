@@ -43,6 +43,9 @@ type schemaBootState struct {
 	tablesNoted bool
 	// indexTables maps every index name in the catalog to its table.
 	indexTables map[string]string
+	// createdTables holds the tables this init() created. They are empty, so
+	// their online indexes are built in init() (schema_online_indexes.go).
+	createdTables map[string]bool
 	// backfills holds the completed markers; nil until the table is read.
 	backfills map[string]bool
 	repair    bool
@@ -56,7 +59,7 @@ type schemaBootState struct {
 const schemaRepairEnv = "APEXLOAD_SCHEMA_REPAIR"
 
 func (s *SQLiteStore) beginSchemaBoot() {
-	s.boot = &schemaBootState{repair: envBool(schemaRepairEnv)}
+	s.boot = &schemaBootState{repair: envBool(schemaRepairEnv), createdTables: map[string]bool{}}
 	if s.boot.repair {
 		slog.Warn("schema repair mode: every one-time schema backfill runs again on this start", "env", schemaRepairEnv)
 	}
@@ -239,6 +242,9 @@ func (s *SQLiteStore) execSchemaObjectIfMissing(statement string) error {
 			return err
 		}
 		s.noteTableCreated(table)
+		if s.boot != nil {
+			s.boot.createdTables[table] = true
+		}
 		return nil
 	}
 	if match := createIndexIfNotExistsPattern.FindStringSubmatch(statement); match != nil {

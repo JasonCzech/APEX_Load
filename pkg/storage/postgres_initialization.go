@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -77,8 +78,20 @@ func (s *SQLiteStore) withPostgresInitializationLock(ctx context.Context, initia
 		return fmt.Errorf("set PostgreSQL initialization lock_timeout: %w", err)
 	}
 	s.db.initializationConn = conn
+	if hook := postgresInitSessionTestHook.Load(); hook != nil {
+		var pid int
+		if err := observedQueryRowContext(ctx, conn, storeDialectPostgres, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return err
+		}
+		(*hook)(pid)
+	}
 	return initialize()
 }
+
+// postgresInitSessionTestHook, when set, receives the backend pid of the
+// session that holds the initialization lock. Tests use it to prove a later
+// step runs after that session is gone; production never sets it.
+var postgresInitSessionTestHook atomic.Pointer[func(pid int)]
 
 // logPostgresInitializationLockWait logs every postgresInitLockWaitLogInterval
 // until done is closed or ctx ends.

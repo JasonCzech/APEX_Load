@@ -89,6 +89,11 @@ type CatalogIndex struct {
 	// Predicate is the partial-index WHERE clause in the dialect's own text.
 	Predicate string
 	Origin    string
+	// Invalid marks a PostgreSQL index whose pg_index.indisvalid is false: a
+	// CREATE INDEX CONCURRENTLY that failed or was cancelled leaves one
+	// behind. The planner never uses it; the online builder drops and
+	// rebuilds it (schema_online_indexes.go). Always false on SQLite.
+	Invalid bool
 }
 
 // Table returns the named table, or nil.
@@ -654,7 +659,7 @@ func loadPostgresConstraints(ctx context.Context, db catalogQuerier, catalog *Sc
 func loadPostgresIndexes(ctx context.Context, db catalogQuerier, catalog *SchemaCatalog) error {
 	rows, err := db.QueryContext(ctx, `SELECT t.relname, i.relname, x.indisunique, x.indpred IS NOT NULL,
 			x.indexprs IS NOT NULL, COALESCE(pg_catalog.pg_get_expr(x.indpred, x.indrelid), ''),
-			COALESCE(k.contype::text, ''), key_column.attnum, COALESCE(a.attname, ''),
+			COALESCE(k.contype::text, ''), NOT x.indisvalid, key_column.attnum, COALESCE(a.attname, ''),
 			(x.indoption[key_column.position::int - 1] & 1) = 1,
 			CASE WHEN key_column.attnum = 0 THEN pg_catalog.pg_get_indexdef(x.indexrelid, key_column.position::int, true) ELSE '' END
 		FROM pg_catalog.pg_index x
@@ -673,10 +678,10 @@ func loadPostgresIndexes(ctx context.Context, db catalogQuerier, catalog *Schema
 	return collectRows(rows, func(rows *sql.Rows) error {
 		var (
 			tableName, name, predicate, constraintKind, column, keyExpression string
-			unique, partial, expression, descending                           bool
+			unique, partial, expression, descending, invalid                  bool
 			attnum                                                            int
 		)
-		if err := rows.Scan(&tableName, &name, &unique, &partial, &expression, &predicate, &constraintKind, &attnum, &column,
+		if err := rows.Scan(&tableName, &name, &unique, &partial, &expression, &predicate, &constraintKind, &invalid, &attnum, &column,
 			&descending, &keyExpression); err != nil {
 			return err
 		}
@@ -687,7 +692,7 @@ func loadPostgresIndexes(ctx context.Context, db catalogQuerier, catalog *Schema
 		key := tableName + "\x00" + name
 		position, ok := positions[key]
 		if !ok {
-			index := CatalogIndex{Name: name, Unique: unique, Partial: partial, Expression: expression, Predicate: predicate}
+			index := CatalogIndex{Name: name, Unique: unique, Partial: partial, Expression: expression, Predicate: predicate, Invalid: invalid}
 			switch constraintKind {
 			case "p":
 				index.Origin = CatalogIndexOriginPrimaryKey

@@ -164,8 +164,23 @@ func assertFreshSchemaMatchesFixture(t *testing.T, store *SQLiteStore) {
 	for _, key := range quietBootNewObjects[store.db.dialect] {
 		added[key] = true
 	}
+	// The index wave (Phase 2) adds its indexes and retires the dead and
+	// duplicate ones; everything else must still match the pre-Phase-1 build.
+	for _, index := range schemaIndexWave {
+		added["index:"+index.name] = true
+	}
+	retired := map[string]bool{}
+	for _, index := range schemaDroppedIndexes {
+		retired["index:"+index.name] = true
+	}
 	var differences []string
 	for key, want := range fixture.Objects {
+		if retired[key] {
+			if _, ok := snapshot.Objects[key]; ok {
+				differences = append(differences, "retired object still present "+key)
+			}
+			continue
+		}
 		if got, ok := snapshot.Objects[key]; !ok {
 			differences = append(differences, "missing "+key)
 		} else if got != want {

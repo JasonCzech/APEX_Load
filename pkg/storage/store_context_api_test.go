@@ -150,9 +150,14 @@ var dialectWrapperBypassExemptions = map[string]string{
 //	                           (authConnMutationTx and its transaction control).
 //	postgres_initialization.go — the advisory lock on the pinned PostgreSQL
 //	                           initialization session (PostgreSQL-native SQL).
+//	schema_online_indexes.go — the PostgreSQL-only online index builder's own
+//	                           session: its try-lock, catalog probes and
+//	                           CONCURRENTLY statements (native SQL; the index
+//	                           DDL is rewritten by onlineIndexCreateStatement).
 var observedHelperCallers = map[string]string{
 	"sqlite_auth.go":             "SQLite-only pinned auth connection",
 	"postgres_initialization.go": "PostgreSQL-native initialization lock",
+	"schema_online_indexes.go":   "PostgreSQL-native online index builder session",
 }
 
 // restrictedStoreDBMethods maps storeDB methods that skip rewriteSQL to the

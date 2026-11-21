@@ -25,7 +25,7 @@ func openBareSchema(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	for _, spec := range []table{projectsTable, scriptsTable, scenariosTable, scenarioScriptsTable, testsTable, intervalsTable, auditEventsTable} {
+	for _, spec := range []table{projectsTable, applicationsTable, releasesTable, scriptsTable, scenariosTable, scenarioScriptsTable, testsTable, intervalsTable, auditEventsTable} {
 		columns := make([]string, len(spec.columns))
 		for i, column := range spec.columns {
 			switch column {
@@ -170,6 +170,57 @@ func TestVictimsAreUniqueAndUncounted(t *testing.T) {
 	}
 }
 
+// TestSeedWritesTheLegacyHierarchy: every seeded project has its legacy
+// application and release, and every seeded run carries them, as the store's
+// pre-Phase-1 boot backfill left the baseline fixture; victim runs carry
+// none, as in the baseline.
+func TestSeedWritesTheLegacyHierarchy(t *testing.T) {
+	// Values computed independently of legacyHierarchy (SHA-1 of the id);
+	// the default project and a blank id keep the unsuffixed ids.
+	for id, want := range map[string][2]string{
+		"project-1":  {"legacy-abb8c4342af6", "legacy-imported-abb8c4342af6"},
+		"unassigned": {"legacy", "legacy-imported"},
+		"":           {"legacy", "legacy-imported"},
+	} {
+		if app, rel := legacyHierarchy(id); app != want[0] || rel != want[1] {
+			t.Errorf("legacyHierarchy(%q) = %q, %q; want %q, %q", id, app, rel, want[0], want[1])
+		}
+	}
+	f, db := seedBare(t)
+	if got := countRows(t, db, `SELECT COUNT(*) FROM applications`); got != f.Size.Projects {
+		t.Errorf("%d legacy applications for %d projects", got, f.Size.Projects)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM releases WHERE group_id = id`); got != f.Size.Projects {
+		t.Errorf("%d legacy releases (grouped on themselves) for %d projects", got, f.Size.Projects)
+	}
+	rows, err := db.Query(`SELECT project_id, application_id, release_id FROM tests`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	runs := 0
+	for rows.Next() {
+		var project, application, release string
+		if err := rows.Scan(&project, &application, &release); err != nil {
+			t.Fatal(err)
+		}
+		if app, rel := legacyHierarchy(project); application != app || release != rel {
+			t.Fatalf("run of %s carries %q/%q, want %q/%q", project, application, release, app, rel)
+		}
+		runs++
+	}
+	if runs != f.Size.Runs {
+		t.Fatalf("checked %d runs, want %d", runs, f.Size.Runs)
+	}
+	victim, err := f.InsertVictimRun(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM tests WHERE id = ? AND application_id IS NULL AND release_id IS NULL`, victim); got != 1 {
+		t.Error("a victim run carries a legacy hierarchy")
+	}
+}
+
 func TestTicksMoveForward(t *testing.T) {
 	f, db := seedBare(t)
 	previous := f.Running.LastIntervalAt
@@ -202,7 +253,7 @@ func TestInsertStatementsStayUnderParameterLimits(t *testing.T) {
 		t.Errorf("SQLite statement = %q", got)
 	}
 	for _, dialect := range []Dialect{SQLite, Postgres} {
-		for _, spec := range []table{projectsTable, scriptsTable, scenariosTable, scenarioScriptsTable, testsTable, intervalsTable, auditEventsTable} {
+		for _, spec := range []table{projectsTable, applicationsTable, releasesTable, scriptsTable, scenariosTable, scenarioScriptsTable, testsTable, intervalsTable, auditEventsTable} {
 			w := newBulkWriter(context.Background(), nil, dialect, spec)
 			if params := w.perBatch * len(spec.columns); params > dialect.maxParameters() {
 				t.Errorf("%s %s batch binds %d parameters, over %d", dialect, spec.name, params, dialect.maxParameters())

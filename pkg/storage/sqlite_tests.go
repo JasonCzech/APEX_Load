@@ -745,15 +745,33 @@ func (s *SQLiteStore) GetTest(id string) (*TestRecord, error) {
 	return s.GetTestContext(context.Background(), id)
 }
 
-// GetTestContext includes database pool waits in the caller deadline.
+// GetTestContext reads a run by its id or, failing that, by its ref key. It
+// includes database pool waits in the caller deadline.
+//
+// The lookup is one statement with two indexed probes: by id (the primary
+// key) and by ref key through the partial unique index idx_tests_ref_key,
+// whose predicate testRefKeyLookup repeats so both planners can use it. (The
+// `id = ? OR ref_key = ?` it replaces scanned the table on SQLite.) When one
+// string is both a run's id and another run's ref key, the id match wins;
+// before, either row could be returned. A blank id matches nothing.
 func (s *SQLiteStore) GetTestContext(ctx context.Context, id string) (*TestRecord, error) {
-	query := testSelectColumns() + ` FROM tests WHERE id = ? OR ref_key = ?`
-	test, err := scanTest(s.db.QueryRowContext(ctx, query, id, id))
+	test, err := scanTest(s.db.QueryRowContext(ctx, getTestByIDOrRefKeyQuery, id, id))
 	if err != nil {
 		return nil, err
 	}
 	return &test, nil
 }
+
+// getTestByIDOrRefKeyQuery picks the id match before the ref-key match, then
+// reads that run by primary key; the arguments are the id twice.
+var getTestByIDOrRefKeyQuery = testSelectColumns() + ` FROM tests WHERE id = (
+	SELECT candidate.id FROM (
+		SELECT 0 AS match_rank, id FROM tests WHERE id = ?
+		UNION ALL
+		SELECT 1 AS match_rank, id FROM tests WHERE ` + testRefKeyLookup + `
+	) candidate ORDER BY candidate.match_rank LIMIT 1)`
+
+const testRefKeyLookup = `ref_key = ? AND ref_key IS NOT NULL AND ref_key != ''`
 
 const testCapacityBindingReadBatchSize = 500
 

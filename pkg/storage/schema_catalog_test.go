@@ -59,11 +59,11 @@ func assertSchemaCatalogFacts(t *testing.T, catalog *SchemaCatalog) {
 
 	// Expression index: expression keys are empty, column keys keep their names.
 	tests := catalog.Table("tests")
-	if index := tests.Index("idx_tests_browser_baseline_inventory"); index == nil || !index.Expression ||
+	if index := tests.Index("idx_tests_browser_baseline_inventory_v2"); index == nil || !index.Expression ||
 		!slices.Equal(index.Columns, []string{"", "", "", "status", "id"}) || len(index.Expressions) != 5 ||
 		!strings.Contains(index.Expressions[0], "project_id") || !strings.Contains(index.Expressions[2], "scenario_id") ||
 		index.Expressions[3] != "" {
-		t.Errorf("idx_tests_browser_baseline_inventory = %+v", index)
+		t.Errorf("idx_tests_browser_baseline_inventory_v2 = %+v", index)
 	}
 
 	// Per-key sort direction.

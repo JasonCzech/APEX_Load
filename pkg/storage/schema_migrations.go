@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"strings"
@@ -126,6 +127,9 @@ var schemaReleases = []schemaRelease{
 	// Quiet boot: one-time backfills record schema_backfills markers.
 	{Version: 94, Name: "quiet-boot-backfill-markers", Fingerprint: "f30dc33b70436ff737104d4979a2a844eebd375bc16fafd00515d6cf2298085b"},
 	{Version: 95, Name: canonicalTestStatusPhase, Fingerprint: "1b49df389e0625ea869b90327d950474898fb92a9875312cfbbdf16300d563be"},
+	// Index wave: foreign-key and query indexes, some built online on
+	// PostgreSQL; dead and duplicate indexes dropped.
+	{Version: 96, Name: "index-wave", Fingerprint: "62b4a01a1ccf38b49ead71f970f4eb637cf1fe1aa846cfc9760655da55b7ab57"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets
@@ -156,6 +160,9 @@ type SchemaStatus struct {
 	AppliedVersion int                     `json:"applied_version"`
 	Applied        []SchemaMigrationRecord `json:"applied"`
 	Pending        []SchemaMigrationRecord `json:"pending"`
+	// PendingIndexes are the index changes the PostgreSQL online builder has
+	// not made yet (schema_online_indexes.go); always empty on SQLite.
+	PendingIndexes []SchemaPendingIndex `json:"pending_indexes"`
 }
 
 func currentSchemaRelease() schemaRelease {
@@ -185,6 +192,9 @@ func schemaConvergenceFingerprint() string {
 	}
 	for _, index := range schemaIndexes {
 		write("index", index.name, index.query)
+	}
+	for _, retired := range schemaDroppedIndexes {
+		write("dropped-index", retired.name, retired.table)
 	}
 	// These named phases mutate or constrain schema state outside the three SQL
 	// registries above. Names are intentionally fingerprinted so adding/removing
@@ -264,7 +274,7 @@ func (s *SQLiteStore) ensureSchemaMigrationLedger() error {
 	if err := s.execSchemaObjectIfMissing(schemaMigrationLedgerDDL); err != nil {
 		return fmt.Errorf("create schema migration ledger: %w", err)
 	}
-	status, err := s.SchemaStatus()
+	status, err := s.schemaLedgerStatus()
 	if err != nil {
 		return err
 	}
@@ -304,7 +314,7 @@ func (s *SQLiteStore) recordSchemaReleases() error {
 			return fmt.Errorf("record schema migration %d: %w", release.Version, err)
 		}
 	}
-	status, err := s.SchemaStatus()
+	status, err := s.schemaLedgerStatus()
 	if err != nil {
 		return err
 	}
@@ -320,8 +330,25 @@ func (s *SQLiteStore) recordSchemaReleases() error {
 	return nil
 }
 
-// SchemaStatus inspects the ordered migration ledger without mutating it.
+// SchemaStatus inspects the ordered migration ledger and, on PostgreSQL, the
+// index changes the online builder has still to make, without mutating
+// either.
 func (s *SQLiteStore) SchemaStatus() (SchemaStatus, error) {
+	status, err := s.schemaLedgerStatus()
+	if err != nil {
+		return status, err
+	}
+	pending, err := s.pendingSchemaIndexes(context.Background())
+	if err != nil {
+		return status, err
+	}
+	status.PendingIndexes = pending
+	return status, nil
+}
+
+// schemaLedgerStatus is SchemaStatus without the index check: init() reads the
+// ledger before the indexes exist.
+func (s *SQLiteStore) schemaLedgerStatus() (SchemaStatus, error) {
 	status := SchemaStatus{CurrentVersion: currentSchemaRelease().Version}
 	if s == nil || s.db == nil {
 		return status, fmt.Errorf("storage is not initialized")

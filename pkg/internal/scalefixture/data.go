@@ -2,7 +2,9 @@ package scalefixture
 
 import (
 	"context"
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -18,6 +20,7 @@ import (
 // store's writers would.
 const (
 	defaultDomainID             = "default"
+	defaultProjectID            = "unassigned"
 	defaultRepositoryCategoryID = "uncategorized"
 	intervalSchemaVersion       = "apexload.interval-summary.v8"
 	fixtureEnv                  = "local"
@@ -215,6 +218,35 @@ func buildLibrary(size Size, epoch time.Time) *library {
 	return lib
 }
 
+// legacyHierarchy is the legacy application and release the store gives a
+// project (storage.legacyApplicationID and legacyReleaseID, which this package
+// cannot import): "legacy" and "legacy-imported", suffixed with the first 12
+// hex digits of the SHA-1 of the project id. Before Phase 1 of the
+// data-model remediation the store's first open after the bulk load wrote
+// them into every seeded run (ensureLegacyProjectHierarchiesTx), and the
+// WP0.2 baseline was measured on that data. That backfill now runs once per
+// database, and the fixture's first open happens before the rows exist, so
+// the fixture writes what the backfill would have: the two rows per project
+// and the ids on every seeded run. Victim rows keep none, as in the
+// baseline, where they were written after the converging open.
+// TestScaleFixtureMatchesStoreLegacyHierarchy (pkg/storage) holds the two
+// derivations together.
+func legacyHierarchy(projectID string) (applicationID, releaseID string) {
+	// The default project (storage.DefaultProjectID; a blank id normalizes to
+	// it) keeps the unsuffixed ids, as storage.legacyApplicationID does.
+	if projectID == "" || projectID == defaultProjectID {
+		return "legacy", "legacy-imported"
+	}
+	sum := sha1.Sum([]byte(projectID))
+	suffix := "-" + hex.EncodeToString(sum[:])[:12]
+	return "legacy" + suffix, "legacy-imported" + suffix
+}
+
+// LegacyHierarchy exposes legacyHierarchy to the storage tests that check it.
+func LegacyHierarchy(projectID string) (applicationID, releaseID string) {
+	return legacyHierarchy(projectID)
+}
+
 func projectValues(p projectDef) []any {
 	return []any{p.id, defaultDomainID, defaultRepositoryCategoryID, p.name, `{"description":"scale fixture project"}`, p.createdAt, p.createdAt}
 }
@@ -230,9 +262,26 @@ func (f *Fixture) writeLibrary(ctx context.Context, lib *library) error {
 		scripts := newBulkWriter(ctx, tx, f.Dialect, scriptsTable)
 		scenarios := newBulkWriter(ctx, tx, f.Dialect, scenariosTable)
 		links := newBulkWriter(ctx, tx, f.Dialect, scenarioScriptsTable)
-		ordered := []*bulkWriter{projects, scripts, scenarios, links}
+		applications := newBulkWriter(ctx, tx, f.Dialect, applicationsTable)
+		releases := newBulkWriter(ctx, tx, f.Dialect, releasesTable)
+		ordered := []*bulkWriter{projects, applications, releases, scripts, scenarios, links}
 		// Flush in foreign-key order before the next table's rows go out.
 		if err := projects.flush(); err != nil {
+			return nil, err
+		}
+		for _, p := range lib.projects {
+			applicationID, releaseID := legacyHierarchy(p.id)
+			if err := applications.add(applicationID, p.id, "Legacy", p.createdAt, p.createdAt); err != nil {
+				return nil, err
+			}
+			if err := releases.add(releaseID, applicationID, p.id, releaseID, "Imported Legacy", p.createdAt, p.createdAt); err != nil {
+				return nil, err
+			}
+		}
+		if err := applications.flush(); err != nil {
+			return nil, err
+		}
+		if err := releases.flush(); err != nil {
 			return nil, err
 		}
 		for _, s := range lib.scripts {
@@ -302,12 +351,15 @@ type runSpec struct {
 	// and PAUSED transitions set.
 	pendingSince, pausedAt any
 	errText                any
-	createdBy              fixtureUser
-	stoppedBy              *fixtureUser
-	incarnation            string
-	intervals              int
-	intervalStep           time.Duration
-	seed                   int64
+	// applicationID and releaseID are the project's legacy hierarchy on
+	// seeded runs and nil (NULL) on victim runs; see legacyHierarchy.
+	applicationID, releaseID any
+	createdBy                fixtureUser
+	stoppedBy                *fixtureUser
+	incarnation              string
+	intervals                int
+	intervalStep             time.Duration
+	seed                     int64
 }
 
 func (r *runSpec) values() []any {
@@ -322,6 +374,7 @@ func (r *runSpec) values() []any {
 		r.start, r.started, r.ended, r.pendingSince, r.pausedAt, r.errText,
 		r.createdBy.subject, r.createdBy.display, r.createdBy.subject, r.createdBy.display,
 		stoppedSubject, stoppedDisplay, r.groupsJSON, provenance,
+		r.applicationID, r.releaseID,
 	}
 }
 
@@ -512,6 +565,8 @@ func (f *Fixture) writeRuns(ctx context.Context, lib *library) error {
 			}
 			refSeq++
 			run := lib.buildRun(rng, 0, i, fixtureEnv, refDay, refSeq, lib.projects[p], status, start, long[i], size.ShortRunIntervals, size.LongRunIntervals)
+			applicationID, releaseID := legacyHierarchy(run.projectID)
+			run.applicationID, run.releaseID = applicationID, releaseID
 			projectRuns[p]++
 			ref := RunRef{ID: run.id, RefKey: run.refKey, ProjectID: run.projectID, Status: run.status, StartTime: run.start, RunIncarnation: run.incarnation, Intervals: run.intervals, LastIntervalAt: run.lastIntervalAt()}
 			if i == activeFrom {
