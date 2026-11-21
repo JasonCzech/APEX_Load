@@ -186,10 +186,19 @@ func (s *SQLiteStore) GetRunArchive(testID string) (*RunArchiveRecord, error) {
 	return s.GetRunArchiveContext(context.Background(), testID)
 }
 
+// runArchiveColumns is the run_archives projection that scanRunArchiveRecord
+// reads.
+const runArchiveColumns = `test_id, COALESCE(ref_key, ''), COALESCE(schema_version, ''), COALESCE(archive_backend, ''), archive_path, manifest_path, COALESCE(manifest_sha256, ''), COALESCE(archive_uri, ''), COALESCE(manifest_uri, ''), transaction_count, resource_sample_count, interval_summary_count, COALESCE(trend_point_json, ''), created_at, completed_at`
+
 // GetRunArchiveContext includes database pool waits in the caller deadline.
 func (s *SQLiteStore) GetRunArchiveContext(ctx context.Context, testID string) (*RunArchiveRecord, error) {
+	return scanRunArchiveRecord(s.db.QueryRowContext(ctx, `SELECT `+runArchiveColumns+` FROM run_archives WHERE test_id = ?`, testID))
+}
+
+// scanRunArchiveRecord reads one runArchiveColumns row.
+func scanRunArchiveRecord(row rowScanner) (*RunArchiveRecord, error) {
 	var record RunArchiveRecord
-	err := s.db.QueryRowContext(ctx, `SELECT test_id, COALESCE(ref_key, ''), COALESCE(schema_version, ''), COALESCE(archive_backend, ''), archive_path, manifest_path, COALESCE(manifest_sha256, ''), COALESCE(archive_uri, ''), COALESCE(manifest_uri, ''), transaction_count, resource_sample_count, interval_summary_count, COALESCE(trend_point_json, ''), created_at, completed_at FROM run_archives WHERE test_id = ?`, testID).Scan(
+	err := row.Scan(
 		&record.TestID,
 		&record.RefKey,
 		&record.SchemaVersion,

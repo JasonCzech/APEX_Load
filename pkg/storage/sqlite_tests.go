@@ -2183,45 +2183,49 @@ func (s *SQLiteStore) getTypedHistory(testID string) ([]any, error) {
 	return s.getTypedHistoryLimit(testID, 0)
 }
 
+// typedHistoryColumns is the test_interval_summaries projection that
+// scanTypedHistoryRecord reads, in order.
+var typedHistoryColumns = []string{
+	"schema_version",
+	"timestamp",
+	"active_vusers",
+	"tps",
+	"avg_response_ms",
+	"error_pct",
+	"total_transactions",
+	"total_errors",
+	"p50_ms",
+	"p90_ms",
+	"p95_ms",
+	"p99_ms",
+	"native_evidence_json",
+	"llm_json",
+	"java_http_json",
+	"messaging_json",
+	"messaging_progress_json",
+	"transactions_json",
+	"by_region_json",
+	"browser_json",
+	"browser_by_device_json",
+	"latency_json",
+	"network_phases_json",
+	"dropped_results_available",
+	"dropped_results",
+	"websocket_clients",
+	"websocket_dropped_messages",
+	"websocket_dropped_events",
+	"generator_published_at",
+	"controller_received_at",
+	"collected_at",
+	"published_at",
+	"generator_processing_lag_ms",
+	"transport_lag_ms",
+	"controller_fanout_lag_ms",
+	"sample_age_ms",
+}
+
 func (s *SQLiteStore) getTypedHistoryLimit(testID string, limit int) ([]any, error) {
-	query := `SELECT
-		schema_version,
-		timestamp,
-		active_vusers,
-		tps,
-		avg_response_ms,
-		error_pct,
-		total_transactions,
-		total_errors,
-		p50_ms,
-		p90_ms,
-		p95_ms,
-		p99_ms,
-		native_evidence_json,
-		llm_json,
-		java_http_json,
-		messaging_json,
-		messaging_progress_json,
-		transactions_json,
-		by_region_json,
-		browser_json,
-		browser_by_device_json,
-		latency_json,
-		network_phases_json,
-		dropped_results_available,
-		dropped_results,
-		websocket_clients,
-		websocket_dropped_messages,
-		websocket_dropped_events,
-		generator_published_at,
-		controller_received_at,
-		collected_at,
-		published_at,
-		generator_processing_lag_ms,
-		transport_lag_ms,
-		controller_fanout_lag_ms,
-		sample_age_ms
-	FROM test_interval_summaries WHERE test_id = ?`
+	query := `SELECT ` + strings.Join(typedHistoryColumns, ", ") + ` FROM test_interval_summaries WHERE test_id = ?`
 	window, windowArgs, err := s.persistedHistoryWindowPredicate("test_interval_summaries", testID, limit)
 	if err != nil {
 		return nil, err
@@ -2244,151 +2248,162 @@ func (s *SQLiteStore) getTypedHistoryLimit(testID string, limit int) ([]any, err
 
 	history := make([]any, 0)
 	for rows.Next() {
-		var record IntervalSummaryRecord
-		var llmJSON, javaHTTPJSON, messagingJSON, messagingProgressJSON sql.NullString
-		var transactionsJSON sql.NullString
-		var byRegionJSON sql.NullString
-		var browserJSON sql.NullString
-		var browserByDeviceJSON sql.NullString
-		var latencyJSON sql.NullString
-		var networkPhasesJSON sql.NullString
-		var droppedResultsAvailable sql.NullBool
-		var droppedResults sql.NullInt64
-		var websocketClients sql.NullInt64
-		var websocketDroppedMessages sql.NullInt64
-		var websocketDroppedEvents sql.NullInt64
-		var generatorPublishedAt sql.NullTime
-		var controllerReceivedAt sql.NullTime
-		var collectedAt sql.NullTime
-		var publishedAt sql.NullTime
-		var generatorProcessingLagMs sql.NullFloat64
-		var transportLagMs sql.NullFloat64
-		var controllerFanoutLagMs sql.NullFloat64
-		var sampleAgeMs sql.NullFloat64
-		var nativeJSON sql.NullString
-		var schemaVersion sql.NullString
-		if err := rows.Scan(
-			&schemaVersion,
-			&record.Timestamp,
-			&record.ActiveVUsers,
-			&record.TPS,
-			&record.AvgResponseMs,
-			&record.ErrorPct,
-			&record.TotalTx,
-			&record.TotalErrors,
-			&record.P50Ms,
-			&record.P90Ms,
-			&record.P95Ms,
-			&record.P99Ms,
-			&nativeJSON,
-			&llmJSON,
-			&javaHTTPJSON,
-			&messagingJSON,
-			&messagingProgressJSON,
-			&transactionsJSON,
-			&byRegionJSON,
-			&browserJSON,
-			&browserByDeviceJSON,
-			&latencyJSON,
-			&networkPhasesJSON,
-			&droppedResultsAvailable,
-			&droppedResults,
-			&websocketClients,
-			&websocketDroppedMessages,
-			&websocketDroppedEvents,
-			&generatorPublishedAt,
-			&controllerReceivedAt,
-			&collectedAt,
-			&publishedAt,
-			&generatorProcessingLagMs,
-			&transportLagMs,
-			&controllerFanoutLagMs,
-			&sampleAgeMs,
-		); err != nil {
+		record, err := scanTypedHistoryRecord(rows)
+		if err != nil {
 			return nil, err
-		}
-		if nativeJSON.Valid && nativeJSON.String != "" {
-			if err := json.Unmarshal([]byte(nativeJSON.String), &record.NativeEvidence); err != nil {
-				return nil, err
-			}
-		}
-		if llmJSON.Valid && strings.TrimSpace(llmJSON.String) != "" && strings.TrimSpace(llmJSON.String) != "null" {
-			record.LLM = json.RawMessage(strings.TrimSpace(llmJSON.String))
-		}
-		record.JavaHTTP = protocol.ParseJavaHTTPActionsJSON(javaHTTPJSON.String)
-		record.Messaging = decodeMessagingHistoryJSON(messagingJSON.String)
-		record.MessagingProgress = decodeMessagingProgressHistoryJSON(messagingProgressJSON.String)
-		record.SchemaVersion = normalizeTelemetrySchemaVersion(schemaVersion.String, intervalSummarySchemaVersionV1)
-		if transactionsJSON.Valid && strings.TrimSpace(transactionsJSON.String) != "" {
-			if err := json.Unmarshal([]byte(transactionsJSON.String), &record.Transactions); err != nil {
-				return nil, err
-			}
-		}
-		if byRegionJSON.Valid && strings.TrimSpace(byRegionJSON.String) != "" {
-			if err := json.Unmarshal([]byte(byRegionJSON.String), &record.ByRegion); err != nil {
-				return nil, err
-			}
-		}
-		if browserJSON.Valid && strings.TrimSpace(browserJSON.String) != "" {
-			if err := json.Unmarshal([]byte(browserJSON.String), &record.Browser); err != nil {
-				return nil, err
-			}
-		}
-		if browserByDeviceJSON.Valid && strings.TrimSpace(browserByDeviceJSON.String) != "" {
-			if err := json.Unmarshal([]byte(browserByDeviceJSON.String), &record.BrowserByDevice); err != nil {
-				return nil, err
-			}
-		}
-		if latencyJSON.Valid && strings.TrimSpace(latencyJSON.String) != "" {
-			if err := json.Unmarshal([]byte(latencyJSON.String), &record.Latency); err != nil {
-				return nil, err
-			}
-		}
-		if networkPhasesJSON.Valid && strings.TrimSpace(networkPhasesJSON.String) != "" {
-			if err := json.Unmarshal([]byte(networkPhasesJSON.String), &record.NetworkPhases); err != nil {
-				return nil, err
-			}
-		}
-		record.DroppedResultsAvailable = droppedResultsAvailable.Valid && droppedResultsAvailable.Bool
-		if droppedResults.Valid {
-			record.DroppedResults = droppedResults.Int64
-		}
-		if websocketClients.Valid {
-			record.WebsocketClients = int(websocketClients.Int64)
-		}
-		if websocketDroppedMessages.Valid {
-			record.WebsocketDroppedMessages = websocketDroppedMessages.Int64
-		}
-		if websocketDroppedEvents.Valid {
-			record.WebsocketDroppedEvents = websocketDroppedEvents.Int64
-		}
-		if generatorPublishedAt.Valid {
-			record.GeneratorPublishedAt = generatorPublishedAt.Time
-		}
-		if controllerReceivedAt.Valid {
-			record.ControllerReceivedAt = controllerReceivedAt.Time
-		}
-		if collectedAt.Valid {
-			record.CollectedAt = collectedAt.Time
-		}
-		if publishedAt.Valid {
-			record.PublishedAt = publishedAt.Time
-		}
-		if generatorProcessingLagMs.Valid {
-			record.GeneratorProcessingLagMs = generatorProcessingLagMs.Float64
-		}
-		if transportLagMs.Valid {
-			record.TransportLagMs = transportLagMs.Float64
-		}
-		if controllerFanoutLagMs.Valid {
-			record.ControllerFanoutLagMs = controllerFanoutLagMs.Float64
-		}
-		if sampleAgeMs.Valid {
-			record.SampleAgeMs = sampleAgeMs.Float64
 		}
 		history = append(history, record)
 	}
 	return history, rows.Err()
+}
+
+// scanTypedHistoryRecord reads one typedHistoryColumns row. leading receives
+// the columns a caller selects ahead of the list (a batched read's test_id).
+func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryRecord, error) {
+	var record IntervalSummaryRecord
+	var llmJSON, javaHTTPJSON, messagingJSON, messagingProgressJSON sql.NullString
+	var transactionsJSON sql.NullString
+	var byRegionJSON sql.NullString
+	var browserJSON sql.NullString
+	var browserByDeviceJSON sql.NullString
+	var latencyJSON sql.NullString
+	var networkPhasesJSON sql.NullString
+	var droppedResultsAvailable sql.NullBool
+	var droppedResults sql.NullInt64
+	var websocketClients sql.NullInt64
+	var websocketDroppedMessages sql.NullInt64
+	var websocketDroppedEvents sql.NullInt64
+	var generatorPublishedAt sql.NullTime
+	var controllerReceivedAt sql.NullTime
+	var collectedAt sql.NullTime
+	var publishedAt sql.NullTime
+	var generatorProcessingLagMs sql.NullFloat64
+	var transportLagMs sql.NullFloat64
+	var controllerFanoutLagMs sql.NullFloat64
+	var sampleAgeMs sql.NullFloat64
+	var nativeJSON sql.NullString
+	var schemaVersion sql.NullString
+	dest := append(leading,
+		&schemaVersion,
+		&record.Timestamp,
+		&record.ActiveVUsers,
+		&record.TPS,
+		&record.AvgResponseMs,
+		&record.ErrorPct,
+		&record.TotalTx,
+		&record.TotalErrors,
+		&record.P50Ms,
+		&record.P90Ms,
+		&record.P95Ms,
+		&record.P99Ms,
+		&nativeJSON,
+		&llmJSON,
+		&javaHTTPJSON,
+		&messagingJSON,
+		&messagingProgressJSON,
+		&transactionsJSON,
+		&byRegionJSON,
+		&browserJSON,
+		&browserByDeviceJSON,
+		&latencyJSON,
+		&networkPhasesJSON,
+		&droppedResultsAvailable,
+		&droppedResults,
+		&websocketClients,
+		&websocketDroppedMessages,
+		&websocketDroppedEvents,
+		&generatorPublishedAt,
+		&controllerReceivedAt,
+		&collectedAt,
+		&publishedAt,
+		&generatorProcessingLagMs,
+		&transportLagMs,
+		&controllerFanoutLagMs,
+		&sampleAgeMs,
+	)
+	if err := rows.Scan(dest...); err != nil {
+		return IntervalSummaryRecord{}, err
+	}
+	if nativeJSON.Valid && nativeJSON.String != "" {
+		if err := json.Unmarshal([]byte(nativeJSON.String), &record.NativeEvidence); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if llmJSON.Valid && strings.TrimSpace(llmJSON.String) != "" && strings.TrimSpace(llmJSON.String) != "null" {
+		record.LLM = json.RawMessage(strings.TrimSpace(llmJSON.String))
+	}
+	record.JavaHTTP = protocol.ParseJavaHTTPActionsJSON(javaHTTPJSON.String)
+	record.Messaging = decodeMessagingHistoryJSON(messagingJSON.String)
+	record.MessagingProgress = decodeMessagingProgressHistoryJSON(messagingProgressJSON.String)
+	record.SchemaVersion = normalizeTelemetrySchemaVersion(schemaVersion.String, intervalSummarySchemaVersionV1)
+	if transactionsJSON.Valid && strings.TrimSpace(transactionsJSON.String) != "" {
+		if err := json.Unmarshal([]byte(transactionsJSON.String), &record.Transactions); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if byRegionJSON.Valid && strings.TrimSpace(byRegionJSON.String) != "" {
+		if err := json.Unmarshal([]byte(byRegionJSON.String), &record.ByRegion); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if browserJSON.Valid && strings.TrimSpace(browserJSON.String) != "" {
+		if err := json.Unmarshal([]byte(browserJSON.String), &record.Browser); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if browserByDeviceJSON.Valid && strings.TrimSpace(browserByDeviceJSON.String) != "" {
+		if err := json.Unmarshal([]byte(browserByDeviceJSON.String), &record.BrowserByDevice); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if latencyJSON.Valid && strings.TrimSpace(latencyJSON.String) != "" {
+		if err := json.Unmarshal([]byte(latencyJSON.String), &record.Latency); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	if networkPhasesJSON.Valid && strings.TrimSpace(networkPhasesJSON.String) != "" {
+		if err := json.Unmarshal([]byte(networkPhasesJSON.String), &record.NetworkPhases); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+	}
+	record.DroppedResultsAvailable = droppedResultsAvailable.Valid && droppedResultsAvailable.Bool
+	if droppedResults.Valid {
+		record.DroppedResults = droppedResults.Int64
+	}
+	if websocketClients.Valid {
+		record.WebsocketClients = int(websocketClients.Int64)
+	}
+	if websocketDroppedMessages.Valid {
+		record.WebsocketDroppedMessages = websocketDroppedMessages.Int64
+	}
+	if websocketDroppedEvents.Valid {
+		record.WebsocketDroppedEvents = websocketDroppedEvents.Int64
+	}
+	if generatorPublishedAt.Valid {
+		record.GeneratorPublishedAt = generatorPublishedAt.Time
+	}
+	if controllerReceivedAt.Valid {
+		record.ControllerReceivedAt = controllerReceivedAt.Time
+	}
+	if collectedAt.Valid {
+		record.CollectedAt = collectedAt.Time
+	}
+	if publishedAt.Valid {
+		record.PublishedAt = publishedAt.Time
+	}
+	if generatorProcessingLagMs.Valid {
+		record.GeneratorProcessingLagMs = generatorProcessingLagMs.Float64
+	}
+	if transportLagMs.Valid {
+		record.TransportLagMs = transportLagMs.Float64
+	}
+	if controllerFanoutLagMs.Valid {
+		record.ControllerFanoutLagMs = controllerFanoutLagMs.Float64
+	}
+	if sampleAgeMs.Valid {
+		record.SampleAgeMs = sampleAgeMs.Float64
+	}
+	return record, nil
 }
 
 func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (IntervalSummaryRecord, error) {

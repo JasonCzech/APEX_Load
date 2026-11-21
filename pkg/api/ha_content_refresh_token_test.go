@@ -27,8 +27,9 @@ type countingContentStore struct {
 	// afterScriptList and afterScheduleList, when set, run once right after
 	// the next such read returns: a write from another replica that lands
 	// after the reload has read the rows it changes, while the reload is still
-	// building its snapshot. ListScenarioSchedules is the last read of a
-	// one-scenario reload.
+	// building its snapshot. A schedule read is the last read of a scenario
+	// reload: ListAllScenarioSchedules on the set-based path,
+	// ListScenarioSchedules on the per-row one and in single-scenario reads.
 	afterScriptList   func()
 	afterScheduleList func()
 	// afterScriptGet runs once right after the next single-row GetScript
@@ -65,6 +66,18 @@ func (s *countingContentStore) GetScript(id string) (*dsl.Script, error) {
 
 func (s *countingContentStore) ListScenarioSchedules(scenarioID string) ([]*storage.ScenarioSchedule, error) {
 	schedules, err := s.SQLiteStore.ListScenarioSchedules(scenarioID)
+	s.mu.Lock()
+	hook := s.afterScheduleList
+	s.afterScheduleList = nil
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return schedules, err
+}
+
+func (s *countingContentStore) ListAllScenarioSchedules() ([]*storage.ScenarioSchedule, error) {
+	schedules, err := s.SQLiteStore.ListAllScenarioSchedules()
 	s.mu.Lock()
 	hook := s.afterScheduleList
 	s.afterScheduleList = nil
