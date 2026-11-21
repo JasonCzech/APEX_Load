@@ -7429,6 +7429,13 @@ func (o *sqliteStoreOverlay) SaveUserWithRoleBindings(a0 *storage.User, a1 []*st
 	return o.base().SaveUserWithRoleBindings(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ScenarioDataPoolNamesVersion() (string, error) {
+	if fake, ok := o.fake.(interface{ ScenarioDataPoolNamesVersion() (string, error) }); ok {
+		return fake.ScenarioDataPoolNamesVersion()
+	}
+	return o.base().ScenarioDataPoolNamesVersion()
+}
+
 func (o *sqliteStoreOverlay) SchedulerContentVersion() (string, error) {
 	if fake, ok := o.fake.(interface{ SchedulerContentVersion() (string, error) }); ok {
 		return fake.SchedulerContentVersion()

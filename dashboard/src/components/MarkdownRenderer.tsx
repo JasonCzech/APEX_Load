@@ -43,7 +43,7 @@ interface MarkdownRendererProps {
 }
 
 type InlineOptions = Pick<MarkdownRendererProps, 'resolveLink'> & { identifierBreaks?: boolean }
-type BlockOptions = Pick<MarkdownRendererProps, 'resolveLink' | 'copyExamples'> & { sectionTitle?: string }
+type BlockOptions = Pick<MarkdownRendererProps, 'resolveLink' | 'copyExamples'> & { sectionTitle?: string; exampleIndex?: number }
 
 // Table cells let runs without spaces wrap at their separators rather than
 // mid-word, so a column of them can stay narrow: after each `/` and `|`
@@ -196,7 +196,7 @@ function renderMarkdownBlock(block: MarkdownBlock, key: string, options: BlockOp
       return <hr key={key} className="markdown-hr" />
     case 'code': {
       const source = options.copyExamples
-        ? <CopyCodeBlock code={block.code} language={block.language} />
+        ? <CopyCodeBlock code={block.code} language={block.language} sectionTitle={options.sectionTitle} exampleIndex={options.exampleIndex ?? 1} />
         : (
           <pre className="markdown-code-block">
             <code data-language={block.language || undefined}>{block.code}</code>
@@ -221,10 +221,11 @@ function renderMarkdownBlock(block: MarkdownBlock, key: string, options: BlockOp
       return (
         <MarkdownTableWrap key={key} label={label}>
           <table>
+            <caption className="sr-only">{label}</caption>
             <thead>
               <tr>
                 {block.headers.map((header, headerIndex) => (
-                  <th key={`${key}-h-${headerIndex}`} className={columnClasses[headerIndex]}>{renderMarkdownInline(header, `${key}-h-${headerIndex}`, cellOptions)}</th>
+                  <th key={`${key}-h-${headerIndex}`} scope="col" className={columnClasses[headerIndex]}>{renderMarkdownInline(header, `${key}-h-${headerIndex}`, cellOptions)}</th>
                 ))}
               </tr>
             </thead>
@@ -257,10 +258,14 @@ export default function MarkdownRenderer({
 }: MarkdownRendererProps) {
   const parsedBlocks = useMemo(() => blocks ?? parseMarkdown(source), [blocks, source])
   let sectionTitle: string | undefined
+  let exampleIndex = 0
   const content = parsedBlocks.map((block, blockIndex) => {
     if (block.kind === 'heading') sectionTitle = markdownPlainText(block.text)
+    if (block.kind === 'code' && copyExamples) {
+      exampleIndex += 1
+    }
     return <Fragment key={`${blockKeyPrefix}-${blockIndex}`}>
-      {renderMarkdownBlock(block, `${blockKeyPrefix}-${blockIndex}`, { resolveLink, copyExamples, sectionTitle })}
+      {renderMarkdownBlock(block, `${blockKeyPrefix}-${blockIndex}`, { resolveLink, copyExamples, sectionTitle, exampleIndex })}
       {block.kind === 'heading' && renderAfterHeading?.(block)}
     </Fragment>
   })
@@ -288,16 +293,17 @@ function MarkdownTableWrap({ label, children }: { label: string; children: React
   return <div ref={ref} className="markdown-table-wrap" {...(scrollable ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}>{children}</div>
 }
 
-function CopyCodeBlock({ code, language }: { code: string; language: string }) {
+function CopyCodeBlock({ code, language, sectionTitle, exampleIndex }: { code: string; language: string; sectionTitle?: string; exampleIndex: number }) {
   const [status, setStatus] = useState('')
   const label = language ? `${language} code example` : 'Code example'
+  const copyAriaLabel = `Copy example: ${label} #${exampleIndex}${sectionTitle ? ` in ${sectionTitle}` : ''}`
   return <div className="help-code-example">
-    <div className="help-code-toolbar"><span>{language || 'Example'}</span><button className="btn btn-secondary btn-sm" type="button" onClick={async () => {
+    <div className="help-code-toolbar"><span>{language || 'Example'}</span><button className="btn btn-secondary btn-sm" type="button" aria-label={copyAriaLabel} onClick={async () => {
       const copied = await copyTextToClipboard(code)
       setStatus(copied ? 'Copied' : 'Copy unavailable. Select the example and copy manually.')
     }}>Copy example</button></div>
     {!highlightsCode(language)
-      ? <pre className="markdown-code-block" tabIndex={0} role="region" aria-label={`${language} code example`}><code data-language={language}>{code}</code></pre>
+      ? <pre className="markdown-code-block" tabIndex={0} role="region" aria-label={label}><code data-language={language}>{code}</code></pre>
       : <div className="markdown-code-block markdown-code-editor" tabIndex={0} role="region" aria-label={label} data-language={language || undefined} data-code={code}>
         <Suspense fallback={<PlainCodeView code={code} />}>
           <HelpCodeView code={code} language={language} label={label} />

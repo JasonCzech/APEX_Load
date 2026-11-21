@@ -46,7 +46,9 @@ func StoreConfigFromEnv() StoreConfig {
 	statementTimeout, statementTimeoutErr := envPostgresTimeout("APEXLOAD_DATABASE_STATEMENT_TIMEOUT")
 	lockTimeout, lockTimeoutErr := envPostgresTimeout("APEXLOAD_DATABASE_LOCK_TIMEOUT")
 	sessionDefaults, sessionDefaultsErr := envSessionDefaults("APEXLOAD_DATABASE_SESSION_DEFAULTS")
+	initTimeout, initTimeoutErr := databaseInitTimeoutFromEnv()
 	connections := StoreConnectionOptions{
+		InitializationTimeout:  initTimeout,
 		MaxOpenConns:           envInt("APEXLOAD_DATABASE_MAX_OPEN_CONNS"),
 		MaxIdleConns:           envInt("APEXLOAD_DATABASE_MAX_IDLE_CONNS"),
 		ConnMaxLifetime:        envDuration("APEXLOAD_DATABASE_CONN_MAX_LIFETIME"),
@@ -54,7 +56,7 @@ func StoreConfigFromEnv() StoreConfig {
 		StatementTimeout:       statementTimeout,
 		LockTimeout:            lockTimeout,
 		DisableSessionDefaults: !sessionDefaults,
-		envErr:                 errors.Join(statementTimeoutErr, lockTimeoutErr, sessionDefaultsErr),
+		envErr:                 errors.Join(statementTimeoutErr, lockTimeoutErr, sessionDefaultsErr, initTimeoutErr),
 	}
 	if connections.envErr == nil {
 		// Range errors (a timeout above PostgreSQL's limit) are reported here

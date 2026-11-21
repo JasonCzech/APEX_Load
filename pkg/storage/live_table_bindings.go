@@ -24,36 +24,31 @@ func nullableLiveBindingPoolID(binding ScenarioDataPoolBinding) any {
 
 // Existing installations made pool_id NOT NULL. Only explicit producer-first
 // live bindings may omit it; all old rows and parent constraints are retained.
+//
+// Both dialects read pool_id's nullability from the boot catalog: a column
+// that already allows NULL needs neither the PostgreSQL ALTER (and its ACCESS
+// EXCLUSIVE lock) nor the SQLite rebuild.
 func (s *SQLiteStore) ensureLiveTableOptionalSeedBindings() error {
-	if s.db.dialect == storeDialectPostgres {
-		_, err := s.db.Exec(`ALTER TABLE scenario_data_pool_bindings ALTER COLUMN pool_id DROP NOT NULL`)
-		return err
-	}
-	rows, err := s.db.Query(`PRAGMA table_info(scenario_data_pool_bindings)`)
+	column, err := s.bootColumn("scenario_data_pool_bindings", "pool_id")
 	if err != nil {
 		return err
 	}
-	rebuild := false
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, typ string
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &defaultValue, &pk); err != nil {
-			rows.Close()
-			return err
-		}
-		if name == "pool_id" && notnull != 0 {
-			rebuild = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	if !rebuild {
+	if column != nil && column.Nullable {
 		return nil
 	}
+	if s.db.dialect == storeDialectPostgres {
+		if err := s.execSchemaDDL("scenario_data_pool_bindings", `ALTER TABLE scenario_data_pool_bindings ALTER COLUMN pool_id DROP NOT NULL`); err != nil {
+			return err
+		}
+		s.schemaChanged()
+		return nil
+	}
+	if column == nil {
+		// Matches the PRAGMA scan this replaced: no pool_id column, no rebuild.
+		return nil
+	}
+	// The rebuild drops the table's indexes and triggers; init recreates them.
+	defer s.schemaChanged()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
