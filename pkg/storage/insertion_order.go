@@ -135,8 +135,17 @@ func (s *SQLiteStore) ensurePostgresInsertSeq(table insertSeqTable) error {
 	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
 		return nil
 	}
-	if _, err := s.db.Exec(table.postgresMigration()); err != nil {
+	// The block adds the column only when it is missing; the boot catalog
+	// answers that without running it.
+	present, err := s.bootHasColumn(string(table), "insert_seq")
+	if err != nil {
 		return fmt.Errorf("add %s insertion sequence: %w", table, err)
+	}
+	if !present {
+		if _, err := s.db.Exec(table.postgresMigration()); err != nil {
+			return fmt.Errorf("add %s insertion sequence: %w", table, err)
+		}
+		s.schemaChanged()
 	}
 	state, err := s.inspectPostgresInsertSeq(table)
 	if err != nil {
