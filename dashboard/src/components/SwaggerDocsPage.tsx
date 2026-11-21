@@ -4,7 +4,7 @@ import { helpRouteKey, WORKSPACE_SCOPE_PARAMS } from './helpRouteKey'
 import { notifyHelpHashSync, useHelpHash } from '../hooks/useHelpHash'
 import { ApiGuideTopbarToggle } from './ApiGuideTopbarToggle'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { loadApiEndpointCatalog, loadSwaggerYaml } from '../apiDocsClient'
 import { buildEndpointCatalogMap, endpointCatalogKey, type ApiEndpointCatalog, type ApiEndpointCatalogRoute } from '../apiEndpointCatalog'
 import { buildAllowedOperationSet, canShowEndpointForDocs, classifyEndpointForDocs } from '../apiGuideAccess'
@@ -130,6 +130,10 @@ export default function SwaggerDocsPage({
   effectiveAccessLoaded = true,
   effectiveAccessError = false,
 }: SwaggerDocsPageProps) {
+  const filterIdPrefix = useId()
+  const searchInputId = `${filterIdPrefix}-search`
+  const categorySelectId = `${filterIdPrefix}-category`
+  const myAccessCheckboxId = `${filterIdPrefix}-access`
   const [docsState, setDocsState] = useState<SwaggerDocsState | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -359,29 +363,30 @@ export default function SwaggerDocsPage({
       </div>
       <span role="status">{downloadMessage}</span>
       <section className="swagger-docs-controls" aria-label="Swagger documentation filters">
-        <label>
+        <label htmlFor={searchInputId}>
           <span>Search APIs</span>
-          <input value={query} onChange={event => commitFilters({ query: event.target.value, category, method, myAccessOnly })} placeholder="Search method, path, category, role…" />
+          <input id={searchInputId} value={query} onChange={event => commitFilters({ query: event.target.value, category, method, myAccessOnly })} placeholder="Search method, path, category, role…" />
         </label>
-        <label>
+        <label htmlFor={categorySelectId}>
           <span>Category</span>
-          <select value={category} onChange={event => commitFilters({ query, category: event.target.value, method, myAccessOnly })}>
+          <select id={categorySelectId} value={category} onChange={event => commitFilters({ query, category: event.target.value, method, myAccessOnly })}>
             <option value="all">All categories</option>
             {categories.map(nextCategory => <option key={nextCategory} value={nextCategory}>{nextCategory}</option>)}
           </select>
         </label>
-        <label className="swagger-docs-access-filter">
-          <span>Access</span>
-          <span className="swagger-docs-checkbox">
+        <div className="swagger-docs-access-filter">
+          <span className="swagger-docs-filter-heading">Access</span>
+          <label className="swagger-docs-checkbox" htmlFor={myAccessCheckboxId}>
             <input
+              id={myAccessCheckboxId}
               type="checkbox"
               checked={myAccessOnly}
               disabled={!effectiveAccessLoaded || effectiveAccessError}
               onChange={event => commitFilters({ query, category, method, myAccessOnly: event.target.checked })}
             />
             <span>My access only</span>
-          </span>
-        </label>
+          </label>
+        </div>
         <div className="swagger-docs-toolbar-row">
           <div className="swagger-method-filters" role="group" aria-label="Filter by HTTP method">
             {SWAGGER_METHOD_OPTIONS.map(option => (

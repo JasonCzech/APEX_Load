@@ -5,15 +5,27 @@ import type { SwaggerDocument, SwaggerOperation } from './swaggerDocsParser'
 import { authLabel, curlExample, mediaExamples, readDefinitions, readOperation, resolveSchema, schemaConstraints, schemaType, type Definitions, type Media, type Schema } from './swaggerDetails'
 import './SwaggerOperationDetail.css'
 
-export function CopyableCode({ text, label }: { text: string; label: string }) {
+export function CopyableCode({
+  text,
+  label,
+  scope,
+  describedBy,
+}: {
+  text: string
+  label: string
+  scope?: string
+  describedBy?: string
+}) {
   const [result, setResult] = useState<{ text: string; message: string } | null>(null)
+  const copyLabel = `Copy ${label.toLowerCase()}`
+  const copyAriaLabel = scope ? `${copyLabel} (${scope.toLowerCase()})` : undefined
   return <div className="swagger-code">
-    <div className="swagger-code-toolbar"><span>{label}</span><button type="button" className="btn btn-secondary btn-sm" onClick={async () => {
+    <div className="swagger-code-toolbar"><span>{label}</span><button type="button" className="btn btn-secondary btn-sm" aria-label={copyAriaLabel} onClick={async () => {
       setResult(null)
       const copied = await copyTextToClipboard(text)
       setResult({ text, message: copied ? 'Copied to clipboard.' : 'Copy failed. Select and copy the text below.' })
-    }}>Copy {label.toLowerCase()}</button></div>
-    <pre tabIndex={0} role="region" aria-label={label}><code>{text}</code></pre>
+    }}>{copyLabel}</button></div>
+    <pre tabIndex={0} role="region" aria-label={label} aria-describedby={describedBy}><code>{text}</code></pre>
     <span role="status">{result?.text === text ? result.message : ''}</span>
   </div>
 }
@@ -48,14 +60,26 @@ function SchemaNode({ schema: raw, definitions, name = 'Body', required = false,
   </details>
 }
 
-function MediaBody({ media, definitions, mediaType }: { media: Media; definitions: Definitions; mediaType: string }) {
+function MediaBody({
+  media,
+  definitions,
+  mediaType,
+  scope,
+  headingId,
+}: {
+  media: Media
+  definitions: Definitions
+  mediaType: string
+  scope?: string
+  headingId?: string
+}) {
   const examples = mediaExamples(media, definitions)
   const schemaExample = media.schema && resolveSchema(media.schema, definitions).example
   if (!examples.length && schemaExample !== undefined) examples.push({ name: 'Schema example', value: schemaExample })
   return <>
     {examples.length ? examples.map((example, index) => <div key={index}>
       {example.description && <p>{example.description}</p>}
-      {example.value !== undefined && <CopyableCode label={example.name === 'Example' ? 'Example body' : example.name} text={typeof example.value === 'string' && !mediaType.includes('json') ? example.value : JSON.stringify(example.value, null, 2)} />}
+      {example.value !== undefined && <CopyableCode label={example.name === 'Example' ? 'Example body' : example.name} scope={scope} describedBy={headingId} text={typeof example.value === 'string' && !mediaType.includes('json') ? example.value : JSON.stringify(example.value, null, 2)} />}
     </div>) : <p className="swagger-contract-note">No example body is documented. Use the schema below to construct a payload.</p>}
     <div className="swagger-schema">{media.schema ? <SchemaNode schema={media.schema} definitions={definitions} /> : <p>No body schema is documented.</p>}</div>
   </>
@@ -100,7 +124,7 @@ function OperationContent({ operation, details, definitions }: { operation: Swag
     <section aria-labelledby={`${id}-auth`} className="swagger-reference-section">
       <h5 id={`${id}-auth`}>Authentication</h5>
       {!security.length ? <p>No authentication required by this operation.</p> : <>
-        <label className="swagger-select-label">Credential option<select value={securityIndex} onChange={event => setSecurityIndex(Number(event.target.value))}>
+        <label className="swagger-select-label" htmlFor={`${id}-cred`}>Credential option<select id={`${id}-cred`} value={securityIndex} onChange={event => setSecurityIndex(Number(event.target.value))}>
           {security.map((requirement, index) => <option value={index} key={index}>{Object.keys(requirement).map(name => authLabel(name, definitions.components?.securitySchemes?.[name])).join(' + ') || 'No authentication'}</option>)}
         </select></label>
         {Object.keys(security[securityIndex] || {}).map(name => <p key={name}>{definitions.components?.securitySchemes?.[name]?.description || authLabel(name, definitions.components?.securitySchemes?.[name])}{security[securityIndex][name].length > 0 && ` · Scopes: ${security[securityIndex][name].join(', ')}`}</p>)}
@@ -119,23 +143,23 @@ function OperationContent({ operation, details, definitions }: { operation: Swag
 
     <section aria-labelledby={`${id}-request`} className="swagger-reference-section">
       <div className="swagger-section-heading"><h5 id={`${id}-request`}>Request body {details.requestBody ? details.requestBody.required ? '(required)' : '(optional)' : ''}</h5>
-        {requestMedia.length > 0 && <label className="swagger-select-label">Request format<select value={requestType} onChange={event => { setRequestType(event.target.value); setRequestExampleIndex(0) }}>{requestMedia.map(([type]) => <option key={type}>{type}</option>)}</select></label>}
+        {requestMedia.length > 0 && <label className="swagger-select-label" htmlFor={`${id}-req-fmt`}>Request format<select id={`${id}-req-fmt`} value={requestType} onChange={event => { setRequestType(event.target.value); setRequestExampleIndex(0) }}>{requestMedia.map(([type]) => <option key={type}>{type}</option>)}</select></label>}
       </div>
       {details.requestBody?.description && <p>{details.requestBody.description}</p>}
-      {request ? <MediaBody media={request} definitions={definitions} mediaType={requestType} /> : <p>No request body is declared for this operation.</p>}
-      {requestExamples.length > 1 && <label className="swagger-select-label">Request example<select value={requestExampleIndex} onChange={event => setRequestExampleIndex(Number(event.target.value))}>{requestExamples.map((example, index) => <option value={index} key={index}>{example.name}</option>)}</select></label>}
+      {request ? <MediaBody media={request} definitions={definitions} mediaType={requestType} scope="Request" headingId={`${id}-request`} /> : <p>No request body is declared for this operation.</p>}
+      {requestExamples.length > 1 && <label className="swagger-select-label" htmlFor={`${id}-req-ex`}>Request example<select id={`${id}-req-ex`} value={requestExampleIndex} onChange={event => setRequestExampleIndex(Number(event.target.value))}>{requestExamples.map((example, index) => <option value={index} key={index}>{example.name}</option>)}</select></label>}
       <details className="swagger-curl"><summary>Copyable request · cURL</summary>
         <p>Replace angle-bracket placeholders with your own values. {request && !requestExamples.length ? 'Save your payload in a file named request-body, or supply the multipart fields shown in the schema. ' : ''}Add query parameters from the list above as needed. Copying does not send a request.</p>
-        <CopyableCode label="cURL request" text={requestCode} />
+        <CopyableCode label="cURL request" describedBy={`${id}-request`} text={requestCode} />
       </details>
     </section>
 
     <section aria-labelledby={`${id}-responses`} className="swagger-reference-section">
-      <div className="swagger-section-heading"><h5 id={`${id}-responses`}>Responses</h5><label className="swagger-select-label">Response status<select value={responseStatus} onChange={event => setResponseStatus(event.target.value)}>{responses.map(([status, value]) => <option value={status} key={status}>{status} · {value.description || 'Response'}</option>)}</select></label></div>
+      <div className="swagger-section-heading"><h5 id={`${id}-responses`}>Responses</h5><label className="swagger-select-label" htmlFor={`${id}-res-status`}>Response status<select id={`${id}-res-status`} value={responseStatus} onChange={event => setResponseStatus(event.target.value)}>{responses.map(([status, value]) => <option value={status} key={status}>{status} · {value.description || 'Response'}</option>)}</select></label></div>
       {response?.description && <p>{response.description}</p>}
       {responseMedia.length > 0 ? <>
-        <label className="swagger-select-label">Response format<select value={selectedResponseType} onChange={event => setResponseType(event.target.value)}>{responseMedia.map(([type]) => <option key={type}>{type}</option>)}</select></label>
-        <MediaBody media={response!.content![selectedResponseType]} definitions={definitions} mediaType={selectedResponseType} />
+        <label className="swagger-select-label" htmlFor={`${id}-res-fmt`}>Response format<select id={`${id}-res-fmt`} value={selectedResponseType} onChange={event => setResponseType(event.target.value)}>{responseMedia.map(([type]) => <option key={type}>{type}</option>)}</select></label>
+        <MediaBody media={response!.content![selectedResponseType]} definitions={definitions} mediaType={selectedResponseType} scope="Response" headingId={`${id}-responses`} />
       </> : <p>{responseStatus === '204' || operation.method === 'HEAD' ? 'No response body.' : 'No response body schema or media type is documented for this status.'}</p>}
       {Object.entries(response?.headers || {}).length > 0 && <div className="swagger-response-headers"><h6>Response headers</h6>{Object.entries(response!.headers!).map(([name, header]) => <p key={name}><code>{name}</code> · {schemaType(header.schema || {})} — {header.description} {schemaConstraints(header.schema || {}).join(' · ')}</p>)}</div>}
     </section>

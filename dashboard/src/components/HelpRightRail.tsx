@@ -259,6 +259,7 @@ export default function HelpRightRail({ collapsed, onToggleCollapsed, isDesktopW
                   <input
                     id={sectionFilterId}
                     type="search"
+                    autoComplete="off"
                     value={sectionFilter}
                     onChange={event => setSectionFilter(event.target.value)}
                     placeholder="Filter sections…"

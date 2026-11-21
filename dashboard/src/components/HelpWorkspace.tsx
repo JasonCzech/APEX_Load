@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { helpArticles, helpArticleHash, loadHelpSource, searchHelp, type HelpArticle } from '../helpContent'
 import type { HelpAreaID } from '../apiGuideNavigation'
 import { useHelpHash } from '../hooks/useHelpHash'
-import { helpAreaLabel, helpRouteKey } from './helpRouteKey'
+import { formatHelpBuildTime, helpAreaLabel, helpRouteKey } from './helpRouteKey'
 import './HelpWorkspace.css'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 
@@ -93,8 +93,8 @@ export default function HelpWorkspace({
       {rightRail}
     </div>
     <footer className="help-version">
-      Documentation bundled with dashboard {__APEXLOAD_UX_VERSION__} · Build {__APEXLOAD_UX_BUILD_TIME__}. Compare the controller version using the sidebar build information.
-      <a href="#/docs?article=changes">Review dates, ownership & changes</a>
+      Documentation bundled with dashboard {__APEXLOAD_UX_VERSION__} · {formatHelpBuildTime(__APEXLOAD_UX_BUILD_TIME__)}. Compare the controller version using the sidebar build information.
+      <a href="#/docs?article=changes">Review dates, ownership &amp; changes</a>
     </footer>
   </div>
 }

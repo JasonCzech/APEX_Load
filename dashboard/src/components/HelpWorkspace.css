@@ -1,7 +1,7 @@
 /* Help uses the product's existing surfaces and tokens; grids may always shrink. */
 .help-page, .help-workspace, .help-reading-pane, .help-columns { min-width: 0; max-width: 100%; }
 .help-primary-nav { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; width: fit-content; min-width: 0; max-width: 100%; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); box-shadow: var(--shadow-sm); overflow-x: auto; scrollbar-width: thin; }
-.help-primary-nav a { flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 6px; text-decoration: none; color: var(--text-muted); font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.help-primary-nav a { flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 6px; text-decoration: none; color: var(--text-muted); font-size: 0.75rem; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .help-primary-nav a[aria-current="page"] { background: var(--accent); color: var(--accent-contrast); box-shadow: var(--glow-sm); }
 .help-primary-nav a:hover:not([aria-current="page"]) { background: var(--accent-soft); color: var(--accent-hover); }
 .help-workspace a:focus-visible, .help-workspace button:not(.settings-right-rail-tab):not(.ux-panel-toggle):focus-visible, .help-primary-nav a:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
@@ -15,44 +15,46 @@
 .help-search-results ul { list-style: none; padding: 0; }
 .help-search-results li { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .help-search-result-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
-.help-search-area-badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.help-search-area-badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 0.6875rem; font-weight: 700; white-space: nowrap; }
 .help-search-results mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
 .help-search-show-all { margin: 12px 0 10px; display: block; }
 .help-search-results p { line-height: 1.5; overflow-wrap: anywhere; }
-.help-search-results li p { margin: 5px 0; color: var(--text-secondary, var(--text-primary)); font-size: 13px; }
+.help-search-results li p { margin: 5px 0; color: var(--text-secondary, var(--text-primary)); font-size: 0.8125rem; }
 .help-sidebar { max-height: var(--help-sidebar-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px)); max-height: var(--help-sidebar-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px)); }
 .help-sidebar ul { list-style: none; padding: 0; margin: 0; }
 .help-article-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
-.help-article-eyebrow { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.help-article-eyebrow { font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); }
 .help-article-header-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
 .help-article-header [role="status"]:empty { display: none; }
-.help-article-header [role="status"] { font-size: 12px; color: var(--text-secondary); }
+.help-article-header [role="status"] { font-size: 0.75rem; color: var(--text-secondary); }
 .help-reading-pane .repository-guide-content { max-width: none; min-width: 0; padding: 24px; overflow-wrap: anywhere; }
 .help-reading-pane .markdown-body > :is(p, ul, ol, blockquote) { max-inline-size: 72ch; }
+.help-reading-pane .markdown-body :is(h1, h2, h3, th) { text-wrap: balance; }
+.help-reading-pane .markdown-body p { text-wrap: pretty; }
 .help-reading-pane .guide-markdown-article { min-width: 0; }
 .help-article-toc { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 14px 18px; }
-.help-article-toc > span { font-weight: 600; font-size: 13px; }
+.help-article-toc > span { font-weight: 600; font-size: 0.8125rem; }
 /* An index, not a sentence: entries flow down balanced columns. */
 .help-article-toc ul { columns: 15rem auto; column-gap: 32px; list-style: none; padding: 0; margin: 10px 0 0; }
 .help-article-toc li { break-inside: avoid; padding: 3px 0; }
-.help-article-toc a { font-size: 13px; overflow-wrap: anywhere; }
-.help-article-toc .help-toc-nested { padding-left: 14px; font-size: 12px; }
-.help-article-toc .help-toc-nested a { font-size: 12px; }
+.help-article-toc a { font-size: 0.8125rem; overflow-wrap: anywhere; }
+.help-article-toc .help-toc-nested { padding-left: 14px; font-size: 0.75rem; }
+.help-article-toc .help-toc-nested a { font-size: 0.75rem; }
 .help-article-toc a[aria-current="location"] { font-weight: 700; }
-.help-toc-count { margin-left: 2px; padding: 0 6px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.help-toc-count { margin-left: 2px; padding: 0 6px; border-radius: 999px; background: var(--bg-elevated); color: var(--text-secondary); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
 .help-workspace :is(.help-article-toc, .help-section-index) code { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 0.92em; }
 /* Long articles open each section with an index of its own subsections. */
 .help-section-index { margin: 0 0 20px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius, 8px); }
 .help-section-index ul { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; padding: 0; margin: 0; }
-.help-section-index a { font-size: 13px; }
+.help-section-index a { font-size: 0.8125rem; }
 .help-page .markdown-body :is(h2,h3,h4,h5,h6) { scroll-margin-top: var(--help-scroll-offset, 150px); }
 .help-workspace .markdown-table-wrap { max-width: 100%; overflow-x: auto; }
-.help-workspace table { width: 100%; min-width: 0; table-layout: auto; }
+.help-workspace .markdown-table-wrap table { width: 100%; min-width: 0; table-layout: auto; }
 /* break-word, not anywhere: `anywhere` lets the table squeeze every column to
  * one character wide, splitting words like "Required" down the cell. */
 .help-workspace :is(th,td) { white-space: normal; overflow-wrap: break-word; }
 .help-workspace .markdown-code-block { max-width: 100%; margin: 0; overflow-x: auto; }
-.help-workspace .markdown-code-editor .cm-editor { background: transparent; color: var(--text-primary); font-size: 13px; }
+.help-workspace .markdown-code-editor .cm-editor { background: transparent; color: var(--text-primary); font-size: 0.8125rem; }
 .help-workspace .markdown-code-editor .cm-content { padding: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
 /* The focusable example region scrolls a long line, not CodeMirror's own
  * scroller: a read-only view takes no focus, so only the region can be
@@ -62,17 +64,17 @@
 .help-workspace .markdown-code-editor .cm-focused { outline: none; }
 /* The plain source shown until the highlighted view loads takes the view's
  * box, so the example does not change size when it arrives. */
-.help-workspace .markdown-code-editor .help-code-plain { margin: 0; padding: 0; border: 0; background: transparent; color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.5; white-space: pre; }
+.help-workspace .markdown-code-editor .help-code-plain { margin: 0; padding: 0; border: 0; background: transparent; color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 0.8125rem; line-height: 1.5; white-space: pre; }
 /* The browser gives code its own monospace font; take the view's instead. */
 .help-workspace .markdown-code-editor .help-code-plain code { font: inherit; }
 .help-workspace :is(.markdown-code-block, .markdown-table-wrap):focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
 .help-code-example { min-width: 0; margin: 18px 0; }
 .help-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
-.help-code-toolbar > span { font-size: 12px; }
-.help-code-example [role="status"] { font-size: 13px; }
+.help-code-toolbar > span { font-size: 0.75rem; }
+.help-code-example [role="status"] { font-size: 0.8125rem; }
 .help-controller-url { display: grid; gap: 8px; margin-bottom: 18px; }
-.help-controller-url > span { font-size: 13px; }
-.help-version { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); margin-top: 28px; padding-top: 18px; font-size: 12px; line-height: 1.5; color: var(--text-secondary, var(--text-primary)); overflow-wrap: anywhere; }
+.help-controller-url > span { font-size: 0.8125rem; }
+.help-version { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); margin-top: 28px; padding-top: 18px; font-size: 0.75rem; line-height: 1.5; color: var(--text-secondary, var(--text-primary)); overflow-wrap: anywhere; }
 .help-workspace .swagger-docs-hero { grid-template-columns: minmax(0, 1fr); }
 .help-workspace .swagger-docs-controls { grid-template-columns: minmax(0, 1fr); }
 .help-workspace .swagger-docs-stats { flex-wrap: wrap; }
@@ -94,21 +96,29 @@
 }
 
 
-.help-article-owner { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-top: 18px; }
-.help-right-rail-title { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+.help-article-owner { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; margin-top: 18px; }
+.help-embedded-reference { margin-top: 20px; border: 1px solid var(--border); border-radius: var(--radius, 8px); background: var(--bg-card); }
+.help-embedded-reference > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; font-weight: 600; color: var(--text-primary); list-style: none; }
+.help-embedded-reference > summary::-webkit-details-marker { display: none; }
+.help-embedded-reference > summary::before { content: '▸'; content: '▸' / ''; color: var(--text-secondary); }
+.help-embedded-reference[open] > summary { border-bottom: 1px solid var(--border); }
+.help-embedded-reference[open] > summary::before { content: '▾'; content: '▾' / ''; }
+.help-embedded-reference > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius, 8px); }
+.help-embedded-reference-body { padding: 16px; }
+.help-right-rail-title { font-size: 0.75rem; font-weight: 700; color: var(--text-primary); }
 .help-rail-filter { display: grid; gap: 6px; }
-.help-rail-filter label { font-size: 11px; font-weight: 700; color: var(--text-secondary); }
+.help-rail-filter label { font-size: 0.6875rem; font-weight: 700; color: var(--text-secondary); }
 .help-rail-filter-row, .help-rail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.help-rail-filter input { flex: 1 1 120px; width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text-primary); font-size: 12px; }
+.help-rail-filter input { flex: 1 1 120px; width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text-primary); font-size: 0.75rem; }
 .help-rail-toc ul, .help-rail-link-list, .help-rail-category-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
-.help-rail-toc a { font-size: 12px; line-height: 1.4; color: var(--text-secondary); text-decoration: none; overflow-wrap: anywhere; }
+.help-rail-toc a { font-size: 0.75rem; line-height: 1.4; color: var(--text-secondary); text-decoration: none; overflow-wrap: anywhere; }
 .help-rail-toc a:hover, .help-rail-toc a[aria-current='location'] { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 .help-rail-toc a[aria-current='location'] { font-weight: 700; }
 .help-rail-toc-nested { padding-left: 12px; }
-.help-rail-link-list a { font-size: 12px; font-weight: 700; color: var(--text-primary); }
-.help-rail-link-list p { margin: 2px 0 0; font-size: 11px; line-height: 1.4; color: var(--text-secondary); }
+.help-rail-link-list a { font-size: 0.75rem; font-weight: 700; color: var(--text-primary); }
+.help-rail-link-list p { margin: 2px 0 0; font-size: 0.6875rem; line-height: 1.4; color: var(--text-secondary); }
 .help-rail-status:empty { display: none; }
-.help-rail-status { font-size: 11px; color: var(--text-secondary); }
-.help-rail-category-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.help-rail-status { font-size: 0.6875rem; color: var(--text-secondary); }
+.help-rail-category-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; }
 .help-rail-category-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .help-rail-category-btn[aria-pressed='true'] { border-color: var(--border); background: var(--accent-soft); color: var(--text-primary); font-weight: 700; }

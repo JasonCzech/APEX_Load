@@ -435,10 +435,23 @@ describe('Help documentation', () => {
       await navigate('#/docs?guide=admin-guide&article=administration')
       expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/access"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings"]')).toBeNull()
+      expect(container.querySelector('details.help-embedded-reference summary')?.textContent).toBe('CloudTest compatibility and delivery reference')
+      expect(container.querySelector('.help-version')?.textContent).not.toContain('1970-01-01')
 
       await render({ effectiveAccessResources: access(['manage_system']) })
       expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/access"]')).toBeNull()
+
+      await navigate('#/docs?guide=general&article=api-overview')
+      await render({ effectiveAccessResources: access(['view_scripts']) })
+      const urlInput = container.querySelector<HTMLInputElement>('.help-controller-url input[type="url"]')!
+      expect(urlInput.id).toBeTruthy()
+      const urlLabel = container.querySelector<HTMLLabelElement>(`label[for="${urlInput.id}"]`)!
+      expect(urlLabel.textContent).toBe('Controller API URL')
+      expect(urlLabel.contains(urlInput)).toBe(false)
+      const hintId = urlInput.getAttribute('aria-describedby')!
+      expect(hintId).toBeTruthy()
+      expect(document.getElementById(hintId)?.textContent).toContain('Examples below use this URL.')
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevInnerWidth })
       window.localStorage.removeItem('apexload.help.rightRailCollapsed')

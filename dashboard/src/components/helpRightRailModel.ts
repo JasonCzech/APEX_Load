@@ -45,7 +45,7 @@ export function useHelpRightRailState() {
   return { collapsed, toggleCollapsed, isDesktopWide }
 }
 
-export type HelpRelatedSettingsAccess = 'workspace' | 'system' | 'security-policy' | 'access-workspace'
+export type HelpRelatedSettingsAccess = 'workspace' | 'system' | 'security-policy' | 'access-workspace' | 'admin-guide'
 
 export interface HelpRelatedLink {
   label: string
@@ -222,6 +222,9 @@ const ARTICLE_APP_LINKS: Record<string, HelpRelatedLink[]> = {
     { label: 'Controller & runtime', href: '#/settings?setting=platform', description: 'Inspect platform settings', settingsAccess: 'system' },
     { label: 'Archive & HAR retention', href: '#/settings?setting=retention', description: 'Review retention policies', settingsAccess: 'system' },
   ],
+  capabilities: [
+    { label: 'CloudTest parity ledger', href: '#/docs?guide=admin-guide&article=administration', description: 'Inspect live CloudTest compatibility ledger in Administration', settingsAccess: 'admin-guide' },
+  ],
 }
 
 const IMPORT_ARTICLE_IDS = new Set(['lr-web', 'lr-java', 'lr-truclient', 'lr-java-vuser'])
@@ -270,6 +273,8 @@ export function getRelatedAppLinks(
           return canAccessSecurityPolicies
         case 'access-workspace':
           return canUseAccessWorkspace
+        case 'admin-guide':
+          return isAdmin
         default:
           return true
       }

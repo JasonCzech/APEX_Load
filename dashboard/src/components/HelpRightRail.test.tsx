@@ -10,6 +10,7 @@ import {
   HELP_RIGHT_RAIL_COLLAPSED_KEY,
   HELP_RIGHT_RAIL_TAB_KEY,
 } from './helpRightRailModel'
+import { formatHelpBuildTime } from './helpRouteKey'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -219,6 +220,20 @@ describe('HelpRightRail', () => {
     expect(getRelatedAppLinks('clusters', true, '#/docs?projectId=p1', { canOpenSettings: true, canManageSystem: true }).map(l => l.href)).toEqual([
       '#/settings?setting=clusters&projectId=p1',
     ])
+    expect(getRelatedAppLinks('capabilities', false, '#/docs?projectId=p1')).toEqual([])
+    expect(getRelatedAppLinks('capabilities', true, '#/docs?projectId=p1').map(l => l.href)).toEqual([
+      '#/docs?guide=admin-guide&article=administration&projectId=p1',
+    ])
+
+    expect(formatHelpBuildTime('')).toBe('Local development build')
+    expect(formatHelpBuildTime('dev')).toBe('Local development build')
+    expect(formatHelpBuildTime('0')).toBe('Local development build')
+    expect(formatHelpBuildTime('1970-01-01T00:00:00.000Z')).toBe('Local development build')
+    expect(formatHelpBuildTime('1969-12-31T19:00:00-05:00')).toBe('Local development build')
+    expect(formatHelpBuildTime('1970-01-01T00:00:00+05:00')).toBe('Local development build')
+    expect(formatHelpBuildTime('1234')).toBe('1234')
+    expect(formatHelpBuildTime('2026-11-21T08:45:00Z')).toBe('Built 2026-11-21 08:45 UTC')
+    expect(formatHelpBuildTime('abc1234')).toBe('abc1234')
 
     await renderRail({
       collapsed: false,

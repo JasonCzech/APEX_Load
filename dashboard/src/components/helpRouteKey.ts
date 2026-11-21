@@ -18,3 +18,19 @@ export function helpRouteKey(rawHash: string): string {
   const query = params.toString()
   return query ? `${base}?${query}` : base
 }
+
+/** Formats the build timestamp injected by Vite, replacing epoch placeholders cleanly. */
+export function formatHelpBuildTime(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === 'dev' || trimmed === 'unknown' || trimmed === '0') {
+    return 'Local development build'
+  }
+  if (/^\d+$/.test(trimmed)) return trimmed
+  const parsed = Date.parse(trimmed)
+  if (Number.isNaN(parsed)) return trimmed
+  if (parsed < 86_400_000) {
+    return 'Local development build'
+  }
+  const iso = new Date(parsed).toISOString()
+  return `Built ${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`
+}

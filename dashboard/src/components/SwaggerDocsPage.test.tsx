@@ -614,5 +614,15 @@ paths:
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     })
     expect(freshInput.value).toBe('tests')
+
+    // Access heading and checkbox label are decoupled for exact accessible naming, and controls have htmlFor/id links
+    const checkboxLabel = container.querySelector<HTMLLabelElement>('label.swagger-docs-checkbox')!
+    const checkboxInput = checkboxLabel.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(checkboxLabel.textContent?.trim()).toBe('My access only')
+    expect(checkboxInput.id).toBeTruthy()
+    expect(checkboxLabel.htmlFor).toBe(checkboxInput.id)
+    const selectControl = container.querySelector<HTMLSelectElement>('.swagger-docs-controls select')!
+    expect(selectControl.id).toBeTruthy()
+    expect(selectControl.closest('label')?.htmlFor).toBe(selectControl.id)
   }, 15_000)
 })

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { API_GUIDE_DEFAULT_PAGE, helpAreaForPage, isApiGuideContentPageID, type ApiGuideContentPageID } from '../apiGuideNavigation'
 import { buildAllowedOperationSet } from '../apiGuideAccess'
 import { articleBlocks, articleForSection, helpArticles, helpArticleHash, helpSectionID, loadHelpSource, resolveHelpLink } from '../helpContent'
@@ -106,6 +106,8 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
   const hasTopbar = useHasTopbarContributionProvider()
   const { collapsed: railCollapsed, toggleCollapsed: toggleRailCollapsed, isDesktopWide } = useHelpRightRailState()
 
+  const controllerUrlId = useId()
+  const controllerHintId = `${controllerUrlId}-hint`
   const [sourceState, setSourceState] = useState<{ articleId?: string; source?: string; error?: string }>({})
   const [copiedState, setCopiedState] = useState<{ articleId: string; message: string }>({ articleId: '', message: '' })
   const [controllerURL, setControllerURL] = useState('http://localhost:8080/api/v1')
@@ -222,10 +224,11 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
           <p>New to APEX Load scripting? Start with <a href="#/docs?guide=user-guide&article=dsl-operator-guide">DSL scripting for LoadRunner &amp; JMeter operators</a> for a worked example and an explanation of how virtual users execute it.</p>
           <p><a href={dslSchemaURL} download="dsl.schema.json">Download the generated DSL JSON schema</a></p>
         </>}
-        {article.id === 'api-overview' && <label className="help-controller-url">Controller API URL
-          <input type="url" value={controllerURL} onChange={event => setControllerURL(event.target.value)} aria-invalid={!validURL} />
-          <span>{validURL ? 'Examples below use this URL. No request is sent.' : 'Enter an HTTP(S) URL without credentials, query parameters or shell characters.'}</span>
-        </label>}
+        {article.id === 'api-overview' && <div className="help-controller-url">
+          <label htmlFor={controllerUrlId}>Controller API URL</label>
+          <input id={controllerUrlId} type="url" value={controllerURL} onChange={event => setControllerURL(event.target.value)} aria-invalid={!validURL} aria-describedby={controllerHintId} />
+          <span id={controllerHintId}>{validURL ? 'Examples below use this URL. No request is sent.' : 'Enter an HTTP(S) URL without credentials, query parameters or shell characters.'}</span>
+        </div>}
         {currentSource && section && !resolvedArticle && <p role="status">That section is not available in this build. Choose a section from On this page.</p>}
         {currentError ? (
           <div role="alert"><p>{currentError}</p><button type="button" onClick={() => window.location.reload()}>Reload to retry</button></div>
@@ -243,7 +246,16 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
         )}
         {currentSource && <p className="help-article-owner">Maintained by {displayArticle.owner}. <a href="#/docs?article=changes">Review scope &amp; version</a></p>}
       </>}
-      {article.id === 'administration' && <details><summary>CloudTest compatibility and delivery reference</summary><Suspense fallback={<p role="status">Loading compatibility reference…</p>}><CloudTestParityDashboard /></Suspense></details>}
+      {article.id === 'administration' && (
+        <details className="help-embedded-reference">
+          <summary>CloudTest compatibility and delivery reference</summary>
+          <div className="help-embedded-reference-body">
+            <Suspense fallback={<p role="status">Loading compatibility reference…</p>}>
+              <CloudTestParityDashboard />
+            </Suspense>
+          </div>
+        </details>
+      )}
       {article.id === 'authentication' && isAdmin && onNavigate && <button type="button" className="btn btn-secondary" onClick={() => onNavigate('access')}>Open Access</button>}
     </HelpWorkspace>
   </div>
