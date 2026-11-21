@@ -11,6 +11,16 @@ export const API_GUIDE_TOGGLE_OPTIONS: ApiGuideToggleOption[] = [
   { value: 'general', label: 'API & Automation' },
   { value: 'troubleshooting', label: 'Troubleshooting' },
 ]
+export const HELP_AREA_LABELS: Record<HelpAreaID, string> = {
+  'getting-started': 'Getting Started',
+  'user-guide': 'User Guide',
+  'admin-guide': 'Administration',
+  general: 'API & Automation',
+  troubleshooting: 'Troubleshooting',
+}
+export function helpAreaLabel(area: HelpAreaID): string {
+  return HELP_AREA_LABELS[area] || area
+}
 export function apiGuideToggleOptions({ includeAdminGuide }: { includeAdminGuide: boolean }): ApiGuideToggleOption[] {
   return includeAdminGuide
     ? [...API_GUIDE_TOGGLE_OPTIONS.slice(0, 2), { value: 'admin-guide', label: 'Administration' }, ...API_GUIDE_TOGGLE_OPTIONS.slice(2)]

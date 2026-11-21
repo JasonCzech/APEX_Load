@@ -8,7 +8,10 @@ import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { useActiveTopbarContribution } from '../hooks/TopbarContributionProvider'
 import ApiGuidePage from './ApiGuidePage'
 
-function Topbar() { const contribution = useActiveTopbarContribution(); return <div data-testid="topbar">{contribution?.title}{contribution?.controls}</div> }
+function Topbar() {
+  const contribution = useActiveTopbarContribution()
+  return <div data-testid="topbar" data-document-title={contribution?.documentTitle || ''}>{contribution?.title}{contribution?.controls}</div>
+}
 const access = (ids: string[]) => [{ id: 'test', name: 'Test', description: '', operations: ids.map(id => ({ id, label: id, allowed: true })) }]
 describe('Help documentation', () => {
   let container: HTMLDivElement
@@ -232,5 +235,133 @@ describe('Help documentation', () => {
     const removeListenerSpy = vi.spyOn(window, 'removeEventListener')
     await act(async () => root.unmount())
     expect(removeListenerSpy).toHaveBeenCalledWith('resize', expect.any(Function))
+  })
+
+  it('provides article-specific documentTitle and syncs denied fallback without repeating replaceState', async () => {
+    const replaceSpy = vi.spyOn(window.history, 'replaceState')
+    await render({ activePage: 'admin-guide', effectiveAccessResources: access(['view_scripts']) })
+    expect(container.querySelector('[data-testid="topbar"]')?.getAttribute('data-document-title')).toBe('Your first test — Help & documentation')
+    expect(container.textContent).toContain('Administration requires administrative access')
+    expect(window.location.hash).toBe('#/docs?article=first-test')
+    expect(replaceSpy).toHaveBeenCalledTimes(1)
+
+    await navigate('#/docs?guide=user-guide&article=scenarios')
+    expect(container.querySelector('[data-testid="topbar"]')?.getAttribute('data-document-title')).toBe('Model load — Help & documentation')
+    expect(container.textContent).not.toContain('Administration requires administrative access')
+
+    await navigate('#/docs?guide=getting-started&article=first-test')
+    expect(container.textContent).not.toContain('Administration requires administrative access')
+  })
+
+  it('keeps denied-admin banner across workspace scope canonicalization and drops denied section without stealing cold focus', async () => {
+    await navigate('#/docs?guide=admin-guide&article=platform&section=resolving-an-unproven-generator-evacuation&projectId=p1')
+    await render({ effectiveAccessResources: access(['view_scripts']) })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(window.location.hash).toBe('#/docs?article=first-test&projectId=p1')
+    expect(container.textContent).toContain('Administration requires administrative access')
+    expect(container.textContent).not.toContain('That section is not available in this build')
+    expect(document.activeElement).not.toBe(container.querySelector('.help-article-header h2'))
+
+    await navigate('#/docs?article=first-test&projectId=p1&applicationId=app1&releaseId=rel1')
+    expect(container.textContent).toContain('Administration requires administrative access')
+
+    await navigate('#/docs?article=first-test&section=overview&projectId=p1&applicationId=app1&releaseId=rel1')
+    expect(container.textContent).not.toContain('Administration requires administrative access')
+  })
+
+  it('keeps Search warm across navigation, restores focus on Show all, and recovers if cleared mid-load', async () => {
+    await render({ effectiveAccessResources: access(['manage_system']) })
+    const input = () => container.querySelector<HTMLInputElement>('input[type="search"]')!
+    const setSearch = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value)
+        input().dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+
+    // Cancelling before the 150ms timer or load completes must never trap loading = true.
+    await setSearch('replay')
+    await setSearch('')
+    expect(container.querySelector('.help-search-results')).toBeNull()
+
+    await setSearch('har_finalization_budget_exhausted')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)) })
+    expect(container.querySelector('.help-search-results [role="status"]')?.textContent).toBe('1 matching article')
+    expect(container.querySelector('.help-search-area-badge')?.textContent).toBe('User Guide')
+    expect(container.querySelector('.help-search-results mark')?.textContent?.toLowerCase()).toBe('har_finalization_budget_exhausted')
+
+    await navigate('#/docs?guide=user-guide&article=scenarios')
+    expect(input().value).toBe('')
+
+    // Second search runs synchronously without waiting on the cold-load debounce timer or flashing Searching...
+    await setSearch('test')
+    expect(container.querySelector('.help-search-results [role="status"]')?.textContent).not.toBe('Searching documentation…')
+    const initialLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('.help-search-results li a'))
+    expect(initialLinks.length).toBeLessThanOrEqual(20)
+    const showAllButton = container.querySelector<HTMLButtonElement>('.help-search-show-all')
+    expect(showAllButton).not.toBeNull()
+    await act(async () => { showAllButton!.click() })
+    const expandedLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('.help-search-results li a'))
+    expect(expandedLinks.length).toBeGreaterThan(20)
+    expect(document.activeElement).toBe(expandedLinks[20])
+  })
+
+  it('restores focus to the article heading when an unmounting link navigates without a section, while keeping sidebar focus', async () => {
+    await navigate('#/docs?guide=user-guide&article=dsl')
+    await render()
+    const inlineLink = container.querySelector<HTMLAnchorElement>('.help-reading-pane a[href="#/docs?guide=user-guide&article=dsl-operator-guide"]')!
+    inlineLink.focus()
+    expect(document.activeElement).toBe(inlineLink)
+    await navigate('#/docs?guide=user-guide&article=dsl-operator-guide')
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(container.querySelector('.help-article-header h2'))
+
+    // Clearing #section within the same article via an unmounting search link also restores focus.
+    await navigate('#/docs?guide=user-guide&article=scenarios&section=sizing-from-a-goal')
+    const ephemeralButton = document.createElement('button')
+    document.body.appendChild(ephemeralButton)
+    ephemeralButton.focus()
+    ephemeralButton.remove()
+    await navigate('#/docs?guide=user-guide&article=scenarios')
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(container.querySelector('.help-article-header h2'))
+
+    const sidebarLink = container.querySelector<HTMLAnchorElement>('nav[aria-label="Help articles"] a[href="#/docs?guide=user-guide&article=dsl"]')!
+    sidebarLink.focus()
+    await navigate('#/docs?guide=user-guide&article=dsl')
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(document.activeElement).toBe(sidebarLink)
+  })
+
+  it('preserves Controller API URL across in-article section navigation', async () => {
+    await navigate('#/docs?guide=general&article=api-overview')
+    await render()
+    const input = container.querySelector<HTMLInputElement>('input[type="url"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://custom.apex.example/api/v1')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await navigate('#/docs?guide=general&article=api-overview&section=start-with-the-rest-api')
+    expect(container.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe('https://custom.apex.example/api/v1')
+  })
+
+  it('preserves active HelpSearch query across workspace scope canonicalization but clears on article navigation', async () => {
+    await navigate('#/docs?projectId=p1')
+    await render()
+    const input = () => container.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), 'har_finalization_budget_exhausted')
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)) })
+    expect(container.querySelector('.help-search-results [role="status"]')?.textContent).toBe('1 matching article')
+
+    await navigate('#/docs?projectId=p1&applicationId=app1&releaseId=rel1')
+    expect(input().value).toBe('har_finalization_budget_exhausted')
+    expect(container.querySelector('.help-search-results [role="status"]')?.textContent).toBe('1 matching article')
+
+    await navigate('#/docs?guide=user-guide&article=scenarios&projectId=p1&applicationId=app1&releaseId=rel1')
+    expect(input().value).toBe('')
+    expect(container.querySelector('.help-search-results')).toBeNull()
   })
 })

@@ -1,8 +1,9 @@
 import HelpWorkspace from './HelpWorkspace'
+import { helpRouteKey } from './helpRouteKey'
 import { useHelpHash } from '../hooks/useHelpHash'
 import { ApiGuideTopbarToggle } from './ApiGuideTopbarToggle'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { loadApiEndpointCatalog, loadSwaggerYaml } from '../apiDocsClient'
 import { buildEndpointCatalogMap, endpointCatalogKey, type ApiEndpointCatalog, type ApiEndpointCatalogRoute } from '../apiEndpointCatalog'
 import { buildAllowedOperationSet, canShowEndpointForDocs, classifyEndpointForDocs } from '../apiGuideAccess'
@@ -86,8 +87,16 @@ export default function SwaggerDocsPage({
   const hasTopbar = useHasTopbarContributionProvider()
   const initialQuery = new URLSearchParams(hash.split('?')[1] || '').get('search') || ''
   const [query, setQuery] = useState(initialQuery)
-  useEffect(() => { setQuery(initialQuery) }, [initialQuery])
   const [category, setCategory] = useState('all')
+  const routeKey = helpRouteKey(hash)
+  const prevRouteKeyRef = useRef(routeKey)
+  useEffect(() => {
+    if (prevRouteKeyRef.current === routeKey) return
+    prevRouteKeyRef.current = routeKey
+    setQuery(initialQuery)
+    setCategory('all')
+    window.document.querySelector('.main-content')?.scrollTo?.({ top: 0, behavior: 'instant' })
+  }, [initialQuery, routeKey])
   const [myAccessOnly, setMyAccessOnly] = useState(false)
   const allowedOperations = useMemo(() => buildAllowedOperationSet(effectiveAccessResources), [effectiveAccessResources])
   const endpointCatalogByKey = useMemo(
@@ -111,7 +120,7 @@ export default function SwaggerDocsPage({
   // visible while navigating across the shared API-guide toggle from the Swagger tab.
   const isAdmin = effectiveAccessLoaded && !effectiveAccessError && ['manage_users', 'manage_user_bindings', 'view_user_activity', 'manage_service_accounts', 'manage_system']
     .some(operation => allowedOperations.has(operation))
-  useApiGuideTopbarContribution('swagger', 'Help & documentation', undefined, isAdmin)
+  useApiGuideTopbarContribution('swagger', 'Help & documentation', undefined, isAdmin, 'API Reference (OpenAPI) — Help & documentation')
 
   useEffect(() => {
     let cancelled = false
@@ -170,7 +179,7 @@ export default function SwaggerDocsPage({
           } catch (error) { setDownloadMessage(error instanceof Error ? error.message : 'OpenAPI download failed.') }
         }}>Download OpenAPI</button>
         <a href="#/docs?guide=general&article=authentication">Authentication guide</a>
-        <a href="#/docs?guide=quick-start">API workflow examples</a>
+        <a href="#/docs?guide=general&article=api-workflows">API workflow examples</a>
       </div>
       <span role="status">{downloadMessage}</span>
       <section className="swagger-docs-controls" aria-label="Swagger documentation filters">
@@ -199,10 +208,13 @@ export default function SwaggerDocsPage({
         </label>
       </section>
 
-      <section className="swagger-docs-results" aria-live="polite">
+      <section className="swagger-docs-results">
         <div className="api-guide-section-header">
           <h3 className="sr-only">API Reference</h3>
-          <p>{filteredOperations.length} endpoint{filteredOperations.length === 1 ? '' : 's'} shown. All registered routes are included by default. Expand an endpoint for request examples, body schemas, response formats, and authentication. Examples use placeholder values; copying a request does not execute it.</p>
+          <p>
+            <span role="status">{filteredOperations.length} endpoint{filteredOperations.length === 1 ? '' : 's'} shown.</span>{' '}
+            All registered routes are included by default. Expand an endpoint for request examples, body schemas, response formats, and authentication. Examples use placeholder values; copying a request does not execute it.
+          </p>
         </div>
         {filteredOperations.length === 0 ? (
           <div className="api-guide-callout">
@@ -235,7 +247,7 @@ export default function SwaggerDocsPage({
   )
 }
 
-function SwaggerOperationCard({
+const SwaggerOperationCard = memo(function SwaggerOperationCard({
   operation,
   document,
   catalogRoute,
@@ -261,7 +273,7 @@ function SwaggerOperationCard({
       </summary>
       {open && (
         <div className="swagger-operation-detail">
-          {descriptionLines(operation.description).map(line => <p key={line}>{line}</p>)}
+          {descriptionLines(operation.description).map((line, index) => <p key={`${index}:${line}`}>{line}</p>)}
           <dl>
             <div>
               <dt>Operation ID</dt>
@@ -273,7 +285,7 @@ function SwaggerOperationCard({
             </div>
             <div>
               <dt>Category</dt>
-              <dd>{catalogRoute?.category || operation.category}</dd>
+              <dd>{operation.category || catalogRoute?.category}</dd>
             </div>
             <div>
               <dt>OpenAPI tags</dt>
@@ -285,7 +297,7 @@ function SwaggerOperationCard({
       )}
     </details>
   )
-}
+})
 
 function renderAccessBadge(
   catalogRoute: ApiEndpointCatalogRoute | undefined,

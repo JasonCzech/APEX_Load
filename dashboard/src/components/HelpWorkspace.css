@@ -13,6 +13,10 @@
 .help-search-results { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px; margin-top: 12px; max-height: 440px; overflow: auto; }
 .help-search-results ul { list-style: none; padding: 0; }
 .help-search-results li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.help-search-result-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.help-search-area-badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.help-search-results mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
+.help-search-show-all { margin: 12px 0 10px; display: block; }
 .help-search-results p { line-height: 1.5; overflow-wrap: anywhere; }
 .help-search-results li p { margin: 5px 0; color: var(--text-secondary, var(--text-primary)); font-size: 13px; }
 .help-sidebar { max-height: var(--help-sidebar-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px)); max-height: var(--help-sidebar-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px)); }

@@ -1198,30 +1198,70 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+.swagger-operation-card[open] {
+  content-visibility: visible;
 }
 
 .swagger-operation-card summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.swagger-operation-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.swagger-operation-card > summary {
   display: grid;
-  grid-template-columns: 78px minmax(220px, 0.9fr) minmax(220px, 1fr) max-content;
+  grid-template-columns: 16px 76px minmax(0, 0.9fr) minmax(0, 1fr) max-content;
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  cursor: pointer;
+}
+
+.swagger-operation-card > summary::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  justify-self: center;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  color: var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+
+.swagger-operation-card[open] > summary::before {
+  transform: rotate(45deg);
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swagger-operation-card > summary::before {
+    transition: none;
+  }
 }
 
 .swagger-operation-card summary:hover {
   background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
-.swagger-operation-card summary code {
+.swagger-operation-card > summary code {
+  min-width: 0;
   color: var(--text-primary);
   white-space: normal;
   word-break: break-word;
 }
 
-.swagger-operation-card summary strong {
+.swagger-operation-card > summary strong {
+  min-width: 0;
   color: var(--text-primary);
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .swagger-access-badge {
@@ -7647,17 +7687,18 @@ col.results-actions-col {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .swagger-operation-card summary {
-    grid-template-columns: 72px minmax(0, 1fr);
+  .swagger-operation-card > summary {
+    grid-template-columns: 16px 76px minmax(0, 1fr) max-content;
   }
 
-  .swagger-operation-card summary strong {
-    grid-column: 2;
+  .swagger-operation-card > summary .swagger-access-badge {
+    grid-column: 4;
+    grid-row: 1;
   }
 
-  .swagger-access-badge {
-    grid-column: 2;
-    justify-self: flex-start;
+  .swagger-operation-card > summary strong {
+    grid-column: 3 / -1;
+    grid-row: 2;
   }
 }
 
@@ -7689,16 +7730,16 @@ col.results-actions-col {
     grid-template-columns: 1fr;
   }
 
-  .swagger-operation-card summary {
-    grid-template-columns: 1fr;
+  .swagger-operation-card > summary {
+    grid-template-columns: 16px max-content minmax(0, 1fr);
   }
 
-  .swagger-operation-card summary strong {
-    grid-column: auto;
-  }
-
-  .swagger-access-badge {
-    grid-column: auto;
+  .swagger-operation-card > summary code,
+  .swagger-operation-card > summary strong,
+  .swagger-operation-card > summary .swagger-access-badge {
+    grid-column: 2 / -1;
+    grid-row: auto;
+    justify-self: start;
   }
 
   .api-guide-section-navigation,

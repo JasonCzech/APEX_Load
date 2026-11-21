@@ -2,6 +2,8 @@ import TooltipButton from './components/ux/TooltipButton'
 import TopbarActionButton from './components/TopbarActionButton'
 import { takeMonitoringTabFocus } from './components/monitoringWorkspaceModel';
 import { contextualHelpHash } from './contextualHelp';
+import { API_GUIDE_DEFAULT_PAGE, type ApiGuideContentPageID, type HelpAreaID } from './apiGuideNavigation';
+import { notifyHelpHashSync } from './hooks/useHelpHash';
 import { scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
 import PageHeader from './components/ux/PageHeader'
 import { settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
@@ -306,6 +308,10 @@ function viewForMonitorCategory(categoryId: MonitorCategoryId): AppView {
   if (categoryId === "telemetry" || categoryId === "alerts")
     return { page: "monitoring", category: categoryId };
   return { page: "monitoring" };
+}
+
+function syncHelpHashForPage(page: AppView["page"]) {
+  if (page === "docs" || page === "swagger") notifyHelpHashSync();
 }
 
 function AppShell({
@@ -2256,6 +2262,25 @@ function AppShell({
       return { ...current, activityQuery: activityQuery || undefined };
     });
   }, []);
+  const handleReplaceDocsRoute = useCallback(
+    (guideArea: HelpAreaID | ApiGuideContentPageID | undefined, guideArticle: string, guideSection?: string) => {
+      setView((current) => {
+        if (current.page !== "docs") return current;
+        const normalizedGuide = guideArea && guideArea !== API_GUIDE_DEFAULT_PAGE ? guideArea : undefined;
+        const candidate: Extract<AppView, { page: "docs" }> = {
+          page: "docs",
+          ...(normalizedGuide ? { guidePage: normalizedGuide } : {}),
+          guideArticle,
+          ...(guideSection ? { guideSection } : {}),
+          ...workspaceScopeForAppView(current),
+        };
+        if (viewToLocationHash(candidate) === viewToLocationHash(current)) return current;
+        replaceRouteTargetHash.current = viewToLocationHash(candidate);
+        return candidate;
+      });
+    },
+    [],
+  );
   const navigateToTestArchive = useCallback(
     (id: string) => navigateToTest(id, "archive"),
     [navigateToTest],
@@ -2819,6 +2844,7 @@ function AppShell({
             "",
             normalizedHash,
           );
+          syncHelpHashForPage(normalizedTarget.page);
         }
         replaceRouteTargetHash.current = null;
         setView((current) =>
@@ -2883,6 +2909,7 @@ function AppShell({
               "",
               nextHash,
             );
+            syncHelpHashForPage(normalizedView.page);
           }
           replaceRouteTargetHash.current = null;
           setView((current) =>
@@ -2922,6 +2949,7 @@ function AppShell({
       }
       if (window.location.hash !== nextHash) {
         window.history.replaceState(indexedState, "", nextHash);
+        syncHelpHashForPage(view.page);
       } else if (
         readAppHistoryIndex(window.history.state) !== appHistoryIndex.current
       ) {
@@ -2948,6 +2976,7 @@ function AppShell({
           "",
           nextHash,
         );
+        syncHelpHashForPage(view.page);
         return;
       }
       const nextHistoryIndex = appHistoryIndex.current + 1;
@@ -2960,6 +2989,7 @@ function AppShell({
         "",
         nextHash,
       );
+      syncHelpHashForPage(view.page);
     }
   }, [view]);
 
@@ -3406,6 +3436,10 @@ function AppShell({
           ...(view.page === "command-center" ? { ccView: undefined } : {}),
           // The Scripts page's steps and tabs move one mounted page.
           ...(view.page === "scripts" && scriptsPageStep(view) ? { mode: "create" as const, workflow: undefined, category: undefined, method: undefined, importLauncher: undefined, importMode: undefined } : {}),
+          // Help articles/sections and OpenAPI searches share mounted workspaces so sidebar scroll,
+          // search index caches, Controller URL drafts, and loaded OpenAPI docs survive navigation.
+          ...(view.page === "docs" ? { guidePage: undefined, guideArticle: undefined, guideSection: undefined } : {}),
+          ...(view.page === "swagger" ? { search: undefined } : {}),
           applicationId: undefined,
           releaseId: undefined,
         };
@@ -3421,10 +3455,16 @@ function AppShell({
     [],
   );
 
+  const resolvedDocumentTitle =
+    (view.page === "docs" || view.page === "swagger") &&
+    activeTopbarContribution?.id === "api-guide-navigation" &&
+    activeTopbarContribution.documentTitle
+      ? activeTopbarContribution.documentTitle
+      : effectiveTopbarTitle;
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.title = `${effectiveTopbarTitle} | APEX Load`;
-  }, [effectiveTopbarTitle]);
+    document.title = `${resolvedDocumentTitle} | APEX Load`;
+  }, [resolvedDocumentTitle]);
 
   const hasMountedRouteFocusRef = useRef(false);
   useEffect(() => {
@@ -3991,6 +4031,7 @@ function AppShell({
                 <ApiGuidePage
                   activePage={view.guidePage}
                   onNavigate={handleNavigate}
+                  onReplaceDocsRoute={handleReplaceDocsRoute}
                   effectiveAccessResources={effectiveAccessResources}
                   effectiveAccessLoaded={currentScopeAccessLoaded}
                   effectiveAccessError={effectiveAccessError}

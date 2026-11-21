@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { API_GUIDE_DEFAULT_PAGE, helpAreaForPage, isApiGuideContentPageID, type ApiGuideContentPageID } from '../apiGuideNavigation'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { API_GUIDE_DEFAULT_PAGE, helpAreaForPage, isApiGuideContentPageID, type ApiGuideContentPageID, type HelpAreaID } from '../apiGuideNavigation'
 import { buildAllowedOperationSet } from '../apiGuideAccess'
 import { articleBlocks, articleForSection, helpArticles, helpArticleHash, helpSectionID, loadHelpSource, resolveHelpLink, type HelpArticle } from '../helpContent'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
@@ -7,23 +7,40 @@ import type { DashboardAuthEffectiveAccessResource } from '../types'
 import { ApiGuideTopbarToggle } from './ApiGuideTopbarToggle'
 import GuideMarkdownArticle from './GuideMarkdownArticle'
 import HelpWorkspace from './HelpWorkspace'
+import { helpRouteKey, WORKSPACE_SCOPE_PARAMS } from './helpRouteKey'
 import LoadingState from './ux/LoadingState'
-import { useHelpHash } from '../hooks/useHelpHash'
+import { notifyHelpHashSync, useHelpHash } from '../hooks/useHelpHash'
 import { useApiGuideTopbarContribution } from './useApiGuideTopbarContribution'
 import dslSchemaURL from '../../../docs/dsl.schema.json?url'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
 
 const CloudTestParityDashboard = lazy(() => import('./CloudTestParityDashboard'))
 
+type ReplaceDocsRoute = (area: HelpAreaID, articleId: string, section?: string) => void
+
 type Props = {
   activePage?: ApiGuideContentPageID
   defaultArticle?: string
   onNavigate?: (page: 'access') => void
+  onReplaceDocsRoute?: ReplaceDocsRoute
   effectiveAccessResources?: DashboardAuthEffectiveAccessResource[]
   effectiveAccessLoaded?: boolean
   effectiveAccessError?: boolean
 }
-export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defaultArticle, onNavigate, effectiveAccessResources = [], effectiveAccessLoaded = true, effectiveAccessError = false }: Props) {
+function canonicalDocsHash(area: string, articleId: string, section?: string, currentHash = ''): string {
+  const currentParams = new URLSearchParams(currentHash.split('?')[1] || '')
+  const params = new URLSearchParams()
+  if (area && area !== API_GUIDE_DEFAULT_PAGE) params.set('guide', area)
+  params.set('article', articleId)
+  if (section) params.set('section', section)
+  for (const scopeKey of WORKSPACE_SCOPE_PARAMS) {
+    const value = currentParams.get(scopeKey)
+    if (value) params.set(scopeKey, value)
+  }
+  return `#/docs?${params}`
+}
+
+export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defaultArticle, onNavigate, onReplaceDocsRoute, effectiveAccessResources = [], effectiveAccessLoaded = true, effectiveAccessError = false }: Props) {
   const hash = useHelpHash()
   const params = new URLSearchParams(hash.split('?')[1] || '')
   const routedPage = hash.startsWith('#/docs') && isApiGuideContentPageID(params.get('guide')) ? params.get('guide') as ApiGuideContentPageID : activePage
@@ -38,33 +55,58 @@ export default function ApiGuidePage({ activePage = API_GUIDE_DEFAULT_PAGE, defa
   const denied = requestsAdmin && !accessPending && !isAdmin
   const area = denied || accessPending ? 'getting-started' : match?.area || helpAreaForPage(routedPage)
   const article = (!denied && !accessPending && match) || helpArticles.find(article => article.area === area)!
-  // A denied admin article falls back to public help; the address says so too.
-  // The notice stays while the address is that fallback, even after a later
-  // hash read no longer sees the denied request.
-  const [deniedFallbackHash, setDeniedFallbackHash] = useState('')
+  // A denied admin article falls back to public help using the router's canonical URL
+  // format so AppShell does not immediately rewrite the hash and drop the notice.
+  const currentDocsKey = helpRouteKey(hash)
+  const [deniedFallbackKey, setDeniedFallbackKey] = useState('')
   useEffect(() => {
-    if (!denied) return
-    const fallback = helpArticleHash(article)
-    setDeniedFallbackHash(fallback)
-    window.history.replaceState(window.history.state, '', fallback)
-  }, [article, denied, hash])
-  const showDeniedNotice = denied || (deniedFallbackHash !== '' && hash === deniedFallbackHash)
-  const section = params.get('section') || undefined
+    if (denied) {
+      const fallback = canonicalDocsHash(article.area, article.id, undefined, window.location.hash)
+      setDeniedFallbackKey(helpRouteKey(fallback))
+      if (onReplaceDocsRoute) {
+        onReplaceDocsRoute(article.area, article.id)
+      } else if (window.location.hash !== fallback) {
+        window.history.replaceState(window.history.state, '', fallback)
+        notifyHelpHashSync()
+      }
+    } else if (deniedFallbackKey !== '' && currentDocsKey !== deniedFallbackKey) {
+      setDeniedFallbackKey('')
+    }
+  }, [article.area, article.id, currentDocsKey, denied, deniedFallbackKey, onReplaceDocsRoute])
+  const showDeniedNotice = denied || (deniedFallbackKey !== '' && currentDocsKey === deniedFallbackKey)
+  const section = denied ? undefined : params.get('section') || undefined
+  const articleHeadingRef = useRef<HTMLHeadingElement>(null)
+  const prevRouteRef = useRef<{ articleId: string; section?: string } | null>(null)
+  useEffect(() => {
+    if (accessPending) return
+    const prev = prevRouteRef.current
+    prevRouteRef.current = { articleId: article.id, section }
+    if (!prev || section) return
+    if (prev.articleId === article.id && !prev.section) return
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement) {
+        articleHeadingRef.current?.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [accessPending, article.id, section])
   const hasTopbar = useHasTopbarContributionProvider()
-  useApiGuideTopbarContribution(area, 'Help & documentation', undefined, isAdmin)
+  const documentTitle = accessPending ? 'Loading help — Help & documentation' : `${article.title} — Help & documentation`
+  useApiGuideTopbarContribution(area, 'Help & documentation', undefined, isAdmin, documentTitle)
   return <div className="page api-guide-page help-page">
     {!hasTopbar && <ApiGuideTopbarToggle active={area} includeAdminGuide={isAdmin} />}
     <HelpWorkspace area={area} activeArticle={article.id} isAdmin={isAdmin}>
       {showDeniedNotice && <p role="status">Administration requires administrative access. Start with the public help articles or contact your administrator.</p>}
       {requested && !match && <p role="status">That article is not in this build. Choose an article below.</p>}
-      {accessPending ? <LoadingState what="help access" /> : <HelpArticleContent key={article.id} article={article} section={section} isAdmin={isAdmin} />}
+      {accessPending ? <LoadingState what="help access" /> : <HelpArticleContent key={article.id} article={article} section={section} isAdmin={isAdmin} headingRef={articleHeadingRef} onReplaceDocsRoute={onReplaceDocsRoute} />}
       {article.id === 'administration' && <details><summary>CloudTest compatibility and delivery reference</summary><Suspense fallback={<p role="status">Loading compatibility reference…</p>}><CloudTestParityDashboard /></Suspense></details>}
       {article.id === 'authentication' && isAdmin && onNavigate && <button type="button" className="btn btn-secondary" onClick={() => onNavigate('access')}>Open Access</button>}
     </HelpWorkspace>
   </div>
 }
 
-function HelpArticleContent({ article, section, isAdmin }: { article: HelpArticle; section?: string; isAdmin: boolean }) {
+function HelpArticleContent({ article, section, isAdmin, headingRef, onReplaceDocsRoute }: { article: HelpArticle; section?: string; isAdmin: boolean; headingRef: RefObject<HTMLHeadingElement>; onReplaceDocsRoute?: ReplaceDocsRoute }) {
   const [state, setState] = useState<{ source?: string; error?: string }>({})
   const [copied, setCopied] = useState('')
   const [controllerURL, setControllerURL] = useState('http://localhost:8080/api/v1')
@@ -78,21 +120,21 @@ function HelpArticleContent({ article, section, isAdmin }: { article: HelpArticl
   const displayArticle = resolvedArticle && (isAdmin || resolvedArticle.area !== 'admin-guide') ? resolvedArticle : article
   useEffect(() => {
     if (displayArticle.id === article.id && resolvedSection === section) return
+    if (onReplaceDocsRoute) {
+      onReplaceDocsRoute(displayArticle.area, displayArticle.id, resolvedSection)
+      return
+    }
     const url = new URL(window.location.href)
-    const params = new URLSearchParams(url.hash.split('?')[1] || '')
-    params.set('guide', displayArticle.area)
-    params.set('article', displayArticle.id)
-    if (resolvedSection) params.set('section', resolvedSection)
-    url.hash = `/docs?${params}`
+    url.hash = canonicalDocsHash(displayArticle.area, displayArticle.id, resolvedSection, url.hash)
     window.history.replaceState(window.history.state, '', url)
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
-  }, [article.id, displayArticle.id, displayArticle.area, resolvedSection, section])
+    notifyHelpHashSync()
+  }, [article.id, displayArticle.id, displayArticle.area, onReplaceDocsRoute, resolvedSection, section])
   const validURL = /^https?:\/\//.test(controllerURL) && (() => { try { const u = new URL(controllerURL); return !u.username && !u.password && !u.search && !u.hash && /^[a-zA-Z0-9:/._~%[\]-]+$/.test(controllerURL) } catch { return false } })()
   const source = state.source && article.id === 'api-overview' && validURL ? state.source.split('http://localhost:8080/api/v1').join(controllerURL.replace(/\/$/, '')) : state.source || ''
   const blocks = useMemo(() => articleBlocks(displayArticle, source), [displayArticle, source])
   return <>
     {/* The section list marks the open article, so its title is for screen readers only. */}
-    <header className="help-article-header"><h2 className="sr-only">{displayArticle.title}</h2>
+    <header className="help-article-header"><h2 ref={headingRef} tabIndex={-1} className="sr-only">{displayArticle.title}</h2>
       <button type="button" className="btn btn-secondary btn-sm" onClick={async () => {
         const url = `${window.location.href.split('#')[0]}${helpArticleHash(displayArticle, resolvedSection)}`
         setCopied(await copyTextToClipboard(url) ? 'Link copied' : 'Copy unavailable. Copy the address from your browser.')

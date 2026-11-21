@@ -13,9 +13,9 @@
 .swagger-operation-card .swagger-schema-node > summary,
 .swagger-operation-card .swagger-curl > summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 8px; padding: 10px; font-size: 13px; }
 .swagger-operation-card .swagger-schema-node > summary::before,
-.swagger-operation-card .swagger-curl > summary::before { content: '▸'; }
+.swagger-operation-card .swagger-curl > summary::before { content: '▸'; content: '▸' / ''; }
 .swagger-operation-card .swagger-schema-node[open] > summary::before,
-.swagger-operation-card .swagger-curl[open] > summary::before { content: '▾'; }
+.swagger-operation-card .swagger-curl[open] > summary::before { content: '▾'; content: '▾' / ''; }
 .swagger-schema { border: 1px solid var(--border); border-radius: 6px; margin-top: 12px; overflow: hidden; }
 .swagger-schema-children { margin-left: 12px; padding: 0 10px 8px; border-left: 1px solid var(--border); }
 .swagger-schema-field { padding: 10px; border-top: 1px solid var(--border); }
