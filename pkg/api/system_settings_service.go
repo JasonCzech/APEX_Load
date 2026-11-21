@@ -43,10 +43,10 @@ type systemSettingsUpdateResult struct {
 }
 
 // systemSettingsUpdatePayload mirrors SystemSettings for strict request
-// decoding, while admitting the response-only has_api_token projection emitted
-// for notification webhooks. The projection is intentionally not part of
-// NotificationWebhookSettings and is discarded before the domain service sees
-// the request.
+// decoding, while admitting the response-only has_api_token and url_redacted
+// projections emitted for notification webhooks. Those projections are
+// intentionally not part of NotificationWebhookSettings and are discarded before
+// the domain service sees the request.
 type systemSettingsUpdatePayload struct {
 	SystemSettings
 	Notifications systemSettingsUpdateNotifications `json:"notifications"`
@@ -66,6 +66,7 @@ type systemSettingsUpdateNotifications struct {
 type systemSettingsUpdateWebhook struct {
 	NotificationWebhookSettings
 	HasAPIToken bool `json:"has_api_token,omitempty"`
+	URLRedacted bool `json:"url_redacted,omitempty"`
 }
 
 type systemSettingsUpdateAIAgent struct {
@@ -119,7 +120,9 @@ func systemSettingsRevision(settings SystemSettings) string {
 	if validSystemSettingsRevision(settings.Revision) {
 		return settings.Revision
 	}
-	encoded, err := json.Marshal(redactedSystemSettingsResponse(settings))
+	redacted := redactedSystemSettingsResponse(settings)
+	redactNotificationWebhookURLsInResponse(redacted)
+	encoded, err := json.Marshal(redacted)
 	if err != nil {
 		// SystemSettings contains no unsupported JSON values. Keep a stable,
 		// disclosure-safe fallback if that invariant is ever broken.

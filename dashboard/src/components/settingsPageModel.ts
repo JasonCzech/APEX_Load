@@ -220,6 +220,16 @@ export const OIDC_PROVIDER_PRESETS = [
 
 type NotificationWebhook = DashboardSystemSettings['notifications']['webhooks'][number]
 
+export function containsRedactedWebhookUrlPlaceholder(rawUrl: string): boolean {
+  const hasPlaceholder = (candidate: string) => /\[redacted(?:-url)?\]/i.test(candidate)
+  if (hasPlaceholder(rawUrl)) return true
+  try {
+    return hasPlaceholder(decodeURIComponent(rawUrl))
+  } catch {
+    return /(?:%5b|\[)redacted(?:-url)?(?:%5d|\])/i.test(rawUrl)
+  }
+}
+
 export function updateNotificationWebhookDraft(
   webhook: NotificationWebhook,
   updates: Partial<NotificationWebhook>,
@@ -229,6 +239,11 @@ export function updateNotificationWebhookDraft(
     || ('format' in updates && updates.format !== webhook.format)
   )
   const next = { ...webhook, ...updates }
+  if ('url' in updates && updates.url !== webhook.url && !('url_redacted' in updates)) {
+    delete next.url_redacted
+  } else if (!next.url_redacted) {
+    delete next.url_redacted
+  }
   next.api_token = next.api_token || ''
   if (endpointChanged && webhook.has_api_token && !next.api_token?.trim()) {
     // A write-only token is scoped to the destination it was saved with. Once
@@ -932,16 +947,20 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
   }
   settings.notifications.webhooks.forEach((webhook, index) => {
     const label = `Notification webhook ${index + 1}`
-    if (!webhook.url.trim()) {
-      push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} requires a destination URL.`)
-    } else {
-      try {
-        const parsed = new URL(webhook.url)
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must use http or https.`)
+    if (!webhook.url_redacted) {
+      if (!webhook.url.trim()) {
+        push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} requires a destination URL.`)
+      } else {
+        try {
+          const parsed = new URL(webhook.url)
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must use http or https.`)
+          } else if (containsRedactedWebhookUrlPlaceholder(webhook.url)) {
+            push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL contains a redacted placeholder; enter the full webhook URL.`)
+          }
+        } catch {
+          push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must be a valid absolute URL.`)
         }
-      } catch {
-        push('integrations', 'notifications', `notifications.webhooks.${index}.url`, `${label} URL must be a valid absolute URL.`)
       }
     }
     if (webhook.format !== 'slack' && webhook.format !== 'teams' && webhook.format !== 'dynatrace' && webhook.format !== 'grafana' && webhook.format !== 'cloudevents') {
@@ -999,12 +1018,20 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.schedule_defaults,
     },
     notifications: {
-      webhooks: (settings.notifications?.webhooks || []).map(webhook => ({
-        ...webhook,
-        api_token: webhook.api_token || '',
-        events: webhook.events ? [...webhook.events] : [],
-        has_api_token: Boolean(webhook.has_api_token),
-      })),
+      webhooks: (settings.notifications?.webhooks || []).map(webhook => {
+        const normalized: DashboardSystemSettings['notifications']['webhooks'][number] = {
+          ...webhook,
+          api_token: webhook.api_token || '',
+          events: webhook.events ? [...webhook.events] : [],
+          has_api_token: Boolean(webhook.has_api_token),
+        }
+        if (webhook.url_redacted) {
+          normalized.url_redacted = true
+        } else {
+          delete normalized.url_redacted
+        }
+        return normalized
+      }),
     },
     auth: {
       ...DEFAULT_SETTINGS.auth,

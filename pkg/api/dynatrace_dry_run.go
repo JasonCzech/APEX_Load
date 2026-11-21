@@ -97,9 +97,13 @@ func (s *Server) handleDynatraceDryRun(w http.ResponseWriter, r *http.Request) {
 	// Reuse the exact snapshot that passed authorization: a second lookup by
 	// ID could observe a replacement run owned by another project.
 	event := dynatraceDryRunEvent(req, test)
-	webhook := s.dynatraceDryRunWebhook(req)
+	webhook, settings, endpointFromSettings := s.dynatraceDryRunWebhook(req)
+	if endpointFromSettings && strings.TrimSpace(webhook.URL) != "" && !s.requestCanReadUnredactedWebhookURLs(r.Context(), settings) {
+		webhook.URL = redactURL(webhook.URL)
+	}
 	payload := buildDynatraceNotificationPayload(webhook, event)
 	properties, _ := payload["properties"].(map[string]string)
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, DynatraceDryRunResponse{
 		GeneratedAt:         time.Now().UTC(),
 		DeliveryDisabled:    true,
@@ -165,7 +169,7 @@ func dynatraceDryRunEvent(req DynatraceDryRunRequest, test *ManagedTest) Notific
 	return event
 }
 
-func (s *Server) dynatraceDryRunWebhook(req DynatraceDryRunRequest) NotificationWebhookSettings {
+func (s *Server) dynatraceDryRunWebhook(req DynatraceDryRunRequest) (NotificationWebhookSettings, SystemSettings, bool) {
 	webhook := req.Webhook
 	if strings.TrimSpace(webhook.Format) == "" {
 		webhook.Format = notificationFormatDynatrace
@@ -176,10 +180,14 @@ func (s *Server) dynatraceDryRunWebhook(req DynatraceDryRunRequest) Notification
 	if webhook.TimeoutMinutes == 0 {
 		webhook.TimeoutMinutes = req.TimeoutMinutes
 	}
+	var settings SystemSettings
+	endpointFromSettings := false
 	if strings.TrimSpace(webhook.URL) == "" || strings.TrimSpace(webhook.EntitySelector) == "" || webhook.TimeoutMinutes == 0 {
-		if configured, ok := firstConfiguredDynatraceWebhook(s.runner.GetSystemSettings()); ok {
+		settings = s.runner.GetSystemSettings()
+		if configured, ok := firstConfiguredDynatraceWebhook(settings); ok {
 			if strings.TrimSpace(webhook.URL) == "" {
 				webhook.URL = configured.URL
+				endpointFromSettings = strings.TrimSpace(configured.URL) != ""
 			}
 			if strings.TrimSpace(webhook.EntitySelector) == "" {
 				webhook.EntitySelector = configured.EntitySelector
@@ -190,7 +198,7 @@ func (s *Server) dynatraceDryRunWebhook(req DynatraceDryRunRequest) Notification
 		}
 	}
 	webhook.APIToken = ""
-	return webhook
+	return webhook, settings, endpointFromSettings
 }
 
 func firstConfiguredDynatraceWebhook(settings SystemSettings) (NotificationWebhookSettings, bool) {

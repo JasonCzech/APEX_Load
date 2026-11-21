@@ -8806,6 +8806,73 @@ describe('SettingsPage', () => {
     await setFieldValue(searchInput, 'Governance audit')
     expect(container.querySelector('#settings-task-navigation')?.textContent).toContain('No settings match.')
   })
+
+  it('displays redacted notification webhook URLs read-only with non-admin hint without raising validation errors', async () => {
+    const baseSettings = await apiMock.getSystemSettings()
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true,
+      authenticated: true,
+      project_id: 'project-1',
+      resources: [
+        {
+          id: 'system_configuration',
+          name: 'System Configuration',
+          description: '',
+          operations: [
+            { id: 'view_system', label: 'View settings', allowed: true, grant_source: 'global' },
+            { id: 'manage_system', label: 'Manage system settings', allowed: false, grant_source: 'none' },
+          ],
+        },
+        {
+          id: 'projects_and_governance',
+          name: 'Projects and Governance',
+          description: '',
+          operations: [{ id: 'manage_projects', label: 'Manage projects', allowed: true, grant_source: 'project' }],
+        },
+      ],
+    })
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...baseSettings,
+      notifications: {
+        webhooks: [
+          {
+            name: 'Ops Teams',
+            enabled: true,
+            url: 'https://outlook.office.com/[redacted]',
+            url_redacted: true,
+            format: 'teams',
+            events: ['test_failed'],
+          },
+        ],
+      },
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="notifications" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const panel = container.querySelector('#settings-integrations-panel-notifications')!
+    const fieldset = panel.closest('fieldset') as HTMLFieldSetElement
+    expect(fieldset.disabled).toBe(true)
+
+    const urlField = panel.querySelector('[data-setting-field="notifications.webhooks.url"]')!
+    const urlInput = urlField.querySelector('input') as HTMLInputElement
+    expect(urlInput.value).toBe('https://outlook.office.com/[redacted]')
+    expect(urlInput.getAttribute('aria-invalid')).toBeNull()
+
+    const descId = urlInput.getAttribute('aria-describedby')
+    expect(descId).toBeTruthy()
+    const descEl = document.getElementById(descId!)
+    expect(descEl?.textContent).toBe('Destination URL path and query are hidden for non-administrators.')
+    expect(panel.querySelectorAll('.settings-field-error')).toHaveLength(0)
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(
+      button => button.textContent?.trim() === 'Save pending settings' || button.getAttribute('aria-label') === 'Save pending settings',
+    ) as HTMLButtonElement | undefined
+    expect(saveBtn === undefined || saveBtn.disabled).toBe(true)
+  })
 })
 
 function findButton(label: string) {

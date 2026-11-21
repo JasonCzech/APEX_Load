@@ -818,12 +818,14 @@ func applyDataPoolImportExportContract(route discoveredRoute, contract *inferred
 	}
 }
 
-// redactedSystemSettingsResponse adds has_api_token dynamically after encoding
-// SystemSettings. Keep that response projection in the generated schema.
+// redactedSystemSettingsResponse adds has_api_token and url_redacted
+// dynamically after encoding SystemSettings. Keep those response projections in
+// the generated schema.
 func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
-	addSystemSettingsWebhookTokenProjectionField(
+	addSystemSettingsWebhookProjectionFields(
 		schema,
 		"True when a write-only Dynatrace API token is stored for this webhook.",
+		"True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.",
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, false)
 	if schema.Properties == nil {
@@ -836,12 +838,13 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"revision"})
 }
 
-// addSystemSettingsUpdateCompatibilityFields documents the one response
-// projection accepted by the strict PUT decoder. The value is ignored; it is
-// admitted only so clients can safely echo a GET response.
+// addSystemSettingsUpdateCompatibilityFields documents the response
+// projections accepted by the strict PUT decoder. Their values are ignored;
+// they are admitted only so clients can safely echo a GET response.
 func addSystemSettingsUpdateCompatibilityFields(schema *oasSchema) {
-	addSystemSettingsWebhookTokenProjectionField(
+	addSystemSettingsWebhookProjectionFields(
 		schema,
+		"Response projection accepted and ignored when echoing system settings.",
 		"Response projection accepted and ignored when echoing system settings.",
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, true)
@@ -894,7 +897,7 @@ func applySystemSettingsConcurrencyContract(route discoveredRoute, contract *inf
 	}
 }
 
-func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description string) {
+func addSystemSettingsWebhookProjectionFields(schema *oasSchema, tokenDescription, urlRedactedDescription string) {
 	if schema == nil {
 		return
 	}
@@ -911,7 +914,11 @@ func addSystemSettingsWebhookTokenProjectionField(schema *oasSchema, description
 	}
 	webhooks.Items.Properties[redactedSecretConfiguredField] = oasSchema{
 		Type:        "boolean",
-		Description: description,
+		Description: tokenDescription,
+	}
+	webhooks.Items.Properties[redactedWebhookURLField] = oasSchema{
+		Type:        "boolean",
+		Description: urlRedactedDescription,
 	}
 }
 

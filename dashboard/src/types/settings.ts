@@ -98,6 +98,7 @@ export interface DashboardNotificationWebhook {
   name?: string
   enabled: boolean
   url: string
+  url_redacted?: boolean
   format: 'slack' | 'teams' | 'dynatrace' | 'grafana' | 'cloudevents'
   events?: string[]
   api_token?: string

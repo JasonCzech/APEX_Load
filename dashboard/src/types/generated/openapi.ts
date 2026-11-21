@@ -114227,6 +114227,7 @@ export interface operations {
                 "name"?: string;
                 "timeout_minutes"?: number;
                 "url": string;
+                "url_redacted"?: boolean;
               }>;
             };
             "opensearch": {
@@ -239843,6 +239844,7 @@ export interface operations {
               "name"?: string;
               "timeout_minutes"?: number;
               "url"?: string;
+              "url_redacted"?: boolean;
             }>;
           };
           "opensearch"?: {
@@ -240044,6 +240046,7 @@ export interface operations {
                 "name"?: string;
                 "timeout_minutes"?: number;
                 "url": string;
+                "url_redacted"?: boolean;
               }>;
             };
             "opensearch": {

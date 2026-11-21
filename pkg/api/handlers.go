@@ -2135,10 +2135,43 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 	s.writeSystemSettingsResponseForRequest(r.Context(), w, http.StatusOK, result.Updated)
 }
 
+func (s *Server) requestCanReadUnredactedWebhookURLs(ctx context.Context, settings SystemSettings) bool {
+	user, hasUser := AuthenticatedUserFromContext(ctx)
+	sa, hasSA := AuthenticatedServiceAccountFromContext(ctx)
+	authMode := normalizeAuthSettings(settings.Auth).Mode
+	if s != nil {
+		authMode = s.authSettingsForRuntime(settings.Auth).Mode
+	}
+	if !hasUser && !hasSA {
+		return isAuthBypassMode(authMode)
+	}
+	return hasUser && user != nil && user.hasGlobalRole(RoleSystemAdmin) && serviceAccountAllowsScopes(sa, []string{"settings:manage"})
+}
+
+func redactNotificationWebhookURLsInResponse(response map[string]any) {
+	notifications, _ := response["notifications"].(map[string]any)
+	webhooks, _ := notifications["webhooks"].([]any)
+	for _, item := range webhooks {
+		webhook, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawURL, _ := webhook["url"].(string)
+		if strings.TrimSpace(rawURL) != "" {
+			webhook["url"] = redactURL(rawURL)
+			webhook[redactedWebhookURLField] = true
+		}
+	}
+}
+
 func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w http.ResponseWriter, status int, settings SystemSettings) {
 	revision := systemSettingsRevision(settings)
 	w.Header().Set("ETag", systemSettingsETag(revision))
+	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
+	if !s.requestCanReadUnredactedWebhookURLs(ctx, settings) {
+		redactNotificationWebhookURLsInResponse(response)
+	}
 	if aiAgent, ok := response["ai_agent"].(map[string]any); ok {
 		normalizedAgent := normalizeAIAgentSettings(settings.AIAgent)
 		aiAgent["has_stored_api_key"] = s.hasActiveAIAgentStoredKey(ctx, normalizedAgent)
@@ -2152,7 +2185,9 @@ func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w ht
 func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings SystemSettings) {
 	revision := systemSettingsRevision(settings)
 	w.Header().Set("ETag", systemSettingsETag(revision))
+	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
+	redactNotificationWebhookURLsInResponse(response)
 	response["revision"] = revision
 	writeJSON(w, status, response)
 }

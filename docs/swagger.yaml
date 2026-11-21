@@ -443359,6 +443359,9 @@ paths:
                               format: int64
                             url:
                               type: string
+                            url_redacted:
+                              type: boolean
+                              description: True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.
                           required:
                             - enabled
                             - format
@@ -443885,6 +443888,9 @@ paths:
                             format: int64
                           url:
                             type: string
+                          url_redacted:
+                            type: boolean
+                            description: Response projection accepted and ignored when echoing system settings.
                         additionalProperties: false
                   additionalProperties: false
                 opensearch:
@@ -444377,6 +444383,9 @@ paths:
                               format: int64
                             url:
                               type: string
+                            url_redacted:
+                              type: boolean
+                              description: True when the webhook destination URL path and query have been redacted for a caller without system-settings management access.
                           required:
                             - enabled
                             - format

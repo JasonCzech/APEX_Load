@@ -694,7 +694,7 @@ export default function SettingsPage({
   const [usageActionError, setUsageActionError] = useState('')
   const [usageActionMessage, setUsageActionMessage] = useState('')
   const settingsLoadGenerationRef = useRef(0)
-  const loadedSettingsStateRef = useRef<{ api: unknown; loadedReadable: boolean } | null>(null)
+  const loadedSettingsStateRef = useRef<{ api: unknown; loadedReadable: boolean; loadedManageable: boolean } | null>(null)
   const settingsMutationBusyRef = useRef(false)
   const applicationCreateBusyRef = useRef(false)
   const releaseCreateBusyRef = useRef(false)
@@ -1007,7 +1007,7 @@ export default function SettingsPage({
     if (effectiveAuthAccessLoading) return
     const generation = ++settingsLoadGenerationRef.current
     if (!canReadSystemSettings) {
-      loadedSettingsStateRef.current = { api, loadedReadable: false }
+      loadedSettingsStateRef.current = { api, loadedReadable: false, loadedManageable: false }
       setSettings(DEFAULT_SETTINGS)
       setSavedSettings(DEFAULT_SETTINGS)
       clampSelectedRowBounds(DEFAULT_SETTINGS)
@@ -1020,7 +1020,7 @@ export default function SettingsPage({
       setLoading(false)
       return
     }
-    loadedSettingsStateRef.current = { api, loadedReadable: true }
+    loadedSettingsStateRef.current = { api, loadedReadable: true, loadedManageable: canManageSystem }
     setLoading(true)
     setRequestError('')
     setSaveRecovery('')
@@ -1051,16 +1051,20 @@ export default function SettingsPage({
     } finally {
       if (generation === settingsLoadGenerationRef.current) setLoading(false)
     }
-  }, [api, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
+  }, [api, canManageSystem, canReadSystemSettings, clampSelectedRowBounds, effectiveAuthAccessLoading])
 
   useEffect(() => {
     if (effectiveAuthAccessLoading) return
     const previous = loadedSettingsStateRef.current
-    if (previous?.api === api && previous.loadedReadable === canReadSystemSettings) {
+    if (
+      previous?.api === api
+      && previous.loadedReadable === canReadSystemSettings
+      && previous.loadedManageable === canManageSystem
+    ) {
       return
     }
     void loadSettings()
-  }, [api, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
+  }, [api, canManageSystem, canReadSystemSettings, effectiveAuthAccessLoading, loadSettings])
 
   useEffect(() => () => {
     settingsLoadGenerationRef.current += 1
@@ -1160,7 +1164,15 @@ export default function SettingsPage({
     }
   }, [api, shouldLoadServiceAccounts])
 
-  const canSave = validationErrors.length === 0 && !loading && !loadFailed && !settingsMutationBusy && hasUnsavedChanges && canManageSystem
+  const canSave = (
+    validationErrors.length === 0
+    && !loading
+    && !loadFailed
+    && !settingsMutationBusy
+    && hasUnsavedChanges
+    && canManageSystem
+    && !settings.notifications.webhooks.some(webhook => webhook.url_redacted)
+  )
   const formDisabled = loading || loadFailed || settingsMutationBusy || effectiveAuthAccessLoading || !canManageSystem
   const markFieldsTouched = (...fields: string[]) => {
     setTouchedFields(prev => {
@@ -6649,13 +6661,21 @@ export default function SettingsPage({
                         <label className="project-redaction-rule-field" data-setting-field="notifications.webhooks.url" data-setting-row-index={index}>
                           <span>Destination URL</span>
                           <input
-                            {...fieldAccessibility(`notifications.webhooks.${index}.url`)}
+                            {...fieldAccessibility(
+                              `notifications.webhooks.${index}.url`,
+                              webhook.url_redacted ? fieldDescId(`notifications.webhooks.${index}.url`) : undefined,
+                            )}
                             className="settings-input"
                             value={webhook.url}
-                            onChange={event => updateNotificationWebhook(index, { url: event.target.value })}
+                            onChange={event => updateNotificationWebhook(index, { url: event.target.value, url_redacted: undefined })}
                             placeholder={webhook.format === 'dynatrace' ? 'https://{environment}.live.dynatrace.com/api/v2/events/ingest' : webhook.format === 'grafana' ? 'https://grafana.example.com/api/annotations' : 'https://hooks.slack.com/services/...'}
                           />
                         </label>
+                        {webhook.url_redacted && (
+                          <p id={fieldDescId(`notifications.webhooks.${index}.url`)} className="setting-desc">
+                            Destination URL path and query are hidden for non-administrators.
+                          </p>
+                        )}
                         {renderFieldIssues(`notifications.webhooks.${index}.url`)}
                       </div>
 
