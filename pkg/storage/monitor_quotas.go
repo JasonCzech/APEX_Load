@@ -9,28 +9,12 @@ import (
 
 var monitorQuotaKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func (s *SQLiteStore) ensureMonitorQuotaSchema() error {
-	for _, query := range []string{
-		`CREATE TABLE IF NOT EXISTS appdynamics_quota_pools (resource_key TEXT PRIMARY KEY,updated_at TIMESTAMP NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS appdynamics_quota_leases (resource_key TEXT NOT NULL REFERENCES appdynamics_quota_pools(resource_key) ON DELETE CASCADE,executor_id TEXT NOT NULL,expires_at TIMESTAMP NOT NULL,PRIMARY KEY(resource_key,executor_id))`,
-		`CREATE INDEX IF NOT EXISTS idx_appdynamics_quota_expiry ON appdynamics_quota_leases(resource_key,expires_at)`,
-	} {
-		if _, err := s.db.Exec(query); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // AllocateMonitorQuota admits at most two distinct executor identities to a
 // resource for sixty seconds. Each executor must independently enforce half of
 // the configured account request budget, shared across its concurrent jobs.
 func (s *SQLiteStore) AllocateMonitorQuota(resourceKey, executorID string, now time.Time) (bool, error) {
 	if !monitorQuotaKey.MatchString(resourceKey) || executorID == "" || len(executorID) > 256 || strings.ContainsAny(executorID, "\r\n\x00") || now.IsZero() {
 		return false, errors.New("invalid monitor quota identity")
-	}
-	if err := s.ensureMonitorQuotaSchema(); err != nil {
-		return false, err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

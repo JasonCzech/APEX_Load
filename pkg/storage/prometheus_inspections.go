@@ -15,7 +15,6 @@ import (
 type PrometheusInspection = MonitorInspection
 
 type PrometheusInspectionStore interface {
-	EnsurePrometheusInspectionSchema() error
 	PrometheusCollectorPublicKey(project, collector, endpoint string, now time.Time, requireKey bool) (string, error)
 	CreatePrometheusInspection(*PrometheusInspection) error
 	GetPrometheusInspection(string) (*PrometheusInspection, error)
@@ -24,9 +23,6 @@ type PrometheusInspectionStore interface {
 	CompletePrometheusInspection(string, string, string, string, time.Time) (bool, error)
 }
 
-func (s *SQLiteStore) EnsurePrometheusInspectionSchema() error {
-	return s.EnsureMonitorInspectionSchema()
-}
 func (s *SQLiteStore) CreatePrometheusInspection(op *PrometheusInspection) error {
 	return s.createProviderInspection(op, "prometheus")
 }
