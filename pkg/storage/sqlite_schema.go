@@ -2355,6 +2355,8 @@ var schemaIndexes = []schemaIndex{
 	{name: "idx_monitor_evidence_scope_time", query: `CREATE INDEX IF NOT EXISTS idx_monitor_evidence_scope_time ON run_monitor_observation_heads(job_id,diagnostic_kind,evidence_time,record_key) WHERE record_kind='diagnostic'`},
 	{name: "idx_monitor_evidence_trace", query: `CREATE INDEX IF NOT EXISTS idx_monitor_evidence_trace ON run_monitor_observation_heads(job_id,evidence_trace_id,record_key) WHERE record_kind='diagnostic'`},
 	{`CREATE INDEX IF NOT EXISTS idx_elastic_inspections_poll ON elastic_inspections(collector_id,state,expires_at)`, "idx_elastic_inspections_poll"},
+	{`CREATE INDEX IF NOT EXISTS idx_dynatrace_operations_poll ON dynatrace_operations(collector_id,state,expires_at)`, "idx_dynatrace_operations_poll"},
+	{`CREATE INDEX IF NOT EXISTS idx_appdynamics_inspections_poll ON appdynamics_inspections(collector_id,state,expires_at)`, "idx_appdynamics_inspections_poll"},
 	{`CREATE INDEX IF NOT EXISTS idx_appdynamics_quota_expiry ON appdynamics_quota_leases(resource_key,expires_at)`, "idx_appdynamics_quota_expiry"},
 	{`CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, "idx_object_activity_scope_time"},
 	{`CREATE INDEX IF NOT EXISTS idx_object_activity_resource_time ON object_activity_events(project_id,resource_type,resource_id,created_at)`, "idx_object_activity_resource_time"},
@@ -2541,6 +2543,9 @@ func (s *SQLiteStore) init() error {
 		return err
 	}
 	if err := s.ensurePostgresSchedulerLeaseGenerationBigint(); err != nil {
+		return err
+	}
+	if err := s.ensurePostgresMonitorTimestamptz(); err != nil {
 		return err
 	}
 	// On PostgreSQL backfillObjectActivity reads audit history ordered by
@@ -2879,6 +2884,53 @@ func (s *SQLiteStore) ensurePostgresSchedulerLeaseGenerationBigint() error {
 	}
 	if _, err := s.db.Exec(postgresSchedulerLeaseGenerationBigintMigration); err != nil {
 		return fmt.Errorf("migrate scheduler lease generation to BIGINT: %w", err)
+	}
+	return nil
+}
+
+// postgresMonitorTimestamptzMigration repairs the time columns of tables that
+// the removed request-path DDL (EnsurePrometheusSchema and the AppDynamics
+// quota schema) could create before the main DDL declared them. That DDL said
+// TIMESTAMP, which PostgreSQL stores as timestamp without time zone; the main
+// DDL says DATETIME, which rewriteSQL turns into TIMESTAMPTZ.
+//
+// The existing values are read as UTC (AT TIME ZONE 'UTC'). Every writer of
+// these columns passes a UTC time.Time (time.Now().UTC() or now.UTC()), and
+// pgx stores a time.Time in a timestamp without time zone column as its wall
+// clock with the zone dropped, so the stored wall clock is the UTC instant. A
+// conversion without USING would read the values in the session TimeZone and
+// shift them on any server not set to UTC.
+//
+// The catalog guard keeps a restart from taking an ACCESS EXCLUSIVE lock once
+// no column needs the repair, and to_regclass skips a table that is absent.
+const postgresMonitorTimestamptzMigration = `DO $apexload$
+DECLARE
+	target record;
+BEGIN
+	FOR target IN
+		SELECT a.attrelid::regclass AS relation,
+			string_agg(format('ALTER COLUMN %I TYPE TIMESTAMPTZ USING %I AT TIME ZONE ''UTC''', a.attname, a.attname), ', ' ORDER BY a.attnum) AS changes
+		FROM pg_attribute a
+		WHERE a.attrelid IN (
+				to_regclass('prometheus_connections'),
+				to_regclass('appdynamics_quota_pools'),
+				to_regclass('appdynamics_quota_leases'))
+			AND a.attnum > 0
+			AND NOT a.attisdropped
+			AND a.atttypid = 'timestamp'::regtype
+		GROUP BY a.attrelid
+	LOOP
+		EXECUTE format('ALTER TABLE %s %s', target.relation, target.changes);
+	END LOOP;
+END
+$apexload$;`
+
+func (s *SQLiteStore) ensurePostgresMonitorTimestamptz() error {
+	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
+		return nil
+	}
+	if _, err := s.db.Exec(postgresMonitorTimestamptzMigration); err != nil {
+		return fmt.Errorf("migrate monitor connection and quota times to TIMESTAMPTZ: %w", err)
 	}
 	return nil
 }

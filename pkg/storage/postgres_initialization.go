@@ -32,7 +32,9 @@ func (s *SQLiteStore) withPostgresInitializationLock(ctx context.Context, initia
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		_ = conn.Close()
 	}()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, postgresInitializationLock); err != nil {
+	// Observed like every store statement: a long wait here is a concurrent
+	// controller initializing the same database.
+	if _, err := observedExecContext(ctx, conn, storeDialectPostgres, `SELECT pg_advisory_lock($1)`, postgresInitializationLock); err != nil {
 		return fmt.Errorf("lock PostgreSQL initialization: %w", err)
 	}
 	s.db.initializationConn = conn

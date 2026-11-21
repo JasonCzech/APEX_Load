@@ -31,7 +31,6 @@ type DynatraceOperation struct {
 }
 
 type DynatraceOperationStore interface {
-	EnsureDynatraceOperationSchema() error
 	DynatraceCollectorPublicKey(string, string, string, time.Time) (string, error)
 	CreateDynatraceOperation(*DynatraceOperation) error
 	GetDynatraceOperation(string) (*DynatraceOperation, error)
@@ -40,20 +39,9 @@ type DynatraceOperationStore interface {
 	CompleteDynatraceOperation(string, string, string, string, time.Time) (bool, error)
 }
 
-func (s *SQLiteStore) EnsureDynatraceOperationSchema() error {
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS dynatrace_operations (id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,connection_id TEXT NOT NULL,connection_revision BIGINT NOT NULL,collector_id TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL,state TEXT NOT NULL,payload_json TEXT NOT NULL,result_json TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',owner_token TEXT NOT NULL DEFAULT '',lease_expires_at DATETIME,created_at DATETIME NOT NULL,expires_at DATETIME NOT NULL)`)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_dynatrace_operations_poll ON dynatrace_operations(collector_id,state,expires_at)`)
-	return err
-}
 func (s *SQLiteStore) CreateDynatraceOperation(op *DynatraceOperation) error {
 	if op == nil || strings.TrimSpace(op.ID) == "" || op.ProjectID == "" || op.ConnectionID == "" || op.ConnectionRevision < 1 || len(op.PayloadJSON) > 96<<10 || !op.ExpiresAt.After(op.CreatedAt) || op.ExpiresAt.Sub(op.CreatedAt) > time.Minute || (op.Kind != "verify" && op.Kind != "discover" && op.Kind != "preview") {
 		return errors.New("invalid Dynatrace inspection")
-	}
-	if err := s.EnsureDynatraceOperationSchema(); err != nil {
-		return err
 	}
 	op.State = "pending"
 	_, err := s.db.Exec(`INSERT INTO dynatrace_operations(id,project_id,connection_id,connection_revision,collector_id,kind,state,payload_json,created_at,expires_at) VALUES(?,?,?,?,?,?,'pending',?,?,?)`, op.ID, op.ProjectID, op.ConnectionID, op.ConnectionRevision, op.CollectorID, op.Kind, op.PayloadJSON, op.CreatedAt.UTC(), op.ExpiresAt.UTC())
@@ -76,9 +64,6 @@ func scanDynatraceOperation(row interface{ Scan(...any) error }) (*DynatraceOper
 	return &op, nil
 }
 func (s *SQLiteStore) GetDynatraceOperation(id string) (*DynatraceOperation, error) {
-	if err := s.EnsureDynatraceOperationSchema(); err != nil {
-		return nil, err
-	}
 	return scanDynatraceOperation(s.db.QueryRow(`SELECT `+dynatraceOperationColumns+` FROM dynatrace_operations WHERE id=?`, id))
 }
 
@@ -87,9 +72,6 @@ func (s *SQLiteStore) GetDynatraceOperation(id string) (*DynatraceOperation, err
 func (s *SQLiteStore) ListDynatraceOperations(project, collector string, limit int) ([]*DynatraceOperation, error) {
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid inspection list limit")
-	}
-	if err := s.EnsureDynatraceOperationSchema(); err != nil {
-		return nil, err
 	}
 	query := `SELECT ` + dynatraceOperationColumns + ` FROM dynatrace_operations WHERE collector_id=? AND state IN ` + inspectionOpenIn + ` AND expires_at>?`
 	args := joinArgs([]any{collector}, inspectionOpenArgs, []any{time.Now().UTC()})

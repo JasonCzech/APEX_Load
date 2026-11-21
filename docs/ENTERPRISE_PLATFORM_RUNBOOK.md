@@ -422,7 +422,7 @@ Rollback expectations:
 - Destructive migrations require an explicit backup and release note.
 - A database this release has opened (schema version 89 or later) refuses a pre-89 controller, because it may hold partial runtime override rows; roll back by restoring the pre-upgrade backup.
 - Schema version 92 adds the nullable `bound_values_json` column to the four project and application secret tables (secret bound values). A pre-92 controller refuses a database a 92+ controller has opened; roll back by restoring the pre-upgrade backup.
-- Schema version 93 rewrites `tests.status` to upper case without surrounding spaces at startup, and later writes store that form. Storage then compares the column without `UPPER(TRIM(...))`. Upgrade every replica: a pre-93 controller refuses a database a 93+ controller has opened.
+- Schema version 94 rewrites `tests.status` to upper case without surrounding spaces at startup, and later writes store that form. Storage then compares the column without `UPPER(TRIM(...))`. Upgrade every replica: a pre-94 controller refuses a database a 94+ controller has opened.
 
 ### Failure Modes And Recovery
 
