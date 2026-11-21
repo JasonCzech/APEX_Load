@@ -364,4 +364,85 @@ describe('Help documentation', () => {
     expect(input().value).toBe('')
     expect(container.querySelector('.help-search-results')).toBeNull()
   })
+
+  it('owns a single On this page landmark across wide and narrow viewports and renders balanced sidebar groups', async () => {
+    const prevInnerWidth = window.innerWidth
+    window.localStorage.removeItem('apexload.help.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.help.rightRailTab')
+    await import('./HelpRightRail')
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+      await navigate('#/docs?guide=user-guide&article=scenarios')
+      await render()
+
+      expect(container.querySelectorAll('nav[aria-label="On this page"]')).toHaveLength(1)
+      expect(container.querySelector('[data-testid="help-right-rail"] nav[aria-label="On this page"]')).not.toBeNull()
+      expect(container.querySelector('.guide-markdown-article nav[aria-label="On this page"]')).toBeNull()
+
+      const groupTitles = Array.from(container.querySelectorAll('nav[aria-label="Help articles"] .help-article-group h3')).map(h => h.textContent)
+      expect(groupTitles).toEqual([
+        'Core workflows',
+        'Shared data & coordination',
+        'Analysis and evidence',
+        'Authoring & DSL reference',
+        'Protocols & runtimes',
+        'Monitoring & observability',
+        'Import & migration coverage',
+      ])
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 })
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(container.querySelectorAll('nav[aria-label="On this page"]')).toHaveLength(1)
+      expect(container.querySelector('[data-testid="help-right-rail"] nav[aria-label="On this page"]')).toBeNull()
+      expect(container.querySelector('.guide-markdown-article nav[aria-label="On this page"]')).not.toBeNull()
+
+      await navigate('#/docs?guide=general&article=api-overview')
+      const apiRefLink = container.querySelector('nav[aria-label="Help articles"] ul a[href="#/swagger"]')
+      expect(apiRefLink?.closest('.help-article-group')?.querySelector('h3')?.textContent).toBe('Interactive reference')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevInnerWidth })
+      window.localStorage.removeItem('apexload.help.rightRailCollapsed')
+      window.localStorage.removeItem('apexload.help.rightRailTab')
+    }
+  })
+
+  it('passes fine-grained settings permissions into HelpRightRail related links', async () => {
+    const prevInnerWidth = window.innerWidth
+    window.localStorage.setItem('apexload.help.rightRailTab', 'context')
+    await import('./HelpRightRail')
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+      await navigate('#/docs?guide=user-guide&article=github')
+      await render({ effectiveAccessResources: access(['view_scripts']) })
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href*="#/settings"]')).toBeNull()
+
+      await render({ effectiveAccessResources: access(['manage_projects']) })
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings?setting=github-policy"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings?setting=github"]')).toBeNull()
+
+      await render({ effectiveAccessResources: access(['manage_system']) })
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings?setting=github"]')).not.toBeNull()
+
+      await navigate('#/docs?guide=user-guide&article=imports')
+      await render({ effectiveAccessResources: access(['manage_users']) })
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href*="#/access?setting=imports"]')).toBeNull()
+      await render({ effectiveAccessResources: access(['manage_projects']) })
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/access?setting=imports"]')).not.toBeNull()
+
+      await render({ effectiveAccessResources: access(['manage_users']) })
+      await navigate('#/docs?guide=admin-guide&article=administration')
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/access"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings"]')).toBeNull()
+
+      await render({ effectiveAccessResources: access(['manage_system']) })
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/settings"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="help-right-rail"] a[href="#/access"]')).toBeNull()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevInnerWidth })
+      window.localStorage.removeItem('apexload.help.rightRailCollapsed')
+      window.localStorage.removeItem('apexload.help.rightRailTab')
+    }
+  })
 })

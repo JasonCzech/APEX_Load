@@ -1,46 +1,96 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { helpArticles, helpArticleHash, loadHelpSource, searchHelp, type HelpArticle } from '../helpContent'
-import { helpAreaLabel, type HelpAreaID } from '../apiGuideNavigation'
+import type { HelpAreaID } from '../apiGuideNavigation'
 import { useHelpHash } from '../hooks/useHelpHash'
-import { helpRouteKey } from './helpRouteKey'
+import { helpAreaLabel, helpRouteKey } from './helpRouteKey'
 import './HelpWorkspace.css'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 
 const UTILITY_ARTICLE_IDS = new Set(['capabilities', 'changes', 'support'])
 const SEARCH_RESULTS_PAGE_SIZE = 20
 
-export default function HelpWorkspace({ area, activeArticle, isAdmin, children }: { area: HelpAreaID; activeArticle: string; isAdmin: boolean; children: ReactNode }) {
+export default function HelpWorkspace({
+  area,
+  activeArticle,
+  isAdmin,
+  rightRail,
+  rightRailCollapsed = false,
+  collapseSearchByDefault = false,
+  children,
+}: {
+  area: HelpAreaID
+  activeArticle: string
+  isAdmin: boolean
+  rightRail?: ReactNode
+  rightRailCollapsed?: boolean
+  collapseSearchByDefault?: boolean
+  children: ReactNode
+}) {
   const hash = useHelpHash()
   const sidebarRef = useSectionListKeys({ maxHeightProperty: '--help-sidebar-max-height' })
+  const searchPanelId = useId()
+  const [searchExpanded, setSearchExpanded] = useState(!collapseSearchByDefault)
+  useEffect(() => {
+    setSearchExpanded(!collapseSearchByDefault)
+  }, [collapseSearchByDefault])
 
   // Utility articles live in More help only, so no entry is listed twice.
   const articles = helpArticles.filter(article => article.area === area && (isAdmin || article.area !== 'admin-guide') && !UTILITY_ARTICLE_IDS.has(article.id))
   const groups = Array.from(new Set(articles.map(article => article.group || 'Articles')))
+  const columnsClassName = [
+    'help-columns',
+    rightRail ? 'has-help-right-rail' : '',
+    rightRail && rightRailCollapsed ? 'right-rail-collapsed' : '',
+  ].filter(Boolean).join(' ')
+
   // Keep HelpSearch mounted across article navigation so loaded search sources stay warm.
   return <div className="help-workspace">
-    <HelpSearch hash={hash} isAdmin={isAdmin} />
-    <div className="help-columns">
+    {collapseSearchByDefault && (
+      <div className="help-search-disclosure">
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-expanded={searchExpanded}
+          aria-controls={searchExpanded ? searchPanelId : undefined}
+          onClick={() => setSearchExpanded(expanded => !expanded)}
+        >
+          {searchExpanded ? 'Hide help search' : 'Search all help articles'}
+        </button>
+      </div>
+    )}
+    {(!collapseSearchByDefault || searchExpanded) && (
+      <div id={collapseSearchByDefault ? searchPanelId : undefined}>
+        <HelpSearch hash={hash} isAdmin={isAdmin} />
+      </div>
+    )}
+    <div className={columnsClassName}>
       {/* The same always-visible section list as Settings and Access. */}
       <aside ref={sidebarRef} className="section-nav help-sidebar">
         <nav aria-label="Help articles">
           {/* Named groups label the list visually; the area heading stays for screen readers. */}
-          <h2 className={groups.length > 1 ? 'sr-only' : undefined}>In this area</h2>
+          <h2 className={groups.length > 1 || area === 'general' ? 'sr-only' : undefined}>In this area</h2>
           {groups.map(group => <div className="help-article-group" key={group}>
-            {groups.length > 1 && <h3>{group}</h3>}
+            {(groups.length > 1 || area === 'general') && <h3>{group}</h3>}
             <ul>{articles.filter(article => (article.group || 'Articles') === group).map(article => <li key={article.id}>
               <a href={helpArticleHash(article)} aria-current={activeArticle === article.id ? 'page' : undefined}>{article.title}</a>
             </li>)}</ul>
           </div>)}
-          {area === 'general' && <a href="#/swagger" aria-current={activeArticle === 'api-reference' ? 'page' : undefined}>API Reference (OpenAPI)</a>}
+          {area === 'general' && <div className="help-article-group">
+            <h3>Interactive reference</h3>
+            <ul><li><a href="#/swagger" aria-current={activeArticle === 'api-reference' ? 'page' : undefined}>API Reference (OpenAPI)</a></li></ul>
+          </div>}
         </nav>
         <nav aria-label="Help utilities" className="help-utilities">
           <h3>More help</h3>
-          <a href="#/docs?guide=user-guide&article=capabilities" aria-current={activeArticle === 'capabilities' ? 'page' : undefined}>Capabilities & limitations</a>
-          <a href="#/docs?article=changes" aria-current={activeArticle === 'changes' ? 'page' : undefined}>Changes & version</a>
-          <a href="#/docs?guide=troubleshooting&article=support" aria-current={activeArticle === 'support' ? 'page' : undefined}>Contact support</a>
+          <ul>
+            <li><a href="#/docs?guide=user-guide&article=capabilities" aria-current={activeArticle === 'capabilities' ? 'page' : undefined}>Capabilities &amp; limitations</a></li>
+            <li><a href="#/docs?article=changes" aria-current={activeArticle === 'changes' ? 'page' : undefined}>Changes &amp; version</a></li>
+            <li><a href="#/docs?guide=troubleshooting&article=support" aria-current={activeArticle === 'support' ? 'page' : undefined}>Contact support</a></li>
+          </ul>
         </nav>
       </aside>
       <div className="help-reading-pane">{children}</div>
+      {rightRail}
     </div>
     <footer className="help-version">
       Documentation bundled with dashboard {__APEXLOAD_UX_VERSION__} · Build {__APEXLOAD_UX_BUILD_TIME__}. Compare the controller version using the sidebar build information.

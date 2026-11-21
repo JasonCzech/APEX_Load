@@ -1,4 +1,12 @@
+import { API_GUIDE_TOGGLE_OPTIONS, type HelpAreaID } from '../apiGuideNavigation'
+
 export const WORKSPACE_SCOPE_PARAMS = ['projectId', 'applicationId', 'releaseId'] as const
+
+/** Maps a Help area identifier to its human-readable label (lazy-chunk-only). */
+export function helpAreaLabel(area: HelpAreaID): string {
+  if (area === 'admin-guide') return 'Administration'
+  return API_GUIDE_TOGGLE_OPTIONS.find(option => option.value === area)?.label || area
+}
 
 /** Strips workspace scope parameters so in-page Help and API Reference state survives project/app/release updates. */
 export function helpRouteKey(rawHash: string): string {

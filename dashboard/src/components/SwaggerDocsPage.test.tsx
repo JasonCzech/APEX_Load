@@ -496,9 +496,11 @@ paths:
       })
       expect(searchInput.value).toBe('/api/v1/tests')
       expect(categorySelect.value).toBe('Test Execution')
+      expect(window.location.hash).toBe('#/swagger?search=%2Fapi%2Fv1%2Ftests&category=Test+Execution&projectId=p1')
+      expect(scrollToSpy).not.toHaveBeenCalled()
 
       await act(async () => {
-        window.location.hash = '#/swagger?projectId=p1&applicationId=app1&releaseId=rel1'
+        window.location.hash = '#/swagger?search=%2Fapi%2Fv1%2Ftests&category=Test+Execution&projectId=p1&applicationId=app1&releaseId=rel1'
         window.dispatchEvent(new HashChangeEvent('hashchange'))
       })
       expect(searchInput.value).toBe('/api/v1/tests')
@@ -506,7 +508,7 @@ paths:
       expect(scrollToSpy).not.toHaveBeenCalled()
 
       await act(async () => {
-        window.location.hash = '#/swagger?projectId=p1&applicationId=app2&releaseId=rel2'
+        window.location.hash = '#/swagger?search=%2Fapi%2Fv1%2Ftests&category=Test+Execution&projectId=p1&applicationId=app2&releaseId=rel2'
         window.dispatchEvent(new HashChangeEvent('hashchange'))
       })
       expect(searchInput.value).toBe('/api/v1/tests')
@@ -524,4 +526,93 @@ paths:
       mainContent.remove()
     }
   })
+
+  it('supports method pills, URL filter sync, Clear filters, Expand visible/Collapse all, collapsed Help search, and HelpRightRail category jumps', async () => {
+    window.localStorage.removeItem('apexload.help.rightRailCollapsed')
+    window.localStorage.removeItem('apexload.help.rightRailTab')
+    await import('./HelpRightRail')
+    const onReplaceRoute = vi.fn()
+    await renderSwaggerDocsPage({
+      onReplaceRoute,
+      effectiveAccessResources: accessResources(['view_scripts']),
+    })
+
+    // Global Help search starts collapsed on #/swagger and toggles cleanly
+    expect(container.querySelector('#help-search')).toBeNull()
+    const toggleHelpSearchBtn = container.querySelector<HTMLButtonElement>('.help-search-disclosure button')!
+    expect(toggleHelpSearchBtn.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { toggleHelpSearchBtn.click() })
+    expect(toggleHelpSearchBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('#help-search')).not.toBeNull()
+    await act(async () => { toggleHelpSearchBtn.click() })
+    expect(container.querySelector('#help-search')).toBeNull()
+
+    // Method pills + expand guard when > 50 routes match
+    const expandBtn = () => container.querySelector<HTMLButtonElement>('.swagger-toolbar-actions button[aria-expanded]')!
+    expect(expandBtn().disabled).toBe(true)
+    expect(container.textContent).toContain('Narrow to 50 or fewer routes to expand all.')
+
+    const postPill = Array.from(container.querySelectorAll<HTMLButtonElement>('.swagger-method-pill')).find(b => b.textContent === 'POST')!
+    await act(async () => { postPill.click() })
+    expect(postPill.getAttribute('aria-pressed')).toBe('true')
+    expect(onReplaceRoute).toHaveBeenLastCalledWith('#/swagger?method=POST')
+
+    // Select category via HelpRightRail and expand visible <= 50
+    const railCategoryBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="help-right-rail"] .help-rail-category-btn'))
+      .find(b => b.textContent?.includes('Analytics & Root Cause'))!
+    await act(async () => { railCategoryBtn.click() })
+    expect(onReplaceRoute).toHaveBeenLastCalledWith('#/swagger?category=Analytics+%26+Root+Cause&method=POST')
+
+    const cards = () => Array.from(container.querySelectorAll<HTMLDetailsElement>('.swagger-operation-card'))
+    expect(cards().length).toBeGreaterThan(0)
+    expect(cards().length).toBeLessThanOrEqual(50)
+    await act(async () => { expandBtn().click() })
+    expect(cards().every(card => card.open)).toBe(true)
+    expect(expandBtn().textContent).toBe('Collapse all')
+    await act(async () => { expandBtn().click() })
+    expect(cards().every(card => !card.open)).toBe(true)
+
+    const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.swagger-toolbar-actions button'))
+      .find(b => b.textContent === 'Clear filters')!
+    await act(async () => { clearBtn.click() })
+    expect(onReplaceRoute).toHaveBeenLastCalledWith('#/swagger')
+  }, 15_000)
+
+  it('truncates oversized search filters consistently and clears stale pending route keys on immediate revert', async () => {
+    const onReplaceRoute = vi.fn()
+    await renderSwaggerDocsPage({
+      onReplaceRoute,
+      effectiveAccessResources: accessResources(['view_scripts']),
+    })
+
+    const searchInput = container.querySelector('input[placeholder^="Search method"]') as HTMLInputElement
+    const oversized = 'x'.repeat(260)
+    await act(async () => {
+      setInputValue(searchInput, oversized)
+    })
+    expect(searchInput.value).toHaveLength(240)
+    expect(onReplaceRoute).toHaveBeenLastCalledWith(`#/swagger?search=${'x'.repeat(240)}`)
+
+    // Reverting to the committed route before the parent updates location.hash must clear queued local keys
+    // so a subsequent external hash navigation to that intermediate route still applies.
+    window.location.hash = '#/swagger'
+    await renderSwaggerDocsPage({
+      onReplaceRoute,
+      effectiveAccessResources: accessResources(['view_scripts']),
+    })
+    const freshInput = container.querySelector('input[placeholder^="Search method"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(freshInput, 'tests')
+    })
+    const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.swagger-toolbar-actions button'))
+      .find(b => b.textContent === 'Clear filters')!
+    await act(async () => { clearBtn.click() })
+    expect(freshInput.value).toBe('')
+
+    await act(async () => {
+      window.location.hash = '#/swagger?search=tests'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(freshInput.value).toBe('tests')
+  }, 15_000)
 })

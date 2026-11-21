@@ -1,15 +1,31 @@
 import { isArchiveTestWorkspaceTab, type AppView } from './appRouting'
 
-type HelpTarget = { guide: 'user-guide' | 'admin-guide'; article: string; section?: string }
+type HelpTarget = { guide: 'user-guide' | 'admin-guide' | 'general'; article: string; section?: string }
 
 const userGuide = (article: string, section?: string): HelpTarget => ({ guide: 'user-guide', article, section })
 const adminGuide = (article: string, section?: string): HelpTarget => ({ guide: 'admin-guide', article, section })
+const generalGuide = (article: string, section?: string): HelpTarget => ({ guide: 'general', article, section })
+
+const SETTINGS_HELP_BY_ID: Record<string, HelpTarget> = Object.assign(
+  Object.create(null) as Record<string, HelpTarget>,
+  {
+    clusters: adminGuide('clusters'),
+    database: adminGuide('data-model'),
+    analysis: userGuide('root-cause'),
+    'prometheus-capture': userGuide('prometheus-monitoring'),
+    'dynatrace-capture': userGuide('dynatrace-monitoring'),
+    'elk-capture': userGuide('elastic-monitoring'),
+    github: generalGuide('github'),
+    'ai-agent': userGuide('ai-workflows'),
+    powerbi: userGuide('powerbi'),
+  },
+)
 
 // Every sidebar destination links to the help section that covers it, not just
 // a loosely related article. The Help pages themselves have none.
 const PAGE_HELP: Partial<Record<AppView['page'], HelpTarget>> = {
   dashboard: userGuide('orientation', 'the-dashboard'),
-  activity: userGuide('orientation', 'the-dashboard'),
+  activity: userGuide('object-activity'),
   'new-test': userGuide('execution', 'launching-a-test'),
   tests: userGuide('scenarios'),
   'command-center': userGuide('execution', 'monitoring-a-live-run'),
@@ -37,11 +53,11 @@ function helpTarget(view: AppView, scriptsSubView?: string): HelpTarget | undefi
   if (view.page === 'test' && isArchiveTestWorkspaceTab(view.tab)) return userGuide('results')
   // Test data on its live tables, or opened on one (table ids carry this prefix).
   if (view.page === 'shared-assets' && (view.section ?? 'test-data') === 'test-data' && (view.kind === 'live' || view.resourceId?.startsWith('project-table-'))) return userGuide('project-live-tables')
-  if (view.page === 'settings' && view.setting === 'clusters') return adminGuide('clusters')
   // A report's Diagnostics section leads with the root-cause panel.
   if (view.page === 'report' && view.section === 'diagnostics') return userGuide('root-cause')
   if (view.page === 'report' && view.section === 'browser') return userGuide('browser-intelligence', 'the-browser-area-of-a-run-report')
-  if (view.page === 'settings' && view.setting === 'analysis') return userGuide('root-cause')
+  if (view.page === 'monitoring' && view.category === 'telemetry') return userGuide('monitoring-governance')
+  if (view.page === 'settings' && view.setting && SETTINGS_HELP_BY_ID[view.setting]) return SETTINGS_HELP_BY_ID[view.setting]
   return PAGE_HELP[view.page]
 }
 
