@@ -224,13 +224,25 @@
 .pp-modal {
   width: 100%;
   max-width: 520px;
-  max-height: 88vh;
-  overflow-y: auto;
+  max-height: min(88vh, calc(100dvh - 40px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow-elevated, 0 20px 60px rgba(0, 0, 0, 0.4));
   animation: ppModalIn 0.16s ease-out;
+}
+.ux-dialog-layer .pp-modal {
+  overflow: hidden;
+}
+.pp-modal > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* A form with a row per item (the plan editor's entries) needs the room. */
@@ -244,6 +256,7 @@
 
 .pp-modal-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -259,6 +272,9 @@
 .pp-modal-form {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   gap: 14px;
   padding: 18px;
 }
@@ -310,10 +326,14 @@
 
 .pp-modal-actions {
   display: flex;
+  flex-shrink: 0;
   justify-content: flex-end;
   gap: 8px;
   padding: 14px 18px;
   border-top: 1px solid var(--border);
+}
+.ux-dialog-layer .pp-modal-actions {
+  margin-top: 0;
 }
 /* A long form keeps its only way out (Cancel, Save) in view. */
 .pp-modal-actions-sticky {
@@ -484,6 +504,9 @@
 .pp-token {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   gap: 8px;
   padding: 14px 18px;
 }
@@ -775,6 +798,13 @@
   margin: 6px 0 0;
   padding-left: 18px;
   font-size: 12px;
+}
+.pp-plan-entry-refused,
+.pp-modal > .pp-error {
+  flex-shrink: 0;
+  min-height: 0;
+  max-height: min(140px, 20dvh);
+  overflow-y: auto;
 }
 .pp-plan-entry-refused li {
   margin: 4px 0;

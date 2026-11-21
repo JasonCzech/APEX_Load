@@ -185,6 +185,12 @@ describe('TimeslotsPanel', () => {
     expect(container.querySelector('.pp-pill-warning')).toBeTruthy()
     expect(container.textContent).toContain('Approve')
     expect(container.textContent).toContain('Reject')
+    const approveBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Approve reservation "]')
+    const rejectBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Reject reservation "]')
+    const deleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Delete reservation "]')
+    expect(approveBtn?.textContent).toBe('Approve')
+    expect(rejectBtn?.textContent).toBe('Reject')
+    expect(deleteBtn?.textContent).toBe('Delete')
   })
 
   it('offers Bind test for an approved, unbound timeslot', async () => {
@@ -195,6 +201,7 @@ describe('TimeslotsPanel', () => {
     await flush()
     expect(container.querySelector('.pp-pill-success')).toBeTruthy()
     expect(container.textContent).toContain('Bind test')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Bind test to reservation "]')?.textContent).toBe('Bind test')
     expect(container.textContent).not.toContain('Approve')
   })
 
@@ -214,27 +221,114 @@ describe('TimeslotsPanel', () => {
     expect(capacityApiMock.listTimeslots).toHaveBeenCalledTimes(2)
   })
 
-  it('retries approval with conflict override reason when requested by the server', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('approved maintenance window')
-    capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [slot({ approval_state: 'pending' })], count: 1 })
-    capacityApiMock.approveTimeslot
-      .mockRejectedValueOnce(new ApiError('overbooked; pass conflict_override with a reason to approve anyway', 409))
-      .mockResolvedValueOnce(slot({ approval_state: 'approved' }))
-    await act(async () => {
-      root.render(<TimeslotsPanel projectId="proj-a" canManage />)
-    })
-    await flush()
-    const approveButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Approve')
-    await act(async () => {
-      approveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flush()
-    expect(capacityApiMock.approveTimeslot).toHaveBeenNthCalledWith(1, 'slot-1')
-    expect(capacityApiMock.approveTimeslot).toHaveBeenNthCalledWith(2, 'slot-1', {
-      conflict_override: true,
-      reason: 'approved maintenance window',
-    })
-    expect(capacityApiMock.listTimeslots).toHaveBeenCalledTimes(2)
+  it('retries approval with an accessible in-app conflict override modal when requested by the server', async () => {
+    const promptSpy = vi.spyOn(window, 'prompt')
+    try {
+      capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [slot({ approval_state: 'pending' })], count: 1 })
+      let rejectSecondOverride!: (err: unknown) => void
+      capacityApiMock.approveTimeslot
+        .mockRejectedValueOnce(new ApiError('overbooked; pass conflict_override with a reason to approve anyway', 409))
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSecondOverride = reject }))
+      await act(async () => {
+        root.render(<TimeslotsPanel projectId="proj-a" canManage />)
+      })
+      await flush()
+      const approveButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Approve')
+      await act(async () => {
+        approveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flush()
+      await flushFocus()
+      expect(promptSpy).not.toHaveBeenCalled()
+      expect(capacityApiMock.approveTimeslot).toHaveBeenNthCalledWith(1, 'slot-1')
+
+      const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).not.toBeNull()
+      expect(dialog.textContent).toContain('Approve overlapping reservation')
+      const reasonInput = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+      expect(document.activeElement).toBe(reasonInput)
+
+      // Untouched blur does not flash validation error before typing
+      await act(async () => {
+        reasonInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      })
+      expect(dialog.querySelector('.pp-field-error')).toBeNull()
+
+      // Submitting empty via button click shows inline validation, focuses textarea, and skips API
+      const overrideSubmitBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Override & approve')!
+      await act(async () => { overrideSubmitBtn.click() })
+      expect(reasonInput.getAttribute('aria-invalid')).toBe('true')
+      expect(dialog.querySelector('.pp-field-error[role="alert"]')?.textContent).toBe('Enter an override reason.')
+      expect(document.activeElement).toBe(reasonInput)
+      expect(capacityApiMock.approveTimeslot).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set?.call(reasonInput, 'approved maintenance window')
+        reasonInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      // In-flight submission locks Cancel/Close/Escape; failure shows modal alert
+      await act(async () => { overrideSubmitBtn.click() })
+      const cancelBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')!
+      expect(cancelBtn.disabled).toBe(true)
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+
+      await act(async () => {
+        rejectSecondOverride(new ApiError('override window still denied by policy', 409))
+      })
+      await flush()
+      expect(container.querySelector('[role="dialog"] .pp-error[role="alert"]')?.textContent).toContain('override window still denied by policy')
+
+      // Editing clears stale submission error; Escape dismisses once idle; reopen & succeed
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set?.call(reasonInput, 'approved maintenance window v2')
+        reasonInput.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(container.querySelector('[role="dialog"] .pp-error')).toBeNull()
+
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+      capacityApiMock.approveTimeslot
+        .mockRejectedValueOnce(new ApiError('overbooked; pass conflict_override with a reason to approve anyway', 409))
+        .mockResolvedValueOnce(slot({ approval_state: 'approved' }))
+      await act(async () => { approveButton?.click() })
+      await flush()
+      const reopenedDialog = container.querySelector<HTMLElement>('[role="dialog"]')!
+      const reopenedReason = reopenedDialog.querySelector<HTMLTextAreaElement>('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set?.call(reopenedReason, 'approved maintenance window v2')
+        reopenedReason.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        Array.from(reopenedDialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Override & approve')!.click()
+      })
+      await flush()
+      expect(container.querySelector('[role="dialog"]')).toBeNull()
+      expect(capacityApiMock.approveTimeslot).toHaveBeenLastCalledWith('slot-1', {
+        conflict_override: true,
+        reason: 'approved maintenance window v2',
+      })
+      expect(capacityApiMock.listTimeslots).toHaveBeenCalledTimes(2)
+
+      // Switching projects closes any open conflictOverride dialog
+      capacityApiMock.approveTimeslot.mockRejectedValueOnce(new ApiError('overbooked; pass conflict_override with a reason to approve anyway', 409))
+      capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [slot({ approval_state: 'pending' })], count: 1 })
+      await act(async () => { root.render(<TimeslotsPanel projectId="proj-b" canManage />) })
+      await flush()
+      const approveAgain = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Approve')
+      await act(async () => { approveAgain?.click() })
+      await flush()
+      expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+      await act(async () => { root.render(<TimeslotsPanel projectId="proj-c" canManage />) })
+      expect(container.querySelector('[role="dialog"]')).toBeNull()
+    } finally {
+      promptSpy.mockRestore()
+    }
   })
 
   it('scopes a created reservation to the selected fleet pool', async () => {
@@ -303,7 +397,11 @@ describe('TimeslotsPanel', () => {
     const generators = container.querySelector<HTMLInputElement>('[aria-describedby="timeslot-generators-note"]')!
     await act(async () => setInput(generators, '0'))
     expect(container.querySelector('#timeslot-generators-note')?.textContent).toContain('1 or more')
-    expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Reserve')?.disabled).toBe(true)
+    const reserveButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Reserve')!
+    expect(reserveButton.disabled).toBe(false)
+    await act(async () => { reserveButton.click() })
+    expect(document.activeElement).toBe(generators)
+    expect(capacityApiMock.createTimeslot).not.toHaveBeenCalled()
     // The time zone is found in a list of every zone, never free text.
     expect(container.querySelector('input[aria-label="Time zone"]')?.getAttribute('list')).toBeTruthy()
   })
@@ -499,6 +597,186 @@ describe('TimeslotsPanel', () => {
 		await act(async () => discard?.click())
 		expect(document.querySelector('.unsaved-changes-modal')).toBeFalsy()
 		expect(container.querySelector('input[type="datetime-local"]')).toBeNull()
+	})
+
+	it('emits initial loading, settled counts, noProject, and list errors via onSummaryChange without refresh flicker', async () => {
+		const onSummaryChange = vi.fn()
+		await act(async () => {
+			root.render(<TimeslotsPanel canManage onSummaryChange={onSummaryChange} />)
+		})
+		expect(onSummaryChange).toHaveBeenLastCalledWith({
+			total: 0,
+			approved: 0,
+			pending: 0,
+			loading: false,
+			error: '',
+			noProject: true,
+		})
+
+		onSummaryChange.mockClear()
+		let resolveFirst!: (val: { timeslots: ReturnType<typeof slot>[]; count: number }) => void
+		capacityApiMock.listTimeslots.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve }))
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-a" canManage onSummaryChange={onSummaryChange} />)
+		})
+		expect(onSummaryChange).toHaveBeenCalledWith(expect.objectContaining({ loading: true, noProject: false }))
+
+		await act(async () => {
+			resolveFirst({
+				timeslots: [
+					slot({ id: 'slot-1', approval_state: 'approved' }),
+					slot({ id: 'slot-2', approval_state: 'pending' }),
+				],
+				count: 2,
+			})
+		})
+		await flush()
+		expect(onSummaryChange).toHaveBeenLastCalledWith({
+			total: 2,
+			approved: 1,
+			pending: 1,
+			loading: false,
+			error: '',
+			noProject: false,
+		})
+
+		// Error on subsequent failure surfaces error while staying non-loading
+		onSummaryChange.mockClear()
+		capacityApiMock.listTimeslots.mockRejectedValueOnce(new ApiError('timeslots backend unavailable', 503))
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-b" canManage onSummaryChange={onSummaryChange} />)
+		})
+		await flush()
+		expect(onSummaryChange).toHaveBeenLastCalledWith({
+			total: 0,
+			approved: 0,
+			pending: 0,
+			loading: false,
+			error: 'timeslots backend unavailable',
+			noProject: false,
+		})
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain('timeslots backend unavailable')
+
+		// Opening & canceling New booking does not erase the inline listTimeslots error banner
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'New booking')?.click()
+		})
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(b => b.textContent === 'Cancel')?.click()
+		})
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain('timeslots backend unavailable')
+	})
+
+	it('validates booking and bind modals only after interaction or button submit and focuses invalid inputs', async () => {
+		capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [slot({ id: 'slot-1', approval_state: 'approved' })], count: 1 })
+		await act(async () => {
+			root.render(
+				<NavigationGuardProvider>
+					<TimeslotsPanel projectId="proj-a" canManage />
+				</NavigationGuardProvider>,
+			)
+		})
+		await flush()
+
+		// Reservation modal: blurring untouched empty Start/End does not flash errors; clicking Reserve reveals errors & focuses Start
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'New booking')?.click()
+		})
+		await flushFocus()
+		const dt = container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
+		await act(async () => {
+			dt[0].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+			dt[1].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+		})
+		expect(container.querySelector('#timeslot-start-error')).toBeNull()
+		expect(container.querySelector('#timeslot-end-error')).toBeNull()
+
+		const bookingForm = container.querySelector<HTMLFormElement>('[role="dialog"] form')
+		expect(bookingForm?.noValidate).toBe(true)
+		const reserveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Reserve')!
+		await act(async () => { reserveBtn.click() })
+		expect(container.querySelector('#timeslot-start-error')?.textContent).toBe('Start is required.')
+		expect(container.querySelector('#timeslot-end-error')?.textContent).toBe('End is required.')
+		expect(document.activeElement).toBe(dt[0])
+		expect(capacityApiMock.createTimeslot).not.toHaveBeenCalled()
+
+		// Dirtying then clearing End + blur reveals End required; NavigationGuard Save changes also validates instead of posting incomplete payload
+		await act(async () => {
+			setNativeInput(dt[0], '2026-07-01T10:00')
+			setNativeInput(dt[1], '2026-07-01T12:00')
+			setNativeInput(dt[1], '')
+		})
+		await act(async () => { dt[1].dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+		expect(container.querySelector('#timeslot-end-error')?.textContent).toBe('End is required.')
+
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(b => b.textContent === 'Cancel')?.click()
+		})
+		await act(async () => {
+			Array.from(document.querySelectorAll<HTMLButtonElement>('.unsaved-changes-modal button')).find(b => b.textContent === 'Save changes')?.click()
+		})
+		expect(capacityApiMock.createTimeslot).not.toHaveBeenCalled()
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('.pp-modal-actions button')).find(b => b.textContent === 'Cancel')?.click()
+		})
+		await act(async () => {
+			Array.from(document.querySelectorAll<HTMLButtonElement>('.unsaved-changes-modal button')).find(b => b.textContent === 'Discard changes')?.click()
+		})
+
+		// Bind modal: empty blur untouched does not flash error; clicking Bind focuses Test id & prevents API; dirty/clear + blur shows error
+		await act(async () => {
+			Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Bind test')?.click()
+		})
+		await flushFocus()
+		const bindInput = container.querySelector<HTMLInputElement>('input[placeholder="test id to bind"]')!
+		await act(async () => { bindInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+		expect(container.querySelector('.pp-field-error')).toBeNull()
+
+		await act(async () => {
+			setNativeInput(bindInput, 'test-1')
+			setNativeInput(bindInput, '   ')
+		})
+		await act(async () => { bindInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+		expect(container.querySelector('.pp-field-error[role="alert"]')?.textContent).toBe('Enter a test id.')
+
+		await act(async () => { setNativeInput(bindInput, '') })
+		const bindForm = container.querySelector<HTMLFormElement>('[role="dialog"] form')
+		expect(bindForm?.noValidate).toBe(true)
+		const bindBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Bind')!
+		await act(async () => { bindBtn.click() })
+		expect(container.querySelector('.pp-field-error[role="alert"]')?.textContent).toBe('Enter a test id.')
+		expect(bindInput.getAttribute('aria-invalid')).toBe('true')
+		expect(document.activeElement).toBe(bindInput)
+		expect(capacityApiMock.bindTimeslot).not.toHaveBeenCalled()
+	})
+
+	it('qualifies duplicate reservation windows across pools and ids in row action aria-labels', async () => {
+		capacityApiMock.listTimeslots.mockResolvedValue({
+			timeslots: [
+				slot({ id: 'slot-a', approval_state: 'pending', requested_capacity: { pool_id: 'pool-1', generators: 2 } }),
+				slot({ id: 'slot-b', approval_state: 'pending', requested_capacity: { pool_id: 'pool-1', generators: 3 } }),
+				slot({ id: 'slot-c', approval_state: 'approved', requested_capacity: { pool_id: 'pool-2', generators: 1 } }),
+			],
+			count: 3,
+		})
+		await act(async () => { root.render(<TimeslotsPanel projectId="proj-a" canManage />) })
+		await flush()
+
+		const deleteLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+			.filter(b => b.textContent === 'Delete')
+			.map(b => b.getAttribute('aria-label') || '')
+		expect(deleteLabels).toHaveLength(3)
+		expect(new Set(deleteLabels).size).toBe(3)
+		expect(deleteLabels[0]).toContain('(East Pool) (slot-a)')
+		expect(deleteLabels[1]).toContain('(East Pool) (slot-b)')
+		expect(deleteLabels[2]).toContain('(pool-2)')
+
+		const approveLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+			.filter(b => b.textContent === 'Approve')
+			.map(b => b.getAttribute('aria-label') || '')
+		expect(new Set(approveLabels).size).toBe(2)
+		expect(approveLabels[0]).toContain('(slot-a)')
+		expect(approveLabels[1]).toContain('(slot-b)')
 	})
 })
 

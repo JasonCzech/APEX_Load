@@ -12,7 +12,13 @@ import { dynatraceCanEnable, dynatraceScopeHelp } from './dynatraceConnectionMod
 import type { DynatraceDiscoveryOptions, DynatraceOperation } from '../types/dynatrace'
 import { monitorCapabilityHealth, type MonitorCapabilities } from '../types/runMonitoring'
 
-interface Props { projectId?: string; canManage?: boolean; summaryOnly?: boolean }
+interface Props {
+  projectId?: string
+  canManage?: boolean
+  summaryOnly?: boolean
+  currentHash?: string
+  onSummaryChange?: (summary: { total: number; enabled: number; loading: boolean; error: string; noProject?: boolean }) => void
+}
 
 const emptyDraft = (): DynatraceConnectionInput => ({
   name: '', description: '', enabled: false, environment_url: '', platform_url: '', metrics_enabled: false, problems_enabled: false, logs_enabled: false,
@@ -32,7 +38,9 @@ export default function DynatraceConnectionsCard(props: Props) {
   return <DynatraceConnectionEditor key={props.projectId || 'none'} {...props} />
 }
 
-function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly = false }: Props) {
+function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly = false, currentHash, onSummaryChange }: Props) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
   const api = useDynatraceConnectionsApi()
   const [connections, setConnections] = useState<DynatraceConnection[]>([])
   const [editing, setEditing] = useState<DynatraceConnection | null>(null)
@@ -101,6 +109,13 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
     discard: () => resetRef.current(),
   }), [])
   useNavigationGuard(guard, dirty)
+  const dtTotal = connections.length
+  const dtEnabled = connections.filter(c => c.enabled).length
+  const dtNoProject = !projectId
+  useEffect(() => {
+    onSummaryChangeRef.current?.({ total: dtTotal, enabled: dtEnabled, loading: !dtNoProject && loading, error, noProject: dtNoProject })
+  }, [dtEnabled, dtNoProject, dtTotal, error, loading])
+  const discoveredItems = operation?.result?.items || operation?.result?.entities || operation?.result?.metrics || []
 
   if (!projectId) return <p>Select a project to configure Dynatrace capture.</p>
   return <div className="capture-connections" aria-label="Dynatrace connections">
@@ -116,8 +131,8 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
         {deleting === c.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {c.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteDynatraceConnection(projectId, c.id, c.revision); if (!mounted.current) return; setDeleting(null); if (editing?.id === c.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}</div>}
     </div>)}
     {canManage && !summaryOnly && operationConnection && <fieldset disabled={busy || editorOpen} aria-label="Dynatrace discovery"><legend>Discover Dynatrace</legend><label>Discovery type<select value={discovery.kind} onChange={event => changeDiscovery({ ...discovery, kind: event.target.value as DynatraceDiscoveryOptions['kind'] })}>{['metrics', 'entities', 'entity_types', 'smartscape'].map(kind => <option key={kind}>{kind}</option>)}</select></label><label>Discovery search<input value={discovery.search || ''} onChange={event => changeDiscovery({ ...discovery, search: event.target.value })} /></label><label>Discovery selector<input value={discovery.selector || ''} onChange={event => changeDiscovery({ ...discovery, selector: event.target.value })} /></label><button type="button" onClick={() => void inspect(operationConnection, 'discover')}>Discover</button></fieldset>}
-    {operation && <section aria-label="Dynatrace operation"><p role="status">{operation.kind}: {operation.status}{operation.message ? ` · ${operation.message}` : ''}</p>{operation.result?.capabilities && <ul aria-label="Dynatrace capability diagnostics">{Object.entries(monitorCapabilityHealth(operation.result.capabilities as MonitorCapabilities) || {}).map(([name, capability]) => <li key={name}>{name}: {capability.status}{capability.message ? ` · ${capability.message}` : ''}</li>)}</ul>}{operation.result?.truncated && <p>Discovery results are truncated. Narrow the selector or continue to the next page.</p>}<table className="advanced-group-table"><thead><tr><th>Name</th><th>Provider ID</th><th>Type</th></tr></thead><tbody>{(operation.result?.items || operation.result?.entities || operation.result?.metrics || []).map(item => <tr key={item.id}><td>{item.name}</td><td>{item.id}</td><td>{item.type}</td></tr>)}</tbody></table>{operation.result?.next_cursor && operation.connection_id && <button type="button" disabled={busy} onClick={() => void inspect(operation.connection_id || '', 'discover', operation.result?.next_cursor)}>Next discovery page</button>}</section>}
-    {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('dynatrace-capture')}>Manage Dynatrace connections</a>}
+    {operation && <section aria-label="Dynatrace operation"><p role="status">{operation.kind}: {operation.status}{operation.message ? ` · ${operation.message}` : ''}</p>{operation.result?.capabilities && <ul aria-label="Dynatrace capability diagnostics">{Object.entries(monitorCapabilityHealth(operation.result.capabilities as MonitorCapabilities) || {}).map(([name, capability]) => <li key={name}>{name}: {capability.status}{capability.message ? ` · ${capability.message}` : ''}</li>)}</ul>}{operation.result?.truncated && <p>Discovery results are truncated. Narrow the selector or continue to the next page.</p>}{discoveredItems.length > 0 ? <div className="advanced-group-table-wrap" tabIndex={0} role="region" aria-label="Dynatrace discovery results"><table className="advanced-group-table"><caption className="sr-only">Dynatrace discovery results</caption><thead><tr><th scope="col">Name</th><th scope="col">Provider ID</th><th scope="col">Type</th></tr></thead><tbody>{discoveredItems.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.id}</td><td>{item.type}</td></tr>)}</tbody></table></div> : operation.kind === 'discover' && !['pending', 'queued', 'running', 'failed', 'error'].includes(operation.status) ? <p role="status">No discovery results returned.</p> : null}{operation.result?.next_cursor && operation.connection_id && <button type="button" disabled={busy} onClick={() => void inspect(operation.connection_id || '', 'discover', operation.result?.next_cursor)}>Next discovery page</button>}</section>}
+    {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('dynatrace-capture', currentHash)}>Manage Dynatrace connections</a>}
     {canManage && !summaryOnly && !editorOpen && <button type="button" className="btn btn-primary" onClick={() => { resetDraft(); setEditorOpen(true); setNotice('') }}>Add Dynatrace connection</button>}
     {canManage && !summaryOnly && editorOpen && <section aria-label="Dynatrace connection editor"><fieldset className="capture-editor" disabled={busy}><h3>{editing ? `Edit ${editing.name}` : 'Add Dynatrace connection'}</h3><CaptureSetupHelp missing={missing} credentials={[editing?.has_environment_token && 'Environment token', editing?.has_platform_token && 'Platform token', editing?.has_oauth_client_id && 'OAuth client ID', editing?.has_oauth_client_secret && 'OAuth client secret'].filter((value): value is string => Boolean(value))} editing={Boolean(editing)} /><p>Choose what to capture first. Metrics and Problems use the Environment API; Grail queries use the Platform API and separate authentication.</p><div className="capture-form-grid">
       <h4 className="capture-section-title">Basics</h4><label><span>Name (required)</span><input value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>

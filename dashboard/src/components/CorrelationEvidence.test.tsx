@@ -39,6 +39,12 @@ describe('CorrelationEvidence', () => {
     expect(rows[2]).toContain('0.734')
     // The caption speaks the panel's own labels, never the API's left/right.
     expect(node.querySelector('caption')!.textContent).toBe('Positive lag means the comparison series follows the dataset series by that many seconds.')
+    const tableWrap = node.querySelector<HTMLElement>('.correlation-table-wrap[role="region"]')
+    expect(tableWrap?.getAttribute('tabindex')).toBe('0')
+    expect(tableWrap?.getAttribute('aria-label')).toBe('Lagged correlation table')
+    const headers = Array.from(tableWrap?.querySelectorAll('thead th') ?? [])
+    expect(headers).toHaveLength(4)
+    expect(headers.every(th => th.getAttribute('scope') === 'col')).toBe(true)
     await act(async () => root.unmount())
   })
 

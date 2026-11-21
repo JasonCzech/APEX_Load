@@ -33,3 +33,21 @@ it('does not ask for deployment-wide graphs a role cannot read', async () => {
   expect(host.textContent).toContain('Checking datasource')
  }finally{act(()=>root.unmount());host.remove();vi.resetAllMocks()}
 })
+
+it('emits access/seriesCount via onSummaryChange and invokes onOpenHelp from the card header button', async () => {
+ const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host)
+ const onSummaryChange=vi.fn(); const onOpenHelp=vi.fn()
+ vi.mocked(request).mockResolvedValue({enabled:true,configured:true,generated_at:new Date().toISOString(),graphs:[{id:'g1',title:'CPU',unit:'%',series:[{key:'s1',label:'node-1',labels:{},values:[{timestamp:new Date().toISOString(),timestamp_ms:Date.now(),value:42}]}]}]})
+ try {
+  await act(async()=>root.render(<MonitoringEvidenceCard canManage={false} access="denied" onSummaryChange={onSummaryChange} onOpenHelp={onOpenHelp} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ loaded: false, seriesCount: 0, error: '', access: 'denied' })
+
+  await act(async()=>root.render(<MonitoringEvidenceCard canManage={true} access="allowed" highlighted onSummaryChange={onSummaryChange} onOpenHelp={onOpenHelp} />))
+  expect(onSummaryChange).toHaveBeenLastCalledWith({ loaded: true, seriesCount: 1, error: '', access: 'allowed' })
+  expect(host.querySelector('[data-card-id="target-evidence"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+
+  const helpBtn=host.querySelector<HTMLButtonElement>('button[aria-label="Explain Datasource evidence"]')
+  await act(async()=>{helpBtn?.click()})
+  expect(onOpenHelp).toHaveBeenCalledTimes(1)
+ }finally{act(()=>root.unmount());host.remove();vi.resetAllMocks()}
+})

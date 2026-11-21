@@ -25,7 +25,7 @@ import { monitorMetricCatalog, monitorSourceSelectionComplete, nativeMonitorProv
 import type { MonitorSource, RunMonitorJob } from '../types/runMonitoring'
 import { request } from '../hooks/apiClient'
 import type { JsonSuccessResponseBody } from '../types/generated/openapi'
-import { useMonitoringCapabilities, useMonitoringEnabled } from './useMonitoringCapabilities'
+import { useMonitoringCapabilitiesQuery, useMonitoringEnabled } from './useMonitoringCapabilities'
 import type { AnalysisPoint } from '../types/analysis'
 import type { MetricsHistoryPoint, MonitoringCollectorListResponse } from '../types'
 
@@ -45,8 +45,21 @@ const sourcePacks = ['linux-hosts', 'go-runtime', 'prometheus', 'ssh-linux', 'ot
 const sourcesPath = (project: string) => `/projects/${encodeURIComponent(project)}/monitor-sources`
 
 
-export function RunMonitorSources({ projectId, canManage = false, showEnableHint = false }: { projectId?: string; canManage?: boolean; /** Tell an administrator how the project gate is enabled. */ showEnableHint?: boolean }) {
-  const capabilities = useMonitoringCapabilities(projectId)
+export function RunMonitorSources({
+  projectId,
+  canManage = false,
+  showEnableHint = false,
+  onSummaryChange,
+}: {
+  projectId?: string
+  canManage?: boolean
+  /** Tell an administrator how the project gate is enabled. */
+  showEnableHint?: boolean
+  onSummaryChange?: (summary: { status: 'no-project' | 'checking' | 'disabled' | 'enabled' | 'error'; sourceCount: number; collectorCount: number; error?: string }) => void
+}) {
+  const onSummaryChangeRef = useRef(onSummaryChange)
+  onSummaryChangeRef.current = onSummaryChange
+  const { capabilities, error: capabilitiesError, retry: retryCapabilities } = useMonitoringCapabilitiesQuery(projectId)
   const enabled = capabilities?.monitoring_enabled === true
   const kafkaManagementAvailable = capabilities?.messaging_management_enabled === true && capabilities.messaging_management_packs?.includes('kafka-offsets') === true
   const serviceBusManagementAvailable = serviceBusSourceAvailable(capabilities)
@@ -54,6 +67,8 @@ export function RunMonitorSources({ projectId, canManage = false, showEnableHint
   const availablePacks = [...sourcePacks, ...(kafkaManagementAvailable ? ['kafka-offsets'] : []), ...(serviceBusManagementAvailable ? ['servicebus-runtime'] : []), ...(solaceManagementAvailable ? ['solace-semp'] : [])]
   const [sources, setSources] = useState<Source[]>([])
   const [collectors, setCollectors] = useState<MonitoringCollectorListResponse['collectors']>([])
+  const [sourcesSettled, setSourcesSettled] = useState(false)
+  const [fetchError, setFetchError] = useState('')
   const [draft, setDraft] = useState<Source>(emptySource)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -61,13 +76,46 @@ export function RunMonitorSources({ projectId, canManage = false, showEnableHint
   const [sourceValidation, setSourceValidation] = useState('')
   const operation = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
-    operation.current?.abort(); setDraft(emptySource()); setCollectors([]); setError(''); setBusy(false)
+    operation.current?.abort(); setDraft(emptySource()); setCollectors([]); setSourcesSettled(false); setFetchError(''); setError(''); setBusy(false)
   }, [projectId])
   useEffect(() => {
     const c = new AbortController(); setSources([])
-    if (enabled && projectId) void Promise.all([request<Source[]>(sourcesPath(projectId), { signal: c.signal }), request<MonitoringCollectorListResponse>(`/monitoring/collectors?project_id=${encodeURIComponent(projectId)}`, { signal: c.signal })]).then(([s, collectors]) => { if (!c.signal.aborted) { setSources(s); setCollectors(collectors.collectors) } }).catch(e => { if (!c.signal.aborted) setError(String(e)) })
+    if (enabled && projectId) {
+      setSourcesSettled(false)
+      setFetchError('')
+      void Promise.all([request<Source[]>(sourcesPath(projectId), { signal: c.signal }), request<MonitoringCollectorListResponse>(`/monitoring/collectors?project_id=${encodeURIComponent(projectId)}`, { signal: c.signal })])
+        .then(([s, collectors]) => { if (!c.signal.aborted) { setSources(s); setCollectors(collectors.collectors); setFetchError(''); setSourcesSettled(true) } })
+        .catch(e => { if (!c.signal.aborted) { setFetchError(String(e)); setSourcesSettled(true) } })
+    } else {
+      setFetchError('')
+    }
     return () => { c.abort(); operation.current?.abort() }
   }, [enabled, projectId, refresh])
+  const sourceStatus: 'no-project' | 'checking' | 'disabled' | 'enabled' | 'error' = !projectId
+    ? 'no-project'
+    : capabilitiesError
+      ? 'error'
+      : capabilities === undefined
+        ? 'checking'
+        : !enabled
+          ? 'disabled'
+          : !sourcesSettled
+            ? 'checking'
+            : 'enabled'
+  const sourceError = capabilitiesError || fetchError
+  const sourceCount = sources.length
+  const collectorCount = collectors.length
+  useEffect(() => {
+    onSummaryChangeRef.current?.({ status: sourceStatus, sourceCount, collectorCount, ...(sourceError ? { error: sourceError } : {}) })
+  }, [collectorCount, sourceCount, sourceError, sourceStatus])
+  if (projectId && capabilitiesError) {
+    return (
+      <div className="monitor-body">
+        <p className="monitor-hint" role="alert">{capabilitiesError}</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={retryCapabilities}>Retry</button>
+      </div>
+    )
+  }
   if (!enabled || !projectId) return <div className="monitor-body"><p className="monitor-hint">Run-bound monitoring is not enabled for this project.{showEnableHint && <> It is enabled per project in the controller configuration (<code>APEXLOAD_RUN_MONITOR_PROJECTS</code>).</>}</p></div>
   const savedDraftSource = sources.find(source => source.id === draft.id && source.pack === draft.pack)
   const savedManagementSource = savedDraftSource ? managementSource(savedDraftSource) : undefined
@@ -105,7 +153,7 @@ export function RunMonitorSources({ projectId, canManage = false, showEnableHint
   }
   return <section className="analysis-workspace run-monitor-sources monitor-body" aria-label="Run monitor sources">
     <p className="monitor-status-note">Sources are captured when a run starts. Edits apply to subsequent runs. Collection continues through pauses.</p>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {(error || fetchError) && <p className="form-error" role="alert">{error || fetchError}</p>}
     {draft.id && draft.management_scope && <ManagementCollectionState key={`${projectId}:${draft.id}`} projectId={projectId} sourceId={draft.id} canManage={canManage} />}
     {sources.length > 0 && <ul className="run-monitor-source-list">{sources.map(source => <li key={source.id}>{source.name} · {source.pack} · revision {source.revision} · {source.enabled ? 'enabled' : 'disabled'} {canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={busy || source.pack === 'appdynamics'} onClick={() => setDraft(source)}>Edit {source.name}</button>}</li>)}</ul>}
     {canManage && <fieldset disabled={busy}>
