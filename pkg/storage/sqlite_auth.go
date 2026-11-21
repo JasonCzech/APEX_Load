@@ -695,15 +695,6 @@ func revokeGitHubIdentityKeysTx(tx interface {
 	return nil
 }
 
-type authConnExecer struct {
-	ctx  context.Context
-	conn *sql.Conn
-}
-
-func (e authConnExecer) Exec(query string, args ...any) (sql.Result, error) {
-	return e.conn.ExecContext(e.ctx, query, args...)
-}
-
 func (s *SQLiteStore) SaveUser(user *User) error {
 	if user == nil {
 		return fmt.Errorf("user is required")
@@ -921,30 +912,34 @@ func (s *SQLiteStore) BootstrapFirstAdmin(user *User, binding *UserRoleBinding, 
 		return false, err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+	if _, err := observedExecContext(ctx, conn, storeDialectSQLite, `BEGIN IMMEDIATE`); err != nil {
 		return false, err
 	}
 	done := false
 	defer func() {
 		if !done {
-			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+			_, _ = observedExecContext(ctx, conn, storeDialectSQLite, `ROLLBACK`)
 		}
 	}()
+	// Data statements go through authConnMutationTx so they are observed like
+	// every other store statement; this branch is SQLite-only, so its rewrite
+	// is the identity.
+	locked := authConnMutationTx{ctx: ctx, conn: conn, dialect: s.db.dialect}
 	var count int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+	if err := locked.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
 		return false, err
 	}
 	if count != 0 {
-		if _, err := conn.ExecContext(ctx, `ROLLBACK`); err != nil {
+		if _, err := observedExecContext(ctx, conn, storeDialectSQLite, `ROLLBACK`); err != nil {
 			return false, err
 		}
 		done = true
 		return false, nil
 	}
-	if err := revokeGitHubIdentityKeysTx(authConnExecer{ctx: ctx, conn: conn}, time.Now().UTC(), user.ID, user.Subject); err != nil {
+	if err := revokeGitHubIdentityKeysTx(locked, time.Now().UTC(), user.ID, user.Subject); err != nil {
 		return false, err
 	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO users (id, subject, email, display_name, active, created_at, updated_at, last_seen_at, disabled_at, session_epoch)
+	if _, err := locked.Exec(`INSERT INTO users (id, subject, email, display_name, active, created_at, updated_at, last_seen_at, disabled_at, session_epoch)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		user.ID,
 		user.Subject,
@@ -959,7 +954,7 @@ func (s *SQLiteStore) BootstrapFirstAdmin(user *User, binding *UserRoleBinding, 
 	); err != nil {
 		return false, err
 	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO user_role_bindings (id, user_id, scope_type, scope_id, role, created_at, updated_at)
+	if _, err := locked.Exec(`INSERT INTO user_role_bindings (id, user_id, scope_type, scope_id, role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		binding.ID,
 		binding.UserID,
@@ -971,7 +966,7 @@ func (s *SQLiteStore) BootstrapFirstAdmin(user *User, binding *UserRoleBinding, 
 	); err != nil {
 		return false, err
 	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO audit_events (id, action, actor_type, actor_subject, actor_display_name, project_id, domain_id, resource_type, resource_id, status, details_json, created_at)
+	if _, err := locked.Exec(`INSERT INTO audit_events (id, action, actor_type, actor_subject, actor_display_name, project_id, domain_id, resource_type, resource_id, status, details_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		event.ID,
 		event.Action,
@@ -988,7 +983,7 @@ func (s *SQLiteStore) BootstrapFirstAdmin(user *User, binding *UserRoleBinding, 
 	); err != nil {
 		return false, err
 	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+	if _, err := observedExecContext(ctx, conn, storeDialectSQLite, `COMMIT`); err != nil {
 		return false, err
 	}
 	done = true
@@ -1230,12 +1225,15 @@ type authConnMutationTx struct {
 	dialect storeDialect
 }
 
+// authConnMutationTx runs statements on the connection that holds SQLite's
+// BEGIN IMMEDIATE. It bypasses storeDB, so it applies the same rewrite and
+// statement observation (query_observability.go) itself.
 func (tx authConnMutationTx) Exec(query string, args ...any) (sql.Result, error) {
-	return tx.conn.ExecContext(tx.ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedExecContext(tx.ctx, tx.conn, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (tx authConnMutationTx) QueryRow(query string, args ...any) *sql.Row {
-	return tx.conn.QueryRowContext(tx.ctx, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryRowContext(tx.ctx, tx.conn, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
 func (s *SQLiteStore) withAuthMutationLock(fn func(authMutationTx) (bool, error)) (bool, error) {
@@ -1248,7 +1246,7 @@ func (s *SQLiteStore) withAuthMutationLock(fn func(authMutationTx) (bool, error)
 		defer conn.Close()
 		deadline := time.Now().Add(2 * time.Second)
 		for {
-			if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+			if _, err := observedExecContext(ctx, conn, storeDialectSQLite, `BEGIN IMMEDIATE`); err != nil {
 				if strings.Contains(strings.ToLower(err.Error()), "database is locked") && time.Now().Before(deadline) {
 					time.Sleep(10 * time.Millisecond)
 					continue
@@ -1260,14 +1258,14 @@ func (s *SQLiteStore) withAuthMutationLock(fn func(authMutationTx) (bool, error)
 		done := false
 		defer func() {
 			if !done {
-				_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+				_, _ = observedExecContext(ctx, conn, storeDialectSQLite, `ROLLBACK`)
 			}
 		}()
 		ok, err := fn(authConnMutationTx{ctx: ctx, conn: conn, dialect: s.db.dialect})
 		if err != nil {
 			return false, err
 		}
-		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		if _, err := observedExecContext(ctx, conn, storeDialectSQLite, `COMMIT`); err != nil {
 			return false, err
 		}
 		done = true

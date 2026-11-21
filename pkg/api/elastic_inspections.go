@@ -54,7 +54,7 @@ func elasticInspectionResponse(op *storage.ElasticInspection) ElasticInspectionR
 }
 func (s *Server) elasticInspectionStore(w http.ResponseWriter) storage.ElasticInspectionStore {
 	store, ok := s.store.(storage.ElasticInspectionStore)
-	if !ok || store.EnsureElasticInspectionSchema() != nil {
+	if !ok {
 		writeError(w, 503, "Elastic inspection storage unavailable")
 		return nil
 	}

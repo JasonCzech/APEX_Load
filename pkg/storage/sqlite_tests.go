@@ -1098,7 +1098,11 @@ func (s *SQLiteStore) UpdateTestStatus(id string, status string, endTime *time.T
 	if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.finishPersistedTestHistory(id, status)
+	return nil
 }
 
 func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
@@ -1132,6 +1136,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	var current string
@@ -1157,6 +1162,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActive(id string, status string, endTime
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUnchanged, nil
 	}
 	return TestStatusTransitionFenced, nil
@@ -1194,6 +1200,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, material
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	if err := tx.Rollback(); err != nil {
@@ -1243,6 +1250,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	var currentStatus, currentKey string
@@ -1328,6 +1336,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUpdated, nil
 	}
 	var current string
@@ -1353,6 +1362,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeld(id string, status str
 		if err := tx.Commit(); err != nil {
 			return "", err
 		}
+		s.finishPersistedTestHistory(id, status)
 		return TestStatusTransitionUnchanged, nil
 	}
 	return TestStatusTransitionFenced, nil
@@ -2009,7 +2019,7 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 		if err != nil {
 			return err
 		}
-		return s.trimPersistedTestHistory("test_interval_summaries", testID, maxPersistedTestHistoryPoints)
+		return s.trimHistoryAfterInsert("test_interval_summaries", testID)
 	}
 
 	metricsJSON, err := json.Marshal(metrics)
@@ -2020,48 +2030,94 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 	if err != nil {
 		return err
 	}
-	return s.trimPersistedTestHistory("test_history", testID, maxPersistedTestHistoryPoints)
+	return s.trimHistoryAfterInsert("test_history", testID)
 }
 
 const maxPersistedTestHistoryPoints = 3600
 
+// persistedHistoryCutoffQueries select the timestamp of a run's limit-th
+// newest row (OFFSET limit-1): the oldest timestamp the store keeps for the
+// run. The writer trim deletes below it and the unbounded readers read from
+// it (persistedHistoryCutoff), so readers see the same window whether or not
+// the paced trim has run since the last insert. No row means the run holds
+// fewer than limit rows and has no cutoff.
+var persistedHistoryCutoffQueries = map[string]string{
+	"test_interval_summaries": persistedHistoryCutoffSQL("test_interval_summaries"),
+	"test_history":            persistedHistoryCutoffSQL("test_history"),
+}
+
+func persistedHistoryCutoffSQL(table string) string {
+	return `SELECT timestamp FROM ` + table + ` WHERE test_id = ?
+		ORDER BY timestamp DESC LIMIT 1 OFFSET ?`
+}
+
+// persistedHistoryTrimQueries delete one run's rows older than its cutoff.
+// Rows that tie the cutoff are kept. Both the outer range and the cutoff
+// lookup lead on (test_id, timestamp), so each planner reads them from
+// idx_test_interval_summaries_test_time or idx_test_history_test_time. The
+// statement names its run on both levels and uses no physical row address
+// (rowid, ctid), which is not unique across the chunks of a TimescaleDB
+// hypertable.
+var persistedHistoryTrimQueries = map[string]string{
+	"test_interval_summaries": `DELETE FROM test_interval_summaries WHERE test_id = ? AND timestamp < (
+		` + persistedHistoryCutoffQueries["test_interval_summaries"] + `
+	)`,
+	"test_history": `DELETE FROM test_history WHERE test_id = ? AND timestamp < (
+		` + persistedHistoryCutoffQueries["test_history"] + `
+	)`,
+}
+
+// persistedHistoryCutoff returns the run's cutoff in table at the store's
+// limit, and false when the run holds fewer rows than the limit.
+func (s *SQLiteStore) persistedHistoryCutoff(ctx context.Context, table, testID string) (time.Time, bool, error) {
+	query, ok := persistedHistoryCutoffQueries[table]
+	if !ok {
+		return time.Time{}, false, fmt.Errorf("unsupported test history table %q", table)
+	}
+	var cutoff time.Time
+	err := s.db.QueryRowContext(ctx, query, testID, maxPersistedTestHistoryPoints-1).Scan(&cutoff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return cutoff, true, nil
+}
+
+// persistedHistoryWindowPredicate adds the cutoff to an unbounded history read
+// (limit <= 0 or above the store's limit). A read of at most the store's limit
+// newest rows already lies inside the window and needs no extra lookup.
+func (s *SQLiteStore) persistedHistoryWindowPredicate(table, testID string, limit int) (string, []any, error) {
+	if limit > 0 && limit <= maxPersistedTestHistoryPoints {
+		return "", nil, nil
+	}
+	cutoff, ok, err := s.persistedHistoryCutoff(context.Background(), table, testID)
+	if err != nil || !ok {
+		return "", nil, err
+	}
+	return ` AND timestamp >= ?`, []any{cutoff}, nil
+}
+
 // trimPersistedTestHistory keeps the controller's restart/live-history window
 // bounded. Complete interval history is already streamed into the run archive;
 // retaining every one-second controller snapshot in the database as well grows
-// without limit on long-running tests.
+// without limit on long-running tests. SaveHistory paces the calls (every
+// historyTrimInterval inserts per run) and a run's terminal status change
+// makes the final one.
 func (s *SQLiteStore) trimPersistedTestHistory(table string, testID string, limit int) error {
+	return s.trimPersistedTestHistoryContext(context.Background(), table, testID, limit)
+}
+
+func (s *SQLiteStore) trimPersistedTestHistoryContext(ctx context.Context, table string, testID string, limit int) error {
 	if limit <= 0 {
 		return nil
 	}
-	var sqliteQuery string
-	var postgresQuery string
-	switch table {
-	case "test_interval_summaries":
-		sqliteQuery = `DELETE FROM test_interval_summaries WHERE rowid IN (
-			SELECT rowid FROM test_interval_summaries WHERE test_id = ?
-			ORDER BY timestamp DESC, rowid DESC LIMIT -1 OFFSET ?
-		)`
-		postgresQuery = `DELETE FROM test_interval_summaries WHERE ctid IN (
-			SELECT ctid FROM test_interval_summaries WHERE test_id = ?
-			ORDER BY timestamp DESC, ctid DESC OFFSET ?
-		)`
-	case "test_history":
-		sqliteQuery = `DELETE FROM test_history WHERE rowid IN (
-			SELECT rowid FROM test_history WHERE test_id = ?
-			ORDER BY timestamp DESC, rowid DESC LIMIT -1 OFFSET ?
-		)`
-		postgresQuery = `DELETE FROM test_history WHERE ctid IN (
-			SELECT ctid FROM test_history WHERE test_id = ?
-			ORDER BY timestamp DESC, ctid DESC OFFSET ?
-		)`
-	default:
+	query, ok := persistedHistoryTrimQueries[table]
+	if !ok {
 		return fmt.Errorf("unsupported test history table %q", table)
 	}
-	query := sqliteQuery
-	if s.db.dialect == storeDialectPostgres {
-		query = postgresQuery
-	}
-	_, err := s.db.Exec(query, testID, limit)
+	_, err := s.db.ExecContext(ctx, query, testID, testID, limit-1)
 	return err
 }
 
@@ -2078,15 +2134,19 @@ func (s *SQLiteStore) GetHistoryLimit(testID string, limit int) ([]any, error) {
 		return typedHistory, nil
 	}
 
-	query := `SELECT metrics_json FROM test_history WHERE test_id = ? ORDER BY timestamp ASC`
-	args := []any{testID}
+	window, windowArgs, err := s.persistedHistoryWindowPredicate("test_history", testID, limit)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT metrics_json FROM test_history WHERE test_id = ?` + window + ` ORDER BY timestamp ASC`
+	args := append([]any{testID}, windowArgs...)
 	if limit > 0 {
 		// PostgreSQL requires an alias on a subquery in FROM; SQLite does not.
 		// rewriteSQL() does not synthesize one, so it must be written here or the
 		// Postgres dialect rejects the query.
 		query = `SELECT metrics_json FROM (
 			SELECT timestamp, metrics_json FROM test_history
-			WHERE test_id = ?
+			WHERE test_id = ?` + window + `
 			ORDER BY timestamp DESC
 			LIMIT ?
 		) AS recent ORDER BY timestamp ASC`
@@ -2156,7 +2216,12 @@ func (s *SQLiteStore) getTypedHistoryLimit(testID string, limit int) ([]any, err
 		controller_fanout_lag_ms,
 		sample_age_ms
 	FROM test_interval_summaries WHERE test_id = ?`
-	args := []any{testID}
+	window, windowArgs, err := s.persistedHistoryWindowPredicate("test_interval_summaries", testID, limit)
+	if err != nil {
+		return nil, err
+	}
+	query += window
+	args := append([]any{testID}, windowArgs...)
 	if limit > 0 {
 		// Alias the derived table so the Postgres dialect accepts it (SQLite is
 		// lenient; rewriteSQL() does not add one). See GetHistoryLimit above.

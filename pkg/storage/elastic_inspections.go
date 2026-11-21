@@ -34,7 +34,6 @@ type ElasticInspection struct {
 }
 
 type ElasticInspectionStore interface {
-	EnsureElasticInspectionSchema() error
 	ElasticCollectorPublicKey(string, string, string, time.Time) (string, error)
 	CreateElasticInspection(*ElasticInspection) error
 	GetElasticInspection(string) (*ElasticInspection, error)
@@ -48,20 +47,9 @@ type ElasticInspectionStore interface {
 	ClearElasticInspectionCleanup(string, []*analysis.ProviderContinuation) (bool, error)
 }
 
-func (s *SQLiteStore) EnsureElasticInspectionSchema() error {
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS elastic_inspections (id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,connection_id TEXT NOT NULL,connection_revision BIGINT NOT NULL,collector_id TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL,state TEXT NOT NULL,payload_json TEXT NOT NULL,result_json TEXT NOT NULL DEFAULT '',cleanup_json TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',owner_token TEXT NOT NULL DEFAULT '',lease_expires_at DATETIME,created_at DATETIME NOT NULL,expires_at DATETIME NOT NULL)`)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_elastic_inspections_poll ON elastic_inspections(collector_id,state,expires_at)`)
-	return err
-}
 func (s *SQLiteStore) CreateElasticInspection(op *ElasticInspection) error {
 	if op == nil || strings.TrimSpace(op.ID) == "" || op.ProjectID == "" || op.ConnectionID == "" || op.ConnectionRevision < 1 || len(op.PayloadJSON) > 96<<10 || !op.ExpiresAt.After(op.CreatedAt) || op.ExpiresAt.Sub(op.CreatedAt) > 15*time.Minute || (op.Kind != "test" && op.Kind != "discover" && op.Kind != "fields" && op.Kind != "preview" && op.Kind != "verify" && op.Kind != "discover_indices" && op.Kind != "discover_fields") {
 		return errors.New("invalid Elastic inspection")
-	}
-	if err := s.EnsureElasticInspectionSchema(); err != nil {
-		return err
 	}
 	op.State = "pending"
 	_, err := s.db.Exec(`INSERT INTO elastic_inspections(id,project_id,connection_id,connection_revision,collector_id,kind,state,payload_json,created_at,expires_at) VALUES(?,?,?,?,?,?,'pending',?,?,?)`, op.ID, op.ProjectID, op.ConnectionID, op.ConnectionRevision, op.CollectorID, op.Kind, op.PayloadJSON, op.CreatedAt.UTC(), op.ExpiresAt.UTC())
@@ -90,9 +78,6 @@ func scanElasticInspection(row interface{ Scan(...any) error }) (*ElasticInspect
 	return &op, nil
 }
 func (s *SQLiteStore) GetElasticInspection(id string) (*ElasticInspection, error) {
-	if err := s.EnsureElasticInspectionSchema(); err != nil {
-		return nil, err
-	}
 	return scanElasticInspection(s.db.QueryRow(`SELECT `+elasticInspectionColumns+` FROM elastic_inspections WHERE id=?`, id))
 }
 
@@ -104,9 +89,6 @@ func (s *SQLiteStore) ListElasticInspections(project, collector string, limit in
 	}
 	projectFilter, allProjects, err := resolveListProjectScope(project)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.EnsureElasticInspectionSchema(); err != nil {
 		return nil, err
 	}
 	query := `SELECT ` + elasticInspectionColumns + ` FROM elastic_inspections WHERE collector_id=? AND state IN ('pending','running') AND expires_at>? AND cleanup_json IN ('','[]')`

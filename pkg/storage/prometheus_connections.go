@@ -171,7 +171,6 @@ func UnmarshalPrometheusConnectionPrivate(data []byte) (*PrometheusConnection, e
 }
 
 type PrometheusConnectionStore interface {
-	EnsurePrometheusSchema() error
 	CreatePrometheusConnection(*PrometheusConnection) error
 	GetPrometheusConnection(string) (*PrometheusConnection, error)
 	ListPrometheusConnections(string) ([]*PrometheusConnection, error)

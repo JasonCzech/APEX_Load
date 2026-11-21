@@ -24,12 +24,10 @@ type NativeIntervalEvidenceRetention interface {
 // NativeIntervalEvidenceTrimmed reports whether the run has as many persisted
 // interval rows as the store keeps (maxPersistedTestHistoryPoints): the
 // oldest may have been trimmed. Exactly that many without a trim also counts.
+// It is true exactly when ForEachNativeIntervalEvidence reads from a cutoff.
 func (s *SQLiteStore) NativeIntervalEvidenceTrimmed(ctx context.Context, testID string) (bool, error) {
-	var rows int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_interval_summaries WHERE test_id = ?`, testID).Scan(&rows); err != nil {
-		return false, err
-	}
-	return rows >= maxPersistedTestHistoryPoints, nil
+	_, trimmed, err := s.persistedHistoryCutoff(ctx, "test_interval_summaries", testID)
+	return trimmed, err
 }
 
 // nativeEvidencePageSize keeps at most this many decoded rows in memory; one
@@ -46,22 +44,29 @@ var nativeEvidencePageBytes = 32 << 20
 // evidence. It is meant for completed runs, whose rows no longer change. Pages
 // resume from the last timestamp read, so each row is read once; rows that
 // share that timestamp are skipped by count, which keeps duplicates exact.
+// Only rows at or after the run's cutoff (persistedHistoryCutoff, computed once
+// per call) are read: the same window the writer trim keeps, whether or not the
+// paced trim has run since the last insert.
 func (s *SQLiteStore) ForEachNativeIntervalEvidence(ctx context.Context, testID string, fn func(time.Time, *NativeIntervalEvidence) error) error {
 	type row struct {
 		timestamp time.Time
 		evidence  *NativeIntervalEvidence
 	}
+	cutoff, windowed, err := s.persistedHistoryCutoff(ctx, "test_interval_summaries", testID)
+	if err != nil {
+		return err
+	}
 	var after time.Time
 	resumed, ties := false, 0
 	for {
-		query := `SELECT timestamp, native_evidence_json FROM test_interval_summaries
-			WHERE test_id = ? AND native_evidence_json IS NOT NULL AND native_evidence_json <> ''`
+		query := nativeEvidencePageQuery(windowed, resumed)
 		args := []any{testID}
+		if windowed {
+			args = append(args, cutoff)
+		}
 		if resumed {
-			query += ` AND timestamp >= ?`
 			args = append(args, after)
 		}
-		query += ` ORDER BY timestamp ASC LIMIT ? OFFSET ?`
 		args = append(args, nativeEvidencePageSize, ties)
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -117,4 +122,19 @@ func (s *SQLiteStore) ForEachNativeIntervalEvidence(ctx context.Context, testID 
 			after, ties, resumed = last, atLast, true
 		}
 	}
+}
+
+// nativeEvidencePageQuery is one page of ForEachNativeIntervalEvidence. Its
+// arguments are the run, the cutoff when windowed, the resume timestamp when
+// resumed, then the page size and the count of rows to skip at that timestamp.
+func nativeEvidencePageQuery(windowed, resumed bool) string {
+	query := `SELECT timestamp, native_evidence_json FROM test_interval_summaries
+			WHERE test_id = ? AND native_evidence_json IS NOT NULL AND native_evidence_json <> ''`
+	if windowed {
+		query += ` AND timestamp >= ?`
+	}
+	if resumed {
+		query += ` AND timestamp >= ?`
+	}
+	return query + ` ORDER BY timestamp ASC LIMIT ? OFFSET ?`
 }
