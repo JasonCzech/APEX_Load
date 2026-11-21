@@ -5062,6 +5062,15 @@ func (o *sqliteStoreOverlay) ListLatestAnalysisDefinitions(a0 string, a1 string)
 	return o.base().ListLatestAnalysisDefinitions(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListLatestHistoryByTestIDs(a0 []string) (map[string][]any, error) {
+	if fake, ok := o.fake.(interface {
+		ListLatestHistoryByTestIDs([]string) (map[string][]any, error)
+	}); ok {
+		return fake.ListLatestHistoryByTestIDs(a0)
+	}
+	return o.base().ListLatestHistoryByTestIDs(a0)
+}
+
 func (o *sqliteStoreOverlay) ListLibraryAssignments(a0 string, a1 []string) (map[string]*storage.LibraryAssignment, error) {
 	if fake, ok := o.fake.(interface {
 		ListLibraryAssignments(string, []string) (map[string]*storage.LibraryAssignment, error)
@@ -5395,6 +5404,15 @@ func (o *sqliteStoreOverlay) ListRunArchiveCollections(a0 int, a1 time.Time) ([]
 	return o.base().ListRunArchiveCollections(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListRunArchivesByTestIDs(a0 []string) (map[string]*storage.RunArchiveRecord, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunArchivesByTestIDs([]string) (map[string]*storage.RunArchiveRecord, error)
+	}); ok {
+		return fake.ListRunArchivesByTestIDs(a0)
+	}
+	return o.base().ListRunArchivesByTestIDs(a0)
+}
+
 func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEvidenceReceipt, error) {
 	if fake, ok := o.fake.(interface {
 		ListRunEvidenceReceipts(string) ([]storage.RunEvidenceReceipt, error)
@@ -5438,6 +5456,15 @@ func (o *sqliteStoreOverlay) ListScenarioDataPoolBindings(a0 string) ([]storage.
 		return fake.ListScenarioDataPoolBindings(a0)
 	}
 	return o.base().ListScenarioDataPoolBindings(a0)
+}
+
+func (o *sqliteStoreOverlay) ListScenarioDataPoolBindingsByScenarioIDs(a0 []string) (map[string][]storage.ScenarioDataPoolBinding, error) {
+	if fake, ok := o.fake.(interface {
+		ListScenarioDataPoolBindingsByScenarioIDs([]string) (map[string][]storage.ScenarioDataPoolBinding, error)
+	}); ok {
+		return fake.ListScenarioDataPoolBindingsByScenarioIDs(a0)
+	}
+	return o.base().ListScenarioDataPoolBindingsByScenarioIDs(a0)
 }
 
 func (o *sqliteStoreOverlay) ListScenarioDrafts(a0 string) ([]*storage.ScenarioDraft, error) {
@@ -5510,6 +5537,15 @@ func (o *sqliteStoreOverlay) ListScenarioSchedules(a0 string) ([]*storage.Scenar
 		return fake.ListScenarioSchedules(a0)
 	}
 	return o.base().ListScenarioSchedules(a0)
+}
+
+func (o *sqliteStoreOverlay) ListScenarioScriptsByScenarioIDs(a0 []string) (map[string][]storage.ScenarioScript, error) {
+	if fake, ok := o.fake.(interface {
+		ListScenarioScriptsByScenarioIDs([]string) (map[string][]storage.ScenarioScript, error)
+	}); ok {
+		return fake.ListScenarioScriptsByScenarioIDs(a0)
+	}
+	return o.base().ListScenarioScriptsByScenarioIDs(a0)
 }
 
 func (o *sqliteStoreOverlay) ListScenarios() ([]*storage.Scenario, error) {
