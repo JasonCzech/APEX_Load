@@ -123,6 +123,9 @@ func TestSlowQueryLogOmitsArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -254,8 +257,9 @@ func TestQueryObserverSeesEveryStatement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	drainRows := func(rows *sql.Rows, err error) {
+	drainRows := func(query func() (*sql.Rows, error)) {
 		t.Helper()
+		rows, err := query()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,8 +287,8 @@ func TestQueryObserverSeesEveryStatement(t *testing.T) {
 	steps := []step{
 		{"storeDB.Exec", QueryOperationExec, func() { mustExec(db.Exec(probe, argument)) }},
 		{"storeDB.ExecContext", QueryOperationExec, func() { mustExec(db.ExecContext(ctx, probe, argument)) }},
-		{"storeDB.Query", QueryOperationQuery, func() { drainRows(db.Query(probe, argument)) }},
-		{"storeDB.QueryContext", QueryOperationQuery, func() { drainRows(db.QueryContext(ctx, probe, argument)) }},
+		{"storeDB.Query", QueryOperationQuery, func() { drainRows(func() (*sql.Rows, error) { return db.Query(probe, argument) }) }},
+		{"storeDB.QueryContext", QueryOperationQuery, func() { drainRows(func() (*sql.Rows, error) { return db.QueryContext(ctx, probe, argument) }) }},
 		{"storeDB.QueryRow", QueryOperationQueryRow, func() { scanRow(db.QueryRow(probe, argument)) }},
 		{"storeDB.QueryRowContext", QueryOperationQueryRow, func() { scanRow(db.QueryRowContext(ctx, probe, argument)) }},
 	}
@@ -321,8 +325,8 @@ func TestQueryObserverSeesEveryStatement(t *testing.T) {
 	runSteps([]step{
 		{"storeTx.Exec", QueryOperationExec, func() { mustExec(tx.Exec(probe, argument)) }},
 		{"storeTx.ExecContext", QueryOperationExec, func() { mustExec(tx.ExecContext(ctx, probe, argument)) }},
-		{"storeTx.Query", QueryOperationQuery, func() { drainRows(tx.Query(probe, argument)) }},
-		{"storeTx.QueryContext", QueryOperationQuery, func() { drainRows(tx.QueryContext(ctx, probe, argument)) }},
+		{"storeTx.Query", QueryOperationQuery, func() { drainRows(func() (*sql.Rows, error) { return tx.Query(probe, argument) }) }},
+		{"storeTx.QueryContext", QueryOperationQuery, func() { drainRows(func() (*sql.Rows, error) { return tx.QueryContext(ctx, probe, argument) }) }},
 		{"storeTx.QueryRow", QueryOperationQueryRow, func() { scanRow(tx.QueryRow(probe, argument)) }},
 		{"storeTx.QueryRowContext", QueryOperationQueryRow, func() { scanRow(tx.QueryRowContext(ctx, probe, argument)) }},
 	})

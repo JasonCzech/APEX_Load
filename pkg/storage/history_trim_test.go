@@ -533,6 +533,10 @@ func TestTrimPersistedHistoryUsesRunTimeIndex(t *testing.T) {
 			}
 			details = append(details, detail)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
 		if err := rows.Close(); err != nil {
 			t.Fatal(err)
 		}
