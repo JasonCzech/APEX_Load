@@ -401,6 +401,15 @@ func (o *sqliteStoreOverlay) AttestAnalysisImportWritersStopped(a0 context.Conte
 	return o.base().AttestAnalysisImportWritersStopped(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) AuditOrphans(a0 context.Context) (storage.OrphanAuditReport, error) {
+	if fake, ok := o.fake.(interface {
+		AuditOrphans(context.Context) (storage.OrphanAuditReport, error)
+	}); ok {
+		return fake.AuditOrphans(a0)
+	}
+	return o.base().AuditOrphans(a0)
+}
+
 func (o *sqliteStoreOverlay) AuthorizeTelemetryNotificationDelivery(a0 context.Context, a1 storage.TelemetryNotificationDelivery, a2 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		AuthorizeTelemetryNotificationDelivery(context.Context, storage.TelemetryNotificationDelivery, time.Time) (bool, error)
@@ -6309,6 +6318,15 @@ func (o *sqliteStoreOverlay) RepairLegacyScriptRecordings() error {
 		return fake.RepairLegacyScriptRecordings()
 	}
 	return o.base().RepairLegacyScriptRecordings()
+}
+
+func (o *sqliteStoreOverlay) RepairOrphans(a0 context.Context, a1 storage.OrphanRepairRequest) (storage.OrphanRepairResult, error) {
+	if fake, ok := o.fake.(interface {
+		RepairOrphans(context.Context, storage.OrphanRepairRequest) (storage.OrphanRepairResult, error)
+	}); ok {
+		return fake.RepairOrphans(a0, a1)
+	}
+	return o.base().RepairOrphans(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) RepairTestRuntimeSnapshot(a0 string, a1 string, a2 string, a3 time.Time, a4 any, a5 any) (bool, error) {

@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 807,
+    "routes": 813,
     "public": 31,
-    "protected": 776,
-    "rbac": 771,
+    "protected": 782,
+    "rbac": 777,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 807,
+    "green": 813,
     "partial": 0,
     "missing": 0
   },
@@ -15398,6 +15398,114 @@
       },
       "denied_role": "qa_contract_unlisted",
       "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/capabilities",
+      "operation_id": "handleGetDatabaseBrowserCapabilities",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/orphans",
+      "operation_id": "handleGetDatabaseOrphanAudit",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/database/orphans/repair",
+      "operation_id": "handleRepairDatabaseOrphans",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/tables",
+      "operation_id": "handleListDatabaseTables",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/tables/{table}/rows",
+      "operation_id": "handleListDatabaseTableRows",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/tables/{table}/rows/{key}",
+      "operation_id": "handleGetDatabaseTableRow",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted"
     },
     {
       "method": "GET",

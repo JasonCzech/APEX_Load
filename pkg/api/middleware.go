@@ -182,7 +182,11 @@ type accessRequirement struct {
 	// the route. Some routes compute this dynamically from the request body.
 	ServiceAccountScope       string
 	ServiceAccountScopeLookup func(*http.Request) string
-	MaxBodyBytes              int64
+	// RefuseServiceAccounts admits people only: a request authenticated by a
+	// service account is refused whatever its scopes, and the generated API
+	// docs say so instead of naming a scope.
+	RefuseServiceAccounts bool
+	MaxBodyBytes          int64
 	// NonMultipartMaxBodyBytes, when set, replaces MaxBodyBytes for a body
 	// that is not multipart/form-data. A route whose multipart reader streams
 	// a large envelope part by part sets it so its JSON and raw transports,
@@ -742,6 +746,10 @@ func scopedLookupFailureResponse(status int, msg string) (int, string) {
 func grantIfScopeAllows(w http.ResponseWriter, r *http.Request, store storage.Store, resolution authResolution, requirement accessRequirement) bool {
 	// Only a service account carries token scopes. Computing them for a person
 	// costs route resolutions and, for library imports, extra bundle decodes.
+	if resolution.ServiceAccount != nil && requirement.RefuseServiceAccounts {
+		writeError(w, http.StatusForbidden, "service accounts cannot use this operation")
+		return false
+	}
 	if resolution.ServiceAccount != nil && !serviceAccountAllowsScopes(resolution.ServiceAccount, scopesForRequirement(r, requirement)) {
 		writeError(w, http.StatusForbidden, "service account token scope does not allow this operation")
 		return false

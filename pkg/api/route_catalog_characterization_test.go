@@ -413,6 +413,13 @@ var accessRequirementGolden = map[string]string{
 	"POST /api/v1/system/deployment-lease/acquire": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=32768 featureID=",
 	"POST /api/v1/system/deployment-lease/renew":   "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=32768 featureID=",
 	"POST /api/v1/system/deployment-lease/release": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=32768 featureID=",
+	// Database browser and orphan audit: system administrators only.
+	"GET /api/v1/system/database/capabilities":                        "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables":                              "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables/sample-table/rows":            "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/tables/sample-table/rows/sample-key": "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"GET /api/v1/system/database/orphans":                             "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=0 featureID=",
+	"POST /api/v1/system/database/orphans/repair":                     "auth=false global=system_admin project= domain= repo= projectLookup=false domainLookup=false repoLookup=false maxBody=4096 featureID=",
 	// Capacity reservations (timeslots). Approve/reject are project-admin-gated so
 	// approval cannot be self-granted by an editor.
 	"POST /api/v1/capacity/timeslots":                   "auth=false global=editor,project_admin,system_admin project=editor,project_admin domain= repo= projectLookup=true domainLookup=false repoLookup=false maxBody=65536 featureID=",

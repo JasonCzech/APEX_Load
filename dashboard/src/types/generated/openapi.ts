@@ -82785,6 +82785,50 @@ export interface operations {
       };
     };
   };
+  "handleGetDatabaseOrphanAudit": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetDatabaseTableRow": {
     parameters: {
       "path": {
@@ -180520,6 +180564,73 @@ export interface operations {
       };
     };
   };
+  "handleRepairDatabaseOrphans": {
+    parameters?: never;
+    requestBody: {
+      content: {
+        "application/json": {
+          "batch_size"?: number;
+          "dry_run"?: (boolean) | null;
+          "reference"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleReplayDraftScript": {
     parameters?: never;
     requestBody: {
@@ -247929,6 +248040,12 @@ export interface paths {
   };
   "/api/v1/system/database/capabilities": {
     "get": operations["handleGetDatabaseBrowserCapabilities"];
+  };
+  "/api/v1/system/database/orphans": {
+    "get": operations["handleGetDatabaseOrphanAudit"];
+  };
+  "/api/v1/system/database/orphans/repair": {
+    "post": operations["handleRepairDatabaseOrphans"];
   };
   "/api/v1/system/database/tables": {
     "get": operations["handleListDatabaseTables"];

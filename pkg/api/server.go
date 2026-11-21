@@ -258,6 +258,8 @@ type Server struct {
 	authAudit                         auditThrottle
 	databaseBrowse                    sync.Mutex
 	databaseBrowseAudit               auditThrottle
+	orphanAudit                       sync.Mutex
+	orphanBootAuditCancel             context.CancelFunc
 	aiAgentRequests                   *aiAgentLimiter
 	fanoutCancel                      context.CancelFunc
 	fanoutSub                         FanoutSubscription
@@ -1561,6 +1563,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(systemObservabilityAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(systemAdministrationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(databaseBrowserAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(databaseOrphanAuditAPIRouteCatalog, standardRouteMiddleware)
 	s.mux.Handle("GET /api/v1/desktop/status", cors(log(auth(http.HandlerFunc(s.handleDesktopStatus)))))
 	s.mux.Handle("GET /api/v1/runtime-settings/support-matrix", cors(log(auth(http.HandlerFunc(s.handleRuntimeSettingsSupportMatrix)))))
 	s.mux.Handle("GET /api/v1/protocol-bundles/support-matrix", cors(log(auth(http.HandlerFunc(s.handleProtocolBundleSupportMatrix)))))
@@ -1872,6 +1875,7 @@ func (s *Server) Start() (startErr error) {
 	s.startAccessReviewNotifierCadence()
 	s.startTelemetryNotificationWorker()
 	s.startCIGitHubCheckReconciliation()
+	s.startOrphanBootAudit()
 
 	if err := s.startMetricsListener(); err != nil {
 		return err
@@ -2473,6 +2477,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	// With listeners drained and load stopped, tear down background components.
 	cancelBackgroundSlots(
 		&s.usageCancel,
+		&s.orphanBootAuditCancel,
 		&s.auditRetentionCancel,
 		&s.timeslotRetentionCancel,
 		&s.scheduleOccurrenceRetentionCancel,

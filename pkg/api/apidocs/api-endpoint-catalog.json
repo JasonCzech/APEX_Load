@@ -6543,7 +6543,27 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/database/orphans",
+      "operationId": "handleGetDatabaseOrphanAudit",
+      "summary": "Get Database Orphan Audit",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/database/orphans/repair",
+      "operationId": "handleRepairDatabaseOrphans",
+      "summary": "Repair Database Orphans",
+      "category": "System \u0026 Distribution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6553,7 +6573,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6563,7 +6583,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
@@ -6573,7 +6593,7 @@
       "category": "System \u0026 Distribution",
       "public": false,
       "authenticated": true,
-      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage"
+      "access": "Requires authentication; global roles: SystemAdmin; service accounts refused"
     },
     {
       "method": "GET",
