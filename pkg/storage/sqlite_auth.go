@@ -1062,11 +1062,11 @@ func (s *SQLiteStore) bootstrapFirstAdminTx(user *User, binding *UserRoleBinding
 }
 
 func (s *SQLiteStore) GetUser(id string) (*User, error) {
-	return s.getUserByQuery(userSelectColumns()+` FROM users WHERE id = ?`, id)
+	return s.getUserWithBindings(context.Background(), nil, `u.id = ?`, id)
 }
 
 func (s *SQLiteStore) GetUserBySubject(subject string) (*User, error) {
-	return s.getUserByQuery(userSelectColumns()+` FROM users WHERE subject = ?`, strings.TrimSpace(subject))
+	return s.getUserWithBindings(context.Background(), nil, `u.subject = ?`, strings.TrimSpace(subject))
 }
 
 func (s *SQLiteStore) ListUsers(filter UserFilter) ([]*User, error) {
@@ -1145,10 +1145,21 @@ func (s *SQLiteStore) ListUsers(filter UserFilter) ([]*User, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	// One bindings read for the whole page (per setBasedReadBatchSize ids)
+	// instead of one per user; each user's bindings keep ListUserRoleBindings'
+	// order.
+	userIDs := make([]string, len(users))
+	for index, user := range users {
+		userIDs[index] = user.ID
+	}
+	bindingsByUser, err := s.listUserRoleBindingsByUserIDs(userIDs)
+	if err != nil {
+		return nil, err
+	}
 	for _, user := range users {
-		bindings, err := s.ListUserRoleBindings(user.ID)
-		if err != nil {
-			return nil, err
+		bindings := bindingsByUser[user.ID]
+		if bindings == nil {
+			bindings = []*UserRoleBinding{}
 		}
 		user.Bindings = bindings
 	}
@@ -1597,60 +1608,181 @@ func (s *SQLiteStore) DeleteUserRoleBindingGuardLastAdmin(id string) (bool, erro
 	})
 }
 
+// userRoleBindingColumns are the columns ListUserRoleBindings reads, in
+// scanUserRoleBinding's order.
+const userRoleBindingColumns = `id, user_id, scope_type, COALESCE(scope_id, ''), role, created_at, updated_at`
+
 func (s *SQLiteStore) ListUserRoleBindings(userID string) ([]*UserRoleBinding, error) {
-	rows, err := s.db.Query(`SELECT id, user_id, scope_type, COALESCE(scope_id, ''), role, created_at, updated_at FROM user_role_bindings WHERE user_id = ? ORDER BY scope_type, scope_id, role`, userID)
+	rows, err := s.db.Query(`SELECT `+userRoleBindingColumns+` FROM user_role_bindings WHERE user_id = ? ORDER BY scope_type, scope_id, role`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	bindings := []*UserRoleBinding{}
 	for rows.Next() {
-		var binding UserRoleBinding
-		if err := rows.Scan(&binding.ID, &binding.UserID, &binding.ScopeType, &binding.ScopeID, &binding.Role, &binding.CreatedAt, &binding.UpdatedAt); err != nil {
+		binding, err := scanUserRoleBinding(rows)
+		if err != nil {
 			return nil, err
 		}
-		bindings = append(bindings, &binding)
+		bindings = append(bindings, binding)
 	}
 	return bindings, rows.Err()
+}
+
+// listUserRoleBindingsByUserIDs returns, for each id, what ListUserRoleBindings
+// returns for it, in one statement per setBasedReadBatchSize ids. Ordering by
+// user_id first leaves each user's bindings in ListUserRoleBindings' order. A
+// user with no bindings is absent from the map.
+func (s *SQLiteStore) listUserRoleBindingsByUserIDs(userIDs []string) (map[string][]*UserRoleBinding, error) {
+	out := make(map[string][]*UserRoleBinding)
+	err := forEachIDBatch(userIDs, func(_ []string, args []any, placeholders string) error {
+		rows, err := s.db.Query(`SELECT `+userRoleBindingColumns+` FROM user_role_bindings WHERE user_id IN (`+placeholders+`) ORDER BY user_id, scope_type, scope_id, role`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			binding, err := scanUserRoleBinding(rows)
+			if err != nil {
+				return err
+			}
+			out[binding.UserID] = append(out[binding.UserID], binding)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func scanUserRoleBinding(scanner userScanner) (*UserRoleBinding, error) {
+	var binding UserRoleBinding
+	if err := scanner.Scan(&binding.ID, &binding.UserID, &binding.ScopeType, &binding.ScopeID, &binding.Role, &binding.CreatedAt, &binding.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return &binding, nil
 }
 
 func userSelectColumns() string {
 	return `SELECT id, subject, COALESCE(email, ''), COALESCE(display_name, ''), active, created_at, updated_at, last_seen_at, disabled_at, COALESCE(session_epoch, 0)`
 }
 
-func (s *SQLiteStore) getUserByQuery(query string, args ...any) (*User, error) {
-	user, err := scanUser(s.db.QueryRow(query, args...))
+// userWithBindingsSelect reads a user and its role bindings in one statement:
+// the userSelectColumns columns qualified by u, then the userRoleBindingColumns
+// columns qualified by b. The LEFT JOIN keeps a user with no binding as one row
+// whose binding columns are NULL. Callers add a WHERE on a unique users column
+// (u.id or u.subject) and userWithBindingsOrder.
+const userWithBindingsSelect = `SELECT u.id, u.subject, COALESCE(u.email, ''), COALESCE(u.display_name, ''), u.active, u.created_at, u.updated_at, u.last_seen_at, u.disabled_at, COALESCE(u.session_epoch, 0),
+	b.id, b.user_id, b.scope_type, COALESCE(b.scope_id, ''), b.role, b.created_at, b.updated_at
+	FROM users u
+	LEFT JOIN user_role_bindings b ON b.user_id = u.id`
+
+// userWithBindingsOrder is ListUserRoleBindings' order over the joined rows.
+const userWithBindingsOrder = ` ORDER BY b.scope_type, b.scope_id, b.role`
+
+// userBindingLimit caps how many bindings getUserWithBindings accepts; err is
+// returned when a user has more than max.
+type userBindingLimit struct {
+	max int
+	err error
+}
+
+// getUserWithBindings returns the user matching where together with its role
+// bindings, as reading the user row and then ListUserRoleBindings would, but in
+// one statement. It is not cached: every call reads the current bindings, so a
+// revoked binding stops authorizing on the next request. A missing user is
+// sql.ErrNoRows; a user with no bindings has an empty, non-nil Bindings.
+func (s *SQLiteStore) getUserWithBindings(ctx context.Context, limit *userBindingLimit, where string, args ...any) (*User, error) {
+	rows, err := s.db.QueryContext(ctx, userWithBindingsSelect+` WHERE `+where+userWithBindingsOrder, args...)
 	if err != nil {
 		return nil, err
 	}
-	bindings, err := s.ListUserRoleBindings(user.ID)
-	if err != nil {
+	defer rows.Close()
+	var user *User
+	bindings := []*UserRoleBinding{}
+	userColumns := len((&userScanTarget{}).dest())
+	for rows.Next() {
+		// First pass: the user columns, and b.user_id as the binding sentinel.
+		// user_id is NOT NULL, so NULL there means the LEFT JOIN found no
+		// binding; any other binding column may be NULL only in a corrupt row,
+		// which the second pass rejects.
+		var target userScanTarget
+		var bindingUserID sql.NullString
+		dest := append(target.dest(), new(any), &bindingUserID, new(any), new(any), new(any), new(any), new(any))
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		if user == nil {
+			user = target.result()
+		}
+		if !bindingUserID.Valid {
+			continue
+		}
+		if limit != nil && len(bindings) >= limit.max {
+			return nil, limit.err
+		}
+		// Second pass over the same row: the binding columns into the
+		// non-nullable types scanUserRoleBinding uses, so a NULL id, scope_type,
+		// role or timestamp fails the lookup as ListUserRoleBindings does.
+		var binding UserRoleBinding
+		dest = make([]any, 0, userColumns+7)
+		for range userColumns {
+			dest = append(dest, new(any))
+		}
+		dest = append(dest, &binding.ID, &binding.UserID, &binding.ScopeType, &binding.ScopeID, &binding.Role, &binding.CreatedAt, &binding.UpdatedAt)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		bindings = append(bindings, &binding)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if user == nil {
+		return nil, sql.ErrNoRows
 	}
 	user.Bindings = bindings
 	return user, nil
 }
 
+// userScanTarget holds the userSelectColumns scan destinations, so the same
+// decoding serves a users row and the user half of a joined row.
+type userScanTarget struct {
+	user         User
+	active       any
+	lastSeenAt   sql.NullTime
+	disabledAt   sql.NullTime
+	sessionEpoch sql.NullInt64
+}
+
+func (t *userScanTarget) dest() []any {
+	return []any{&t.user.ID, &t.user.Subject, &t.user.Email, &t.user.DisplayName, &t.active, &t.user.CreatedAt, &t.user.UpdatedAt, &t.lastSeenAt, &t.disabledAt, &t.sessionEpoch}
+}
+
+func (t *userScanTarget) result() *User {
+	user := t.user
+	user.Active = sqlBool(t.active)
+	if t.sessionEpoch.Valid {
+		user.SessionEpoch = int(t.sessionEpoch.Int64)
+	}
+	if t.lastSeenAt.Valid {
+		lastSeenAt := t.lastSeenAt.Time
+		user.LastSeenAt = &lastSeenAt
+	}
+	if t.disabledAt.Valid {
+		disabledAt := t.disabledAt.Time
+		user.DisabledAt = &disabledAt
+	}
+	return &user
+}
+
 func scanUser(scanner userScanner) (*User, error) {
-	var user User
-	var active any
-	var lastSeenAt sql.NullTime
-	var disabledAt sql.NullTime
-	var sessionEpoch sql.NullInt64
-	if err := scanner.Scan(&user.ID, &user.Subject, &user.Email, &user.DisplayName, &active, &user.CreatedAt, &user.UpdatedAt, &lastSeenAt, &disabledAt, &sessionEpoch); err != nil {
+	var target userScanTarget
+	if err := scanner.Scan(target.dest()...); err != nil {
 		return nil, err
 	}
-	user.Active = sqlBool(active)
-	if sessionEpoch.Valid {
-		user.SessionEpoch = int(sessionEpoch.Int64)
-	}
-	if lastSeenAt.Valid {
-		user.LastSeenAt = &lastSeenAt.Time
-	}
-	if disabledAt.Valid {
-		user.DisabledAt = &disabledAt.Time
-	}
-	return &user, nil
+	return target.result(), nil
 }
 
 func (s *SQLiteStore) SaveAuditEvent(event *AuditEvent) error {

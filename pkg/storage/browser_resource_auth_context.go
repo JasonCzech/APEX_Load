@@ -26,31 +26,10 @@ func (s *SQLiteStore) HasUsersContext(ctx context.Context) (bool, error) {
 }
 
 func (s *SQLiteStore) GetUserBySubjectContext(ctx context.Context, subject string) (*User, error) {
-	user, err := scanUser(s.db.QueryRowContext(ctx, userSelectColumns()+` FROM users WHERE subject = ?`, strings.TrimSpace(subject)))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, scope_type, COALESCE(scope_id, ''), role, created_at, updated_at FROM user_role_bindings WHERE user_id = ? ORDER BY scope_type, scope_id, role`, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	bindings := []*UserRoleBinding{}
-	for rows.Next() {
-		if len(bindings) >= maxBrowserResourceAuthBindings {
-			return nil, errors.New("browser resource authorization binding limit exceeded")
-		}
-		var binding UserRoleBinding
-		if err := rows.Scan(&binding.ID, &binding.UserID, &binding.ScopeType, &binding.ScopeID, &binding.Role, &binding.CreatedAt, &binding.UpdatedAt); err != nil {
-			return nil, err
-		}
-		bindings = append(bindings, &binding)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	user.Bindings = bindings
-	return user, nil
+	return s.getUserWithBindings(ctx, &userBindingLimit{
+		max: maxBrowserResourceAuthBindings,
+		err: errors.New("browser resource authorization binding limit exceeded"),
+	}, `u.subject = ?`, strings.TrimSpace(subject))
 }
 
 func (s *SQLiteStore) GetServiceAccountContext(ctx context.Context, id string) (*ServiceAccount, error) {
