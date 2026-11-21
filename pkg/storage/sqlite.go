@@ -25,6 +25,10 @@ type sqlStore struct {
 	db          *storeDB
 	backend     StoreBackendInfo
 	timescaleDB bool
+	// historyTrims paces the interval-history trim; see SaveHistory.
+	historyTrims historyTrimCounters
+	// historyFinishers runs the end-of-run trims; Close waits for them.
+	historyFinishers historyFinishers
 	// browse caches the table structure the admin database browser reads
 	// (table_browser.go).
 	browse browseCatalogCache
@@ -858,5 +862,6 @@ func sqlBool(value any) bool {
 }
 
 func (s *SQLiteStore) Close() error {
+	s.historyFinishers.close()
 	return s.db.Close()
 }
