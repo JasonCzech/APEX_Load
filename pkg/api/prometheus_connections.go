@@ -148,10 +148,6 @@ func (s *Server) prometheusConnectionStore(w http.ResponseWriter) storage.Promet
 		writeError(w, 503, "Prometheus connection storage unavailable")
 		return nil
 	}
-	if err := store.EnsurePrometheusSchema(); err != nil {
-		writeError(w, 503, "Prometheus connection storage unavailable")
-		return nil
-	}
 	return store
 }
 func (s *Server) loadPrometheusConnection(w http.ResponseWriter, r *http.Request) (*storage.PrometheusConnection, storage.PrometheusConnectionStore) {

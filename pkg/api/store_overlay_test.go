@@ -491,6 +491,33 @@ func (o *sqliteStoreOverlay) BootstrapFirstAdmin(a0 *storage.User, a1 *storage.U
 	return o.base().BootstrapFirstAdmin(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) BrowseCatalog(a0 context.Context) (storage.BrowseCatalog, error) {
+	if fake, ok := o.fake.(interface {
+		BrowseCatalog(context.Context) (storage.BrowseCatalog, error)
+	}); ok {
+		return fake.BrowseCatalog(a0)
+	}
+	return o.base().BrowseCatalog(a0)
+}
+
+func (o *sqliteStoreOverlay) BrowseTableRow(a0 context.Context, a1 string, a2 string) (storage.BrowseRowDetail, error) {
+	if fake, ok := o.fake.(interface {
+		BrowseTableRow(context.Context, string, string) (storage.BrowseRowDetail, error)
+	}); ok {
+		return fake.BrowseTableRow(a0, a1, a2)
+	}
+	return o.base().BrowseTableRow(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) BrowseTableRows(a0 context.Context, a1 storage.BrowseRowsQuery) (storage.BrowseRowsPage, error) {
+	if fake, ok := o.fake.(interface {
+		BrowseTableRows(context.Context, storage.BrowseRowsQuery) (storage.BrowseRowsPage, error)
+	}); ok {
+		return fake.BrowseTableRows(a0, a1)
+	}
+	return o.base().BrowseTableRows(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) BulkAppendDataPoolRowsIfUnchanged(a0 string, a1 []*storage.SharedDataPoolRow, a2 []*storage.SharedDataPoolRow) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		BulkAppendDataPoolRowsIfUnchanged(string, []*storage.SharedDataPoolRow, []*storage.SharedDataPoolRow) (bool, error)
@@ -2731,20 +2758,6 @@ func (o *sqliteStoreOverlay) EnsureAnalysisVolumeIdentity(a0 string) (string, er
 	return o.base().EnsureAnalysisVolumeIdentity(a0)
 }
 
-func (o *sqliteStoreOverlay) EnsureDynatraceOperationSchema() error {
-	if fake, ok := o.fake.(interface{ EnsureDynatraceOperationSchema() error }); ok {
-		return fake.EnsureDynatraceOperationSchema()
-	}
-	return o.base().EnsureDynatraceOperationSchema()
-}
-
-func (o *sqliteStoreOverlay) EnsureElasticInspectionSchema() error {
-	if fake, ok := o.fake.(interface{ EnsureElasticInspectionSchema() error }); ok {
-		return fake.EnsureElasticInspectionSchema()
-	}
-	return o.base().EnsureElasticInspectionSchema()
-}
-
 func (o *sqliteStoreOverlay) EnsureLegacyDynatraceMonitorSource(a0 string, a1 string) (*storage.MonitorSource, error) {
 	if fake, ok := o.fake.(interface {
 		EnsureLegacyDynatraceMonitorSource(string, string) (*storage.MonitorSource, error)
@@ -2761,27 +2774,6 @@ func (o *sqliteStoreOverlay) EnsureLocalAuthFixtures(a0 []storage.LocalAuthFixtu
 		return fake.EnsureLocalAuthFixtures(a0)
 	}
 	return o.base().EnsureLocalAuthFixtures(a0)
-}
-
-func (o *sqliteStoreOverlay) EnsureMonitorInspectionSchema() error {
-	if fake, ok := o.fake.(interface{ EnsureMonitorInspectionSchema() error }); ok {
-		return fake.EnsureMonitorInspectionSchema()
-	}
-	return o.base().EnsureMonitorInspectionSchema()
-}
-
-func (o *sqliteStoreOverlay) EnsurePrometheusInspectionSchema() error {
-	if fake, ok := o.fake.(interface{ EnsurePrometheusInspectionSchema() error }); ok {
-		return fake.EnsurePrometheusInspectionSchema()
-	}
-	return o.base().EnsurePrometheusInspectionSchema()
-}
-
-func (o *sqliteStoreOverlay) EnsurePrometheusSchema() error {
-	if fake, ok := o.fake.(interface{ EnsurePrometheusSchema() error }); ok {
-		return fake.EnsurePrometheusSchema()
-	}
-	return o.base().EnsurePrometheusSchema()
 }
 
 func (o *sqliteStoreOverlay) EnsureRCAAutoAdmission(a0 context.Context, a1 string) (*storage.RCAAutoAdmission, error) {

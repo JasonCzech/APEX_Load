@@ -122,6 +122,7 @@ var schemaReleases = []schemaRelease{
 	{Version: 90, Name: "scenario-group-parameter-overrides", Fingerprint: "e31e9be013a6ec0afd683321394fe9fae4c282fd048a0b83ee7d543e685ef396"},
 	{Version: 91, Name: scriptDataPoolLinksPhase, Fingerprint: "456276fe88429449185383e48af1484ea5479b80ef2e33c210851500cc707ead"},
 	{Version: 92, Name: "secret-bound-values", Fingerprint: "a3e6301749ef224d92a97033a3a96f7b00bf6506b052d07b6fef4bf99239820a"},
+	{Version: 93, Name: "boot-only-monitor-schema", Fingerprint: "181a72a9ce341bf80dab34b4f9fa3dbf29638749a13755706ba67880a6ad4648"},
 }
 
 // partialRuntimeOverrideRowsPhase names the marker release that first lets
@@ -191,6 +192,7 @@ func schemaConvergenceFingerprint() string {
 		"kubernetes-execution-target-backfill",
 		"execution-target-enrollment-expiry-backfill",
 		"postgres-scheduler-generation-bigint",
+		"postgres-monitor-timestamptz",
 		"postgres-audit-event-insert-seq",
 		"postgres-object-activity-insert-seq",
 		"release-group-backfill",

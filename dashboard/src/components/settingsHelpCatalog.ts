@@ -315,6 +315,14 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     false,
     destinationDocsHref('entitlements'),
   ),
+  database: makeDestinationHelp(
+    'database',
+    destinationTitle('database'),
+    "Read the controller's own SQLite or PostgreSQL tables, grouped by product area, with links between related rows.",
+    'Read-only and for system administrators. Secrets, keys and token hashes show only their size, every view is recorded in the audit trail, and the controller must set APEXLOAD_DB_BROWSER_ENABLED=true (the desktop app has it on).',
+    false,
+    destinationDocsHref('database'),
+  ),
   thresholds: makeDestinationHelp(
     'thresholds',
     destinationTitle('thresholds'),
