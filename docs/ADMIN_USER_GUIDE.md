@@ -185,7 +185,7 @@ cycling generator pods so in-flight runs are handled cleanly.
 Use the task navigation and destination search in [Settings](#/settings). System-level
 writes require the relevant administrative capability. Common destinations include:
 
-- [Controller & runtime](#/settings?setting=platform) and [Edition & deployment limits](#/settings?setting=entitlements).
+- [Controller & runtime](#/settings?setting=platform), [Edition & deployment limits](#/settings?setting=entitlements), and the [Database browser](#/settings?setting=database).
 - [Alert & stop policies](#/settings?setting=thresholds), [Schedule defaults](#/settings?setting=scheduling), and [Notification routes](#/settings?setting=notifications).
 - [Kubernetes clusters](#/settings?setting=clusters), [Generator pools](#/settings?setting=pools), and [Standing allocations](#/settings?setting=allocations).
 - [Domains & placement defaults](#/settings?setting=domains), [Projects](#/settings?setting=projects), and [Applications & releases](#/settings?setting=applications).
@@ -200,6 +200,34 @@ one of `dev` (local development only), `local` (seeded test personas, non-produc
 identity), or `oidc` (APEX Load handles login and sessions directly). Regardless of
 mode, human authorization always resolves through local user records and role
 bindings, so onboarding users is a prerequisite for production access.
+
+### Database browser
+
+[Settings → Database browser](#/settings?setting=database) is a read-only view of the
+controller's own tables, on SQLite or PostgreSQL, for troubleshooting without shell or
+database credentials. Tables are grouped by the same product areas as the
+[data model](DATA_MODEL.md). Pick a table to page through its rows, filter on an
+indexed ID or name column, and open a row to see its full values and follow its links
+to related rows.
+
+- **Off by default on servers.** Set `APEXLOAD_DB_BROWSER_ENABLED=true` on the
+  controller to turn it on. The desktop app has it on; set the variable to `false` to
+  turn it off there. While it is off, the page says so and the API answers 404.
+- **System administrators only.** Service-account API keys are refused.
+- **Read only.** There is no editing and no SQL. Change data through the app or the
+  API; change the database directly only when a runbook tells you to.
+- **Secrets stay on the controller.** Ciphertext, wrapped keys, password and token
+  hashes, lease tokens, sealed live-table payloads and `app_settings` values that can
+  hold credentials show only their size. Values a user typed into a script or a data
+  pool, such as a literal password, are shown as stored, as they are to anyone who can
+  open that script or pool.
+- **Bounded.** Pages hold at most 200 rows, one browse runs at a time per
+  controller, and a query that runs past 3 seconds is stopped; on SQLite every other
+  request waits while it runs, so filter large tables instead of paging deep.
+- **Audited.** The first view of a table by each person in five minutes is recorded
+  in the [governance audit](#/access?setting=audit) as `system.database.browse`, with
+  the filter column but not the filter value. If the audit trail cannot be written,
+  the rows are withheld.
 
 ### Governance
 

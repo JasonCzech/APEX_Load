@@ -615,6 +615,9 @@ var serviceAccountScopeRules = []serviceAccountScopeRule{
 	{method: http.MethodPut, prefix: "/api/v1/system/deployment-targets", scope: "settings:manage"},
 	{method: http.MethodPatch, prefix: "/api/v1/system/deployment-targets", scope: "settings:manage"},
 	{method: http.MethodDelete, prefix: "/api/v1/system/deployment-targets", scope: "settings:manage"},
+	// The database browser refuses service accounts outright; this rule only
+	// keeps the generic fallback below from mapping it to system:read.
+	{prefix: "/api/v1/system/database/", scope: "settings:manage"},
 	{prefix: "/api/v1/system/", scope: "system:read"},
 	{method: http.MethodGet, prefix: "/api/v1/results", scope: "results:read"},
 	{method: http.MethodHead, prefix: "/api/v1/results", scope: "results:read"},

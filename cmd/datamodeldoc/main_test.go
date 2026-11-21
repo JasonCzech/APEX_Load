@@ -59,9 +59,9 @@ func TestRenderIsDeterministicWithOneHeadingPerDomain(t *testing.T) {
 	}
 	last := -1
 	for _, d := range domains {
-		i := strings.Index(doc, "\n## "+d.title+"\n")
+		i := strings.Index(doc, "\n## "+d.Title+"\n")
 		if i <= last {
-			t.Fatalf("section %q missing or out of order", d.title)
+			t.Fatalf("section %q missing or out of order", d.Title)
 		}
 		last = i
 	}
