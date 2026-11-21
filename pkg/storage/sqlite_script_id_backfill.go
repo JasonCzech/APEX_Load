@@ -28,6 +28,12 @@ const (
 // works with immediate SQLite constraints and PostgreSQL's non-deferrable
 // compatibility constraints.
 func (s *SQLiteStore) backfillBlankScriptIDs() error {
+	// Run once per database (init's step 22): every INSERT INTO scripts
+	// rejects a blank id. The marker is written in this transaction, so a run
+	// that a busy sync claim aborts leaves it unset.
+	if !s.schemaBackfillPending(backfillBlankScriptID) {
+		return nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -80,6 +86,9 @@ func (s *SQLiteStore) backfillBlankScriptIDs() error {
 		if _, err := backfillOneBlankScriptID(tx, oldID); err != nil {
 			return err
 		}
+	}
+	if err := s.recordSchemaBackfill(tx, backfillBlankScriptID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

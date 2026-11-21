@@ -73,6 +73,24 @@ describe('CloudTestParityDashboard', () => {
     expect(container.textContent).toContain('HTTP/2')
 
     const status = container.querySelector('[aria-label="CloudTest parity status"]') as HTMLSelectElement
+    expect(status.id).toBeTruthy()
+    expect(status.closest('label')?.htmlFor).toBe(status.id)
+
+    const findInput = container.querySelector<HTMLInputElement>('.cloudtest-parity-search input')!
+    expect(findInput.hasAttribute('aria-label')).toBe(false)
+    expect(findInput.id).toBeTruthy()
+    expect(findInput.closest('label')?.htmlFor).toBe(findInput.id)
+
+    const wrap = container.querySelector<HTMLElement>('.cloudtest-parity-table-wrap')!
+    const caption = wrap.querySelector<HTMLElement>('table caption.sr-only')!
+    expect(caption.textContent).toBe('CloudTest outcome parity capability ledger')
+    expect(wrap.getAttribute('role')).toBe('region')
+    expect(wrap.tabIndex).toBe(0)
+    expect(wrap.getAttribute('aria-labelledby')).toBe(caption.id)
+    const headers = Array.from(wrap.querySelectorAll('th'))
+    expect(headers).toHaveLength(5)
+    expect(headers.every(th => th.getAttribute('scope') === 'col')).toBe(true)
+
     await act(async () => {
       status.value = 'supported'
       status.dispatchEvent(new Event('change', { bubbles: true }))

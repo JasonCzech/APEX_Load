@@ -24,39 +24,19 @@ func (s *SQLiteStore) ensureStartAdmissionRevisionTracking() error {
 		return fmt.Errorf("initialize start admission revision: %w", err)
 	}
 	if s.db.dialect == storeDialectPostgres {
-		tx, err := s.db.Begin()
-		if err != nil {
-			return fmt.Errorf("begin start admission trigger migration: %w", err)
-		}
-		defer tx.Rollback()
-		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(7241801551050296662)`); err != nil {
-			return fmt.Errorf("lock start admission trigger migration: %w", err)
-		}
-		if _, err := tx.Exec(postgresStartAdmissionRevisionFunctionSQL()); err != nil {
-			return fmt.Errorf("create start admission revision function: %w", err)
-		}
-		for _, table := range startAdmissionRevisionTables() {
-			trigger := "apexload_start_admission_" + table
-			installed, err := postgresStartAdmissionTriggerInstalled(tx, trigger, table)
-			if err != nil {
-				return fmt.Errorf("inspect start admission trigger for %s: %w", table, err)
-			}
-			if installed {
-				continue
-			}
-			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trigger + " ON " + table); err != nil {
-				return fmt.Errorf("replace start admission trigger for %s: %w", table, err)
-			}
-			if _, err := tx.Exec(postgresStartAdmissionTriggerSQL(trigger, table)); err != nil {
-				return fmt.Errorf("create start admission trigger for %s: %w", table, err)
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit start admission trigger migration: %w", err)
-		}
-		return nil
+		return s.ensurePostgresDeferredRevisionTracking(postgresDeferredRevisionTracking{
+			label:       "start admission",
+			lockSQL:     `SELECT pg_advisory_xact_lock(7241801551050296662)`,
+			function:    "apexload_bump_start_admission_revision()",
+			functionSQL: postgresStartAdmissionRevisionFunctionSQL(),
+			probeSQL:    postgresStartAdmissionTriggerProbeSQL(),
+			tables:      startAdmissionRevisionTables(),
+			triggerName: func(table string) string { return "apexload_start_admission_" + table },
+			triggerSQL:  postgresStartAdmissionTriggerSQL,
+		})
 	}
 
+	var triggers []sqliteNamedTrigger
 	for _, table := range startAdmissionRevisionTables() {
 		for _, operation := range []string{"INSERT", "UPDATE", "DELETE"} {
 			trigger := "apexload_start_admission_" + table + "_" + operation
@@ -73,12 +53,10 @@ func (s *SQLiteStore) ensureStartAdmissionRevisionTracking() error {
 			}
 			query := "CREATE TRIGGER IF NOT EXISTS " + trigger + " AFTER " + operation + " ON " + table + when +
 				" BEGIN UPDATE start_admission_revision SET revision = revision + 1 WHERE id = 1; END"
-			if _, err := s.db.Exec(query); err != nil {
-				return fmt.Errorf("create start admission trigger for %s %s: %w", table, operation, err)
-			}
+			triggers = append(triggers, sqliteNamedTrigger{name: trigger, table: table, operation: operation, sql: query})
 		}
 	}
-	return nil
+	return s.ensureSQLiteRevisionTriggers("start admission", triggers)
 }
 
 func startAdmissionRevisionTables() []string {
@@ -92,12 +70,6 @@ func startAdmissionRevisionTables() []string {
 		"scenario_schedule_occurrences",
 		"app_settings",
 	}
-}
-
-func postgresStartAdmissionTriggerInstalled(tx *storeTx, trigger, table string) (bool, error) {
-	var installed bool
-	err := tx.QueryRow(postgresStartAdmissionTriggerProbeSQL(), table, trigger, postgresSchedulerContentTriggerType).Scan(&installed)
-	return installed, err
 }
 
 func postgresStartAdmissionTriggerProbeSQL() string {

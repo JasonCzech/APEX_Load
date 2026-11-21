@@ -18,6 +18,9 @@ func (s *SQLiteStore) SaveUsageAccountingSnapshot(snapshot *UsageAccountingSnaps
 	if strings.TrimSpace(snapshot.PayloadJSON) == "" {
 		return fmt.Errorf("usage accounting snapshot payload is required")
 	}
+	if err := rejectAllProjectsProjectID(snapshot.ProjectID); err != nil {
+		return err
+	}
 	snapshot.ProjectID = strings.TrimSpace(snapshot.ProjectID)
 	if snapshot.GeneratedAt.IsZero() {
 		snapshot.GeneratedAt = time.Now().UTC()
@@ -50,6 +53,10 @@ func (s *SQLiteStore) DeleteUsageAccountingSnapshotsBefore(cutoff time.Time) (in
 }
 
 func (s *SQLiteStore) ListUsageAccountingSnapshots(projectID string, limit int, offset int) ([]*UsageAccountingSnapshot, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 100
 	}
@@ -61,9 +68,9 @@ func (s *SQLiteStore) ListUsageAccountingSnapshots(projectID string, limit int, 
 	}
 	query := `SELECT id, project_id, generated_at, payload_json, created_at FROM usage_accounting_snapshots`
 	args := []any{}
-	if strings.TrimSpace(projectID) != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY generated_at DESC, created_at DESC LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)

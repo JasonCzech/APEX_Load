@@ -510,7 +510,7 @@ test('Dynatrace SaaS connection plumbing is manageable without exposing secret r
   const workspace = await createWorkspace(request)
   await page.goto(`/#/monitoring?category=telemetry&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('link', { name: 'Dynatrace capture settings', exact: true }).click()
+  await page.locator('.monitoring-main').getByRole('link', { name: 'Dynatrace capture settings', exact: true }).click()
   const card = page.locator('[aria-label="Dynatrace connections"]')
   const form = card.locator('[aria-label="Dynatrace connection editor"]')
   await card.getByRole('button', { name: 'Add Dynatrace connection', exact: true }).click()

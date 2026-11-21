@@ -26,6 +26,7 @@
 .cloudtest-parity-summary-card strong {
   color: var(--text-primary);
   font-size: 20px;
+  font-variant-numeric: tabular-nums;
 }
 
 .cloudtest-parity-filters {
@@ -56,6 +57,11 @@
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.cloudtest-parity-table-wrap:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .cloudtest-parity-table {

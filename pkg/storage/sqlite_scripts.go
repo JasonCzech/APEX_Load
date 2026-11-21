@@ -639,6 +639,9 @@ func (s *SQLiteStore) SaveAuthoringSession(session *AuthoringSession) error {
 	if session.ID == "" {
 		return errors.New("authoring session id is required")
 	}
+	if err := rejectAllProjectsProjectID(session.ProjectID); err != nil {
+		return err
+	}
 	session.Status = strings.ToLower(strings.TrimSpace(session.Status))
 	session.ProjectID = normalizeProjectID(strings.TrimSpace(session.ProjectID))
 	if session.Draft != nil {
@@ -728,6 +731,9 @@ func (s *SQLiteStore) CreateAuthoringSession(session *AuthoringSession) (bool, e
 	if session.ID == "" {
 		return false, errors.New("authoring session id is required")
 	}
+	if err := rejectAllProjectsProjectID(session.ProjectID); err != nil {
+		return false, err
+	}
 	session.Status = strings.ToLower(strings.TrimSpace(session.Status))
 	session.ProjectID = normalizeProjectID(strings.TrimSpace(session.ProjectID))
 	if session.Draft != nil {
@@ -796,6 +802,9 @@ func (s *SQLiteStore) CompareAndSwapAuthoringSession(session *AuthoringSession, 
 	}
 	if strings.EqualFold(strings.TrimSpace(expectedStatus), "approved") {
 		return false, nil
+	}
+	if err := rejectAllProjectsProjectID(session.ProjectID); err != nil {
+		return false, err
 	}
 	session.Status = strings.ToLower(strings.TrimSpace(session.Status))
 	session.ProjectID = normalizeProjectID(strings.TrimSpace(session.ProjectID))
@@ -928,11 +937,15 @@ func (s *SQLiteStore) ListAuthoringSessionsPage(projectID string, limit, offset 
 }
 
 func (s *SQLiteStore) listAuthoringSessions(projectID string, limit, offset int) ([]*AuthoringSession, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	args := []any{}
 	query := `SELECT id, COALESCE(project_id, ''), source, name, status, COALESCE(draft_json, ''), COALESCE(review_state_json, ''), created_at, updated_at, last_accessed_at FROM authoring_sessions`
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY updated_at DESC`
 	if limit > 0 {

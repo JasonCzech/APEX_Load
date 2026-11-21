@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"regexp"
@@ -132,17 +133,7 @@ func postgresAddForeignKeyStatement(spec postgresForeignKeySpec) string {
 	if spec.onDelete != "" {
 		onDelete = " ON DELETE " + spec.onDelete
 	}
-	deleteAction := "a"
-	switch spec.onDelete {
-	case "CASCADE":
-		deleteAction = "c"
-	case "SET NULL":
-		deleteAction = "n"
-	case "RESTRICT":
-		deleteAction = "r"
-	case "", "NO ACTION":
-		deleteAction = "a"
-	}
+	deleteAction := postgresForeignKeyDeleteAction(spec.onDelete)
 	// The duplicate_object handler makes simultaneous HA controller startup safe:
 	// both replicas may observe a missing constraint before one wins the table lock.
 	// Checking the complete catalog shape also repairs an older or manually-created
@@ -222,17 +213,39 @@ func (s *SQLiteStore) ensurePostgresForeignKeys() error {
 	if err != nil {
 		return err
 	}
+	// One catalog read covers every apexload_fk_* constraint. The add block
+	// runs only for a constraint that is missing or whose shape differs from
+	// the spec (the block itself repeats that check under the table lock and
+	// drops a mismatched one); VALIDATE runs only where convalidated is false.
+	existing, err := s.postgresForeignKeyStates()
+	if err != nil {
+		return fmt.Errorf("inspect PostgreSQL foreign keys: %w", err)
+	}
+	execNative := func(table, statement string) error {
+		return s.retrySchemaLockTimeout(table, func() error {
+			_, err := s.db.execNativeContext(context.Background(), statement)
+			return err
+		})
+	}
 	for _, spec := range specs {
+		if state, ok := existing[postgresForeignKeyStateKey(spec.table, postgresForeignKeyConstraintName(spec))]; ok && state.matches(spec) {
+			continue
+		}
 		// These statements are already PostgreSQL-specific. Sending them through
 		// storeDB.Exec would intentionally remove FOREIGN KEY clauses because that
 		// rewriter is what makes the earlier forward-referencing CREATE TABLE pass
 		// possible. execNativeContext skips the rewrite but still observes them.
-		if _, err := s.db.execNativeContext(context.Background(), postgresAddForeignKeyStatement(spec)); err != nil {
+		if err := execNative(spec.table, postgresAddForeignKeyStatement(spec)); err != nil {
 			return fmt.Errorf("create PostgreSQL foreign key %s.%s -> %s.%s: %w", spec.table, spec.column, spec.references, spec.refColumn, err)
 		}
+		// The block added the constraint NOT VALID (or a racing replica did).
+		existing[postgresForeignKeyStateKey(spec.table, postgresForeignKeyConstraintName(spec))] = postgresForeignKeyState{}
 	}
 	for _, spec := range specs {
-		if _, err := s.db.execNativeContext(context.Background(), postgresValidateForeignKeyStatement(spec)); err != nil {
+		if state, ok := existing[postgresForeignKeyStateKey(spec.table, postgresForeignKeyConstraintName(spec))]; ok && state.validated && state.matches(spec) {
+			continue
+		}
+		if err := execNative(spec.table, postgresValidateForeignKeyStatement(spec)); err != nil {
 			return fmt.Errorf(
 				"validate PostgreSQL foreign key %s.%s -> %s.%s: repair existing orphaned rows before restarting the controller: %w",
 				spec.table, spec.column, spec.references, spec.refColumn, err,
@@ -240,4 +253,75 @@ func (s *SQLiteStore) ensurePostgresForeignKeys() error {
 		}
 	}
 	return nil
+}
+
+// postgresForeignKeyState is one apexload_fk_* constraint as the catalog
+// stores it, with the fields postgresAddForeignKeyStatement's block compares.
+type postgresForeignKeyState struct {
+	table, columns, parent, parentColumns string
+	deleteAction                          string
+	exact                                 bool // ON UPDATE NO ACTION, MATCH SIMPLE, not deferrable
+	validated                             bool
+}
+
+// matches reports whether the constraint is the one spec declares: same
+// table, single child column, parent table and column, and delete action.
+func (state postgresForeignKeyState) matches(spec postgresForeignKeySpec) bool {
+	return state.exact && state.table == spec.table && state.columns == spec.column &&
+		state.parent == spec.references && state.parentColumns == spec.refColumn &&
+		state.deleteAction == postgresForeignKeyDeleteAction(spec.onDelete)
+}
+
+// postgresForeignKeyDeleteAction is pg_constraint.confdeltype for a spec's
+// ON DELETE clause.
+func postgresForeignKeyDeleteAction(onDelete string) string {
+	switch onDelete {
+	case "CASCADE":
+		return "c"
+	case "SET NULL":
+		return "n"
+	case "RESTRICT":
+		return "r"
+	default:
+		return "a"
+	}
+}
+
+// postgresForeignKeyStates reads every apexload_fk_* constraint in the
+// current schema in one statement. Column lists are joined with commas in key
+// order, so a composite or reordered key never matches a single-column spec;
+// a parent in another schema reads as no parent, so it never matches either.
+func (s *SQLiteStore) postgresForeignKeyStates() (map[string]postgresForeignKeyState, error) {
+	rows, err := s.db.Query(`SELECT k.conname, c.relname, CASE WHEN p.relnamespace = c.relnamespace THEN p.relname ELSE '' END,
+			(SELECT string_agg(a.attname, ',' ORDER BY u.ordinality) FROM unnest(k.conkey) WITH ORDINALITY AS u(attnum, ordinality)
+				JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum),
+			(SELECT string_agg(a.attname, ',' ORDER BY u.ordinality) FROM unnest(k.confkey) WITH ORDINALITY AS u(attnum, ordinality)
+				JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum),
+			k.confdeltype::text,
+			k.confupdtype = 'a' AND k.confmatchtype = 's' AND NOT k.condeferrable AND NOT k.condeferred,
+			k.convalidated
+		FROM pg_constraint k
+		JOIN pg_class c ON c.oid = k.conrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_class p ON p.oid = k.confrelid
+		WHERE n.nspname = current_schema() AND k.contype = 'f' AND k.conname LIKE 'apexload\_fk\_%'`)
+	if err != nil {
+		return nil, err
+	}
+	states := map[string]postgresForeignKeyState{}
+	err = collectRows(rows, func(rows *sql.Rows) error {
+		var name string
+		var state postgresForeignKeyState
+		if err := rows.Scan(&name, &state.table, &state.parent, &state.columns, &state.parentColumns,
+			&state.deleteAction, &state.exact, &state.validated); err != nil {
+			return err
+		}
+		states[postgresForeignKeyStateKey(state.table, name)] = state
+		return nil
+	})
+	return states, err
+}
+
+func postgresForeignKeyStateKey(table, constraint string) string {
+	return table + "\x00" + constraint
 }

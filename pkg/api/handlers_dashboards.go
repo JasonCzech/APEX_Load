@@ -42,7 +42,7 @@ func (s *Server) handleListGrafanaDashboards(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	dashboards, err := s.store.ListGrafanaDashboards(projectID, limit, offset)
+	dashboards, err := s.store.ListGrafanaDashboards(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list Grafana dashboards")
 		return

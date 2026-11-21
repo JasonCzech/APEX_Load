@@ -129,7 +129,7 @@ func (s *Server) handlePollDynatraceOperations(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	operations, err := store.ListDynatraceOperations(collector.ProjectID, collector.ID, capacity)
+	operations, err := store.ListDynatraceOperations(storageListProjectScope(collector.ProjectID), collector.ID, capacity)
 	if err != nil {
 		writeError(w, 503, "Dynatrace operation storage unavailable")
 		return

@@ -25,7 +25,7 @@ func TestSQLiteExecutableJSONCorruptionFailsClosed(t *testing.T) {
 	if _, err := store.GetScript("script-corrupt"); err == nil || !strings.Contains(err.Error(), "actions") {
 		t.Fatalf("GetScript error = %v, want contextual actions decode error", err)
 	}
-	if _, err := store.ListScripts("", nil); err == nil || !strings.Contains(err.Error(), "actions") {
+	if _, err := store.ListScripts(AllProjects, nil); err == nil || !strings.Contains(err.Error(), "actions") {
 		t.Fatalf("ListScripts error = %v, want contextual actions decode error", err)
 	}
 
@@ -39,7 +39,7 @@ func TestSQLiteExecutableJSONCorruptionFailsClosed(t *testing.T) {
 	if _, err := store.GetTest("test-corrupt"); err == nil || !strings.Contains(err.Error(), "groups_json") {
 		t.Fatalf("GetTest error = %v, want contextual groups_json decode error", err)
 	}
-	if _, err := store.ListTests("", nil); err == nil || !strings.Contains(err.Error(), "groups_json") {
+	if _, err := store.ListTests(AllProjects, nil); err == nil || !strings.Contains(err.Error(), "groups_json") {
 		t.Fatalf("ListTests error = %v, want contextual groups_json decode error", err)
 	}
 }

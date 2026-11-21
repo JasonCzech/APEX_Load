@@ -31,6 +31,7 @@ export interface TopbarMetaChip {
 export interface TopbarContribution {
   id: string
   title?: string
+  documentTitle?: string
   titleNode?: ReactNode
   controls?: ReactNode
   feedback?: ReactNode

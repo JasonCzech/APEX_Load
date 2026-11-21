@@ -11,7 +11,16 @@ const MIN_DRAWN_WIDTH = 300
 export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec; label?: string }) {
   const ref = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(DEFAULT_WIDTH)
-  const [active, setActive] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  useEffect(() => {
+    setHovered(null)
+    setSelected(null)
+  }, [spec])
+  const entityNames = useMemo(() => new Set(spec.entities.map(entity => entity.name)), [spec.entities])
+  const validHovered = hovered && entityNames.has(hovered) ? hovered : null
+  const validSelected = spec.relationships.length > 0 && selected && entityNames.has(selected) ? selected : null
+  const active = validHovered ?? validSelected
   const markerID = `entity-diagram-arrow-${useId().replace(/[^\w-]/g, '')}`
 
   useEffect(() => {
@@ -40,6 +49,7 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
 
   return (
     <figure ref={ref} className="entity-diagram" {...(scrollable ? { tabIndex: 0, role: 'region', 'aria-label': summary } : {})}>
+      <figcaption className="sr-only">{summary}</figcaption>
       <svg
         role="img"
         aria-label={summary}
@@ -75,8 +85,8 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
             key={entity.name}
             className={`entity-diagram-node${entity.stub ? ' is-stub' : ''}${active === entity.name ? ' is-active' : ''}`}
             transform={`translate(${x},${y})`}
-            onMouseEnter={() => setActive(entity.name)}
-            onMouseLeave={() => setActive(current => current === entity.name ? null : current)}
+            onMouseEnter={() => setHovered(entity.name)}
+            onMouseLeave={() => setHovered(current => current === entity.name ? null : current)}
           >
             <rect className="entity-diagram-box" width={boxWidth} height={height} rx="5" />
             {!entity.stub && (height > DIAGRAM.headerHeight
@@ -106,6 +116,31 @@ export default function EntityDiagram({ spec, label }: { spec: EntityDiagramSpec
           </g>
         ))}
       </svg>
+      {spec.relationships.length > 0 && (
+        <div
+          className="entity-diagram-legend"
+          role="group"
+          aria-label="Highlight entity relationships"
+        >
+          {layout.nodes.map(({ entity }) => {
+            const isSelected = validSelected === entity.name
+            return (
+              <button
+                key={entity.name}
+                type="button"
+                className={`entity-diagram-pill${entity.stub ? ' is-stub' : ''}${isSelected ? ' is-active' : ''}`}
+                aria-pressed={isSelected}
+                onClick={() => setSelected(current => (current === entity.name ? null : entity.name))}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setSelected(null)
+                }}
+              >
+                {entity.name}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </figure>
   )
 }

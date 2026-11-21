@@ -56,4 +56,13 @@ describe('OpenAPI operation details', () => {
     expect(command).toContain("--cookie 'session=<session-cookie>'")
     expect(curlExample(document.operations[0], { security: [{}] }, definitions, 'https://example.com', '')).not.toContain('--header')
   })
+
+  it('reads operation details lazily without copying raw YAML onto every SwaggerOperation', () => {
+    const crlfSource = source.replace(/\n/g, '\r\n')
+    const document = parseSwaggerDocument(crlfSource)
+    expect(document.operations[0].source).toBeUndefined()
+    const details = readOperation(document.operations[0])
+    expect(details.parameters?.[2]).toMatchObject({ name: 'If-Match', required: true })
+    expect(details.responses?.['201'].content?.['application/json'].example).toEqual({ id: 'widget-1' })
+  })
 })

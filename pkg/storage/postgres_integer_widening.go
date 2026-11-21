@@ -85,6 +85,18 @@ func (s *SQLiteStore) ensurePostgresIntegerColumnsBigint() error {
 		return nil
 	}
 	tables := postgresOwnedTableNames()
+	if s.boot != nil {
+		// The boot catalog already lists every column's type, so a database
+		// with no int4 column left needs not even the probe below.
+		catalog, err := s.bootCatalogWithAttributes()
+		if err != nil {
+			return fmt.Errorf("inspect PostgreSQL int4 columns: %w", err)
+		}
+		// information_schema reports int4 as integer.
+		if !catalogHasColumnOfType(catalog, "integer", tables...) {
+			return nil
+		}
+	}
 	pending, err := queryPostgresInt4Columns(s.db, tables)
 	if err != nil {
 		return fmt.Errorf("inspect PostgreSQL int4 columns: %w", err)
@@ -127,5 +139,6 @@ func (s *SQLiteStore) ensurePostgresIntegerColumnsBigint() error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit PostgreSQL BIGINT widening: %w", err)
 	}
+	s.schemaChanged()
 	return nil
 }

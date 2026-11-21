@@ -308,6 +308,12 @@ function viewForMonitorCategory(categoryId: MonitorCategoryId): AppView {
   return { page: "monitoring" };
 }
 
+function syncHelpHashForPage(page: AppView["page"]) {
+  if ((page === "docs" || page === "swagger") && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("apexload:help-hash-sync"));
+  }
+}
+
 function AppShell({
   authStatus,
   desktopHandlerCoordinator,
@@ -2261,6 +2267,16 @@ function AppShell({
       return { ...current, activityQuery: activityQuery || undefined };
     });
   }, []);
+  const handleReplaceHelpRoute = useCallback((nextHash: string) => {
+    setView((current) => {
+      if (current.page !== "docs" && current.page !== "swagger") return current;
+      const next = scopeAppViewToWorkspace(parseAppViewFromHash(nextHash), workspaceScopeForAppView(current));
+      const targetHash = viewToLocationHash(next);
+      if (next.page !== current.page || targetHash === viewToLocationHash(current)) return current;
+      replaceRouteTargetHash.current = targetHash;
+      return next;
+    });
+  }, []);
   const navigateToTestArchive = useCallback(
     (id: string) => navigateToTest(id, "archive"),
     [navigateToTest],
@@ -2829,6 +2845,7 @@ function AppShell({
             "",
             normalizedHash,
           );
+          syncHelpHashForPage(normalizedTarget.page);
         }
         replaceRouteTargetHash.current = null;
         setView((current) =>
@@ -2893,6 +2910,7 @@ function AppShell({
               "",
               nextHash,
             );
+            syncHelpHashForPage(normalizedView.page);
           }
           replaceRouteTargetHash.current = null;
           setView((current) =>
@@ -2932,6 +2950,7 @@ function AppShell({
       }
       if (window.location.hash !== nextHash) {
         window.history.replaceState(indexedState, "", nextHash);
+        syncHelpHashForPage(view.page);
       } else if (
         readAppHistoryIndex(window.history.state) !== appHistoryIndex.current
       ) {
@@ -2958,6 +2977,7 @@ function AppShell({
           "",
           nextHash,
         );
+        syncHelpHashForPage(view.page);
         return;
       }
       const nextHistoryIndex = appHistoryIndex.current + 1;
@@ -2970,6 +2990,7 @@ function AppShell({
         "",
         nextHash,
       );
+      syncHelpHashForPage(view.page);
     }
   }, [view]);
 
@@ -3405,7 +3426,9 @@ function AppShell({
             page: "monitoring",
             ...(view.projectId ? { projectId: view.projectId } : {}),
           }
-      : {
+      : view.page === "docs" || view.page === "swagger"
+        ? { page: view.page, ...(view.projectId ? { projectId: view.projectId } : {}) }
+        : {
           ...view,
           // Scenario subviews share one editor instance. Re-keying on its own view
           // toggle loses the selected saved scenario and the save confirmation; a
@@ -3439,10 +3462,16 @@ function AppShell({
     [],
   );
 
+  const resolvedDocumentTitle =
+    (view.page === "docs" || view.page === "swagger") &&
+    activeTopbarContribution?.id === "api-guide-navigation" &&
+    activeTopbarContribution.documentTitle
+      ? activeTopbarContribution.documentTitle
+      : effectiveTopbarTitle;
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.title = `${effectiveTopbarTitle} | APEX Load`;
-  }, [effectiveTopbarTitle]);
+    document.title = `${resolvedDocumentTitle} | APEX Load`;
+  }, [resolvedDocumentTitle]);
 
   const hasMountedRouteFocusRef = useRef(false);
   const monitoringCategoryView = view.page === "monitoring" ? view.category : undefined;
@@ -4016,6 +4045,7 @@ function AppShell({
                 <ApiGuidePage
                   activePage={view.guidePage}
                   onNavigate={handleNavigate}
+                  onReplaceRoute={handleReplaceHelpRoute}
                   effectiveAccessResources={effectiveAccessResources}
                   effectiveAccessLoaded={currentScopeAccessLoaded}
                   effectiveAccessError={effectiveAccessError}
@@ -4023,6 +4053,7 @@ function AppShell({
               )}
               {view.page === "swagger" && !routeAssetScopeBlocked && (
                 <SwaggerDocsPage
+                  onReplaceRoute={handleReplaceHelpRoute}
                   effectiveAccessResources={effectiveAccessResources}
                   effectiveAccessLoaded={currentScopeAccessLoaded}
                   effectiveAccessError={effectiveAccessError}

@@ -182,7 +182,7 @@ func checkArchiveStateAcrossPostgresTimezones(t *testing.T, s *SQLiteStore) {
 				t.Fatalf("archive admission changed with timezone: %v", admissionErr)
 			}
 			if kind == "script" {
-				list, err := s.ListScripts("", nil)
+				list, err := s.ListScripts(AllProjects, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

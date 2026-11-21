@@ -213,6 +213,9 @@ func (s *Server) handleCreateCorrelationRuleset(w http.ResponseWriter, r *http.R
 		writeError(w, status, msg)
 		return
 	}
+	if !refuseAllProjectsSentinel(w, ruleset.ProjectID) {
+		return
+	}
 	ruleset.ID = "correlation-ruleset-" + uuid.New().String()
 	ruleset.ProjectID = normalizeProjectID(ruleset.ProjectID)
 	safeRuleset, _ := correlationRulesetWithoutSamples(&ruleset)
@@ -244,7 +247,7 @@ func (s *Server) handleListCorrelationRulesets(w http.ResponseWriter, r *http.Re
 		return
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	rulesets, err := service.ListRulesets(projectID, limit, offset)
+	rulesets, err := service.ListRulesets(storageListProjectScope(projectID), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

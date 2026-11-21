@@ -565,11 +565,15 @@ func (s *SQLiteStore) GetCorrelationRuleset(id string) (*CorrelationRuleset, err
 }
 
 func (s *SQLiteStore) ListCorrelationRulesets(projectID string, limit int, offset int) ([]*CorrelationRuleset, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	query := correlationRulesetSelect(s.db.dialect)
 	args := []any{}
-	if projectID != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, normalizeProjectID(projectID))
+		args = append(args, normalizeProjectID(projectFilter))
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit > 0 {

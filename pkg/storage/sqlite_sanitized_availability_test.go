@@ -76,6 +76,7 @@ func TestSanitizedAvailabilityBackfillDistinguishesRawOnlyRevisions(t *testing.T
 	seedRevisionRow(t, first, "legacy-bruno", "artifact-raw", "artifact-sanitized", nil)
 	// Raw-only shape: both columns reference the same artifact.
 	seedRevisionRow(t, first, "raw-only", "artifact-raw", "artifact-raw", nil)
+	asPreQuietBootDatabase(t, first)
 	if err := first.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

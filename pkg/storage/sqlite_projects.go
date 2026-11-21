@@ -1345,6 +1345,11 @@ func (s *SQLiteStore) saveProject(project *Project, provisionLegacyHierarchy boo
 	if project.ID == "" {
 		return errors.New("project id is required")
 	}
+	// A project named by the list sentinel would make every row stored under
+	// it read back as "every project".
+	if err := rejectAllProjectsProjectID(project.ID); err != nil {
+		return err
+	}
 	if strings.TrimSpace(project.Name) == "" {
 		return errors.New("project name is required")
 	}

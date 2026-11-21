@@ -378,6 +378,13 @@ func (s *SQLiteStore) persistGitHubSyncTargetOwnersTx(tx *storeTx, scriptID, pro
 // that collision without failing startup, leaving both links as a conservative
 // fence until a later startup can repair them safely.
 func (s *SQLiteStore) backfillGitHubScriptSyncTargetOwners() error {
+	// Runs until one start completes it without deferring a collision (init's
+	// step 27): every current link write persists its owners in the same
+	// transaction, so only legacy rows ever need this.
+	if !s.schemaBackfillPending(backfillGitHubSyncTargetOwner) {
+		return nil
+	}
+	deferred := false
 	type linkedScript struct {
 		projectID string
 		scriptID  string
@@ -515,6 +522,7 @@ func (s *SQLiteStore) backfillGitHubScriptSyncTargetOwners() error {
 		}
 		if err := rejectActiveGitHubScriptSyncClaimTx(tx, item.link.ScriptID); err != nil {
 			if IsGitHubScriptSyncBusy(err) {
+				deferred = true
 				continue
 			}
 			return err
@@ -574,6 +582,7 @@ func (s *SQLiteStore) backfillGitHubScriptSyncTargetOwners() error {
 			// A losing legacy link can remain only while its old per-script claim
 			// is active. Leaving both links live causes the compatibility conflict
 			// check to fence both scripts rather than selecting an unsafe winner.
+			deferred = true
 			continue
 		}
 		ownedTargets, err := githubOwnedSyncTargetsTx(tx, item.link.ScriptID)
@@ -589,6 +598,11 @@ func (s *SQLiteStore) backfillGitHubScriptSyncTargetOwners() error {
 		}
 		if err := s.persistGitHubSyncTargetOwnersTx(tx, item.link.ScriptID, item.projectID, item.targets, now); err != nil {
 			return fmt.Errorf("backfill github target owners for script %q: %w", item.link.ScriptID, err)
+		}
+	}
+	if !deferred {
+		if err := s.recordSchemaBackfill(tx, backfillGitHubSyncTargetOwner); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -1696,14 +1710,18 @@ func (s *SQLiteStore) GetGitHubSyncJob(id string) (*GitHubSyncJob, error) {
 }
 
 func (s *SQLiteStore) ListGitHubSyncJobs(projectID string, limit int) ([]*GitHubSyncJob, error) {
+	projectFilter, allProjects, err := resolveListProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	query := `SELECT id, project_id, kind, status, owner, repo, branch, path, total, processed, created, updated, conflicts, errors, summary_json, started_by, created_at, updated_at, completed_at FROM github_sync_jobs`
 	args := []any{}
-	if strings.TrimSpace(projectID) != "" {
+	if !allProjects {
 		query += ` WHERE project_id = ?`
-		args = append(args, projectID)
+		args = append(args, projectFilter)
 	}
 	query += ` ORDER BY created_at DESC LIMIT ?`
 	args = append(args, limit)

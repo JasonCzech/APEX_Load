@@ -358,6 +358,7 @@ func TestEnsureLegacyApplicationConcurrentSQLiteInit(t *testing.T) {
 			t.Fatalf("clear test hierarchy for %s: %v", projectID, err)
 		}
 	}
+	asPreQuietBootDatabase(t, seeded)
 	if err := seeded.Close(); err != nil {
 		t.Fatalf("close seeded store: %v", err)
 	}

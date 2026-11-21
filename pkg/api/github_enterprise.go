@@ -671,6 +671,9 @@ func (s *Server) handleCreateGitHubSyncJob(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
+	if !refuseAllProjectsSentinel(w, req.ProjectID) {
+		return
+	}
 	req.ProjectID = normalizeProjectID(req.ProjectID)
 	req.Kind = strings.ToLower(strings.TrimSpace(req.Kind))
 	if req.Kind == "" {
@@ -773,7 +776,7 @@ func (s *Server) handleListGitHubSyncJobs(w http.ResponseWriter, r *http.Request
 	if authorizedProjectID, scoped := authorizedProjectFromRequest(r); scoped {
 		projectID = authorizedProjectID
 	}
-	jobs, err := store.ListGitHubSyncJobs(projectID, 50)
+	jobs, err := store.ListGitHubSyncJobs(storageListProjectScope(projectID), 50)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list github sync jobs")
 		return

@@ -443,7 +443,7 @@ func (s *Server) resumeDynatraceOperations(parent context.Context) {
 		parent,
 		s.dynatraceInspectionSlotChan(),
 		func(limit int) ([]*storage.DynatraceOperation, error) {
-			return store.ListDynatraceOperations("", "", limit)
+			return store.ListDynatraceOperations(storage.AllProjects, "", limit)
 		},
 		nil,
 		func(op *storage.DynatraceOperation, owner string, now, leaseUntil time.Time) (bool, error) {
