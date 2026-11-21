@@ -2335,10 +2335,13 @@ func schemaColumnMigrations() []optionalSchemaMigration {
 	}
 }
 
-// schemaIndex is a CREATE INDEX statement plus the index name used in error reporting.
+// schemaIndex is a CREATE INDEX statement plus the index name used in error
+// reporting. online defers the build on PostgreSQL to the online builder when
+// the table already exists (schema_online_indexes.go); SQLite ignores it.
 type schemaIndex struct {
-	query string
-	name  string
+	query  string
+	name   string
+	online bool
 }
 
 var dataPoolRowsPageIndex = schemaIndex{
@@ -2346,87 +2349,86 @@ var dataPoolRowsPageIndex = schemaIndex{
 	name:  "idx_shared_data_pool_rows_pool_created_id",
 }
 
-// schemaIndexes holds the unique/partial indexes created after the base tables and
-// migrations. Unique indexes guard against duplicate reference keys; partial
-// indexes skip NULL/empty values so legacy rows awaiting backfill do not collide.
-var schemaIndexes = []schemaIndex{
-	{`CREATE INDEX IF NOT EXISTS idx_telemetry_notification_run ON telemetry_notification_events(test_id,id)`, "idx_telemetry_notification_run"},
-	{`CREATE INDEX IF NOT EXISTS idx_telemetry_notification_due ON telemetry_notification_deliveries(state,next_attempt,event_id,destination)`, "idx_telemetry_notification_due"},
+// schemaIndexes holds the indexes created after the base tables and
+// migrations: the ones every release before the index wave declared, then the
+// index wave (schema_index_wave.go). Unique indexes guard against duplicate
+// reference keys; partial indexes skip NULL/empty values so legacy rows
+// awaiting backfill do not collide. The order is part of the schema
+// fingerprint.
+var schemaIndexes = append(schemaIndexesBeforeIndexWave[:len(schemaIndexesBeforeIndexWave):len(schemaIndexesBeforeIndexWave)], schemaIndexWave...)
 
-	{`CREATE INDEX IF NOT EXISTS idx_prometheus_connections_project ON prometheus_connections(project_id,name,id)`, "idx_prometheus_connections_project"},
+var schemaIndexesBeforeIndexWave = []schemaIndex{
+	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_run ON telemetry_notification_events(test_id,id)`, name: "idx_telemetry_notification_run"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_telemetry_notification_due ON telemetry_notification_deliveries(state,next_attempt,event_id,destination)`, name: "idx_telemetry_notification_due"},
+
+	{query: `CREATE INDEX IF NOT EXISTS idx_prometheus_connections_project ON prometheus_connections(project_id,name,id)`, name: "idx_prometheus_connections_project"},
 	{name: "idx_monitor_evidence_scope_time", query: `CREATE INDEX IF NOT EXISTS idx_monitor_evidence_scope_time ON run_monitor_observation_heads(job_id,diagnostic_kind,evidence_time,record_key) WHERE record_kind='diagnostic'`},
 	{name: "idx_monitor_evidence_trace", query: `CREATE INDEX IF NOT EXISTS idx_monitor_evidence_trace ON run_monitor_observation_heads(job_id,evidence_trace_id,record_key) WHERE record_kind='diagnostic'`},
-	{`CREATE INDEX IF NOT EXISTS idx_elastic_inspections_poll ON elastic_inspections(collector_id,state,expires_at)`, "idx_elastic_inspections_poll"},
-	{`CREATE INDEX IF NOT EXISTS idx_dynatrace_operations_poll ON dynatrace_operations(collector_id,state,expires_at)`, "idx_dynatrace_operations_poll"},
-	{`CREATE INDEX IF NOT EXISTS idx_appdynamics_inspections_poll ON appdynamics_inspections(collector_id,state,expires_at)`, "idx_appdynamics_inspections_poll"},
-	{`CREATE INDEX IF NOT EXISTS idx_appdynamics_quota_expiry ON appdynamics_quota_leases(resource_key,expires_at)`, "idx_appdynamics_quota_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, "idx_object_activity_scope_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_object_activity_resource_time ON object_activity_events(project_id,resource_type,resource_id,created_at)`, "idx_object_activity_resource_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_object_activity_summary ON object_activity_events(project_id,resource_type,resource_id,action,status,created_at)`, "idx_object_activity_summary"},
-	{`CREATE INDEX IF NOT EXISTS idx_preparations_test ON preparations(test_id, expires_at)`, "idx_preparations_test"},
-	{`CREATE INDEX IF NOT EXISTS idx_analysis_upload_cursor ON analysis_upload_writers(project_id,import_id,file_id,chunk_offset)`, "idx_analysis_upload_cursor"},
-	{`CREATE INDEX IF NOT EXISTS idx_analysis_attempt_project_import ON analysis_attempt_journal(project_id,import_id)`, "idx_analysis_attempt_project_import"},
-	{`CREATE INDEX IF NOT EXISTS idx_analysis_imports_project ON analysis_imports(project_id, state)`, "idx_analysis_imports_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_jobs_source ON run_monitor_jobs(project_id,source_id,state)`, "idx_monitor_jobs_source"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_jobs_management ON run_monitor_jobs(project_id,source_id,management_config_key,state,expires_at)`, "idx_monitor_jobs_management"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_polls_source ON monitor_management_polls(project_id,source_id,poll_sequence)`, "idx_monitor_polls_source"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_polls_retention ON monitor_management_polls(created_at,id,project_id) WHERE state IN ('accepted','abandoned')`, "idx_monitor_polls_retention"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_polls_configuration ON monitor_management_polls(project_id,source_id,collector_id,source_revision,scope_hash,identity_hash,poll_sequence)`, "idx_monitor_polls_configuration"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_batches_poll ON run_monitor_batches(management_poll_id)`, "idx_monitor_batches_poll"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitor_sources_project ON monitor_sources(project_id)`, "idx_monitor_sources_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_run_monitor_jobs_poll ON run_monitor_jobs(collector_id, state, expires_at)`, "idx_run_monitor_jobs_poll"},
-	{`CREATE INDEX IF NOT EXISTS idx_run_monitor_jobs_test ON run_monitor_jobs(test_id)`, "idx_run_monitor_jobs_test"},
-	{`CREATE INDEX IF NOT EXISTS idx_elk_connections_project ON elk_connections(project_id)`, "idx_elk_connections_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_dynatrace_connections_project ON dynatrace_connections(project_id)`, "idx_dynatrace_connections_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_local_auth_sessions_user ON local_auth_sessions(user_id)`, "idx_local_auth_sessions_user"},
-	{`CREATE INDEX IF NOT EXISTS idx_local_auth_sessions_expiry ON local_auth_sessions(expires_at)`, "idx_local_auth_sessions_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_import_assets_project ON import_assets(project_id)`, "idx_import_assets_project"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_releases_application_group ON releases(application_id, group_id) WHERE group_id IS NOT NULL AND group_id != ''`, "idx_releases_application_group"},
-	{`CREATE INDEX IF NOT EXISTS idx_releases_project_group_updated ON releases(project_id, group_id, updated_at DESC, id)`, "idx_releases_project_group_updated"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_scripts_ref_key ON scripts(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, "idx_scripts_ref_key"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_scenarios_ref_key ON scenarios(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, "idx_scenarios_ref_key"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_tests_ref_key ON tests(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, "idx_tests_ref_key"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_run_archives_ref_key ON run_archives(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, "idx_run_archives_ref_key"},
-	{`CREATE INDEX IF NOT EXISTS idx_archive_cleanup_jobs_updated ON archive_cleanup_jobs(updated_at)`, "idx_archive_cleanup_jobs_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_archive_version_cleanup_jobs_updated ON archive_version_cleanup_jobs(updated_at)`, "idx_archive_version_cleanup_jobs_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_archive_version_cleanup_jobs_test ON archive_version_cleanup_jobs(test_id)`, "idx_archive_version_cleanup_jobs_test"},
-	{`CREATE INDEX IF NOT EXISTS idx_run_archive_collection_pending ON run_archive_collection_intents(resolved, exhausted, updated_at)`, "idx_run_archive_collection_pending"},
-	{`CREATE INDEX IF NOT EXISTS idx_run_archive_replica_holds_scope ON run_archive_replica_holds(fleet_id, namespace, workload_uid)`, "idx_run_archive_replica_holds_scope"},
-	{`CREATE INDEX IF NOT EXISTS idx_archive_finalization_jobs_updated ON archive_finalization_jobs(updated_at)`, "idx_archive_finalization_jobs_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_archive_refresh_jobs_updated ON archive_refresh_jobs(updated_at)`, "idx_archive_refresh_jobs_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_test_notes_test_id ON test_notes(test_id)`, "idx_test_notes_test_id"},
-	{`CREATE INDEX IF NOT EXISTS idx_powerbi_publishes_test ON powerbi_publishes(test_id)`, "idx_powerbi_publishes_test"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_confluence_auto_project ON confluence_connections(project_id) WHERE auto_publish=TRUE`, "idx_confluence_auto_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_confluence_publications_pending ON confluence_publications(status,updated_at)`, "idx_confluence_publications_pending"},
-	{`CREATE INDEX IF NOT EXISTS idx_powerbi_publishes_dataset ON powerbi_publishes(dataset_id)`, "idx_powerbi_publishes_dataset"},
-	{`CREATE INDEX IF NOT EXISTS idx_test_history_test_time ON test_history(test_id, timestamp)`, "idx_test_history_test_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_test_interval_summaries_test_time ON test_interval_summaries(test_id, timestamp)`, "idx_test_interval_summaries_test_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_schedule_time ON scenario_schedule_occurrences(schedule_id, planned_at)`, "idx_scenario_schedule_occurrences_schedule_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_project_time ON scenario_schedule_occurrences(project_id, planned_at)`, "idx_scenario_schedule_occurrences_project_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_status ON scenario_schedule_occurrences(status)`, "idx_scenario_schedule_occurrences_status"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_test_id ON scenario_schedule_occurrences(test_id)`, "idx_scenario_schedule_occurrences_test_id"},
-	{`CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_schedule_time ON execution_plan_schedule_occurrences(schedule_id, planned_at)`, "idx_execution_plan_schedule_occurrences_schedule_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_project_time ON execution_plan_schedule_occurrences(project_id, planned_at)`, "idx_execution_plan_schedule_occurrences_project_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_retention ON execution_plan_schedule_occurrences(planned_at, status)`, "idx_execution_plan_schedule_occurrences_retention"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_retention ON scenario_schedule_occurrences(planned_at, status)`, "idx_scenario_schedule_occurrences_retention"},
-	{`CREATE INDEX IF NOT EXISTS idx_replay_session_leases_state_expiry ON replay_session_leases(state, expires_at)`, "idx_replay_session_leases_state_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_replay_session_leases_project_state_expiry ON replay_session_leases(project_id, state, expires_at)`, "idx_replay_session_leases_project_state_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_replay_artifact_receipts_project ON replay_artifact_receipts(project_id)`, "idx_replay_artifact_receipts_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_replay_artifact_receipts_cleanup ON replay_artifact_receipts(writer_joined,expires_at,session_id)`, "idx_replay_artifact_receipts_cleanup"},
-	{`CREATE INDEX IF NOT EXISTS idx_replay_session_leases_expiry ON replay_session_leases(expires_at)`, "idx_replay_session_leases_expiry"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_cluster_connections_name ON cluster_connections(name)`, "idx_cluster_connections_name"},
-	{`CREATE INDEX IF NOT EXISTS idx_fleet_pools_cluster ON fleet_pools(cluster_id)`, "idx_fleet_pools_cluster"},
-	{`CREATE INDEX IF NOT EXISTS idx_fleet_pools_domain ON fleet_pools(domain_id)`, "idx_fleet_pools_domain"},
-	{`CREATE INDEX IF NOT EXISTS idx_domain_deployment_targets_cluster ON domain_deployment_targets(default_cluster_id)`, "idx_domain_deployment_targets_cluster"},
-	{`CREATE INDEX IF NOT EXISTS idx_capacity_reservations_project_time ON capacity_reservations(project_id, start_at, end_at)`, "idx_capacity_reservations_project_time"},
-	{`CREATE INDEX IF NOT EXISTS idx_capacity_reservations_bound_test ON capacity_reservations(bound_test_id)`, "idx_capacity_reservations_bound_test"},
-	{`CREATE INDEX IF NOT EXISTS idx_tests_browser_baseline_inventory ON tests(COALESCE(NULLIF(project_id, ''), 'default'), COALESCE(application_id, ''), COALESCE(scenario_id, ''), status, id)`, "idx_tests_browser_baseline_inventory"},
-	{`CREATE INDEX IF NOT EXISTS idx_tests_browser_baseline_inventory_v2 ON tests(` + browserBaselineProjectExpression + `, COALESCE(application_id, ''), COALESCE(scenario_id, ''), status, id)`, "idx_tests_browser_baseline_inventory_v2"},
-	{`CREATE INDEX IF NOT EXISTS idx_tests_timeslot ON tests(timeslot_id)`, "idx_tests_timeslot"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_data_pool_bindings_pool ON scenario_data_pool_bindings(pool_id)`, "idx_scenario_data_pool_bindings_pool"},
-	{`CREATE INDEX IF NOT EXISTS idx_shared_data_pools_project ON shared_data_pools(project_id)`, "idx_shared_data_pools_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_fleet_pool_members_pool ON fleet_pool_members(pool_id)`, "idx_fleet_pool_members_pool"},
-	{`CREATE INDEX IF NOT EXISTS idx_generator_metadata_pool ON generator_metadata(fleet_pool_id)`, "idx_generator_metadata_pool"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_elastic_inspections_poll ON elastic_inspections(collector_id,state,expires_at)`, name: "idx_elastic_inspections_poll"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_dynatrace_operations_poll ON dynatrace_operations(collector_id,state,expires_at)`, name: "idx_dynatrace_operations_poll"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_appdynamics_inspections_poll ON appdynamics_inspections(collector_id,state,expires_at)`, name: "idx_appdynamics_inspections_poll"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_appdynamics_quota_expiry ON appdynamics_quota_leases(resource_key,expires_at)`, name: "idx_appdynamics_quota_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_scope_time ON object_activity_events(project_id,created_at,id)`, name: "idx_object_activity_scope_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_resource_time ON object_activity_events(project_id,resource_type,resource_id,created_at)`, name: "idx_object_activity_resource_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_object_activity_summary ON object_activity_events(project_id,resource_type,resource_id,action,status,created_at)`, name: "idx_object_activity_summary"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_preparations_test ON preparations(test_id, expires_at)`, name: "idx_preparations_test"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_analysis_upload_cursor ON analysis_upload_writers(project_id,import_id,file_id,chunk_offset)`, name: "idx_analysis_upload_cursor"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_analysis_attempt_project_import ON analysis_attempt_journal(project_id,import_id)`, name: "idx_analysis_attempt_project_import"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_analysis_imports_project ON analysis_imports(project_id, state)`, name: "idx_analysis_imports_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_jobs_source ON run_monitor_jobs(project_id,source_id,state)`, name: "idx_monitor_jobs_source"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_jobs_management ON run_monitor_jobs(project_id,source_id,management_config_key,state,expires_at)`, name: "idx_monitor_jobs_management"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_polls_source ON monitor_management_polls(project_id,source_id,poll_sequence)`, name: "idx_monitor_polls_source"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_polls_retention ON monitor_management_polls(created_at,id,project_id) WHERE state IN ('accepted','abandoned')`, name: "idx_monitor_polls_retention"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_polls_configuration ON monitor_management_polls(project_id,source_id,collector_id,source_revision,scope_hash,identity_hash,poll_sequence)`, name: "idx_monitor_polls_configuration"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_batches_poll ON run_monitor_batches(management_poll_id)`, name: "idx_monitor_batches_poll"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitor_sources_project ON monitor_sources(project_id)`, name: "idx_monitor_sources_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_run_monitor_jobs_poll ON run_monitor_jobs(collector_id, state, expires_at)`, name: "idx_run_monitor_jobs_poll"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_run_monitor_jobs_test ON run_monitor_jobs(test_id)`, name: "idx_run_monitor_jobs_test"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_local_auth_sessions_user ON local_auth_sessions(user_id)`, name: "idx_local_auth_sessions_user"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_local_auth_sessions_expiry ON local_auth_sessions(expires_at)`, name: "idx_local_auth_sessions_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_import_assets_project ON import_assets(project_id)`, name: "idx_import_assets_project"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_releases_application_group ON releases(application_id, group_id) WHERE group_id IS NOT NULL AND group_id != ''`, name: "idx_releases_application_group"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_releases_project_group_updated ON releases(project_id, group_id, updated_at DESC, id)`, name: "idx_releases_project_group_updated"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scripts_ref_key ON scripts(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_scripts_ref_key"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scenarios_ref_key ON scenarios(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_scenarios_ref_key"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_tests_ref_key ON tests(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_tests_ref_key"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_run_archives_ref_key ON run_archives(ref_key) WHERE ref_key IS NOT NULL AND ref_key != ''`, name: "idx_run_archives_ref_key"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_archive_cleanup_jobs_updated ON archive_cleanup_jobs(updated_at)`, name: "idx_archive_cleanup_jobs_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_archive_version_cleanup_jobs_updated ON archive_version_cleanup_jobs(updated_at)`, name: "idx_archive_version_cleanup_jobs_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_archive_version_cleanup_jobs_test ON archive_version_cleanup_jobs(test_id)`, name: "idx_archive_version_cleanup_jobs_test"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_run_archive_collection_pending ON run_archive_collection_intents(resolved, exhausted, updated_at)`, name: "idx_run_archive_collection_pending"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_run_archive_replica_holds_scope ON run_archive_replica_holds(fleet_id, namespace, workload_uid)`, name: "idx_run_archive_replica_holds_scope"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_archive_finalization_jobs_updated ON archive_finalization_jobs(updated_at)`, name: "idx_archive_finalization_jobs_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_archive_refresh_jobs_updated ON archive_refresh_jobs(updated_at)`, name: "idx_archive_refresh_jobs_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_test_notes_test_id ON test_notes(test_id)`, name: "idx_test_notes_test_id"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_powerbi_publishes_test ON powerbi_publishes(test_id)`, name: "idx_powerbi_publishes_test"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_confluence_auto_project ON confluence_connections(project_id) WHERE auto_publish=TRUE`, name: "idx_confluence_auto_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_confluence_publications_pending ON confluence_publications(status,updated_at)`, name: "idx_confluence_publications_pending"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_powerbi_publishes_dataset ON powerbi_publishes(dataset_id)`, name: "idx_powerbi_publishes_dataset"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_test_history_test_time ON test_history(test_id, timestamp)`, name: "idx_test_history_test_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_test_interval_summaries_test_time ON test_interval_summaries(test_id, timestamp)`, name: "idx_test_interval_summaries_test_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_project_time ON scenario_schedule_occurrences(project_id, planned_at)`, name: "idx_scenario_schedule_occurrences_project_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_status ON scenario_schedule_occurrences(status)`, name: "idx_scenario_schedule_occurrences_status"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_test_id ON scenario_schedule_occurrences(test_id)`, name: "idx_scenario_schedule_occurrences_test_id"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_project_time ON execution_plan_schedule_occurrences(project_id, planned_at)`, name: "idx_execution_plan_schedule_occurrences_project_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_schedule_occurrences_retention ON execution_plan_schedule_occurrences(planned_at, status)`, name: "idx_execution_plan_schedule_occurrences_retention"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_retention ON scenario_schedule_occurrences(planned_at, status)`, name: "idx_scenario_schedule_occurrences_retention"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_replay_session_leases_state_expiry ON replay_session_leases(state, expires_at)`, name: "idx_replay_session_leases_state_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_replay_session_leases_project_state_expiry ON replay_session_leases(project_id, state, expires_at)`, name: "idx_replay_session_leases_project_state_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_replay_artifact_receipts_project ON replay_artifact_receipts(project_id)`, name: "idx_replay_artifact_receipts_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_replay_artifact_receipts_cleanup ON replay_artifact_receipts(writer_joined,expires_at,session_id)`, name: "idx_replay_artifact_receipts_cleanup"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_replay_session_leases_expiry ON replay_session_leases(expires_at)`, name: "idx_replay_session_leases_expiry"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_cluster_connections_name ON cluster_connections(name)`, name: "idx_cluster_connections_name"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_fleet_pools_cluster ON fleet_pools(cluster_id)`, name: "idx_fleet_pools_cluster"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_fleet_pools_domain ON fleet_pools(domain_id)`, name: "idx_fleet_pools_domain"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_domain_deployment_targets_cluster ON domain_deployment_targets(default_cluster_id)`, name: "idx_domain_deployment_targets_cluster"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_capacity_reservations_project_time ON capacity_reservations(project_id, start_at, end_at)`, name: "idx_capacity_reservations_project_time"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_capacity_reservations_bound_test ON capacity_reservations(bound_test_id)`, name: "idx_capacity_reservations_bound_test"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_tests_browser_baseline_inventory_v2 ON tests(` + browserBaselineProjectExpression + `, COALESCE(application_id, ''), COALESCE(scenario_id, ''), status, id)`, name: "idx_tests_browser_baseline_inventory_v2"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_tests_timeslot ON tests(timeslot_id)`, name: "idx_tests_timeslot"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenario_data_pool_bindings_pool ON scenario_data_pool_bindings(pool_id)`, name: "idx_scenario_data_pool_bindings_pool"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_shared_data_pools_project ON shared_data_pools(project_id)`, name: "idx_shared_data_pools_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_generator_metadata_pool ON generator_metadata(fleet_pool_id)`, name: "idx_generator_metadata_pool"},
 	// One generator, one pool. The table's own UNIQUE(pool_id, generator_id) only
 	// stops a duplicate row within a pool; this is what stops the same generator
 	// being claimed by two pools — and therefore by two domains.
@@ -2436,70 +2438,69 @@ var schemaIndexes = []schemaIndex{
 	// identified by target alone (see "target or generator_id is required"), and
 	// those rows all carry '' — a total index would treat every one of them as
 	// the same generator and reject the second pool that has one.
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_pool_members_generator ON fleet_pool_members(generator_id) WHERE generator_id != ''`, "idx_fleet_pool_members_generator"},
-	{`CREATE INDEX IF NOT EXISTS idx_provisioning_requests_pool ON provisioning_requests(fleet_pool_id)`, "idx_provisioning_requests_pool"},
-	{`CREATE INDEX IF NOT EXISTS idx_provisioning_events_request ON provisioning_events(request_id)`, "idx_provisioning_events_request"},
-	{`CREATE INDEX IF NOT EXISTS idx_threshold_incidents_project ON threshold_incidents(project_id, last_seen_at, id)`, "idx_threshold_incidents_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_threshold_incidents_active ON threshold_incidents(test_id, active)`, "idx_threshold_incidents_active"},
-	{`CREATE INDEX IF NOT EXISTS idx_threshold_evaluations_project ON threshold_evaluations(project_id, evaluated_at)`, "idx_threshold_evaluations_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_fleet_alert_acks_acknowledged_at ON fleet_alert_acks(acknowledged_at)`, "idx_fleet_alert_acks_acknowledged_at"},
-	{`CREATE INDEX IF NOT EXISTS idx_execution_plans_project ON execution_plans(project_id)`, "idx_execution_plans_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_execution_plan_runs_plan ON execution_plan_runs(plan_id)`, "idx_execution_plan_runs_plan"},
-	{`CREATE INDEX IF NOT EXISTS idx_object_repositories_project ON object_repositories(project_id)`, "idx_object_repositories_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_correlation_rulesets_project ON correlation_rulesets(project_id)`, "idx_correlation_rulesets_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_monitoring_collectors_project ON monitoring_collectors(project_id)`, "idx_monitoring_collectors_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_grafana_dashboards_project ON grafana_dashboards(project_id)`, "idx_grafana_dashboards_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_dashboard_definitions_project ON dashboard_definitions(project_id)`, "idx_dashboard_definitions_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_dashboard_definition_revisions_project ON dashboard_definition_revisions(project_id)`, "idx_dashboard_definition_revisions_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_grafana_import_sessions_project_expiry ON grafana_import_sessions(project_id, expires_at)`, "idx_grafana_import_sessions_project_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_grafana_dashboard_snapshots_project ON grafana_dashboard_snapshots(project_id)`, "idx_grafana_dashboard_snapshots_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_reusable_blocks_project ON reusable_blocks(project_id)`, "idx_reusable_blocks_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_scenario_drafts_project ON scenario_drafts(project_id, updated_at)`, "idx_scenario_drafts_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_bruno_artifacts_project_hash ON bruno_source_artifacts(project_id, artifact_kind, sha256)`, "idx_bruno_artifacts_project_hash"},
-	{`CREATE INDEX IF NOT EXISTS idx_bruno_revisions_script_created ON bruno_source_revisions(script_id, created_at)`, "idx_bruno_revisions_script_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_bruno_revisions_project_active ON bruno_source_revisions(project_id, active_flag)`, "idx_bruno_revisions_project_active"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_bruno_revisions_one_active ON bruno_source_revisions(script_id, project_id) WHERE active_flag = 1`, "idx_bruno_revisions_one_active"},
-	{`CREATE INDEX IF NOT EXISTS idx_bruno_native_batches_project_created ON bruno_native_import_batches(project_id, created_at)`, "idx_bruno_native_batches_project_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_direct_import_receipts_pending_lease ON direct_import_receipts(state, lease_expires_at)`, "idx_direct_import_receipts_pending_lease"},
-	{`CREATE INDEX IF NOT EXISTS idx_project_secrets_project_updated ON project_secrets(project_id, updated_at)`, "idx_project_secrets_project_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_project_secret_provider_metadata_project_updated ON project_secret_provider_metadata(project_id, updated_at)`, "idx_project_secret_provider_metadata_project_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_protected_source_secret_sessions_expiry ON protected_source_secret_sessions(expires_at)`, "idx_protected_source_secret_sessions_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_protected_source_secret_sessions_project ON protected_source_secret_sessions(project_id)`, "idx_protected_source_secret_sessions_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_runtime_secret_attempts_expiry ON runtime_secret_provisioning_attempts(lease_expires_at)`, "idx_runtime_secret_attempts_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_runtime_secret_attempts_project ON runtime_secret_provisioning_attempts(project_id)`, "idx_runtime_secret_attempts_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_check_intents_updated ON github_check_intents(updated_at)`, "idx_github_check_intents_updated"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_check_intents_project ON github_check_intents(project_id)`, "idx_github_check_intents_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_check_links_test ON github_check_links(test_id)`, "idx_github_check_links_test"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_check_links_reconcile ON github_check_links(kind, updated_at)`, "idx_github_check_links_reconcile"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_claims_expiry ON github_script_sync_claims(expires_at)`, "idx_github_script_sync_claims_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_claims_project ON github_script_sync_claims(project_id)`, "idx_github_script_sync_claims_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_claims_operation ON github_script_sync_target_claims(script_id, claim_id)`, "idx_github_script_sync_target_claims_operation"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_claims_expiry ON github_script_sync_target_claims(expires_at)`, "idx_github_script_sync_target_claims_expiry"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_claims_project ON github_script_sync_target_claims(project_id)`, "idx_github_script_sync_target_claims_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_owners_script ON github_script_sync_target_owners(script_id)`, "idx_github_script_sync_target_owners_script"},
-	{`CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_owners_project ON github_script_sync_target_owners(project_id)`, "idx_github_script_sync_target_owners_project"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_pool_members_generator ON fleet_pool_members(generator_id) WHERE generator_id != ''`, name: "idx_fleet_pool_members_generator"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_provisioning_requests_pool ON provisioning_requests(fleet_pool_id)`, name: "idx_provisioning_requests_pool"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_provisioning_events_request ON provisioning_events(request_id)`, name: "idx_provisioning_events_request"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_threshold_incidents_project ON threshold_incidents(project_id, last_seen_at, id)`, name: "idx_threshold_incidents_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_threshold_incidents_active ON threshold_incidents(test_id, active)`, name: "idx_threshold_incidents_active"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_threshold_evaluations_project ON threshold_evaluations(project_id, evaluated_at)`, name: "idx_threshold_evaluations_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_fleet_alert_acks_acknowledged_at ON fleet_alert_acks(acknowledged_at)`, name: "idx_fleet_alert_acks_acknowledged_at"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_execution_plans_project ON execution_plans(project_id)`, name: "idx_execution_plans_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_execution_plan_runs_plan ON execution_plan_runs(plan_id)`, name: "idx_execution_plan_runs_plan"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_object_repositories_project ON object_repositories(project_id)`, name: "idx_object_repositories_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_correlation_rulesets_project ON correlation_rulesets(project_id)`, name: "idx_correlation_rulesets_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_monitoring_collectors_project ON monitoring_collectors(project_id)`, name: "idx_monitoring_collectors_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_grafana_dashboards_project ON grafana_dashboards(project_id)`, name: "idx_grafana_dashboards_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_dashboard_definitions_project ON dashboard_definitions(project_id)`, name: "idx_dashboard_definitions_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_dashboard_definition_revisions_project ON dashboard_definition_revisions(project_id)`, name: "idx_dashboard_definition_revisions_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_grafana_import_sessions_project_expiry ON grafana_import_sessions(project_id, expires_at)`, name: "idx_grafana_import_sessions_project_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_grafana_dashboard_snapshots_project ON grafana_dashboard_snapshots(project_id)`, name: "idx_grafana_dashboard_snapshots_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_reusable_blocks_project ON reusable_blocks(project_id)`, name: "idx_reusable_blocks_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_scenario_drafts_project ON scenario_drafts(project_id, updated_at)`, name: "idx_scenario_drafts_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_bruno_revisions_script_created ON bruno_source_revisions(script_id, created_at)`, name: "idx_bruno_revisions_script_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_bruno_revisions_project_active ON bruno_source_revisions(project_id, active_flag)`, name: "idx_bruno_revisions_project_active"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_bruno_revisions_one_active ON bruno_source_revisions(script_id, project_id) WHERE active_flag = 1`, name: "idx_bruno_revisions_one_active"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_bruno_native_batches_project_created ON bruno_native_import_batches(project_id, created_at)`, name: "idx_bruno_native_batches_project_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_direct_import_receipts_pending_lease ON direct_import_receipts(state, lease_expires_at)`, name: "idx_direct_import_receipts_pending_lease"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_project_secrets_project_updated ON project_secrets(project_id, updated_at)`, name: "idx_project_secrets_project_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_project_secret_provider_metadata_project_updated ON project_secret_provider_metadata(project_id, updated_at)`, name: "idx_project_secret_provider_metadata_project_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_protected_source_secret_sessions_expiry ON protected_source_secret_sessions(expires_at)`, name: "idx_protected_source_secret_sessions_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_protected_source_secret_sessions_project ON protected_source_secret_sessions(project_id)`, name: "idx_protected_source_secret_sessions_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_runtime_secret_attempts_expiry ON runtime_secret_provisioning_attempts(lease_expires_at)`, name: "idx_runtime_secret_attempts_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_runtime_secret_attempts_project ON runtime_secret_provisioning_attempts(project_id)`, name: "idx_runtime_secret_attempts_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_check_intents_updated ON github_check_intents(updated_at)`, name: "idx_github_check_intents_updated"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_check_intents_project ON github_check_intents(project_id)`, name: "idx_github_check_intents_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_check_links_test ON github_check_links(test_id)`, name: "idx_github_check_links_test"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_check_links_reconcile ON github_check_links(kind, updated_at)`, name: "idx_github_check_links_reconcile"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_claims_expiry ON github_script_sync_claims(expires_at)`, name: "idx_github_script_sync_claims_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_claims_project ON github_script_sync_claims(project_id)`, name: "idx_github_script_sync_claims_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_claims_operation ON github_script_sync_target_claims(script_id, claim_id)`, name: "idx_github_script_sync_target_claims_operation"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_claims_expiry ON github_script_sync_target_claims(expires_at)`, name: "idx_github_script_sync_target_claims_expiry"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_claims_project ON github_script_sync_target_claims(project_id)`, name: "idx_github_script_sync_target_claims_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_owners_script ON github_script_sync_target_owners(script_id)`, name: "idx_github_script_sync_target_owners_script"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_github_script_sync_target_owners_project ON github_script_sync_target_owners(project_id)`, name: "idx_github_script_sync_target_owners_project"},
 	// audit_events and usage_accounting_snapshots grow unbounded on a long-lived
 	// controller; index the hot ListAuditEvents path (ORDER BY created_at DESC plus
 	// frequent project/actor filters) and the retention-prune scan.
-	{`CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`, "idx_audit_events_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_audit_events_project_created ON audit_events(project_id, created_at)`, "idx_audit_events_project_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_audit_events_actor_created ON audit_events(actor_subject, created_at)`, "idx_audit_events_actor_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_audit_events_action_status_created ON audit_events(action, status, created_at)`, "idx_audit_events_action_status_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_audit_events_status_created ON audit_events(status, created_at)`, "idx_audit_events_status_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_audit_events_resource_created ON audit_events(resource_type, resource_id, created_at)`, "idx_audit_events_resource_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_usage_snapshots_created ON usage_accounting_snapshots(created_at)`, "idx_usage_snapshots_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_usage_snapshots_project_created ON usage_accounting_snapshots(project_id, created_at)`, "idx_usage_snapshots_project_created"},
-	{`CREATE INDEX IF NOT EXISTS idx_rca_analyses_test_digest ON rca_analyses(test_id, input_digest)`, "idx_rca_analyses_test_digest"},
-	{`CREATE INDEX IF NOT EXISTS idx_rca_analyses_claim ON rca_analyses(state, lease_expires_at)`, "idx_rca_analyses_claim"},
-	{`CREATE INDEX IF NOT EXISTS idx_rca_critiques_analysis ON rca_critiques(analysis_id, created_at)`, "idx_rca_critiques_analysis"},
-	{`CREATE INDEX IF NOT EXISTS idx_authoring_mutation_receipts_resource ON authoring_mutation_receipts(resource_type, resource_id)`, "idx_authoring_mutation_receipts_resource"},
-	{`CREATE INDEX IF NOT EXISTS idx_authoring_mutation_receipts_unscrubbed_expiry ON authoring_mutation_receipts(expires_at) WHERE request_digest <> ''`, "idx_authoring_mutation_receipts_unscrubbed_expiry"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_key ON feature_evaluation_jobs(project_id, actor, kind, idempotency_key_hash) WHERE idempotency_key_hash <> ''`, "idx_feature_evaluation_jobs_key"},
-	{`CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_claim ON feature_evaluation_jobs(state, created_at)`, "idx_feature_evaluation_jobs_claim"},
-	{`CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_project ON feature_evaluation_jobs(project_id, created_at)`, "idx_feature_evaluation_jobs_project"},
-	{`CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_subject ON feature_evaluation_jobs(project_id, kind, subject_id, created_at)`, "idx_feature_evaluation_jobs_subject"},
-	{`CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_acceptance_records_seq ON feature_acceptance_records(seq) WHERE seq > 0`, "idx_feature_acceptance_records_seq"},
-	{`CREATE INDEX IF NOT EXISTS idx_feature_acceptance_records_subject ON feature_acceptance_records(requirement_id, feature, recorded_at)`, "idx_feature_acceptance_records_subject"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at)`, name: "idx_audit_events_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_project_created ON audit_events(project_id, created_at)`, name: "idx_audit_events_project_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_actor_created ON audit_events(actor_subject, created_at)`, name: "idx_audit_events_actor_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_action_status_created ON audit_events(action, status, created_at)`, name: "idx_audit_events_action_status_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_status_created ON audit_events(status, created_at)`, name: "idx_audit_events_status_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_audit_events_resource_created ON audit_events(resource_type, resource_id, created_at)`, name: "idx_audit_events_resource_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_usage_snapshots_created ON usage_accounting_snapshots(created_at)`, name: "idx_usage_snapshots_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_usage_snapshots_project_created ON usage_accounting_snapshots(project_id, created_at)`, name: "idx_usage_snapshots_project_created"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_rca_analyses_test_digest ON rca_analyses(test_id, input_digest)`, name: "idx_rca_analyses_test_digest"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_rca_analyses_claim ON rca_analyses(state, lease_expires_at)`, name: "idx_rca_analyses_claim"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_rca_critiques_analysis ON rca_critiques(analysis_id, created_at)`, name: "idx_rca_critiques_analysis"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_authoring_mutation_receipts_resource ON authoring_mutation_receipts(resource_type, resource_id)`, name: "idx_authoring_mutation_receipts_resource"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_authoring_mutation_receipts_unscrubbed_expiry ON authoring_mutation_receipts(expires_at) WHERE request_digest <> ''`, name: "idx_authoring_mutation_receipts_unscrubbed_expiry"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_key ON feature_evaluation_jobs(project_id, actor, kind, idempotency_key_hash) WHERE idempotency_key_hash <> ''`, name: "idx_feature_evaluation_jobs_key"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_claim ON feature_evaluation_jobs(state, created_at)`, name: "idx_feature_evaluation_jobs_claim"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_project ON feature_evaluation_jobs(project_id, created_at)`, name: "idx_feature_evaluation_jobs_project"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_feature_evaluation_jobs_subject ON feature_evaluation_jobs(project_id, kind, subject_id, created_at)`, name: "idx_feature_evaluation_jobs_subject"},
+	{query: `CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_acceptance_records_seq ON feature_acceptance_records(seq) WHERE seq > 0`, name: "idx_feature_acceptance_records_seq"},
+	{query: `CREATE INDEX IF NOT EXISTS idx_feature_acceptance_records_subject ON feature_acceptance_records(requirement_id, feature, recorded_at)`, name: "idx_feature_acceptance_records_subject"},
 }
 
 // init converges the database to this build's schema. The numbered steps
@@ -2639,8 +2640,14 @@ func (s *SQLiteStore) init() error {
 	// pool. Create its covering index first so opening an existing
 	// installation remains linear in the row count rather than pools × rows.
 	// It stays outside the step 18 gate: runtime paging reads it too.
-	if err := s.execSchemaObjectIfMissing(dataPoolRowsPageIndex.query); err != nil {
+	// An invalid leftover of it is rebuilt by the online builder, like any
+	// schemaIndexes entry (step 29).
+	if deferred, err := s.deferIndexToOnlineBuilder(dataPoolRowsPageIndex); err != nil {
 		return fmt.Errorf("failed to create %s: %w", dataPoolRowsPageIndex.name, err)
+	} else if !deferred {
+		if err := s.execSchemaObjectIfMissing(dataPoolRowsPageIndex.query); err != nil {
+			return fmt.Errorf("failed to create %s: %w", dataPoolRowsPageIndex.name, err)
+		}
 	}
 	// Step 18, gated: every row insert (sqlite_datapools.go, live_table_seed.go)
 	// calls advanceDataPoolRowsPageState in the same transaction, which only
@@ -2722,11 +2729,24 @@ func (s *SQLiteStore) init() error {
 	if err := run("fleet_pool_members", s.consolidateFleetPoolMembership); err != nil {
 		return err
 	}
-	// Step 29.
+	// Step 29. On PostgreSQL an online index missing from an existing table,
+	// and any index the catalog shows invalid, is left to the online builder,
+	// which runs after init() returns (schema_online_indexes.go).
 	for _, idx := range schemaIndexes {
+		deferred, err := s.deferIndexToOnlineBuilder(idx)
+		if err != nil {
+			return fmt.Errorf("failed to create %s: %w", idx.name, err)
+		}
+		if deferred {
+			continue
+		}
 		if err := s.execSchemaObjectIfMissing(idx.query); err != nil {
 			return fmt.Errorf("failed to create %s: %w", idx.name, err)
 		}
+	}
+	// Retired indexes (WP2.2), dropped only when the catalog shows them.
+	if err := s.dropRetiredSchemaIndexes(); err != nil {
+		return err
 	}
 	// Steps 30 and 31, gated: SaveHistory writes intervalSummarySchemaVersion
 	// (sqlite_tests.go) and both run_archives upserts normalize a blank

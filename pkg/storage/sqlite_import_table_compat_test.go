@@ -50,10 +50,14 @@ func seedLegacyBrunoSchema(t *testing.T, db *sql.DB) {
 			created_by TEXT,
 			created_at DATETIME NOT NULL
 		)`,
+		// Every release of this table had both artifact columns (the index
+		// wave indexes them); the stub keeps only what these tests need.
 		`CREATE TABLE bruno_native_import_batches (
 			id TEXT PRIMARY KEY,
 			project_id TEXT NOT NULL,
 			idempotency_key TEXT NOT NULL,
+			raw_artifact_id TEXT REFERENCES bruno_source_artifacts(id),
+			sanitized_artifact_id TEXT REFERENCES bruno_source_artifacts(id),
 			created_at DATETIME NOT NULL
 		)`,
 		`CREATE INDEX idx_bruno_artifacts_project_hash ON bruno_source_artifacts(project_id, artifact_kind, sha256)`,

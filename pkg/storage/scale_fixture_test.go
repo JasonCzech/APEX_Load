@@ -522,6 +522,17 @@ func checkScaleFixtureShape(t *testing.T, f *scaleFixture) {
 	if err != nil || running.Status != "RUNNING" {
 		t.Fatalf("running run = %+v, %v", running, err)
 	}
+	// Every seeded run carries its project's legacy application and release,
+	// as the pre-Phase-1 boot backfill left the baseline fixture.
+	var unconverged int
+	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM tests t WHERE t.id LIKE '5ca1e%' AND (
+		NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = t.application_id AND a.project_id = t.project_id)
+		OR NOT EXISTS (SELECT 1 FROM releases r WHERE r.id = t.release_id AND r.application_id = t.application_id))`).Scan(&unconverged); err != nil {
+		t.Fatal(err)
+	}
+	if unconverged != 0 {
+		t.Errorf("%d seeded runs lack their project's legacy application or release", unconverged)
+	}
 	if f.store.db.dialect == storeDialectSQLite {
 		rows, err := f.store.db.Query(`PRAGMA foreign_key_check`)
 		if err != nil {
@@ -530,6 +541,18 @@ func checkScaleFixtureShape(t *testing.T, f *scaleFixture) {
 		defer rows.Close()
 		if rows.Next() {
 			t.Error("seeded rows violate a foreign key (PRAGMA foreign_key_check)")
+		}
+	}
+}
+
+// TestScaleFixtureMatchesStoreLegacyHierarchy holds the fixture's copy of the
+// legacy application and release ids (scalefixture.LegacyHierarchy) to the
+// store's own derivation.
+func TestScaleFixtureMatchesStoreLegacyHierarchy(t *testing.T) {
+	for _, project := range []string{"5ca1e000-0000-4000-8000-000000000001", "project-1", "a", " ", DefaultProjectID, ""} {
+		application, release := scalefixture.LegacyHierarchy(project)
+		if application != legacyApplicationID(project) || release != legacyReleaseID(project) {
+			t.Errorf("fixture hierarchy of %s = %s/%s, store = %s/%s", project, application, release, legacyApplicationID(project), legacyReleaseID(project))
 		}
 	}
 }

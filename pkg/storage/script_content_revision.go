@@ -165,13 +165,17 @@ func (s *SQLiteStore) GetScriptAuthoringSnapshot(id string) (*ScriptAuthoringSna
 	return snapshot, nil
 }
 
+// scriptAuthoringByRefKeyQuery repeats idx_scripts_ref_key's predicate, so
+// both planners can use the partial unique index instead of scanning scripts.
+const scriptAuthoringByRefKeyQuery = `SELECT id FROM scripts WHERE ref_key=? AND ref_key IS NOT NULL AND ref_key != '' ORDER BY id LIMIT 2`
+
 func readScriptAuthoringSnapshotByRefKeyTx(tx *storeTx, refKey string) (*ScriptAuthoringSnapshot, error) {
 	// Two rows suffice to reject an ambiguous legacy/corrupt reference. Never
 	// choose an arbitrary owner, even if the normal unique index is unavailable.
 	if strings.TrimSpace(refKey) == "" {
 		return nil, ErrScriptAuthoringNotFound
 	}
-	rows, err := tx.Query(`SELECT id FROM scripts WHERE ref_key=? ORDER BY id LIMIT 2`, refKey)
+	rows, err := tx.Query(scriptAuthoringByRefKeyQuery, refKey)
 	if err != nil {
 		return nil, err
 	}

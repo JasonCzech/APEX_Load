@@ -58,14 +58,26 @@ func (options StoreConnectionOptions) withPostgresPoolDefaults() StoreConnection
 // parses afresh per connection and applies the same defaults. The up-front
 // parse only reports a malformed DSN early.
 func openPostgresDB(databaseURL string, options StoreConnectionOptions) (*sql.DB, error) {
+	return openPostgresDBWith(databaseURL, options, nil)
+}
+
+// openPostgresDBWith is openPostgresDB with adjust applied to every
+// connection's config (nil for none).
+func openPostgresDBWith(databaseURL string, options StoreConnectionOptions, adjust func(*pgx.ConnConfig)) (*sql.DB, error) {
 	config, err := postgresConnConfig(databaseURL, options)
 	if err != nil {
 		return nil, err
+	}
+	if adjust != nil {
+		adjust(config)
 	}
 	return stdlib.OpenDB(*config, stdlib.OptionBeforeConnect(func(_ context.Context, connConfig *pgx.ConnConfig) error {
 		fresh, err := postgresConnConfig(databaseURL, options)
 		if err != nil {
 			return err
+		}
+		if adjust != nil {
+			adjust(fresh)
 		}
 		*connConfig = *fresh
 		return nil

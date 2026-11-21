@@ -270,6 +270,12 @@ func (s *SQLiteStore) GetScenarioAuthoringSnapshot(id string) (*ScenarioAuthorin
 	}
 	return snapshot, nil
 }
+
+// scenarioAuthoringByRefKeyQuery repeats idx_scenarios_ref_key's predicate,
+// so both planners can use the partial unique index instead of scanning
+// scenarios.
+const scenarioAuthoringByRefKeyQuery = `SELECT id FROM scenarios WHERE ref_key=? AND ref_key IS NOT NULL AND ref_key != '' ORDER BY id LIMIT 2`
+
 func (s *SQLiteStore) GetScenarioAuthoringSnapshotByRefKey(refKey string) (*ScenarioAuthoringSnapshot, error) {
 	if strings.TrimSpace(refKey) == "" {
 		return nil, ErrScenarioAuthoringNotFound
@@ -279,7 +285,7 @@ func (s *SQLiteStore) GetScenarioAuthoringSnapshotByRefKey(refKey string) (*Scen
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT id FROM scenarios WHERE ref_key=? ORDER BY id LIMIT 2`, refKey)
+	rows, err := tx.Query(scenarioAuthoringByRefKeyQuery, refKey)
 	if err != nil {
 		return nil, err
 	}
