@@ -77,7 +77,7 @@ var schemaLintAllowanceCounts = map[string]int{
 	schemaLintRuleRedundantIndex:  6,
 	schemaLintRuleScopeForeignKey: 57,
 	schemaLintRulePrimaryKey:      2,
-	schemaLintRuleDeclaredIndex:   2,
+	schemaLintRuleDeclaredIndex:   0,
 	schemaLintRuleDialectParity:   14,
 }
 
@@ -323,10 +323,6 @@ var schemaLintAllowances = map[schemaLintKey]string{
 	{schemaLintRulePrimaryKey, "test_history"}:            "per-run metric points read and trimmed by test_id and time, never addressed by row; no key needed",
 	{schemaLintRulePrimaryKey, "test_interval_summaries"}: "interval rows are deleted per run, not per row; README non-goal: no key until replication needs one",
 
-	// L6: indexes created only on request paths (see schemaLintRunLazySchemaDDL).
-	{schemaLintRuleDeclaredIndex, "dynatrace_operations.idx_dynatrace_operations_poll"}:       "created only by EnsureDynatraceOperationSchema on a request path; WP0.5 moves it into schemaIndexes",
-	{schemaLintRuleDeclaredIndex, "appdynamics_inspections.idx_appdynamics_inspections_poll"}: "created only by EnsureMonitorInspectionSchema on a request path; WP0.5 moves it into schemaIndexes",
-
 	// L7: deliberate or known SQLite/PostgreSQL differences.
 	{schemaLintRuleDialectParity, "column:audit_events.insert_seq=postgres-only"}:                           "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
 	{schemaLintRuleDialectParity, "column:object_activity_events.insert_seq=postgres-only"}:                 "PostgreSQL-only insertion-order tiebreak (ensurePostgresInsertSeq); SQLite rowid already numbers rows in insertion order",
@@ -349,9 +345,9 @@ var schemaLintDeclaredIndexPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQU
 
 // schemaLintDeclaredIndexes returns every index name the boot schema declares:
 // the table DDL list, the column migrations, schemaIndexes and the data-pool
-// paging index init() creates ahead of its backfill. The lazy Ensure*Schema
-// functions are deliberately not sources — DDL on a request path is exactly
-// what L6 reports.
+// paging index init() creates ahead of its backfill. Since WP0.5 the boot
+// schema is the only DDL path, so any other index in the catalog — one created
+// on a request path or by hand — is what L6 reports.
 func schemaLintDeclaredIndexes(dialect storeDialect) map[string]struct{} {
 	var statements []string
 	statements = append(statements, schemaCreateTableStatementsFor(dialect)...)
@@ -369,34 +365,6 @@ func schemaLintDeclaredIndexes(dialect storeDialect) map[string]struct{} {
 		}
 	}
 	return declared
-}
-
-// schemaLintRunLazySchemaDDL runs every Ensure*Schema function that request
-// paths call before touching their tables.
-//
-// L6 and lazily created indexes: idx_dynatrace_operations_poll and
-// idx_appdynamics_inspections_poll are created only by
-// EnsureDynatraceOperationSchema / EnsureMonitorInspectionSchema on a request
-// path, so a freshly opened database does not have them while every installation
-// that has served those requests does. The lint models a database that has
-// served traffic — it runs the lazy DDL first — so those indexes appear in the
-// catalog, L6 reports them as undeclared, and their allowances document the gap
-// until WP0.5 moves them into schemaIndexes. Running the lazy DDL also keeps the
-// L1-L5 findings stable whether or not those request paths ran.
-func schemaLintRunLazySchemaDDL(t *testing.T, store *SQLiteStore) {
-	t.Helper()
-	for name, ensure := range map[string]func() error{
-		"EnsureDynatraceOperationSchema":   store.EnsureDynatraceOperationSchema,
-		"EnsureMonitorInspectionSchema":    store.EnsureMonitorInspectionSchema,
-		"EnsureElasticInspectionSchema":    store.EnsureElasticInspectionSchema,
-		"EnsurePrometheusInspectionSchema": store.EnsurePrometheusInspectionSchema,
-		"EnsurePrometheusSchema":           store.EnsurePrometheusSchema,
-		"ensureMonitorQuotaSchema":         store.ensureMonitorQuotaSchema,
-	} {
-		if err := ensure(); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
 }
 
 // schemaLintCatalogFindings evaluates L1-L6 on one catalog.
@@ -549,7 +517,7 @@ func schemaLintHasForeignKey(table *CatalogTable, column string) bool {
 //     time UTC, so any SQLite time spelling (DATETIME, TIMESTAMP, ...) is
 //     "timestamptz" — the PostgreSQL type the rewriter gives DATETIME. A
 //     PostgreSQL timestamp without time zone is "timestamp_naive" and does
-//     not match (the defect WP0.5 repairs); DATE is "date" on both sides.
+//     not match (the defect WP0.5 repaired); DATE is "date" on both sides.
 //   - The rewriter turns a fixed set of SQLite INTEGER flags into PostgreSQL
 //     BOOLEAN, which R6 sanctions ("BOOLEAN on PostgreSQL and INTEGER on
 //     SQLite"), so PostgreSQL boolean is "int64" here too.
@@ -867,7 +835,6 @@ func openSchemaLintSQLiteStore(t *testing.T) *SQLiteStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	schemaLintRunLazySchemaDDL(t, store)
 	return store
 }
 

@@ -5656,6 +5656,15 @@ func (o *sqliteStoreOverlay) ListUsers(a0 storage.UserFilter) ([]*storage.User, 
 	return o.base().ListUsers(a0)
 }
 
+func (o *sqliteStoreOverlay) LoadSchemaCatalog(a0 context.Context) (*storage.SchemaCatalog, error) {
+	if fake, ok := o.fake.(interface {
+		LoadSchemaCatalog(context.Context) (*storage.SchemaCatalog, error)
+	}); ok {
+		return fake.LoadSchemaCatalog(a0)
+	}
+	return o.base().LoadSchemaCatalog(a0)
+}
+
 func (o *sqliteStoreOverlay) LoadTelemetryCheckpoint(a0 string, a1 string, a2 string, a3 time.Time) (string, int64, error) {
 	if fake, ok := o.fake.(interface {
 		LoadTelemetryCheckpoint(string, string, string, time.Time) (string, int64, error)
