@@ -192,7 +192,7 @@ func scaleOperations() []scaleOperation {
 		{
 			name: "ListTests_all",
 			run: func(f *scaleFixture, _ any) error {
-				tests, err := f.store.ListTests("", nil)
+				tests, err := f.store.ListTests(AllProjects, nil)
 				if err == nil && len(tests) < f.seed.Size.Runs {
 					err = fmt.Errorf("ListTests returned %d runs, want at least %d", len(tests), f.seed.Size.Runs)
 				}
@@ -376,7 +376,7 @@ func scaleOperations() []scaleOperation {
 		{
 			name: "ListScripts_all",
 			run: func(f *scaleFixture, _ any) error {
-				scripts, err := f.store.ListScripts("", nil)
+				scripts, err := f.store.ListScripts(AllProjects, nil)
 				if err == nil && len(scripts) < f.seed.Size.Scripts {
 					err = fmt.Errorf("ListScripts returned %d scripts, want at least %d", len(scripts), f.seed.Size.Scripts)
 				}
